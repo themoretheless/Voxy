@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "voxy-scene": {
+      "command": "target/debug/examples/scene_mcp.exe",
+      "args": ["assets/scenes/design.scene.json"]
+    }
+  }
+}
