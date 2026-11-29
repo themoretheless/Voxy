@@ -7,7 +7,7 @@ mod prefabs;
 mod projects_assets;
 mod render;
 mod scene_ops;
-mod schemas;
+pub(crate) mod schemas;
 pub(crate) mod state;
 
 use serde_json::Value;
@@ -128,7 +128,8 @@ impl McpHandler for EngineMcpServer {
                 | "prefab_instance_add"
                 | "prefab_instance_remove"
                 | "prefab_override_set"
-                | "prefab_override_clear" => prefabs::dispatch(&mut guard, name, arguments)?,
+                | "prefab_override_clear"
+                | "prefab_instance_apply" => prefabs::dispatch(&mut guard, name, arguments)?,
                 "play_start"
                 | "play_step"
                 | "play_input"

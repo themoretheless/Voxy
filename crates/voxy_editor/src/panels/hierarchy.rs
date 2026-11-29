@@ -193,7 +193,7 @@ impl Panels {
         let build_label = self.build_label.filter(|_| !playing);
         let run_label = self.package_run_label.filter(|_| !playing);
         let toolbar_height =
-            240.0 + 24.0 * (u8::from(build_label.is_some()) + u8::from(run_label.is_some())) as f32;
+            264.0 + 24.0 * (u8::from(build_label.is_some()) + u8::from(run_label.is_some())) as f32;
         let search = self.hierarchy_search.as_deref().filter(|_| !playing);
         let order = matching_hierarchy(document, search.unwrap_or_default());
         if search.is_some() && order.is_empty() {
@@ -297,9 +297,10 @@ impl Panels {
                 },
             ),
             (6, "Revert instance", Action::RevertPrefab),
-            (7, prefab_label, Action::PrefabChoice),
-            (8, "Place prefab", Action::PlacePrefab),
-            (9, "Create prefab", Action::CreatePrefab),
+            (7, "Apply to prefab", Action::ApplyPrefab),
+            (8, prefab_label, Action::PrefabChoice),
+            (9, "Place prefab", Action::PlacePrefab),
+            (10, "Create prefab", Action::CreatePrefab),
         ] {
             let y = size.y - toolbar_height + row as f32 * 24.0;
             self.text(batch, label, Vec2::new(10.0, y + 17.0), left - 16.0, size)?;

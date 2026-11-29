@@ -1586,6 +1586,52 @@
               }
             },
             {
+              "name": "prefab-instance-apply",
+              "aliases": [
+                "prefab_instance_apply"
+              ],
+              "description": "Apply a PrefabInstance's overrides back to its source prefab asset file and refresh sibling instances.",
+              "options": [
+                {
+                  "name": "instance-id",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "instance_id"
+                  }
+                },
+                {
+                  "name": "scene-path",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "scene_path"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call prefab_instance_apply"
+              ],
+              "metadata": {
+                "domain": "prefabs",
+                "idempotentHint": false,
+                "mcpTool": "prefab_instance_apply",
+                "readOnlyHint": false
+              }
+            },
+            {
               "name": "prefab-instance-remove",
               "aliases": [
                 "prefab_instance_remove"
@@ -2625,6 +2671,6 @@
   "metadata": {
     "codeModeSupported": true,
     "mcpProtocolVersion": "2025-11-25",
-    "totalMcpTools": 36
+    "totalMcpTools": 37
   }
 }

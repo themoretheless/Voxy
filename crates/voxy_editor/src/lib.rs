@@ -75,6 +75,10 @@ mod package_export;
 mod package_models;
 mod packaged_game;
 mod play_session;
+mod prefab_apply;
+mod profiler_panel;
+pub use profiler_panel::ProfilerSnapshot;
+mod universal_inspector;
 mod viewport_runner;
 pub use game_host::{BehaviorSetup, GameHost, run_project_with_host};
 pub use package_export::{
@@ -232,6 +236,7 @@ fn model_registry() -> Result<ComponentRegistry, voxy_scene::DocumentError> {
     registry.register::<voxy_scene::FogVolume>("scene.fog.v1")?;
     registry.register::<EditorCamera>("editor.camera.v1")?;
     voxy_gameplay::register_components(&mut registry)?;
+    universal_inspector::seed_builtin_schema_defaults(&mut registry);
     Ok(registry)
 }
 #[derive(Debug)]
@@ -511,6 +516,8 @@ enum InspectorMode {
     ImportSettings,
     Components(usize),
     Collections(usize, usize),
+    Registry(usize),
+    Profiler,
 }
 #[derive(Debug, PartialEq)]
 struct PanelRevisionKey {
@@ -527,6 +534,7 @@ struct PanelRevisionKey {
     size_bits: [u32; 2],
     playing: bool,
     inspector: InspectorMode,
+    profiler: Option<ProfilerSnapshot>,
     texture_has_image: bool,
     resource_notice: Option<panels::ResourceNotice>,
     prefab_choice: Option<AssetId>,

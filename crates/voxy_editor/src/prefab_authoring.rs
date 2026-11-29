@@ -20,8 +20,8 @@ pub(super) struct AuthoringProject {
     identity: std::sync::Arc<()>,
     pub(super) registry: std::sync::Arc<voxy_scene::ComponentRegistry>,
     root: PathBuf,
-    provider: AssetSourceProvider,
-    manifest: Option<AssetId>,
+    pub(crate) provider: AssetSourceProvider,
+    pub(crate) manifest: Option<AssetId>,
 }
 impl std::fmt::Debug for AuthoringProject {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {

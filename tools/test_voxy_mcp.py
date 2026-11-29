@@ -268,12 +268,17 @@ def test_stdio_full_suite(binary: Path, scratch: Path):
         (proj_dir / "prefab_host.scene.json").write_text('{"version":1,"objects":[]}')
         client.call("scene_open_file", {"scene_path": "prefab_host.scene.json"})
         client.call("prefab_instance_add", {"id": "inst-1", "asset": "prop"})
+        client.call("prefab_instance_add", {"id": "inst-2", "asset": "prop"})
         client.call("prefab_override_set", {"instance_id": "inst-1", "target_id": "prop-root", "override": {"translation": [3.0, 0.0, 0.0]}})
+        applied_prefab = client.call("prefab_instance_apply", {"instance_id": "inst-1"})["structuredContent"]
+        assert applied_prefab["appliedInstance"] == "inst-1" and applied_prefab["retainedOverrides"] == 0, applied_prefab
         prefab_state = client.call("prefab_scene_get")["structuredContent"]
-        assert len(prefab_state["authored"]["instances"]) == 1
-        assert len(prefab_state["expanded"]["objects"]) == 1
-        client.call("prefab_override_clear", {"instance_id": "inst-1", "target_id": "prop-root"})
+        assert len(prefab_state["authored"]["instances"]) == 2
+        assert all(o["translation"] == [3.0, 0.0, 0.0] for o in prefab_state["expanded"]["objects"]), prefab_state
+        client.call("prefab_override_set", {"instance_id": "inst-2", "target_id": "prop-root", "override": {"translation": [5.0, 0.0, 0.0]}})
+        client.call("prefab_override_clear", {"instance_id": "inst-2", "target_id": "prop-root"})
         client.call("prefab_instance_remove", {"id": "inst-1"})
+        client.call("prefab_instance_remove", {"id": "inst-2"})
         # Switch back to main.scene.json for Play / Export / Render
         client.call("scene_open_file", {"scene_path": "main.scene.json"})
 

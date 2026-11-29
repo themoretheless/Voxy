@@ -135,7 +135,9 @@ fn target(mode: InspectorMode, index: usize, object: &SceneObject) -> Option<Tar
         InspectorMode::Mixer => ("game.audio-bus.v1", *["bus", "gain"].get(index)?),
         InspectorMode::ImportSettings
         | InspectorMode::Components(_)
-        | InspectorMode::Collections(_, _) => return None,
+        | InspectorMode::Collections(_, _)
+        | InspectorMode::Registry(_)
+        | InspectorMode::Profiler => return None,
     };
     Some(Member(member.0, member.1))
 }

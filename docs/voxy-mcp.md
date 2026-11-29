@@ -8,7 +8,7 @@ All Voxy MCP servers share `crates/voxy_mcp`:
 - **Protocol versions**: `"2025-11-25"`, `"2025-06-18"`, `"2025-03-26"`, `"2024-11-05"`.
 - **Transports**: `stdio` (default) and loopback-only `Streamable HTTP` (`--http 127.0.0.1:<port>` or `--http-port <port>`) with `Mcp-Session-Id`, SSE `Last-Event-ID` replay, LRU idle-session eviction, and JSON-RPC 2.0 batch request support (`1..=64` items).
 - **Servers**:
-  1. `voxy_mcp` (`voxy-engine`): 28 tools across `project`, `assets`, `scene` (all 30 component schemas + undo/redo/save), `prefabs`, `play` (`HeadlessGame`), `package` (`.voxypkg`), and `render` (`viewport_render_offscreen`, `editor_window_status`, `editor_window_capture`, `editor_window_command`).
+  1. `voxy_mcp` (`voxy-engine`): 29 tools across `project`, `assets`, `scene` (all 30 component schemas + undo/redo/save), `prefabs` (create, instantiate, revert, apply), `play` (`HeadlessGame`), `package` (`.voxypkg`), and `render` (`viewport_render_offscreen`, `editor_window_status`, `editor_window_capture`, `editor_window_command`).
   2. `scene_mcp` (`voxy-scene`): project scene authoring & offscreen preview MCP.
   3. `model_mcp` (`voxy-models`): body & surface-film parameters, live frame measurements, `film_state_request`/`film_state_get`, and live GPU viewer framebuffer capture (`viewer_capture_request`/`viewer_capture_get` for `surface_film` and `female_motion`).
   4. `street_mcp` (`voxy-street`): interactive warm `street_walk` session with structured telemetry, captures, and motion frequency analysis.

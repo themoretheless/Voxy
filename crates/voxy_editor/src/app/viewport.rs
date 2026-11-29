@@ -1180,6 +1180,8 @@ impl App {
         let (focused, deleted_page) = self.panels.as_ref().map_or((None, 0), |panels| {
             (panels.focus.focused(), panels.deleted_page)
         });
+        let profiler =
+            (self.inspector == InspectorMode::Profiler).then(|| self.capture_profiler_snapshot());
         let mut key = PanelRevisionKey {
             scene_id: self.scene.identity(),
             scene_token: self.scene.change_token(),
@@ -1198,6 +1200,7 @@ impl App {
             size_bits: [size.width.to_bits(), size.height.to_bits()],
             playing: self.play.playing.is_some(),
             inspector: self.inspector,
+            profiler,
             texture_has_image,
             resource_notice: self.selected_model_notice(),
             prefab_choice: self
@@ -1249,6 +1252,7 @@ impl App {
                 panels.pick_title = pick.purpose.title();
             }
             panels.resource_notice.clone_from(&key.resource_notice);
+            panels.profiler.clone_from(&key.profiler);
             let mesh = panels.build(
                 &document,
                 key.selected,

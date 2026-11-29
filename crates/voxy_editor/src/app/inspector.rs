@@ -265,6 +265,16 @@ impl App {
         if key == KeyCode::KeyF {
             return self.focus_displayed_model();
         }
+        if key == KeyCode::F3 {
+            self.inspector = if self.inspector == InspectorMode::Profiler {
+                InspectorMode::Transform
+            } else {
+                InspectorMode::Profiler
+            };
+            self.field = None;
+            self.panel_cache = None;
+            return Ok(());
+        }
         if key == KeyCode::F6 {
             return self.toggle_play();
         }
@@ -569,7 +579,9 @@ impl App {
         ) {
             self.follow_pick = None;
         }
-        if self.play.playing.is_some() && action != panels::Action::Play {
+        if self.play.playing.is_some()
+            && !matches!(action, panels::Action::Play | panels::Action::Profiler)
+        {
             return Ok(());
         }
         if let Some(panels) = &mut self.panels {
@@ -820,10 +832,28 @@ impl App {
                     InspectorMode::Audio => InspectorMode::Mixer,
                     InspectorMode::Mixer => InspectorMode::Components(0),
                     InspectorMode::Components(_) => InspectorMode::Collections(0, 0),
-                    InspectorMode::Collections(_, _) => InspectorMode::Transform,
+                    InspectorMode::Collections(_, _) => InspectorMode::Registry(0),
+                    InspectorMode::Registry(_) => InspectorMode::Profiler,
+                    InspectorMode::Profiler => InspectorMode::Transform,
                     _ => InspectorMode::Behavior,
                 };
                 self.field = None;
+                Ok(())
+            }
+            panels::Action::Profiler => {
+                self.inspector = if self.inspector == InspectorMode::Profiler {
+                    InspectorMode::Transform
+                } else {
+                    InspectorMode::Profiler
+                };
+                self.field = None;
+                self.panel_cache = None;
+                Ok(())
+            }
+            panels::Action::RegistryToggle(token) => self.toggle_registered_component(token),
+            panels::Action::RegistryFields(token) => self.open_registered_component_fields(token),
+            panels::Action::RegistryPage(forward) => {
+                self.registry_page(forward);
                 Ok(())
             }
             panels::Action::ComponentPage(forward) => {
@@ -901,6 +931,7 @@ impl App {
             | panels::Action::BuildGame
             | panels::Action::RunBuiltGame => unreachable!(),
             panels::Action::RevertPrefab => self.revert_prefab(),
+            panels::Action::ApplyPrefab => self.apply_prefab(),
             panels::Action::PlacePrefab => self.place_prefab(),
             panels::Action::CreatePrefab => self.create_prefab_from_selection(),
             panels::Action::PrefabChoice => {

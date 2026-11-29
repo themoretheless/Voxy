@@ -90,6 +90,19 @@ pub(crate) fn tool_defs() -> Vec<ToolDef> {
                 "additionalProperties": false
             }),
         ),
+        ToolDef::new(
+            "prefab_instance_apply",
+            "Apply a PrefabInstance's overrides back to its source prefab asset file and refresh sibling instances.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "scene_path": { "type": "string" },
+                    "instance_id": { "type": "string" }
+                },
+                "required": ["instance_id"],
+                "additionalProperties": false
+            }),
+        ),
     ]
 }
 
@@ -104,6 +117,7 @@ pub(crate) fn dispatch(
         "prefab_instance_remove" => prefab_instance_remove(state, arguments),
         "prefab_override_set" => prefab_override_set(state, arguments),
         "prefab_override_clear" => prefab_override_clear(state, arguments),
+        "prefab_instance_apply" => prefab_instance_apply(state, arguments),
         _ => Err(format!("unknown prefab tool: {name}")),
     }
 }
@@ -344,6 +358,68 @@ fn prefab_override_clear(state: &mut EngineState, arguments: Value) -> Result<To
     Ok(ToolOutcome::ok(json!({
         "clearedInstance": args.instance_id,
         "targetId": args.target_id,
+    }))
+    .with_updates(&["voxy://project/prefabs", "voxy://project/scene"]))
+}
+
+fn prefab_instance_apply(state: &mut EngineState, arguments: Value) -> Result<ToolOutcome, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Args {
+        scene_path: Option<String>,
+        instance_id: String,
+    }
+    let args: Args = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
+    let registry = state.registry.clone();
+    let (target, mut doc, root, asset_map) = {
+        let session = state.require_project()?;
+        let (target, doc, _) =
+            read_active_prefab_doc(session, &registry, args.scene_path.as_deref())?;
+        (
+            target,
+            doc,
+            session.project.root.clone(),
+            asset_source_map(session),
+        )
+    };
+    let inst_idx = doc
+        .instances
+        .iter()
+        .position(|i| i.id.0 == args.instance_id)
+        .ok_or_else(|| format!("unknown prefab instance: {}", args.instance_id))?;
+    let asset_id = doc.instances[inst_idx].asset.clone();
+    let prefab_rel = asset_map
+        .get(&asset_id)
+        .ok_or_else(|| format!("unknown prefab asset `{asset_id}`"))?
+        .clone();
+    let prefab_path = resolve_project_rel(&root, &prefab_rel, true)?;
+    let prefab_doc =
+        resolve_prefab_asset(&root, &asset_map, &registry, &asset_id).map_err(|e| e.to_string())?;
+    let (updated_prefab, retained) = prefab_doc
+        .apply_instance_overrides(
+            &doc.instances[inst_idx].overrides,
+            &registry,
+            crate::scene_limits::PREFABS,
+            crate::scene_limits::OBJECTS,
+            |dep| resolve_prefab_asset(&root, &asset_map, &registry, dep),
+        )
+        .map_err(|e| e.to_string())?;
+    save_prefab_scene_file(
+        &prefab_path,
+        &updated_prefab,
+        &registry,
+        crate::scene_limits::PREFABS,
+        MAX_DOC_BYTES,
+        |dep| resolve_prefab_asset(&root, &asset_map, &registry, dep),
+    )
+    .map_err(|e| format!("save prefab asset `{asset_id}`: {e}"))?;
+    doc.instances[inst_idx].overrides = retained;
+    save_and_refresh(state, &target, &doc)?;
+    Ok(ToolOutcome::ok(json!({
+        "appliedInstance": args.instance_id,
+        "asset": asset_id,
+        "prefabPath": prefab_path.display().to_string(),
+        "retainedOverrides": doc.instances[inst_idx].overrides.len(),
     }))
     .with_updates(&["voxy://project/prefabs", "voxy://project/scene"]))
 }

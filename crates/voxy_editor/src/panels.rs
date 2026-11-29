@@ -82,6 +82,7 @@ pub(crate) enum Action {
     Load,
     CancelLoad,
     RevertPrefab,
+    ApplyPrefab,
     PlacePrefab,
     CreatePrefab,
     PrefabChoice,
@@ -109,6 +110,10 @@ pub(crate) enum Action {
     AudioBus,
     AudioSettingsLoad,
     AudioSettingsSave,
+    RegistryToggle([u8; 32]),
+    RegistryFields([u8; 32]),
+    RegistryPage(bool),
+    Profiler,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -122,7 +127,7 @@ pub(crate) struct ResourceNotice {
 }
 
 pub(crate) struct Panels {
-    registry: std::sync::Arc<voxy_scene::ComponentRegistry>,
+    pub(crate) registry: std::sync::Arc<voxy_scene::ComponentRegistry>,
     pub collection_resets: std::collections::BTreeSet<([u8; 32], [u8; 32])>,
     pub collection_order_resets: std::collections::BTreeSet<[u8; 32]>,
     pub collection_deleted_resets: std::collections::BTreeSet<[u8; 32]>,
@@ -133,6 +138,7 @@ pub(crate) struct Panels {
     pub package_run_label: Option<&'static str>,
     pub load_status: Option<crate::app::restore_barrier::load::LoadStatus>,
     pub resource_notice: Option<ResourceNotice>,
+    pub profiler: Option<crate::ProfilerSnapshot>,
     pub retarget_draft: bool,
     pub follow_pick: Option<[u8; 32]>,
     pub pick_title: &'static str,
@@ -197,6 +203,7 @@ impl Panels {
             package_run_label: None,
             load_status: None,
             resource_notice: None,
+            profiler: None,
             presented: false,
             retarget_draft: false,
             bone_picker: None,
@@ -256,7 +263,7 @@ impl Panels {
     }
 
     // Texture white texel is the final unused pixel of the alpha atlas.
-    pub(super) fn solid(
+    pub(crate) fn solid(
         batch: &mut SpriteBatch,
         r: [f32; 4],
         size: Vec2,
@@ -328,11 +335,17 @@ impl Panels {
         }
         self.text(
             &mut batch,
-            "INSPECTOR",
+            if inspector == InspectorMode::Profiler {
+                "PROFILER (F3)"
+            } else {
+                "INSPECTOR (F3)"
+            },
             Vec2::new(rx + 10.0, 23.0),
             right - 16.0,
             size,
         )?;
+        self.regions
+            .push(([rx + 4.0, 4.0, right - 8.0, 29.0], Action::Profiler));
         self.build_resource_notice(&mut batch, left, rx, size)?;
         self.build_hierarchy_and_toolbar(
             &mut batch,
@@ -447,6 +460,12 @@ impl Panels {
                 self.build_collections_page(
                     &mut batch, object, collection, page, playing, rx, right, size,
                 )?;
+            } else if let InspectorMode::Registry(page) = inspector {
+                self.build_registry_page(&mut batch, object, page, playing, [rx, right], size)?;
+            } else if inspector == InspectorMode::Profiler {
+                let default_snap = crate::ProfilerSnapshot::default();
+                let snap = self.profiler.as_ref().unwrap_or(&default_snap);
+                self.build_profiler_page(&mut batch, snap, rx, right, size)?;
             } else {
                 if inspector == InspectorMode::Material {
                     self.text(
@@ -562,7 +581,7 @@ impl Panels {
                 id: self.focus.id_for(action).ok_or("missing focus target")?,
                 origin: [rect[0], rect[1]],
                 size: [rect[2], rect[3]],
-                enabled: !playing || action == Action::Play,
+                enabled: !playing || matches!(action, Action::Play | Action::Profiler),
             };
             if let Some(region) = region.clipped([0.0; 2], size.to_array())? {
                 hit_regions.push(region);
@@ -591,7 +610,7 @@ impl Panels {
         batch.mesh().map_err(Into::into)
     }
 
-    pub(super) fn text(
+    pub(crate) fn text(
         &self,
         batch: &mut SpriteBatch,
         text: &str,

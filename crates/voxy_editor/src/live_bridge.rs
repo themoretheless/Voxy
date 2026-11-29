@@ -44,6 +44,8 @@ pub struct LiveEditorStatus {
     pub camera: crate::EditorCamera,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_attribution: Option<crate::FrameDomainAttribution>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profiler: Option<crate::ProfilerSnapshot>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -76,6 +78,8 @@ pub enum LiveCommandPayload {
         scene_path: Option<String>,
     },
     SaveScene,
+    ApplyPrefab,
+    ToggleProfiler,
     Undo,
     Redo,
     SetPlay {
@@ -245,6 +249,7 @@ impl App {
             object_count: self.instances.len(),
             camera: self.camera.clone(),
             frame_attribution: Some(self.frame_attribution.snapshot()),
+            profiler: Some(self.capture_profiler_snapshot()),
         };
         let status_path = dir.join("status.json");
         let encoded = serde_json::to_vec(&status)?;
@@ -352,6 +357,29 @@ impl App {
                 Ok(serde_json::json!({
                     "saved": true,
                     "scenePath": self.authoring.scene_path.as_ref().map(|p| p.display().to_string()),
+                }))
+            }
+            LiveCommandPayload::ApplyPrefab => {
+                if self.play.playing.is_some() {
+                    return Err("stop Play before applying prefab overrides".into());
+                }
+                self.apply_prefab()?;
+                Ok(serde_json::json!({
+                    "applied": true,
+                    "objectCount": self.instances.len(),
+                }))
+            }
+            LiveCommandPayload::ToggleProfiler => {
+                self.inspector = if self.inspector == crate::InspectorMode::Profiler {
+                    crate::InspectorMode::Transform
+                } else {
+                    crate::InspectorMode::Profiler
+                };
+                self.field = None;
+                self.panel_cache = None;
+                Ok(serde_json::json!({
+                    "profilerActive": self.inspector == crate::InspectorMode::Profiler,
+                    "profiler": self.capture_profiler_snapshot(),
                 }))
             }
             LiveCommandPayload::Undo => self.live_cmd_history(true),

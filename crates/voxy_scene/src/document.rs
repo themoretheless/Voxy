@@ -103,6 +103,7 @@ struct Codec {
     remap: Option<ReferenceRemapper>,
     collections: BTreeMap<String, String>,
     collection_defaults: BTreeMap<String, Value>,
+    default_value: Option<Value>,
 }
 impl std::fmt::Debug for Codec {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -261,6 +262,7 @@ impl ComponentRegistry {
                 remap: None,
                 collections: BTreeMap::new(),
                 collection_defaults: BTreeMap::new(),
+                default_value: None,
                 encode: |component| {
                     let value = component
                         .0
@@ -271,6 +273,66 @@ impl ComponentRegistry {
             },
         );
         Ok(())
+    }
+
+    /// Returns all registered durable component schema names in deterministic sorted order.
+    pub fn schemas(&self) -> impl ExactSizeIterator<Item = &str> {
+        self.codecs.keys().map(String::as_str)
+    }
+
+    /// Registers a component type along with `T::default()` as its authoring template.
+    /// # Errors
+    /// Rejects duplicate names/types or default serialization errors.
+    pub fn register_with_default<
+        T: Serialize + DeserializeOwned + Default + Send + Sync + 'static,
+    >(
+        &mut self,
+        name: &str,
+    ) -> Result<(), DocumentError> {
+        self.register::<T>(name)?;
+        let default_json = serde_json::to_value(T::default())?;
+        self.set_schema_default(name, default_json)
+    }
+
+    /// Sets a validated authoring template JSON payload for an already-registered schema.
+    /// # Errors
+    /// Rejects unknown schemas or payloads rejected by the schema's codec/collection rules.
+    pub fn set_schema_default(&mut self, schema: &str, value: Value) -> Result<(), DocumentError> {
+        self.validate_collections(schema, &value)?;
+        let codec = self
+            .codecs
+            .get_mut(schema)
+            .ok_or_else(|| DocumentError::Invalid(format!("unknown component schema: {schema}")))?;
+        (codec.decode)(value.clone())?;
+        codec.default_value = Some(value);
+        Ok(())
+    }
+
+    /// Produces a codec-validated JSON payload for `schema`, using an explicit default when
+    /// configured or deterministic serde shape synthesis for arbitrary registered structs/scalars.
+    #[must_use]
+    pub fn default_component_json(&self, schema: &str) -> Option<Value> {
+        let codec = self.codecs.get(schema)?;
+        if let Some(val) = &codec.default_value {
+            return Some(val.clone());
+        }
+        for scalar in [
+            Value::Object(serde_json::Map::new()),
+            Value::Null,
+            Value::from(0),
+            Value::from(1),
+            Value::Bool(false),
+            Value::String(String::new()),
+            Value::String("default".into()),
+            Value::Array(Vec::new()),
+        ] {
+            if (codec.decode)(scalar.clone()).is_ok()
+                && self.validate_collections(schema, &scalar).is_ok()
+            {
+                return Some(scalar);
+            }
+        }
+        synthesize_object_for_codec(self, schema, codec)
     }
     /// Declares an array of objects whose string member is a durable item ID.
     /// Declaration is explicit: ordinary vectors and arrays remain atomic.
@@ -1015,6 +1077,58 @@ impl SceneDocument {
             }
         }
         Ok(LoadedScene { graph, ids })
+    }
+}
+
+fn synthesize_object_for_codec(
+    registry: &ComponentRegistry,
+    schema: &str,
+    codec: &Codec,
+) -> Option<Value> {
+    let mut map = serde_json::Map::new();
+    for _ in 0..32 {
+        let candidate = Value::Object(map.clone());
+        match (codec.decode)(candidate.clone()) {
+            Ok(_) if registry.validate_collections(schema, &candidate).is_ok() => {
+                return Some(candidate);
+            }
+            Ok(_) => return None,
+            Err(err) => {
+                let msg = err.to_string();
+                if let Some(rest) = msg.split("missing field `").nth(1)
+                    && let Some((field, _)) = rest.split_once('`')
+                {
+                    map.insert(field.to_owned(), Value::Null);
+                    continue;
+                }
+                if msg.contains("invalid type: null")
+                    && let Some(null_key) = map
+                        .iter()
+                        .find(|(_, v)| v.is_null())
+                        .map(|(k, _)| k.clone())
+                {
+                    let replacement = guess_value_from_serde_error(&msg);
+                    map.insert(null_key, replacement);
+                    continue;
+                }
+                return None;
+            }
+        }
+    }
+    None
+}
+
+fn guess_value_from_serde_error(msg: &str) -> Value {
+    if msg.contains("expected a boolean") {
+        Value::Bool(false)
+    } else if msg.contains("expected a string") || msg.contains("expected &str") {
+        Value::String("default".into())
+    } else if msg.contains("expected a sequence") {
+        Value::Array(Vec::new())
+    } else if msg.contains("expected struct") || msg.contains("expected a map") {
+        Value::Object(serde_json::Map::new())
+    } else {
+        Value::from(0)
     }
 }
 

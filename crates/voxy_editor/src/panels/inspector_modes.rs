@@ -179,7 +179,9 @@ pub(super) fn collect_mode_values(
         }
         InspectorMode::Transform
         | InspectorMode::Components(_)
-        | InspectorMode::Collections(_, _) => {}
+        | InspectorMode::Collections(_, _)
+        | InspectorMode::Registry(_)
+        | InspectorMode::Profiler => {}
     }
     values
 }
@@ -309,7 +311,9 @@ impl Panels {
                         InspectorMode::Audio => "Mixer fields",
                         InspectorMode::Mixer => "Component fields",
                         InspectorMode::Components(_) => "Collections",
-                        InspectorMode::Collections(_, _) => "Transform fields",
+                        InspectorMode::Collections(_, _) => "Registered schemas",
+                        InspectorMode::Registry(_) => "CPU/GPU Profiler",
+                        InspectorMode::Profiler => "Transform fields",
                         _ => "Behavior fields",
                     }
                 },

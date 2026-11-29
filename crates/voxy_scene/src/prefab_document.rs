@@ -805,6 +805,71 @@ pub fn has_parent_override_cycle(overrides: &BTreeMap<ObjectId, ObjectOverride>)
     false
 }
 
+impl PrefabSceneDocument {
+    /// Applies a host `PrefabInstance`'s overrides back into this prefab asset while
+    /// preserving any nested `PrefabInstance` links inside `self` and retaining external
+    /// host-scene parent overrides (`ParentOverride { external: true, .. }`) for the instance.
+    ///
+    /// # Errors
+    /// Rejects stale target IDs, missing overridden components, cycles, or invalid transforms/codecs.
+    pub fn apply_instance_overrides(
+        &self,
+        overrides: &BTreeMap<ObjectId, ObjectOverride>,
+        registry: &ComponentRegistry,
+        limits: PrefabLimits,
+        capacity: usize,
+        mut resolve: impl FnMut(&str) -> Result<Self, DocumentError>,
+    ) -> Result<(Self, BTreeMap<ObjectId, ObjectOverride>), DocumentError> {
+        let baseline = self.instance_baseline(registry, limits, &mut resolve)?;
+        let mut expanded = self.expand(registry, limits, &mut resolve)?.document;
+        let known: BTreeSet<ObjectId> = expanded.objects.iter().map(|o| o.id.clone()).collect();
+
+        let mut applicable = BTreeMap::new();
+        let mut retained = BTreeMap::new();
+        for (target, ov) in overrides {
+            if !known.contains(target) {
+                return Err(invalid(format!(
+                    "missing prefab override target {}",
+                    target.0
+                )));
+            }
+            let mut to_apply = ov.clone();
+            if ov.parent.as_ref().is_some_and(|p| p.external) {
+                retained.insert(
+                    target.clone(),
+                    ObjectOverride {
+                        parent: ov.parent.clone(),
+                        ..ObjectOverride::default()
+                    },
+                );
+                to_apply.parent = None;
+            }
+            applicable.insert(target.clone(), to_apply);
+        }
+
+        expanded
+            .objects
+            .retain(|obj| !applicable.get(&obj.id).is_some_and(|ov| ov.deleted));
+        for obj in &mut expanded.objects {
+            if let Some(ov) = applicable.get(&obj.id) {
+                for (schema, val) in &ov.components {
+                    if val.is_none() && !obj.components.contains_key(schema) {
+                        return Err(invalid(format!("missing overridden component {schema}")));
+                    }
+                }
+                ov.apply(obj, registry)?;
+                if let Some(parent_ov) = &ov.parent {
+                    obj.parent.clone_from(&parent_ov.parent);
+                }
+            }
+        }
+
+        let updated = self.capture_edits(&baseline, &expanded, registry, capacity)?;
+        updated.expand(registry, limits, &mut resolve)?;
+        Ok((updated, retained))
+    }
+}
+
 #[cfg(test)]
 mod prefab_cycle_tests {
     use super::*;
@@ -839,5 +904,75 @@ mod prefab_cycle_tests {
             parent: Some(ObjectId("a".into())),
         });
         assert!(!has_parent_override_cycle(&overrides));
+    }
+
+    #[test]
+    fn apply_instance_overrides_bakes_edits_preserves_nested_links_and_retains_external_parent() {
+        let mut registry = ComponentRegistry::default();
+        registry.register::<u32>("test.num.v1").unwrap();
+        let leaf: PrefabSceneDocument = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "objects": [{
+                "id": "leaf-node", "parent": null, "name": "Leaf", "active": true,
+                "translation": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0],
+                "components": { "test.num.v1": 1 }
+            }],
+            "instances": []
+        }))
+        .unwrap();
+        let composite: PrefabSceneDocument = serde_json::from_value(serde_json::json!({
+            "version": 1,
+            "objects": [{
+                "id": "root", "parent": null, "name": "Root", "active": true,
+                "translation": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0],
+                "components": { "test.num.v1": 10 }
+            }],
+            "instances": [{
+                "id": "sub", "asset": "leaf", "parent": "root", "overrides": {}
+            }]
+        }))
+        .unwrap();
+        let nested_leaf_id =
+            instance_object_id(&ObjectId("sub".into()), &ObjectId("leaf-node".into()));
+        let mut overrides = BTreeMap::new();
+        overrides.insert(
+            ObjectId("root".into()),
+            ObjectOverride {
+                name: Some("Updated Root".into()),
+                parent: Some(ParentOverride {
+                    parent: Some(ObjectId("host-anchor".into())),
+                    external: true,
+                }),
+                ..ObjectOverride::default()
+            },
+        );
+        overrides.insert(
+            nested_leaf_id,
+            ObjectOverride {
+                scale: Some([2.0, 2.0, 2.0]),
+                ..ObjectOverride::default()
+            },
+        );
+
+        let (updated, retained) = composite
+            .apply_instance_overrides(&overrides, &registry, PrefabLimits::default(), 64, |a| {
+                assert_eq!(a, "leaf");
+                Ok(leaf.clone())
+            })
+            .unwrap();
+        assert_eq!(updated.objects[0].name, "Updated Root");
+        assert!(updated.objects[0].parent.is_none());
+        assert_eq!(
+            updated.instances[0].overrides[&ObjectId("leaf-node".into())].scale,
+            Some([2.0, 2.0, 2.0])
+        );
+        assert_eq!(retained.len(), 1);
+        assert!(
+            retained[&ObjectId("root".into())]
+                .parent
+                .as_ref()
+                .unwrap()
+                .external
+        );
     }
 }
