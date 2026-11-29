@@ -61,6 +61,12 @@ impl<W: Write + Send + 'static> OutboundSink for StdioSink<W> {
         }));
         Ok(rx)
     }
+
+    fn abandon_client_request(&self, id: &Value) {
+        if let Ok(mut guard) = self.pending_client.lock() {
+            guard.remove(&id.to_string());
+        }
+    }
 }
 
 pub fn serve_stdio<H: McpHandler + 'static>(handler: Arc<H>) -> io::Result<()> {

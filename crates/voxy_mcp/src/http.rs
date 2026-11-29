@@ -9,7 +9,7 @@ use std::io::{self, BufRead, BufReader, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, AtomicU64, Ordering},
+    atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
     mpsc,
 };
 use std::thread::{self, JoinHandle};
@@ -18,6 +18,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 const MAX_HEADER_BYTES: usize = 64 * 1024;
 const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 const MAX_HISTORY_EVENTS: usize = 256;
+/// Upper bound on concurrently served sockets; each one owns a thread.
+const MAX_CONNECTIONS: usize = 64;
+/// Upper bound on live sessions; `initialize` beyond it is refused.
+const MAX_SESSIONS: usize = 32;
 
 #[derive(Clone, Debug)]
 struct SseEvent {
@@ -214,6 +218,12 @@ impl<H: McpHandler> OutboundSink for PostSink<H> {
         }
         Ok(rx)
     }
+
+    fn abandon_client_request(&self, id: &Value) {
+        if let Ok(mut guard) = self.session.pending_client.lock() {
+            guard.remove(&id.to_string());
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -222,9 +232,14 @@ struct ServerState<H> {
     sessions: Mutex<HashMap<String, Arc<HttpSession<H>>>>,
     session_seq: AtomicU64,
     shutdown: AtomicBool,
+    connections: AtomicUsize,
 }
 
 impl<H: McpHandler> ServerState<H> {
+    fn session_count(&self) -> usize {
+        self.sessions.lock().map_or(usize::MAX, |guard| guard.len())
+    }
+
     fn create_session(&self) -> Arc<HttpSession<H>> {
         let seq = self.session_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let nanos = SystemTime::now()
@@ -291,6 +306,7 @@ impl<H: McpHandler + 'static> HttpServer<H> {
             sessions: Mutex::new(HashMap::new()),
             session_seq: AtomicU64::new(0),
             shutdown: AtomicBool::new(false),
+            connections: AtomicUsize::new(0),
         });
         let loop_state = Arc::clone(&state);
         let join = thread::spawn(move || accept_loop(listener, loop_state));
@@ -340,15 +356,40 @@ pub fn serve_http<H: McpHandler + 'static>(handler: Arc<H>, addr: SocketAddr) ->
 fn accept_loop<H: McpHandler + 'static>(listener: TcpListener, state: Arc<ServerState<H>>) {
     while !state.shutdown.load(Ordering::Acquire) {
         match listener.accept() {
-            Ok((stream, _)) => {
+            Ok((mut stream, _)) => {
+                if state.connections.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
+                    state.connections.fetch_sub(1, Ordering::AcqRel);
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_write_timeout(Some(Duration::from_secs(1)));
+                    let _ = write_simple_response(
+                        &mut stream,
+                        "503 Service Unavailable",
+                        "text/plain",
+                        b"too many connections",
+                    );
+                    continue;
+                }
                 let conn_state = Arc::clone(&state);
-                thread::spawn(move || handle_connection(stream, conn_state));
+                thread::spawn(move || {
+                    let guard_state = Arc::clone(&conn_state);
+                    let _slot = ConnectionSlot(&guard_state.connections);
+                    handle_connection(stream, conn_state);
+                });
             }
             Err(err) if err.kind() == io::ErrorKind::WouldBlock => {
                 thread::sleep(Duration::from_millis(20));
             }
             Err(_) => break,
         }
+    }
+}
+
+/// Releases a connection slot when the connection thread ends, panics included.
+struct ConnectionSlot<'a>(&'a AtomicUsize);
+
+impl Drop for ConnectionSlot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
 
@@ -657,6 +698,15 @@ fn handle_post<H: McpHandler + 'static>(
         return;
     }
     if obj.get("method").and_then(Value::as_str) == Some("initialize") && obj.contains_key("id") {
+        if state.session_count() >= MAX_SESSIONS {
+            let body = jsonrpc_error(
+                obj.get("id").cloned().unwrap_or(Value::Null),
+                INVALID_REQUEST,
+                "too many open sessions; DELETE an unused session first",
+            );
+            let _ = write_json_response(stream, "503 Service Unavailable", None, &body);
+            return;
+        }
         let session = state.create_session();
         let sink: Arc<dyn OutboundSink> =
             Arc::new(PostSink::new(Arc::clone(&session), false, None));
@@ -712,6 +762,7 @@ fn dispatch_post_request<H: McpHandler + 'static>(
         accepts_sse,
         accepts_sse.then_some(tx.clone()),
     ));
+    let request_id = msg.get("id").cloned().unwrap_or(Value::Null);
     let run_session = Arc::clone(&session);
     let worker = thread::spawn(move || {
         let reply = match run_session.router.dispatch(&msg, &sink) {
@@ -722,8 +773,10 @@ fn dispatch_post_request<H: McpHandler + 'static>(
     });
 
     let mut sse_started = false;
+    let mut client_gone = false;
     if immediate_sse {
         if write_sse_headers(stream, Some(&session.id)).is_err() {
+            session.router.cancel_request_id(&request_id);
             let _ = worker.join();
             return;
         }
@@ -734,11 +787,13 @@ fn dispatch_post_request<H: McpHandler + 'static>(
             PostStreamMsg::Event(ev) => {
                 if !sse_started {
                     if write_sse_headers(stream, Some(&session.id)).is_err() {
+                        client_gone = true;
                         break;
                     }
                     sse_started = true;
                 }
                 if write_sse_event(stream, &ev).is_err() {
+                    client_gone = true;
                     break;
                 }
             }
@@ -758,6 +813,9 @@ fn dispatch_post_request<H: McpHandler + 'static>(
                 break;
             }
         }
+    }
+    if client_gone {
+        session.router.cancel_request_id(&request_id);
     }
     let _ = worker.join();
 }

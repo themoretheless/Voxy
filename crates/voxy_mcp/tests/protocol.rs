@@ -625,3 +625,64 @@ fn cli_transport_arg_parsing_rejects_non_loopback() {
     assert_eq!(rest, vec!["proj.voxy"]);
     assert!(parse_transport_args(["--http", "0.0.0.0:9000"].map(str::to_owned)).is_err());
 }
+
+#[test]
+fn streamable_http_caps_sessions_and_connections() {
+    let handler = Arc::new(DemoHandler::default());
+    let mut server =
+        HttpServer::spawn(handler, SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)).unwrap();
+    let addr = server.addr();
+    let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
+    let accept = [("Accept", "application/json, text/event-stream")];
+
+    let mut first_session = None;
+    for _ in 0..32 {
+        let (status, headers, _) = send_http(addr, "POST", &accept, Some(init));
+        assert_eq!(status, 200);
+        first_session.get_or_insert_with(|| {
+            headers
+                .into_iter()
+                .find(|(k, _)| k == "mcp-session-id")
+                .unwrap()
+                .1
+        });
+    }
+    let (status, _, _) = send_http(addr, "POST", &accept, Some(init));
+    assert_eq!(
+        status, 503,
+        "initialize past the session cap must be refused"
+    );
+
+    let session = first_session.unwrap();
+    let (status, _, _) = send_http(
+        addr,
+        "DELETE",
+        &[
+            ("Mcp-Session-Id", &session),
+            ("MCP-Protocol-Version", "2025-06-18"),
+        ],
+        None,
+    );
+    assert_eq!(status, 200);
+    let (status, _, _) = send_http(addr, "POST", &accept, Some(init));
+    assert_eq!(status, 200, "a deleted session frees its slot");
+
+    // Idle sockets that never finish a request hold connection slots.
+    let idle: Vec<TcpStream> = (0..64).map(|_| TcpStream::connect(addr).unwrap()).collect();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let refused = loop {
+        let mut extra = TcpStream::connect(addr).unwrap();
+        extra
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let mut raw = String::new();
+        let _ = extra.read_to_string(&mut raw);
+        if raw.starts_with("HTTP/1.1 503") || Instant::now() > deadline {
+            break raw;
+        }
+        thread::sleep(Duration::from_millis(50));
+    };
+    assert!(refused.starts_with("HTTP/1.1 503"), "got {refused:?}");
+    drop(idle);
+    server.shutdown();
+}

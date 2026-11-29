@@ -27,6 +27,10 @@ pub trait OutboundSink: Send + Sync {
         method: &str,
         params: Value,
     ) -> Result<mpsc::Receiver<Value>, String>;
+
+    /// Forgets a client request whose caller stopped waiting, so its reply slot
+    /// does not outlive the timeout.
+    fn abandon_client_request(&self, _id: &Value) {}
 }
 
 #[derive(Debug, Default)]
@@ -258,10 +262,11 @@ impl RequestContext {
         timeout: Duration,
     ) -> Result<Value, String> {
         let id = self.controls.next_client_request_id();
-        let rx = self.sink.send_client_request(id, method, params)?;
-        let reply = rx
-            .recv_timeout(timeout)
-            .map_err(|_| format!("timed out waiting for client response to {method}"))?;
+        let rx = self.sink.send_client_request(id.clone(), method, params)?;
+        let reply = rx.recv_timeout(timeout).map_err(|_| {
+            self.sink.abandon_client_request(&id);
+            format!("timed out waiting for client response to {method}")
+        })?;
         if let Some(err) = reply.get("error") {
             let msg = err
                 .get("message")
