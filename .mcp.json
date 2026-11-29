@@ -4,6 +4,10 @@
       "command": "target/release/voxy_mcp",
       "args": ["examples/img2voxy-airpods-pro-3-final/project.voxy"]
     },
+    "voxy-codemode": {
+      "command": "target/release/voxy_mcp",
+      "args": ["--codemode", "examples/img2voxy-airpods-pro-3-final/project.voxy"]
+    },
     "voxy-scene": {
       "command": "target/release/examples/scene_mcp",
       "args": ["examples/img2voxy-airpods-pro-3-final/project.voxy"]

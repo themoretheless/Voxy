@@ -188,6 +188,45 @@ fn route_inbound_line<W: Write + Send>(
         ));
         return;
     };
+    if let Some(arr) = msg.as_array() {
+        if arr.is_empty() {
+            sink.write_json(&jsonrpc_error(
+                Value::Null,
+                INVALID_REQUEST,
+                "Invalid Request: empty JSON-RPC batch",
+            ));
+            return;
+        }
+        let mut remainder = Vec::new();
+        for item in arr {
+            if let Some(obj) = item.as_object() {
+                if obj.get("method").and_then(Value::as_str) == Some("notifications/cancelled")
+                    && !obj.contains_key("id")
+                {
+                    if let Some(id) = obj.get("params").and_then(|p| p.get("requestId")) {
+                        router.cancel_request_id(id);
+                    }
+                    continue;
+                }
+                if let Some(id) = obj.get("id")
+                    && !obj.contains_key("method")
+                    && (obj.contains_key("result") || obj.contains_key("error"))
+                {
+                    if let Ok(mut guard) = pending_client.lock()
+                        && let Some(sender) = guard.remove(&id.to_string())
+                    {
+                        let _ = sender.send(item.clone());
+                    }
+                    continue;
+                }
+            }
+            remainder.push(item.clone());
+        }
+        if !remainder.is_empty() {
+            let _ = work_tx.send(Value::Array(remainder));
+        }
+        return;
+    }
     let Some(obj) = msg.as_object() else {
         sink.write_json(&jsonrpc_error(
             Value::Null,

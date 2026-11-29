@@ -31,9 +31,77 @@ pub struct LiveEditorStatus {
     pub project_path: Option<String>,
     pub scene_path: Option<String>,
     pub selected_object_id: Option<String>,
+    #[serde(default)]
+    pub selected_object_ids: Vec<String>,
+    #[serde(default)]
+    pub gizmo_mode: crate::gizmo::GizmoMode,
+    #[serde(default)]
+    pub gizmo_snap: crate::gizmo::GizmoSnapConfig,
+    #[serde(default)]
+    pub split_view: bool,
+    #[serde(default)]
+    pub object_count: usize,
     pub camera: crate::EditorCamera,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub frame_attribution: Option<crate::FrameDomainAttribution>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LiveCommandPayload {
+    Select {
+        object_ids: Vec<String>,
+    },
+    FocusBounds,
+    SetCamera {
+        camera: crate::EditorCamera,
+    },
+    SetGizmo {
+        #[serde(default)]
+        mode: Option<crate::gizmo::GizmoMode>,
+        #[serde(default)]
+        snap_enabled: Option<bool>,
+        #[serde(default)]
+        translation_step: Option<f32>,
+        #[serde(default)]
+        angle_step_degrees: Option<f32>,
+        #[serde(default)]
+        scale_step: Option<f32>,
+    },
+    SetSplitView {
+        enabled: bool,
+    },
+    ReloadScene {
+        #[serde(default)]
+        scene_path: Option<String>,
+    },
+    SaveScene,
+    Undo,
+    Redo,
+    SetPlay {
+        playing: bool,
+    },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveCommandRequest {
+    pub request_id: String,
+    pub command: LiveCommandPayload,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LiveCommandReply {
+    pub request_id: String,
+    pub ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
+    pub frames: u64,
+    pub playing: bool,
+    pub simulation_ticks: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -114,6 +182,11 @@ impl App {
             self.write_live_status(&dir)?;
             self.live_bridge.last_status_at = Some(Instant::now());
         }
+        let handled_cmd = self.service_live_command_requests(&dir)?;
+        if handled_cmd {
+            self.write_live_status(&dir)?;
+            self.live_bridge.last_status_at = Some(Instant::now());
+        }
         self.service_live_capture_requests(&dir)?;
         Ok(())
     }
@@ -140,6 +213,11 @@ impl App {
                 .and_then(|idx| self.object_ids.get(idx))
                 .map(|id| id.0.clone())
         });
+        let selected_object_ids: Vec<String> = self
+            .selected_indices()
+            .into_iter()
+            .filter_map(|idx| self.object_ids.get(idx).map(|id| id.0.clone()))
+            .collect();
         let status = LiveEditorStatus {
             version: 1,
             pid: std::process::id(),
@@ -160,6 +238,11 @@ impl App {
                 .as_ref()
                 .map(|p| p.display().to_string()),
             selected_object_id,
+            selected_object_ids,
+            gizmo_mode: self.gizmo_mode,
+            gizmo_snap: self.gizmo_snap,
+            split_view: self.split_views(),
+            object_count: self.instances.len(),
             camera: self.camera.clone(),
             frame_attribution: Some(self.frame_attribution.snapshot()),
         };
@@ -169,6 +252,242 @@ impl App {
             .map_err(|e| format!("save live status: {e}"))?;
         self.live_bridge.status_path = Some(status_path);
         Ok(())
+    }
+
+    fn service_live_command_requests(
+        &mut self,
+        dir: &Path,
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        let cmd_dir = dir.join("commands");
+        let Ok(entries) = fs::read_dir(&cmd_dir) else {
+            return Ok(false);
+        };
+        let rep_dir = dir.join("replies");
+        let mut any = false;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|e| e != "json") {
+                continue;
+            }
+            let Ok(raw) = fs::read(&path) else {
+                continue;
+            };
+            let _ = fs::remove_file(&path);
+            let Ok(req) = serde_json::from_slice::<LiveCommandRequest>(&raw) else {
+                continue;
+            };
+            if !valid_request_id(&req.request_id) {
+                continue;
+            }
+            any = true;
+            fs::create_dir_all(&rep_dir)?;
+            let outcome = self.execute_live_command(req.command);
+            let reply = match outcome {
+                Ok(data) => LiveCommandReply {
+                    request_id: req.request_id.clone(),
+                    ok: true,
+                    error: None,
+                    data: Some(data),
+                    frames: self.frames,
+                    playing: self.play.playing.is_some(),
+                    simulation_ticks: self.play.simulation_ticks,
+                },
+                Err(err) => LiveCommandReply {
+                    request_id: req.request_id.clone(),
+                    ok: false,
+                    error: Some(err.to_string()),
+                    data: None,
+                    frames: self.frames,
+                    playing: self.play.playing.is_some(),
+                    simulation_ticks: self.play.simulation_ticks,
+                },
+            };
+            let rep_path = rep_dir.join(format!("{}.reply.json", req.request_id));
+            if let Ok(bytes) = serde_json::to_vec(&reply) {
+                let _ = voxy_assets::save_atomic_file(&rep_path, &bytes, MAX_STATUS_BYTES);
+            }
+        }
+        Ok(any)
+    }
+
+    fn execute_live_command(
+        &mut self,
+        cmd: LiveCommandPayload,
+    ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        match cmd {
+            LiveCommandPayload::Select { object_ids } => self.live_cmd_select(object_ids),
+            LiveCommandPayload::FocusBounds => {
+                self.focus_selected_bounds()?;
+                self.panel_cache = None;
+                Ok(serde_json::json!({ "camera": self.camera }))
+            }
+            LiveCommandPayload::SetCamera { camera } => {
+                if !camera.valid() {
+                    return Err("invalid editor camera parameters".into());
+                }
+                self.camera = camera;
+                self.panel_cache = None;
+                Ok(serde_json::json!({ "camera": self.camera }))
+            }
+            LiveCommandPayload::SetGizmo {
+                mode,
+                snap_enabled,
+                translation_step,
+                angle_step_degrees,
+                scale_step,
+            } => Ok(self.live_cmd_set_gizmo(
+                mode,
+                snap_enabled,
+                translation_step,
+                angle_step_degrees,
+                scale_step,
+            )),
+            LiveCommandPayload::SetSplitView { enabled } => self.live_cmd_set_split_view(enabled),
+            LiveCommandPayload::ReloadScene { scene_path } => self.live_cmd_reload(scene_path),
+            LiveCommandPayload::SaveScene => {
+                if self.play.playing.is_some() {
+                    return Err("stop Play before saving authoring scene".into());
+                }
+                self.save_authoring()?;
+                Ok(serde_json::json!({
+                    "saved": true,
+                    "scenePath": self.authoring.scene_path.as_ref().map(|p| p.display().to_string()),
+                }))
+            }
+            LiveCommandPayload::Undo => self.live_cmd_history(true),
+            LiveCommandPayload::Redo => self.live_cmd_history(false),
+            LiveCommandPayload::SetPlay { playing } => {
+                if (self.play.playing.is_some()) != playing {
+                    self.toggle_play()?;
+                }
+                Ok(serde_json::json!({
+                    "playing": self.play.playing.is_some(),
+                    "simulationTicks": self.play.simulation_ticks,
+                }))
+            }
+        }
+    }
+
+    fn live_cmd_select(
+        &mut self,
+        object_ids: Vec<String>,
+    ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        if object_ids.is_empty() {
+            self.extra_selected.clear();
+        } else {
+            let ids: Vec<voxy_scene::ObjectId> =
+                object_ids.into_iter().map(voxy_scene::ObjectId).collect();
+            self.select_object_ids(&ids);
+        }
+        self.panel_cache = None;
+        self.update_edit_title();
+        let selected: Vec<String> = self
+            .selected_indices()
+            .into_iter()
+            .filter_map(|idx| self.object_ids.get(idx).map(|id| id.0.clone()))
+            .collect();
+        Ok(serde_json::json!({ "selectedObjectIds": selected }))
+    }
+
+    fn live_cmd_set_gizmo(
+        &mut self,
+        mode: Option<crate::gizmo::GizmoMode>,
+        snap_enabled: Option<bool>,
+        translation_step: Option<f32>,
+        angle_step_degrees: Option<f32>,
+        scale_step: Option<f32>,
+    ) -> serde_json::Value {
+        if let Some(m) = mode {
+            self.gizmo_mode = m;
+        }
+        if let Some(en) = snap_enabled {
+            self.gizmo_snap.enabled = en;
+        }
+        if let Some(step) = translation_step
+            && step.is_finite()
+            && (0.001..=100.0).contains(&step)
+        {
+            self.gizmo_snap.translation_step = step;
+        }
+        if let Some(deg) = angle_step_degrees
+            && deg.is_finite()
+            && (0.5..=180.0).contains(&deg)
+        {
+            self.gizmo_snap.angle_step_rad = deg.to_radians();
+        }
+        if let Some(step) = scale_step
+            && step.is_finite()
+            && (0.001..=100.0).contains(&step)
+        {
+            self.gizmo_snap.scale_step = step;
+        }
+        self.panel_cache = None;
+        self.update_edit_title();
+        serde_json::json!({
+            "gizmoMode": self.gizmo_mode,
+            "gizmoSnap": self.gizmo_snap,
+        })
+    }
+
+    fn live_cmd_set_split_view(
+        &mut self,
+        enabled: bool,
+    ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        if self.play.playing.is_some() {
+            return Err("cannot toggle split view while Play is active".into());
+        }
+        if enabled && self.secondary_camera.is_none() {
+            let mut other = self.camera.clone();
+            other.legacy = false;
+            other.perspective = !self.camera.perspective;
+            self.secondary_camera = Some(other);
+        } else if !enabled {
+            self.secondary_camera = None;
+            self.active_view = 0;
+        }
+        if let Some(graphics) = &mut self.graphics {
+            graphics.lod_history.clear();
+        }
+        if let Some(panels) = &mut self.panels {
+            panels.invalidate_presentation();
+        }
+        self.update_edit_title();
+        Ok(serde_json::json!({ "splitView": self.split_views() }))
+    }
+
+    fn live_cmd_reload(
+        &mut self,
+        scene_path: Option<String>,
+    ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        if self.play.playing.is_some() {
+            return Err("stop Play before reloading authoring scene".into());
+        }
+        if let Some(rel) = scene_path {
+            let root = self.authoring.authoring_project.root().to_path_buf();
+            let resolved = crate::mcp::state::resolve_project_rel(&root, &rel, true)?;
+            self.authoring.scene_path = Some(resolved);
+        }
+        self.load_authoring()?;
+        Ok(serde_json::json!({
+            "reloaded": true,
+            "scenePath": self.authoring.scene_path.as_ref().map(|p| p.display().to_string()),
+            "objectCount": self.instances.len(),
+        }))
+    }
+
+    fn live_cmd_history(
+        &mut self,
+        undo: bool,
+    ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        if self.play.playing.is_some() {
+            let verb = if undo { "undo" } else { "redo" };
+            return Err(format!("cannot {verb} authoring while Play is active").into());
+        }
+        let changed = self.authoring.step_history(undo)?;
+        if changed {
+            self.restore_authoring()?;
+        }
+        Ok(serde_json::json!({ "changed": changed, "objectCount": self.instances.len() }))
     }
 
     fn service_live_capture_requests(

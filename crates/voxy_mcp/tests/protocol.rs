@@ -635,37 +635,80 @@ fn streamable_http_caps_sessions_and_connections() {
     let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
     let accept = [("Accept", "application/json, text/event-stream")];
 
-    let mut first_session = None;
+    let session_of = |headers: Vec<(String, String)>| {
+        headers
+            .into_iter()
+            .find(|(k, _)| k == "mcp-session-id")
+            .unwrap()
+            .1
+    };
+    let delete = |session: &str| {
+        send_http(
+            addr,
+            "DELETE",
+            &[
+                ("Mcp-Session-Id", session),
+                ("MCP-Protocol-Version", "2025-06-18"),
+            ],
+            None,
+        )
+        .0
+    };
+
+    let mut sessions = Vec::new();
     for _ in 0..32 {
         let (status, headers, _) = send_http(addr, "POST", &accept, Some(init));
         assert_eq!(status, 200);
-        first_session.get_or_insert_with(|| {
-            headers
-                .into_iter()
-                .find(|(k, _)| k == "mcp-session-id")
-                .unwrap()
-                .1
-        });
+        sessions.push(session_of(headers));
     }
-    let (status, _, _) = send_http(addr, "POST", &accept, Some(init));
-    assert_eq!(
-        status, 503,
-        "initialize past the session cap must be refused"
-    );
 
-    let session = first_session.unwrap();
-    let (status, _, _) = send_http(
-        addr,
-        "DELETE",
-        &[
-            ("Mcp-Session-Id", &session),
-            ("MCP-Protocol-Version", "2025-06-18"),
-        ],
-        None,
-    );
-    assert_eq!(status, 200);
+    // Abandoned sessions must not pin the cap: the least recently used idle
+    // one is closed to admit a new client.
+    let (status, headers, _) = send_http(addr, "POST", &accept, Some(init));
+    assert_eq!(status, 200, "an idle session is evicted at the cap");
+    let abandoned = sessions.remove(0);
+    sessions.push(session_of(headers));
+    assert_eq!(delete(&abandoned), 404, "the oldest session was evicted");
+
+    // Sessions with an open event stream are in use and are never evicted.
+    let streams: Vec<TcpStream> = sessions
+        .iter()
+        .map(|session| {
+            let mut stream = TcpStream::connect(addr).unwrap();
+            stream
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            write!(
+                stream,
+                "GET /mcp HTTP/1.1\r\nHost: {addr}\r\nAccept: text/event-stream\r\nMcp-Session-Id: {session}\r\nMCP-Protocol-Version: 2025-06-18\r\n\r\n"
+            )
+            .unwrap();
+            let mut first = [0_u8; 12];
+            stream.read_exact(&mut first).unwrap();
+            assert_eq!(&first, b"HTTP/1.1 200");
+            stream
+        })
+        .collect();
+    let (status, _, _) = send_http(addr, "POST", &accept, Some(init));
+    assert_eq!(status, 503, "no session is idle, so initialize is refused");
+    for session in &sessions {
+        let (status, _, _) = send_http(
+            addr,
+            "POST",
+            &[
+                ("Accept", "application/json"),
+                ("Mcp-Session-Id", session),
+                ("MCP-Protocol-Version", "2025-06-18"),
+            ],
+            Some(r#"{"jsonrpc":"2.0","id":2,"method":"ping"}"#),
+        );
+        assert_eq!(status, 200, "busy sessions survive a refused initialize");
+    }
+
+    assert_eq!(delete(&sessions[0]), 200);
     let (status, _, _) = send_http(addr, "POST", &accept, Some(init));
     assert_eq!(status, 200, "a deleted session frees its slot");
+    drop(streams);
 
     // Idle sockets that never finish a request hold connection slots.
     let idle: Vec<TcpStream> = (0..64).map(|_| TcpStream::connect(addr).unwrap()).collect();

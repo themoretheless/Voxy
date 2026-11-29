@@ -13,7 +13,7 @@ use voxy_mcp::{
     CallToolResult, CompleteParams, CompletionValues, ContentBlock, GetPromptResult,
     MutableMcpHandler, MutexMcpHandler, PromptArgument, PromptDef, PromptMessage, RequestContext,
     ResourceContents, ResourceDef, ResourceTemplateDef, RpcError, ServerConfig, ToolAnnotations,
-    ToolDef, base64_encode, parse_transport_args, serve,
+    ToolDef, base64_encode, extract_codemode_flag, parse_transport_args, serve_maybe_codemode,
 };
 
 const WAYPOINTS: [&str; 9] = [
@@ -405,9 +405,13 @@ impl MutableMcpHandler for Server {
         }
         .map_err(|e| e.to_string())?;
         ctx.notify_resource_updated("voxy://street/state");
+        let structured_content = blocks.iter().find_map(|b| match b {
+            ContentBlock::Text { text } => serde_json::from_str::<Value>(text).ok(),
+            _ => None,
+        });
         Ok(CallToolResult {
             content: blocks,
-            structured_content: None,
+            structured_content,
             is_error: false,
         })
     }
@@ -920,10 +924,11 @@ fn png(image: &RgbImage, max_width: u32) -> Result<ContentBlock, Failure> {
 
 fn main() -> Result<(), Failure> {
     let (mode, rest) = parse_transport_args(std::env::args().skip(1))?;
+    let (codemode, rest) = extract_codemode_flag(rest);
     if !rest.is_empty() {
         return Err(format!("unexpected arguments: {}", rest.join(" ")).into());
     }
     let handler = Arc::new(MutexMcpHandler::new(Server::default()));
-    serve(handler, mode)?;
+    serve_maybe_codemode(handler, mode, codemode)?;
     Ok(())
 }

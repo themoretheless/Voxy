@@ -73,6 +73,8 @@ mod imported_environment;
 pub use imported_environment::{ImportedEnvironment, ImportedEnvironmentError};
 mod hdr_probe;
 pub use hdr_probe::HdrPixelProbe;
+mod surface_capture;
+pub use surface_capture::SurfaceFrameCapture;
 mod hdr_asset;
 pub use hdr_asset::{HdrImageAsset, HdrImageError, linear_to_pq_st2084, pq_st2084_to_linear};
 mod image_asset;

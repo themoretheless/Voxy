@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 pub const LATEST_PROTOCOL_VERSION: &str = "2025-06-18";
-pub const SUPPORTED_PROTOCOL_VERSIONS: &[&str] = &["2025-06-18", "2025-03-26", "2024-11-05"];
+pub const SUPPORTED_PROTOCOL_VERSIONS: &[&str] =
+    &["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 pub const DEFAULT_PAGE_SIZE: usize = 50;
 
 pub const PARSE_ERROR: i64 = -32700;
@@ -470,6 +471,56 @@ pub fn base64_encode(bytes: &[u8]) -> String {
         }
     }
     out
+}
+
+pub fn base64_decode(encoded: &str) -> Result<Vec<u8>, String> {
+    let filtered: Vec<u8> = encoded
+        .bytes()
+        .filter(|b| !b.is_ascii_whitespace())
+        .collect();
+    if !filtered.len().is_multiple_of(4) {
+        return Err("invalid base64 length".to_owned());
+    }
+    let mut out = Vec::with_capacity(filtered.len() / 4 * 3);
+    for chunk in filtered.chunks_exact(4) {
+        let vals = [
+            b64_sextet(chunk[0])?,
+            b64_sextet(chunk[1])?,
+            if chunk[2] == b'=' {
+                0
+            } else {
+                b64_sextet(chunk[2])?
+            },
+            if chunk[3] == b'=' {
+                0
+            } else {
+                b64_sextet(chunk[3])?
+            },
+        ];
+        let triple = (u32::from(vals[0]) << 18)
+            | (u32::from(vals[1]) << 12)
+            | (u32::from(vals[2]) << 6)
+            | u32::from(vals[3]);
+        out.push(((triple >> 16) & 0xFF) as u8);
+        if chunk[2] != b'=' {
+            out.push(((triple >> 8) & 0xFF) as u8);
+        }
+        if chunk[3] != b'=' {
+            out.push((triple & 0xFF) as u8);
+        }
+    }
+    Ok(out)
+}
+
+fn b64_sextet(b: u8) -> Result<u8, String> {
+    match b {
+        b'A'..=b'Z' => Ok(b - b'A'),
+        b'a'..=b'z' => Ok(b - b'a' + 26),
+        b'0'..=b'9' => Ok(b - b'0' + 52),
+        b'+' | b'-' => Ok(62),
+        b'/' | b'_' => Ok(63),
+        _ => Err(format!("invalid base64 character `{}`", b as char)),
+    }
 }
 
 #[must_use]

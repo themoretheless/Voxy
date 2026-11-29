@@ -643,7 +643,8 @@ impl SceneSurface {
             .pixel_probe
             .as_ref()
             .is_some_and(|(_, _, id)| id.is_none());
-        if has_overlays || has_probe {
+        let has_capture = self.has_unsubmitted_frame_capture();
+        if has_overlays || has_probe || has_capture {
             let mut post_encoder = self
                 .device
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -653,9 +654,15 @@ impl SceneSurface {
             if has_probe {
                 self.encode_pixel_probe(&mut post_encoder, &frame.texture)?;
             }
+            if has_capture {
+                self.encode_frame_capture(&mut post_encoder, &frame.texture)?;
+            }
             self.queue.submit([post_encoder.finish()]);
             if has_probe {
                 self.submit_pixel_probe(frame_id);
+            }
+            if has_capture {
+                self.submit_frame_capture(frame_id);
             }
         }
         self.queue.present(frame);

@@ -1,7 +1,10 @@
-//! Shared MCP `2025-06-18` protocol router and dual transport (`stdio` + loopback `Streamable HTTP`).
+//! Shared MCP `2025-11-25` / `2025-06-18` protocol router, Code Mode, OpenCLI spec generator,
+//! and dual transport (`stdio` + loopback `Streamable HTTP`).
 
+pub mod code_mode;
 pub mod context;
 pub mod http;
+pub mod opencli;
 pub mod pagination;
 pub mod router;
 pub mod stdio;
@@ -12,15 +15,26 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::{Arc, Mutex};
 
+pub use code_mode::{
+    CODEMODE_GUIDE_URI, CODEMODE_PROMPT_NAME, CODEMODE_RUSH_URI, CODEMODE_TYPES_URI, CodeLanguage,
+    CodeModeHandler, ExecuteOptions, ExecuteReport, SearchOptions, SessionStash, check_rush_syntax,
+    execute_code, search_catalog,
+};
 pub use context::{NoopSink, NotificationScope, OutboundSink, RequestContext, SessionControls};
 pub use http::{HttpServer, serve_http};
+pub use opencli::{
+    OPENCLI_SPEC_VERSION, OpenCliArgument, OpenCliArity, OpenCliChoice, OpenCliCommand,
+    OpenCliConventions, OpenCliDocument, OpenCliInfo, OpenCliOption, build_opencli_document,
+    schema_to_opencli_options,
+};
 pub use router::{DispatchOutcome, McpHandler, Router, RpcError};
 pub use stdio::{serve_stdio, serve_streams};
 pub use types::{
     CallToolResult, CompleteParams, CompletionRef, CompletionValues, ContentBlock,
     DEFAULT_PAGE_SIZE, GetPromptResult, LATEST_PROTOCOL_VERSION, LogLevel, PromptArgument,
     PromptDef, PromptMessage, ResourceContents, ResourceDef, ResourceTemplateDef, Root,
-    SUPPORTED_PROTOCOL_VERSIONS, ServerConfig, ToolAnnotations, ToolDef, base64_encode,
+    SUPPORTED_PROTOCOL_VERSIONS, ServerConfig, ToolAnnotations, ToolDef, base64_decode,
+    base64_encode,
 };
 pub use voxy_core::CancelToken;
 
@@ -67,7 +81,40 @@ where
     Ok((mode, rest))
 }
 
+pub fn extract_codemode_flag(args: Vec<String>) -> (bool, Vec<String>) {
+    let env_enabled = std::env::var("VOXY_MCP_CODEMODE")
+        .ok()
+        .is_some_and(|v| matches!(v.trim(), "1" | "true" | "TRUE" | "yes"));
+    let mut flag = env_enabled;
+    let mut rest = Vec::with_capacity(args.len());
+    for arg in args {
+        if arg == "--codemode" || arg == "--code-mode" {
+            flag = true;
+        } else if arg == "--no-codemode" {
+            flag = false;
+        } else {
+            rest.push(arg);
+        }
+    }
+    (flag, rest)
+}
+
 pub fn serve<H: McpHandler + 'static>(handler: Arc<H>, mode: TransportMode) -> io::Result<()> {
+    serve_maybe_codemode(handler, mode, false)
+}
+
+pub fn serve_maybe_codemode<H: McpHandler + 'static>(
+    handler: Arc<H>,
+    mode: TransportMode,
+    codemode: bool,
+) -> io::Result<()> {
+    if codemode {
+        return serve_raw(Arc::new(CodeModeHandler::new(handler)), mode);
+    }
+    serve_raw(handler, mode)
+}
+
+fn serve_raw<H: McpHandler + 'static>(handler: Arc<H>, mode: TransportMode) -> io::Result<()> {
     match mode {
         TransportMode::Stdio => serve_stdio(handler),
         TransportMode::Http(addr) => {
@@ -84,6 +131,27 @@ pub fn serve_blocking<H: McpHandler + 'static>(
     mode: TransportMode,
     on_http_ready: impl FnOnce(SocketAddr),
 ) -> io::Result<()> {
+    serve_blocking_maybe_codemode(handler, mode, false, on_http_ready)
+}
+
+pub fn serve_blocking_maybe_codemode<H: McpHandler + 'static>(
+    handler: Arc<H>,
+    mode: TransportMode,
+    codemode: bool,
+    on_http_ready: impl FnOnce(SocketAddr),
+) -> io::Result<()> {
+    if codemode {
+        let wrapped = Arc::new(CodeModeHandler::new(handler));
+        return match mode {
+            TransportMode::Stdio => serve_stdio(wrapped),
+            TransportMode::Http(addr) => {
+                let server = HttpServer::spawn(wrapped, addr)?;
+                on_http_ready(server.addr());
+                server.wait();
+                Ok(())
+            }
+        };
+    }
     match mode {
         TransportMode::Stdio => serve_stdio(handler),
         TransportMode::Http(addr) => {

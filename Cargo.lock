@@ -3113,6 +3113,7 @@ dependencies = [
  "blake3",
  "serde",
  "serde_json",
+ "themoretheless-tokenizer-rush",
  "thiserror 2.0.20",
  "voxy_core",
 ]

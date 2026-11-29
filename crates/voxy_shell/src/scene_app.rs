@@ -372,6 +372,15 @@ impl SceneApp {
             }
         }
         if let Some(demo) = &mut self.demo {
+            if let Some((frame_id, captured)) = r.host.take_frame_capture() {
+                demo.presented_frame_captured(frame_id, captured)?;
+            }
+            if !r.host.frame_capture_pending()
+                && demo.wants_live_frame_capture()
+                && let Err(err) = r.host.request_frame_capture()
+            {
+                demo.presented_frame_captured(u64::from(self.frames), Err(err.to_string()))?;
+            }
             demo.prepare(&mut DemoFrame {
                 device: r.host.device(),
                 queue: r.host.queue(),

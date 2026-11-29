@@ -355,11 +355,21 @@ def test_stdio_full_suite(binary: Path, scratch: Path):
                         break
                     time.sleep(0.15)
                 if connected:
+                    cmd_sel = client.call("editor_window_command", {
+                        "command": {"action": "select", "object_ids": ["hero"]},
+                        "timeout_ms": 5000,
+                    })["structuredContent"]
+                    assert cmd_sel["ok"] is True and cmd_sel["data"]["selectedObjectIds"] == ["hero"], cmd_sel
+                    cmd_gizmo = client.call("editor_window_command", {
+                        "command": {"action": "set_gizmo", "snap_enabled": True, "translation_step": 0.25},
+                        "timeout_ms": 5000,
+                    })["structuredContent"]
+                    assert cmd_gizmo["ok"] is True and cmd_gizmo["data"]["gizmoSnap"]["enabled"] is True, cmd_gizmo
                     live = client.call("editor_window_capture", {"timeout_ms": 5000})
                     assert live["structuredContent"]["capture"] == "live_window"
                     live_png = base64.b64decode(next(c for c in live["content"] if c["type"] == "image")["data"])
                     assert live_png[:8] == b"\x89PNG\r\n\x1a\n"
-                    print("live_window capture PASS", live["structuredContent"]["blake3"][:12])
+                    print("live_window command + capture PASS", live["structuredContent"]["blake3"][:12])
                 else:
                     raise RuntimeError(f"voxy_editor live window did not connect in 12s: {ed_proc.stderr.read()}")
             finally:
@@ -488,6 +498,58 @@ def test_streamable_http_suite(binary: Path, scratch: Path):
             proc.wait()
 
 
+def test_codemode_and_opencli_suite(binary: Path, scratch: Path):
+    scratch.mkdir(parents=True, exist_ok=True)
+    proj_dir = scratch / "cm_proj"
+    client = StdioClient(binary, ["--codemode"])
+    try:
+        init = client.request("initialize", {"protocolVersion": "2025-11-25"})["result"]
+        assert init["protocolVersion"] == "2025-11-25", init
+        client.send_raw({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        tools = client.request("tools/list")["result"]["tools"]
+        assert [t["name"] for t in tools] == ["voxy_code_search", "voxy_code_execute"], tools
+
+        search = client.call("voxy_code_search", {"domain": "scene", "include_typescript": True})["structuredContent"]
+        assert search["total_tools"] >= 27 and "function scene_get" in search["typescript"]
+
+        exec_ts = client.call("voxy_code_execute", {
+            "language": "typescript",
+            "input": {"dir": str(proj_dir)},
+            "code": """
+                await tools.project_create({ directory: String(input.dir), name: "CodeMode E2E" });
+                const info = await tools.project_info();
+                const schemas = await tools.component_schemas();
+                await voxy.stash.put("proj.name", info.name);
+                return { name: info.name, count: schemas.count };
+            """,
+        })["structuredContent"]
+        assert exec_ts["result"]["name"] == "CodeMode E2E" and exec_ts["result"]["count"] == 30, exec_ts
+
+        exec_rush = client.call("voxy_code_execute", {
+            "language": "rush",
+            "code": """
+                let saved = stash_get("proj.name")
+                let valid = mcp_call("project_validate", "{}")
+                { saved: json_get(saved, ""), valid: json_bool(valid, "/valid") }
+            """,
+        })["structuredContent"]
+        assert exec_rush["result"]["saved"] == "CodeMode E2E" and exec_rush["result"]["valid"] is True, exec_rush
+    finally:
+        client.close()
+
+    suffix = ".exe" if sys.platform == "win32" else ""
+    voxy_cli = binary.with_name(f"voxy{suffix}")
+    if voxy_cli.is_file():
+        spec_out = scratch / "opencli.json"
+        spec_run = json.loads(subprocess.check_output([str(voxy_cli), "spec", "-o", str(spec_out), "--compact"], text=True))
+        assert spec_run["ok"] is True and spec_out.is_file()
+        chk_run = json.loads(subprocess.check_output([str(voxy_cli), "check", str(proj_dir), "--compact"], text=True))
+        assert chk_run["ok"] is True and chk_run["data"]["valid"] is True
+        png_out = scratch / "cli_shot.png"
+        exp_run = json.loads(subprocess.check_output([str(voxy_cli), "export", str(proj_dir), "-o", str(png_out), "--width", "128", "--height", "128", "--compact"], text=True))
+        assert exp_run["ok"] is True and png_out.read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--profile", default="release")
@@ -501,6 +563,8 @@ def main():
         print("voxy_mcp stdio suite PASS")
         test_streamable_http_suite(binary, scratch / "http")
         print("voxy_mcp Streamable HTTP suite PASS")
+        test_codemode_and_opencli_suite(binary, scratch / "codemode")
+        print("voxy_mcp Code Mode + OpenCLI suite PASS")
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 

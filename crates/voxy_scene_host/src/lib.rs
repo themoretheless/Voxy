@@ -259,6 +259,18 @@ pub trait SceneDemo: std::fmt::Debug {
     fn title(&self, _paused: bool) -> Option<String> {
         None
     }
+    /// Returns true if the demo has a pending live viewer PNG capture request to encode on the next frame.
+    fn wants_live_frame_capture(&mut self) -> bool {
+        false
+    }
+    /// Receives the completed PNG readback of a live presented frame requested via [`Self::wants_live_frame_capture`].
+    fn presented_frame_captured(
+        &mut self,
+        _frame_id: u64,
+        _result: Result<(Vec<u8>, [u32; 2]), String>,
+    ) -> DemoResult {
+        Ok(())
+    }
     /// The smoke run may finish once the frame budget is reached.
     fn smoke_ready(&self) -> bool {
         true

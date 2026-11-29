@@ -171,6 +171,136 @@ pub fn film_state_status(parameters: &Path, id: &str) -> Result<Value, Box<dyn s
         "viewerImageCaptured":false,"wholeBodyCheckpoint":false}),
     )
 }
+
+fn viewer_capture_request_path(parameters: &Path) -> std::path::PathBuf {
+    parameters.with_extension("viewer-capture-request.json")
+}
+
+fn viewer_capture_meta_path(
+    parameters: &Path,
+    id: &str,
+) -> Result<std::path::PathBuf, &'static str> {
+    if id.is_empty()
+        || id.len() > 128
+        || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    {
+        return Err("invalid viewer capture request id");
+    }
+    Ok(parameters.with_extension(format!("viewer-capture-{id}.meta.json")))
+}
+
+fn viewer_capture_png_path(
+    parameters: &Path,
+    id: &str,
+) -> Result<std::path::PathBuf, &'static str> {
+    if id.is_empty()
+        || id.len() > 128
+        || !id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+    {
+        return Err("invalid viewer capture request id");
+    }
+    Ok(parameters.with_extension(format!("viewer-capture-{id}.png")))
+}
+
+/// Request one live PNG capture of the next presented viewer surface frame.
+pub fn request_viewer_capture(parameters: &Path) -> Result<Value, Box<dyn std::error::Error>> {
+    let id = format!(
+        "view-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)?
+            .as_nanos()
+    );
+    atomic_json(
+        &viewer_capture_request_path(parameters),
+        &json!({"requestId":id,"requestedAtUnixSeconds":now()}),
+    )?;
+    Ok(json!({"requestId":id,"status":"pending","capture":"live_viewer"}))
+}
+
+pub fn pending_viewer_capture(parameters: &Path) -> Option<String> {
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(viewer_capture_request_path(parameters)).ok()?)
+            .ok()?;
+    let id = request["requestId"].as_str()?;
+    let meta = viewer_capture_meta_path(parameters, id).ok()?;
+    (!meta.exists()).then(|| id.to_owned())
+}
+
+pub fn publish_viewer_capture(
+    parameters: &Path,
+    id: &str,
+    applied: &Value,
+    simulation_time: f64,
+    frame: u64,
+    result: Result<(Vec<u8>, [u32; 2]), String>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    if !simulation_time.is_finite() || simulation_time < 0. || !applied.is_object() {
+        return Err("invalid viewer capture metadata".into());
+    }
+    let meta_out = viewer_capture_meta_path(parameters, id)?;
+    if meta_out.exists() {
+        return Ok(());
+    }
+    let meta = match result {
+        Ok((png, [width, height])) => {
+            let png_out = viewer_capture_png_path(parameters, id)?;
+            let tmp_png = png_out.with_extension(format!("{}.tmp", std::process::id()));
+            std::fs::write(&tmp_png, &png)?;
+            std::fs::rename(&tmp_png, &png_out)?;
+            let blake3_hex = blake3::hash(&png).to_hex().to_string();
+            json!({
+                "requestId": id,
+                "status": "ready",
+                "capture": "live_viewer",
+                "liveViewerCapture": true,
+                "frame": frame,
+                "simulationTime": simulation_time,
+                "width": width,
+                "height": height,
+                "bytes": png.len(),
+                "blake3": blake3_hex,
+                "pngPath": png_out,
+                "parameters": applied,
+                "viewerPid": std::process::id(),
+                "capturedAtUnixSeconds": now(),
+            })
+        }
+        Err(error) => json!({
+            "requestId": id,
+            "status": "error",
+            "error": error,
+            "frame": frame,
+            "viewerPid": std::process::id(),
+            "capturedAtUnixSeconds": now(),
+        }),
+    };
+    atomic_json(&meta_out, &meta)
+}
+
+pub fn viewer_capture_status(
+    parameters: &Path,
+    id: &str,
+) -> Result<(Value, Option<Vec<u8>>), Box<dyn std::error::Error>> {
+    let meta_out = viewer_capture_meta_path(parameters, id)?;
+    if !meta_out.exists() {
+        let pending = pending_viewer_capture(parameters).as_deref() == Some(id);
+        return Ok((
+            json!({"requestId":id,"status":if pending {"pending"} else {"unknownOrSuperseded"}}),
+            None,
+        ));
+    }
+    let meta: Value = serde_json::from_slice(&std::fs::read(&meta_out)?)?;
+    if meta["requestId"] != id {
+        return Err("viewer capture request id mismatch".into());
+    }
+    if meta["status"] == "ready" {
+        let png_out = viewer_capture_png_path(parameters, id)?;
+        let png = std::fs::read(&png_out)?;
+        return Ok((meta, Some(png)));
+    }
+    Ok((meta, None))
+}
 #[cfg(test)]
 mod tests {
     #[test]

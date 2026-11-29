@@ -45,6 +45,9 @@ struct HttpSession<H> {
     id: String,
     router: Arc<Router<H>>,
     terminated: AtomicBool,
+    /// Value of the server-wide use counter at the last lookup; the smallest
+    /// one marks the least recently used session.
+    last_used: AtomicU64,
     event_seq: AtomicU64,
     subscriber_seq: AtomicU64,
     history: Mutex<VecDeque<SseEvent>>,
@@ -53,11 +56,12 @@ struct HttpSession<H> {
 }
 
 impl<H: McpHandler> HttpSession<H> {
-    fn new(id: String, handler: Arc<H>) -> Self {
+    fn new(id: String, handler: Arc<H>, last_used: u64) -> Self {
         Self {
             id,
             router: Arc::new(Router::new(handler)),
             terminated: AtomicBool::new(false),
+            last_used: AtomicU64::new(last_used),
             event_seq: AtomicU64::new(0),
             subscriber_seq: AtomicU64::new(0),
             history: Mutex::new(VecDeque::with_capacity(MAX_HISTORY_EVENTS)),
@@ -231,38 +235,56 @@ struct ServerState<H> {
     handler: Arc<H>,
     sessions: Mutex<HashMap<String, Arc<HttpSession<H>>>>,
     session_seq: AtomicU64,
+    use_seq: AtomicU64,
     shutdown: AtomicBool,
     connections: AtomicUsize,
 }
 
 impl<H: McpHandler> ServerState<H> {
-    fn session_count(&self) -> usize {
-        self.sessions.lock().map_or(usize::MAX, |guard| guard.len())
+    fn next_use(&self) -> u64 {
+        self.use_seq.fetch_add(1, Ordering::Relaxed) + 1
     }
 
-    fn create_session(&self) -> Arc<HttpSession<H>> {
+    /// Registers a new session. At the cap, the least recently used session
+    /// that nothing is working on is closed to make room: clients that vanish
+    /// without a DELETE would otherwise pin their slots until restart. Returns
+    /// `None` only when every session has a request or stream in progress.
+    fn create_session(&self) -> Option<Arc<HttpSession<H>>> {
         let seq = self.session_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
         let seed = format!("voxy-mcp:{}:{seq}:{nanos}", std::process::id());
         let session_id = blake3::hash(seed.as_bytes()).to_hex()[..32].to_owned();
+        let mut guard = self.sessions.lock().ok()?;
+        if guard.len() >= MAX_SESSIONS {
+            // Lookups clone the `Arc` under this lock, so a count of one means
+            // no request handler or event stream holds the session.
+            let idle = guard
+                .values()
+                .filter(|s| Arc::strong_count(s) == 1)
+                .min_by_key(|s| s.last_used.load(Ordering::Relaxed))
+                .map(|s| s.id.clone())?;
+            if let Some(evicted) = guard.remove(&idle) {
+                evicted.terminated.store(true, Ordering::Release);
+            }
+        }
         let session = Arc::new(HttpSession::new(
             session_id.clone(),
             Arc::clone(&self.handler),
+            self.next_use(),
         ));
-        if let Ok(mut guard) = self.sessions.lock() {
-            guard.insert(session_id, Arc::clone(&session));
-        }
-        session
+        guard.insert(session_id, Arc::clone(&session));
+        Some(session)
     }
 
     fn get_session(&self, id: &str) -> Option<Arc<HttpSession<H>>> {
         let guard = self.sessions.lock().ok()?;
-        guard
+        let session = guard
             .get(id)
-            .filter(|s| !s.terminated.load(Ordering::Acquire))
-            .cloned()
+            .filter(|s| !s.terminated.load(Ordering::Acquire))?;
+        session.last_used.store(self.next_use(), Ordering::Relaxed);
+        Some(Arc::clone(session))
     }
 
     fn delete_session(&self, id: &str) -> bool {
@@ -305,6 +327,7 @@ impl<H: McpHandler + 'static> HttpServer<H> {
             handler,
             sessions: Mutex::new(HashMap::new()),
             session_seq: AtomicU64::new(0),
+            use_seq: AtomicU64::new(0),
             shutdown: AtomicBool::new(false),
             connections: AtomicUsize::new(0),
         });
@@ -658,7 +681,7 @@ fn parse_post_json(req: &ParsedRequest, stream: &mut TcpStream) -> Option<Value>
             return None;
         }
     };
-    if !msg.is_object() {
+    if !msg.is_object() && msg.as_array().is_none_or(Vec::is_empty) {
         let err = jsonrpc_error(Value::Null, INVALID_REQUEST, "Invalid Request");
         let _ = write_json_response(stream, "400 Bad Request", None, &err);
         return None;
@@ -684,6 +707,10 @@ fn handle_post<H: McpHandler + 'static>(
     let Some(msg) = parse_post_json(req, stream) else {
         return;
     };
+    if let Some(batch) = msg.as_array() {
+        handle_post_batch(req, stream, state, batch, accepts_sse, prefers_sse);
+        return;
+    }
     let obj = msg.as_object().expect("validated JSON object");
     if !obj.contains_key("method") && obj.contains_key("id") {
         match require_session(req, state) {
@@ -698,16 +725,15 @@ fn handle_post<H: McpHandler + 'static>(
         return;
     }
     if obj.get("method").and_then(Value::as_str) == Some("initialize") && obj.contains_key("id") {
-        if state.session_count() >= MAX_SESSIONS {
+        let Some(session) = state.create_session() else {
             let body = jsonrpc_error(
                 obj.get("id").cloned().unwrap_or(Value::Null),
                 INVALID_REQUEST,
-                "too many open sessions; DELETE an unused session first",
+                "too many busy sessions; retry later or DELETE one",
             );
             let _ = write_json_response(stream, "503 Service Unavailable", None, &body);
             return;
-        }
-        let session = state.create_session();
+        };
         let sink: Arc<dyn OutboundSink> =
             Arc::new(PostSink::new(Arc::clone(&session), false, None));
         match session.router.dispatch(&msg, &sink) {
@@ -738,6 +764,58 @@ fn handle_post<H: McpHandler + 'static>(
         stream,
         session,
         msg,
+        accepts_sse && prefers_sse,
+        accepts_sse,
+    );
+}
+
+fn handle_post_batch<H: McpHandler + 'static>(
+    req: &ParsedRequest,
+    stream: &mut TcpStream,
+    state: &Arc<ServerState<H>>,
+    batch: &[Value],
+    accepts_sse: bool,
+    prefers_sse: bool,
+) {
+    let session = match require_session(req, state) {
+        Ok(s) => s,
+        Err((status, body)) => {
+            let _ = write_simple_response(stream, status, "application/json", body.as_bytes());
+            return;
+        }
+    };
+    let mut remainder = Vec::with_capacity(batch.len());
+    let mut has_requests = false;
+    for item in batch {
+        if let Some(obj) = item.as_object() {
+            if !obj.contains_key("method") && obj.contains_key("id") {
+                session.deliver_client_response(item.clone());
+                continue;
+            }
+            if obj.contains_key("id") {
+                has_requests = true;
+            }
+        } else {
+            has_requests = true;
+        }
+        remainder.push(item.clone());
+    }
+    if remainder.is_empty() {
+        let _ = write_simple_response(stream, "202 Accepted", "application/json", b"");
+        return;
+    }
+    let payload = Value::Array(remainder);
+    if !has_requests {
+        let sink: Arc<dyn OutboundSink> =
+            Arc::new(PostSink::new(Arc::clone(&session), false, None));
+        let _ = session.router.dispatch(&payload, &sink);
+        let _ = write_simple_response(stream, "202 Accepted", "application/json", b"");
+        return;
+    }
+    dispatch_post_request(
+        stream,
+        session,
+        payload,
         accepts_sse && prefers_sse,
         accepts_sse,
     );

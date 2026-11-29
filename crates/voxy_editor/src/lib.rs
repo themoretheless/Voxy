@@ -67,6 +67,7 @@ mod locomotion;
 #[cfg(test)]
 mod locomotion_tests;
 pub mod mcp;
+pub mod opencli;
 pub use locomotion::ModelLocomotion;
 mod lod_smoke;
 pub use lod_smoke::lod_transition_with_hysteresis;

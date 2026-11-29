@@ -7,7 +7,8 @@ use voxy_demos::body_parameters::BodyParameters;
 use voxy_mcp::{
     CallToolResult, CompleteParams, CompletionValues, ContentBlock, GetPromptResult,
     MutableMcpHandler, MutexMcpHandler, PromptArgument, PromptDef, PromptMessage, RequestContext,
-    ResourceContents, ResourceDef, RpcError, ServerConfig, ToolDef, parse_transport_args, serve,
+    ResourceContents, ResourceDef, RpcError, ServerConfig, ToolDef, base64_encode,
+    extract_codemode_flag, parse_transport_args, serve_maybe_codemode,
 };
 fn parameter_schema() -> Value {
     let mut properties = serde_json::Map::new();
@@ -83,9 +84,19 @@ fn tools() -> Vec<ToolDef> {
             "model_status",
             "Check fresh renderer acknowledgement of saved body, view and enabled film settings",
         ),
+        (
+            "viewer_capture_request",
+            "Request a live PNG framebuffer capture from the next presented surface_film / female_motion viewer frame",
+        ),
+        (
+            "viewer_capture_get",
+            "Read or wait for a live viewer PNG capture by requestId",
+        ),
     ] {
         let schema = if name == "film_state_get" {
             json!({"type":"object","properties":{"requestId":{"type":"string"}},"required":["requestId"],"additionalProperties":false})
+        } else if name == "viewer_capture_get" {
+            json!({"type":"object","properties":{"requestId":{"type":"string"},"timeout_ms":{"type":"integer","minimum":0,"maximum":15000,"default":0}},"required":["requestId"],"additionalProperties":false})
         } else if name == "model_snapshot" {
             json!({"type":"object","properties":{"includeFilm":{"type":"boolean","default":false,"description":"Render saved film settings with a fresh 0.05 ml demo deposit; does not capture live liquid state"}},"additionalProperties":false})
         } else {
@@ -226,12 +237,15 @@ fn call(path: &Path, params: &Value) -> Result<Value, Box<dyn std::error::Error>
     if object.keys().any(|k| {
         !((name == "model_update" && k == "parameters")
             || ((name == "film_update" || name == "view_update") && k == "settings")
-            || (name == "model_snapshot" && k == "includeFilm"))
+            || (name == "model_snapshot" && k == "includeFilm")
+            || (name == "viewer_capture_get" && (k == "requestId" || k == "timeout_ms")))
             && !(name == "film_state_get" && k == "requestId")
     }) {
         return Err("unknown tool argument".into());
     }
     let value = match name {
+        "viewer_capture_request" => voxy_demos::model_presentation::request_viewer_capture(path)?,
+        "viewer_capture_get" => return viewer_capture_get(path, &args),
         "film_state_request" => voxy_demos::model_presentation::request_film_state(path)?,
         "film_state_get" => voxy_demos::model_presentation::film_state_status(
             path,
@@ -299,6 +313,24 @@ fn call(path: &Path, params: &Value) -> Result<Value, Box<dyn std::error::Error>
     Ok(
         json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent":value,"isError":false}),
     )
+}
+fn viewer_capture_get(path: &Path, args: &Value) -> Result<Value, Box<dyn std::error::Error>> {
+    let req_id = args["requestId"].as_str().ok_or("requestId is required")?;
+    let timeout_ms = args.get("timeout_ms").and_then(Value::as_u64).unwrap_or(0);
+    let deadline =
+        std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms.min(15_000));
+    let (meta, png_opt) = loop {
+        let (meta, png_opt) = voxy_demos::model_presentation::viewer_capture_status(path, req_id)?;
+        if meta["status"] != "pending" || std::time::Instant::now() >= deadline {
+            break (meta, png_opt);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    };
+    let mut content = vec![json!({"type":"text","text":meta.to_string()})];
+    if let Some(png) = png_opt {
+        content.push(json!({"type":"image","mimeType":"image/png","data":base64_encode(&png)}));
+    }
+    Ok(json!({"content":content,"structuredContent":meta,"isError":false}))
 }
 fn snapshot(path: &Path, include_film: bool) -> Result<Value, Box<dyn std::error::Error>> {
     let parameters = read(path)?;
@@ -574,11 +606,10 @@ impl MutableMcpHandler for ModelServer {
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mode, rest) = parse_transport_args(std::env::args().skip(1))?;
-    let path = PathBuf::from(
-        rest.into_iter()
-            .next()
-            .ok_or("usage: model_mcp /absolute/path/to/body.json [--http 127.0.0.1:port]")?,
-    );
+    let (codemode, rest) = extract_codemode_flag(rest);
+    let path = PathBuf::from(rest.into_iter().next().ok_or(
+        "usage: model_mcp /absolute/path/to/body.json [--codemode] [--http 127.0.0.1:port]",
+    )?);
     if !path.is_absolute() {
         return Err("parameter file path must be absolute".into());
     }
@@ -587,7 +618,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     read(&path)?;
     let handler = Arc::new(MutexMcpHandler::new(ModelServer { path }));
-    serve(handler, mode)?;
+    serve_maybe_codemode(handler, mode, codemode)?;
     Ok(())
 }
 #[cfg(test)]
@@ -877,8 +908,53 @@ mod tests {
                 .as_array()
                 .unwrap()
                 .len(),
-            13
+            15
         );
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn viewer_capture_tools_correlate_live_png_frames() {
+        let directory = std::env::temp_dir().join(format!(
+            "voxy-mcp-viewer-cap-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir(&directory).unwrap();
+        let path = directory.join("body.json");
+        save(&path, BodyParameters::default()).unwrap();
+        let req = call(&path, &json!({"name":"viewer_capture_request"})).unwrap();
+        let req_id = req["structuredContent"]["requestId"].as_str().unwrap();
+        let pending = call(
+            &path,
+            &json!({"name":"viewer_capture_get","arguments":{"requestId":req_id}}),
+        )
+        .unwrap();
+        assert_eq!(pending["structuredContent"]["status"], "pending");
+
+        let fake_png = vec![137u8, 80, 78, 71, 13, 10, 26, 10];
+        voxy_demos::model_presentation::publish_viewer_capture(
+            &path,
+            req_id,
+            &BodyParameters::default().to_json(),
+            3.5,
+            42,
+            Ok((fake_png, [640, 480])),
+        )
+        .unwrap();
+        let ready = call(
+            &path,
+            &json!({"name":"viewer_capture_get","arguments":{"requestId":req_id}}),
+        )
+        .unwrap();
+        assert_eq!(ready["structuredContent"]["status"], "ready");
+        assert_eq!(ready["structuredContent"]["frame"], 42);
+        assert_eq!(ready["structuredContent"]["width"], 640);
+        assert_eq!(ready["structuredContent"]["height"], 480);
+        assert_eq!(ready["content"][1]["type"], "image");
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

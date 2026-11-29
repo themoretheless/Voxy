@@ -49,6 +49,7 @@ pub struct SceneSurface {
     presented_frames: u64,
     acquire_duration: Option<std::time::Duration>,
     pixel_probe: Option<(crate::HdrPixelProbe, [u32; 2], Option<u64>)>,
+    frame_capture: Option<(crate::SurfaceFrameCapture, Option<u64>)>,
 }
 impl SceneSurface {
     /// # Errors
@@ -319,6 +320,7 @@ impl SceneSurface {
             presented_frames: 0,
             acquire_duration: None,
             pixel_probe: None,
+            frame_capture: None,
         })
     }
     /// Enables host timing of surface texture acquisition.
@@ -405,6 +407,82 @@ impl SceneSurface {
             *frame = Some(frame_id);
         }
     }
+
+    /// Request one asynchronous PNG capture of the next successfully presented surface frame.
+    /// Resize cancels pending captures.
+    pub fn request_frame_capture(&mut self) -> Result<(), RendererError> {
+        if self.frame_capture.is_some()
+            || self.config.width == 0
+            || self.config.height == 0
+            || !self
+                .surface
+                .get_capabilities(&self.adapter)
+                .usages
+                .contains(wgpu::TextureUsages::COPY_SRC)
+            || !matches!(
+                self.config.format,
+                wgpu::TextureFormat::Rgba8Unorm
+                    | wgpu::TextureFormat::Rgba8UnormSrgb
+                    | wgpu::TextureFormat::Bgra8Unorm
+                    | wgpu::TextureFormat::Bgra8UnormSrgb
+                    | wgpu::TextureFormat::Rgba16Float
+                    | wgpu::TextureFormat::Rgba32Float
+            )
+        {
+            return Err(RendererError::Scene(crate::SceneError::InvalidTexture));
+        }
+        self.check_device()?;
+        if !self.config.usage.contains(wgpu::TextureUsages::COPY_SRC) {
+            self.config.usage |= wgpu::TextureUsages::COPY_SRC;
+            if self.state != SurfaceState::Suspended {
+                self.surface.configure(&self.device, &self.config);
+            }
+        }
+        self.frame_capture = Some((
+            crate::SurfaceFrameCapture::new(&self.device, self.config.width, self.config.height),
+            None,
+        ));
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn frame_capture_pending(&self) -> bool {
+        self.frame_capture.is_some()
+    }
+
+    /// Poll without waiting; returns `(frame_id, Result<(png_bytes, [width, height]), String>)` once.
+    pub fn take_frame_capture(&mut self) -> Option<(u64, Result<(Vec<u8>, [u32; 2]), String>)> {
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        let (cap, frame) = self.frame_capture.as_ref()?;
+        let frame = (*frame)?;
+        let result = cap.take_result()?;
+        self.frame_capture = None;
+        Some((frame, result))
+    }
+
+    pub(crate) fn encode_frame_capture(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        texture: &wgpu::Texture,
+    ) -> Result<(), RendererError> {
+        if let Some((cap, None)) = &mut self.frame_capture {
+            cap.encode(encoder, texture).map_err(RendererError::Scene)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn submit_frame_capture(&mut self, frame_id: u64) {
+        if let Some((cap, frame @ None)) = &mut self.frame_capture {
+            cap.begin_read();
+            *frame = Some(frame_id);
+        }
+    }
+
+    pub(crate) fn has_unsubmitted_frame_capture(&self) -> bool {
+        self.frame_capture
+            .as_ref()
+            .is_some_and(|(_, id)| id.is_none())
+    }
     /// First reported device failure. Recreate this surface and its GPU resources.
     #[must_use]
     pub fn device_failure(&self) -> Option<&str> {
@@ -437,6 +515,7 @@ impl SceneSurface {
         self.check_device()?;
         validate_size(&self.device, width, height)?;
         self.pixel_probe = None;
+        self.frame_capture = None;
         self.invalidate_temporal_history();
         if width == 0 || height == 0 {
             self.state = SurfaceState::Suspended;
@@ -854,8 +933,11 @@ impl SceneSurface {
         encode(&mut encoder, &view)?;
         self.encode_pixel_probe(&mut encoder, &frame.texture)
             .map_err(E::from)?;
+        self.encode_frame_capture(&mut encoder, &frame.texture)
+            .map_err(E::from)?;
         self.queue.submit([encoder.finish()]);
         self.submit_pixel_probe(frame_id);
+        self.submit_frame_capture(frame_id);
         self.queue.present(frame);
         self.presented_frames = frame_id;
         if suboptimal {

@@ -8,7 +8,7 @@ mod projects_assets;
 mod render;
 mod scene_ops;
 mod schemas;
-mod state;
+pub(crate) mod state;
 
 use serde_json::Value;
 use state::{EngineState, ToolOutcome};
@@ -17,7 +17,8 @@ use std::sync::{Arc, Mutex};
 use voxy_mcp::{
     CallToolResult, CompleteParams, CompletionValues, ContentBlock, DEFAULT_PAGE_SIZE,
     GetPromptResult, LogLevel, McpHandler, PromptDef, RequestContext, ResourceContents,
-    ResourceDef, ResourceTemplateDef, RpcError, ServerConfig, ToolDef, parse_transport_args, serve,
+    ResourceDef, ResourceTemplateDef, RpcError, ServerConfig, ToolDef, extract_codemode_flag,
+    parse_transport_args, serve_maybe_codemode,
 };
 
 #[derive(Debug)]
@@ -138,9 +139,10 @@ impl McpHandler for EngineMcpServer {
                 | "package_export_game" => {
                     play_package::dispatch(&mut guard, ctx, name, arguments)?
                 }
-                "viewport_render_offscreen" | "editor_window_status" | "editor_window_capture" => {
-                    render::dispatch(&mut guard, ctx, name, arguments)?
-                }
+                "viewport_render_offscreen"
+                | "editor_window_status"
+                | "editor_window_capture"
+                | "editor_window_command" => render::dispatch(&mut guard, ctx, name, arguments)?,
                 _ => return Err(format!("unknown tool: {name}")),
             }
         };
@@ -213,6 +215,7 @@ where
 {
     set_stdio_quiet(true);
     let (mode, rest) = parse_transport_args(args)?;
+    let (codemode, rest) = extract_codemode_flag(rest);
     let mut project_path: Option<String> = None;
     let mut page_size: Option<usize> = None;
     let mut iter = rest.into_iter();
@@ -226,7 +229,7 @@ where
             }
             "--help" | "-h" => {
                 eprintln!(
-                    "usage: voxy_mcp [project.voxy] [--http 127.0.0.1:port | --http-port port] [--page-size N]"
+                    "usage: voxy_mcp [project.voxy] [--codemode] [--http 127.0.0.1:port | --http-port port] [--page-size N]"
                 );
                 return Ok(());
             }
@@ -238,7 +241,7 @@ where
         project_path.as_deref().map(Path::new),
         page_size,
     )?);
-    serve(server, mode)?;
+    serve_maybe_codemode(server, mode, codemode)?;
     Ok(())
 }
 

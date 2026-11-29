@@ -175,6 +175,9 @@ impl<H: McpHandler> Router<H> {
 
     #[must_use]
     pub fn dispatch(&self, message: &Value, sink: &Arc<dyn OutboundSink>) -> DispatchOutcome {
+        if let Some(batch) = message.as_array() {
+            return self.dispatch_batch(batch, sink);
+        }
         let Some(object) = message.as_object() else {
             return DispatchOutcome::Reply(jsonrpc_error(
                 Value::Null,
@@ -229,6 +232,35 @@ impl<H: McpHandler> Router<H> {
             guard.remove(&key);
         }
         outcome
+    }
+
+    fn dispatch_batch(&self, batch: &[Value], sink: &Arc<dyn OutboundSink>) -> DispatchOutcome {
+        if batch.is_empty() || batch.len() > 64 {
+            return DispatchOutcome::Reply(jsonrpc_error(
+                Value::Null,
+                INVALID_REQUEST,
+                "Invalid Request: JSON-RPC batch must contain 1..=64 items",
+            ));
+        }
+        let mut replies = Vec::new();
+        for item in batch {
+            if item.is_array() {
+                replies.push(jsonrpc_error(
+                    Value::Null,
+                    INVALID_REQUEST,
+                    "Invalid Request: nested JSON-RPC batch",
+                ));
+                continue;
+            }
+            if let DispatchOutcome::Reply(reply) = self.dispatch(item, sink) {
+                replies.push(reply);
+            }
+        }
+        if replies.is_empty() {
+            DispatchOutcome::None
+        } else {
+            DispatchOutcome::Reply(Value::Array(replies))
+        }
     }
 
     fn handle_notification(&self, method: &str, params: &Value, sink: &Arc<dyn OutboundSink>) {

@@ -7,6 +7,7 @@ rust-version.workspace = true
 
 [dependencies]
 blake3.workspace = true
+rush = { package = "themoretheless-tokenizer-rush", git = "https://github.com/themoretheless/tokenizer.git", branch = "release" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

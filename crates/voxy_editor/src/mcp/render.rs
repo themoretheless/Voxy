@@ -2,8 +2,8 @@
 
 use super::state::{EngineState, HeadlessGpu, RenderedFrame, ToolOutcome};
 use crate::live_bridge::{
-    CaptureReceipt, CaptureRequest, create_target_tex, encode_texture_to_png, live_dir_for_project,
-    read_status,
+    CaptureReceipt, CaptureRequest, LiveCommandPayload, LiveCommandReply, LiveCommandRequest,
+    create_target_tex, encode_texture_to_png, live_dir_for_project, read_status,
 };
 use crate::{App, EditorCamera, Graphics};
 use serde::Deserialize;
@@ -60,6 +60,25 @@ pub(crate) fn tool_defs() -> Vec<ToolDef> {
             }),
         )
         .with_annotations(ro),
+        ToolDef::new(
+            "editor_window_command",
+            "Execute an interactive command inside a running live voxy_editor window (`select`, `focus_bounds`, `set_camera`, `set_gizmo`, `set_split_view`, `reload_scene`, `save_scene`, `undo`, `redo`, `set_play`) and wait for frame acknowledgement.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "live_dir": { "type": "string" },
+                    "command": {
+                        "type": "object",
+                        "description": "Tagged command object with `action` in [select, focus_bounds, set_camera, set_gizmo, set_split_view, reload_scene, save_scene, undo, redo, set_play].",
+                        "properties": { "action": { "type": "string" } },
+                        "required": ["action"]
+                    },
+                    "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 15000, "default": 3000 }
+                },
+                "required": ["command"],
+                "additionalProperties": false
+            }),
+        ),
     ]
 }
 
@@ -73,6 +92,7 @@ pub(crate) fn dispatch(
         "viewport_render_offscreen" => viewport_render_offscreen(state, ctx, arguments),
         "editor_window_status" => editor_window_status(state, arguments),
         "editor_window_capture" => editor_window_capture(state, ctx, arguments),
+        "editor_window_command" => editor_window_command(state, ctx, arguments),
         _ => Err(format!("unknown render tool: {name}")),
     }
 }
@@ -375,6 +395,86 @@ fn editor_window_capture(
             let _ = fs::remove_file(&req_path);
             return Err(format!(
                 "timed out waiting for live window capture {request_id}"
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+fn editor_window_command(
+    state: &mut EngineState,
+    ctx: &RequestContext,
+    arguments: Value,
+) -> Result<ToolOutcome, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Args {
+        live_dir: Option<String>,
+        command: LiveCommandPayload,
+        #[serde(default = "default_timeout")]
+        timeout_ms: u64,
+    }
+    const fn default_timeout() -> u64 {
+        3000
+    }
+    let args: Args = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
+    let dir = resolve_live_dir(state, args.live_dir.as_deref())?;
+    let Some((_, fresh)) = read_status(&dir) else {
+        return Err(format!(
+            "no live voxy_editor window detected at {}",
+            dir.display()
+        ));
+    };
+    if !fresh {
+        return Err(format!(
+            "live editor status at {} is stale; window may be closed",
+            dir.display()
+        ));
+    }
+    state.capture_seq += 1;
+    let request_id = format!("cmd-{}-{}", std::process::id(), state.capture_seq);
+    let cmd_dir = dir.join("commands");
+    let rep_dir = dir.join("replies");
+    fs::create_dir_all(&cmd_dir).map_err(|e| e.to_string())?;
+    let cmd_path = cmd_dir.join(format!("{request_id}.cmd.json"));
+    let body = serde_json::to_vec(&LiveCommandRequest {
+        request_id: request_id.clone(),
+        command: args.command,
+    })
+    .map_err(|e| e.to_string())?;
+    voxy_assets::save_atomic_file(&cmd_path, &body, 64 * 1024).map_err(|e| e.to_string())?;
+
+    let rep_path = rep_dir.join(format!("{request_id}.reply.json"));
+    let deadline = Instant::now() + Duration::from_millis(args.timeout_ms.clamp(100, 15000));
+    loop {
+        if ctx.is_cancelled() {
+            let _ = fs::remove_file(&cmd_path);
+            return Err("live window command cancelled".to_owned());
+        }
+        if rep_path.is_file() {
+            let rep_bytes = fs::read(&rep_path).map_err(|e| e.to_string())?;
+            let _ = fs::remove_file(&rep_path);
+            let reply: LiveCommandReply =
+                serde_json::from_slice(&rep_bytes).map_err(|e| e.to_string())?;
+            if !reply.ok {
+                return Err(reply
+                    .error
+                    .unwrap_or_else(|| "live editor command failed".to_owned()));
+            }
+            return Ok(ToolOutcome::ok(json!({
+                "ok": true,
+                "requestId": reply.request_id,
+                "frames": reply.frames,
+                "playing": reply.playing,
+                "simulationTicks": reply.simulation_ticks,
+                "data": reply.data,
+            }))
+            .with_updates(&["voxy://editor/live-status"]));
+        }
+        if Instant::now() >= deadline {
+            let _ = fs::remove_file(&cmd_path);
+            return Err(format!(
+                "timed out waiting for live window command {request_id}"
             ));
         }
         std::thread::sleep(Duration::from_millis(15));

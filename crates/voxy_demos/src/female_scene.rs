@@ -29,6 +29,7 @@ pub struct FemaleScene {
     hair_solver: Option<GpuHairLinearSolver>,
     smoke: bool,
     use_gpu_secondary: bool,
+    pending_viewer_capture_id: Option<String>,
     gpu: Option<FemaleGpu>,
 }
 
@@ -46,6 +47,7 @@ impl FemaleScene {
             hair_solver: None,
             smoke: false,
             use_gpu_secondary: false,
+            pending_viewer_capture_id: None,
             gpu: None,
         })
     }
@@ -364,6 +366,39 @@ impl SceneDemo for FemaleScene {
         } else {
             format!("Playing | {title}")
         })
+    }
+    fn wants_live_frame_capture(&mut self) -> bool {
+        if self.pending_viewer_capture_id.is_some() {
+            return false;
+        }
+        let Some(path) = self.female.parameter_file.as_deref() else {
+            return false;
+        };
+        if let Some(id) = crate::model_presentation::pending_viewer_capture(path) {
+            self.pending_viewer_capture_id = Some(id);
+            return true;
+        }
+        false
+    }
+    fn presented_frame_captured(
+        &mut self,
+        frame_id: u64,
+        result: Result<(Vec<u8>, [u32; 2]), String>,
+    ) -> DemoResult {
+        if let (Some(id), Some(path)) = (
+            self.pending_viewer_capture_id.take(),
+            self.female.parameter_file.as_deref(),
+        ) {
+            crate::model_presentation::publish_viewer_capture(
+                path,
+                &id,
+                &self.female.body_parameters.to_json(),
+                self.female.simulation_time(),
+                frame_id,
+                result,
+            )?;
+        }
+        Ok(())
     }
     fn verify_smoke(&self, report: SmokeReport) -> DemoResult {
         self.female.verify()?;
