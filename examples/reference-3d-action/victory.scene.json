@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "victory-light",
+      "parent": null,
+      "name": "VictoryLight",
+      "active": true,
+      "translation": [
+        0.0,
+        6.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.light.v1": {
+          "direction": [
+            0.3,
+            0.9,
+            0.4
+          ],
+          "intensity": 1.25
+        },
+        "editor.camera.v1": {
+          "legacy": false,
+          "perspective": true,
+          "target": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "distance": 4.2,
+          "yaw": 0.4,
+          "pitch": 0.35
+        }
+      }
+    },
+    {
+      "id": "victory-pedestal",
+      "parent": null,
+      "name": "VictoryPedestal",
+      "active": true,
+      "translation": [
+        0.0,
+        -0.2,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "floor-mesh",
+        "editor.material.v1": {
+          "tint": [
+            0.18,
+            0.32,
+            0.26,
+            1.0
+          ],
+          "lit": true
+        }
+      }
+    },
+    {
+      "id": "victory-trophy",
+      "parent": null,
+      "name": "VictoryTrophy",
+      "active": true,
+      "translation": [
+        0.0,
+        1.1,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.4,
+        1.4,
+        1.4
+      ],
+      "components": {
+        "editor.model.v1": "beacon-mesh",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            0.88,
+            0.3,
+            1.0
+          ],
+          "lit": true
+        },
+        "game.angular-motion.v1": {
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "radians_per_second": 3.2
+        }
+      }
+    }
+  ],
+  "instances": []
+}

@@ -529,9 +529,15 @@ impl SceneHistory {
         }
         self.epoch = Arc::new(());
         while self.retained_bytes() > self.max_bytes {
-            if self.undo.pop_front().is_none() {
-                self.redo.remove(0);
+            if self.undo.pop_front().is_some() {
+                continue;
             }
+            // `current` is validated within the same quota, so an empty history
+            // cannot exceed it; keep the guard so an invariant break is not a panic.
+            if self.redo.is_empty() {
+                break;
+            }
+            self.redo.remove(0);
         }
         Ok(())
     }
@@ -612,6 +618,8 @@ impl SceneHistory {
     }
     /// Commits a document change, coalescing with the top undo state if both transitions
     /// only modify the exact same single `ObjectId` and neither metadata nor auxiliary drafts changed.
+    /// There is no gesture id: callers must decide gesture boundaries themselves. The editor
+    /// currently does not call this entry point.
     /// # Errors
     /// Rejects invalid or oversized documents while preserving existing history.
     pub fn commit_coalesced(

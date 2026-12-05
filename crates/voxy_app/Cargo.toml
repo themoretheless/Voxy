@@ -20,8 +20,14 @@ voxy_demos = { path = "../voxy_demos" }
 wgpu = { workspace = true, features = ["noop"] }
 voxy_core = { path = "../voxy_core" }
 voxy_assets = { path = "../voxy_assets" }
+voxy_audio = { path = "../voxy_audio" }
+voxy_audio_device = { path = "../voxy_audio_device" }
+voxy_gameplay = { path = "../voxy_gameplay" }
 voxy_mcp = { path = "../voxy_mcp" }
 voxy_input = { path = "../voxy_input" }
+voxy_player = { path = "../voxy_player" }
+voxy_scene = { path = "../voxy_scene" }
+voxy_ui = { path = "../voxy_ui" }
 blake3.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }
@@ -67,7 +73,6 @@ egui-wgpu = { version = "0.36.2", default-features = false }
 egui-winit = { version = "0.36.2", default-features = false }
 half.workspace = true
 physics_bio = { path = "../physics_bio" }
-voxy_scene = { path = "../voxy_scene" }
 voxy_ui_winit = { path = "../voxy_ui_winit" }
 
 [[example]]

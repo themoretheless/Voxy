@@ -3,7 +3,7 @@
 
 pub(crate) mod hierarchy;
 mod inspector_components;
-mod inspector_modes;
+pub(crate) mod inspector_modes;
 
 use crate::InspectorMode;
 use glam::Vec2;
@@ -114,6 +114,9 @@ pub(crate) enum Action {
     RegistryFields([u8; 32]),
     RegistryPage(bool),
     Profiler,
+    ColorPreset(u8),
+    LocomotionToggle,
+    ClipPick(usize),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,6 +142,7 @@ pub(crate) struct Panels {
     pub load_status: Option<crate::app::restore_barrier::load::LoadStatus>,
     pub resource_notice: Option<ResourceNotice>,
     pub profiler: Option<crate::ProfilerSnapshot>,
+    pub model_import_config: Option<crate::import::ModelImportConfig>,
     pub retarget_draft: bool,
     pub follow_pick: Option<[u8; 32]>,
     pub pick_title: &'static str,
@@ -204,6 +208,7 @@ impl Panels {
             load_status: None,
             resource_notice: None,
             profiler: None,
+            model_import_config: None,
             presented: false,
             retarget_draft: false,
             bone_picker: None,
@@ -468,18 +473,30 @@ impl Panels {
                 self.build_profiler_page(&mut batch, snap, rx, right, size)?;
             } else {
                 if inspector == InspectorMode::Material {
+                    self.build_material_visual_widgets(
+                        &mut batch, object, playing, rx, right, size,
+                    )?;
                     self.text(
                         &mut batch,
                         texture_label,
-                        Vec2::new(rx + 10., 286.),
+                        Vec2::new(rx + 10., 342.),
                         right - 16.,
                         size,
                     )?;
                 }
-                let values = inspector_modes::collect_mode_values(object, inspector, import_config);
-                let row = if inspector == InspectorMode::Physics && values.len() > 11 {
+                let values = inspector_modes::collect_mode_values(
+                    object,
+                    inspector,
+                    import_config,
+                    self.model_import_config,
+                );
+                let row = if (inspector == InspectorMode::Physics && values.len() > 11)
+                    || (inspector == InspectorMode::Material && values.len() > 6)
+                {
                     19.0
-                } else if inspector == InspectorMode::Physics && values.len() > 8 {
+                } else if (inspector == InspectorMode::Physics && values.len() > 8)
+                    || (inspector == InspectorMode::Material && values.len() > 5)
+                {
                     20.0
                 } else {
                     26.0
@@ -493,6 +510,16 @@ impl Panels {
                         .sum();
                     let reset_width = reset_text_width.ceil() + 12.0;
                     let field_width = right - if overridden { reset_width + 12.0 } else { 8.0 };
+                    if inspector == InspectorMode::Material
+                        && let Some(bar_val) = inspector_modes::material_slider_fill(index, value)
+                    {
+                        Self::solid(
+                            &mut batch,
+                            [rx + 4.0, y, field_width * bar_val, row - 1.0],
+                            size,
+                            [0.14, 0.28, 0.36, 0.85],
+                        )?;
+                    }
                     if field.is_some_and(|(id, _)| id == index) {
                         Self::solid(
                             &mut batch,
@@ -503,7 +530,8 @@ impl Panels {
                     }
                     let value = field.filter(|(id, _)| *id == index).map_or_else(
                         || {
-                            if inspector == InspectorMode::ImportSettings
+                            if (inspector == InspectorMode::ImportSettings
+                                && (self.model_import_config.is_none() || index > 0))
                                 || (inspector == InspectorMode::Physics
                                     && crate::prefab_fields::physics_layer_field(object, index)
                                         .is_some())

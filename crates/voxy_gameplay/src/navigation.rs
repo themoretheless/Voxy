@@ -6,7 +6,7 @@ use crate::{
 use glam::{DVec2, DVec3, Vec3};
 use std::collections::HashSet;
 use voxy_input::InputMap;
-use voxy_navigation::{Cell, HeightfieldNavGrid, NavigationError};
+use voxy_navigation::{Cell, HeightfieldNavGrid, NavLink, NavigationError};
 use voxy_scene::{NodeId, SceneGraph, SceneId};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -133,6 +133,26 @@ impl SceneNavigationGrid {
         }
         *budget = staged;
         Ok(candidate)
+    }
+
+    /// Adds an off-mesh connection to the baked heightfield.
+    /// # Errors
+    /// Rejects links outside the grid, invalid costs or capacity exhaustion.
+    pub fn add_off_mesh_link(&mut self, link: NavLink) -> Result<(), SceneNavigationError> {
+        self.grid.add_link(link)?;
+        Ok(())
+    }
+
+    /// Inflates blocked cells by an agent radius in cell units. Call after build
+    /// and before planning; repeated calls expand the blocked region further.
+    /// # Errors
+    /// Rejects a radius larger than the grid.
+    pub fn inflate_agent_radius(
+        &mut self,
+        radius_cells: usize,
+    ) -> Result<(), SceneNavigationError> {
+        self.grid.inflate_obstacles(radius_cells)?;
+        Ok(())
     }
 
     fn center(&self, cell: Cell) -> DVec2 {

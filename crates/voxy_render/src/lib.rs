@@ -151,6 +151,7 @@ mod sprite;
 mod surface;
 mod surface_lighting;
 mod surface_reflection;
+mod tilemap;
 mod xr;
 
 pub use blit::{ProcessedColorTarget, StorageColorBlit, StorageColorView, TextureBlit};
@@ -199,6 +200,7 @@ pub use voxy_gpu_core::{
 pub use xr::{XrFov, XrMotionHistory, XrView, XrViewError};
 
 pub use sprite::{Sprite, SpriteBatch, SpriteBatchError};
+pub use tilemap::{Tile, TileMap, TileMapError, TileMapView};
 
 pub use depth_motion::DepthMotionPass;
 pub use direct_lighting::{

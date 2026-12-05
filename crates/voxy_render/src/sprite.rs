@@ -124,6 +124,14 @@ impl SpriteBatch {
         self.vertices.len() / 4
     }
     #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+    #[must_use]
+    pub fn remaining(&self) -> usize {
+        self.capacity.saturating_sub(self.len())
+    }
+    #[must_use]
     pub fn is_empty(&self) -> bool {
         self.vertices.is_empty()
     }

@@ -236,6 +236,14 @@ impl GeneratedTerrainWindow {
             }
         }
         let mut world = world.clone();
+        for &pos in &self.halo {
+            if world.chunk(pos).is_none()
+                && !retained.contains_key(&pos)
+                && self.generated.contains_key(&pos)
+            {
+                world.forget_unloaded_revision(pos);
+            }
+        }
         let evicted = world.replace_resident_generated_chunks(&evict, &restore, generate)?;
         let registry = world.registry_handle();
         let ctx = parallel_derive::DeriveContext {
@@ -720,43 +728,25 @@ pub fn rebuild_vertical_chunks_from_snapshots(
                 .get(&pos)
                 .cloned()
                 .ok_or(BootstrapError::MissingGeneratedChunk)?;
-            let face_positions = [
-                ChunkPos {
-                    x: pos.x - 1,
-                    ..pos
-                },
-                ChunkPos {
-                    x: pos.x + 1,
-                    ..pos
-                },
-                ChunkPos {
-                    y: pos.y - 1,
-                    ..pos
-                },
-                ChunkPos {
-                    y: pos.y + 1,
-                    ..pos
-                },
-                ChunkPos {
-                    z: pos.z - 1,
-                    ..pos
-                },
-                ChunkPos {
-                    z: pos.z + 1,
-                    ..pos
-                },
+            let face_positions: [Option<ChunkPos>; 6] = [
+                pos.x.checked_sub(1).map(|x| ChunkPos { x, ..pos }),
+                pos.x.checked_add(1).map(|x| ChunkPos { x, ..pos }),
+                pos.y.checked_sub(1).map(|y| ChunkPos { y, ..pos }),
+                pos.y.checked_add(1).map(|y| ChunkPos { y, ..pos }),
+                pos.z.checked_sub(1).map(|z| ChunkPos { z, ..pos }),
+                pos.z.checked_add(1).map(|z| ChunkPos { z, ..pos }),
             ];
-            let light_neighbors = face_positions.map(|neighbor| snapshots.get(&neighbor).cloned());
+            let light_neighbors =
+                face_positions.map(|neighbor| neighbor.and_then(|n| snapshots.get(&n).cloned()));
             let light_faces = light_neighbors
                 .each_ref()
                 .map(|s| s.as_ref().map(|snap| snap.revision));
             let neighbor_lights: [Option<&LightVolume>; 6] =
-                face_positions.map(|neighbor| solved_lights.get(&neighbor));
-            let above = ChunkPos {
-                y: pos.y + 1,
-                ..pos
-            };
-            let sky_from_above = !resident_set.contains(&above);
+                face_positions.map(|neighbor| neighbor.and_then(|n| solved_lights.get(&n)));
+            let sky_from_above = pos
+                .y
+                .checked_add(1)
+                .is_none_or(|y| !resident_set.contains(&ChunkPos { y, ..pos }));
             let volume = build_light_with_neighbor_volumes(
                 &LightingInput {
                     center,
@@ -1120,10 +1110,13 @@ mod tests {
         assert!(shifted.world.chunk(scene.anchor).is_none());
         let original = scene.world.chunk(scene.anchor).unwrap();
         let archive = crate::TerrainArchive::new().unwrap();
+        // A chunk that was never archived is simply absent: a missing entry must
+        // not abort the whole window load (see `TerrainArchive::load_window`).
         assert!(
             archive
                 .load_window(&shifted.world, scene.anchor, 0)
-                .is_err()
+                .unwrap()
+                .is_empty()
         );
         archive
             .save_evictions(&shifted.world, &shifted.evicted)

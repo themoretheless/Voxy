@@ -31,6 +31,90 @@ fn color_valid(color: [f32; 4]) -> bool {
         .iter()
         .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
 }
+fn default_control_max() -> f32 {
+    1.0
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiControlKind {
+    Checkbox,
+    Slider,
+}
+
+/// Interactive value state attached to a [`UiElement`] node.
+///
+/// A checkbox owns `checked`; a slider owns `value` inside `[min, max]` with an
+/// optional quantization step. The element still supplies the visual rect,
+/// layer, action and optional label.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiControl {
+    pub kind: UiControlKind,
+    #[serde(default)]
+    pub value: f32,
+    #[serde(default)]
+    pub checked: bool,
+    #[serde(default)]
+    pub min: f32,
+    #[serde(default = "default_control_max")]
+    pub max: f32,
+    #[serde(default)]
+    pub step: f32,
+}
+
+impl UiControl {
+    #[must_use]
+    pub fn checkbox(checked: bool) -> Self {
+        Self {
+            kind: UiControlKind::Checkbox,
+            value: if checked { 1.0 } else { 0.0 },
+            checked,
+            min: 0.0,
+            max: 1.0,
+            step: 0.0,
+        }
+    }
+
+    /// # Errors
+    /// Rejects nonfinite/inverted ranges, negative steps or an out-of-range value.
+    pub fn slider(value: f32, min: f32, max: f32, step: f32) -> Result<Self, GameplayError> {
+        let control = Self {
+            kind: UiControlKind::Slider,
+            value,
+            checked: false,
+            min,
+            max,
+            step,
+        };
+        if control.valid() {
+            Ok(control)
+        } else {
+            Err("invalid game.ui-control.v1 descriptor".into())
+        }
+    }
+
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        if !self.value.is_finite()
+            || !self.min.is_finite()
+            || !self.max.is_finite()
+            || !self.step.is_finite()
+            || self.step < 0.0
+        {
+            return false;
+        }
+        match self.kind {
+            UiControlKind::Checkbox => true,
+            UiControlKind::Slider => {
+                self.min < self.max
+                    && (self.min..=self.max).contains(&self.value)
+                    && self.step <= self.max - self.min
+            }
+        }
+    }
+}
+
 impl UiElement {
     #[must_use]
     pub fn valid(&self) -> bool {
@@ -57,10 +141,69 @@ impl UiElement {
             })
     }
 }
+/// Overlay rectangles for a control's current state, in the same logical
+/// coordinate space as the element clip. Each entry is `(rect, color)`.
+#[must_use]
+pub fn control_overlay_rects(
+    control: UiControl,
+    state: (f32, bool),
+    clip: [f32; 4],
+    enabled: bool,
+) -> Vec<([f32; 4], [f32; 4])> {
+    if clip.iter().any(|value| !value.is_finite()) || clip[2] <= 0.0 || clip[3] <= 0.0 {
+        return Vec::new();
+    }
+    let alpha = if enabled { 1.0 } else { 0.35 };
+    match control.kind {
+        UiControlKind::Checkbox => {
+            let inset = clip[2].min(clip[3]) * 0.2;
+            let size = [clip[2] - 2.0 * inset, clip[3] - 2.0 * inset];
+            if size[0] <= 0.0 || size[1] <= 0.0 {
+                return Vec::new();
+            }
+            let color = if state.1 {
+                [0.95, 0.95, 0.95, alpha]
+            } else {
+                [0.0, 0.0, 0.0, 0.3 * alpha]
+            };
+            vec![([clip[0] + inset, clip[1] + inset, size[0], size[1]], color)]
+        }
+        UiControlKind::Slider => {
+            let mut rects = Vec::with_capacity(2);
+            let range = control.max - control.min;
+            let fraction = if range > 0.0 {
+                ((state.0 - control.min) / range).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            let track_height = clip[3] * 0.2;
+            let track_width = clip[2] * fraction;
+            if track_width > 0.0 {
+                rects.push((
+                    [clip[0], clip[1] + clip[3] * 0.7, track_width, track_height],
+                    [0.95, 0.95, 0.95, alpha],
+                ));
+            }
+            let knob = clip[3] * 0.45;
+            if knob > 0.0 && knob <= clip[2].min(clip[3]) {
+                let center = clip[0] + clip[2] * fraction;
+                let x = (center - knob * 0.5).clamp(clip[0], clip[0] + clip[2] - knob);
+                let y = clip[1] + (clip[3] - knob) * 0.5;
+                rects.push(([x, y, knob, knob], [1.0, 1.0, 1.0, alpha]));
+            }
+            rects
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiElementSnapshot {
     pub owner: NodeId,
     pub descriptor: UiElement,
+    /// Optional checkbox/slider descriptor attached to the same node.
+    pub control: Option<UiControl>,
+    /// Current runtime value `(value, checked)`, when the owner is a control.
+    pub control_state: Option<(f32, bool)>,
     /// Logical viewport pixels, before clipping, used for text placement.
     pub rect: [f32; 4],
     /// Visible intersection with every UI ancestor and the viewport.
@@ -98,6 +241,7 @@ pub fn extract_scene_ui(
         return Err("invalid UI viewport".into());
     }
     let mut descriptors = HashMap::new();
+    let mut controls = HashMap::new();
     let mut text_bytes = 0_usize;
     for (owner, descriptor) in scene.components::<UiElement>() {
         if descriptors.len() >= capacity {
@@ -118,6 +262,12 @@ pub fn extract_scene_ui(
             return Err("scene UI text capacity".into());
         }
         descriptors.insert(owner, descriptor);
+    }
+    for (owner, control) in scene.components::<UiControl>() {
+        if !control.valid() {
+            return Err("invalid game.ui-control.v1 descriptor".into());
+        }
+        controls.insert(owner, *control);
     }
     let viewport_rect = [0.0, 0.0, viewport[0], viewport[1]];
     let mut elements = Vec::with_capacity(descriptors.len());
@@ -157,9 +307,12 @@ pub fn extract_scene_ui(
             clip = clip.and_then(|parent| intersection(parent, rect));
             enabled &= element.enabled;
         }
+        let control = controls.get(&owner).copied();
         elements.push(UiElementSnapshot {
             owner,
             descriptor: (*descriptor).clone(),
+            control,
+            control_state: control.map(|control| (control.value, control.checked)),
             rect,
             clip,
             enabled,

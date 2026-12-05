@@ -102,10 +102,10 @@ impl FivePrograms {
                 let started = profile.then(std::time::Instant::now);
                 let targets = active.iter().map(|&i| bounds[i]).collect::<Vec<_>>();
                 let mut temporary;
-                let packet = if let Some(packet) = self.qr_packets.get_mut(&active) {
+                let (packet, reusable) = if let Some(packet) = self.qr_packets.get_mut(&active) {
                     packet.input.replace_bounds(&targets, tolerance)?;
                     qr_packet_reuses += 1;
-                    packet
+                    (packet, true)
                 } else {
                     let selected = active
                         .iter()
@@ -123,10 +123,13 @@ impl FivePrograms {
                             self.qr_packet_bytes = 0;
                         }
                         self.qr_packet_bytes += bytes;
-                        self.qr_packets.entry(active.clone()).or_insert(packet)
+                        (
+                            self.qr_packets.entry(active.clone()).or_insert(packet),
+                            true,
+                        )
                     } else {
                         temporary = packet;
-                        &mut temporary
+                        (&mut temporary, false)
                     }
                 };
                 let input = &packet.input;
@@ -157,10 +160,11 @@ impl FivePrograms {
                     temporary_job = self.qr.create_job(device, bytes)?;
                     &temporary_job
                 };
-                let collect_factors = packet.factors.is_none();
-                let (mut candidate, factors) =
+                // Oversized one-shot packets are discarded after this QR solve.
+                let collect_factors = reusable && packet.factors.is_none();
+                let ((mut coordinates, mut candidate_reactions), factors) =
                     dispatch_job(device, queue, job, steps, [1, 1, 1], |bytes| {
-                        let candidate = input.candidate(bytes)?;
+                        let candidate = input.solution(bytes)?;
                         let readback_factors = &bytes[input.factor_range()];
                         if packet
                             .factors
@@ -175,8 +179,8 @@ impl FivePrograms {
                 if let Some(factors) = factors {
                     packet.factors = Some(factors);
                 }
-                scale(&mut candidate.coordinates, input.state_scale())?;
-                scale(&mut candidate.reactions, input.reaction_scale())?;
+                scale(&mut coordinates, input.state_scale())?;
+                scale(&mut candidate_reactions, input.reaction_scale())?;
                 if let Some(started) = started {
                     qr_time += started.elapsed();
                 }
@@ -185,12 +189,8 @@ impl FivePrograms {
                     .iter()
                     .map(|&i| reactions[i].clone())
                     .collect::<Vec<_>>();
-                let step = Release::new_with_state(
-                    &current,
-                    &candidate.reactions,
-                    &state,
-                    &candidate.coordinates,
-                )?;
+                let step =
+                    Release::new_with_state(&current, &candidate_reactions, &state, &coordinates)?;
                 let release = dispatch(
                     device,
                     queue,
@@ -205,9 +205,9 @@ impl FivePrograms {
                 }
                 match release {
                     ExperimentalFiveRelease::Accept => {
-                        state = candidate.coordinates;
+                        state = coordinates;
                         reactions.fill(zero());
-                        for (&id, value) in active.iter().zip(candidate.reactions) {
+                        for (&id, value) in active.iter().zip(candidate_reactions) {
                             reactions[id] = value;
                         }
                     }

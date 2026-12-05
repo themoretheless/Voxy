@@ -267,14 +267,17 @@ impl App {
         let Ok(entries) = fs::read_dir(&cmd_dir) else {
             return Ok(false);
         };
+        let mut paths: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+            .collect();
+        paths.sort();
         let rep_dir = dir.join("replies");
         let mut any = false;
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_none_or(|e| e != "json") {
-                continue;
-            }
-            let Ok(raw) = fs::read(&path) else {
+        for path in paths.into_iter().take(8) {
+            let Ok(raw) = crate::mcp::state::read_bounded(&path, MAX_STATUS_BYTES) else {
+                let _ = fs::remove_file(&path);
                 continue;
             };
             let _ = fs::remove_file(&path);
@@ -526,13 +529,16 @@ impl App {
         let Ok(entries) = fs::read_dir(&req_dir) else {
             return Ok(());
         };
+        let mut paths: Vec<PathBuf> = entries
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "json"))
+            .collect();
+        paths.sort();
         let cap_dir = dir.join("captures");
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().is_none_or(|e| e != "json") {
-                continue;
-            }
-            let Ok(raw) = fs::read(&path) else {
+        for path in paths.into_iter().take(1) {
+            let Ok(raw) = crate::mcp::state::read_bounded(&path, MAX_STATUS_BYTES) else {
+                let _ = fs::remove_file(&path);
                 continue;
             };
             let _ = fs::remove_file(&path);

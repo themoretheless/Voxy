@@ -25,6 +25,9 @@ pub enum GameplayError {
     /// The audio mixer or decoder failed.
     #[error(transparent)]
     Audio(#[from] voxy_audio::AudioError),
+    /// A compressed or uncompressed audio stream was rejected.
+    #[error(transparent)]
+    AudioDecode(#[from] voxy_audio::AudioDecodeError),
     /// The UI runtime rejected a layout, font or action.
     #[error(transparent)]
     Ui(#[from] voxy_ui::UiError),

@@ -353,6 +353,7 @@ impl App {
                 if self.inspector == InspectorMode::Material
                     && let Some(node) = node
                     && self.scene.component::<SceneMaterial>(node)?.is_none()
+                    && self.scene.component::<DirectionalLight>(node)?.is_none()
                 {
                     self.scene
                         .insert_component(node, SceneMaterial::default())?;
@@ -786,6 +787,9 @@ impl App {
             panels::Action::AudioBus => self.toggle_audio_bus(),
             panels::Action::AudioSettingsLoad => self.open_audio_settings(),
             panels::Action::AudioSettingsSave => self.save_audio_settings(),
+            panels::Action::ColorPreset(slot) => self.apply_color_preset(slot),
+            panels::Action::LocomotionToggle => self.toggle_locomotion_fsm(),
+            panels::Action::ClipPick(index) => self.open_clip_picker(index),
             panels::Action::RetargetBones(index) => self.open_retarget_bones(index),
             panels::Action::RetargetBone(index) => self.choose_retarget_bone(index),
             panels::Action::RetargetBonePage(forward) => self.retarget_bone_page(forward),
@@ -1158,22 +1162,49 @@ impl App {
             }
             if self.inspector == InspectorMode::Material {
                 let index = *index;
-                let mut material = self
-                    .scene
-                    .component::<SceneMaterial>(node)?
-                    .copied()
-                    .unwrap_or_default();
-                match index {
-                    0..=3 => material.tint[index] = value,
-                    4 if value == 0. || value.to_bits() == 1_f32.to_bits() => {
-                        material.lit = value.to_bits() == 1_f32.to_bits();
+                let has_mat = self.scene.component::<SceneMaterial>(node)?.is_some()
+                    || self.scene.component::<DirectionalLight>(node)?.is_none();
+                if has_mat && index <= 4 {
+                    let mut material = self
+                        .scene
+                        .component::<SceneMaterial>(node)?
+                        .copied()
+                        .unwrap_or_default();
+                    match index {
+                        0..=3 => material.tint[index] = value,
+                        4 if value == 0. || value.to_bits() == 1_f32.to_bits() => {
+                            material.lit = value.to_bits() == 1_f32.to_bits();
+                        }
+                        _ => return Err("material field requires RGBA [0,1], Lit 0/1".into()),
                     }
-                    _ => return Err("material field requires RGBA [0,1], Lit 0/1".into()),
+                    if !material.valid() {
+                        return Err("opaque material requires RGB in [0,1] and alpha 1".into());
+                    }
+                    self.scene.insert_component(node, material)?;
+                } else {
+                    let light_idx = if has_mat { index - 5 } else { index };
+                    let mut light = self
+                        .scene
+                        .component::<DirectionalLight>(node)?
+                        .copied()
+                        .ok_or("selected object has no directional light")?;
+                    match light_idx {
+                        0..=2 => light.direction[light_idx] = value,
+                        3 => light.intensity = value,
+                        _ => {
+                            return Err(
+                                "light field requires direction XYZ and intensity 0..10".into()
+                            );
+                        }
+                    }
+                    if !light.valid() {
+                        return Err(
+                            "directional light requires nonzero direction and intensity 0..10"
+                                .into(),
+                        );
+                    }
+                    self.scene.insert_component(node, light)?;
                 }
-                if !material.valid() {
-                    return Err("opaque material requires RGB in [0,1] and alpha 1".into());
-                }
-                self.scene.insert_component(node, material)?;
                 self.commit_authoring()?;
                 self.field = None;
                 return Ok(());

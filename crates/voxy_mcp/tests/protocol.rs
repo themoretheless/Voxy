@@ -271,6 +271,59 @@ fn send_http(
     (status, parsed_headers, body_out.to_owned())
 }
 
+/// Opens a GET event stream and returns after the response headers arrive.
+/// The stream must stay alive to keep the server-side subscriber registered.
+fn open_event_stream(addr: SocketAddr, session_id: &str) -> (TcpStream, u16) {
+    let mut stream = TcpStream::connect(addr).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        stream,
+        "GET /mcp HTTP/1.1\r\nHost: {addr}\r\nAccept: text/event-stream\r\nMcp-Session-Id: {session_id}\r\n\r\n"
+    )
+    .unwrap();
+    stream.flush().unwrap();
+    let mut reader = BufReader::new(stream.try_clone().unwrap());
+    let mut status_line = String::new();
+    reader.read_line(&mut status_line).unwrap();
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .expect("status code")
+        .parse()
+        .expect("numeric status");
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        if line == "\r\n" || line.is_empty() {
+            break;
+        }
+    }
+    (stream, status)
+}
+
+#[test]
+fn streamable_http_caps_event_streams_per_session() {
+    let handler = Arc::new(DemoHandler::default());
+    let mut server =
+        HttpServer::spawn(handler, SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)).unwrap();
+    let addr = server.addr();
+    let session_id = assert_http_security_and_initialize(addr);
+    // Mirrors `MAX_SUBSCRIBERS` in the transport; each GET stream owns a thread.
+    const MAX_EVENT_STREAMS: usize = 8;
+    let mut streams = Vec::new();
+    for _ in 0..MAX_EVENT_STREAMS {
+        let (stream, status) = open_event_stream(addr, &session_id);
+        assert_eq!(status, 200);
+        streams.push(stream);
+    }
+    let (_rejected, status) = open_event_stream(addr, &session_id);
+    assert_eq!(status, 429);
+    drop(streams);
+    server.shutdown();
+}
+
 fn assert_stdio_core_capabilities(tx: &mut impl Write, read_msg: &mut impl FnMut() -> Value) {
     writeln!(tx, r#"{{"jsonrpc":"2.0","id":1,"method":"tools/list"}}"#).unwrap();
     tx.flush().unwrap();
@@ -709,10 +762,14 @@ fn streamable_http_caps_sessions_and_connections() {
     let (status, _, _) = send_http(addr, "POST", &accept, Some(init));
     assert_eq!(status, 200, "a deleted session frees its slot");
     drop(streams);
+    // SSE threads notice a closed client on the next 2 s keepalive. Let them
+    // release their connection slots before the 64 idle sockets occupy the cap,
+    // otherwise some idle sockets are refused early and the probe races.
+    thread::sleep(Duration::from_millis(2500));
 
     // Idle sockets that never finish a request hold connection slots.
     let idle: Vec<TcpStream> = (0..64).map(|_| TcpStream::connect(addr).unwrap()).collect();
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(10);
     let refused = loop {
         let mut extra = TcpStream::connect(addr).unwrap();
         extra
@@ -727,5 +784,46 @@ fn streamable_http_caps_sessions_and_connections() {
     };
     assert!(refused.starts_with("HTTP/1.1 503"), "got {refused:?}");
     drop(idle);
+    server.shutdown();
+}
+
+#[test]
+fn streamable_http_rejects_dns_rebinding_and_accepts_ipv6_loopback() {
+    let handler = Arc::new(DemoHandler::default());
+    let mut server =
+        HttpServer::spawn(handler, SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)).unwrap();
+    let addr = server.addr();
+    let init = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#;
+
+    // DNS-rebinding Host header rejected with 403, while IPv6 loopback Origin is accepted
+    let mut rebind = TcpStream::connect(addr).unwrap();
+    rebind
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        rebind,
+        "POST /mcp HTTP/1.1\r\nHost: evil.rebind.attacker.example:8080\r\nAccept: application/json\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        init.len(),
+        init
+    )
+    .unwrap();
+    let mut rebind_resp = String::new();
+    rebind.read_to_string(&mut rebind_resp).unwrap();
+    assert!(
+        rebind_resp.starts_with("HTTP/1.1 403"),
+        "expected 403 for non-loopback Host, got {rebind_resp:?}"
+    );
+
+    let (ipv6_status, _, _) = send_http(
+        addr,
+        "POST",
+        &[
+            ("Accept", "application/json, text/event-stream"),
+            ("Origin", "http://[::1]:8080"),
+        ],
+        Some(init),
+    );
+    assert_eq!(ipv6_status, 200);
+
     server.shutdown();
 }

@@ -99,6 +99,15 @@ impl GpuMeshResult {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
     ) -> Result<(GpuDrawIndirectArgs, Vec<GpuVoxelVertex>), GpuVoxelMeshError> {
+        if self.max_quads == 0 {
+            return Err(GpuVoxelMeshError::InvalidInput);
+        }
+        let vertex_bytes_len = u64::from(self.max_quads)
+            .checked_mul(6 * std::mem::size_of::<GpuVoxelVertex>() as u64)
+            .ok_or(GpuVoxelMeshError::InvalidInput)?;
+        if vertex_bytes_len > device.limits().max_buffer_size {
+            return Err(GpuVoxelMeshError::InvalidInput);
+        }
         let indirect_staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("indirect staging"),
             size: std::mem::size_of::<GpuDrawIndirectArgs>() as u64,
@@ -106,8 +115,6 @@ impl GpuMeshResult {
             mapped_at_creation: false,
         });
 
-        let vertex_bytes_len =
-            u64::from(self.max_quads) * 6 * std::mem::size_of::<GpuVoxelVertex>() as u64;
         let vertex_staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("vertex staging"),
             size: vertex_bytes_len,
@@ -261,7 +268,15 @@ impl GpuVoxelMesher {
         padded_voxels: &[u32],
         max_quads: u32,
     ) -> Result<GpuMeshResult, GpuVoxelMeshError> {
-        if padded_voxels.len() != PADDED_CHUNK_VOLUME || max_quads == 0 {
+        let vertex_bytes_len = u64::from(max_quads)
+            .checked_mul(6 * std::mem::size_of::<GpuVoxelVertex>() as u64)
+            .ok_or(GpuVoxelMeshError::InvalidInput)?;
+        let limits = self.device.limits();
+        if padded_voxels.len() != PADDED_CHUNK_VOLUME
+            || max_quads == 0
+            || vertex_bytes_len > limits.max_buffer_size
+            || vertex_bytes_len > limits.max_storage_buffer_binding_size
+        {
             return Err(GpuVoxelMeshError::InvalidInput);
         }
 
@@ -309,8 +324,6 @@ impl GpuVoxelMesher {
             mapped_at_creation: false,
         });
 
-        let vertex_bytes_len =
-            u64::from(max_quads) * 6 * std::mem::size_of::<GpuVoxelVertex>() as u64;
         let vertex_buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("voxel mesh vertices"),
             size: vertex_bytes_len,

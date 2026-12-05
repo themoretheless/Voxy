@@ -186,33 +186,36 @@ impl CudaCompute {
     /// dropping a buffer releases its reservation after device storage is freed.
     /// # Errors
     /// Rejects invalid budgets before allocation, then reports driver errors.
+    #[cfg(feature = "cuda")]
+    pub(crate) fn cached_affine_function(&self) -> Result<cudarc::driver::CudaFunction, CudaError> {
+        let mut cached = self
+            .affine
+            .lock()
+            .map_err(|_| CudaError::KernelCachePoisoned)?;
+        if cached.is_none() {
+            let module = self
+                .context
+                .load_module(cudarc::nvrtc::Ptx::from_src(include_str!("affine.ptx")))
+                .map_err(CudaError::Driver)?;
+            // Publish only after both module loading and symbol lookup succeed.
+            *cached = Some(
+                module
+                    .load_function("affine_u32")
+                    .map_err(CudaError::Driver)?,
+            );
+        }
+        cached
+            .as_ref()
+            .ok_or(CudaError::KernelCachePoisoned)
+            .cloned()
+    }
+
     pub fn upload_u32(&self, values: &[u32]) -> Result<CudaU32Buffer, CudaError> {
         let count = checked_count(values.len(), self.max_bytes)?;
         #[cfg(feature = "cuda")]
         {
             let reservation = self.allocation_budget.reserve(values.len() * 4)?;
-            let function = {
-                let mut cached = self
-                    .affine
-                    .lock()
-                    .map_err(|_| CudaError::KernelCachePoisoned)?;
-                if cached.is_none() {
-                    let module = self
-                        .context
-                        .load_module(cudarc::nvrtc::Ptx::from_src(include_str!("affine.ptx")))
-                        .map_err(CudaError::Driver)?;
-                    // Publish only after both module loading and symbol lookup succeed.
-                    *cached = Some(
-                        module
-                            .load_function("affine_u32")
-                            .map_err(CudaError::Driver)?,
-                    );
-                }
-                cached
-                    .as_ref()
-                    .ok_or(CudaError::KernelCachePoisoned)?
-                    .clone()
-            };
+            let function = self.cached_affine_function()?;
             let stream = self.context.default_stream();
             let data = stream.clone_htod(values).map_err(CudaError::Driver)?;
             Ok(CudaU32Buffer {

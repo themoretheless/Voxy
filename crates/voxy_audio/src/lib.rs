@@ -8,6 +8,8 @@ mod stream;
 pub use stream::{PcmStream, StreamRead};
 mod wav;
 pub use wav::decode_wav;
+mod decode;
+pub use decode::{AudioCodec, AudioDecodeError, DecodeLimits, DecodedAudio, decode_audio};
 mod spatial;
 pub use spatial::{
     biquad_lowpass_butterworth_coeffs, iso9613_air_absorption_db_per_m, sabine_eyring_rt60,

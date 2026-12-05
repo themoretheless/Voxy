@@ -41,22 +41,52 @@ impl std::error::Error for ArtifactCacheError {
 pub struct ArtifactCache {
     root: PathBuf,
     entry_limit: usize,
+    total_byte_quota: u64,
 }
 impl ArtifactCache {
+    /// Default directory byte quota (`256 MiB`) used by [`Self::new`].
+    pub const DEFAULT_TOTAL_QUOTA_BYTES: u64 = 256 * 1024 * 1024;
+
     /// Creates/resolves the cache directory. Limit applies to payload bytes.
     /// # Errors
     /// Rejects IO failures and limits that cannot include the header/sentinel.
     pub fn new(root: impl AsRef<Path>, entry_limit: usize) -> Result<Self, ArtifactCacheError> {
-        u64::try_from(entry_limit)
+        let min_quota = u64::try_from(entry_limit)
+            .unwrap_or(u64::MAX)
+            .saturating_add(HEADER as u64)
+            .max(Self::DEFAULT_TOTAL_QUOTA_BYTES);
+        Self::with_quota(root, entry_limit, min_quota)
+    }
+
+    /// Creates/resolves the cache directory with both per-entry payload `entry_limit`
+    /// and total directory `total_byte_quota`.
+    /// # Errors
+    /// Rejects IO failures and limits where a single entry exceeds `total_byte_quota`.
+    pub fn with_quota(
+        root: impl AsRef<Path>,
+        entry_limit: usize,
+        total_byte_quota: u64,
+    ) -> Result<Self, ArtifactCacheError> {
+        let min_entry_envelope = u64::try_from(entry_limit)
             .ok()
-            .and_then(|limit| limit.checked_add(HEADER as u64 + 1))
+            .and_then(|limit| limit.checked_add(HEADER as u64))
             .ok_or(ArtifactCacheError::TooLarge)?;
+        min_entry_envelope
+            .checked_add(1)
+            .ok_or(ArtifactCacheError::TooLarge)?;
+        if total_byte_quota < min_entry_envelope {
+            return Err(ArtifactCacheError::TooLarge);
+        }
         fs::create_dir_all(root.as_ref())?;
         let root = root.as_ref().canonicalize()?;
         if !root.is_dir() {
             return Err(std::io::Error::other("cache root is not a directory").into());
         }
-        Ok(Self { root, entry_limit })
+        Ok(Self {
+            root,
+            entry_limit,
+            total_byte_quota,
+        })
     }
     fn path(&self, key: &[u8; 32]) -> PathBuf {
         self.root
@@ -118,8 +148,48 @@ impl ArtifactCache {
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(&pending.0, self.path(key))?;
+        let target = self.path(key);
+        fs::rename(&pending.0, &target)?;
+        self.enforce_quota(&target);
         Ok(())
+    }
+    fn enforce_quota(&self, keep: &Path) {
+        let Ok(read_dir) = fs::read_dir(&self.root) else {
+            return;
+        };
+        let mut entries = Vec::new();
+        let mut total = 0_u64;
+        for item in read_dir.flatten() {
+            let path = item.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("artifact") {
+                continue;
+            }
+            let Ok(meta) = item.metadata() else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let len = meta.len();
+            total = total.saturating_add(len);
+            let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
+            entries.push((modified, len, path));
+        }
+        if total <= self.total_byte_quota {
+            return;
+        }
+        entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
+        for (_, len, path) in entries {
+            if total <= self.total_byte_quota {
+                break;
+            }
+            if path == keep {
+                continue;
+            }
+            if fs::remove_file(&path).is_ok() {
+                total = total.saturating_sub(len);
+            }
+        }
     }
     fn temporary(&self, key: &[u8; 32]) -> Result<(Pending, File), ArtifactCacheError> {
         for _ in 0..16 {
@@ -270,5 +340,17 @@ mod tests {
         let k_small = gdsf_cache_eviction_key(10.0, 5, 100.0, 1024);
         let k_large = gdsf_cache_eviction_key(10.0, 5, 100.0, 1024 * 1024);
         assert!(k_small > k_large);
+
+        // Verify directory quota evicts oldest artifacts while keeping latest entry.
+        let quota_dir = Directory::new();
+        let one_entry = HEADER as u64 + 4;
+        let bounded = ArtifactCache::with_quota(&quota_dir.0, 4, one_entry * 2).unwrap();
+        bounded.store(&[10; 32], b"aaaa").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        bounded.store(&[11; 32], b"bbbb").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        bounded.store(&[12; 32], b"cccc").unwrap();
+        assert!(bounded.load(&[10; 32]).unwrap().is_none());
+        assert_eq!(bounded.load(&[12; 32]).unwrap(), Some(b"cccc".to_vec()));
     }
 }

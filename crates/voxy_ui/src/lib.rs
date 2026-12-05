@@ -1,7 +1,9 @@
 //! Platform-neutral pointer routing over painter-ordered logical hit regions.
 //! Layout, rendering and native event adapters remain separate owners.
 mod scroll;
+mod widgets;
 pub use scroll::{ScrollPanel, rubber_band_overscroll_offset};
+pub use widgets::{Button, Checkbox, Slider, TextInput, WidgetState};
 mod layout;
 pub use layout::{Axis, LayoutItem, Length, layout_linear};
 mod focus;
@@ -59,6 +61,7 @@ impl HitRegion {
 pub enum UiError {
     Capacity,
     InvalidGeometry,
+    InvalidValue,
     DuplicateId,
     UnknownWidget,
     InsufficientSpace,
@@ -179,6 +182,10 @@ impl PointerRouter {
                 .find(|r| r.contains(point))
                 .copied()
         })
+    }
+    #[must_use]
+    pub fn position(&self) -> Option<[f32; 2]> {
+        self.position
     }
     #[must_use]
     pub fn hovered(&self) -> Option<WidgetId> {

@@ -79,3 +79,23 @@ an existing output, validates the plist, and includes the executable and package
 The launcher writes unique logs under `~/Library/Logs/Voxy/Game`, outside the
 application bundle; `VOXY_GAME_LOG_DIR` can override that location. This is a
 local application bundle, with no distribution signing or notarization implied.
+
+### Standalone player bundle
+
+The editor-free player can be bundled with an exported package. The package is
+written to `Contents/Resources/game.vpak` (a data file in `Contents/MacOS` breaks
+`codesign`); `voxy_player` looks there when launched without arguments.
+
+```sh
+cargo build -p voxy_app --bin voxy_player
+cargo run -p voxy_editor -- --build-project /absolute/path/to/project.voxy /absolute/path/to/game.vpak
+tools/macos/package-game.sh target/debug/voxy_player /absolute/path/to/game.vpak \
+    /absolute/path/to/VoxyPlayer.app --player
+```
+
+`--player` implies `--direct`, puts `CFBundleExecutable=voxy_player` and keeps the
+package in `Contents/Resources`. `--sign IDENTITY` (including ad-hoc `-`),
+`--name` and `--bundle-id` work for this mode. Local verification:
+`VOXY_SMOKE_TEST=1 VoxyPlayer.app/Contents/MacOS/voxy_player` must present 15 frames
+and exit 0. This remains a local bundle: Developer ID signing, notarization and a
+clean-Mac run are not implied.

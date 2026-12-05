@@ -77,10 +77,15 @@ fn save_file(
         file.sync_all()?;
         drop(file);
         if replace {
-            std::fs::rename(&temporary, path)
+            std::fs::rename(&temporary, path)?;
         } else {
-            std::fs::hard_link(&temporary, path)
+            std::fs::hard_link(&temporary, path)?;
         }
+        #[cfg(unix)]
+        if let Ok(dir) = std::fs::File::open(parent) {
+            let _ = dir.sync_all();
+        }
+        Ok(())
     })();
     if !replace || result.is_err() {
         let _ = std::fs::remove_file(&temporary);

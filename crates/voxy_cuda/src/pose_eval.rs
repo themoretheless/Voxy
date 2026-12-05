@@ -355,6 +355,7 @@ fn validate(words: &[u32], max_bytes: usize) -> Result<(), CudaError> {
     }
 
     // Validate jobs and unique instance targets.
+    let mut seen_instances = vec![false; instance_count];
     for j in 0..job_count {
         let job = &words[jobs_base + j * 8..jobs_base + (j + 1) * 8];
         let instance = job[0] as usize;
@@ -367,6 +368,7 @@ fn validate(words: &[u32], max_bytes: usize) -> Result<(), CudaError> {
             || clip_b >= clip_count
             || !phase.is_finite()
             || !weight.is_finite()
+            || std::mem::replace(&mut seen_instances[instance], true)
         {
             return Err(CudaError::InvalidPoseEvalInput);
         }
@@ -581,6 +583,24 @@ mod tests {
         bad_parents[parents_offset] = 0;
         assert!(matches!(
             validate(&bad_parents, usize::MAX),
+            Err(CudaError::InvalidPoseEvalInput)
+        ));
+
+        // Duplicate job.instance target rejection
+        let dup_jobs = [
+            [0, 0, 0, 0.5f32.to_bits(), 0.0f32.to_bits(), 0, 0, 0],
+            [0, 0, 0, 0.25f32.to_bits(), 0.0f32.to_bits(), 0, 0, 0],
+        ];
+        assert!(matches!(
+            pack_pose_eval_job(
+                joint_count,
+                2,
+                &clip_headers,
+                &key_floats,
+                &dup_jobs,
+                &parents,
+                &inverse_binds,
+            ),
             Err(CudaError::InvalidPoseEvalInput)
         ));
     }

@@ -18,6 +18,22 @@ impl ModelAsset {
             return Err(fail("model image source budget exceeded"));
         }
         let gltf = gltf::Gltf::from_slice(source).map_err(|error| fail(error.to_string()))?;
+        Self::decode_embedded_images_from(&gltf, source.len(), limits, max_images)
+    }
+
+    /// Decodes embedded GLB images from an already parsed document, so callers
+    /// that parsed the GLB themselves do not pay for a second JSON pass.
+    /// # Errors
+    /// External resources, out-of-bounds views or exceeded budgets.
+    pub(crate) fn decode_embedded_images_from(
+        gltf: &gltf::Gltf,
+        source_len: usize,
+        limits: voxy_render::ImageLimits,
+        max_images: usize,
+    ) -> Result<Vec<voxy_render::ImageAsset>, ModelError> {
+        if source_len > limits.source_bytes {
+            return Err(fail("model image source budget exceeded"));
+        }
         if gltf.images().count() > max_images {
             return Err(fail("model image count budget exceeded"));
         }

@@ -52,6 +52,28 @@ pub(crate) fn physics_body_field(
     index.checked_sub(prefix + 2).filter(|field| *field < 4)
 }
 
+fn material_member(object: &SceneObject, index: usize) -> Option<(&'static str, &'static str)> {
+    let has_mat = object.components.contains_key("editor.material.v1");
+    if has_mat && index <= 4 {
+        return Some((
+            "editor.material.v1",
+            if index <= 3 { "tint" } else { "lit" },
+        ));
+    }
+    let light_idx = if has_mat { index - 5 } else { index };
+    if !object.components.contains_key("editor.light.v1") || light_idx > 3 {
+        return None;
+    }
+    Some((
+        "editor.light.v1",
+        if light_idx <= 2 {
+            "direction"
+        } else {
+            "intensity"
+        },
+    ))
+}
+
 fn target(mode: InspectorMode, index: usize, object: &SceneObject) -> Option<Target> {
     use Target::{Member, Rotation, Scale, Translation};
     let member = match mode {
@@ -71,14 +93,7 @@ fn target(mode: InspectorMode, index: usize, object: &SceneObject) -> Option<Tar
                 _ => return None,
             },
         ),
-        InspectorMode::Material => (
-            "editor.material.v1",
-            match index {
-                0..=3 => "tint",
-                4 => "lit",
-                _ => return None,
-            },
-        ),
+        InspectorMode::Material => material_member(object, index)?,
         InspectorMode::Physics => {
             if let Some(member) = physics_layer_field(object, index) {
                 return Some(Member("game.collision-layers.v1", member));

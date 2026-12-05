@@ -384,3 +384,58 @@ fn opencli_spec_generation_is_deterministic_and_schema_complete() {
     assert!(rpc_group.commands.iter().any(|d| d.name == "scene"));
     assert!(rpc_group.commands.iter().any(|d| d.name == "render"));
 }
+
+#[test]
+fn codemode_typescript_blocks_realm_constructor_escape_and_isolates_session_stashes() {
+    let backend = Arc::new(MockEngine::default());
+    let cm = Arc::new(CodeModeHandler::new(backend));
+    let router_a = Router::new(Arc::clone(&cm));
+    let router_b = Router::new(Arc::clone(&cm));
+    for r in [&router_a, &router_b] {
+        let _ = r.dispatch_sync(&json!({
+            "jsonrpc": "2.0", "id": 1, "method": "initialize",
+            "params": { "protocolVersion": "2025-11-25" }
+        }));
+    }
+
+    let escape_attempt = router_a.dispatch_sync(&json!({
+        "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+        "params": {
+            "name": "voxy_code_execute",
+            "arguments": {
+                "language": "typescript",
+                "read_only": true,
+                "code": "return voxy.constructor.constructor('return process')();"
+            }
+        }
+    }));
+    assert_eq!(
+        escape_attempt["result"]["isError"], true,
+        "{escape_attempt}"
+    );
+
+    let put_a = router_a.dispatch_sync(&json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {
+            "name": "voxy_code_execute",
+            "arguments": {
+                "language": "rush",
+                "code": "stash_put(\"session.secret\", \"{\\\"owner\\\":\\\"A\\\"}\")"
+            }
+        }
+    }));
+    assert_eq!(put_a["result"]["isError"], false, "{put_a}");
+
+    let get_b = router_b.dispatch_sync(&json!({
+        "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+        "params": {
+            "name": "voxy_code_execute",
+            "arguments": {
+                "language": "rush",
+                "code": "stash_get(\"session.secret\")"
+            }
+        }
+    }));
+    assert_eq!(get_b["result"]["isError"], false, "{get_b}");
+    assert_eq!(get_b["result"]["structuredContent"]["result"], "null");
+}

@@ -331,6 +331,9 @@ impl App {
             graphics
                 .gizmo_transforms
                 .retain(|view, _| views.iter().any(|v| v.0 == *view));
+            graphics
+                .liquid_transforms
+                .retain(|view, _| views.iter().any(|v| v.0 == *view));
             let selected = self.instances.get(self.selected).and_then(|node| {
                 self.extraction
                     .instances()
@@ -1208,7 +1211,7 @@ impl App {
                 .prefab_assets
                 .get(self.authoring.prefab_choice)
                 .cloned(),
-            import_config: self.settings_config(),
+            import_config: self.active_import_config(),
             field: self.field.clone(),
             scroll: self.tree_scroll,
             parenting: self.parenting.is_some(),
@@ -1253,6 +1256,14 @@ impl App {
             }
             panels.resource_notice.clone_from(&key.resource_notice);
             panels.profiler.clone_from(&key.profiler);
+            panels.model_import_config = match key.import_config {
+                Some(crate::audio_settings::ActiveImportConfig::Model(cfg)) => Some(cfg),
+                _ => None,
+            };
+            let audio_import_cfg = match key.import_config {
+                Some(crate::audio_settings::ActiveImportConfig::Audio(cfg)) => Some(cfg),
+                _ => None,
+            };
             let mesh = panels.build(
                 &document,
                 key.selected,
@@ -1264,7 +1275,7 @@ impl App {
                 key.inspector,
                 texture_label,
                 &prefab_label,
-                key.import_config,
+                audio_import_cfg,
             )?;
             if let Some(graphics) = &mut self.graphics {
                 graphics.panel_geometry =

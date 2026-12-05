@@ -10,6 +10,10 @@ struct TerrainPreparation {
     meshes: BTreeMap<ChunkPos, BootstrapChunk>,
     content: TerrainContent,
     source_revisions: BTreeMap<ChunkPos, voxy_world::ChunkRevision>,
+    world: voxy_world::World,
+    evicted_count: usize,
+    restored_count: usize,
+    derivation: Duration,
 }
 
 struct TerrainRequest {
@@ -120,6 +124,10 @@ impl TerrainPreparation {
                 .resident_chunk_positions()
                 .filter_map(|pos| world.chunk(pos).map(|chunk| (pos, chunk.revision)))
                 .collect(),
+            world: scene.world,
+            evicted_count: prepared.evicted.len(),
+            restored_count: prepared.restored.len(),
+            derivation: derived.duration_since(generated_at),
         })
     }
 }
@@ -260,35 +268,58 @@ impl VoxyApp {
             .ok_or("terrain epoch exhausted")?;
         let derivation_started = Instant::now();
         let background = background?;
-        if !pending.refreshed
-            && background.source_revisions.iter().any(|(&pos, &revision)| {
-                world
-                    .chunk(pos)
-                    .is_none_or(|chunk| chunk.revision != revision)
-            })
-        {
-            self.pending_terrain = Some(self.refresh_terrain_window(
-                world,
-                water,
-                pending.requested,
-                pending.cancel,
+        let source_changed = background.source_revisions.iter().any(|(&pos, &revision)| {
+            world
+                .chunk(pos)
+                .is_none_or(|chunk| chunk.revision != revision)
+        }) || world
+            .resident_chunk_positions()
+            .any(|pos| !background.source_revisions.contains_key(&pos));
+        if source_changed {
+            if !pending.refreshed {
+                self.pending_terrain = Some(self.refresh_terrain_window(
+                    world,
+                    water,
+                    pending.requested,
+                    pending.cancel,
+                    center,
+                    background,
+                )?);
+                return Ok(());
+            }
+            let prepared = background
+                .generated
+                .derive_reusing(world, &background.retained, epoch, &background.meshes)
+                .map_err(|error| error.to_string())?;
+            self.publish_terrain_window(
                 center,
-                background,
-            )?);
-            return Ok(());
+                epoch,
+                prepared,
+                derivation_started.elapsed(),
+                background.content,
+                &background.archived,
+            )?;
+        } else {
+            let chunks = background.meshes.into_values().collect::<Vec<_>>();
+            let reusable_count = chunks.len();
+            let prepared = voxy_runtime::PreparedTerrainWindow {
+                world: background.world,
+                chunks,
+                reused_chunks: reusable_count,
+                evicted: Vec::new(),
+                restored: Vec::new(),
+            };
+            self.archived_terrain += background.evicted_count;
+            self.archived_terrain -= background.restored_count;
+            self.publish_terrain_window(
+                center,
+                epoch,
+                prepared,
+                background.derivation,
+                background.content,
+                &background.archived,
+            )?;
         }
-        let prepared = background
-            .generated
-            .derive_reusing(world, &background.retained, epoch, &background.meshes)
-            .map_err(|error| error.to_string())?;
-        self.publish_terrain_window(
-            center,
-            epoch,
-            prepared,
-            derivation_started.elapsed(),
-            background.content,
-            &background.archived,
-        )?;
         println!(
             "Voxy terrain window latency: center={center:?} elapsed_ms={:.3}",
             pending.requested.elapsed().as_secs_f64() * 1000.
@@ -387,11 +418,13 @@ impl VoxyApp {
             .filter(|chunk| archived.get(&chunk.pos) != Some(&chunk.revision))
             .cloned()
             .collect::<Vec<_>>();
-        self.terrain_archive
-            .as_ref()
-            .ok_or("terrain archive unavailable")?
-            .save_evictions(&scene.world, &newer_evictions)
-            .map_err(|error| error.to_string())?;
+        if !newer_evictions.is_empty() {
+            self.terrain_archive
+                .as_ref()
+                .ok_or("terrain archive unavailable")?
+                .save_evictions(&scene.world, &newer_evictions)
+                .map_err(|error| error.to_string())?;
+        }
         let upload_started = Instant::now();
         renderer
             .upload_lit_window(&uploads, self.camera_anchor, content.vegetation)

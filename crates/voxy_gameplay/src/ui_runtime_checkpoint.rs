@@ -22,9 +22,23 @@ struct Element {
     id: u64,
     owner: ObjectId,
     descriptor: crate::UiElement,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    control: Option<crate::UiControl>,
+    #[serde(default, skip_serializing_if = "is_zero_bits")]
+    value: u32,
+    #[serde(default, skip_serializing_if = "is_false")]
+    checked: bool,
     rect: [u32; 4],
     clip: Option<[u32; 4]>,
     enabled: bool,
+}
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero_bits(value: &u32) -> bool {
+    *value == 0
+}
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -55,10 +69,15 @@ impl SceneUiRuntime {
                 .get(&element.owner)
                 .ok_or("missing UI identity")?;
             let owner = identify(element.owner).ok_or("unidentified UI owner")?;
+            let control = self.controls.get(id);
+            let value = self.control_state.get(&element.owner);
             elements.push(Element {
                 id: id.0,
                 owner,
                 descriptor: element.descriptor.clone(),
+                control: control.map(|binding| binding.descriptor),
+                value: value.map_or(0, |state| state.value.to_bits()),
+                checked: value.is_some_and(|state| state.checked),
                 rect: element.rect.map(f32::to_bits),
                 clip: element.clip.map(|c| c.map(f32::to_bits)),
                 enabled: element.enabled,
@@ -206,6 +225,33 @@ impl SceneUiCheckpoint {
             runtime
                 .bindings
                 .insert(id, (owner, saved.descriptor.action.clone()));
+            if let Some(control) = saved.control {
+                if !control.valid() {
+                    return Err("invalid UI checkpoint control".into());
+                }
+                let value = f32::from_bits(saved.value);
+                if !value.is_finite()
+                    || (control.kind == crate::UiControlKind::Slider
+                        && !(control.min..=control.max).contains(&value))
+                {
+                    return Err("invalid UI checkpoint control value".into());
+                }
+                runtime.controls.insert(
+                    id,
+                    ControlBinding {
+                        owner,
+                        descriptor: control,
+                        action: saved.descriptor.action.clone(),
+                    },
+                );
+                runtime.control_state.insert(
+                    owner,
+                    ControlValue {
+                        value,
+                        checked: saved.checked,
+                    },
+                );
+            }
             let rect = saved.rect.map(f32::from_bits);
             let clip = saved.clip.map(|c| c.map(f32::from_bits));
             if rect.iter().any(|x| !x.is_finite())
@@ -217,7 +263,9 @@ impl SceneUiCheckpoint {
                 return Err("invalid UI checkpoint rectangle".into());
             }
             if let Some(c) = clip {
-                let enabled = saved.enabled && saved.descriptor.action.is_some();
+                let enabled =
+                    saved.enabled && (saved.descriptor.action.is_some() || saved.control.is_some());
+                runtime.geometry.insert(id, c);
                 regions.push(HitRegion {
                     id,
                     origin: [c[0], c[1]],
@@ -231,6 +279,10 @@ impl SceneUiCheckpoint {
             elements.push(crate::UiElementSnapshot {
                 owner,
                 descriptor: saved.descriptor.clone(),
+                control: saved.control,
+                control_state: saved
+                    .control
+                    .map(|_| (f32::from_bits(saved.value), saved.checked)),
                 rect,
                 clip,
                 enabled: saved.enabled,
@@ -281,6 +333,9 @@ impl SceneUiSnapshot {
                         .ok_or("UI snapshot identity overflow")?,
                     owner: identify(element.owner).ok_or("unidentified accepted UI owner")?,
                     descriptor: element.descriptor.clone(),
+                    control: None,
+                    value: 0,
+                    checked: false,
                     rect: element.rect.map(f32::to_bits),
                     clip: element.clip.map(|c| c.map(f32::to_bits)),
                     enabled: element.enabled,

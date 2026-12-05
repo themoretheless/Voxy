@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "pillar",
+      "parent": null,
+      "name": "ObstaclePillar",
+      "active": true,
+      "translation": [
+        -2.0,
+        1.0,
+        -1.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "pillar-mesh",
+        "editor.material.v1": {
+          "tint": [
+            0.82,
+            0.36,
+            0.28,
+            1.0
+          ],
+          "lit": true
+        },
+        "editor.opaque-shadow-caster.v1": {
+          "enabled": true
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.4,
+            1.0,
+            0.4
+          ]
+        }
+      }
+    }
+  ],
+  "instances": []
+}

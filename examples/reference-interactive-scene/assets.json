@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "assets": [
+    {
+      "asset": "studio-floor",
+      "source": "models/studio_floor.obj"
+    },
+    {
+      "asset": "pedestal-mesh",
+      "source": "models/pedestal.obj"
+    },
+    {
+      "asset": "sculpture-mesh",
+      "source": "models/sculpture.obj"
+    },
+    {
+      "asset": "lamp-mesh",
+      "source": "models/lamp.obj"
+    },
+    {
+      "asset": "studio-chime",
+      "source": "audio/chime.wav"
+    },
+    {
+      "asset": "closeup-scene",
+      "source": "closeup.scene.json"
+    }
+  ]
+}

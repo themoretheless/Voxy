@@ -1,6 +1,6 @@
 //! Scene binding for the existing platform-neutral pointer and focus routers.
 use crate::GameplayError;
-use crate::{SceneUiSnapshot, extract_scene_ui};
+use crate::{SceneUiSnapshot, UiControl, UiControlKind, extract_scene_ui};
 use std::collections::{BTreeMap, HashMap};
 use voxy_scene::{NodeId, SceneGraph};
 use voxy_ui::{FocusRouter, HitRegion, KeyAction, PointerAction, PointerRouter, WidgetId};
@@ -10,13 +10,38 @@ pub struct UiActionEvent {
     pub owner: NodeId,
     pub action: String,
 }
+/// Value event for a checkbox or slider; buttons keep using [`UiActionEvent`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiControlEvent {
+    pub owner: NodeId,
+    pub action: Option<String>,
+    pub kind: UiControlKind,
+    pub value: f32,
+    pub checked: bool,
+}
+#[derive(Clone, Debug)]
+struct ControlBinding {
+    owner: NodeId,
+    descriptor: UiControl,
+    action: Option<String>,
+}
+#[derive(Clone, Copy, Debug)]
+struct ControlValue {
+    value: f32,
+    checked: bool,
+}
 #[derive(Debug)]
 pub struct SceneUiRuntime {
     pointer: PointerRouter,
     focus: FocusRouter,
     bindings: BTreeMap<WidgetId, (NodeId, Option<String>)>,
+    controls: BTreeMap<WidgetId, ControlBinding>,
+    control_state: BTreeMap<NodeId, ControlValue>,
+    geometry: BTreeMap<WidgetId, [f32; 4]>,
     identities: HashMap<NodeId, WidgetId>,
     snapshot: Option<SceneUiSnapshot>,
+    dragging: Option<WidgetId>,
+    pending_control: Option<UiControlEvent>,
     next: u64,
     capacity: usize,
 }
@@ -27,8 +52,13 @@ impl SceneUiRuntime {
             pointer: PointerRouter::new(capacity),
             focus: FocusRouter::new(capacity),
             bindings: BTreeMap::new(),
+            controls: BTreeMap::new(),
+            control_state: BTreeMap::new(),
+            geometry: BTreeMap::new(),
             identities: HashMap::new(),
             snapshot: None,
+            dragging: None,
+            pending_control: None,
             next: 1,
             capacity,
         }
@@ -43,19 +73,34 @@ impl SceneUiRuntime {
             .focused()
             .and_then(|id| self.bindings.get(&id).map(|(owner, _)| *owner))
     }
+    /// Current checkbox/slider value for an owner.
+    #[must_use]
+    pub fn control_value(&self, owner: NodeId) -> Option<(f32, bool)> {
+        self.control_state
+            .get(&owner)
+            .map(|state| (state.value, state.checked))
+    }
+    /// Consumes the latest value event. Buttons continue to use the action events.
+    pub fn take_control_event(&mut self) -> Option<UiControlEvent> {
+        self.pending_control.take()
+    }
     /// Reconciles scene generation/activity/layout and both UI routers. A failed
     /// descriptor/layout admission preserves the last snapshot and input targets.
     /// Callers must handle failure before drawing/dispatching a deleted old owner.
     /// # Errors
-    /// Returns bounded extraction, monotonic identity exhaustion or router errors.
+    /// Returns bounded extraction, invalid controls, monotonic identity exhaustion
+    /// or router errors.
     pub fn refresh(&mut self, scene: &SceneGraph, viewport: [f32; 2]) -> Result<(), GameplayError> {
-        let snapshot = extract_scene_ui(scene, viewport, self.capacity)?;
+        let mut snapshot = extract_scene_ui(scene, viewport, self.capacity)?;
         let mut identities = HashMap::new();
         let mut bindings = BTreeMap::new();
+        let mut controls = BTreeMap::new();
+        let mut control_state = BTreeMap::new();
+        let mut geometry = BTreeMap::new();
         let mut regions = Vec::new();
         let mut order = Vec::new();
         let mut next = self.next;
-        for element in &snapshot.elements {
+        for element in &mut snapshot.elements {
             let retained = self.identities.get(&element.owner).copied().filter(|id| {
                 self.bindings
                     .get(id)
@@ -70,8 +115,35 @@ impl SceneUiRuntime {
             };
             identities.insert(element.owner, id);
             bindings.insert(id, (element.owner, element.descriptor.action.clone()));
+            let control = scene.component::<UiControl>(element.owner)?;
+            if let Some(control) = control {
+                if !control.valid() {
+                    return Err("invalid game.ui-control.v1 descriptor".into());
+                }
+                let previous = self.control_state.get(&element.owner).copied().filter(|_| {
+                    self.controls
+                        .get(&id)
+                        .is_some_and(|binding| binding.descriptor.kind == control.kind)
+                });
+                let state = previous.unwrap_or(ControlValue {
+                    value: control.value,
+                    checked: control.checked,
+                });
+                control_state.insert(element.owner, state);
+                element.control_state = Some((state.value, state.checked));
+                controls.insert(
+                    id,
+                    ControlBinding {
+                        owner: element.owner,
+                        descriptor: *control,
+                        action: element.descriptor.action.clone(),
+                    },
+                );
+            }
             if let Some(clip) = element.clip {
-                let enabled = element.enabled && element.descriptor.action.is_some();
+                let enabled =
+                    element.enabled && (element.descriptor.action.is_some() || control.is_some());
+                geometry.insert(id, clip);
                 regions.push(HitRegion {
                     id,
                     origin: [clip[0], clip[1]],
@@ -89,12 +161,28 @@ impl SceneUiRuntime {
         self.focus.set_order(&order)?;
         self.identities = identities;
         self.bindings = bindings;
+        self.controls = controls;
+        self.control_state = control_state;
+        self.geometry = geometry;
+        self.dragging = self.dragging.filter(|id| {
+            self.controls
+                .get(id)
+                .is_some_and(|binding| binding.descriptor.kind == UiControlKind::Slider)
+        });
+        self.pending_control = None;
         self.next = next;
         self.snapshot = Some(snapshot);
         Ok(())
     }
     pub fn pointer_move(&mut self, position: Option<[f32; 2]>) -> bool {
-        self.pointer.move_to(position)
+        let moved = self.pointer.move_to(position);
+        if let Some(id) = self.dragging
+            && let Some(position) = position
+        {
+            self.update_slider(id, position);
+            return true;
+        }
+        moved
     }
     /// Disabled visual regions still consume/occlude pointer presses.
     /// # Errors
@@ -110,6 +198,15 @@ impl SceneUiRuntime {
             _ => None,
         };
         self.focus.focus_to(target)?;
+        if let Some(id) = target
+            && let Some(binding) = self.controls.get(&id).cloned()
+            && binding.descriptor.kind == UiControlKind::Slider
+        {
+            self.dragging = Some(id);
+            if let Some(position) = self.pointer.position() {
+                self.update_slider(id, position);
+            }
+        }
         Ok(result.consumed)
     }
     fn event(&self, id: WidgetId) -> Option<UiActionEvent> {
@@ -122,11 +219,90 @@ impl SceneUiRuntime {
     }
     pub fn pointer_release(&mut self) -> (bool, Option<UiActionEvent>) {
         let result = self.pointer.release();
-        let event = match result.action {
-            PointerAction::Release { id, clicked: true } => self.event(id),
-            _ => None,
-        };
+        let mut event = None;
+        match result.action {
+            PointerAction::Release { id, clicked: true } => {
+                if let Some(binding) = self.controls.get(&id).cloned() {
+                    match binding.descriptor.kind {
+                        UiControlKind::Checkbox => self.toggle_checkbox(binding),
+                        UiControlKind::Slider => {
+                            if let Some(position) = self.pointer.position() {
+                                self.update_slider(id, position);
+                            }
+                            self.dragging = None;
+                            self.pending_control = Some(self.control_event(binding));
+                        }
+                    }
+                } else {
+                    event = self.event(id);
+                }
+            }
+            PointerAction::Release { id, clicked: false } if self.dragging == Some(id) => {
+                self.dragging = None;
+            }
+            _ => {}
+        }
         (result.consumed, event)
+    }
+    fn control_event(&self, binding: ControlBinding) -> UiControlEvent {
+        let state = self
+            .control_state
+            .get(&binding.owner)
+            .copied()
+            .unwrap_or(ControlValue {
+                value: binding.descriptor.value,
+                checked: binding.descriptor.checked,
+            });
+        UiControlEvent {
+            owner: binding.owner,
+            action: binding.action.clone(),
+            kind: binding.descriptor.kind,
+            value: state.value,
+            checked: state.checked,
+        }
+    }
+    fn toggle_checkbox(&mut self, binding: ControlBinding) {
+        let state = self
+            .control_state
+            .entry(binding.owner)
+            .or_insert(ControlValue {
+                value: binding.descriptor.value,
+                checked: binding.descriptor.checked,
+            });
+        state.checked = !state.checked;
+        state.value = if state.checked { 1.0 } else { 0.0 };
+        self.pending_control = Some(self.control_event(binding));
+    }
+    fn update_slider(&mut self, id: WidgetId, position: [f32; 2]) {
+        let Some(binding) = self.controls.get(&id).cloned() else {
+            return;
+        };
+        if binding.descriptor.kind != UiControlKind::Slider {
+            return;
+        }
+        let Some(rect) = self.geometry.get(&id).copied() else {
+            return;
+        };
+        let fraction = ((position[0] - rect[0]) / rect[2]).clamp(0.0, 1.0);
+        let descriptor = binding.descriptor;
+        let mut value = descriptor.min + fraction * (descriptor.max - descriptor.min);
+        if descriptor.step > 0.0 {
+            value = descriptor.min
+                + ((value - descriptor.min) / descriptor.step).round() * descriptor.step;
+        }
+        value = value.clamp(descriptor.min, descriptor.max);
+        let state = self
+            .control_state
+            .entry(binding.owner)
+            .or_insert(ControlValue {
+                value,
+                checked: false,
+            });
+        let changed = state.value != value;
+        state.value = value;
+        if changed {
+            self.pending_control = Some(self.control_event(binding));
+        }
     }
     pub fn traverse(&mut self, reverse: bool) {
         self.focus.traverse(reverse);
@@ -137,22 +313,33 @@ impl SceneUiRuntime {
     }
     pub fn key_release(&mut self) -> Option<UiActionEvent> {
         match self.focus.release() {
-            KeyAction::Release { id, clicked: true } => self.event(id),
+            KeyAction::Release { id, clicked: true } => {
+                if let Some(binding) = self.controls.get(&id).cloned()
+                    && binding.descriptor.kind == UiControlKind::Checkbox
+                {
+                    self.toggle_checkbox(binding);
+                    None
+                } else {
+                    self.event(id)
+                }
+            }
             _ => None,
         }
     }
     pub fn cancel(&mut self) {
         self.pointer.cancel();
         self.focus.cancel();
+        self.dragging = None;
+        self.pending_control = None;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::UiElement;
     use crate::ui_scene::tests::element;
-    use voxy_scene::Transform;
+    use crate::{UiControl, UiControlKind, UiElement};
+    use voxy_scene::{ObjectId, Transform};
     #[test]
     fn shared_pointer_focus_disabled_occlusion_and_generation_replacement() {
         let mut scene = SceneGraph::new(2);
@@ -189,6 +376,85 @@ mod tests {
         ui.pointer_press().unwrap();
         assert_eq!(ui.pointer_release().1.unwrap().owner, replacement);
     }
+    #[test]
+    fn checkbox_and_slider_emit_values_and_respect_activity() {
+        let mut scene = SceneGraph::new(2);
+        let checkbox = scene.spawn(None, Transform::default()).unwrap();
+        let mut checkbox_element = element(Some("toggle"));
+        checkbox_element.size = [0.5, 1.0];
+        scene.insert_component(checkbox, checkbox_element).unwrap();
+        scene
+            .insert_component(checkbox, UiControl::checkbox(false))
+            .unwrap();
+        let slider = scene.spawn(None, Transform::default()).unwrap();
+        let mut slider_element = element(None);
+        slider_element.origin = [0.5, 0.0];
+        slider_element.size = [0.5, 1.0];
+        scene.insert_component(slider, slider_element).unwrap();
+        scene
+            .insert_component(slider, UiControl::slider(0.0, 0.0, 10.0, 1.0).unwrap())
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        ui.pointer_move(Some([25.0; 2]));
+        assert!(ui.pointer_press().unwrap());
+        ui.pointer_release();
+        let event = ui.take_control_event().unwrap();
+        assert_eq!(event.owner, checkbox);
+        assert_eq!(event.kind, UiControlKind::Checkbox);
+        assert!(event.checked);
+        assert_eq!(ui.control_value(checkbox), Some((1.0, true)));
+        // The slider occupies the right half; 75 is the midpoint, 95 is 90%.
+        ui.pointer_move(Some([75.0; 2]));
+        assert!(ui.pointer_press().unwrap());
+        let event = ui.take_control_event().unwrap();
+        assert_eq!(event.owner, slider);
+        assert_eq!(event.value, 5.0);
+        ui.pointer_move(Some([95.0; 2]));
+        ui.pointer_release();
+        let event = ui.take_control_event().unwrap();
+        assert_eq!(event.value, 9.0);
+        assert_eq!(ui.control_value(slider), Some((9.0, false)));
+        // A refresh keeps the runtime value even if the authoring descriptor is unchanged.
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert_eq!(ui.control_value(slider), Some((9.0, false)));
+        scene.set_active(slider, false).unwrap();
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        ui.pointer_move(Some([75.0; 2]));
+        ui.pointer_press().unwrap();
+        assert!(ui.take_control_event().is_none());
+    }
+
+    #[test]
+    fn control_checkpoint_round_trips_values() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(owner, element(Some("volume")))
+            .unwrap();
+        scene
+            .insert_component(owner, UiControl::slider(0.0, 0.0, 10.0, 1.0).unwrap())
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        ui.pointer_move(Some([70.0; 2]));
+        ui.pointer_press().unwrap();
+        ui.pointer_release();
+        let id = ObjectId("volume".into());
+        let saved = ui
+            .checkpoint(|node| (node == owner).then(|| id.clone()), 65536)
+            .unwrap();
+        let json = saved.to_json(65536).unwrap();
+        assert!(json.contains("\"control\""));
+        let saved = SceneUiCheckpoint::from_json(&json, 65536).unwrap();
+        let mut target = SceneGraph::new(1);
+        let fresh = target.spawn(None, Transform::default()).unwrap();
+        let restored = saved
+            .prepare(&target, |key| (key == &id).then_some(fresh), 1, 65536)
+            .unwrap();
+        assert_eq!(restored.control_value(fresh), Some((7.0, false)));
+    }
+
     #[test]
     fn invalid_refresh_preserves_last_good_and_action_changes_cancel_capture() {
         let mut scene = SceneGraph::new(1);

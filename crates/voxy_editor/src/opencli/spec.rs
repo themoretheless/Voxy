@@ -214,7 +214,7 @@ fn editor_cmd() -> OpenCliCommand {
                 "subcommand",
                 0,
                 true,
-                "Action: status | capture | select | focus | reload | save | undo | redo | play | command",
+                "Action: status | capture | select | focus | reload | save | apply-prefab | profiler | undo | redo | play | command",
             ),
             pos_arg(
                 "rest",

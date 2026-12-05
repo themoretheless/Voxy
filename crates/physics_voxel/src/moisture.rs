@@ -231,6 +231,7 @@ mod tests {
             WorldLimits {
                 max_writes_per_transaction: 0,
                 max_chunks_per_transaction: 1,
+                ..WorldLimits::default()
             },
         );
         limited_world

@@ -94,6 +94,10 @@ impl MetalFxTemporal {
                         .expect("open command buffer"),
                 );
             });
+            self.scaler.setColorTexture(None);
+            self.scaler.setDepthTexture(None);
+            self.scaler.setMotionTexture(None);
+            self.scaler.setOutputTexture(None);
         });
     }
 }

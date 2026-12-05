@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "uniform_scale": 1.5,
+  "swap_yz": false,
+  "flip_v": false,
+  "texture_linear": true,
+  "texture_mips": true
+}

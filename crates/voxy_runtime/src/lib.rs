@@ -11,7 +11,7 @@ pub use streaming::{
     PersistenceError, RebuildBatchOutcome, RebuildSubmitError, RebuildWorkerPool, WorldPersistence,
     apply_wal_recovery,
 };
-pub use terrain_archive::{TerrainArchive, TerrainArchiveError};
+pub use terrain_archive::{TerrainArchive, TerrainArchiveError, TerrainArchiveLimits};
 mod time;
 pub use time::{SimulationClock, TimeDrop, TimeFrame};
 
@@ -314,12 +314,13 @@ pub fn velocity_lookahead_chunk_offset(
         return [0, 0, 0];
     }
     let cap = max_chunk_offset;
+    let cap_f = cap as f32;
     velocity_m_s.map(|v| {
         if !v.is_finite() {
             0
         } else {
-            let chunks = (v * lookahead_s / 32.0).round() as i32;
-            chunks.clamp(-cap, cap)
+            let clamped = (v * lookahead_s / 32.0).round().clamp(-cap_f, cap_f);
+            (clamped as i32).clamp(-cap, cap)
         }
     })
 }
