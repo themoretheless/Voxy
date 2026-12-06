@@ -239,19 +239,13 @@ impl App {
             self.clear_ui_runtime_text();
             return Ok(());
         };
-        let Some(prepared) = self.ui_live.presented_text() else {
-            self.clear_ui_runtime_text();
-            return Ok(());
-        };
         let mut hasher = blake3::Hasher::new();
         for element in &snapshot.elements {
-            hasher.update(
-                element
-                    .descriptor
-                    .text
-                    .as_ref()
-                    .map_or(&[][..], |text| text.content.as_bytes()),
-            );
+            if let Some(text) = &element.descriptor.text {
+                hasher.update(text.font.as_bytes());
+                hasher.update(&text.size.to_bits().to_le_bytes());
+                hasher.update(text.content.as_bytes());
+            }
             for value in element.rect {
                 hasher.update(&value.to_bits().to_le_bytes());
             }
@@ -265,14 +259,35 @@ impl App {
             }
         }
         let key = *hasher.finalize().as_bytes();
-        let runs = prepared.prepare_snapshot(&snapshot)?;
-        let meshes = ui_draw::build(&snapshot, &runs)?;
-        let Some(graphics) = &mut self.graphics else {
+        let Some(graphics) = &self.graphics else {
             return Ok(());
         };
         if graphics.ui_runtime_text_key == Some(key) {
             return Ok(());
         }
+        let Some(prepared) = self.ui_live.presented_text() else {
+            self.clear_ui_runtime_text();
+            return Ok(());
+        };
+        let runs = match prepared.prepare_snapshot(&snapshot) {
+            Ok(runs) => runs,
+            Err(error) => {
+                eprintln!("GAME UI TEXT OVERLAY PREPARE FAILED: {error}");
+                self.clear_ui_runtime_text();
+                return Ok(());
+            }
+        };
+        let meshes = match ui_draw::build(&snapshot, &runs) {
+            Ok(meshes) => meshes,
+            Err(error) => {
+                eprintln!("GAME UI TEXT OVERLAY BUILD FAILED: {error}");
+                self.clear_ui_runtime_text();
+                return Ok(());
+            }
+        };
+        let Some(graphics) = &mut self.graphics else {
+            return Ok(());
+        };
         graphics.residency_cache.geometry_live = graphics.geometry_bytes();
         match ui_live::upload_on(
             &graphics.renderer,
