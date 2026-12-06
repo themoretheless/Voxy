@@ -174,12 +174,15 @@ fn fill_halo_packed(
         return true;
     }
 
-    let mut occ_slots = Vec::with_capacity(palette.len());
+    if palette.len() > 256 {
+        return false;
+    }
+    let mut occ_slots = [0_u8; 256];
     let mut occ_count = 0_usize;
-    for &id in palette {
+    for (idx, &id) in palette.iter().enumerate() {
         let occ = u8::from(is_full_cube(registry, id));
         occ_count += usize::from(occ);
-        occ_slots.push(occ);
+        occ_slots[idx] = occ;
     }
     if occ_count == 0 {
         return true;
@@ -352,7 +355,7 @@ pub fn build_mesh(input: &MeshingInput, cancel: &CancelToken) -> Result<ChunkMes
     // Classify each distinct block once; interior slices then only compare slots.
     // Meshing runs as pure jobs on worker threads; each thread keeps its expansion
     // buffers so a chunk does not allocate 64 KiB of slots per build.
-    SCRATCH.with_borrow_mut(|(palette, slots, padded_occ)| {
+    SCRATCH.with_borrow_mut(|(palette, slots, padded_occ, classes)| {
         input
             .center
             .data
@@ -361,13 +364,19 @@ pub fn build_mesh(input: &MeshingInput, cancel: &CancelToken) -> Result<ChunkMes
         if padded_occ.len() != PADDED_VOLUME {
             padded_occ.resize(PADDED_VOLUME, 0);
         }
-        mesh_from_slots(input, cancel, palette, slots, padded_occ)
+        classes.clear();
+        classes.extend(
+            palette
+                .iter()
+                .map(|&block| SlotClass::classify(&input.registry, block)),
+        );
+        mesh_from_slots(input, cancel, palette, slots, padded_occ, classes)
     })
 }
 
 thread_local! {
-    static SCRATCH: RefCell<(Vec<BlockStateId>, Vec<u16>, Vec<u8>)> =
-        const { RefCell::new((Vec::new(), Vec::new(), Vec::new())) };
+    static SCRATCH: RefCell<(Vec<BlockStateId>, Vec<u16>, Vec<u8>, Vec<SlotClass>)> =
+        const { RefCell::new((Vec::new(), Vec::new(), Vec::new(), Vec::new())) };
 }
 
 fn mesh_from_slots(
@@ -376,16 +385,13 @@ fn mesh_from_slots(
     palette: &[BlockStateId],
     slots: &[u16],
     padded_occ: &mut [u8],
+    classes: &[SlotClass],
 ) -> Result<ChunkMesh, MeshError> {
-    let classes: Vec<SlotClass> = palette
-        .iter()
-        .map(|&block| SlotClass::classify(&input.registry, block))
-        .collect();
-    fill_padded_occluding(input, &classes, slots, padded_occ);
+    fill_padded_occluding(input, classes, slots, padded_occ);
     let rows = uniform_rows(slots);
     // One distinct block that never faces itself (occluding, grouped or invisible)
     // cannot produce interior faces at all.
-    let skip_interior = palette.len() == 1 && interior_face(&classes, 0, 0, 0).is_none();
+    let skip_interior = palette.len() == 1 && interior_face(classes, 0, 0, 0).is_none();
     let mut quads = Vec::new();
     let mut mask = [None; 32 * 32];
 
@@ -403,10 +409,10 @@ fn mesh_from_slots(
             }
             let mask_has_any = if is_boundary {
                 boundary_mask(
-                    input, palette, &classes, slots, padded_occ, face, slice, &mut mask,
+                    input, palette, classes, slots, padded_occ, face, slice, &mut mask,
                 )
             } else {
-                interior_mask(&classes, slots, &rows, padded_occ, face, slice, &mut mask)
+                interior_mask(classes, slots, &rows, padded_occ, face, slice, &mut mask)
             };
             if mask_has_any {
                 merge_mask(&mut mask, face, slice, &mut quads)?;

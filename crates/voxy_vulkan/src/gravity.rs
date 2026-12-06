@@ -81,9 +81,17 @@ impl CudaGravityGraphics {
         // SAFETY: Caller supplies exclusive host queue access and flushed graphics work.
         let fd = unsafe { self.storage.release()? };
         // SAFETY: Constructor matches device UUID, exact allocation and exclusive ownership.
-        let mut imported = unsafe {
+        let mut imported = match unsafe {
             self.compute
-                .import_external_u32(fd, allocation, 0, self.words)?
+                .import_external_u32(fd, allocation, 0, self.words)
+        } {
+            Ok(imported) => imported,
+            Err(err) => {
+                if self.compute.synchronize().is_ok() {
+                    let _ = unsafe { self.storage.acquire() };
+                }
+                return Err(err.into());
+            }
         };
         let result = self.job.write_render_view(&mut imported);
         imported.release()?;

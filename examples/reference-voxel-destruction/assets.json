@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "assets": [
+    {
+      "asset": "outpost-slab",
+      "source": "models/slab.obj"
+    },
+    {
+      "asset": "voxel-block",
+      "source": "models/voxel_block.obj"
+    },
+    {
+      "asset": "sapper-mesh",
+      "source": "models/sapper.obj"
+    },
+    {
+      "asset": "breach-charge",
+      "source": "models/charge.obj"
+    },
+    {
+      "asset": "rumble-sfx",
+      "source": "audio/rumble.wav"
+    },
+    {
+      "asset": "voxel-column",
+      "source": "prefabs/voxel_column.prefab"
+    },
+    {
+      "asset": "aftermath-scene",
+      "source": "aftermath.scene.json"
+    }
+  ]
+}

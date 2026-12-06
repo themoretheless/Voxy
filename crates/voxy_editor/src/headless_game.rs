@@ -133,9 +133,13 @@ impl CharacterReplicationSnapshot {
         for &step in steps {
             let control = match step {
                 None => None,
-                Some(key @ (KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Space)) => {
-                    crate::game_control(key)
-                }
+                Some(
+                    key @ (KeyCode::ArrowLeft
+                    | KeyCode::ArrowRight
+                    | KeyCode::KeyW
+                    | KeyCode::KeyS
+                    | KeyCode::Space),
+                ) => crate::game_control(key),
                 Some(_) => return Err("unsupported character replay input".into()),
             };
             if let Some(control) = control {

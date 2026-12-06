@@ -160,6 +160,12 @@ impl GpuPoseEvalProgram {
         {
             return Err(GpuPoseEvalError::InvalidInput);
         }
+        let mut seen_instances = vec![false; instance_count as usize];
+        for j in jobs {
+            if std::mem::replace(&mut seen_instances[j.instance as usize], true) {
+                return Err(GpuPoseEvalError::InvalidInput);
+            }
+        }
         let config = Config {
             job_count: jobs.len() as u32,
             joint_count,

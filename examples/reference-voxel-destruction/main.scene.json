@@ -1,0 +1,366 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "outpost-env",
+      "parent": null,
+      "name": "OutpostAtmosphere",
+      "active": true,
+      "translation": [
+        -6.0,
+        0.0,
+        -6.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.light.v1": {
+          "direction": [
+            -0.35,
+            0.85,
+            0.45
+          ],
+          "intensity": 1.0
+        },
+        "scene.fog.v1": {
+          "enabled": true,
+          "size": [
+            12.0,
+            6.0,
+            12.0
+          ],
+          "extinction_m_inverse": 0.08,
+          "single_scattering_albedo": 0.75,
+          "asymmetry": 0.15,
+          "samples": 24
+        },
+        "game.audio-bus.v1": {
+          "bus": 0,
+          "gain": 0.9
+        }
+      }
+    },
+    {
+      "id": "bedrock",
+      "parent": null,
+      "name": "VoxelBedrock",
+      "active": true,
+      "translation": [
+        0.0,
+        -0.25,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "outpost-slab",
+        "editor.material.v1": {
+          "tint": [
+            0.3,
+            0.33,
+            0.28,
+            1.0
+          ],
+          "lit": true
+        },
+        "game.box.v1": {
+          "half_extents": [
+            6.0,
+            0.25,
+            6.0
+          ]
+        },
+        "game.collision-layers.v1": {
+          "membership": 1,
+          "mask": 3
+        }
+      }
+    },
+    {
+      "id": "sapper",
+      "parent": null,
+      "name": "Sapper",
+      "active": true,
+      "translation": [
+        -1.8,
+        0.55,
+        2.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "sapper-mesh",
+        "editor.material.v1": {
+          "tint": [
+            0.28,
+            0.66,
+            0.92,
+            1.0
+          ],
+          "lit": true
+        },
+        "game.character.v1": {
+          "half_extents": [
+            0.3,
+            0.5,
+            0.3
+          ],
+          "speed": 3.8,
+          "gravity": -12.0,
+          "jump_speed": 5.0
+        },
+        "game.audio-listener.v1": {}
+      }
+    },
+    {
+      "id": "outpost-cam",
+      "parent": null,
+      "name": "OutpostCamera",
+      "active": true,
+      "translation": [
+        0.0,
+        3.5,
+        5.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.camera.v1": {
+          "legacy": false,
+          "perspective": true,
+          "target": [
+            0.0,
+            1.0,
+            -0.5
+          ],
+          "distance": 7.5,
+          "yaw": 0.32,
+          "pitch": 0.4
+        }
+      }
+    },
+    {
+      "id": "breach-projectile",
+      "parent": null,
+      "name": "BreachCharge",
+      "active": true,
+      "translation": [
+        0.0,
+        1.1,
+        1.8
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "breach-charge",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            0.42,
+            0.15,
+            1.0
+          ],
+          "lit": true
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.25,
+            0.25,
+            0.25
+          ]
+        },
+        "game.collision-layers.v1": {
+          "membership": 2,
+          "mask": 1
+        },
+        "game.liquid-body.v1": {
+          "mass_kg": 4.0,
+          "initial_velocity_m_s": [
+            0.0,
+            1.2,
+            -6.5
+          ]
+        },
+        "game.liquid-mass.v1": {
+          "parts": [
+            {
+              "mass_kg": 4.0,
+              "center_m": [
+                0.0,
+                0.0,
+                0.0
+              ],
+              "half_edges_m": [
+                [
+                  0.25,
+                  0.0,
+                  0.0
+                ],
+                [
+                  0.0,
+                  0.25,
+                  0.0
+                ],
+                [
+                  0.0,
+                  0.0,
+                  0.25
+                ]
+              ]
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "blast-sensor",
+      "parent": null,
+      "name": "BlastZoneTrigger",
+      "active": true,
+      "translation": [
+        0.0,
+        1.0,
+        -1.6
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box-trigger.v1": {
+          "half_extents": [
+            1.5,
+            1.2,
+            1.0
+          ]
+        },
+        "game.audio-source.v1": {
+          "asset": "rumble-sfx",
+          "bus": 0,
+          "gain": 0.7,
+          "looping": true,
+          "spatial": true,
+          "near": 1.0,
+          "far": 15.0
+        }
+      }
+    },
+    {
+      "id": "detonate-ui",
+      "parent": null,
+      "name": "DetonateUiButton",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.03,
+            0.03
+          ],
+          "size": [
+            0.24,
+            0.08
+          ],
+          "color": [
+            0.88,
+            0.34,
+            0.16,
+            0.92
+          ],
+          "layer": 1,
+          "enabled": true,
+          "action": "voxy.scene.load:aftermath.scene.json"
+        }
+      }
+    }
+  ],
+  "instances": [
+    {
+      "id": "wall-center",
+      "asset": "voxel-column",
+      "parent": null,
+      "overrides": {}
+    },
+    {
+      "id": "wall-east",
+      "asset": "voxel-column",
+      "parent": null,
+      "overrides": {
+        "base-voxel": {
+          "translation": [
+            1.05,
+            0.55,
+            -2.0
+          ]
+        }
+      }
+    }
+  ]
+}

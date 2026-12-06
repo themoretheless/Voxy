@@ -62,15 +62,43 @@ pub(crate) fn tool_defs() -> Vec<ToolDef> {
         .with_annotations(ro),
         ToolDef::new(
             "editor_window_command",
-            "Execute an interactive command inside a running live voxy_editor window (`select`, `focus_bounds`, `set_camera`, `set_gizmo`, `set_split_view`, `reload_scene`, `save_scene`, `undo`, `redo`, `set_play`) and wait for frame acknowledgement.",
+            "Execute an interactive command inside a running live voxy_editor window (`select`, `focus_bounds`, `set_camera`, `set_gizmo`, `set_split_view`, `reload_scene`, `save_scene`, `apply_prefab`, `toggle_profiler`, `undo`, `redo`, `set_play`) and wait for frame acknowledgement.",
             json!({
                 "type": "object",
                 "properties": {
                     "live_dir": { "type": "string" },
                     "command": {
                         "type": "object",
-                        "description": "Tagged command object with `action` in [select, focus_bounds, set_camera, set_gizmo, set_split_view, reload_scene, save_scene, undo, redo, set_play].",
-                        "properties": { "action": { "type": "string" } },
+                        "description": "Tagged command object with `action` in [select, focus_bounds, set_camera, set_gizmo, set_split_view, reload_scene, save_scene, apply_prefab, toggle_profiler, undo, redo, set_play].",
+                        "properties": {
+                            "action": {
+                                "type": "string",
+                                "enum": [
+                                    "select",
+                                    "focus_bounds",
+                                    "set_camera",
+                                    "set_gizmo",
+                                    "set_split_view",
+                                    "reload_scene",
+                                    "save_scene",
+                                    "apply_prefab",
+                                    "toggle_profiler",
+                                    "undo",
+                                    "redo",
+                                    "set_play"
+                                ]
+                            },
+                            "object_ids": { "type": "array", "items": { "type": "string" } },
+                            "camera": { "type": "object" },
+                            "mode": { "type": "string" },
+                            "snap_enabled": { "type": "boolean" },
+                            "translation_step": { "type": "number" },
+                            "angle_step_degrees": { "type": "number" },
+                            "scale_step": { "type": "number" },
+                            "enabled": { "type": "boolean" },
+                            "scene_path": { "type": "string" },
+                            "playing": { "type": "boolean" }
+                        },
                         "required": ["action"]
                     },
                     "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 15000, "default": 3000 }
@@ -372,6 +400,10 @@ fn editor_window_capture(
         if meta_path.is_file() && png_path.is_file() {
             let png = fs::read(&png_path).map_err(|e| e.to_string())?;
             let meta_bytes = fs::read(&meta_path).map_err(|e| e.to_string())?;
+            // The capture files are consumed here and removed, so the receipt must not
+            // advertise a path that no longer exists; the PNG travels inline.
+            let _ = fs::remove_file(&png_path);
+            let _ = fs::remove_file(&meta_path);
             let receipt: CaptureReceipt =
                 serde_json::from_slice(&meta_bytes).map_err(|e| e.to_string())?;
             let b64 = base64_encode(&png);
@@ -383,7 +415,6 @@ fn editor_window_capture(
                 "blake3": receipt.blake3,
                 "frames": receipt.frames,
                 "simulationTicks": receipt.simulation_ticks,
-                "pngPath": receipt.png_path,
             }))
             .with_block(ContentBlock::Image {
                 data: b64,

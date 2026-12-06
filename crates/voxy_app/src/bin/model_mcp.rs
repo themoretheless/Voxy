@@ -398,19 +398,30 @@ fn snapshot(path: &Path, include_film: bool) -> Result<Value, Box<dyn std::error
         if started.elapsed().as_secs() >= 60 {
             let _ = child.kill();
             let _ = child.wait();
+            let _ = std::fs::remove_dir_all(&directory);
             return Err("Snapshot renderer exceeded 60 seconds".into());
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
     if !status.success() {
+        let _ = std::fs::remove_dir_all(&directory);
         return Err(format!("Snapshot renderer failed: {status}").into());
     }
-    let bytes = std::fs::read(&output)?;
+    let bytes = match std::fs::read(&output) {
+        Ok(b) => b,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&directory);
+            return Err(e.into());
+        }
+    };
+    let _ = std::fs::remove_file(&preset);
+    let _ = std::fs::remove_file(&film_preset);
     if bytes.len() < 24
         || &bytes[..8] != b"\x89PNG\r\n\x1a\n"
         || u32::from_be_bytes(bytes[16..20].try_into()?) != 576
         || u32::from_be_bytes(bytes[20..24].try_into()?) != 768
     {
+        let _ = std::fs::remove_dir_all(&directory);
         return Err("Unexpected snapshot format or dimensions".into());
     }
     let value = json!({"path":output,"parameters":parameters.to_json(),"width":576,"height":768,"capture":"offscreen","view":view.to_json(),"liveViewerCapture":false,"poseTimeSeconds":0,"film":film_settings.map(|s| json!({"settings":s.to_json(),"state":"freshDemoDeposit","initialMassKg":5e-5,"initialVolumeM3":5e-5/s.material.density,"depositCenterM":[0.,0.2,0.13],"depositRadiusM":0.04,"liveLiquidCapture":false}))});

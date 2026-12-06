@@ -741,7 +741,7 @@
       "arguments": [
         {
           "name": "subcommand",
-          "description": "Action: status | capture | select | focus | reload | save | undo | redo | play | command",
+          "description": "Action: status | capture | select | focus | reload | save | apply-prefab | profiler | undo | redo | play | command",
           "required": true,
           "ordinal": 0,
           "arity": {
@@ -867,6 +867,84 @@
           "name": "assets",
           "description": "Generated assets MCP tool wrappers",
           "commands": [
+            {
+              "name": "asset-import-settings-get",
+              "aliases": [
+                "asset_import_settings_get"
+              ],
+              "description": "Read persistent .import.json sidecar settings for a 3D model or WAV audio asset. Geometry fields apply only to static models without certified LOD.",
+              "options": [
+                {
+                  "name": "asset",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "asset"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call asset_import_settings_get"
+              ],
+              "metadata": {
+                "domain": "assets",
+                "idempotentHint": true,
+                "mcpTool": "asset_import_settings_get",
+                "readOnlyHint": true
+              }
+            },
+            {
+              "name": "asset-import-settings-set",
+              "aliases": [
+                "asset_import_settings_set"
+              ],
+              "description": "Atomically write persistent .import.json sidecar settings for a 3D model (uniform_scale, swap_yz, flip_v, texture_linear, texture_mips) or WAV audio asset. Geometry fields are ignored by the editor and standalone player for animated, skinned or certified-LOD models.",
+              "options": [
+                {
+                  "name": "asset",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "asset"
+                  }
+                },
+                {
+                  "name": "settings",
+                  "required": true,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "json"
+                  ],
+                  "metadata": {
+                    "jsonField": "settings"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call asset_import_settings_set"
+              ],
+              "metadata": {
+                "domain": "assets",
+                "idempotentHint": false,
+                "mcpTool": "asset_import_settings_set",
+                "readOnlyHint": false
+              }
+            },
             {
               "name": "asset-inspect",
               "aliases": [
@@ -2139,11 +2217,11 @@
               "aliases": [
                 "editor_window_command"
               ],
-              "description": "Execute an interactive command inside a running live voxy_editor window (`select`, `focus_bounds`, `set_camera`, `set_gizmo`, `set_split_view`, `reload_scene`, `save_scene`, `undo`, `redo`, `set_play`) and wait for frame acknowledgement.",
+              "description": "Execute an interactive command inside a running live voxy_editor window (`select`, `focus_bounds`, `set_camera`, `set_gizmo`, `set_split_view`, `reload_scene`, `save_scene`, `apply_prefab`, `toggle_profiler`, `undo`, `redo`, `set_play`) and wait for frame acknowledgement.",
               "options": [
                 {
                   "name": "command",
-                  "description": "Tagged command object with `action` in [select, focus_bounds, set_camera, set_gizmo, set_split_view, reload_scene, save_scene, undo, redo, set_play].",
+                  "description": "Tagged command object with `action` in [select, focus_bounds, set_camera, set_gizmo, set_split_view, reload_scene, save_scene, apply_prefab, toggle_profiler, undo, redo, set_play].",
                   "required": true,
                   "arity": {
                     "min": 1,
@@ -2555,6 +2633,24 @@
                   "metadata": {
                     "jsonField": "action"
                   }
+                },
+                {
+                  "name": "force",
+                  "aliases": [
+                    "no-force"
+                  ],
+                  "required": false,
+                  "arity": {
+                    "min": 0,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "boolean"
+                  ],
+                  "metadata": {
+                    "default": false,
+                    "jsonField": "force"
+                  }
                 }
               ],
               "examples": [
@@ -2671,6 +2767,6 @@
   "metadata": {
     "codeModeSupported": true,
     "mcpProtocolVersion": "2025-11-25",
-    "totalMcpTools": 37
+    "totalMcpTools": 39
   }
 }

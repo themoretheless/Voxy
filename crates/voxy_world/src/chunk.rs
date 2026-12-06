@@ -522,6 +522,38 @@ impl PalettedBlocks {
         }
     }
 
+    /// Validates structural invariants of `PalettedBlocks` so untrusted/hand-constructed
+    /// variants cannot panic out-of-bounds during indexing or meshing.
+    #[must_use]
+    pub fn is_structurally_valid(&self) -> bool {
+        match self {
+            Self::Uniform(_) => true,
+            Self::Direct(blocks) => blocks.len() == CHUNK_VOLUME,
+            Self::Packed {
+                bits_per_index,
+                palette,
+                words,
+            } => {
+                let bits = *bits_per_index;
+                if !(1..=8).contains(&bits)
+                    || palette.is_empty()
+                    || palette.len() > MAX_PALETTE
+                    || words.len() != packed_word_count(bits)
+                {
+                    return false;
+                }
+                let palette_len = palette.len();
+                let mut ok = true;
+                for_each_packed(words, bits, |slot| {
+                    if slot >= palette_len {
+                        ok = false;
+                    }
+                });
+                ok
+            }
+        }
+    }
+
     /// Returns the highest local `y` coordinate (`0..32`) containing a non-air voxel
     /// in the `(x, z)` column, or `None` if the column is entirely air or out of bounds.
     #[must_use]

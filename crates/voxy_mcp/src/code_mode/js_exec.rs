@@ -13,7 +13,7 @@ use crate::context::RequestContext;
 use crate::router::McpHandler;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{
     Arc,
@@ -22,6 +22,8 @@ use std::sync::{
 use std::time::Duration;
 
 const POLL_QUANTUM_MS: u64 = 40;
+
+const MAX_SANDBOX_LINE_BYTES: usize = 16 * 1024 * 1024;
 
 const NODE_BOOTSTRAP_JS: &str = r"
 'use strict';
@@ -38,84 +40,110 @@ function writeFrame(obj) {
   process.stdout.write(JSON.stringify(obj) + '\n');
 }
 
-function hostRpc(op, payload) {
-  const id = nextId++;
-  return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
-    writeFrame({ kind: 'rpc', id, op, payload });
-  });
-}
-
-function formatItem(v) {
-  if (typeof v === 'string') return v;
-  try { return JSON.stringify(v); } catch { return String(v); }
-}
-
-function deepFreeze(val, seen = new Set()) {
-  if (val === null || typeof val !== 'object' || seen.has(val)) return val;
-  seen.add(val);
-  for (const k of Object.keys(val)) deepFreeze(val[k], seen);
-  return Object.freeze(val);
-}
+const GUEST_INSTALLER_SRC = `(function(bridge) {
+  'use strict';
+  const gObj = Object;
+  const gFreeze = Object.freeze;
+  const gJsonParse = JSON.parse;
+  const gJsonStringify = JSON.stringify;
+  const gPromise = Promise;
+  const gError = Error;
+  const gString = String;
+  const gSet = Set;
+  return function installGuestApi(initJson) {
+    const init = gJsonParse(initJson);
+    function deepFreeze(v, seen = new gSet()) {
+      if (v === null || typeof v !== 'object' || seen.has(v)) return v;
+      seen.add(v);
+      for (const k of gObj.keys(v)) deepFreeze(v[k], seen);
+      return gFreeze(v);
+    }
+    function rpc(op, payloadObj) {
+      const reqJson = gJsonStringify(payloadObj === undefined ? null : payloadObj);
+      return new gPromise((resolve, reject) => {
+        bridge(
+          gString(op),
+          reqJson,
+          (okJson) => {
+            try { resolve(gJsonParse(okJson)); }
+            catch (e) { reject(new gError(gString(e))); }
+          },
+          (errMsg) => { reject(new gError(gString(errMsg))); }
+        );
+      });
+    }
+    const fmt = (v) => {
+      if (typeof v === 'string') return v;
+      try { return gJsonStringify(v); } catch { return gString(v); }
+    };
+    globalThis.console = gFreeze({
+      log: (...a) => { bridge('log', a.map(fmt).join(' '), null, null); },
+      info: (...a) => { bridge('log', '[info] ' + a.map(fmt).join(' '), null, null); },
+      warn: (...a) => { bridge('log', '[warn] ' + a.map(fmt).join(' '), null, null); },
+      error: (...a) => { bridge('log', '[error] ' + a.map(fmt).join(' '), null, null); },
+    });
+    const toolsObj = gObj.create(null);
+    for (const name of init.toolNames) {
+      toolsObj[name] = (args = {}) => rpc('tool', { name, args: args ?? {} });
+    }
+    globalThis.tools = gFreeze(toolsObj);
+    const stashApi = gFreeze({
+      put: (k, val) => rpc('stash_put', { key: gString(k), value: val ?? null }),
+      get: (k) => rpc('stash_get', { key: gString(k) }),
+      list: () => rpc('stash_list', {}),
+      delete: (k) => rpc('stash_delete', { key: gString(k) }),
+      clear: () => rpc('stash_clear', {}),
+    });
+    globalThis.voxy = gFreeze({
+      call: (name, args = {}) => rpc('tool', { name: gString(name), args: args ?? {} }),
+      callWithAttachments: (name, args = {}) => rpc('tool_full', { name: gString(name), args: args ?? {} }),
+      readResource: (uri) => rpc('resource', { uri: gString(uri) }),
+      search: (opts = {}) => rpc('search', opts ?? {}),
+      stash: stashApi,
+    });
+    globalThis.input = deepFreeze(init.input ?? {});
+    globalThis.structuredClone = (v) => v === undefined ? undefined : gJsonParse(gJsonStringify(v));
+  };
+})`;
 
 async function runSandbox(init) {
-  const safeConsole = Object.freeze({
-    log: (...a) => writeFrame({ kind: 'log', text: a.map(formatItem).join(' ') }),
-    info: (...a) => writeFrame({ kind: 'log', text: '[info] ' + a.map(formatItem).join(' ') }),
-    warn: (...a) => writeFrame({ kind: 'log', text: '[warn] ' + a.map(formatItem).join(' ') }),
-    error: (...a) => writeFrame({ kind: 'log', text: '[error] ' + a.map(formatItem).join(' ') }),
-  });
-
-  const toolsObj = Object.create(null);
-  for (const name of init.toolNames) {
-    toolsObj[name] = (args = {}) => hostRpc('tool', { name, args: args ?? {} });
-  }
-  Object.freeze(toolsObj);
-
-  const stashApi = Object.freeze({
-    put: (key, value) => hostRpc('stash_put', { key: String(key), value: value ?? null }),
-    get: (key) => hostRpc('stash_get', { key: String(key) }),
-    list: () => hostRpc('stash_list', {}),
-    delete: (key) => hostRpc('stash_delete', { key: String(key) }),
-    clear: () => hostRpc('stash_clear', {}),
-  });
-
-  const voxyApi = Object.freeze({
-    call: (name, args = {}) => hostRpc('tool', { name: String(name), args: args ?? {} }),
-    callWithAttachments: (name, args = {}) =>
-      hostRpc('tool_full', { name: String(name), args: args ?? {} }),
-    readResource: (uri) => hostRpc('resource', { uri: String(uri) }),
-    search: (options = {}) => hostRpc('search', options ?? {}),
-    stash: stashApi,
-  });
-
-  const frozenInput = deepFreeze(structuredClone(init.input ?? {}));
   const ctx = vm.createContext(
-    {
-      tools: toolsObj,
-      voxy: voxyApi,
-      input: frozenInput,
-      console: safeConsole,
-      structuredClone,
-      TextEncoder,
-      TextDecoder,
-      URL,
-      URLSearchParams,
-    },
+    Object.create(null),
     {
       name: 'VoxyCodeModeSandbox',
       codeGeneration: { strings: false, wasm: false },
     }
   );
+  const bridge = function(op, reqJson, onOk, onErr) {
+    try {
+      const opStr = String(op);
+      if (opStr === 'log') {
+        writeFrame({ kind: 'log', text: String(reqJson ?? '') });
+        return;
+      }
+      const id = nextId++;
+      const payload = JSON.parse(String(reqJson ?? 'null'));
+      pending.set(id, { onOk, onErr });
+      writeFrame({ kind: 'rpc', id, op: opStr, payload });
+    } catch (hostErr) {
+      const msg = hostErr && hostErr.message ? String(hostErr.message) : String(hostErr);
+      if (typeof onErr === 'function') onErr(msg);
+    }
+  };
+  Object.setPrototypeOf(bridge, null);
+  Object.freeze(bridge);
 
-  const wrappedTs = `(async () => {\n${init.code}\n})()`;
+  const installGuestApi = vm.runInContext(GUEST_INSTALLER_SRC, ctx)(bridge);
+  installGuestApi(JSON.stringify({ toolNames: init.toolNames ?? [], input: init.input ?? {} }));
+
+  const wrappedTs = `(async () => {\nconst __out = await (async () => {\n${init.code}\n})();\nreturn __out === undefined ? 'null' : JSON.stringify(__out);\n})()`;
   const runnableJs = typeof mod.stripTypeScriptTypes === 'function'
     ? mod.stripTypeScriptTypes(wrappedTs, { mode: 'strip' })
     : wrappedTs;
 
   const script = new vm.Script(runnableJs, { filename: 'codemode_user_script.ts' });
-  const rawResult = await script.runInContext(ctx);
-  const normalized = rawResult === undefined ? null : JSON.parse(JSON.stringify(rawResult));
+  const rawJson = await script.runInContext(ctx);
+  const normalized = typeof rawJson === 'string' ? JSON.parse(rawJson) : null;
   writeFrame({ kind: 'done', ok: true, result: normalized });
 }
 
@@ -137,8 +165,12 @@ rl.on('line', (line) => {
     const waiter = pending.get(msg.id);
     if (!waiter) return;
     pending.delete(msg.id);
-    if (msg.ok) waiter.resolve(msg.value);
-    else waiter.reject(new Error(msg.error || 'host RPC error'));
+    if (msg.ok) {
+      const valJson = JSON.stringify(msg.value === undefined ? null : msg.value);
+      waiter.onOk(valJson);
+    } else {
+      waiter.onErr(String(msg.error || 'host RPC error'));
+    }
   }
 });
 ";
@@ -193,7 +225,7 @@ pub(crate) fn execute_js_script<H: McpHandler>(
     let tool_names: Vec<String> = handler.list_tools().into_iter().map(|t| t.name).collect();
     let mut tracker = ExecTracker::new(handler, stash, ctx.clone(), opts);
     tracker.check_alive()?;
-    let (mut child_guard, mut stdin, rx) = spawn_node_sandbox()?;
+    let (child_guard, mut stdin, rx) = spawn_node_sandbox()?;
     send_json_line(
         &mut stdin,
         &json!({
@@ -206,7 +238,7 @@ pub(crate) fn execute_js_script<H: McpHandler>(
 
     let result_val = drive_rpc_loop(&mut tracker, &mut stdin, &rx)?;
     drop(stdin);
-    let _ = child_guard.0.wait();
+    drop(child_guard);
     tracker.finish("typescript", result_val)
 }
 
@@ -227,7 +259,9 @@ fn spawn_node_sandbox() -> Result<
     if let Ok(path) = std::env::var("PATH") {
         cmd.env("PATH", path);
     }
-    cmd.arg("--max-old-space-size=128")
+    cmd.arg("--permission")
+        .arg("--no-warnings")
+        .arg("--max-old-space-size=128")
         .arg("-e")
         .arg(NODE_BOOTSTRAP_JS)
         .stdin(Stdio::piped())
@@ -251,13 +285,33 @@ fn spawn_node_sandbox() -> Result<
             let _ = std::io::copy(&mut BufReader::new(stderr), &mut sink);
         });
     }
-    let (tx, rx) = mpsc::channel();
+    let (tx, rx) = mpsc::sync_channel(64);
     std::thread::spawn(move || {
-        let reader = BufReader::new(stdout);
-        for line in reader.lines() {
-            let mapped = line.map_err(|e| format!("sandbox stdout read error: {e}"));
-            if tx.send(mapped).is_err() {
-                break;
+        let mut reader = BufReader::new(stdout);
+        let mut buf = Vec::with_capacity(4096);
+        loop {
+            buf.clear();
+            match crate::stdio::read_bounded_line_with_limit(
+                &mut reader,
+                &mut buf,
+                MAX_SANDBOX_LINE_BYTES,
+            ) {
+                Ok(0) => break,
+                Ok(_) if buf.len() > MAX_SANDBOX_LINE_BYTES => {
+                    let _ = tx.send(Err("sandbox stdout frame exceeded 16 MiB limit".to_owned()));
+                    break;
+                }
+                Ok(_) => {
+                    let mapped = String::from_utf8(buf.clone())
+                        .map_err(|e| format!("sandbox stdout UTF-8 error: {e}"));
+                    if tx.send(mapped).is_err() {
+                        break;
+                    }
+                }
+                Err(e) => {
+                    let _ = tx.send(Err(format!("sandbox stdout read error: {e}")));
+                    break;
+                }
             }
         }
     });

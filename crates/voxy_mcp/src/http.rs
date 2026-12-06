@@ -22,6 +22,8 @@ const MAX_HISTORY_EVENTS: usize = 256;
 const MAX_CONNECTIONS: usize = 64;
 /// Upper bound on live sessions; `initialize` beyond it is refused.
 const MAX_SESSIONS: usize = 32;
+/// Upper bound on concurrent GET event streams per session; each one owns a thread.
+const MAX_SUBSCRIBERS: usize = 8;
 
 #[derive(Clone, Debug)]
 struct SseEvent {
@@ -74,12 +76,18 @@ impl<H: McpHandler> HttpSession<H> {
         let id = self.event_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let data = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_owned());
         let event = SseEvent { id, data };
-        if let Ok(mut history) = self.history.lock() {
-            if history.len() >= MAX_HISTORY_EVENTS {
-                history.pop_front();
-            }
-            history.push_back(event.clone());
+        // Keep the history lock across the subscriber fan-out. `register_subscriber`
+        // snapshots history and subscribes under the same lock in the same order, so a
+        // reconnecting client cannot receive one event both in its replay snapshot and
+        // live. A poisoned history lock still fans out below the retained guard.
+        let mut history = match self.history.lock() {
+            Ok(history) => history,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if history.len() >= MAX_HISTORY_EVENTS {
+            history.pop_front();
         }
+        history.push_back(event.clone());
         if let Ok(mut subs) = self.subscribers.lock() {
             subs.retain(|sub| sub.tx.send(event.clone()).is_ok());
         }
@@ -93,12 +101,15 @@ impl<H: McpHandler> HttpSession<H> {
     fn register_subscriber(
         self: &Arc<Self>,
         last_event_id: Option<u64>,
-    ) -> (Vec<SseEvent>, mpsc::Receiver<SseEvent>, SubscriberGuard<H>) {
+    ) -> Option<(Vec<SseEvent>, mpsc::Receiver<SseEvent>, SubscriberGuard<H>)> {
         let (tx, rx) = mpsc::channel();
         let sub_id = self.subscriber_seq.fetch_add(1, Ordering::Relaxed) + 1;
-        let replay = self
-            .history
-            .lock()
+        // Hold the history lock while registering the subscriber so a broadcast
+        // cannot slip between the replay snapshot and the subscription. Lock
+        // order matches `record_and_broadcast`: history first, then subscribers.
+        let history = self.history.lock();
+        let replay = history
+            .as_ref()
             .map(|history| {
                 history
                     .iter()
@@ -107,17 +118,22 @@ impl<H: McpHandler> HttpSession<H> {
                     .collect()
             })
             .unwrap_or_default();
-        if let Ok(mut subs) = self.subscribers.lock() {
+        {
+            let mut subs = self.subscribers.lock().ok()?;
+            if subs.len() >= MAX_SUBSCRIBERS {
+                return None;
+            }
             subs.push(SseSubscriber { id: sub_id, tx });
         }
-        (
+        drop(history);
+        Some((
             replay,
             rx,
             SubscriberGuard {
                 session: Arc::clone(self),
                 sub_id,
             },
-        )
+        ))
     }
 
     fn deliver_client_response(&self, msg: Value) {
@@ -250,11 +266,18 @@ impl<H: McpHandler> ServerState<H> {
     /// without a DELETE would otherwise pin their slots until restart. Returns
     /// `None` only when every session has a request or stream in progress.
     fn create_session(&self) -> Option<Arc<HttpSession<H>>> {
+        use std::hash::{BuildHasher, Hasher};
         let seq = self.session_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let seed = format!("voxy-mcp:{}:{seq}:{nanos}", std::process::id());
+        let entropy = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish();
+        let seed = format!(
+            "voxy-mcp:{}:{seq}:{nanos}:{entropy:016x}",
+            std::process::id()
+        );
         let session_id = blake3::hash(seed.as_bytes()).to_hex()[..32].to_owned();
         let mut guard = self.sessions.lock().ok()?;
         if guard.len() >= MAX_SESSIONS {
@@ -425,6 +448,7 @@ struct ParsedRequest {
 
 fn handle_connection<H: McpHandler + 'static>(mut stream: TcpStream, state: Arc<ServerState<H>>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_nonblocking(false);
     let Ok(cloned) = stream.try_clone() else {
         return;
@@ -456,20 +480,26 @@ fn handle_connection<H: McpHandler + 'static>(mut stream: TcpStream, state: Arc<
     }
 }
 
-fn read_http_request<R: BufRead>(reader: &mut R) -> Result<ParsedRequest, (&'static str, String)> {
-    let mut request_line = String::new();
-    let n = reader.read_line(&mut request_line).map_err(|_| {
-        (
-            "400 Bad Request",
-            r#"{"error":"bad request line"}"#.to_owned(),
-        )
-    })?;
-    if n == 0 || request_line.len() > 8192 {
-        return Err((
-            "400 Bad Request",
-            r#"{"error":"empty or oversized request line"}"#.to_owned(),
-        ));
+fn read_bounded_utf8_line<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+    err_msg: &'static str,
+) -> Result<(usize, String), (&'static str, String)> {
+    let mut raw = Vec::new();
+    let n = crate::stdio::read_bounded_line_with_limit(reader, &mut raw, max_bytes)
+        .map_err(|_| ("400 Bad Request", format!(r#"{{"error":"{err_msg}"}}"#)))?;
+    if n == 0 || raw.len() > max_bytes {
+        return Err(("400 Bad Request", format!(r#"{{"error":"{err_msg}"}}"#)));
     }
+    let s = String::from_utf8(raw)
+        .map_err(|_| ("400 Bad Request", format!(r#"{{"error":"{err_msg}"}}"#)))?;
+    Ok((n, s))
+}
+
+fn read_http_request<R: BufRead>(reader: &mut R) -> Result<ParsedRequest, (&'static str, String)> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let (_, request_line) =
+        read_bounded_utf8_line(reader, 8192, "empty or oversized request line")?;
     let parts: Vec<&str> = request_line.split_whitespace().collect();
     if parts.len() < 2 {
         return Err((
@@ -478,8 +508,8 @@ fn read_http_request<R: BufRead>(reader: &mut R) -> Result<ParsedRequest, (&'sta
         ));
     }
     let path = parts[1].split('?').next().unwrap_or(parts[1]).to_owned();
-    let headers = read_headers(reader)?;
-    let body = read_body(reader, &headers)?;
+    let headers = read_headers(reader, deadline)?;
+    let body = read_body(reader, &headers, deadline)?;
     Ok(ParsedRequest {
         method: parts[0].to_ascii_uppercase(),
         path,
@@ -490,24 +520,26 @@ fn read_http_request<R: BufRead>(reader: &mut R) -> Result<ParsedRequest, (&'sta
 
 fn read_headers<R: BufRead>(
     reader: &mut R,
+    deadline: std::time::Instant,
 ) -> Result<HashMap<String, String>, (&'static str, String)> {
     let mut headers = HashMap::new();
     let mut bytes_read = 0usize;
     loop {
-        let mut line = String::new();
-        let n = reader.read_line(&mut line).map_err(|_| {
-            (
-                "400 Bad Request",
-                r#"{"error":"header read failed"}"#.to_owned(),
-            )
-        })?;
-        bytes_read += n;
-        if n == 0 || bytes_read > MAX_HEADER_BYTES {
+        if std::time::Instant::now() > deadline {
+            return Err((
+                "408 Request Timeout",
+                r#"{"error":"request header timeout"}"#.to_owned(),
+            ));
+        }
+        let rem = MAX_HEADER_BYTES.saturating_sub(bytes_read);
+        if rem == 0 {
             return Err((
                 "400 Bad Request",
                 r#"{"error":"invalid headers"}"#.to_owned(),
             ));
         }
+        let (n, line) = read_bounded_utf8_line(reader, rem, "invalid headers")?;
+        bytes_read += n;
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             return Ok(headers);
@@ -525,12 +557,19 @@ fn read_headers<R: BufRead>(
 fn read_body<R: BufRead>(
     reader: &mut R,
     headers: &HashMap<String, String>,
+    deadline: std::time::Instant,
 ) -> Result<Vec<u8>, (&'static str, String)> {
+    if std::time::Instant::now() > deadline {
+        return Err((
+            "408 Request Timeout",
+            r#"{"error":"request body timeout"}"#.to_owned(),
+        ));
+    }
     if headers
         .get("transfer-encoding")
         .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"))
     {
-        return read_chunked_body(reader);
+        return read_chunked_body(reader, deadline);
     }
     let len = headers
         .get("content-length")
@@ -559,16 +598,19 @@ fn read_body<R: BufRead>(
     Ok(body)
 }
 
-fn read_chunked_body<R: BufRead>(reader: &mut R) -> Result<Vec<u8>, (&'static str, String)> {
+fn read_chunked_body<R: BufRead>(
+    reader: &mut R,
+    deadline: std::time::Instant,
+) -> Result<Vec<u8>, (&'static str, String)> {
     let mut out = Vec::new();
     loop {
-        let mut size_line = String::new();
-        if reader.read_line(&mut size_line).is_err() {
+        if std::time::Instant::now() > deadline {
             return Err((
-                "400 Bad Request",
-                r#"{"error":"invalid chunked body"}"#.to_owned(),
+                "408 Request Timeout",
+                r#"{"error":"chunked body timeout"}"#.to_owned(),
             ));
         }
+        let (_, size_line) = read_bounded_utf8_line(reader, 1024, "invalid chunked body")?;
         let hex = size_line.trim().split(';').next().unwrap_or("");
         let size = usize::from_str_radix(hex, 16).map_err(|_| {
             (
@@ -577,8 +619,8 @@ fn read_chunked_body<R: BufRead>(reader: &mut R) -> Result<Vec<u8>, (&'static st
             )
         })?;
         if size == 0 {
-            let mut tail = String::new();
-            let _ = reader.read_line(&mut tail);
+            let mut tail = Vec::new();
+            let _ = crate::stdio::read_bounded_line_with_limit(reader, &mut tail, 1024);
             return Ok(out);
         }
         if out.len().saturating_add(size) > MAX_BODY_BYTES {
@@ -607,6 +649,14 @@ fn validate_common_headers(req: &ParsedRequest) -> Option<(&'static str, String)
             r#"{"error":"endpoint not found"}"#.to_owned(),
         ));
     }
+    if let Some(host) = req.headers.get("host")
+        && !is_loopback_host_port(host)
+    {
+        return Some((
+            "403 Forbidden",
+            r#"{"error":"non-loopback Host rejected"}"#.to_owned(),
+        ));
+    }
     if let Some(origin) = req.headers.get("origin")
         && !is_loopback_origin(origin)
     {
@@ -626,6 +676,41 @@ fn validate_common_headers(req: &ParsedRequest) -> Option<(&'static str, String)
     None
 }
 
+fn is_loopback_host_port(host_port: &str) -> bool {
+    let trimmed = host_port.trim();
+    if trimmed.is_empty() || trimmed.contains(['/', '?', '#', '@']) {
+        return false;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let Some((ipv6, port_part)) = rest.split_once(']') else {
+            return false;
+        };
+        if !port_part.is_empty()
+            && port_part
+                .strip_prefix(':')
+                .is_none_or(|p| p.parse::<u16>().is_err())
+        {
+            return false;
+        }
+        return ipv6
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    }
+    let host = match trimmed.split_once(':') {
+        Some((h, port)) => {
+            if port.parse::<u16>().is_err() {
+                return false;
+            }
+            h
+        }
+        None => trimmed,
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 fn is_loopback_origin(origin: &str) -> bool {
     let rest = origin
         .strip_prefix("http://")
@@ -633,11 +718,7 @@ fn is_loopback_origin(origin: &str) -> bool {
     let Some(host_port) = rest else {
         return false;
     };
-    if host_port.contains(['/', '?', '#', '@']) {
-        return false;
-    }
-    let host = host_port.split(':').next().unwrap_or("");
-    matches!(host, "127.0.0.1" | "localhost")
+    is_loopback_host_port(host_port)
 }
 
 fn accept_flags(req: &ParsedRequest) -> (bool, bool, bool) {
@@ -924,7 +1005,15 @@ fn handle_get<H: McpHandler>(
         .headers
         .get("last-event-id")
         .and_then(|v| v.parse::<u64>().ok());
-    let (replay, rx, _guard) = session.register_subscriber(last_event_id);
+    let Some((replay, rx, _guard)) = session.register_subscriber(last_event_id) else {
+        let _ = write_simple_response(
+            stream,
+            "429 Too Many Requests",
+            "application/json",
+            br#"{"error":"too many event streams for this session"}"#,
+        );
+        return;
+    };
     if write_sse_headers(stream, Some(&session.id)).is_err() {
         return;
     }

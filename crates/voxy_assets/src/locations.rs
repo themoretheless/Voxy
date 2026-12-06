@@ -58,7 +58,7 @@ impl std::error::Error for LocationError {}
 /// One project owner manages a bidirectional, byte/count-bounded identity table.
 /// Logical IDs are caller-issued and must persist independently of paths/content.
 /// This table neither renames physical files nor rewrites source observations.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct AssetLocations {
     sources: BTreeMap<AssetId, SourcePath>,
     assets: BTreeMap<SourcePath, AssetId>,

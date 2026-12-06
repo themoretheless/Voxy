@@ -1,0 +1,313 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "studio-rig",
+      "parent": null,
+      "name": "CeilingRig",
+      "active": true,
+      "translation": [
+        0.0,
+        3.4,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.light.v1": {
+          "direction": [
+            0.25,
+            0.92,
+            0.45
+          ],
+          "intensity": 1.15
+        },
+        "editor.camera.v1": {
+          "legacy": false,
+          "perspective": true,
+          "target": [
+            0.0,
+            1.1,
+            0.0
+          ],
+          "distance": 5.2,
+          "yaw": 0.45,
+          "pitch": 0.3
+        },
+        "game.audio-listener.v1": {},
+        "game.audio-bus.v1": {
+          "bus": 0,
+          "gain": 0.75
+        }
+      }
+    },
+    {
+      "id": "pendant-lamp",
+      "parent": null,
+      "name": "SuspendedPendantLamp",
+      "active": true,
+      "translation": [
+        0.2,
+        2.35,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "lamp-mesh",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            0.95,
+            0.8,
+            1.0
+          ],
+          "lit": false
+        },
+        "game.physics-joint.v1": {
+          "target": "studio-rig",
+          "target_anchor": [
+            0.0,
+            -0.1,
+            0.0
+          ],
+          "local_anchor": [
+            0.0,
+            0.1,
+            0.0
+          ],
+          "kind": {
+            "type": "distance_spring",
+            "rest_length": 0.85,
+            "stiffness": 28.0,
+            "damping": 4.5
+          }
+        }
+      }
+    },
+    {
+      "id": "floor",
+      "parent": null,
+      "name": "StudioFloor",
+      "active": true,
+      "translation": [
+        0.0,
+        -0.1,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "studio-floor",
+        "editor.material.v1": {
+          "tint": [
+            0.88,
+            0.89,
+            0.92,
+            1.0
+          ],
+          "lit": true
+        }
+      }
+    },
+    {
+      "id": "turntable",
+      "parent": null,
+      "name": "DisplayTurntable",
+      "active": true,
+      "translation": [
+        0.0,
+        0.3,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "pedestal-mesh",
+        "editor.material.v1": {
+          "tint": [
+            0.2,
+            0.22,
+            0.26,
+            1.0
+          ],
+          "lit": true
+        },
+        "game.angular-motion.v1": {
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "radians_per_second": 1.05
+        },
+        "game.audio-source.v1": {
+          "asset": "studio-chime",
+          "bus": 0,
+          "gain": 0.45,
+          "looping": true,
+          "spatial": true,
+          "near": 0.8,
+          "far": 10.0
+        }
+      }
+    },
+    {
+      "id": "sculpture",
+      "parent": "turntable",
+      "name": "KineticSculpture",
+      "active": true,
+      "translation": [
+        0.0,
+        1.15,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "sculpture-mesh",
+        "editor.material.v1": {
+          "tint": [
+            0.22,
+            0.62,
+            0.88,
+            1.0
+          ],
+          "lit": true
+        }
+      }
+    },
+    {
+      "id": "ui-closeup-btn",
+      "parent": null,
+      "name": "InspectCloseupButton",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.03,
+            0.03
+          ],
+          "size": [
+            0.22,
+            0.08
+          ],
+          "color": [
+            0.16,
+            0.52,
+            0.84,
+            0.92
+          ],
+          "layer": 1,
+          "enabled": true,
+          "action": "voxy.scene.load:closeup.scene.json"
+        }
+      }
+    },
+    {
+      "id": "ui-welcome-banner",
+      "parent": null,
+      "name": "WelcomeBanner",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.72,
+            0.03
+          ],
+          "size": [
+            0.24,
+            0.08
+          ],
+          "color": [
+            0.25,
+            0.28,
+            0.34,
+            0.9
+          ],
+          "layer": 1,
+          "enabled": true,
+          "action": "voxy.ui.hide"
+        }
+      }
+    }
+  ],
+  "instances": []
+}

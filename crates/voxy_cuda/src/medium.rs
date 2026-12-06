@@ -187,7 +187,7 @@ fn validate(words: &[u32], max_bytes: usize) -> Result<(), CudaError> {
     }
     if words
         .len()
-        .checked_mul(8)
+        .checked_mul(4)
         .is_none_or(|bytes| bytes > max_bytes)
     {
         return Err(CudaError::BufferLimit);

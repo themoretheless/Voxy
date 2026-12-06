@@ -1,5 +1,6 @@
 //! Bounded deterministic navigation independent of rendering and scene ownership.
-use std::collections::VecDeque;
+use std::cmp::Ordering as CmpOrdering;
+use std::collections::{BinaryHeap, VecDeque};
 use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT_GRID: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -17,6 +18,7 @@ pub enum NavigationError {
     Unreachable,
     StaleSearch,
     SearchFinished,
+    InvalidLink,
 }
 impl std::fmt::Display for NavigationError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -253,10 +255,17 @@ pub fn octile_distance_heuristic(current: Cell, goal: Cell, start: Cell) -> f32 
     let d_max = dx.max(dy);
     let d_min = dx.min(dy);
     let octile = d_max + (std::f32::consts::SQRT_2 - 1.0) * d_min;
-    let dx1 = current.x as f32 - goal.x as f32;
-    let dy1 = current.y as f32 - goal.y as f32;
-    let dx2 = start.x as f32 - goal.x as f32;
-    let dy2 = start.y as f32 - goal.y as f32;
+    let signed_diff = |a: usize, b: usize| -> f32 {
+        if a >= b {
+            (a - b) as f32
+        } else {
+            -((b - a) as f32)
+        }
+    };
+    let dx1 = signed_diff(current.x, goal.x);
+    let dy1 = signed_diff(current.y, goal.y);
+    let dx2 = signed_diff(start.x, goal.x);
+    let dy2 = signed_diff(start.y, goal.y);
     let cross = (dx1 * dy2 - dx2 * dy1).abs();
     octile + cross * 1e-4
 }
@@ -387,6 +396,64 @@ pub struct CrowdAgent2D {
     pub max_speed: f32,
 }
 
+/// Explicit off-mesh connection between two standable cells (ladder, jump, elevator).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NavLink {
+    pub from: Cell,
+    pub to: Cell,
+    /// Cost in cell units; must be at least one so the heuristic stays admissible.
+    pub cost: f32,
+    pub bidirectional: bool,
+}
+
+impl NavLink {
+    /// # Errors
+    /// Rejects the same endpoint, nonfinite cost below one and invalid flags.
+    pub fn new(
+        from: Cell,
+        to: Cell,
+        cost: f32,
+        bidirectional: bool,
+    ) -> Result<Self, NavigationError> {
+        if from == to || !cost.is_finite() || cost < 1.0 {
+            return Err(NavigationError::InvalidLink);
+        }
+        Ok(Self {
+            from,
+            to,
+            cost,
+            bidirectional,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct QueueEntry {
+    estimated: f32,
+    cost: f32,
+    index: usize,
+}
+impl PartialEq for QueueEntry {
+    fn eq(&self, other: &Self) -> bool {
+        self.index == other.index && self.cost == other.cost && self.estimated == other.estimated
+    }
+}
+impl Eq for QueueEntry {}
+impl Ord for QueueEntry {
+    fn cmp(&self, other: &Self) -> CmpOrdering {
+        other
+            .estimated
+            .total_cmp(&self.estimated)
+            .then_with(|| other.cost.total_cmp(&self.cost))
+            .then_with(|| self.index.cmp(&other.index))
+    }
+}
+impl PartialOrd for QueueEntry {
+    fn partial_cmp(&self, other: &Self) -> Option<CmpOrdering> {
+        Some(self.cmp(other))
+    }
+}
+
 /// 2.5D/3D heightfield navigation grid supporting step-height climbing, maximum walkable slope,
 /// and overhead clearance checks on multi-elevation terrain.
 #[derive(Debug)]
@@ -400,6 +467,7 @@ pub struct HeightfieldNavGrid {
     elevations: Vec<f32>,
     ceiling_clearances: Vec<f32>,
     blocked: Vec<bool>,
+    links: Vec<NavLink>,
 }
 
 impl HeightfieldNavGrid {
@@ -445,6 +513,7 @@ impl HeightfieldNavGrid {
             elevations: vec![0.0; count],
             ceiling_clearances: vec![f32::INFINITY; count],
             blocked: vec![false; count],
+            links: Vec::new(),
         })
     }
 
@@ -482,6 +551,65 @@ impl HeightfieldNavGrid {
         Ok(())
     }
 
+    /// Adds an explicit off-mesh connection. Links are bounded by the cell count.
+    /// # Errors
+    /// Rejects out-of-bounds endpoints, invalid costs and capacity exhaustion.
+    pub fn add_link(&mut self, link: NavLink) -> Result<(), NavigationError> {
+        let _ = self.index(link.from)?;
+        let _ = self.index(link.to)?;
+        if self.links.len() >= self.blocked.len() {
+            return Err(NavigationError::Capacity);
+        }
+        if link.from == link.to || !link.cost.is_finite() || link.cost < 1.0 {
+            return Err(NavigationError::InvalidLink);
+        }
+        self.links.push(link);
+        Ok(())
+    }
+
+    /// Expands every blocked cell by a circular radius in cell units. This is a
+    /// one-shot bake used to keep an agent body clear of obstacles; call it after
+    /// all spans are set and before pathfinding. Repeating it expands further.
+    /// # Errors
+    /// Rejects a radius above the larger grid dimension.
+    pub fn inflate_obstacles(&mut self, radius_cells: usize) -> Result<(), NavigationError> {
+        if radius_cells == 0 {
+            return Ok(());
+        }
+        if radius_cells > self.width.max(self.height) {
+            return Err(NavigationError::InvalidCell);
+        }
+        let source = self.blocked.clone();
+        let radius_sq = radius_cells * radius_cells;
+        for y in 0..self.height {
+            for x in 0..self.width {
+                if !source[y * self.width + x] {
+                    continue;
+                }
+                let min_x = x.saturating_sub(radius_cells);
+                let max_x = (x + radius_cells).min(self.width - 1);
+                let min_y = y.saturating_sub(radius_cells);
+                let max_y = (y + radius_cells).min(self.height - 1);
+                for ny in min_y..=max_y {
+                    for nx in min_x..=max_x {
+                        let dx = nx.abs_diff(x);
+                        let dy = ny.abs_diff(y);
+                        if dx * dx + dy * dy <= radius_sq {
+                            self.blocked[ny * self.width + nx] = true;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Returns the number of explicit off-mesh links.
+    #[must_use]
+    pub fn link_count(&self) -> usize {
+        self.links.len()
+    }
+
     /// Returns the floor elevation of a standable cell.
     /// # Errors
     /// Rejects cells outside the grid.
@@ -503,7 +631,8 @@ impl HeightfieldNavGrid {
         dh <= self.max_step_height && slope <= self.max_slope_tan
     }
 
-    /// Finds a 4-connected path from `start` to `goal` respecting step height, slope, and headroom.
+    /// Finds an A* path over 8-connected cells and explicit off-mesh links while
+    /// respecting step height, slope, headroom and inflated obstacles.
     /// # Errors
     /// Rejects invalid/blocked endpoints, budget exhaustion, or unreachable goals.
     pub fn find_path_3d(
@@ -517,21 +646,24 @@ impl HeightfieldNavGrid {
         if !self.is_standable(start_idx) || !self.is_standable(goal_idx) {
             return Err(NavigationError::BlockedEndpoint);
         }
+        let mut dist = vec![f32::INFINITY; self.blocked.len()];
         let mut parents = vec![usize::MAX; self.blocked.len()];
+        let mut queue = BinaryHeap::new();
+        dist[start_idx] = 0.0;
         parents[start_idx] = start_idx;
-        let mut queue = VecDeque::from([start_idx]);
+        queue.push(QueueEntry {
+            estimated: self.heuristic(start, goal, start),
+            cost: 0.0,
+            index: start_idx,
+        });
         let mut expanded = 0_usize;
-        while let Some(&current) = queue.front() {
-            if current == goal_idx {
-                let mut cells = vec![self.cell(goal_idx)];
-                let mut trace = goal_idx;
-                while trace != start_idx {
-                    trace = parents[trace];
-                    cells.push(self.cell(trace));
-                }
-                cells.reverse();
+        while let Some(entry) = queue.pop() {
+            if entry.cost > dist[entry.index] + 1e-5 {
+                continue;
+            }
+            if entry.index == goal_idx {
                 return Ok(GridPath {
-                    cells,
+                    cells: self.reconstruct(&parents, start_idx, goal_idx),
                     revision: 0,
                     expanded,
                 });
@@ -539,23 +671,119 @@ impl HeightfieldNavGrid {
             if expanded >= max_expanded {
                 return Err(NavigationError::BudgetExceeded);
             }
-            queue.pop_front();
             expanded += 1;
-            let c = self.cell(current);
-            let neighbors = [
-                (c.x > 0).then(|| current - 1),
-                (c.x + 1 < self.width).then(|| current + 1),
-                (c.y > 0).then(|| current - self.width),
-                (c.y + 1 < self.height).then(|| current + self.width),
+            let current = self.cell(entry.index);
+            self.relax_links(
+                current,
+                entry.cost,
+                &mut dist,
+                &mut parents,
+                &mut queue,
+                goal,
+            );
+            let directions = [
+                (-1_i32, 0_i32, 1.0_f32),
+                (1, 0, 1.0),
+                (0, -1, 1.0),
+                (0, 1, 1.0),
+                (-1, -1, std::f32::consts::SQRT_2),
+                (-1, 1, std::f32::consts::SQRT_2),
+                (1, -1, std::f32::consts::SQRT_2),
+                (1, 1, std::f32::consts::SQRT_2),
             ];
-            for next in neighbors.into_iter().flatten() {
-                if parents[next] == usize::MAX && self.can_step(current, next) {
-                    parents[next] = current;
-                    queue.push_back(next);
+            for (dx, dy, step) in directions {
+                let nx = current.x as i32 + dx;
+                let ny = current.y as i32 + dy;
+                if nx < 0 || ny < 0 || nx >= self.width as i32 || ny >= self.height as i32 {
+                    continue;
+                }
+                let next = Cell {
+                    x: nx as usize,
+                    y: ny as usize,
+                };
+                let next_idx = self.index(next)?;
+                if !self.can_step(entry.index, next_idx) {
+                    continue;
+                }
+                if dx != 0 && dy != 0 {
+                    let ortho_a = Cell {
+                        x: next.x,
+                        y: current.y,
+                    };
+                    let ortho_b = Cell {
+                        x: current.x,
+                        y: next.y,
+                    };
+                    if !self.can_step(entry.index, self.index(ortho_a)?)
+                        || !self.can_step(entry.index, self.index(ortho_b)?)
+                    {
+                        continue;
+                    }
+                }
+                let cost = entry.cost + step;
+                if cost + 1e-5 < dist[next_idx] {
+                    dist[next_idx] = cost;
+                    parents[next_idx] = entry.index;
+                    queue.push(QueueEntry {
+                        estimated: cost + self.heuristic(next, goal, start),
+                        cost,
+                        index: next_idx,
+                    });
                 }
             }
         }
         Err(NavigationError::Unreachable)
+    }
+
+    fn relax_links(
+        &self,
+        current: Cell,
+        cost: f32,
+        dist: &mut [f32],
+        parents: &mut [usize],
+        queue: &mut BinaryHeap<QueueEntry>,
+        goal: Cell,
+    ) {
+        for link in &self.links {
+            let (target, link_cost) = if link.from == current {
+                (link.to, link.cost)
+            } else if link.bidirectional && link.to == current {
+                (link.from, link.cost)
+            } else {
+                continue;
+            };
+            let Ok(target_idx) = self.index(target) else {
+                continue;
+            };
+            if !self.is_standable(target_idx) {
+                continue;
+            }
+            let next = cost + link_cost;
+            if next + 1e-5 < dist[target_idx] {
+                dist[target_idx] = next;
+                parents[target_idx] = self.index(current).unwrap_or(usize::MAX);
+                queue.push(QueueEntry {
+                    estimated: next + self.heuristic(target, goal, target),
+                    cost: next,
+                    index: target_idx,
+                });
+            }
+        }
+    }
+
+    fn heuristic(&self, current: Cell, goal: Cell, start: Cell) -> f32 {
+        octile_distance_heuristic(current, goal, start)
+    }
+
+    fn reconstruct(&self, parents: &[usize], start: usize, goal: usize) -> Vec<Cell> {
+        let mut cells = vec![self.cell(goal)];
+        let mut trace = goal;
+        while trace != start {
+            trace = parents[trace];
+            cells.push(self.cell(trace));
+        }
+        cells.reverse();
+        cells
     }
 }
 
@@ -567,10 +795,29 @@ pub fn compute_reciprocal_avoidance_velocity(
     neighbors: &[CrowdAgent2D],
     time_horizon: f32,
 ) -> [f32; 2] {
-    let inv_tau = 1.0 / time_horizon.max(0.05);
+    if !agent.position.iter().all(|v| v.is_finite())
+        || !agent.velocity.iter().all(|v| v.is_finite())
+        || !agent.preferred_velocity.iter().all(|v| v.is_finite())
+        || !agent.radius.is_finite()
+        || !agent.max_speed.is_finite()
+    {
+        return [0.0, 0.0];
+    }
+    let tau = if time_horizon.is_finite() {
+        time_horizon.max(0.05)
+    } else {
+        1.0
+    };
+    let inv_tau = 1.0 / tau;
     let mut vx = agent.preferred_velocity[0];
     let mut vy = agent.preferred_velocity[1];
     for other in neighbors {
+        if !other.position.iter().all(|v| v.is_finite())
+            || !other.velocity.iter().all(|v| v.is_finite())
+            || !other.radius.is_finite()
+        {
+            continue;
+        }
         let rx = other.position[0] - agent.position[0];
         let ry = other.position[1] - agent.position[1];
         let combined_r = (agent.radius + other.radius).max(1e-4);
@@ -762,5 +1009,50 @@ mod tests {
         assert!(path.cells.contains(&cell(1, 0)));
         assert!(!path.cells.contains(&cell(1, 1)));
         assert!(!path.cells.contains(&cell(1, 2)));
+    }
+
+    #[test]
+    fn diagonal_movement_and_off_mesh_links_are_used() {
+        let empty = HeightfieldNavGrid::new(3, 3, 9, 1.0, 0.45, 0.6, 1.8).unwrap();
+        let diagonal = empty.find_path_3d(cell(0, 0), cell(2, 2), 16).unwrap();
+        assert_eq!(diagonal.cells.len(), 3);
+        assert!(diagonal.cells.contains(&cell(1, 1)));
+
+        let mut linked = HeightfieldNavGrid::new(5, 1, 5, 1.0, 0.45, 0.6, 1.8).unwrap();
+        for x in 1..4 {
+            linked.set_span(cell(x, 0), 0.0, 3.0, true).unwrap();
+        }
+        assert_eq!(
+            linked.find_path_3d(cell(0, 0), cell(4, 0), 16),
+            Err(NavigationError::Unreachable)
+        );
+        linked
+            .add_link(NavLink::new(cell(0, 0), cell(4, 0), 2.0, false).unwrap())
+            .unwrap();
+        assert_eq!(linked.link_count(), 1);
+        let path = linked.find_path_3d(cell(0, 0), cell(4, 0), 16).unwrap();
+        assert_eq!(path.cells, vec![cell(0, 0), cell(4, 0)]);
+        assert!(
+            linked
+                .add_link(NavLink {
+                    from: cell(0, 0),
+                    to: cell(4, 0),
+                    cost: 0.5,
+                    bidirectional: false,
+                })
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn obstacle_inflation_keeps_agents_out_of_narrow_corridors() {
+        let mut grid = HeightfieldNavGrid::new(3, 1, 3, 1.0, 0.45, 0.6, 1.8).unwrap();
+        grid.set_span(cell(1, 0), 0.0, 3.0, true).unwrap();
+        grid.inflate_obstacles(1).unwrap();
+        assert_eq!(
+            grid.find_path_3d(cell(0, 0), cell(2, 0), 16),
+            Err(NavigationError::BlockedEndpoint)
+        );
+        assert_eq!(grid.inflate_obstacles(4), Err(NavigationError::InvalidCell));
     }
 }

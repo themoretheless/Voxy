@@ -2,7 +2,7 @@
 use crate::EditorError;
 use glam::Vec2;
 use std::{collections::HashMap, sync::Arc};
-use voxy_gameplay::{PreparedUiText, SceneUiSnapshot};
+use voxy_gameplay::{PreparedUiText, SceneUiSnapshot, control_overlay_rects};
 use voxy_render::{SceneMesh, Sprite, SpriteBatch};
 use voxy_scene::NodeId;
 use voxy_text::TextRun;
@@ -54,6 +54,43 @@ impl FocusRing {
         })
     }
 }
+fn element_mesh(
+    element: &voxy_gameplay::UiElementSnapshot,
+    clip: [f32; 4],
+    viewport: Vec2,
+) -> Result<Option<SceneMesh>, EditorError> {
+    let mut batch = SpriteBatch::new(3);
+    let mut has_geometry = false;
+    if element.descriptor.color[3] > 0.0 {
+        batch.push(Sprite::from_logical_rect(
+            Vec2::new(clip[0], clip[1]),
+            Vec2::new(clip[2], clip[3]),
+            viewport,
+            element.descriptor.color,
+        )?)?;
+        has_geometry = true;
+    }
+    if let (Some(control), Some(state)) = (element.control, element.control_state) {
+        for (rect, color) in control_overlay_rects(control, state, clip, element.enabled) {
+            if color[3] <= 0.0 {
+                continue;
+            }
+            batch.push(Sprite::from_logical_rect(
+                Vec2::new(rect[0], rect[1]),
+                Vec2::new(rect[2], rect[3]),
+                viewport,
+                color,
+            )?)?;
+            has_geometry = true;
+        }
+    }
+    if has_geometry {
+        Ok(Some(batch.mesh()?))
+    } else {
+        Ok(None)
+    }
+}
+
 pub(super) fn build(
     snapshot: &SceneUiSnapshot,
     text: &[PreparedUiText],
@@ -72,17 +109,10 @@ pub(super) fn build(
         let Some(clip) = element.clip else {
             continue;
         };
-        if element.descriptor.color[3] > 0.0 {
-            let mut batch = SpriteBatch::new(1);
-            batch.push(Sprite::from_logical_rect(
-                Vec2::new(clip[0], clip[1]),
-                Vec2::new(clip[2], clip[3]),
-                viewport,
-                element.descriptor.color,
-            )?)?;
+        if let Some(mesh) = element_mesh(element, clip, viewport)? {
             draws.push(UiDrawMesh {
                 owner: element.owner,
-                mesh: batch.mesh()?,
+                mesh,
                 atlas: None,
             });
         }
@@ -185,8 +215,46 @@ fn validate_labels<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use voxy_gameplay::{UiElement, UiText};
+    use voxy_gameplay::{UiControl, UiElement, UiText};
     use voxy_scene::{SceneGraph, Transform};
+    #[test]
+    fn control_state_adds_checkbox_and_slider_geometry() {
+        let ui = |color: [f32; 4]| UiElement {
+            origin: [0.0; 2],
+            size: [1.0; 2],
+            color,
+            layer: 0,
+            enabled: true,
+            action: None,
+            text: None,
+        };
+        let mut checkbox_scene = SceneGraph::new(1);
+        let checkbox = checkbox_scene.spawn(None, Transform::default()).unwrap();
+        checkbox_scene
+            .insert_component(checkbox, ui([0.2, 0.3, 0.4, 1.0]))
+            .unwrap();
+        checkbox_scene
+            .insert_component(checkbox, UiControl::checkbox(true))
+            .unwrap();
+        let snapshot = voxy_gameplay::extract_scene_ui(&checkbox_scene, [100.0; 2], 1).unwrap();
+        let meshes = build(&snapshot, &[]).unwrap();
+        assert_eq!(meshes.len(), 1);
+        assert_eq!(meshes[0].mesh.vertices().len(), 8);
+
+        let mut slider_scene = SceneGraph::new(1);
+        let slider = slider_scene.spawn(None, Transform::default()).unwrap();
+        slider_scene
+            .insert_component(slider, ui([0.2, 0.3, 0.4, 1.0]))
+            .unwrap();
+        slider_scene
+            .insert_component(slider, UiControl::slider(5.0, 0.0, 10.0, 0.0).unwrap())
+            .unwrap();
+        let snapshot = voxy_gameplay::extract_scene_ui(&slider_scene, [100.0; 2], 1).unwrap();
+        let meshes = build(&snapshot, &[]).unwrap();
+        assert_eq!(meshes.len(), 1);
+        assert_eq!(meshes[0].mesh.vertices().len(), 12);
+    }
+
     #[test]
     fn fractional_layout_does_not_round_unclipped_glyph_crop_beyond_one() {
         let bytes = [

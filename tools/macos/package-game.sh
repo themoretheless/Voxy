@@ -3,7 +3,7 @@
 set -eu
 [ "$(uname -s)" = Darwin ] || { echo 'Requires macOS' >&2; exit 1; }
 usage() {
-    echo 'usage: package-game.sh BINARY PACKAGE OUTPUT.app [--smoke | --direct] [--name NAME] [--bundle-id ID] [--sign IDENTITY]' >&2
+    echo 'usage: package-game.sh BINARY PACKAGE OUTPUT.app [--player | --smoke | --direct] [--name NAME] [--bundle-id ID] [--sign IDENTITY]' >&2
     exit 1
 }
 [ "$#" -ge 3 ] || usage
@@ -13,12 +13,14 @@ output=$3
 shift 3
 mode=--game
 direct=false
+player=false
 sign_identity=
 name='Voxy Game'
 bundle_id=io.voxy.game.local
 while [ "$#" -gt 0 ]; do
     case "$1" in
         --direct) direct=true; shift ;;
+        --player) player=true; direct=true; shift ;;
         --sign) [ "$#" -ge 2 ] && [ -n "$2" ] || usage; sign_identity=$2; shift 2 ;;
         --smoke) mode=--game-native-smoke; shift ;;
         --name) [ "$#" -ge 2 ] && [ -n "$2" ] || usage; name=$2; shift 2 ;;
@@ -28,7 +30,7 @@ while [ "$#" -gt 0 ]; do
 done
 if [ "$direct" = true ] && [ "$mode" != --game ]; then usage; fi
 if [ -n "$sign_identity" ] && [ "$direct" != true ]; then
-    echo 'Signing requires --direct and a compatible Voxy game binary' >&2
+    echo 'Signing requires --direct/--player and a compatible Voxy game binary' >&2
     exit 1
 fi
 case "$bundle_id" in
@@ -54,8 +56,14 @@ staging=$(mktemp -d "$parent/.voxy-game.XXXXXX")
 app="$staging/game.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 executable=game_engine
-if [ "$direct" = true ]; then executable=voxy_game; fi
+if [ "$player" = true ]; then
+    executable=voxy_player
+elif [ "$direct" = true ]; then
+    executable=voxy_game
+fi
 cp "$binary" "$app/Contents/MacOS/$executable"
+# The package always lives in Contents/Resources: data files in Contents/MacOS
+# are treated as nested code and break codesign. voxy_player also looks there.
 cp "$package" "$app/Contents/Resources/game.vpak"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -71,7 +79,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 if [ "$direct" = true ]; then
-    plutil -replace CFBundleExecutable -string voxy_game "$app/Contents/Info.plist"
+    plutil -replace CFBundleExecutable -string "$executable" "$app/Contents/Info.plist"
 else
 cat > "$app/Contents/MacOS/launch" <<EOF_LAUNCH
 #!/bin/sh

@@ -101,8 +101,9 @@ where
             .images()
             .all(|image| matches!(image.source(), gltf::image::Source::View { .. }))
     {
-        crate::ModelAsset::decode_embedded_images(
-            bytes,
+        crate::ModelAsset::decode_embedded_images_from(
+            &gltf,
+            bytes.len(),
             ImageLimits {
                 source_bytes: 16 * 1024 * 1024,
                 dimension: 2048,

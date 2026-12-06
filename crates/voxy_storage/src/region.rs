@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use voxy_core::{ByteReader, ByteWriter, ChunkPos};
 use voxy_world::BlockRegistry;
@@ -47,6 +48,7 @@ pub struct RegionRecovery {
 
 #[derive(Debug)]
 pub struct RegionStore {
+    path: PathBuf,
     file: File,
     region: RegionPos,
     entries: BTreeMap<u16, RegionEntry>,
@@ -89,6 +91,7 @@ impl RegionStore {
         file.seek(SeekFrom::Start(cursor))?;
         Ok((
             Self {
+                path: path.to_path_buf(),
                 file,
                 region,
                 entries,
@@ -226,11 +229,49 @@ impl RegionStore {
         if after > MAX_FILE {
             return Err(RegionError::FileTooLarge);
         }
-        self.file.seek(SeekFrom::Start(0))?;
-        self.file.write_all(&header)?;
-        self.file.write_all(&frame)?;
-        self.file.set_len(after)?;
-        self.file.sync_all()?;
+        static NEXT_VACUUM: AtomicU64 = AtomicU64::new(1);
+        let serial = NEXT_VACUUM.fetch_add(1, Ordering::Relaxed);
+        let parent = self
+            .path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        let stem = self
+            .path
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("region.vxr");
+        let staging = parent.join(format!(
+            ".{stem}.vacuum-{}-{serial}.tmp",
+            std::process::id()
+        ));
+        let mut staged_file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staging)?;
+        let write_res = (|| -> Result<(), std::io::Error> {
+            staged_file.write_all(&header)?;
+            staged_file.write_all(&frame)?;
+            staged_file.sync_all()?;
+            drop(staged_file);
+            std::fs::rename(&staging, &self.path)?;
+            #[cfg(unix)]
+            if let Ok(dir) = File::open(parent) {
+                let _ = dir.sync_all();
+            }
+            Ok(())
+        })();
+        if let Err(err) = write_res {
+            let _ = std::fs::remove_file(&staging);
+            return Err(RegionError::Io(err));
+        }
+        let mut reopened = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .truncate(false)
+            .open(&self.path)?;
+        reopened.seek(SeekFrom::Start(after))?;
+        self.file = reopened;
         self.cursor = after;
         Ok((before, after))
     }
@@ -574,7 +615,6 @@ impl From<CodecError> for RegionError {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
@@ -728,10 +768,15 @@ mod tests {
         let (before, after) = store.vacuum(&registry).unwrap();
         assert!(after < before);
         assert!(store.fragmentation_ratio(&registry) < 1e-6);
+        // Appending after vacuum must write to the newly replaced file cleanly!
+        chunk.revision = voxy_world::ChunkRevision::from_raw(5);
+        store
+            .checkpoint(&[(chunk.clone(), 5)], WalCursor { offset: 500 }, &registry)
+            .unwrap();
         drop(store);
         let (reopened, recovery) = RegionStore::open(&path, region, &registry).unwrap();
         assert!(!recovery.discarded_tail);
-        assert_eq!(recovery.valid_bytes, after);
+        assert_eq!(recovery.checkpoint_through, Some(WalCursor { offset: 500 }));
         assert_eq!(reopened.load(chunk.pos), Some(chunk));
         fs::remove_file(path).unwrap();
 

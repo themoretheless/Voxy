@@ -58,6 +58,15 @@ pub(super) struct MotionBounds {
     faces: Vec<(V, V)>,
     nodes: Vec<(V, V)>,
 }
+fn sweep_worker_count(query_count: usize) -> usize {
+    if query_count < 1024 {
+        return 1;
+    }
+    std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(8)
+}
+
 impl TriangleMesh {
     fn cached_motion_bounds(&self) -> &MotionBounds {
         self.motion_bounds
@@ -139,22 +148,24 @@ impl TriangleMesh {
         motions: &[CapsuleMotion],
         options: CapsuleSweepOptions,
     ) -> Result<Vec<(usize, trajectory::TrajectoryContact)>, &'static str> {
-        let mut result = Vec::new();
-        for (i, face, _) in self.swept_capsule_queries(motions, options)? {
-            let face = &self.triangles[face];
-            if let Some(contact) = trajectory::trajectory_contact_after_nonclear_sweep(
-                motions[i],
-                TriangleMotion {
-                    start: face.previous_p,
-                    end: face.p,
-                },
-                options,
-                self.feature_normals.is_some(),
-            )? {
-                result.push((i, contact));
-            }
-        }
-        Ok(result)
+        let contacts = self.swept_capsule_queries(motions, options)?;
+        crate::hair::ordered_queries::ordered_query_results(
+            &contacts,
+            sweep_worker_count(contacts.len()),
+            |&(i, face, _)| {
+                let face = &self.triangles[face];
+                trajectory::trajectory_contact_after_nonclear_sweep(
+                    motions[i],
+                    TriangleMotion {
+                        start: face.previous_p,
+                        end: face.p,
+                    },
+                    options,
+                    self.feature_normals.is_some(),
+                )
+                .map(|contact| contact.map(|contact| (i, contact)))
+            },
+        )
     }
     fn swept_capsule_queries(
         &self,
@@ -223,15 +234,7 @@ impl TriangleMesh {
                 }
             }
         }
-        let workers = workers.unwrap_or_else(|| {
-            if candidates.len() >= 1024 {
-                std::thread::available_parallelism()
-                    .map_or(1, usize::from)
-                    .min(8)
-            } else {
-                1
-            }
-        });
+        let workers = workers.unwrap_or_else(|| sweep_worker_count(candidates.len()));
         // Broad phase retains serial traversal and one reusable stack. Exact
         // narrow-phase tasks borrow immutable data and join in that same order.
         let mut result = crate::hair::ordered_queries::ordered_query_results(

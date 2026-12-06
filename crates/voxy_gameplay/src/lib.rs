@@ -27,6 +27,7 @@ mod liquid_source;
 mod navigation;
 mod point_loads;
 mod rigid_frame;
+mod scene_2d;
 mod staged_tick;
 mod support;
 mod ui_actions;
@@ -35,7 +36,8 @@ mod ui_scene;
 mod ui_text;
 
 pub use audio_assets::{
-    AudioImportConfig, AudioImportSettings, decode_wav_observed, import_wav_asset,
+    AudioImportConfig, AudioImportSettings, decode_audio_observed, decode_wav_observed,
+    import_audio_asset, import_audio_cached, import_audio_with_inputs, import_wav_asset,
     import_wav_cached, import_wav_with_inputs, synchronize_audio_assets,
 };
 pub use audio_runtime::{SceneAudioCheckpoint, SceneAudioCheckpointLimits, SceneAudioRuntime};
@@ -95,6 +97,10 @@ pub use navigation::{
 };
 pub use point_loads::{RigidPointForce, RigidPointLoads};
 pub use rigid_frame::{PreparedRigidPose, RigidBodyFrame, RigidPoseEdit, publish_rigid_poses};
+pub use scene_2d::{
+    Scene2dOptions, Scene2dSnapshot, Sprite2D, SpriteQuad, Tile2D, TileMap2D, extract_scene_2d,
+    sprite_transform_2d,
+};
 pub use staged_tick::{AcceptedCharacterPose, CharacterTickError, CharacterTickPreview};
 pub use support::{
     AngularBoxHit, BoxSweepHit, RayHit, RayQuery, SceneQueries, SupportAnchor,
@@ -110,7 +116,10 @@ pub use ui_actions::{
     UiActionHandlers, UiActionRestoreContext, UiActionSetup, UiActionState,
 };
 pub use ui_runtime::{SceneUiCheckpoint, SceneUiRuntime, SceneUiSnapshotCheckpoint, UiActionEvent};
-pub use ui_scene::{SceneUiSnapshot, UiElement, UiElementSnapshot, UiText, extract_scene_ui};
+pub use ui_scene::{
+    SceneUiSnapshot, UiControl, UiControlKind, UiElement, UiElementSnapshot, UiText,
+    control_overlay_rects, extract_scene_ui,
+};
 pub use ui_text::{PreparedUiText, decode_ui_font_observed, prepare_ui_text};
 
 use glam::Vec3;
@@ -320,6 +329,9 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Docum
     registry.register::<AudioSource>("game.audio-source.v1")?;
     registry.register::<AngularMotion>("game.angular-motion.v1")?;
     registry.register::<UiElement>("game.ui-element.v1")?;
+    registry.register::<UiControl>("game.ui-control.v1")?;
+    registry.register::<Sprite2D>("game.sprite-2d.v1")?;
+    registry.register::<TileMap2D>("game.tilemap-2d.v1")?;
     Ok(())
 }
 
@@ -371,6 +383,12 @@ fn validate_common_game_descriptors(
         return Err("invalid game.follow-camera.v1 descriptor".into());
     }
     if scene
+        .components::<UiControl>()
+        .any(|(_, control)| !control.valid())
+    {
+        return Err("invalid game.ui-control.v1 descriptor".into());
+    }
+    if scene
         .components::<PhysicsJoint>()
         .any(|(_, joint)| !joint.valid())
     {
@@ -382,6 +400,14 @@ fn validate_common_game_descriptors(
         .map_err(|error| format!("invalid game.box-trigger.v1 descriptor: {error}"))?;
     extract_scene_audio(scene, capacity)?;
     extract_scene_ui(scene, [1.0, 1.0], capacity)?;
+    extract_scene_2d(
+        scene,
+        Scene2dOptions {
+            camera: [-1_000_000.0, -1_000_000.0, 1_000_000.0, 1_000_000.0],
+            max_quads: capacity.max(1),
+            pixels_per_unit: 0.0,
+        },
+    )?;
     Ok(())
 }
 

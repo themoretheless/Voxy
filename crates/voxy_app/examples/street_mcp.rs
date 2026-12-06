@@ -178,7 +178,7 @@ impl Session {
                 let _ = std::fs::remove_file(path);
             }
         }
-        let settle_ms = a["settle_ms"].as_u64().unwrap_or(300);
+        let settle_ms = a["settle_ms"].as_u64().unwrap_or(300).min(10_000);
         let started = Instant::now();
         let reply = self.send(json!({
             "cmd": "capture", "path": self.out_dir.join("cap.png"),
@@ -254,8 +254,12 @@ impl Server {
                 session.send(json!({"cmd": "tour", "time": 0}))?;
             }
             ctx.report_progress(0.6, Some(1.0), Some("measuring live frame times"));
-            let stats = session
-                .send(json!({"cmd": "stats", "seconds": a["seconds"].as_f64().unwrap_or(3.)}))?;
+            let secs = a["seconds"]
+                .as_f64()
+                .filter(|v| v.is_finite())
+                .unwrap_or(3.0)
+                .clamp(0.2, 60.0);
+            let stats = session.send(json!({"cmd": "stats", "seconds": secs}))?;
             if tour {
                 session.send(json!({"cmd": "tour", "on": false}))?;
             }
@@ -274,7 +278,7 @@ impl Server {
     ) -> Result<Vec<ContentBlock>, Failure> {
         ctx.report_progress(0.2, Some(1.0), Some("capturing frames"));
         let frames = a["frames"].as_u64().unwrap_or(4).clamp(1, 16);
-        let interval = a["interval_ms"].as_u64().unwrap_or(100);
+        let interval = a["interval_ms"].as_u64().unwrap_or(100).min(2_000);
         let (state, images, step, reply) = {
             let session = self.session(a)?;
             let state = session.apply(a)?;
@@ -324,7 +328,7 @@ impl Server {
     ) -> Result<Vec<ContentBlock>, Failure> {
         ctx.report_progress(0.2, Some(1.0), Some("capturing motion sequence"));
         let frames = a["frames"].as_u64().unwrap_or(48).clamp(4, 64);
-        let interval = a["interval_ms"].as_u64().unwrap_or(60);
+        let interval = a["interval_ms"].as_u64().unwrap_or(60).min(2_000);
         let (state, images, step) = {
             let session = self.session(a)?;
             let state = session.apply(a)?;

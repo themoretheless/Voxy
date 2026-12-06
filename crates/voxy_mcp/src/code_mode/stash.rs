@@ -29,7 +29,7 @@ struct StoredRecord {
     updated_at_unix_ms: u64,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct InnerStash {
     records: VecDeque<StoredRecord>,
     total_bytes: usize,
@@ -41,6 +41,22 @@ pub struct SessionStash {
     max_entry_bytes: usize,
     max_total_bytes: usize,
     inner: Mutex<InnerStash>,
+}
+
+impl SessionStash {
+    #[must_use]
+    pub fn fork_snapshot(&self) -> Self {
+        let cloned = self
+            .inner
+            .lock()
+            .map_or_else(|e| e.into_inner().clone(), |g| g.clone());
+        Self {
+            max_entries: self.max_entries,
+            max_entry_bytes: self.max_entry_bytes,
+            max_total_bytes: self.max_total_bytes,
+            inner: Mutex::new(cloned),
+        }
+    }
 }
 
 impl Default for SessionStash {

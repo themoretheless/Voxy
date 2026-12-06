@@ -1,0 +1,118 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "aftermath-cam",
+      "parent": null,
+      "name": "AftermathCamera",
+      "active": true,
+      "translation": [
+        0.0,
+        3.0,
+        5.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.light.v1": {
+          "direction": [
+            -0.3,
+            0.9,
+            0.4
+          ],
+          "intensity": 0.95
+        },
+        "editor.camera.v1": {
+          "legacy": false,
+          "perspective": true,
+          "target": [
+            0.0,
+            0.4,
+            -1.5
+          ],
+          "distance": 6.0,
+          "yaw": -0.25,
+          "pitch": 0.38
+        }
+      }
+    },
+    {
+      "id": "crater-floor",
+      "parent": null,
+      "name": "CraterBedrock",
+      "active": true,
+      "translation": [
+        0.0,
+        -0.25,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "outpost-slab",
+        "editor.material.v1": {
+          "tint": [
+            0.24,
+            0.22,
+            0.2,
+            1.0
+          ],
+          "lit": true
+        }
+      }
+    },
+    {
+      "id": "rubble-piece",
+      "parent": null,
+      "name": "SurvivedVoxelRubble",
+      "active": true,
+      "translation": [
+        1.05,
+        0.55,
+        -2.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "voxel-block",
+        "editor.material.v1": {
+          "tint": [
+            0.48,
+            0.44,
+            0.4,
+            1.0
+          ],
+          "lit": true
+        }
+      }
+    }
+  ],
+  "instances": []
+}

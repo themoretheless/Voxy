@@ -9,7 +9,10 @@ Cargo-workspace повторяет границы архитектуры: `voxy_
 ## Общий 2D/3D renderer (в разработке)
 
 Помимо вокселей, `voxy_render` предоставляет индексированные меши, RGBA-текстуры,
-перспективную и ортографическую камеры, обновляемые MVP-матрицы и 2D overlay.
+перспективную и ортографическую камеры, обновляемые MVP-матрицы, 2D overlay и
+батчинг тайлмапов с отсечением по камере и пиксельной привязкой.
+2D-сцена собирается из компонентов `Sprite2D`/`TileMap2D`: extraction сортирует
+по слоям, отсекает по камере и привязывает центры к пиксельной сетке.
 Проверка реальных GPU-пикселей, глубины и прозрачности:
 
 ```sh
@@ -19,11 +22,40 @@ cargo run -p voxy_render --example scene_smoke
 cargo run -p voxy_render --example scene_smoke -- --shader-test
 cargo run -p voxy_render --example compute_smoke
 cargo run -p voxy_render --example gpu_probe -- metal
+cargo run -p voxy_render --example tilemap
+cargo run -p voxy_app --example scene_2d
 ```
 
 Целевые платформы: Windows, Linux, macOS, iOS, Android, браузер и VR (OpenXR,
 включая Meta Quest). Мобильные и VR-пути ещё требуют реализации и проверки.
 Журнал backend’ов — [docs/engine-development.md](docs/engine-development.md); единый план открытых работ — [docs/PLAN.md](docs/PLAN.md).
+
+## Автономный плеер и эталонные игры
+
+`voxy_app --bin voxy_player` запускает `.voxy`, каталог проекта или `.voxypkg`/`.vpak` без редактора:
+крейт `voxy_player` не зависит от `voxy_editor`, это проверяет `tools/check_engine_boundaries.py`.
+В окне работают UI-переходы сцен, триггеры, кинематика, суставы, жидкие тела и звук.
+`--headless --ticks N` даёт детерминированный прогон, `--capture` сохраняет PNG,
+`--save`/`--load` пишут и читают слот состояния, `--click X Y` и `--key` подают ввод.
+Именованные слоты (`--save-slot run-1 --slot-dir saves`, `--load-slot run-1`) пишут
+заголовок с версией, checksum и границами, публикуются атомарно и читаются через
+общий слой миграции.
+В работающем окне `F9` восстанавливает слот, переданный в `--load`, и пересоздаёт аудиовыход.
+Аудиовыход должен работать на 48 кГц: плеер микширует 48 кГц и не ресемплирует, поэтому при другой
+частоте устройства звук не подаётся, а причина печатается в stderr.
+Импорт аудио принимает WAV, OGG/Vorbis, MP3 и FLAC; декодированный PCM приводится к частоте микшера
+фильтрованным ресемплером.
+
+```sh
+cargo run -p voxy_app --bin voxy_player -- examples/reference-3d-action
+cargo run -p voxy_app --bin voxy_player -- examples/reference-voxel-destruction --headless --ticks 120
+cargo run -p voxy_app --bin voxy_player -- examples/reference-interactive-scene --ticks 30 --capture target/diorama.png
+```
+
+Три эталонные игры (`examples/reference-3d-action`, `examples/reference-voxel-destruction`,
+`examples/reference-interactive-scene`) собраны на публичных схемах и лицензированы CC0-1.0.
+Их сквозные проверки — `crates/voxy_app/tests/reference_player.rs` и
+`crates/voxy_editor/tests/reference_games.rs`.
 
 ## Браузер: WebGPU / WebGL2
 
@@ -46,6 +78,32 @@ python3 -m http.server 8766 --bind 127.0.0.1 --directory web
 meshing и lighting также остаются CPU. Вода в браузере пока имеет отдельную
 GPU-проверку, но не подключена к игровому миру.
 Оба backend’а проверены в локальном браузере; мобильная матрица ещё не проверена.
+
+## UI-виджеты
+
+`voxy_ui` содержит платформенно-нейтральные состояния `Button`, `Checkbox`,
+`Slider` и `TextInput`: наведение/нажатие/отпускание, клампы и шаг слайдера,
+выделение и редактирование текста по границам UTF-8. Компонент
+`UiControl` (`game.ui-control.v1`) подключает Checkbox/Slider к `SceneUiRuntime`:
+события значения, drag, клавиатурное переключение и сохранение в UI-checkpoint.
+Редактор и плеер рисуют чекбокс и ползунок по текущему состоянию; нативные
+события остаются у адаптеров.
+
+```sh
+cargo run -p voxy_app --example ui_widgets
+cargo run -p voxy_app --example ui_controls
+```
+
+## Навигация
+
+`voxy_navigation` предоставляет 3D-высотную навигацию с A*, шагом/склоном,
+потолком, явными off-mesh links и расширением препятствий под радиус агента.
+`SceneNavigationGrid` в `voxy_gameplay` строит такую сетку из статических
+коллайдеров сцены и отдаёт те же ссылки/радиус.
+
+```sh
+cargo run -p voxy_navigation --example heightfield_links
+```
 
 ## Пример: пинбол
 

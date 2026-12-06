@@ -1,23 +1,25 @@
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
 };
 
 #[derive(Debug, Default)]
 struct CancelState {
     cancelled: AtomicBool,
-    children: Mutex<Vec<Arc<Self>>>,
+    children: Mutex<Vec<Weak<Self>>>,
 }
 
 impl CancelState {
     fn cancel(&self) {
         if !self.cancelled.swap(true, Ordering::AcqRel) {
-            let children = self
-                .children
-                .lock()
-                .map_or_else(|e| e.into_inner().clone(), |guard| guard.clone());
-            for child in children {
-                child.cancel();
+            let children = self.children.lock().map_or_else(
+                |e| std::mem::take(&mut *e.into_inner()),
+                |mut guard| std::mem::take(&mut *guard),
+            );
+            for weak in children {
+                if let Some(child) = weak.upgrade() {
+                    child.cancel();
+                }
             }
         }
     }
@@ -55,7 +57,10 @@ impl CancelToken {
             if self.is_cancelled() {
                 child.cancel();
             } else {
-                guard.push(Arc::clone(&child.0));
+                if guard.len() == guard.capacity() && !guard.is_empty() {
+                    guard.retain(|w| w.strong_count() > 0);
+                }
+                guard.push(Arc::downgrade(&child.0));
             }
         } else {
             child.cancel();

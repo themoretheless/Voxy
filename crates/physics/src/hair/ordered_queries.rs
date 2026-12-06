@@ -122,6 +122,24 @@ mod tests {
         }
     }
     #[test]
+    fn reusable_workers_preserve_result_and_error_order() {
+        let pairs: Vec<_> = (0..128).collect();
+        let evaluate = |&id: &usize| match id {
+            31 => Err("first collision error"),
+            64 => Err("second collision error"),
+            _ => Ok((id % 3 == 0).then_some(id)),
+        };
+        let serial = ordered_query_results(&pairs, 1, evaluate);
+        assert_eq!(serial, Err("first collision error"));
+        for workers in [2, 3, 8, 16] {
+            assert_eq!(ordered_query_results(&pairs, workers, evaluate), serial);
+            assert_eq!(
+                ordered_query_results(&pairs[..31], workers, evaluate),
+                ordered_query_results(&pairs[..31], 1, evaluate),
+            );
+        }
+    }
+    #[test]
     fn reusable_workers_keep_borrowed_inputs_and_bounded_thread_identities() {
         let pairs: Vec<_> = (0..1024).collect();
         let mut identities = std::collections::HashSet::new();
