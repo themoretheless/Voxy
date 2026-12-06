@@ -18,6 +18,7 @@ blake3.workspace = true
 serde.workspace = true
 gltf = { workspace = true, features = ["utils", "names"] }
 voxy_gameplay = { path = "../voxy_gameplay" }
+voxy_gamepad = { path = "../voxy_gamepad" }
 voxy_input = { path = "../voxy_input" }
 glam = { workspace = true, features = ["serde"] }
 serde_json.workspace = true

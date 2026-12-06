@@ -15,6 +15,7 @@ cuda = ["voxy_gpu/cuda", "voxy_cuda/cuda", "voxy_demos/cuda"]
 bytemuck = { workspace = true, features = ["derive"] }
 image = { workspace = true, features = ["png"] }
 voxy_model = { path = "../voxy_model" }
+voxy_navigation = { path = "../voxy_navigation" }
 voxy_shell = { path = "../voxy_shell" }
 voxy_demos = { path = "../voxy_demos" }
 wgpu = { workspace = true, features = ["noop"] }
@@ -28,6 +29,7 @@ voxy_input = { path = "../voxy_input" }
 voxy_player = { path = "../voxy_player" }
 voxy_scene = { path = "../voxy_scene" }
 voxy_ui = { path = "../voxy_ui" }
+voxy_gamepad = { path = "../voxy_gamepad" }
 blake3.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["float_roundtrip"] }

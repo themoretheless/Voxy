@@ -1,6 +1,7 @@
 //! Bounded deterministic navigation independent of rendering and scene ownership.
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::{BinaryHeap, VecDeque};
+pub mod navmesh;
 use std::sync::atomic::{AtomicU64, Ordering};
 static NEXT_GRID: AtomicU64 = AtomicU64::new(1);
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

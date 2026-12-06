@@ -401,6 +401,12 @@ impl ApplicationHandler for App {
                     })
                 })
             }),
+            WindowEvent::Ime(winit::event::Ime::Commit(text)) => {
+                if let Err(error) = self.game_ui_ime(&text) {
+                    eprintln!("GAME UI IME INPUT FAILED: {error}");
+                }
+                Ok(())
+            }
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::CursorMoved { position, .. } => {
                 let position = position.to_logical::<f32>(1.0);
@@ -605,6 +611,14 @@ impl ApplicationHandler for App {
                     }
                     if event.state == ElementState::Pressed && self.snapshot_escape(key) {
                         return;
+                    }
+                    match self.game_ui_text_key(key, event.state, event.text.as_deref()) {
+                        Ok(true) => return,
+                        Ok(false) => {}
+                        Err(error) => {
+                            eprintln!("GAME UI TEXT INPUT FAILED: {error}");
+                            return;
+                        }
                     }
                     if self
                         .game_ui_key(key, event.state, event.repeat)

@@ -16,6 +16,7 @@ pub(super) struct PlaySession {
     pub(super) liquid_optics: Vec<Option<[f32; 4]>>,
     pub(super) liquid: Option<voxy_gameplay::SceneLiquidRuntime>,
     pub(super) physics: Option<CharacterPhysics>,
+    pub(super) physics_2d: Option<voxy_gameplay::Scene2dPhysics>,
     pub(super) player_input: InputMap,
     pub(super) ui_actions: Option<voxy_gameplay::UiActionHandlers>,
 }
@@ -39,6 +40,7 @@ impl PlaySession {
         self.simulation_ticks = 0;
         self.follow_camera = None;
         self.physics = None;
+        self.physics_2d = None;
         self.triggers = None;
         self.liquid = None;
         self.liquid_optics.clear();

@@ -23,7 +23,7 @@ use std::time::Instant;
 use voxy_audio_device::{OutputConnection, OutputDeviceWorker};
 use voxy_render::{RenderOutcome, SceneSurface, SceneView};
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, MouseButton, WindowEvent};
+use winit::event::{ElementState, Ime, MouseButton, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
@@ -295,6 +295,7 @@ struct WindowedPlayer {
     graphics: Option<StandaloneGraphics>,
     audio_worker: Option<OutputDeviceWorker>,
     audio_conn: Option<OutputConnection>,
+    gamepad: Option<voxy_gamepad::GamepadAdapter>,
     cursor: Option<[f32; 2]>,
     last_frame: Instant,
     frames: u64,
@@ -319,6 +320,13 @@ impl WindowedPlayer {
                 None
             }
         };
+        let gamepad = match voxy_gamepad::GamepadAdapter::new() {
+            Ok(adapter) => Some(adapter),
+            Err(error) => {
+                eprintln!("voxy_player: no gamepad backend: {error}");
+                None
+            }
+        };
         Self {
             runtime,
             load_path,
@@ -330,6 +338,7 @@ impl WindowedPlayer {
             graphics: None,
             audio_worker,
             audio_conn: None,
+            gamepad,
             cursor: None,
             last_frame: Instant::now(),
             frames: 0,
@@ -405,6 +414,12 @@ impl WindowedPlayer {
 
     fn redraw(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
         self.poll_audio();
+        if let Some(gamepad) = &mut self.gamepad
+            && let Err(error) = gamepad.poll(&mut self.runtime.input)
+        {
+            eprintln!("voxy_player: gamepad input failed: {error}");
+            self.gamepad = None;
+        }
         let now = Instant::now();
         let elapsed = now.duration_since(self.last_frame).as_secs_f64().min(0.1);
         self.last_frame = now;
@@ -461,6 +476,69 @@ impl WindowedPlayer {
         }
         window.request_redraw();
         Ok(())
+    }
+}
+
+impl WindowedPlayer {
+    /// Routes printable/editing keys to a focused UI text field. Returns whether
+    /// the event was consumed before gameplay input.
+    fn text_input_key(&mut self, code: KeyCode, state: ElementState, text: Option<&str>) -> bool {
+        if self.runtime.ui.text_focus().is_none() {
+            return false;
+        }
+        if state != ElementState::Pressed {
+            return true;
+        }
+        match code {
+            KeyCode::Escape | KeyCode::Enter => {
+                self.runtime.ui.focus_text(None);
+                true
+            }
+            KeyCode::Backspace => {
+                self.runtime.ui.backspace_text();
+                true
+            }
+            KeyCode::Delete => {
+                self.runtime.ui.delete_text();
+                true
+            }
+            KeyCode::ArrowLeft => {
+                self.runtime
+                    .ui
+                    .move_text_cursor(voxy_gameplay::TextCursorMove::Left, false);
+                true
+            }
+            KeyCode::ArrowRight => {
+                self.runtime
+                    .ui
+                    .move_text_cursor(voxy_gameplay::TextCursorMove::Right, false);
+                true
+            }
+            KeyCode::Home => {
+                self.runtime
+                    .ui
+                    .move_text_cursor(voxy_gameplay::TextCursorMove::Home, false);
+                true
+            }
+            KeyCode::End => {
+                self.runtime
+                    .ui
+                    .move_text_cursor(voxy_gameplay::TextCursorMove::End, false);
+                true
+            }
+            _ => {
+                if let Some(text) = text
+                    && !text.is_empty()
+                    && !text.chars().any(char::is_control)
+                {
+                    if let Err(error) = self.runtime.ui.insert_text(text) {
+                        eprintln!("voxy_player: text input rejected: {error}");
+                    }
+                    return true;
+                }
+                false
+            }
+        }
     }
 }
 
@@ -546,16 +624,28 @@ impl ApplicationHandler for WindowedPlayer {
                         event_loop.exit();
                         return;
                     }
-                    if code == KeyCode::F9
-                        && event.state == ElementState::Pressed
-                        && let Err(err) = self.reload_runtime()
-                    {
-                        eprintln!("voxy_player reload failed: {err}");
+                    if code == KeyCode::F9 && event.state == ElementState::Pressed {
+                        if self.runtime.ui.text_focus().is_none()
+                            && let Err(err) = self.reload_runtime()
+                        {
+                            eprintln!("voxy_player reload failed: {err}");
+                            return;
+                        }
+                        return;
+                    }
+                    if self.text_input_key(code, event.state, event.text.as_deref()) {
                         return;
                     }
                     let _ = self
                         .runtime
                         .set_key(code, event.state == ElementState::Pressed);
+                }
+            }
+            WindowEvent::Ime(Ime::Commit(text)) => {
+                if self.runtime.ui.text_focus().is_some()
+                    && let Err(error) = self.runtime.ui.insert_text(&text)
+                {
+                    eprintln!("voxy_player: IME text rejected: {error}");
                 }
             }
             WindowEvent::RedrawRequested => {

@@ -1,0 +1,13 @@
+[package]
+name = "voxy_gamepad"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+gilrs.workspace = true
+voxy_input = { path = "../voxy_input" }
+
+[lints]
+workspace = true

@@ -495,6 +495,7 @@ impl App {
             liquid_optics,
             liquid,
             physics,
+            physics_2d: _,
             player_input,
             ui_actions,
         } = &self.play;

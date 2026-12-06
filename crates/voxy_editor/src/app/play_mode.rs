@@ -84,7 +84,7 @@ impl App {
                 |scene, behaviors, dt| {
                     let mut animation_events = Vec::new();
                     let mut platform_motion = voxy_gameplay::PlatformMotion::default();
-                    let result = schedule.run_scene(scene, |system, mut access| {
+                    let mut result = schedule.run_scene(scene, |system, mut access| {
                         let sys_start = Instant::now();
                         if system == "angular.step" {
                             if let Some(motion) = &mut self.play.angular_motion {
@@ -242,6 +242,20 @@ impl App {
                         }
                         Ok::<_, voxy_gameplay::GameplayFixedError>(())
                     });
+                    if result.is_ok()
+                        && let Some(physics_2d) = &mut self.play.physics_2d
+                    {
+                        let physics_start = Instant::now();
+                        result = physics_2d
+                            .step(scene, [0.0, -9.81], dt, 8)
+                            .map_err(|error| voxy_scene::SystemFailure {
+                                system: "physics2d.step".into(),
+                                error: voxy_gameplay::GameplayFixedError::Motion(error.to_string()),
+                            });
+                        sim_physics_ns = sim_physics_ns.saturating_add(
+                            u64::try_from(physics_start.elapsed().as_nanos()).unwrap_or(u64::MAX),
+                        );
+                    }
                     let trig_start = Instant::now();
                     let triggers = result.and_then(|()| {
                         let mut sample = || {
@@ -497,6 +511,8 @@ impl App {
                 }
                 self.play.angular_motion =
                     Some(voxy_gameplay::AngularMotionBatch::new(&self.scene, 128)?);
+                self.play.physics_2d =
+                    Some(voxy_gameplay::Scene2dPhysics::build(&self.scene, 256)?);
                 self.audio.set_play(audio);
                 self.update_follow_camera(0.)?;
                 self.play.simulation_ticks = 0;

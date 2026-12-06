@@ -25,6 +25,7 @@ mod liquid_body;
 mod liquid_runtime;
 mod liquid_source;
 mod navigation;
+mod physics_2d;
 mod point_loads;
 mod rigid_frame;
 mod scene_2d;
@@ -92,8 +93,12 @@ pub use liquid_runtime::{
 };
 pub use liquid_source::{LiquidPulse, LiquidSource};
 pub use navigation::{
-    NavigationFollower, NpcDestination, NpcRoute, SceneNavigationError, SceneNavigationGrid,
-    SceneNavigationSettings, prepare_npc_routes, step_navigation_followers,
+    NavLinkElement, NavigationFollower, NpcDestination, NpcRoute, SceneNavigationError,
+    SceneNavigationGrid, SceneNavigationSettings, prepare_npc_routes, step_navigation_followers,
+};
+pub use physics_2d::{
+    RigidBody2D, Scene2dBodyCheckpoint, Scene2dPhysics, Scene2dPhysicsCheckpoint, StaticBody2D,
+    body_transform_2d,
 };
 pub use point_loads::{RigidPointForce, RigidPointLoads};
 pub use rigid_frame::{PreparedRigidPose, RigidBodyFrame, RigidPoseEdit, publish_rigid_poses};
@@ -116,11 +121,14 @@ pub use ui_actions::{
     UiActionHandlers, UiActionRestoreContext, UiActionSetup, UiActionState,
 };
 pub use ui_runtime::{SceneUiCheckpoint, SceneUiRuntime, SceneUiSnapshotCheckpoint, UiActionEvent};
+pub use ui_runtime::{TextCursorMove, UiTextEvent};
 pub use ui_scene::{
-    SceneUiSnapshot, UiControl, UiControlKind, UiElement, UiElementSnapshot, UiText,
-    control_overlay_rects, extract_scene_ui,
+    SceneUiSnapshot, UiAccessibility, UiAccessibilityNode, UiControl, UiControlKind, UiElement,
+    UiElementSnapshot, UiRole, UiText, UiTextInput, control_overlay_rects, extract_scene_ui,
 };
-pub use ui_text::{PreparedUiText, decode_ui_font_observed, prepare_ui_text};
+pub use ui_text::{
+    PreparedUiText, decode_ui_font_observed, prepare_ui_text, prepare_ui_text_with_fallbacks,
+};
 
 use glam::Vec3;
 use serde::{Deserialize, Serialize};
@@ -330,8 +338,13 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Docum
     registry.register::<AngularMotion>("game.angular-motion.v1")?;
     registry.register::<UiElement>("game.ui-element.v1")?;
     registry.register::<UiControl>("game.ui-control.v1")?;
+    registry.register::<UiAccessibility>("game.ui-accessibility.v1")?;
+    registry.register::<UiTextInput>("game.ui-text-input.v1")?;
+    registry.register::<NavLinkElement>("game.nav-link.v1")?;
     registry.register::<Sprite2D>("game.sprite-2d.v1")?;
     registry.register::<TileMap2D>("game.tilemap-2d.v1")?;
+    registry.register::<RigidBody2D>("game.rigid-body-2d.v1")?;
+    registry.register::<StaticBody2D>("game.static-body-2d.v1")?;
     Ok(())
 }
 
@@ -387,6 +400,36 @@ fn validate_common_game_descriptors(
         .any(|(_, control)| !control.valid())
     {
         return Err("invalid game.ui-control.v1 descriptor".into());
+    }
+    if scene
+        .components::<UiAccessibility>()
+        .any(|(_, semantics)| !semantics.valid())
+    {
+        return Err("invalid game.ui-accessibility.v1 descriptor".into());
+    }
+    if scene
+        .components::<UiTextInput>()
+        .any(|(_, input)| !input.valid())
+    {
+        return Err("invalid game.ui-text-input.v1 descriptor".into());
+    }
+    if scene
+        .components::<NavLinkElement>()
+        .any(|(_, link)| !link.valid())
+    {
+        return Err("invalid game.nav-link.v1 descriptor".into());
+    }
+    if scene
+        .components::<RigidBody2D>()
+        .any(|(_, body)| !body.valid())
+    {
+        return Err("invalid game.rigid-body-2d.v1 descriptor".into());
+    }
+    if scene
+        .components::<StaticBody2D>()
+        .any(|(_, body)| !body.valid())
+    {
+        return Err("invalid game.static-body-2d.v1 descriptor".into());
     }
     if scene
         .components::<PhysicsJoint>()

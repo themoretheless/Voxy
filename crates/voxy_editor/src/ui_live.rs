@@ -62,6 +62,10 @@ impl UiLive {
             .then_some(self.published.as_ref())
             .flatten()
     }
+    pub(super) fn presented_text(&self) -> Option<&ui_text::UiTextPreparation> {
+        self.presented_text.as_ref().map(|text| text.value())
+    }
+
     pub(super) fn presented(&self) -> Option<&SceneUiSnapshot> {
         (!self.awaiting_first_presentation)
             .then_some(self.presented.as_ref())

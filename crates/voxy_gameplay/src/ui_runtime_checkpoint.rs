@@ -15,6 +15,8 @@ pub struct SceneUiCheckpoint {
     elements: Vec<Element>,
     pointer: Pointer,
     focus: Focus,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_focus: Option<u64>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +30,12 @@ struct Element {
     value: u32,
     #[serde(default, skip_serializing_if = "is_false")]
     checked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    accessibility: Option<crate::UiAccessibility>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_input: Option<crate::UiTextInput>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text: Option<String>,
     rect: [u32; 4],
     clip: Option<[u32; 4]>,
     enabled: bool,
@@ -78,6 +86,12 @@ impl SceneUiRuntime {
                 control: control.map(|binding| binding.descriptor),
                 value: value.map_or(0, |state| state.value.to_bits()),
                 checked: value.is_some_and(|state| state.checked),
+                accessibility: element.accessibility.clone(),
+                text_input: element.text_input.clone(),
+                text: self
+                    .text_inputs
+                    .get(&element.owner)
+                    .map(|input| input.text().to_owned()),
                 rect: element.rect.map(f32::to_bits),
                 clip: element.clip.map(|c| c.map(f32::to_bits)),
                 enabled: element.enabled,
@@ -85,6 +99,9 @@ impl SceneUiRuntime {
         }
         let pointer = self.pointer.checkpoint();
         let focus = self.focus.checkpoint();
+        let text_focus = self
+            .text_focus
+            .and_then(|owner| self.identities.get(&owner).map(|id| id.0));
         let saved = SceneUiCheckpoint {
             version: 1,
             capacity: self.capacity,
@@ -101,6 +118,7 @@ impl SceneUiRuntime {
                 pressed: focus.pressed.map(|id| id.0),
                 held: focus.held,
             },
+            text_focus,
         };
         saved.to_json(max_bytes)?;
         Ok(saved)
@@ -225,6 +243,26 @@ impl SceneUiCheckpoint {
             runtime
                 .bindings
                 .insert(id, (owner, saved.descriptor.action.clone()));
+            if let Some(semantics) = &saved.accessibility
+                && !semantics.valid()
+            {
+                return Err("invalid UI checkpoint accessibility".into());
+            }
+            if let Some(descriptor) = &saved.text_input {
+                if !descriptor.valid() {
+                    return Err("invalid UI checkpoint text input".into());
+                }
+                let mut input = voxy_ui::TextInput::new(descriptor.max_bytes);
+                input
+                    .set_text(
+                        saved
+                            .text
+                            .clone()
+                            .unwrap_or_else(|| descriptor.text.clone()),
+                    )
+                    .map_err(|error| error.to_string())?;
+                runtime.text_inputs.insert(owner, input);
+            }
             if let Some(control) = saved.control {
                 if !control.valid() {
                     return Err("invalid UI checkpoint control".into());
@@ -263,8 +301,10 @@ impl SceneUiCheckpoint {
                 return Err("invalid UI checkpoint rectangle".into());
             }
             if let Some(c) = clip {
-                let enabled =
-                    saved.enabled && (saved.descriptor.action.is_some() || saved.control.is_some());
+                let enabled = saved.enabled
+                    && (saved.descriptor.action.is_some()
+                        || saved.control.is_some()
+                        || saved.text_input.is_some());
                 runtime.geometry.insert(id, c);
                 regions.push(HitRegion {
                     id,
@@ -283,11 +323,19 @@ impl SceneUiCheckpoint {
                 control_state: saved
                     .control
                     .map(|_| (f32::from_bits(saved.value), saved.checked)),
+                accessibility: saved.accessibility.clone(),
+                text_input: saved.text_input.clone(),
                 rect,
                 clip,
                 enabled: saved.enabled,
             });
         }
+        runtime.text_focus = self.text_focus.and_then(|id| {
+            runtime
+                .identities
+                .iter()
+                .find_map(|(owner, other)| (*other == WidgetId(id)).then_some(*owner))
+        });
         runtime.pointer = PointerCheckpoint {
             regions,
             position: self.pointer.position.map(|p| p.map(f32::from_bits)),
@@ -336,6 +384,9 @@ impl SceneUiSnapshot {
                     control: None,
                     value: 0,
                     checked: false,
+                    accessibility: element.accessibility.clone(),
+                    text_input: element.text_input.clone(),
+                    text: None,
                     rect: element.rect.map(f32::to_bits),
                     clip: element.clip.map(|c| c.map(f32::to_bits)),
                     enabled: element.enabled,
@@ -352,6 +403,7 @@ impl SceneUiSnapshot {
                     .ok_or("UI snapshot identity overflow")?,
                 viewport: Some(self.viewport.map(f32::to_bits)),
                 elements,
+                text_focus: None,
                 pointer: Pointer {
                     position: None,
                     captured: None,

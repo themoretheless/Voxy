@@ -71,6 +71,12 @@ impl RasterFont {
         }
         self.rasterize_indexed(index, size)
     }
+    /// Whether the face has a glyph for `character`. Whitespace is still checked.
+    #[must_use]
+    pub fn has_glyph(&self, character: char) -> bool {
+        self.font.lookup_glyph_index(character) != 0
+    }
+
     /// Rasterizes a glyph ID returned by a shaper using this same font face.
     /// # Errors
     /// Rejects invalid glyph ID/size and bitmap capacity before raster allocation.

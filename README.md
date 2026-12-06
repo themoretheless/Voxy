@@ -37,6 +37,14 @@ cargo run -p voxy_app --example scene_2d
 В окне работают UI-переходы сцен, триггеры, кинематика, суставы, жидкие тела и звук.
 `--headless --ticks N` даёт детерминированный прогон, `--capture` сохраняет PNG,
 `--save`/`--load` пишут и читают слот состояния, `--click X Y` и `--key` подают ввод.
+В окне и редакторском Play `gilrs` подхватывает геймпад: левый стик управляет
+движением, South — прыжком; disconnect очищает удержанные controls.
+`voxy_input::rebind::RebindSession` реализует capture-next-control, обнаружение
+конфликтов, замену и rollback; панель редактора пока не подключена.
+
+```sh
+cargo run -p voxy_input --example rebind
+```
 Именованные слоты (`--save-slot run-1 --slot-dir saves`, `--load-slot run-1`) пишут
 заголовок с версией, checksum и границами, публикуются атомарно и читаются через
 общий слой миграции.
@@ -87,11 +95,42 @@ GPU-проверку, но не подключена к игровому мир�
 `UiControl` (`game.ui-control.v1`) подключает Checkbox/Slider к `SceneUiRuntime`:
 события значения, drag, клавиатурное переключение и сохранение в UI-checkpoint.
 Редактор и плеер рисуют чекбокс и ползунок по текущему состоянию; нативные
-события остаются у адаптеров.
+события остаются у адаптеров. UI-текст проходит Unicode bidi: смешанные
+LTR/RTL-прогоны раскладываются в визуальном порядке. `prepare_paragraph`
+поддерживает явные `\n` и перенос по словам в пределах ширины clip, укладывая
+все строки в один атлас. Компонент `UiAccessibility`
+(`game.ui-accessibility.v1`) задаёт роль, label, description и hidden; снимок
+отдаёт видимое дерево в painter-порядке с учётом disabled. `prepare_ui_text_with_fallbacks` выбирает шрифт на каждый символ и для одной
+строки, и для переносимого абзаца; RTL-строка по-прежнему должна покрываться
+одним шрифтом.
+Компонент `UiTextInput` (`game.ui-text-input.v1`) добавляет редактируемое поле:
+`SceneUiRuntime` ведёт cursor/selection, вставку, backspace/delete, home/end и
+сохраняет текст в UI-checkpoint. Плеер передаёт символы/IME в сфокусированное
+поле и не отдаёт эти клавиши геймплею; редакторский Play использует тот же
+маршрут. Платформенный AT-мост пока открыт.
 
 ```sh
 cargo run -p voxy_app --example ui_widgets
 cargo run -p voxy_app --example ui_controls
+cargo run -p voxy_app --example ui_accessibility
+cargo run -p voxy_app --example ui_fallback_fonts
+cargo run -p voxy_app --example ui_text_input
+```
+
+## 2D-физика
+
+`physics::rigid_2d` содержит ограниченный итеративный решатель AABB-боксов:
+гравитация, restitution, кулоновское трение, контакты тело–статика и тело–тело,
+коррекция проникновения и устойчивая стопка. Компоненты `RigidBody2D` и
+`StaticBody2D` связывают его со сценой через `Scene2dPhysics`; позиции пишутся
+обратно в узлы, а `Sprite2D` сразу видит результат. Вращения и полигоны пока
+не входят. Плеер и редакторский Play тикают `Scene2dPhysics` на общем
+фиксированном шаге, поэтому 2D-сцена обновляется вместе с остальной симуляцией;
+скорости тел входят в checkpoint редакторского Play и слоты плеера.
+
+```sh
+cargo run -p voxy_app --example physics_2d
+cargo run -p voxy_app --example scene_2d_physics
 ```
 
 ## Навигация
@@ -99,10 +138,16 @@ cargo run -p voxy_app --example ui_controls
 `voxy_navigation` предоставляет 3D-высотную навигацию с A*, шагом/склоном,
 потолком, явными off-mesh links и расширением препятствий под радиус агента.
 `SceneNavigationGrid` в `voxy_gameplay` строит такую сетку из статических
-коллайдеров сцены и отдаёт те же ссылки/радиус.
+коллайдеров сцены и отдаёт те же ссылки/радиус. Для произвольной геометрии
+`navmesh::NavMesh` принимает выпуклые плоские полигоны, строит shared-edge
+порталы, A* и явные links. Компонент `NavLinkElement` (`game.nav-link.v1`)
+задаёт авторскую off-mesh ссылку в мировых координатах; `SceneNavigationGrid`
+разрешает её в клетки и добавляет в граф.
 
 ```sh
 cargo run -p voxy_navigation --example heightfield_links
+cargo run -p voxy_navigation --example navmesh_path
+cargo run -p voxy_app --example authored_nav_links
 ```
 
 ## Пример: пинбол

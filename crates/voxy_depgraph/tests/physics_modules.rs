@@ -21,6 +21,7 @@ const LAYERS: &[&[&str]] = &[
         "positive_transport",
         "heat_exchange",
         "rotation",
+        "rigid_2d",
     ],
     &[
         "constitutive",

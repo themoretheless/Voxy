@@ -7,5 +7,6 @@ rust-version.workspace = true
 [dependencies]
 fontdue = "0.9.3"
 rustybuzz = "0.20.1"
+unicode-bidi.workspace = true
 [lints]
 workspace = true

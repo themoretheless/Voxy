@@ -1,7 +1,7 @@
 //! Scene binding for the existing platform-neutral pointer and focus routers.
 use crate::GameplayError;
 use crate::{SceneUiSnapshot, UiControl, UiControlKind, extract_scene_ui};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use voxy_scene::{NodeId, SceneGraph};
 use voxy_ui::{FocusRouter, HitRegion, KeyAction, PointerAction, PointerRouter, WidgetId};
 
@@ -19,6 +19,23 @@ pub struct UiControlEvent {
     pub value: f32,
     pub checked: bool,
 }
+/// Text-editing event for a focused `UiTextInput`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiTextEvent {
+    pub owner: NodeId,
+    pub text: String,
+    pub cursor: usize,
+    pub selection: Option<(usize, usize)>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TextCursorMove {
+    Left,
+    Right,
+    Home,
+    End,
+}
+
 #[derive(Clone, Debug)]
 struct ControlBinding {
     owner: NodeId,
@@ -37,6 +54,9 @@ pub struct SceneUiRuntime {
     bindings: BTreeMap<WidgetId, (NodeId, Option<String>)>,
     controls: BTreeMap<WidgetId, ControlBinding>,
     control_state: BTreeMap<NodeId, ControlValue>,
+    text_inputs: BTreeMap<NodeId, voxy_ui::TextInput>,
+    text_focus: Option<NodeId>,
+    pending_text: Option<UiTextEvent>,
     geometry: BTreeMap<WidgetId, [f32; 4]>,
     identities: HashMap<NodeId, WidgetId>,
     snapshot: Option<SceneUiSnapshot>,
@@ -54,6 +74,9 @@ impl SceneUiRuntime {
             bindings: BTreeMap::new(),
             controls: BTreeMap::new(),
             control_state: BTreeMap::new(),
+            text_inputs: BTreeMap::new(),
+            text_focus: None,
+            pending_text: None,
             geometry: BTreeMap::new(),
             identities: HashMap::new(),
             snapshot: None,
@@ -84,6 +107,51 @@ impl SceneUiRuntime {
     pub fn take_control_event(&mut self) -> Option<UiControlEvent> {
         self.pending_control.take()
     }
+    fn control_for(
+        &self,
+        scene: &SceneGraph,
+        element: &crate::UiElementSnapshot,
+        id: WidgetId,
+    ) -> Result<Option<(ControlBinding, ControlValue)>, GameplayError> {
+        let Some(control) = scene.component::<UiControl>(element.owner)? else {
+            return Ok(None);
+        };
+        if !control.valid() {
+            return Err("invalid game.ui-control.v1 descriptor".into());
+        }
+        let previous = self.control_state.get(&element.owner).copied().filter(|_| {
+            self.controls
+                .get(&id)
+                .is_some_and(|binding| binding.descriptor.kind == control.kind)
+        });
+        let state = previous.unwrap_or(ControlValue {
+            value: control.value,
+            checked: control.checked,
+        });
+        Ok(Some((
+            ControlBinding {
+                owner: element.owner,
+                descriptor: *control,
+                action: element.descriptor.action.clone(),
+            },
+            state,
+        )))
+    }
+
+    fn text_state(&self, owner: NodeId, descriptor: &crate::UiTextInput) -> voxy_ui::TextInput {
+        self.text_inputs
+            .get(&owner)
+            .cloned()
+            .filter(|input| input.text().len() <= descriptor.max_bytes)
+            .unwrap_or_else(|| {
+                let mut input = voxy_ui::TextInput::new(descriptor.max_bytes);
+                input
+                    .set_text(descriptor.text.clone())
+                    .expect("validated UI text input");
+                input
+            })
+    }
+
     /// Reconciles scene generation/activity/layout and both UI routers. A failed
     /// descriptor/layout admission preserves the last snapshot and input targets.
     /// Callers must handle failure before drawing/dispatching a deleted old owner.
@@ -96,6 +164,8 @@ impl SceneUiRuntime {
         let mut bindings = BTreeMap::new();
         let mut controls = BTreeMap::new();
         let mut control_state = BTreeMap::new();
+        let mut text_inputs = BTreeMap::new();
+        let mut visible_text = BTreeSet::new();
         let mut geometry = BTreeMap::new();
         let mut regions = Vec::new();
         let mut order = Vec::new();
@@ -115,34 +185,24 @@ impl SceneUiRuntime {
             };
             identities.insert(element.owner, id);
             bindings.insert(id, (element.owner, element.descriptor.action.clone()));
-            let control = scene.component::<UiControl>(element.owner)?;
-            if let Some(control) = control {
-                if !control.valid() {
-                    return Err("invalid game.ui-control.v1 descriptor".into());
-                }
-                let previous = self.control_state.get(&element.owner).copied().filter(|_| {
-                    self.controls
-                        .get(&id)
-                        .is_some_and(|binding| binding.descriptor.kind == control.kind)
-                });
-                let state = previous.unwrap_or(ControlValue {
-                    value: control.value,
-                    checked: control.checked,
-                });
+            let mut has_control = false;
+            if let Some((binding, state)) = self.control_for(scene, element, id)? {
+                has_control = true;
                 control_state.insert(element.owner, state);
                 element.control_state = Some((state.value, state.checked));
-                controls.insert(
-                    id,
-                    ControlBinding {
-                        owner: element.owner,
-                        descriptor: *control,
-                        action: element.descriptor.action.clone(),
-                    },
-                );
+                controls.insert(id, binding);
+            }
+            if let Some(descriptor) = &element.text_input {
+                text_inputs.insert(element.owner, self.text_state(element.owner, descriptor));
+                if element.clip.is_some() && element.enabled {
+                    visible_text.insert(element.owner);
+                }
             }
             if let Some(clip) = element.clip {
-                let enabled =
-                    element.enabled && (element.descriptor.action.is_some() || control.is_some());
+                let enabled = element.enabled
+                    && (element.descriptor.action.is_some()
+                        || has_control
+                        || element.text_input.is_some());
                 geometry.insert(id, clip);
                 regions.push(HitRegion {
                     id,
@@ -163,6 +223,9 @@ impl SceneUiRuntime {
         self.bindings = bindings;
         self.controls = controls;
         self.control_state = control_state;
+        self.text_inputs = text_inputs;
+        self.text_focus = self.text_focus.filter(|owner| visible_text.contains(owner));
+        self.pending_text = None;
         self.geometry = geometry;
         self.dragging = self.dragging.filter(|id| {
             self.controls
@@ -198,6 +261,11 @@ impl SceneUiRuntime {
             _ => None,
         };
         self.focus.focus_to(target)?;
+        if let Some(owner) = target.and_then(|id| self.bindings.get(&id).map(|(owner, _)| *owner))
+            && self.text_inputs.contains_key(&owner)
+        {
+            self.text_focus = Some(owner);
+        }
         if let Some(id) = target
             && let Some(binding) = self.controls.get(&id).cloned()
             && binding.descriptor.kind == UiControlKind::Slider
@@ -209,6 +277,121 @@ impl SceneUiRuntime {
         }
         Ok(result.consumed)
     }
+    /// Snapshot containing only editable text fields with their current runtime
+    /// text. Element geometry/colors are retained so a renderer can repaint the
+    /// field before drawing the updated label.
+    #[must_use]
+    pub fn text_overlay_snapshot(&self) -> Option<SceneUiSnapshot> {
+        let mut snapshot = (*self.snapshot.as_ref()?).clone();
+        snapshot.elements.retain(|element| {
+            let Some(authored) = &element.descriptor.text else {
+                return false;
+            };
+            element.text_input.is_some()
+                && self
+                    .text_inputs
+                    .get(&element.owner)
+                    .is_some_and(|runtime| runtime.text() != authored.content)
+        });
+        for element in &mut snapshot.elements {
+            let text = self.text_inputs.get(&element.owner)?;
+            let label = element.descriptor.text.as_mut()?;
+            text.text().clone_into(&mut label.content);
+            element.control = None;
+            element.control_state = None;
+        }
+        (!snapshot.elements.is_empty()).then_some(snapshot)
+    }
+
+    #[must_use]
+    pub fn text_focus(&self) -> Option<NodeId> {
+        self.text_focus
+    }
+
+    #[must_use]
+    pub fn text_value(&self, owner: NodeId) -> Option<&str> {
+        self.text_inputs.get(&owner).map(voxy_ui::TextInput::text)
+    }
+
+    pub fn focus_text(&mut self, owner: Option<NodeId>) {
+        self.text_focus = owner.filter(|owner| self.text_inputs.contains_key(owner));
+    }
+
+    /// Couples text focus to the current keyboard focus owner. Call after
+    /// `traverse`/`pointer_press`; non-text elements clear the text focus.
+    pub fn focus_text_from_focus(&mut self) {
+        self.text_focus = self
+            .focused_owner()
+            .filter(|owner| self.text_inputs.contains_key(owner));
+    }
+
+    pub fn take_text_event(&mut self) -> Option<UiTextEvent> {
+        self.pending_text.take()
+    }
+
+    /// Inserts user text into the focused input.
+    /// # Errors
+    /// Rejects an over-budget insertion while preserving the previous text.
+    pub fn insert_text(&mut self, value: &str) -> Result<Option<UiTextEvent>, GameplayError> {
+        let Some(owner) = self.text_focus else {
+            return Ok(None);
+        };
+        let Some(input) = self.text_inputs.get_mut(&owner) else {
+            return Ok(None);
+        };
+        let changed = input.insert(value).map_err(|error| error.to_string())?;
+        Ok(changed.then(|| self.text_event(owner)))
+    }
+
+    /// Deletes the selection or the previous character.
+    pub fn backspace_text(&mut self) -> Option<UiTextEvent> {
+        let owner = self.text_focus?;
+        let changed = self.text_inputs.get_mut(&owner)?.backspace();
+        changed.then(|| self.text_event(owner))
+    }
+
+    /// Deletes the selection or the next character.
+    pub fn delete_text(&mut self) -> Option<UiTextEvent> {
+        let owner = self.text_focus?;
+        let changed = self.text_inputs.get_mut(&owner)?.delete();
+        changed.then(|| self.text_event(owner))
+    }
+
+    pub fn move_text_cursor(
+        &mut self,
+        movement: TextCursorMove,
+        select: bool,
+    ) -> Option<UiTextEvent> {
+        let owner = self.text_focus?;
+        let input = self.text_inputs.get_mut(&owner)?;
+        match movement {
+            TextCursorMove::Left => input.move_left(select),
+            TextCursorMove::Right => input.move_right(select),
+            TextCursorMove::Home => input.home(select),
+            TextCursorMove::End => input.end(select),
+        }
+        Some(self.text_event(owner))
+    }
+
+    pub fn select_all_text(&mut self) -> Option<UiTextEvent> {
+        let owner = self.text_focus?;
+        self.text_inputs.get_mut(&owner)?.select_all();
+        Some(self.text_event(owner))
+    }
+
+    fn text_event(&self, owner: NodeId) -> UiTextEvent {
+        let input = self
+            .text_inputs
+            .get(&owner)
+            .expect("focused text input is tracked");
+        UiTextEvent {
+            owner,
+            text: input.text().to_owned(),
+            cursor: input.cursor(),
+            selection: input.selection(),
+        }
+    }
+
     fn event(&self, id: WidgetId) -> Option<UiActionEvent> {
         self.bindings.get(&id).and_then(|(owner, action)| {
             action.as_ref().map(|action| UiActionEvent {
@@ -338,7 +521,7 @@ impl SceneUiRuntime {
 mod tests {
     use super::*;
     use crate::ui_scene::tests::element;
-    use crate::{UiControl, UiControlKind, UiElement};
+    use crate::{TextCursorMove, UiControl, UiControlKind, UiElement, UiTextInput};
     use voxy_scene::{ObjectId, Transform};
     #[test]
     fn shared_pointer_focus_disabled_occlusion_and_generation_replacement() {
@@ -376,6 +559,133 @@ mod tests {
         ui.pointer_press().unwrap();
         assert_eq!(ui.pointer_release().1.unwrap().owner, replacement);
     }
+    #[test]
+    fn focused_text_input_edits_and_checkpoints() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, element(None)).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: "ab".into(),
+                    max_bytes: 8,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        ui.pointer_move(Some([50.0; 2]));
+        ui.pointer_press().unwrap();
+        assert_eq!(ui.text_focus(), Some(owner));
+        assert_eq!(ui.text_value(owner), Some("ab"));
+        let event = ui.insert_text("cd").unwrap().unwrap();
+        assert_eq!(event.text, "abcd");
+        assert_eq!(ui.backspace_text().unwrap().text, "abc");
+        let event = ui.move_text_cursor(TextCursorMove::Home, false).unwrap();
+        assert_eq!(event.cursor, 0);
+        ui.select_all_text();
+        let event = ui.insert_text("z").unwrap().unwrap();
+        assert_eq!(event.text, "z");
+        assert_eq!(ui.text_value(owner), Some("z"));
+
+        let id = ObjectId("input".into());
+        let saved = ui
+            .checkpoint(|node| (node == owner).then(|| id.clone()), 65536)
+            .unwrap();
+        let json = saved.to_json(65536).unwrap();
+        let saved = SceneUiCheckpoint::from_json(&json, 65536).unwrap();
+        let mut target = SceneGraph::new(1);
+        let fresh = target.spawn(None, Transform::default()).unwrap();
+        let restored = saved
+            .prepare(&target, |key| (key == &id).then_some(fresh), 1, 65536)
+            .unwrap();
+        assert_eq!(restored.text_value(fresh), Some("z"));
+        assert_eq!(restored.text_focus(), Some(fresh));
+    }
+
+    #[test]
+    fn shrinking_text_budget_resets_runtime_text_to_the_authored_value() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, element(None)).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: "ab".into(),
+                    max_bytes: 8,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        ui.pointer_move(Some([50.0; 2]));
+        ui.pointer_press().unwrap();
+        ui.insert_text("cdef").unwrap();
+        assert_eq!(ui.text_value(owner), Some("abcdef"));
+        let descriptor = scene.component_mut::<UiTextInput>(owner).unwrap().unwrap();
+        descriptor.text = "xy".into();
+        descriptor.max_bytes = 2;
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert_eq!(ui.text_value(owner), Some("xy"));
+        assert!(ui.text_focus().is_some());
+        let descriptor = scene.component_mut::<UiElement>(owner).unwrap().unwrap();
+        descriptor.origin = [2.0, 2.0];
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.text_focus().is_none());
+    }
+
+    #[test]
+    fn text_overlay_snapshot_carries_runtime_text_without_controls() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut descriptor = element(None);
+        descriptor.text = Some(crate::UiText {
+            font: "interface".into(),
+            content: "authored".into(),
+            size: 20.0,
+            color: [1.0; 4],
+        });
+        scene.insert_component(owner, descriptor).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: "authored".into(),
+                    max_bytes: 32,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.text_overlay_snapshot().is_none());
+        ui.pointer_move(Some([50.0; 2]));
+        ui.pointer_press().unwrap();
+        ui.insert_text("!").unwrap();
+        let overlay = ui.text_overlay_snapshot().unwrap();
+        assert_eq!(overlay.elements.len(), 1);
+        assert_eq!(
+            overlay.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "authored!"
+        );
+        assert!(overlay.elements[0].control.is_none());
+        assert!(
+            ui.snapshot().unwrap().elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content
+                .eq("authored")
+        );
+    }
+
     #[test]
     fn checkbox_and_slider_emit_values_and_respect_activity() {
         let mut scene = SceneGraph::new(2);

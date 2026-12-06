@@ -296,6 +296,7 @@ impl App {
         self.play.physics = has_characters
             .then(|| CharacterPhysics::new(&self.scene, 128, 128).with_depenetration(true));
         self.play.angular_motion = Some(voxy_gameplay::AngularMotionBatch::new(&self.scene, 128)?);
+        self.play.physics_2d = Some(voxy_gameplay::Scene2dPhysics::build(&self.scene, 256)?);
         self.play.triggers = None;
         self.play.animations.clear();
         self.play.follow_camera = None;

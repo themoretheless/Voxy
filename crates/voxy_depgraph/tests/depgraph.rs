@@ -46,6 +46,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "voxy_assets",
             "voxy_audio",
             "voxy_audio_device",
+            "voxy_gamepad",
             "voxy_gameplay",
             "voxy_input",
             "voxy_mcp",
@@ -56,6 +57,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "voxy_ui",
         ],
     ),
+    ("voxy_gamepad", &["voxy_input"]),
     (
         "voxy_gameplay",
         &[

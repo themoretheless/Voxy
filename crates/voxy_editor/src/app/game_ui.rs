@@ -172,6 +172,128 @@ impl App {
         }
     }
 
+    pub(crate) fn game_ui_text_key(
+        &mut self,
+        key: KeyCode,
+        state: ElementState,
+        text: Option<&str>,
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        if self.play.playing.is_none() && !self.standalone {
+            return Ok(false);
+        }
+        let viewport = self.window.as_ref().map_or([1280.0, 720.0], |window| {
+            let size = window.inner_size();
+            [size.width as f32, size.height as f32]
+        });
+        if !self.game_ui_display_ready(viewport) {
+            return Ok(false);
+        }
+        match self
+            .game_ui_input
+            .text_key(&self.scene, viewport, key, state, text)
+        {
+            Ok(consumed) => Ok(consumed),
+            Err(error) => {
+                eprintln!("GAME UI TEXT INPUT CANCELLED: {error}");
+                Ok(false)
+            }
+        }
+    }
+
+    pub(crate) fn game_ui_ime(&mut self, text: &str) -> Result<bool, Box<dyn std::error::Error>> {
+        if self.play.playing.is_none() && !self.standalone {
+            return Ok(false);
+        }
+        let viewport = self.window.as_ref().map_or([1280.0, 720.0], |window| {
+            let size = window.inner_size();
+            [size.width as f32, size.height as f32]
+        });
+        if !self.game_ui_display_ready(viewport) {
+            return Ok(false);
+        }
+        match self.game_ui_input.ime(&self.scene, viewport, text) {
+            Ok(consumed) => Ok(consumed),
+            Err(error) => {
+                eprintln!("GAME UI IME INPUT CANCELLED: {error}");
+                Ok(false)
+            }
+        }
+    }
+
+    fn clear_ui_runtime_text(&mut self) {
+        if let Some(graphics) = &mut self.graphics {
+            graphics.ui_runtime_text.clear();
+            graphics.ui_runtime_text_key = None;
+        }
+    }
+
+    /// Re-renders only editable text fields with their live runtime text. The
+    /// authored publication stays the base layer; this overlay repaints the
+    /// field's background and label on top with the same decoded fonts.
+    pub(crate) fn update_ui_runtime_text(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if self.play.playing.is_none() && !self.standalone {
+            self.clear_ui_runtime_text();
+            return Ok(());
+        }
+        let Some(snapshot) = self.game_ui_input.text_overlay_snapshot() else {
+            self.clear_ui_runtime_text();
+            return Ok(());
+        };
+        let Some(prepared) = self.ui_live.presented_text() else {
+            self.clear_ui_runtime_text();
+            return Ok(());
+        };
+        let mut hasher = blake3::Hasher::new();
+        for element in &snapshot.elements {
+            hasher.update(
+                element
+                    .descriptor
+                    .text
+                    .as_ref()
+                    .map_or(&[][..], |text| text.content.as_bytes()),
+            );
+            for value in element.rect {
+                hasher.update(&value.to_bits().to_le_bytes());
+            }
+            if let Some(clip) = element.clip {
+                for value in clip {
+                    hasher.update(&value.to_bits().to_le_bytes());
+                }
+            }
+            for value in element.descriptor.color {
+                hasher.update(&value.to_bits().to_le_bytes());
+            }
+        }
+        let key = *hasher.finalize().as_bytes();
+        let runs = prepared.prepare_snapshot(&snapshot)?;
+        let meshes = ui_draw::build(&snapshot, &runs)?;
+        let Some(graphics) = &mut self.graphics else {
+            return Ok(());
+        };
+        if graphics.ui_runtime_text_key == Some(key) {
+            return Ok(());
+        }
+        graphics.residency_cache.geometry_live = graphics.geometry_bytes();
+        match ui_live::upload_on(
+            &graphics.renderer,
+            &graphics.device,
+            &graphics.queue,
+            &mut graphics.residency_cache,
+            &meshes,
+        ) {
+            Ok(draws) => {
+                graphics.ui_runtime_text = draws;
+                graphics.ui_runtime_text_key = Some(key);
+            }
+            Err(error) => {
+                graphics.ui_runtime_text.clear();
+                graphics.ui_runtime_text_key = None;
+                eprintln!("GAME UI TEXT OVERLAY DEFERRED: {error}");
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn game_ui_pointer(
         &mut self,
         cursor: Vec2,

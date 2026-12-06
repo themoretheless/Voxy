@@ -8,9 +8,10 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use voxy_animation::{AnimationClip, PropertyClip};
 use voxy_gameplay::{
-    AngularMotionCheckpoint, CharacterPhysicsCheckpoint, GameplayCheckpointLimits,
-    SceneLiquidCheckpoint, SceneLiquidCheckpointLimits, SceneLiquidWireLimits, UiActionCheckpoint,
-    UiActionCheckpointLimits, UiActionCheckpointRegistry,
+    AngularMotionCheckpoint, CharacterPhysicsCheckpoint, GameplayCheckpointLimits, Scene2dPhysics,
+    Scene2dPhysicsCheckpoint, SceneLiquidCheckpoint, SceneLiquidCheckpointLimits,
+    SceneLiquidWireLimits, UiActionCheckpoint, UiActionCheckpointLimits,
+    UiActionCheckpointRegistry,
 };
 use voxy_model::ModelAsset;
 use voxy_scene::{
@@ -48,6 +49,8 @@ pub(crate) struct PlaySessionCheckpoint {
     optics: Vec<Option<[u32; 4]>>,
     liquid: Option<Vec<u8>>,
     physics: Option<CharacterPhysicsCheckpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    physics_2d: Option<Scene2dPhysicsCheckpoint>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     triggers: Vec<[voxy_scene::ObjectId; 2]>,
     input: String,
@@ -93,6 +96,7 @@ impl PlaySession {
             liquid_optics,
             liquid,
             physics,
+            physics_2d,
             player_input,
             ui_actions,
         } = self;
@@ -144,6 +148,10 @@ impl PlaySession {
             physics: physics
                 .as_ref()
                 .map(|physics| physics.checkpoint(scene.graph, identify))
+                .transpose()?,
+            physics_2d: physics_2d
+                .as_ref()
+                .map(|physics| physics.checkpoint(identify))
                 .transpose()?,
             triggers: triggers
                 .as_ref()
@@ -319,6 +327,14 @@ impl PlaySessionCheckpoint {
             .as_ref()
             .map(|ui| ui_codecs.prepare(&scene.graph, ui, resolve, limits.ui))
             .transpose()?;
+        let physics_2d = match &self.physics_2d {
+            Some(saved) => {
+                let mut physics = Scene2dPhysics::build(&scene.graph, 256)?;
+                physics.restore(saved, |id| scene.resolve(id))?;
+                Some(physics)
+            }
+            None => None,
+        };
         Ok(PreparedPlaySession {
             camera: self.camera.clone(),
             play: PlaySession {
@@ -333,6 +349,7 @@ impl PlaySessionCheckpoint {
                 liquid_optics: optics,
                 liquid,
                 physics,
+                physics_2d,
                 player_input,
                 ui_actions,
             },
@@ -618,6 +635,7 @@ pub(crate) mod tests {
             liquid_optics: vec![Some([0.2, 0.1, 0.05, 1.333])],
             liquid: Some(liquid),
             physics: Some(CharacterPhysics::new(&scene.graph, 8, 8)),
+            physics_2d: None,
             player_input: voxy_gameplay::player_input().unwrap(),
             ui_actions: Some(ui),
         };

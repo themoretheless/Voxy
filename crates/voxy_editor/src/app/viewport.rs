@@ -153,6 +153,7 @@ impl App {
             self.poll_restore_barrier(|node| identities.get(&node).cloned())?;
         }
         self.update_ui_focus_ring()?;
+        self.update_ui_runtime_text()?;
         frame_timing.ui_layout_us =
             u64::try_from(ui_start.elapsed().as_micros()).unwrap_or(u64::MAX);
         self.poll_snapshot_save_command();
@@ -703,7 +704,12 @@ impl App {
                 view_casters.push(casters);
             }
             let mut overlays = Vec::new();
-            for ui in graphics.ui_draws.iter().chain(graphics.ui_focus.iter()) {
+            for ui in graphics
+                .ui_draws
+                .iter()
+                .chain(graphics.ui_runtime_text.iter())
+                .chain(graphics.ui_focus.iter())
+            {
                 if styles.ui_owners.contains(&ui.owner) {
                     overlays.push(SceneDraw {
                         geometry: &ui.geometry,

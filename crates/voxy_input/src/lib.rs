@@ -1,5 +1,6 @@
 //! Platform-neutral named actions. Platform adapters supply physical control values.
 mod checkpoint;
+pub mod rebind;
 pub use checkpoint::{ActionCheckpoint, InputCheckpoint};
 use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -210,6 +211,20 @@ impl InputMap {
         self.controls.retain(|control, _| control.device != device);
         self.recompute();
     }
+    /// Current bindings for a named action, in evaluation order.
+    #[must_use]
+    pub fn bindings(&self, name: &str) -> Option<&[Binding]> {
+        let id = self.action_id(name)?;
+        self.action_slots
+            .get(id.0 as usize)
+            .map(|slot| slot.bindings.as_slice())
+    }
+
+    /// Named actions in stable lexical order.
+    pub fn action_names(&self) -> impl Iterator<Item = &str> {
+        self.action_ids.keys().map(String::as_str)
+    }
+
     /// Resolves a bound action name to a dense [`ActionId`] for $O(1)$ polling.
     #[must_use]
     pub fn action_id(&self, name: &str) -> Option<ActionId> {

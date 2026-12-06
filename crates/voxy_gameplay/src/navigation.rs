@@ -23,10 +23,36 @@ pub struct SceneNavigationSettings {
     pub min_clearance: f32,
 }
 
+/// Authored world-space off-mesh connection. Endpoints are resolved to grid
+/// cells when a navigation grid is built; the component owns no runtime state.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NavLinkElement {
+    pub from: [f32; 3],
+    pub to: [f32; 3],
+    pub cost: f32,
+    #[serde(default)]
+    pub bidirectional: bool,
+}
+
+impl NavLinkElement {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.from.iter().all(|value| value.is_finite())
+            && self.to.iter().all(|value| value.is_finite())
+            && self.from != self.to
+            && self.cost.is_finite()
+            && self.cost >= 1.0
+            && self.cost <= 1_000_000.0
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum SceneNavigationError {
     #[error("invalid scene navigation region")]
     Region,
+    #[error("invalid authored navigation link")]
+    AuthoredLink,
     #[error(transparent)]
     Navigation(#[from] NavigationError),
     #[error(transparent)]
@@ -141,6 +167,64 @@ impl SceneNavigationGrid {
     pub fn add_off_mesh_link(&mut self, link: NavLink) -> Result<(), SceneNavigationError> {
         self.grid.add_link(link)?;
         Ok(())
+    }
+
+    /// Resolves every authored [`NavLinkElement`] in the scene to grid cells and
+    /// adds it as an off-mesh connection.
+    /// # Errors
+    /// Rejects invalid descriptors, endpoints outside the grid, duplicates and
+    /// capacity exhaustion before publishing any partial link set.
+    pub fn add_authored_links(
+        &mut self,
+        scene: &SceneGraph,
+        capacity: usize,
+    ) -> Result<usize, SceneNavigationError> {
+        let mut links = Vec::new();
+        for (_, link) in scene.components::<NavLinkElement>() {
+            if !link.valid() {
+                return Err(SceneNavigationError::AuthoredLink);
+            }
+            let from = self
+                .cell_at_world(link.from)
+                .ok_or(SceneNavigationError::AuthoredLink)?;
+            let to = self
+                .cell_at_world(link.to)
+                .ok_or(SceneNavigationError::AuthoredLink)?;
+            links.push(NavLink::new(from, to, link.cost, link.bidirectional)?);
+            if links.len() > capacity {
+                return Err(SceneNavigationError::AuthoredLink);
+            }
+        }
+        let max_links = self
+            .settings
+            .width
+            .checked_mul(self.settings.depth)
+            .ok_or(SceneNavigationError::AuthoredLink)?;
+        if self.grid.link_count().saturating_add(links.len()) > max_links {
+            return Err(SceneNavigationError::AuthoredLink);
+        }
+        for link in &links {
+            self.grid.add_link(*link)?;
+        }
+        Ok(links.len())
+    }
+
+    fn cell_at_world(&self, point: [f32; 3]) -> Option<Cell> {
+        let local = DVec2::new(
+            (f64::from(point[0]) - self.settings.origin.x) / f64::from(self.settings.cell_size),
+            (f64::from(point[2]) - self.settings.origin.y) / f64::from(self.settings.cell_size),
+        );
+        if local.x < 0.0
+            || local.y < 0.0
+            || local.x >= self.settings.width as f64
+            || local.y >= self.settings.depth as f64
+        {
+            return None;
+        }
+        Some(Cell {
+            x: local.x.floor() as usize,
+            y: local.y.floor() as usize,
+        })
     }
 
     /// Inflates blocked cells by an agent radius in cell units. Call after build
@@ -577,6 +661,63 @@ mod tests {
         )?;
         scene.insert_component(node, BoxCollider { half_extents })?;
         Ok(node)
+    }
+
+    #[test]
+    fn authored_links_connect_isolated_floor_islands() -> Result<(), Box<dyn std::error::Error>> {
+        let mut scene = SceneGraph::new(8);
+        for translation in [Vec3::new(0.5, -0.25, 0.5), Vec3::new(2.5, -0.25, 0.5)] {
+            spawn_test_collider(&mut scene, translation, [0.5, 0.25, 0.5])?;
+        }
+        let link = scene.spawn(None, Transform::default())?;
+        scene.insert_component(
+            link,
+            NavLinkElement {
+                from: [0.5, 0.0, 0.5],
+                to: [2.5, 0.0, 0.5],
+                cost: 2.0,
+                bidirectional: true,
+            },
+        )?;
+        let settings = SceneNavigationSettings {
+            origin: DVec2::ZERO,
+            width: 3,
+            depth: 1,
+            cell_size: 1.,
+            floor_y: [-0.1, 0.2],
+            max_step_height: 0.02,
+            max_slope_tan: 0.6,
+            min_clearance: 0.4,
+        };
+        let mut grid =
+            SceneNavigationGrid::build(&scene, settings, 9, 8, &mut SupportQueryBudget::new(128)?)?;
+        assert!(
+            grid.waypoints(Cell { x: 0, y: 0 }, Cell { x: 2, y: 0 }, 9)
+                .is_err()
+        );
+        assert_eq!(grid.add_authored_links(&scene, 4)?, 1);
+        assert!(
+            grid.waypoints(Cell { x: 0, y: 0 }, Cell { x: 2, y: 0 }, 9)
+                .is_ok()
+        );
+        scene
+            .component_mut::<NavLinkElement>(link)?
+            .expect("link component")
+            .cost = 0.5;
+        scene.insert_component(
+            link,
+            NavLinkElement {
+                from: [9.0, 0.0, 9.0],
+                to: [2.5, 0.0, 0.5],
+                cost: 2.0,
+                bidirectional: true,
+            },
+        )?;
+        assert!(matches!(
+            grid.add_authored_links(&scene, 4),
+            Err(SceneNavigationError::AuthoredLink)
+        ));
+        Ok(())
     }
 
     #[test]

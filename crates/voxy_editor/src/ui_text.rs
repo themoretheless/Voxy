@@ -75,6 +75,17 @@ impl UiTextPreparation {
             observations: inputs.observations().clone(),
         })
     }
+    /// Re-prepares labels for a runtime overlay using the already decoded
+    /// authored font set. The snapshot must be bounded like a normal UI snapshot.
+    pub(super) fn prepare_snapshot(
+        &self,
+        snapshot: &voxy_gameplay::SceneUiSnapshot,
+    ) -> Result<Vec<voxy_gameplay::PreparedUiText>, EditorError> {
+        Ok(voxy_gameplay::prepare_ui_text(snapshot, |id| {
+            self.fonts.get(&AssetId(id.into()))
+        })?)
+    }
+
     pub(super) fn font_count(&self) -> usize {
         self.fonts.len()
     }

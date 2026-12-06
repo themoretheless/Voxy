@@ -196,6 +196,71 @@ pub fn control_overlay_rects(
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiRole {
+    Panel,
+    Button,
+    Checkbox,
+    Slider,
+    Text,
+    Image,
+}
+
+/// Platform-neutral accessibility semantics attached to a UI element.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiAccessibility {
+    pub role: UiRole,
+    pub label: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub hidden: bool,
+}
+
+impl UiAccessibility {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        !self.label.is_empty()
+            && self.label.len() <= 256
+            && self.description.len() <= 1024
+            && !self.label.chars().any(char::is_control)
+            && !self.description.chars().any(char::is_control)
+    }
+}
+
+/// Editable text attached to a UI element. The component is the authored
+/// initial value; `SceneUiRuntime` owns cursor/selection state.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiTextInput {
+    pub text: String,
+    pub max_bytes: usize,
+}
+
+impl UiTextInput {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.max_bytes > 0
+            && self.max_bytes <= 4096
+            && self.text.len() <= self.max_bytes
+            && !self.text.chars().any(char::is_control)
+    }
+}
+
+/// One visible accessibility node in painter order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct UiAccessibilityNode {
+    pub owner: NodeId,
+    pub role: UiRole,
+    pub label: String,
+    pub description: String,
+    pub rect: [f32; 4],
+    pub clip: Option<[f32; 4]>,
+    pub enabled: bool,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct UiElementSnapshot {
     pub owner: NodeId,
@@ -204,6 +269,10 @@ pub struct UiElementSnapshot {
     pub control: Option<UiControl>,
     /// Current runtime value `(value, checked)`, when the owner is a control.
     pub control_state: Option<(f32, bool)>,
+    /// Optional accessibility semantics attached to the same node.
+    pub accessibility: Option<UiAccessibility>,
+    /// Optional editable-text descriptor attached to the same node.
+    pub text_input: Option<UiTextInput>,
     /// Logical viewport pixels, before clipping, used for text placement.
     pub rect: [f32; 4],
     /// Visible intersection with every UI ancestor and the viewport.
@@ -215,6 +284,32 @@ pub struct SceneUiSnapshot {
     pub viewport: [f32; 2],
     /// Painter order: layer first, then stable scene slot order.
     pub elements: Vec<UiElementSnapshot>,
+}
+
+impl SceneUiSnapshot {
+    /// Visible accessibility nodes in painter order. Hidden nodes, clipped-away
+    /// nodes and disabled ancestry are resolved before publication.
+    #[must_use]
+    pub fn accessibility_tree(&self) -> Vec<UiAccessibilityNode> {
+        self.elements
+            .iter()
+            .filter_map(|element| {
+                let accessibility = element.accessibility.as_ref()?;
+                if accessibility.hidden || element.clip.is_none() {
+                    return None;
+                }
+                Some(UiAccessibilityNode {
+                    owner: element.owner,
+                    role: accessibility.role,
+                    label: accessibility.label.clone(),
+                    description: accessibility.description.clone(),
+                    rect: element.rect,
+                    clip: element.clip,
+                    enabled: element.enabled,
+                })
+            })
+            .collect()
+    }
 }
 fn intersection(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 4]> {
     let x = a[0].max(b[0]);
@@ -229,22 +324,26 @@ fn intersection(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 4]> {
 /// # Errors
 /// Rejects malformed descriptors, viewport/count/text budgets, invalid handles
 /// and overflow during nested layout before returning a publication.
-pub fn extract_scene_ui(
+struct UiDescriptors {
+    elements: HashMap<NodeId, UiElement>,
+    controls: HashMap<NodeId, UiControl>,
+    accessibility: HashMap<NodeId, UiAccessibility>,
+    text_inputs: HashMap<NodeId, UiTextInput>,
+}
+
+fn collect_ui_descriptors(
     scene: &SceneGraph,
-    viewport: [f32; 2],
     capacity: usize,
-) -> Result<SceneUiSnapshot, GameplayError> {
-    if viewport
-        .iter()
-        .any(|x| !x.is_finite() || *x <= 0.0 || *x > 16384.0)
-    {
-        return Err("invalid UI viewport".into());
-    }
-    let mut descriptors = HashMap::new();
-    let mut controls = HashMap::new();
+) -> Result<UiDescriptors, GameplayError> {
+    let mut descriptors = UiDescriptors {
+        elements: HashMap::new(),
+        controls: HashMap::new(),
+        accessibility: HashMap::new(),
+        text_inputs: HashMap::new(),
+    };
     let mut text_bytes = 0_usize;
     for (owner, descriptor) in scene.components::<UiElement>() {
-        if descriptors.len() >= capacity {
+        if descriptors.elements.len() >= capacity {
             return Err("scene UI element capacity".into());
         }
         if !descriptor.valid() {
@@ -261,18 +360,45 @@ pub fn extract_scene_ui(
         if text_bytes > 65536 {
             return Err("scene UI text capacity".into());
         }
-        descriptors.insert(owner, descriptor);
+        descriptors.elements.insert(owner, descriptor.clone());
     }
     for (owner, control) in scene.components::<UiControl>() {
         if !control.valid() {
             return Err("invalid game.ui-control.v1 descriptor".into());
         }
-        controls.insert(owner, *control);
+        descriptors.controls.insert(owner, *control);
     }
+    for (owner, semantics) in scene.components::<UiAccessibility>() {
+        if !semantics.valid() {
+            return Err("invalid game.ui-accessibility.v1 descriptor".into());
+        }
+        descriptors.accessibility.insert(owner, semantics.clone());
+    }
+    for (owner, input) in scene.components::<UiTextInput>() {
+        if !input.valid() {
+            return Err("invalid game.ui-text-input.v1 descriptor".into());
+        }
+        descriptors.text_inputs.insert(owner, input.clone());
+    }
+    Ok(descriptors)
+}
+
+pub fn extract_scene_ui(
+    scene: &SceneGraph,
+    viewport: [f32; 2],
+    capacity: usize,
+) -> Result<SceneUiSnapshot, GameplayError> {
+    if viewport
+        .iter()
+        .any(|x| !x.is_finite() || *x <= 0.0 || *x > 16384.0)
+    {
+        return Err("invalid UI viewport".into());
+    }
+    let descriptors = collect_ui_descriptors(scene, capacity)?;
     let viewport_rect = [0.0, 0.0, viewport[0], viewport[1]];
-    let mut elements = Vec::with_capacity(descriptors.len());
+    let mut elements = Vec::with_capacity(descriptors.elements.len());
     for (owner, _, _) in scene.nodes() {
-        let Some(descriptor) = descriptors.get(&owner) else {
+        let Some(descriptor) = descriptors.elements.get(&owner) else {
             continue;
         };
         if !scene.active_in_hierarchy(owner)? {
@@ -281,8 +407,8 @@ pub fn extract_scene_ui(
         let mut chain = Vec::new();
         let mut current = Some(owner);
         while let Some(node) = current {
-            if let Some(element) = descriptors.get(&node) {
-                chain.push(*element);
+            if let Some(element) = descriptors.elements.get(&node) {
+                chain.push(element);
             }
             current = scene.parent(node)?;
         }
@@ -307,12 +433,14 @@ pub fn extract_scene_ui(
             clip = clip.and_then(|parent| intersection(parent, rect));
             enabled &= element.enabled;
         }
-        let control = controls.get(&owner).copied();
+        let control = descriptors.controls.get(&owner).copied();
         elements.push(UiElementSnapshot {
             owner,
             descriptor: (*descriptor).clone(),
             control,
             control_state: control.map(|control| (control.value, control.checked)),
+            accessibility: descriptors.accessibility.get(&owner).cloned(),
+            text_input: descriptors.text_inputs.get(&owner).cloned(),
             rect,
             clip,
             enabled,
@@ -430,6 +558,84 @@ pub(crate) mod tests {
         value["unknown"] = true.into();
         assert!(serde_json::from_value::<UiElement>(value).is_err());
     }
+    #[test]
+    fn accessibility_tree_skips_hidden_nodes_and_keeps_disabled_state() {
+        let mut scene = SceneGraph::new(4);
+        let play = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(play, element(Some("play"))).unwrap();
+        scene
+            .insert_component(
+                play,
+                UiAccessibility {
+                    role: UiRole::Button,
+                    label: "Play".into(),
+                    description: String::new(),
+                    hidden: false,
+                },
+            )
+            .unwrap();
+        let hidden = scene.spawn(None, Transform::default()).unwrap();
+        let mut hidden_element = element(None);
+        hidden_element.enabled = false;
+        scene.insert_component(hidden, hidden_element).unwrap();
+        scene
+            .insert_component(
+                hidden,
+                UiAccessibility {
+                    role: UiRole::Panel,
+                    label: "Decorative".into(),
+                    description: String::new(),
+                    hidden: true,
+                },
+            )
+            .unwrap();
+        let slider = scene.spawn(None, Transform::default()).unwrap();
+        let mut slider_element = element(Some("volume"));
+        slider_element.enabled = false;
+        scene.insert_component(slider, slider_element).unwrap();
+        scene
+            .insert_component(
+                slider,
+                UiAccessibility {
+                    role: UiRole::Slider,
+                    label: "Volume".into(),
+                    description: "Master output".into(),
+                    hidden: false,
+                },
+            )
+            .unwrap();
+        let clipped = scene.spawn(None, Transform::default()).unwrap();
+        let mut clipped_element = element(None);
+        clipped_element.origin = [2.0, 2.0];
+        scene.insert_component(clipped, clipped_element).unwrap();
+        scene
+            .insert_component(
+                clipped,
+                UiAccessibility {
+                    role: UiRole::Text,
+                    label: "Offscreen".into(),
+                    description: String::new(),
+                    hidden: false,
+                },
+            )
+            .unwrap();
+        let snapshot = extract_scene_ui(&scene, [100.0; 2], 4).unwrap();
+        let tree = snapshot.accessibility_tree();
+        assert_eq!(tree.len(), 2);
+        assert_eq!(tree[0].role, UiRole::Button);
+        assert!(tree[0].enabled);
+        assert_eq!(tree[1].role, UiRole::Slider);
+        assert!(!tree[1].enabled);
+        assert_eq!(tree[1].description, "Master output");
+
+        scene
+            .component_mut::<UiAccessibility>(play)
+            .unwrap()
+            .unwrap()
+            .label = String::new();
+        assert!(extract_scene_ui(&scene, [100.0; 2], 4).is_err());
+    }
+
     #[test]
     fn aggregate_text_budget_counts_inactive_elements_before_publication() {
         let mut scene = SceneGraph::new(17);

@@ -43,6 +43,15 @@ impl GameUiInput {
         self.admitted = admitted.then_some(current);
         Ok(admitted)
     }
+    pub(super) fn text_overlay_snapshot(&self) -> Option<voxy_gameplay::SceneUiSnapshot> {
+        let admitted = self.admitted.as_ref()?;
+        (Some(admitted) == self.runtime.snapshot()).then(|| {
+            self.runtime
+                .text_overlay_snapshot()
+                .expect("retained UI snapshot")
+        })
+    }
+
     pub(super) fn focus_ring(
         &self,
         snapshot: &voxy_gameplay::SceneUiSnapshot,
@@ -55,7 +64,8 @@ impl GameUiInput {
             .elements
             .iter()
             .find(|element| element.owner == owner)?;
-        if !element.enabled || element.descriptor.action.is_none() {
+        if !element.enabled || (element.descriptor.action.is_none() && element.text_input.is_none())
+        {
             return None;
         }
         Some(super::ui_draw::FocusRing {
@@ -87,6 +97,7 @@ impl GameUiInput {
                 // held-key mask until release so no extra activation is synthesized.
                 let _ = self.runtime.key_release();
                 self.runtime.traverse(reverse);
+                self.runtime.focus_text_from_focus();
             }
             return Ok((self.runtime.focused_owner().is_some(), None));
         }
@@ -113,6 +124,89 @@ impl GameUiInput {
         };
         Ok((true, event))
     }
+    /// Routes printable/editing keys to a focused scene text field. Returns
+    /// whether the event was consumed before gameplay input.
+    pub(super) fn text_key(
+        &mut self,
+        scene: &SceneGraph,
+        viewport: [f32; 2],
+        key: KeyCode,
+        state: ElementState,
+        text: Option<&str>,
+    ) -> Result<bool, EditorError> {
+        if let Err(error) = self.runtime.refresh(scene, viewport) {
+            self.cancel();
+            return Err(error.into());
+        }
+        if self.runtime.text_focus().is_none() {
+            return Ok(false);
+        }
+        if state != ElementState::Pressed {
+            return Ok(true);
+        }
+        match key {
+            KeyCode::Escape | KeyCode::Enter => {
+                self.runtime.focus_text(None);
+                Ok(true)
+            }
+            KeyCode::Backspace => {
+                self.runtime.backspace_text();
+                Ok(true)
+            }
+            KeyCode::Delete => {
+                self.runtime.delete_text();
+                Ok(true)
+            }
+            KeyCode::ArrowLeft => {
+                self.runtime
+                    .move_text_cursor(voxy_gameplay::TextCursorMove::Left, false);
+                Ok(true)
+            }
+            KeyCode::ArrowRight => {
+                self.runtime
+                    .move_text_cursor(voxy_gameplay::TextCursorMove::Right, false);
+                Ok(true)
+            }
+            KeyCode::Home => {
+                self.runtime
+                    .move_text_cursor(voxy_gameplay::TextCursorMove::Home, false);
+                Ok(true)
+            }
+            KeyCode::End => {
+                self.runtime
+                    .move_text_cursor(voxy_gameplay::TextCursorMove::End, false);
+                Ok(true)
+            }
+            _ => {
+                if let Some(text) = text
+                    && !text.is_empty()
+                    && !text.chars().any(char::is_control)
+                {
+                    self.runtime.insert_text(text)?;
+                    return Ok(true);
+                }
+                Ok(false)
+            }
+        }
+    }
+
+    pub(super) fn ime(
+        &mut self,
+        scene: &SceneGraph,
+        viewport: [f32; 2],
+        text: &str,
+    ) -> Result<bool, EditorError> {
+        if let Err(error) = self.runtime.refresh(scene, viewport) {
+            self.cancel();
+            return Err(error.into());
+        }
+        if self.runtime.text_focus().is_none() {
+            return Ok(false);
+        }
+        self.runtime.insert_text(text)?;
+        Ok(true)
+    }
+
     pub(super) fn pointer(
         &mut self,
         scene: &SceneGraph,
@@ -138,7 +232,7 @@ impl GameUiInput {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use voxy_gameplay::UiElement;
+    use voxy_gameplay::{UiElement, UiTextInput};
     use voxy_scene::Transform;
     fn button() -> UiElement {
         UiElement {
@@ -352,6 +446,167 @@ mod tests {
                 .unwrap()
                 .1,
             None
+        );
+    }
+
+    #[test]
+    fn text_input_consumes_keys_only_after_pointer_focus() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, button()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: "ab".into(),
+                    max_bytes: 8,
+                },
+            )
+            .unwrap();
+        let mut input = GameUiInput::new();
+        assert!(
+            !input
+                .text_key(
+                    &scene,
+                    [100.0; 2],
+                    KeyCode::KeyA,
+                    ElementState::Pressed,
+                    Some("a"),
+                )
+                .unwrap()
+        );
+        input.pointer(&scene, [100.0; 2], [50.0; 2], true).unwrap();
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    [100.0; 2],
+                    KeyCode::KeyC,
+                    ElementState::Pressed,
+                    Some("c"),
+                )
+                .unwrap()
+        );
+        input
+            .text_key(
+                &scene,
+                [100.0; 2],
+                KeyCode::Backspace,
+                ElementState::Pressed,
+                None,
+            )
+            .unwrap();
+        assert!(input.ime(&scene, [100.0; 2], "z").unwrap());
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    [100.0; 2],
+                    KeyCode::Escape,
+                    ElementState::Pressed,
+                    None,
+                )
+                .unwrap()
+        );
+        assert!(
+            !input
+                .text_key(
+                    &scene,
+                    [100.0; 2],
+                    KeyCode::KeyQ,
+                    ElementState::Pressed,
+                    Some("q"),
+                )
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn tab_focus_reaches_text_inputs_through_the_keyboard_router() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, button()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: "ab".into(),
+                    max_bytes: 8,
+                },
+            )
+            .unwrap();
+        let mut input = GameUiInput::new();
+        input
+            .key(
+                &scene,
+                [100.0; 2],
+                KeyCode::Tab,
+                ElementState::Pressed,
+                false,
+                false,
+            )
+            .unwrap();
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    [100.0; 2],
+                    KeyCode::KeyC,
+                    ElementState::Pressed,
+                    Some("c"),
+                )
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn runtime_text_overlay_requires_admission_and_tracks_edits() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut element = button();
+        element.text = Some(voxy_gameplay::UiText {
+            font: "interface".into(),
+            content: "authored".into(),
+            size: 20.0,
+            color: [1.0; 4],
+        });
+        scene.insert_component(owner, element).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: "authored".into(),
+                    max_bytes: 32,
+                },
+            )
+            .unwrap();
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [100.0; 2], 128).unwrap();
+        let mut input = GameUiInput::new();
+        assert!(input.text_overlay_snapshot().is_none());
+        input
+            .admit_presented(&scene, [100.0; 2], Some(&snapshot))
+            .unwrap();
+        input.pointer(&scene, [100.0; 2], [50.0; 2], true).unwrap();
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    [100.0; 2],
+                    KeyCode::KeyA,
+                    ElementState::Pressed,
+                    Some("!"),
+                )
+                .unwrap()
+        );
+        let overlay = input.text_overlay_snapshot().expect("overlay");
+        assert_eq!(
+            overlay.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "authored!"
         );
     }
 

@@ -18,6 +18,8 @@ struct Slot {
     scene_path: String,
     scene: SceneSimulationCheckpoint,
     physics: Option<CharacterPhysicsCheckpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    physics_2d: Option<Scene2dPhysicsCheckpoint>,
     liquid: Option<Vec<u8>>,
     angular: AngularMotionCheckpoint,
     input: String,
@@ -107,6 +109,17 @@ pub(super) fn project_key(project: &LoadedPlayerProject, scene_path: &str) -> Re
     Ok(*hash.finalize().as_bytes())
 }
 
+fn prepare_physics_2d(
+    loaded: &voxy_scene::LoadedScene,
+    saved: Option<&Scene2dPhysicsCheckpoint>,
+) -> Result<Scene2dPhysics> {
+    let mut physics = Scene2dPhysics::build(&loaded.graph, 256)?;
+    if let Some(saved) = saved {
+        physics.restore(saved, |id| loaded.reserved_node(id))?;
+    }
+    Ok(physics)
+}
+
 impl Slot {
     fn capture(runtime: &StandaloneRuntime) -> Result<Self> {
         let resource_revision = runtime
@@ -153,6 +166,7 @@ impl Slot {
                 .as_ref()
                 .map(|p| p.checkpoint(graph, id))
                 .transpose()?,
+            physics_2d: Some(runtime.physics_2d.checkpoint(id)?),
             angular: runtime.angular.checkpoint(),
             liquid,
             input: encode_input_checkpoint(&runtime.input.checkpoint(), LIMIT, 128, 128)?,
@@ -226,7 +240,7 @@ impl Slot {
             resolve,
             ui_limits(),
         )?;
-        let mut input = voxy_gameplay::player_input()?;
+        let mut input = voxy_gameplay::player_input_with_gamepad()?;
         input.restore_checkpoint(&decode_input_checkpoint(&self.input, LIMIT, 128, 128)?)?;
         let audio_runtime = self.audio.prepare(
             graph,
@@ -250,6 +264,7 @@ impl Slot {
         let joint_targets = collect_joint_targets(&loaded);
         project.active_scene_path = self.scene_path;
         project.loaded = loaded;
+        let physics_2d = prepare_physics_2d(&project.loaded, self.physics_2d.as_ref())?;
         Ok(StandaloneRuntime {
             registry,
             project,
@@ -257,6 +272,7 @@ impl Slot {
             resource_revision: Some(self.project),
             simulation,
             physics,
+            physics_2d,
             angular,
             liquid,
             triggers,

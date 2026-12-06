@@ -75,6 +75,7 @@ flowchart BT
     voxy_app --> voxy_core
     voxy_app --> voxy_cuda
     voxy_app --> voxy_demos
+    voxy_app --> voxy_gamepad
     voxy_app --> voxy_gpu
     voxy_app --> voxy_input
     voxy_app --> voxy_model
@@ -106,6 +107,7 @@ flowchart BT
     voxy_editor --> voxy_assets
     voxy_editor --> voxy_audio
     voxy_editor --> voxy_audio_device
+    voxy_editor --> voxy_gamepad
     voxy_editor --> voxy_gameplay
     voxy_editor --> voxy_input
     voxy_editor --> voxy_model
@@ -114,6 +116,7 @@ flowchart BT
     voxy_editor --> voxy_scene
     voxy_editor --> voxy_text
     voxy_editor --> voxy_ui
+    voxy_gamepad --> voxy_input
     voxy_gameplay --> physics
     voxy_gameplay --> voxy_animation
     voxy_gameplay --> voxy_assets

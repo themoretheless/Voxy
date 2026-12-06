@@ -26,6 +26,7 @@ pub mod moisture;
 pub mod planar;
 #[doc(hidden)]
 pub mod positive_transport;
+pub mod rigid_2d;
 pub mod rigid_motion;
 pub mod rotation;
 pub mod spin_path;

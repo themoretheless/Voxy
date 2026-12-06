@@ -790,6 +790,7 @@ mod retirement_tests {
                 liquid_optics: Vec::new(),
                 liquid: None,
                 physics: None,
+                physics_2d: None,
                 player_input: voxy_gameplay::player_input().unwrap(),
                 ui_actions: None,
             };

@@ -12,10 +12,10 @@ use std::path::{Path, PathBuf};
 use voxy_audio_device::OutputConnection;
 use voxy_gameplay::{
     AngularMotionBatch, BACK, BoxCollider, CharacterBody, CharacterPhysics, FORWARD, FollowCamera,
-    FollowSmoother, JUMP, LEFT, PlatformMotion, RIGHT, SceneAudioRuntime, SceneLiquidRuntime,
-    SceneUiRuntime, SupportQueryBudget, TriggerEvent, TriggerTracker, UiActionEvent,
-    UiActionHandlers, extract_scene_audio, prepare_npc_routes, step_kinematic_bodies_with_dynamics,
-    step_scene_physics_joints, validate_game_descriptors,
+    FollowSmoother, JUMP, LEFT, PlatformMotion, RIGHT, Scene2dPhysics, SceneAudioRuntime,
+    SceneLiquidRuntime, SceneUiRuntime, SupportQueryBudget, TriggerEvent, TriggerTracker,
+    UiActionEvent, UiActionHandlers, extract_scene_audio, prepare_npc_routes,
+    step_kinematic_bodies_with_dynamics, step_scene_physics_joints, validate_game_descriptors,
     validate_game_descriptors_with_liquid_runtime, validate_physics_joints,
 };
 use voxy_input::InputMap;
@@ -128,6 +128,7 @@ pub struct StandaloneRuntime {
     resource_revision: Option<[u8; 32]>,
     pub simulation: SceneSimulation,
     pub physics: Option<CharacterPhysics>,
+    pub physics_2d: Scene2dPhysics,
     pub angular: AngularMotionBatch,
     pub liquid: Option<SceneLiquidRuntime>,
     pub triggers: TriggerTracker,
@@ -219,6 +220,8 @@ impl StandaloneRuntime {
             validate_game_descriptors(&project.loaded.graph, 128).map_err(|e| e.to_string())?;
         }
         let physics = init_character_physics(&project.loaded.graph)?;
+        let physics_2d =
+            Scene2dPhysics::build(&project.loaded.graph, 256).map_err(|e| e.to_string())?;
         let angular = AngularMotionBatch::new(&project.loaded.graph, SCENE_CAPACITY)
             .map_err(|e| e.to_string())?;
         let triggers = TriggerTracker::new(&project.loaded.graph, voxy_gameplay::MAX_TRIGGER_PAIRS)
@@ -253,6 +256,7 @@ impl StandaloneRuntime {
             resource_revision,
             simulation,
             physics,
+            physics_2d,
             angular,
             liquid,
             triggers,
@@ -260,7 +264,7 @@ impl StandaloneRuntime {
             ui,
             ui_actions,
             pending_scene_load: None,
-            input: voxy_gameplay::player_input().map_err(|e| e.to_string())?,
+            input: voxy_gameplay::player_input_with_gamepad().map_err(|e| e.to_string())?,
             audio_clips,
             audio_runtime,
             audio_rms: 0.0,
@@ -367,6 +371,7 @@ impl StandaloneRuntime {
         let joint_targets = &self.joint_targets;
         let angular = &mut self.angular;
         let physics = &mut self.physics;
+        let physics_2d = &mut self.physics_2d;
         let liquid = &mut self.liquid;
         let input = &mut self.input;
         let triggers = &mut self.triggers;
@@ -379,6 +384,9 @@ impl StandaloneRuntime {
                 elapsed,
                 |scene, behaviors, dt| {
                     angular.fixed_step(scene, dt).map_err(|e| e.to_string())?;
+                    physics_2d
+                        .step(scene, [0.0, -9.81], dt, 8)
+                        .map_err(|e| e.to_string())?;
                     let couple = liquid
                         .as_ref()
                         .is_some_and(SceneLiquidRuntime::couples_kinematic_boundaries);

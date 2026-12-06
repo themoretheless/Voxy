@@ -270,6 +270,8 @@ struct Graphics {
     panel_transform: SceneTransform,
     ui_draws: Vec<ui_live::GpuDraw>,
     ui_focus: Vec<ui_live::GpuDraw>,
+    ui_runtime_text: Vec<ui_live::GpuDraw>,
+    ui_runtime_text_key: Option<[u8; 32]>,
     ui_focus_key: Option<ui_draw::FocusRing>,
     ui_focus_deferred: Option<(ui_draw::FocusRing, (u64, u64, u64, u64))>,
     ui_presented: bool,
@@ -321,6 +323,8 @@ impl Graphics {
             panel_transform,
             ui_draws: Vec::new(),
             ui_focus: Vec::new(),
+            ui_runtime_text: Vec::new(),
+            ui_runtime_text_key: None,
             ui_focus_key: None,
             ui_focus_deferred: None,
             ui_presented: false,
@@ -554,6 +558,7 @@ struct SmokePlay {
 struct App {
     authoring: authoring_session::AuthoringSession,
     play: play_session::PlaySession,
+    gamepad: Option<voxy_gamepad::GamepadAdapter>,
     audio: audio_session::AudioSession,
     scene: SceneGraph,
     extraction: SceneExtraction<ModelInstance>,
@@ -775,6 +780,13 @@ impl App {
                 autosave: autosave::AutosaveState::from_env(),
                 authoring_project,
             },
+            gamepad: match voxy_gamepad::GamepadAdapter::new() {
+                Ok(adapter) => Some(adapter),
+                Err(error) => {
+                    eprintln!("GAME INPUT: no gamepad backend: {error}");
+                    None
+                }
+            },
             play: play_session::PlaySession {
                 playing: None,
                 simulation_time: Instant::now(),
@@ -785,6 +797,7 @@ impl App {
                 simulation_ticks: 0,
                 follow_camera: None,
                 physics: None,
+                physics_2d: None,
                 liquid: None,
                 liquid_optics: Vec::new(),
                 player_input: voxy_gameplay::player_input()?,
@@ -1114,6 +1127,16 @@ impl App {
     }
 
     fn tick(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if self.play.simulation.is_some() {
+            if let Some(gamepad) = &mut self.gamepad
+                && let Err(error) = gamepad.poll(&mut self.play.player_input)
+            {
+                eprintln!("GAME INPUT: gamepad failed: {error}");
+                self.gamepad = None;
+            }
+        } else if let Some(gamepad) = &mut self.gamepad {
+            gamepad.drain();
+        }
         self.poll_model_relink();
         if !self.restore_audio_frozen() {
             self.poll_audio_device()?;
