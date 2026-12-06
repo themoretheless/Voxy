@@ -84,12 +84,15 @@ impl TerrainArchive {
             "voxy-terrain-{}-{timestamp}-{serial}",
             std::process::id()
         ));
-        let mut builder = DirBuilder::new();
         #[cfg(unix)]
-        {
+        let builder = {
             use std::os::unix::fs::DirBuilderExt as _;
+            let mut builder = DirBuilder::new();
             builder.mode(0o700);
-        }
+            builder
+        };
+        #[cfg(not(unix))]
+        let builder = DirBuilder::new();
         builder.create(&directory)?;
         Ok(Self {
             directory,
