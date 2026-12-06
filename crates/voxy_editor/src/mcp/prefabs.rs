@@ -172,6 +172,8 @@ fn save_and_refresh(
     doc: &PrefabSceneDocument,
 ) -> Result<(), String> {
     let registry = state.registry.clone();
+    let original_scene = fs::read(target_path)
+        .map_err(|error| format!("read scene for rollback {}: {error}", target_path.display()))?;
     let (descriptor_path, scene_rel) = {
         let session = state.require_project()?;
         let root = session.project.root.clone();
@@ -197,15 +199,24 @@ fn save_and_refresh(
         .is_some_and(|p| p.scene_path == target_path);
     if active_matches {
         let reopened = crate::project::open_for_editor(&descriptor_path, &registry)
-            .map_err(|e| e.to_string())?;
-        state.project = Some(open_scene_session(
-            reopened,
-            target_path.to_path_buf(),
-            scene_rel,
-            &registry,
-        )?);
+            .map_err(|error| rollback_scene_error(target_path, &original_scene, error))?;
+        let refreshed =
+            open_scene_session(reopened, target_path.to_path_buf(), scene_rel, &registry)
+                .map_err(|error| rollback_scene_error(target_path, &original_scene, error))?;
+        state.project = Some(refreshed);
     }
+    let _ = crate::autosave::remove_journal(target_path);
     Ok(())
+}
+
+fn rollback_scene_error(path: &Path, original: &[u8], error: impl std::fmt::Display) -> String {
+    match voxy_assets::save_atomic_file(path, original, MAX_DOC_BYTES) {
+        Ok(()) => format!("{error}; scene restored"),
+        Err(rollback_error) => format!(
+            "{error}; additionally failed to restore scene {}: {rollback_error}",
+            path.display()
+        ),
+    }
 }
 
 fn prefab_scene_get(state: &mut EngineState, arguments: Value) -> Result<ToolOutcome, String> {
@@ -404,6 +415,8 @@ fn prefab_instance_apply(state: &mut EngineState, arguments: Value) -> Result<To
             |dep| resolve_prefab_asset(&root, &asset_map, &registry, dep),
         )
         .map_err(|e| e.to_string())?;
+    let original_prefab = std::fs::read(&prefab_path)
+        .map_err(|e| format!("read prefab asset `{asset_id}` for rollback: {e}"))?;
     save_prefab_scene_file(
         &prefab_path,
         &updated_prefab,
@@ -414,7 +427,20 @@ fn prefab_instance_apply(state: &mut EngineState, arguments: Value) -> Result<To
     )
     .map_err(|e| format!("save prefab asset `{asset_id}`: {e}"))?;
     doc.instances[inst_idx].overrides = retained;
-    save_and_refresh(state, &target, &doc)?;
+    if let Err(error) = save_and_refresh(state, &target, &doc) {
+        match voxy_assets::save_atomic_file(&prefab_path, &original_prefab, MAX_DOC_BYTES) {
+            Ok(()) => {
+                return Err(format!(
+                    "apply prefab instance: {error}; prefab asset restored"
+                ));
+            }
+            Err(rollback_error) => {
+                return Err(format!(
+                    "apply prefab instance: {error}; prefab asset rollback failed: {rollback_error}"
+                ));
+            }
+        }
+    }
     Ok(ToolOutcome::ok(json!({
         "appliedInstance": args.instance_id,
         "asset": asset_id,
