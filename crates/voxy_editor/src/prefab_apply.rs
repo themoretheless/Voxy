@@ -3,9 +3,24 @@
 
 use crate::prefab_authoring::{AuthoredScene, AuthoringProject};
 use crate::{App, scene_limits};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use voxy_assets::{AssetId, AssetLocations, AssetSourceProvider, ImportInputs, SourcePath};
 use voxy_scene::{DocumentError, PrefabSceneDocument, SceneHistory};
+
+fn restore_prefab_error(
+    path: &Path,
+    original: &[u8],
+    error: impl std::fmt::Display,
+) -> Box<dyn std::error::Error> {
+    match voxy_assets::save_atomic_file(path, original, scene_limits::DOCUMENT_BYTES) {
+        Ok(()) => format!("{error}; prefab asset restored").into(),
+        Err(rollback_error) => format!(
+            "{error}; additionally failed to restore prefab {}: {rollback_error}",
+            path.display()
+        )
+        .into(),
+    }
+}
 
 impl AuthoringProject {
     pub(super) fn resolve_prefab_file_path(
@@ -43,8 +58,9 @@ impl AuthoringProject {
         asset: &str,
         updated: &PrefabSceneDocument,
         snapshot: &AuthoredScene,
-    ) -> Result<(), Box<dyn std::error::Error>> {
+    ) -> Result<(PathBuf, Vec<u8>), Box<dyn std::error::Error>> {
         let target_path = self.resolve_prefab_file_path(asset)?;
+        let original = std::fs::read(&target_path)?;
         voxy_scene::save_prefab_scene_file(
             &target_path,
             updated,
@@ -57,7 +73,7 @@ impl AuthoringProject {
                 })
             },
         )?;
-        Ok(())
+        Ok((target_path, original))
     }
 }
 
@@ -126,28 +142,35 @@ impl App {
             .document;
         self.validate_authoring_document(&preview_expanded)?;
 
-        self.authoring.authoring_project.publish_prefab_asset(
-            &asset_name,
-            &updated_prefab,
-            &snapshot,
-        )?;
+        let (prefab_path, original_prefab) = self
+            .authoring
+            .authoring_project
+            .publish_prefab_asset(&asset_name, &updated_prefab, &snapshot)?;
         let candidate = self
             .authoring
             .authoring_project
-            .prepare(source, self.authoring.scene_path.as_deref())?;
+            .prepare(source, self.authoring.scene_path.as_deref())
+            .map_err(|error| restore_prefab_error(&prefab_path, &original_prefab, error))?;
         let final_doc = candidate.value().expanded.clone();
-        self.validate_authoring_document(&final_doc)?;
-        let metadata = serde_json::to_value(candidate.value())?;
-        self.authoring.history = Some(SceneHistory::new_with_metadata(
+        if let Err(error) = self.validate_authoring_document(&final_doc) {
+            return Err(restore_prefab_error(&prefab_path, &original_prefab, error));
+        }
+        let metadata = serde_json::to_value(candidate.value())
+            .map_err(|error| restore_prefab_error(&prefab_path, &original_prefab, error))?;
+        let history = SceneHistory::new_with_metadata(
             final_doc,
             metadata,
             &registry,
             scene_limits::OBJECTS,
             64,
             scene_limits::HISTORY_BYTES,
-        )?);
+        )
+        .map_err(|error| restore_prefab_error(&prefab_path, &original_prefab, error))?;
+        self.authoring.history = Some(history);
         self.authoring.authoring_source = Some(candidate);
-        self.restore_authoring()?;
+        if let Err(error) = self.restore_authoring() {
+            return Err(restore_prefab_error(&prefab_path, &original_prefab, error));
+        }
         self.update_edit_title();
         Ok(())
     }
@@ -200,6 +223,28 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn assert_mcp_apply_rolls_back(router: &Router<EngineMcpServer>, project: &Path) -> Vec<u8> {
+        let scene_path = project.join("main.scene.json");
+        let prefab_path = project.join("crate.prefab");
+        let descriptor_path = project.join("project.voxy");
+        let original_scene = std::fs::read(&scene_path).unwrap();
+        let original_prefab = std::fs::read(&prefab_path).unwrap();
+        let original_descriptor = std::fs::read(&descriptor_path).unwrap();
+        std::fs::write(&descriptor_path, b"invalid project descriptor").unwrap();
+        let failed_apply = router.dispatch_sync(&json!({
+            "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+            "params": {
+                "name": "prefab_instance_apply",
+                "arguments": { "instance_id": "inst-a" }
+            }
+        }));
+        std::fs::write(&descriptor_path, &original_descriptor).unwrap();
+        assert_eq!(failed_apply["result"]["isError"], true);
+        assert_eq!(std::fs::read(&scene_path).unwrap(), original_scene);
+        assert_eq!(std::fs::read(&prefab_path).unwrap(), original_prefab);
+        original_descriptor
     }
 
     #[test]
@@ -344,15 +389,18 @@ mod tests {
                 "override": { "translation": [9.0, 3.5, -2.0] }
             }),
         );
+        let descriptor_path = proj.join("project.voxy");
+        let original_descriptor = assert_mcp_apply_rolls_back(&router, &proj);
+        std::fs::write(&descriptor_path, original_descriptor).unwrap();
         let applied = call(
-            7,
+            8,
             "prefab_instance_apply",
             json!({ "instance_id": "inst-a" }),
         );
         assert_eq!(applied["appliedInstance"], "inst-a");
         assert_eq!(applied["retainedOverrides"], 0);
 
-        let scene = call(8, "prefab_scene_get", json!({}));
+        let scene = call(9, "prefab_scene_get", json!({}));
         assert!(
             scene["authored"]["instances"][0]["overrides"]
                 .as_object()
