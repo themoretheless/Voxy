@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use voxy_core::{ChunkPos, LocalPos, TickId, VoxelPos, WorldEpoch, split_voxel};
@@ -104,6 +104,7 @@ pub struct CommitReceipt {
 pub struct WorldLimits {
     pub max_writes_per_transaction: usize,
     pub max_chunks_per_transaction: usize,
+    pub max_unloaded_revisions: usize,
 }
 
 impl Default for WorldLimits {
@@ -111,6 +112,7 @@ impl Default for WorldLimits {
         Self {
             max_writes_per_transaction: 65_536,
             max_chunks_per_transaction: 256,
+            max_unloaded_revisions: 65_536,
         }
     }
 }
@@ -129,6 +131,7 @@ pub struct World {
     chunks: BTreeMap<ChunkPos, ChunkSlot>,
     unavailable: BTreeMap<ChunkPos, UnavailableReason>,
     unloaded_revisions: BTreeMap<ChunkPos, ChunkRevision>,
+    unloaded_order: VecDeque<ChunkPos>,
     generated_revision: ChunkRevision,
     tick: TickId,
     next_commit: u64,
@@ -144,6 +147,7 @@ impl World {
             chunks: BTreeMap::new(),
             unavailable: BTreeMap::new(),
             unloaded_revisions: BTreeMap::new(),
+            unloaded_order: VecDeque::new(),
             generated_revision: ChunkRevision::default(),
             tick: TickId::new(0),
             next_commit: 0,
@@ -204,7 +208,7 @@ impl World {
         if self.unloaded_revisions.contains_key(&generated.pos) {
             return Err(CommitError::ChunkRequiresRestore(generated.pos));
         }
-        self.validate_chunk(&generated.data)
+        self.validate_chunk(generated.pos, &generated.data)
     }
 
     fn install_generated(&mut self, generated: GeneratedChunk, revision: ChunkRevision) {
@@ -242,12 +246,34 @@ impl World {
 
     fn remove_resident_chunk(&mut self, pos: ChunkPos) -> ChunkSnapshot {
         let slot = self.chunks.remove(&pos).expect("validated resident chunk");
+        let max_unloaded = self.limits.max_unloaded_revisions.max(1);
+        if !self.unloaded_revisions.contains_key(&pos) {
+            while self.unloaded_revisions.len() >= max_unloaded {
+                let Some(oldest) = self.unloaded_order.pop_front() else {
+                    break;
+                };
+                if self.unloaded_revisions.remove(&oldest).is_some() {
+                    break;
+                }
+            }
+        }
         self.unloaded_revisions.insert(pos, slot.revision);
+        self.unloaded_order.push_back(pos);
+        if self.unloaded_order.len() > max_unloaded.saturating_mul(2) {
+            self.unloaded_order
+                .retain(|candidate| self.unloaded_revisions.contains_key(candidate));
+        }
         ChunkSnapshot {
             pos,
             revision: slot.revision,
             data: slot.data,
         }
+    }
+
+    /// Drops any unloaded-revision marker for `pos` (e.g., when an external session archive
+    /// evicts its oldest slot under disk budget so the chunk reverts to procedural generation).
+    pub fn forget_unloaded_revision(&mut self, pos: ChunkPos) -> bool {
+        self.unloaded_revisions.remove(&pos).is_some()
     }
 
     /// Revision that an evicted snapshot must match to be restored.
@@ -287,7 +313,7 @@ impl World {
         let revision = actual
             .checked_next()
             .ok_or(CommitError::RevisionOverflow(snapshot.pos))?;
-        self.validate_chunk(&snapshot.data)?;
+        self.validate_chunk(snapshot.pos, &snapshot.data)?;
         Ok(revision)
     }
 
@@ -416,7 +442,7 @@ impl World {
                 actual: slot.revision,
             });
         }
-        self.validate_chunk(&snapshot.data)?;
+        self.validate_chunk(snapshot.pos, &snapshot.data)?;
         if let Some(seq) = commit_sequence {
             let next = seq.checked_add(1).ok_or(CommitError::CommitIdOverflow)?;
             self.next_commit = self.next_commit.max(next);
@@ -574,7 +600,10 @@ impl World {
         })
     }
 
-    fn validate_chunk(&self, data: &ChunkData) -> Result<(), CommitError> {
+    fn validate_chunk(&self, pos: ChunkPos, data: &ChunkData) -> Result<(), CommitError> {
+        if !data.blocks.is_structurally_valid() {
+            return Err(CommitError::InvalidChunk(pos));
+        }
         // Packed palettes list exactly the blocks present, so checking them avoids
         // expanding the chunk; the dense scan only runs to report the first bad cell.
         let distinct: &[BlockStateId] = match &data.blocks {

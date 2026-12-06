@@ -52,6 +52,19 @@ pub fn minimum_120_presented_fps(
         && frames_within_budget(frame_seconds)
 }
 
+/// Qualifies the live display and ray work of one presented Original Street frame.
+pub fn hdr_world_frame(
+    actual_headroom: Option<f32>,
+    surface: (u32, u32),
+    render: (u32, u32),
+    encoded_world_frames: Option<u64>,
+) -> bool {
+    actual_headroom.is_some_and(|h| h.is_finite() && h > 1.)
+        && surface == (1920, 1080)
+        && render == surface
+        && encoded_world_frames == Some(1)
+}
+
 fn frames_within_budget(frame_seconds: &[f64]) -> bool {
     frame_seconds
         .iter()
@@ -110,6 +123,20 @@ pub fn compare_cycle_p99_ms(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn hdr_world_frames_require_live_edr_and_fresh_native_resolution_rays() {
+        let native = (1920, 1080);
+        assert!(hdr_world_frame(Some(1.2), native, native, Some(1)));
+        for headroom in [None, Some(1.), Some(f32::NAN), Some(f32::INFINITY)] {
+            assert!(!hdr_world_frame(headroom, native, native, Some(1)));
+        }
+        for count in [None, Some(0), Some(2)] {
+            assert!(!hdr_world_frame(Some(2.), native, native, count));
+        }
+        assert!(!hdr_world_frame(Some(2.), (1280, 720), native, Some(1)));
+        assert!(!hdr_world_frame(Some(2.), native, (1280, 720), Some(1)));
+    }
+
     #[test]
     fn window_gate_checks_wall_time_and_every_presented_frame() {
         let mut samples = vec![PHYSICS_DT; 2400];

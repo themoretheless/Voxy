@@ -253,10 +253,17 @@ pub fn octile_distance_heuristic(current: Cell, goal: Cell, start: Cell) -> f32 
     let d_max = dx.max(dy);
     let d_min = dx.min(dy);
     let octile = d_max + (std::f32::consts::SQRT_2 - 1.0) * d_min;
-    let dx1 = current.x as f32 - goal.x as f32;
-    let dy1 = current.y as f32 - goal.y as f32;
-    let dx2 = start.x as f32 - goal.x as f32;
-    let dy2 = start.y as f32 - goal.y as f32;
+    let signed_diff = |a: usize, b: usize| -> f32 {
+        if a >= b {
+            (a - b) as f32
+        } else {
+            -((b - a) as f32)
+        }
+    };
+    let dx1 = signed_diff(current.x, goal.x);
+    let dy1 = signed_diff(current.y, goal.y);
+    let dx2 = signed_diff(start.x, goal.x);
+    let dy2 = signed_diff(start.y, goal.y);
     let cross = (dx1 * dy2 - dx2 * dy1).abs();
     octile + cross * 1e-4
 }
@@ -567,10 +574,29 @@ pub fn compute_reciprocal_avoidance_velocity(
     neighbors: &[CrowdAgent2D],
     time_horizon: f32,
 ) -> [f32; 2] {
-    let inv_tau = 1.0 / time_horizon.max(0.05);
+    if !agent.position.iter().all(|v| v.is_finite())
+        || !agent.velocity.iter().all(|v| v.is_finite())
+        || !agent.preferred_velocity.iter().all(|v| v.is_finite())
+        || !agent.radius.is_finite()
+        || !agent.max_speed.is_finite()
+    {
+        return [0.0, 0.0];
+    }
+    let tau = if time_horizon.is_finite() {
+        time_horizon.max(0.05)
+    } else {
+        1.0
+    };
+    let inv_tau = 1.0 / tau;
     let mut vx = agent.preferred_velocity[0];
     let mut vy = agent.preferred_velocity[1];
     for other in neighbors {
+        if !other.position.iter().all(|v| v.is_finite())
+            || !other.velocity.iter().all(|v| v.is_finite())
+            || !other.radius.is_finite()
+        {
+            continue;
+        }
         let rx = other.position[0] - agent.position[0];
         let ry = other.position[1] - agent.position[1];
         let combined_r = (agent.radius + other.radius).max(1e-4);

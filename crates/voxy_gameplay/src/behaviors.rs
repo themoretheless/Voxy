@@ -72,6 +72,11 @@ pub struct AngularMotionBatch {
     staging: Vec<(NodeId, AngularMotion)>,
     capacity: usize,
     edits: Vec<(NodeId, voxy_scene::Transform)>,
+    /// Structure revision whose descriptor admission is cached; `None` forces the next reconcile
+    /// to validate. Caching is sound because the physics-hierarchy walk depends only on membership,
+    /// activity and parenthood, which all move `structure_revision`; the validator's value check
+    /// (`AngularMotion::valid`) is re-run for every motion in `reconcile` and must stay there.
+    structure: Option<u64>,
 }
 impl AngularMotionBatch {
     /// # Errors
@@ -92,6 +97,7 @@ impl AngularMotionBatch {
             capacity,
             motions,
             edits,
+            structure: Some(scene.structure_revision()),
         })
     }
     /// Reconciles runtime component changes before a fixed step.
@@ -101,9 +107,19 @@ impl AngularMotionBatch {
         if scene.identity() != self.scene {
             return Err("foreign angular motion scene".into());
         }
-        validate_behavior_descriptors(scene)?;
+        // The descriptor walk costs physics nodes times hierarchy depth and only depends on
+        // membership, activity and parenthood, all of which move `structure_revision`. Values
+        // are re-read below, so a rate edited without a structural change still applies.
+        let structure = scene.structure_revision();
+        if self.structure != Some(structure) {
+            validate_behavior_descriptors(scene)?;
+            self.structure = Some(structure);
+        }
         self.staging.clear();
         for (owner, motion) in scene.components::<AngularMotion>() {
+            if !motion.valid() {
+                return Err("invalid game.angular-motion.v1 axis/rate".into());
+            }
             if self.staging.len() >= self.capacity {
                 return Err("angular motion capacity exceeded".into());
             }
@@ -346,6 +362,88 @@ mod tests {
                 .rotation
                 .abs_diff_eq(expected, 1e-6)
         );
+    }
+    #[test]
+    fn gated_reconcile_applies_value_edits_and_still_sees_new_conflicts() {
+        let mut scene = SceneGraph::new(2);
+        let root = scene.spawn(None, Transform::default()).unwrap();
+        let child = scene.spawn(Some(root), Transform::default()).unwrap();
+        let motion = AngularMotion {
+            axis: [0., 1., 0.],
+            radians_per_second: 1.,
+        };
+        scene.insert_component(root, motion).unwrap();
+        let mut batch = AngularMotionBatch::new(&scene, 1).unwrap();
+        batch.fixed_step(&mut scene, 1. / 60.).unwrap();
+        let before = scene.local(root).unwrap();
+        // A descriptor edit leaves `structure_revision` alone, so the cached admission must
+        // still be refreshed from the scene instead of rotating at the captured rate.
+        scene
+            .component_mut::<AngularMotion>(root)
+            .unwrap()
+            .expect("motion attached")
+            .radians_per_second = 9.;
+        batch.fixed_step(&mut scene, 1. / 60.).unwrap();
+        let expected = (Quat::from_axis_angle(Vec3::Y, (9. * (1. / 60.)) as f32) * before.rotation)
+            .normalize();
+        assert!(
+            scene
+                .local(root)
+                .unwrap()
+                .rotation
+                .abs_diff_eq(expected, 1e-6),
+            "an edited rate must apply on the next tick even without a structural change"
+        );
+        let pose = scene.local(root).unwrap();
+        // Neither malformed value moves the structure revision, so only the per-tick value check
+        // can refuse them; a zero axis would otherwise be caught by transform publication.
+        scene
+            .component_mut::<AngularMotion>(root)
+            .unwrap()
+            .expect("motion attached")
+            .radians_per_second = 2_000_000.;
+        let error = batch
+            .fixed_step(&mut scene, 1. / 60.)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("axis/rate"),
+            "an out-of-bounds rate must be refused by the descriptor check, got {error}"
+        );
+        assert_eq!(scene.local(root).unwrap(), pose);
+        scene
+            .component_mut::<AngularMotion>(root)
+            .unwrap()
+            .expect("motion attached")
+            .radians_per_second = 9.;
+        scene
+            .component_mut::<AngularMotion>(root)
+            .unwrap()
+            .expect("motion attached")
+            .axis = [0.; 3];
+        let error = batch
+            .fixed_step(&mut scene, 1. / 60.)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("axis/rate"),
+            "a degenerate axis must be refused by the descriptor check, got {error}"
+        );
+        assert_eq!(scene.local(root).unwrap(), pose);
+        scene
+            .component_mut::<AngularMotion>(root)
+            .unwrap()
+            .expect("motion attached")
+            .axis = [0., 1., 0.];
+        // A structural change must re-run the descriptor walk, not trust the cached admission.
+        scene
+            .insert_component(child, CharacterBody::default())
+            .unwrap();
+        assert!(batch.fixed_step(&mut scene, 1. / 60.).is_err());
+        assert_eq!(scene.local(root).unwrap(), pose);
+        scene.remove_component::<CharacterBody>(child).unwrap();
+        batch.fixed_step(&mut scene, 1. / 60.).unwrap();
+        assert_ne!(scene.local(root).unwrap(), pose);
     }
     #[test]
     fn live_admission_capacity_and_physics_conflicts_preserve_poses() {

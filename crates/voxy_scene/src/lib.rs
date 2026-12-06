@@ -214,8 +214,9 @@ pub struct SceneGraph {
     capacity: usize,
     count: usize,
     /// Bumped by every mutation that can change descriptors or hierarchy (spawn,
-    /// reparent, removal, activity, component insert/mutate/remove); transform
-    /// and name edits do not bump it.
+    /// reparent, removal, activity, component insert/remove); transform, name and
+    /// component value edits through `component_mut` do not bump it, so a cache
+    /// keyed on this revision must re-read any component value it depends on.
     structure_revision: u64,
     change_revision: u64,
 }

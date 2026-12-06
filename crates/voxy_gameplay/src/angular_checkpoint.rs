@@ -38,6 +38,7 @@ impl AngularMotionCheckpoint {
             motions: Vec::new(),
             staging: Vec::new(),
             edits: Vec::new(),
+            structure: None,
         })
     }
 }

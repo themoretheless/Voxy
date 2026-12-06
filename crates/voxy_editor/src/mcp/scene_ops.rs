@@ -89,7 +89,8 @@ pub(crate) fn tool_defs() -> Vec<ToolDef> {
             json!({
                 "type": "object",
                 "properties": {
-                    "action": { "type": "string", "enum": ["recover", "discard"] }
+                    "action": { "type": "string", "enum": ["recover", "discard"] },
+                    "force": { "type": "boolean", "default": false }
                 },
                 "required": ["action"],
                 "additionalProperties": false
@@ -268,7 +269,8 @@ enum SceneEditOp {
     Light {
         node_id: String,
         direction: [f32; 3],
-        color: [f32; 3],
+        #[serde(default, rename = "color")]
+        _color: Option<[f32; 3]>,
         intensity: f32,
     },
 }
@@ -297,18 +299,96 @@ fn scene_apply(state: &mut EngineState, arguments: Value) -> Result<ToolOutcome,
         apply_single_op(&mut candidate, op, &registry)?;
     }
     validate_candidate(&candidate, &registry)?;
+    let (canonical, payload) = build_mcp_autosave_payload(session, candidate, &registry)?;
     session
         .history
-        .commit(candidate, &registry)
+        .commit(canonical, &registry)
         .map_err(|e| e.to_string())?;
     session.revision += 1;
     session.pending_autosave = None;
     session.autosave_error = None;
-    sync_mcp_autosave(session)?;
+    write_mcp_autosave(session, payload)?;
     Ok(scene_snapshot_outcome(state)?.with_updates(&["voxy://project/scene"]))
 }
 
-fn sync_mcp_autosave(session: &super::state::ProjectSession) -> Result<(), String> {
+fn build_mcp_autosave_payload(
+    session: &super::state::ProjectSession,
+    candidate: SceneDocument,
+    registry: &ComponentRegistry,
+) -> Result<(SceneDocument, crate::autosave::AutosavePayload), String> {
+    if !session.is_prefab_composed {
+        return Ok((
+            candidate.clone(),
+            crate::autosave::AutosavePayload::Plain {
+                document: candidate,
+            },
+        ));
+    }
+    let disk_text =
+        std::str::from_utf8(&session.disk_bytes).map_err(|e| format!("scene UTF-8: {e}"))?;
+    let (base_source, _) = voxy_scene::PrefabSceneDocument::from_json_migrated(disk_text, registry)
+        .map_err(|e| format!("parse base prefab scene: {e}"))?;
+    let root = session.project.root.clone();
+    let asset_map: std::collections::BTreeMap<String, String> = session
+        .project
+        .assets
+        .bindings()
+        .map(|(id, src)| (id.0.clone(), src.as_str().to_owned()))
+        .collect();
+    let mut dependencies = std::collections::BTreeMap::new();
+    let baseline = base_source
+        .instance_baseline(registry, crate::scene_limits::PREFABS, |asset_id| {
+            let source = asset_map.get(asset_id).ok_or_else(|| {
+                voxy_scene::DocumentError::Invalid(format!("unknown prefab asset {asset_id}"))
+            })?;
+            let bytes = read_bounded(&root.join(source), MAX_DOC_BYTES)
+                .map_err(voxy_scene::DocumentError::Invalid)?;
+            let raw = std::str::from_utf8(&bytes).map_err(|e| {
+                voxy_scene::DocumentError::Invalid(format!("prefab {asset_id} UTF-8: {e}"))
+            })?;
+            let (doc, _) = voxy_scene::PrefabSceneDocument::from_json_migrated(raw, registry)?;
+            dependencies.insert(asset_id.to_owned(), doc.clone());
+            Ok(doc)
+        })
+        .map_err(|e| format!("prefab baseline: {e}"))?;
+    let source = base_source
+        .capture_edits(&baseline, &candidate, registry, SCENE_CAPACITY)
+        .map_err(|e| format!("capture prefab edits: {e}"))?;
+    let expanded = source
+        .expand(registry, crate::scene_limits::PREFABS, |asset_id| {
+            dependencies.get(asset_id).cloned().ok_or_else(|| {
+                voxy_scene::DocumentError::Invalid(format!("missing prefab dependency {asset_id}"))
+            })
+        })
+        .map_err(|e| format!("re-expand prefab scene: {e}"))?
+        .document;
+    Ok((
+        expanded.clone(),
+        crate::autosave::AutosavePayload::Composed {
+            source,
+            expanded,
+            dependencies,
+        },
+    ))
+}
+
+fn sync_mcp_autosave(
+    session: &super::state::ProjectSession,
+    registry: &ComponentRegistry,
+) -> Result<(), String> {
+    if !session.dirty() {
+        let _ = crate::autosave::remove_journal(&session.scene_path);
+        return Ok(());
+    }
+    let (_, payload) =
+        build_mcp_autosave_payload(session, session.current_scene().clone(), registry)?;
+    write_mcp_autosave(session, payload)
+}
+
+fn write_mcp_autosave(
+    session: &super::state::ProjectSession,
+    payload: crate::autosave::AutosavePayload,
+) -> Result<(), String> {
     if !session.dirty() {
         let _ = crate::autosave::remove_journal(&session.scene_path);
         return Ok(());
@@ -325,9 +405,7 @@ fn sync_mcp_autosave(session: &super::state::ProjectSession) -> Result<(), Strin
         scene_file_name,
         base_scene_blake3,
         saved_at_unix_ms: crate::autosave::current_unix_ms(),
-        payload: crate::autosave::AutosavePayload::Plain {
-            document: session.current_scene().clone(),
-        },
+        payload,
     };
     crate::autosave::write_journal(&session.scene_path, &journal, MAX_DOC_BYTES)?;
     Ok(())
@@ -456,12 +534,12 @@ fn apply_single_op(
         SceneEditOp::Light {
             node_id,
             direction,
-            color,
             intensity,
+            ..
         } => {
             find_obj(doc, &node_id)?.components.insert(
                 "editor.light.v1".into(),
-                json!({ "direction": direction, "color": color, "intensity": intensity }),
+                json!({ "direction": direction, "intensity": intensity }),
             );
         }
     }
@@ -488,6 +566,7 @@ fn scene_undo_redo(
     undo: bool,
 ) -> Result<ToolOutcome, String> {
     let guard: RevGuard = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
+    let registry = state.registry.clone();
     let session = state.require_project_mut()?;
     if guard.expected_revision != session.revision {
         return Err(format!(
@@ -508,7 +587,7 @@ fn scene_undo_redo(
         });
     }
     session.revision += 1;
-    sync_mcp_autosave(session)?;
+    sync_mcp_autosave(session, &registry)?;
     Ok(scene_snapshot_outcome(state)?.with_updates(&["voxy://project/scene"]))
 }
 
@@ -556,6 +635,8 @@ fn scene_recover_autosave(
     #[serde(deny_unknown_fields)]
     struct Args {
         action: String,
+        #[serde(default)]
+        force: bool,
     }
     let args: Args = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
     let registry = state.registry.clone();
@@ -571,8 +652,18 @@ fn scene_recover_autosave(
                 .pending_autosave
                 .take()
                 .ok_or_else(|| "no pending autosave recovery journal".to_owned())?;
+            if !recovery.base_matches_disk && !args.force {
+                session.pending_autosave = Some(recovery);
+                return Err(
+                    "scene file changed on disk since crash autosave; pass force=true to recover or action='discard'"
+                        .to_owned(),
+                );
+            }
             let candidate = recovery.document().clone();
-            validate_candidate(&candidate, &registry)?;
+            if let Err(err) = validate_candidate(&candidate, &registry) {
+                session.pending_autosave = Some(recovery);
+                return Err(err);
+            }
             session
                 .history
                 .commit(candidate, &registry)

@@ -404,6 +404,19 @@ fn prefab_instance_apply(state: &mut EngineState, arguments: Value) -> Result<To
             |dep| resolve_prefab_asset(&root, &asset_map, &registry, dep),
         )
         .map_err(|e| e.to_string())?;
+    doc.instances[inst_idx].overrides = retained;
+    doc.expand(&registry, crate::scene_limits::PREFABS, |dep| {
+        if dep == asset_id {
+            Ok(updated_prefab.clone())
+        } else {
+            resolve_prefab_asset(&root, &asset_map, &registry, dep)
+        }
+    })
+    .map_err(|e| format!("preview scene after prefab apply failed: {e}"))?;
+    let preview_scene_bytes = serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?;
+    if preview_scene_bytes.len() > MAX_DOC_BYTES {
+        return Err("scene exceeds document byte budget after prefab apply".to_owned());
+    }
     save_prefab_scene_file(
         &prefab_path,
         &updated_prefab,
@@ -413,7 +426,6 @@ fn prefab_instance_apply(state: &mut EngineState, arguments: Value) -> Result<To
         |dep| resolve_prefab_asset(&root, &asset_map, &registry, dep),
     )
     .map_err(|e| format!("save prefab asset `{asset_id}`: {e}"))?;
-    doc.instances[inst_idx].overrides = retained;
     save_and_refresh(state, &target, &doc)?;
     Ok(ToolOutcome::ok(json!({
         "appliedInstance": args.instance_id,

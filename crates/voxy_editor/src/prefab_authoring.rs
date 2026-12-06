@@ -4,10 +4,7 @@ use crate::EditorError;
 #[cfg(test)]
 use crate::model_registry;
 use crate::{InputRecipe, scene_limits};
-use std::{
-    io::Write,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 use voxy_assets::{
     AssetId, AssetLocations, AssetSourceProvider, FileInputs, ImportInputs, ImportedAsset,
     SourcePath,
@@ -462,6 +459,82 @@ impl AuthoringProject {
         draft.config.save_file(&path)?;
         Ok(digest)
     }
+    pub(super) fn model_settings_draft(
+        &self,
+        model_asset: &str,
+    ) -> Result<super::audio_settings::ModelSettingsDraft, EditorError> {
+        let mut inputs = ImportInputs::new(2, 69_632);
+        let locations = self.project_locations(&mut inputs)?;
+        let model_source = Self::resolve_project_input(model_asset, locations.as_ref())?;
+        let sidecar = super::import::ModelImportConfig::sidecar_for(&model_source)?;
+        let sidecar_id = sidecar.observation_id();
+        let (config, sidecar_existed) = if let Ok(observed) = inputs
+            .read(sidecar_id.clone(), |id, limit| {
+                self.provider.read(id, limit.min(4096))
+            }) {
+            (
+                super::import::ModelImportConfig::from_json(&observed.bytes)?,
+                true,
+            )
+        } else {
+            (super::import::ModelImportConfig::default(), false)
+        };
+        let mut observations = Vec::new();
+        for (id, input) in inputs.observations() {
+            if let Ok(snap) = input {
+                observations.push((id.0.clone(), snap.digest));
+            }
+        }
+        Ok(super::audio_settings::ModelSettingsDraft {
+            config,
+            source: sidecar_id.0,
+            sidecar_existed,
+            observations,
+        })
+    }
+    pub(super) fn save_model_settings(
+        &self,
+        draft: &super::audio_settings::ModelSettingsDraft,
+        written: &std::collections::BTreeMap<String, [u8; 32]>,
+    ) -> Result<[u8; 32], EditorError> {
+        draft.config.validate()?;
+        for (id, original) in &draft.observations {
+            let limit = if id == &draft.source { 4096 } else { 65_536 };
+            let bytes = self.provider.read(&AssetId(id.clone()), limit)?;
+            let expected = if id == &draft.source {
+                written.get(id).unwrap_or(original)
+            } else {
+                original
+            };
+            if blake3::hash(&bytes).as_bytes() != expected {
+                return Err(format!(
+                    "import settings input {id} changed externally; reopen settings"
+                )
+                .into());
+            }
+        }
+        if !draft.sidecar_existed
+            && !written.contains_key(&draft.source)
+            && self.root.join(&draft.source).exists()
+        {
+            return Err(
+                "model import sidecar created externally; reopen settings before saving".into(),
+            );
+        }
+        let rel = SourcePath::new(draft.source.clone())?;
+        let target = self.root.join(rel.as_str());
+        let parent = target
+            .parent()
+            .ok_or("model settings sidecar missing parent")?
+            .canonicalize()?;
+        if !parent.starts_with(&self.root) {
+            return Err("settings path escapes project".into());
+        }
+        let bytes = serde_json::to_vec_pretty(&draft.config)?;
+        let digest = *blake3::hash(&bytes).as_bytes();
+        draft.config.save_file(&target)?;
+        Ok(digest)
+    }
     pub(super) fn load(
         &self,
         path: &Path,
@@ -626,12 +699,7 @@ impl AuthoringProject {
         if let Some(locations) = &mut locations {
             locations.bind(asset.clone(), SourcePath::new(asset.0.clone())?)?;
         }
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
+        voxy_assets::save_atomic_new_file(&path, &bytes, scene_limits::DOCUMENT_BYTES)?;
         // The new file is an independent asset. A failed manifest publication leaves
         // it recoverable and never overwrites a pre-existing file or the scene.
         if let (Some(locations), Some(manifest)) = (locations, &self.manifest) {
@@ -667,11 +735,29 @@ impl AuthoringProject {
             .map_err(|error| format!("asset manifest: {error:?}"))?;
         let locations =
             AssetLocations::from_json(std::str::from_utf8(&input)?, 128, 65_536, 65_536)?;
-        let mut scenes: Vec<AssetId> = locations
-            .bindings()
-            .filter(|(_, source)| source.as_str().ends_with(".scene.json"))
-            .map(|(asset, _)| asset.clone())
-            .collect();
+        // `.scene.json` entries are declared scenes: a load failure must fail discovery
+        // (and therefore the package export), not drop the scene silently. Other JSON
+        // files are heuristically probed and only kept when they parse as prefabs.
+        let mut scenes: Vec<AssetId> = Vec::new();
+        for (asset, source) in locations.bindings() {
+            let s = source.as_str();
+            let declared_scene = s.ends_with(".scene.json");
+            let heuristic = std::path::Path::new(s)
+                .extension()
+                .is_some_and(|ext| ext == "json")
+                && !s.ends_with(".import.json")
+                && self.manifest.as_ref() != Some(&source.observation_id());
+            if !declared_scene && !heuristic {
+                continue;
+            }
+            match self.load_prefab(asset) {
+                Ok(_) => scenes.push(asset.clone()),
+                Err(error) if declared_scene => {
+                    return Err(format!("declared scene {}: {error}", asset.0).into());
+                }
+                Err(_) => {}
+            }
+        }
         if scenes.len() > 128 {
             return Err("scene discovery capacity exceeded".into());
         }

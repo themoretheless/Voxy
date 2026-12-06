@@ -147,7 +147,7 @@ impl PlayWorker {
         rx.recv().map_err(|_| "play worker stopped".to_owned())?
     }
 
-    pub(crate) fn stop(self) -> Result<Value, String> {
+    pub(crate) fn stop(&self) -> Result<Value, String> {
         let (tx, rx) = mpsc::channel();
         let _ = self.send(PlayCommand::Stop { reply: tx });
         let res = rx
@@ -558,8 +558,48 @@ fn play_start(state: &mut EngineState, arguments: Value) -> Result<ToolOutcome, 
     };
     let worker = PlayWorker::spawn(source, from_package, Arc::clone(&state.registry))?;
     let summary = worker.initial_summary.clone();
-    state.play = Some(worker);
+    state.play = Some(std::sync::Arc::new(worker));
     Ok(ToolOutcome::ok(summary).with_updates(&["voxy://play/state"]))
+}
+
+pub(crate) fn run_play_step_unlocked(
+    state_mutex: &std::sync::Mutex<EngineState>,
+    ctx: &RequestContext,
+    arguments: Value,
+) -> Result<ToolOutcome, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Args {
+        #[serde(default = "one")]
+        ticks: u32,
+        #[serde(default = "default_dt")]
+        step_seconds: f64,
+        #[serde(default)]
+        tick_delay_ms: Option<u64>,
+    }
+    const fn one() -> u32 {
+        1
+    }
+    const fn default_dt() -> f64 {
+        1.0 / 60.0
+    }
+    let args: Args = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
+    if !(1..=3600).contains(&args.ticks) {
+        return Err("ticks must be in 1..=3600".to_owned());
+    }
+    let worker = {
+        let guard = state_mutex
+            .lock()
+            .map_err(|_| "engine MCP state poisoned".to_owned())?;
+        std::sync::Arc::clone(
+            guard
+                .play
+                .as_ref()
+                .ok_or_else(|| "no play session running (call play_start first)".to_owned())?,
+        )
+    };
+    let res = worker.step(ctx, args.ticks, args.step_seconds, args.tick_delay_ms)?;
+    Ok(ToolOutcome::ok(res).with_updates(&["voxy://play/state"]))
 }
 
 fn play_step(

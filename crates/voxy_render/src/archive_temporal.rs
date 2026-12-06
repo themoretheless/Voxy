@@ -46,6 +46,8 @@ struct DisplayBindSet {
 
 #[derive(Debug)]
 pub(crate) struct ArchiveTemporal {
+    #[cfg(target_os = "macos")]
+    metalfx: Option<crate::metalfx::MetalFxTemporal>,
     pub current: Arc<voxy_gpu_core::ManagedTexture>,
     color: [Arc<voxy_gpu_core::ManagedTexture>; 2],
     _depths: [Arc<voxy_gpu_core::ManagedTexture>; 2],
@@ -74,8 +76,6 @@ pub(crate) struct ArchiveTemporal {
     native: bool,
     pub lens: ArchiveCameraLens,
     bloom: crate::bloom::Bloom,
-    #[cfg(target_os = "macos")]
-    metalfx: Option<crate::metalfx::MetalFxTemporal>,
 }
 
 fn view_bind_group(
@@ -504,8 +504,9 @@ impl ArchiveTemporal {
             pass.set_bind_group(0, &self.guide_bind, &[]);
             pass.draw(0..3, 0..1);
         }
-        // This pass also registers every native MetalFX resource with wgpu's
-        // lifetime/usage tracking before borrowing the underlying command buffer.
+        // In software TAA mode run `cs_resolve`; in native MetalFX mode bind the
+        // resources in an empty 0-workgroup pass so wgpu tracks lifetime/usage
+        // without running redundant software TAA before `encodeToCommandBuffer`.
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("polygon temporal resolve"),
@@ -514,11 +515,13 @@ impl ArchiveTemporal {
             pass.set_pipeline(&self.resolve);
             pass.set_bind_group(0, &self.frame_bind, &[]);
             pass.set_bind_group(1, &self.resolve_binds[self.read], &[]);
-            pass.dispatch_workgroups(
-                self.current.width().div_ceil(8),
-                self.current.height().div_ceil(8),
-                1,
-            );
+            if !self.native {
+                pass.dispatch_workgroups(
+                    self.current.width().div_ceil(8),
+                    self.current.height().div_ceil(8),
+                    1,
+                );
+            }
         }
     }
     #[cfg(target_os = "macos")]

@@ -13,13 +13,18 @@ fn run(event_loop: winit::event_loop::EventLoop<()>) {
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "Rust" fn android_main(app: winit::platform::android::activity::AndroidApp) {
-    use winit::platform::android::EventLoopBuilderExtAndroid;
-    match winit::event_loop::EventLoop::builder()
-        .with_android_app(app)
-        .build()
-    {
-        Ok(event_loop) => run(event_loop),
-        Err(error) => eprintln!("Voxy Android event-loop error: {error}"),
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        use winit::platform::android::EventLoopBuilderExtAndroid;
+        match winit::event_loop::EventLoop::builder()
+            .with_android_app(app)
+            .build()
+        {
+            Ok(event_loop) => run(event_loop),
+            Err(error) => eprintln!("Voxy Android event-loop error: {error}"),
+        }
+    }));
+    if result.is_err() {
+        eprintln!("Voxy Android main panicked");
     }
 }
 
@@ -28,9 +33,12 @@ pub extern "Rust" fn android_main(app: winit::platform::android::activity::Andro
 #[allow(unsafe_code)]
 #[unsafe(no_mangle)]
 pub extern "C" fn voxy_ios_main() {
-    match winit::event_loop::EventLoop::new() {
+    let result = std::panic::catch_unwind(|| match winit::event_loop::EventLoop::new() {
         Ok(event_loop) => run(event_loop),
         Err(error) => eprintln!("Voxy iOS event-loop error: {error}"),
+    });
+    if result.is_err() {
+        eprintln!("Voxy iOS main panicked");
     }
 }
 

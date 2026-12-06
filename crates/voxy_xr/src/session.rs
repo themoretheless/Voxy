@@ -64,7 +64,7 @@ impl<G: openxr::Graphics> std::fmt::Debug for QuadSubmission<'_, G> {
 }
 
 pub struct XrSession<'a, G: openxr::Graphics> {
-    pub session: openxr::Session<G>,
+    session: openxr::Session<G>,
     waiter: openxr::FrameWaiter,
     frames: openxr::FrameStream<G>,
     running: bool,
@@ -72,6 +72,11 @@ pub struct XrSession<'a, G: openxr::Graphics> {
     runtime: &'a XrRuntime,
 }
 impl<G: openxr::Graphics> XrSession<'_, G> {
+    /// Read-only access to the underlying `openxr::Session` handle.
+    #[must_use]
+    pub const fn raw(&self) -> &openxr::Session<G> {
+        &self.session
+    }
     /// Negotiates a native swapchain format that the renderer can actually use.
     /// Preferences are graphics-API-specific formats in application order.
     /// No implicit format/conversion fallback is chosen, including for an empty list.

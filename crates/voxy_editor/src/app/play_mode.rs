@@ -385,7 +385,7 @@ impl App {
         }
         self.finish_drag(false)?;
         self.clear_panel_interactions();
-        if self.audio.is_pending() {
+        if self.audio.is_pending() && self.play.playing.is_none() {
             self.close_audio_device();
             self.update_edit_title();
             return Ok(());

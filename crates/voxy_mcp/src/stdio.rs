@@ -147,16 +147,36 @@ fn read_loop<R: BufRead, W: Write + Send>(
 }
 
 fn read_bounded_line<R: BufRead>(reader: &mut R, out: &mut Vec<u8>) -> io::Result<usize> {
+    read_bounded_line_with_limit(reader, out, MAX_LINE_BYTES, None)
+}
+
+/// `None` keeps the historical blocking behaviour for readers that are bounded by their owner
+/// instead of by an absolute deadline — the sandbox stdout thread is bounded by its `recv_timeout`
+/// and the child kill, so it passes `None`.
+pub(crate) fn read_bounded_line_with_limit<R: BufRead>(
+    reader: &mut R,
+    out: &mut Vec<u8>,
+    max_bytes: usize,
+    deadline: Option<std::time::Instant>,
+) -> io::Result<usize> {
     let mut total = 0usize;
     loop {
+        // A socket read timeout restarts on every byte, so a client that drips one byte per
+        // timeout would otherwise pin this reader for the whole byte budget.
+        if deadline.is_some_and(|at| std::time::Instant::now() > at) {
+            return Err(io::Error::new(
+                io::ErrorKind::TimedOut,
+                "read deadline exceeded",
+            ));
+        }
         let available = reader.fill_buf()?;
         if available.is_empty() {
             return Ok(total);
         }
         if let Some(pos) = available.iter().position(|&b| b == b'\n') {
             let take = pos + 1;
-            if out.len() <= MAX_LINE_BYTES {
-                let space = (MAX_LINE_BYTES + 1).saturating_sub(out.len());
+            if out.len() <= max_bytes {
+                let space = (max_bytes + 1).saturating_sub(out.len());
                 out.extend_from_slice(&available[..take.min(space)]);
             }
             reader.consume(take);
@@ -164,8 +184,8 @@ fn read_bounded_line<R: BufRead>(reader: &mut R, out: &mut Vec<u8>) -> io::Resul
             return Ok(total);
         }
         let len = available.len();
-        if out.len() <= MAX_LINE_BYTES {
-            let space = (MAX_LINE_BYTES + 1).saturating_sub(out.len());
+        if out.len() <= max_bytes {
+            let space = (max_bytes + 1).saturating_sub(out.len());
             out.extend_from_slice(&available[..len.min(space)]);
         }
         reader.consume(len);

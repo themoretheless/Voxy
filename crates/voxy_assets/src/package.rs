@@ -203,36 +203,108 @@ pub struct ResourcePackage {
     version: u32,
     entries: BTreeMap<String, Entry>,
 }
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct PackageDocument {
-    version: u32,
-    #[serde(deserialize_with = "unique_entries")]
-    entries: BTreeMap<String, Entry>,
+struct BoundedEntries {
+    max_entries: usize,
+    max_payload_bytes: usize,
 }
-fn unique_entries<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<BTreeMap<String, Entry>, D::Error> {
-    struct Entries;
-    impl<'de> serde::de::Visitor<'de> for Entries {
-        type Value = BTreeMap<String, Entry>;
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("unique source entries")
+
+impl<'de> serde::de::Visitor<'de> for BoundedEntries {
+    type Value = BTreeMap<String, Entry>;
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("unique bounded source entries")
+    }
+    fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+        let mut entries = BTreeMap::new();
+        let mut total_bytes = 0_usize;
+        while let Some((path, entry)) = map.next_entry::<String, Entry>()? {
+            if entries.len() >= self.max_entries {
+                return Err(serde::de::Error::custom("invalid package version/count"));
+            }
+            total_bytes = total_bytes
+                .checked_add(entry.bytes.len())
+                .ok_or_else(|| serde::de::Error::custom("package byte overflow"))?;
+            if total_bytes > self.max_payload_bytes {
+                return Err(serde::de::Error::custom("package payload budget exceeded"));
+            }
+            if entries.insert(path, entry).is_some() {
+                return Err(serde::de::Error::custom("duplicate package source"));
+            }
         }
-        fn visit_map<M: serde::de::MapAccess<'de>>(
-            self,
-            mut map: M,
-        ) -> Result<Self::Value, M::Error> {
-            let mut entries = BTreeMap::new();
-            while let Some((path, entry)) = map.next_entry::<String, Entry>()? {
-                if entries.insert(path, entry).is_some() {
-                    return Err(serde::de::Error::custom("duplicate package source"));
+        Ok(entries)
+    }
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for BoundedEntries {
+    type Value = BTreeMap<String, Entry>;
+
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_map(self)
+    }
+}
+
+struct PackageDocumentSeed {
+    limits: PackageLimits,
+}
+
+#[derive(Deserialize)]
+#[serde(field_identifier, rename_all = "lowercase")]
+enum PackageField {
+    Version,
+    Entries,
+}
+
+struct PackageDocVisitor(PackageLimits);
+
+impl<'de> serde::de::Visitor<'de> for PackageDocVisitor {
+    type Value = (u32, BTreeMap<String, Entry>);
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("ResourcePackage document")
+    }
+    fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+        let mut version = None;
+        let mut entries = None;
+        while let Some(key) = map.next_key::<PackageField>()? {
+            match key {
+                PackageField::Version => {
+                    if version.is_some() {
+                        return Err(serde::de::Error::duplicate_field("version"));
+                    }
+                    version = Some(map.next_value::<u32>()?);
+                }
+                PackageField::Entries => {
+                    if entries.is_some() {
+                        return Err(serde::de::Error::duplicate_field("entries"));
+                    }
+                    entries = Some(map.next_value_seed(BoundedEntries {
+                        max_entries: self.0.max_entries,
+                        max_payload_bytes: self.0.max_payload_bytes,
+                    })?);
                 }
             }
-            Ok(entries)
         }
+        Ok((
+            version.ok_or_else(|| serde::de::Error::missing_field("version"))?,
+            entries.ok_or_else(|| serde::de::Error::missing_field("entries"))?,
+        ))
     }
-    deserializer.deserialize_map(Entries)
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for PackageDocumentSeed {
+    type Value = (u32, BTreeMap<String, Entry>);
+
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_struct(
+            "PackageDocument",
+            &["version", "entries"],
+            PackageDocVisitor(self.limits),
+        )
+    }
 }
 impl ResourcePackage {
     /// Captures and revalidates all inputs through the regular importer protocol.
@@ -305,12 +377,14 @@ impl ResourcePackage {
         if bytes.len() > limits.max_document_bytes {
             return Err("package document budget exceeded".into());
         }
-        let document: PackageDocument =
-            serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
-        let package = Self {
-            version: document.version,
-            entries: document.entries,
-        };
+        let mut deserializer = serde_json::Deserializer::from_slice(bytes);
+        let (version, entries) = serde::de::DeserializeSeed::deserialize(
+            PackageDocumentSeed { limits },
+            &mut deserializer,
+        )
+        .map_err(|error| error.to_string())?;
+        deserializer.end().map_err(|error| error.to_string())?;
+        let package = Self { version, entries };
         package.validate(limits)?;
         Ok(package)
     }

@@ -43,7 +43,7 @@ impl EngineMcpServer {
         let config = ServerConfig::new("voxy-engine", "0.1.0")
             .with_title("Voxy Engine & Editor MCP")
             .with_instructions(
-                "Unified Voxy Engine & Editor MCP (`2025-06-18`). Covers projects, asset manifests, scene graphs + undo/redo/save, all 30 registered components, non-destructive prefab composition, HeadlessGame Play stepping/inputs/snapshots, .voxypkg package export, offscreen Metal viewport renders (`capture: \"offscreen\"`), and live voxy_editor window capture (`capture: \"live_window\"`).",
+                "Unified Voxy Engine & Editor MCP (`2025-11-25`). Covers projects, asset manifests, scene graphs + undo/redo/save, all 30 registered components, non-destructive prefab composition (create/add/override/clear/apply), HeadlessGame Play stepping/inputs/snapshots, .voxypkg package export, offscreen viewport renders (`capture: \"offscreen\"`), and live voxy_editor window status/capture/commands (`capture: \"live_window\"`).",
             )
             .with_page_size(page_size.unwrap_or(DEFAULT_PAGE_SIZE));
         Ok(Self {
@@ -100,6 +100,10 @@ impl McpHandler for EngineMcpServer {
             let outcome = play_package::run_client_bridge_probe(ctx, arguments)?;
             return Ok(Self::apply_outcome(ctx, name, outcome));
         }
+        if name == "play_step" {
+            let outcome = play_package::run_play_step_unlocked(&self.state, ctx, arguments)?;
+            return Ok(Self::apply_outcome(ctx, name, outcome));
+        }
         let outcome = {
             let mut guard = self
                 .state
@@ -114,7 +118,11 @@ impl McpHandler for EngineMcpServer {
                 | "asset_list"
                 | "asset_inspect"
                 | "asset_register"
-                | "asset_remove" => projects_assets::dispatch(&mut guard, name, arguments)?,
+                | "asset_remove"
+                | "asset_import_settings_get"
+                | "asset_import_settings_set" => {
+                    projects_assets::dispatch(&mut guard, name, arguments)?
+                }
                 "component_schemas"
                 | "scene_get"
                 | "scene_open_file"
@@ -238,8 +246,24 @@ where
             other => return Err(format!("unexpected argument `{other}`").into()),
         }
     }
+    let resolved_project = match project_path {
+        Some(raw) => {
+            let candidate = std::path::PathBuf::from(&raw);
+            let abs = if candidate.is_absolute() {
+                candidate
+            } else {
+                std::env::current_dir()?.join(candidate)
+            };
+            Some(if abs.is_dir() && abs.join("project.voxy").is_file() {
+                abs.join("project.voxy")
+            } else {
+                abs
+            })
+        }
+        None => None,
+    };
     let server = Arc::new(EngineMcpServer::new(
-        project_path.as_deref().map(Path::new),
+        resolved_project.as_deref(),
         page_size,
     )?);
     serve_maybe_codemode(server, mode, codemode)?;

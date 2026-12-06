@@ -681,8 +681,23 @@ impl App {
                     record_join(worker, &mut errors);
                 }
             }
-            // Dropping owned GPU futures closes their detached IO channels.
-            _ => {}
+            Some(PendingEditorLoad::Models { device, checks, .. }) => {
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                if let Ok(ready) = pollster::block_on(checks) {
+                    for worker in ready.game.discard() {
+                        record_join(worker, &mut errors);
+                    }
+                }
+            }
+            Some(PendingEditorLoad::Ui { device, checks, .. }) => {
+                let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                if let Ok(ready) = pollster::block_on(checks) {
+                    for worker in ready.discard() {
+                        record_join(worker, &mut errors);
+                    }
+                }
+            }
+            Some(PendingEditorLoad::Fencing { .. } | PendingEditorLoad::Device { .. }) | None => {}
         }
         errors
     }

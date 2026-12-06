@@ -3901,12 +3901,12 @@ mod authored_jump_integration_tests {
         };
         assert_eq!(demo.hair.gpu_surface_frames().len(), 469 * 21);
         let resume = std::env::var_os("VOXY_AUTHORED_JUMP_RESUME_FRAME_STATE");
-        let write_frame_state =
-            resume.is_some() || std::env::var_os("VOXY_AUTHORED_JUMP_WRITE_FRAME_STATE").is_some();
+        let requested_frame_state = std::env::var_os("VOXY_AUTHORED_JUMP_WRITE_FRAME_STATE");
         assert!(
-            !gpu_enabled || !write_frame_state,
+            !gpu_enabled || (resume.is_none() && requested_frame_state.is_none()),
             "GPU checkpoint support requires preserving backend state"
         );
+        let write_frame_state = !gpu_enabled;
         let mut rows = if let Some(path) = resume {
             let checkpoint: JumpFrameCheckpoint = serde_json::from_reader(std::io::BufReader::new(
                 std::fs::File::open(path).unwrap(),

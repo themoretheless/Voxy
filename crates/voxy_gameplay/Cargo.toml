@@ -30,3 +30,7 @@ voxy_audio_device = { path = "../voxy_audio_device" }
 [[bench]]
 name = "angular_motion"
 harness = false
+
+[[bench]]
+name = "angular_motion_tail"
+harness = false

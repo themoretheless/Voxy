@@ -14,6 +14,7 @@ pub(super) struct BonePicker {
     binding: crate::component_fields::BoundComponentField,
     profile: serde_json::Value,
     target: bool,
+    clip_mode: bool,
     model: std::sync::Arc<voxy_model::ModelAsset>,
     pub choices: Vec<String>,
     pub page: usize,
@@ -88,6 +89,7 @@ impl App {
             binding: field.bind(object, &self.authoring.authoring_project.registry)?,
             profile: object.components[SCHEMA].clone(),
             target,
+            clip_mode: false,
             model,
             choices,
             page: 0,
@@ -107,6 +109,13 @@ impl App {
             .get(index)
             .ok_or("missing bone choice")?
             .clone();
+        if picker.clip_mode {
+            let binding = picker.binding.clone();
+            self.commit_component_binding(&binding, &name)?;
+            self.retarget_picker = None;
+            self.panel_cache = None;
+            return Ok(());
+        }
         let draft = self.retarget_draft.as_ref().ok_or("missing profile edit")?;
         if draft.document.objects[draft.owner].components.get(SCHEMA) != Some(&picker.profile) {
             return Err("profile changed; reopen the bone list".into());
@@ -133,6 +142,209 @@ impl App {
         } else {
             (picker.page + pages - 1) % pages
         };
+        self.panel_cache = None;
+        Ok(())
+    }
+
+    pub(super) fn open_clip_picker(
+        &mut self,
+        index: usize,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if self.play.playing.is_some() {
+            return Err("stop Play before picking animation clips".into());
+        }
+        let document = self.panel_document()?;
+        let object = document
+            .objects
+            .get(self.selected)
+            .ok_or("missing selected object")?;
+        let field = crate::component_fields::fields(object)?
+            .into_iter()
+            .nth(index)
+            .ok_or("missing animation clip field")?;
+        let node = *self
+            .instances
+            .get(self.selected)
+            .ok_or("missing selected node")?;
+        let asset = if let Some(retarget) = self.scene.component::<ModelRetarget>(node)? {
+            AssetId(retarget.source.clone())
+        } else {
+            self.scene
+                .component::<crate::ModelInstance>(node)?
+                .ok_or("animation clip picker requires a model owner")?
+                .asset
+                .clone()
+        };
+        let model = self
+            .catalog
+            .snapshot(&asset)
+            .ok_or("wait for animated model to load")?
+            .value()
+            .animated
+            .clone()
+            .ok_or("asset has no animated clips")?;
+        let choices: Vec<String> = model
+            .animations
+            .iter()
+            .map(|clip| clip.name().to_owned())
+            .filter(|name| !name.is_empty())
+            .collect();
+        if choices.is_empty() {
+            return Err("model has no named animation clips".into());
+        }
+        self.retarget_picker = Some(BonePicker {
+            binding: field.bind(object, &self.authoring.authoring_project.registry)?,
+            profile: serde_json::Value::Null,
+            target: true,
+            clip_mode: true,
+            model,
+            choices,
+            page: 0,
+        });
+        self.field = None;
+        self.component_edit = None;
+        self.panel_cache = None;
+        Ok(())
+    }
+
+    pub(super) fn toggle_locomotion_fsm(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if self.play.playing.is_some() {
+            return Err("stop Play before editing locomotion state machine".into());
+        }
+        let node = *self
+            .instances
+            .get(self.selected)
+            .ok_or("missing selected model")?;
+        if self
+            .scene
+            .component::<crate::ModelLocomotion>(node)?
+            .is_some()
+        {
+            self.scene
+                .remove_component::<crate::ModelLocomotion>(node)?;
+            self.commit_authoring()?;
+            self.panel_cache = None;
+            return Ok(());
+        }
+        if crate::locomotion::body_owner(&self.scene, node).is_err()
+            && self
+                .scene
+                .component::<voxy_gameplay::CharacterBody>(node)?
+                .is_none()
+        {
+            self.scene
+                .remove_component::<voxy_gameplay::BoxCollider>(node)?;
+            self.scene
+                .insert_component(node, voxy_gameplay::CharacterBody::default())?;
+        }
+        let asset = if let Some(retarget) = self.scene.component::<ModelRetarget>(node)? {
+            AssetId(retarget.source.clone())
+        } else {
+            self.scene
+                .component::<crate::ModelInstance>(node)?
+                .ok_or("locomotion requires a model owner")?
+                .asset
+                .clone()
+        };
+        let model = self
+            .catalog
+            .snapshot(&asset)
+            .ok_or("wait for animated model to load before adding locomotion FSM")?
+            .value()
+            .animated
+            .clone()
+            .ok_or("locomotion state machine requires an animated model")?;
+        let names: Vec<&str> = model
+            .animations
+            .iter()
+            .map(|clip| clip.name())
+            .filter(|n| !n.is_empty())
+            .collect();
+        let default_clip = *names
+            .first()
+            .ok_or("locomotion state machine requires at least one named clip")?;
+        let pick_clip = |keywords: &[&str]| -> String {
+            names
+                .iter()
+                .copied()
+                .find(|name| {
+                    let lower = name.to_ascii_lowercase();
+                    keywords.iter().any(|kw| lower.contains(kw))
+                })
+                .unwrap_or(default_clip)
+                .to_owned()
+        };
+        let idle = pick_clip(&["idle", "stand", "rest"]);
+        if self
+            .scene
+            .component::<crate::ModelAnimation>(node)?
+            .is_none()
+        {
+            self.scene.insert_component(
+                node,
+                crate::ModelAnimation {
+                    clip_name: idle.clone(),
+                    ..crate::ModelAnimation::default()
+                },
+            )?;
+        }
+        let loco = crate::ModelLocomotion {
+            idle,
+            moving: pick_clip(&["walk", "run", "move", "jog"]),
+            rising: pick_clip(&["jump", "rise", "up"]),
+            falling: pick_clip(&["fall", "air", "drop", "land"]),
+            speed_threshold: 0.1,
+            transition_seconds: 0.15,
+        };
+        loco.validate_model(&model)?;
+        self.scene.insert_component(node, loco)?;
+        self.commit_authoring()?;
+        self.panel_cache = None;
+        Ok(())
+    }
+
+    pub(super) fn apply_color_preset(
+        &mut self,
+        slot: u8,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if self.play.playing.is_some() {
+            return Err("stop Play before editing material or light color".into());
+        }
+        let preset = *crate::panels::inspector_modes::COLOR_SWATCH_PRESETS
+            .get(usize::from(slot))
+            .ok_or("unknown color preset")?;
+        let node = *self
+            .instances
+            .get(self.selected)
+            .ok_or("missing selected node")?;
+        if let Some(mut mat) = self.scene.component::<crate::SceneMaterial>(node)?.copied() {
+            mat.tint[0] = preset[0];
+            mat.tint[1] = preset[1];
+            mat.tint[2] = preset[2];
+            self.scene.insert_component(node, mat)?;
+        } else if let Some(mut fog) = self
+            .scene
+            .component::<voxy_scene::FogVolume>(node)?
+            .copied()
+        {
+            fog.single_scattering_albedo =
+                ((preset[0] + preset[1] + preset[2]) / 3.0).clamp(0.0, 1.0);
+            self.scene.insert_component(node, fog)?;
+        } else if self
+            .scene
+            .component::<crate::DirectionalLight>(node)?
+            .is_some()
+        {
+            return Err("directional light has no color; select a material or fog object".into());
+        } else {
+            let mut mat = crate::SceneMaterial::default();
+            mat.tint[0] = preset[0];
+            mat.tint[1] = preset[1];
+            mat.tint[2] = preset[2];
+            self.scene.insert_component(node, mat)?;
+        }
+        self.commit_authoring()?;
+        self.field = None;
         self.panel_cache = None;
         Ok(())
     }

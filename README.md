@@ -25,6 +25,28 @@ cargo run -p voxy_render --example gpu_probe -- metal
 включая Meta Quest). Мобильные и VR-пути ещё требуют реализации и проверки.
 Журнал backend’ов — [docs/engine-development.md](docs/engine-development.md); единый план открытых работ — [docs/PLAN.md](docs/PLAN.md).
 
+## Автономный плеер и эталонные игры
+
+`voxy_app --bin voxy_player` запускает `.voxy`, каталог проекта или `.voxypkg`/`.vpak` без редактора:
+крейт `voxy_player` не зависит от `voxy_editor`, это проверяет `tools/check_engine_boundaries.py`.
+В окне работают UI-переходы сцен, триггеры, кинематика, суставы, жидкие тела и звук.
+`--headless --ticks N` даёт детерминированный прогон, `--capture` сохраняет PNG,
+`--save`/`--load` пишут и читают слот состояния, `--click X Y` и `--key` подают ввод.
+В работающем окне `F9` восстанавливает слот, переданный в `--load`, и пересоздаёт аудиовыход.
+Аудиовыход должен работать на 48 кГц: плеер микширует 48 кГц и не ресемплирует, поэтому при другой
+частоте устройства звук не подаётся, а причина печатается в stderr.
+
+```sh
+cargo run -p voxy_app --bin voxy_player -- examples/reference-3d-action
+cargo run -p voxy_app --bin voxy_player -- examples/reference-voxel-destruction --headless --ticks 120
+cargo run -p voxy_app --bin voxy_player -- examples/reference-interactive-scene --ticks 30 --capture target/diorama.png
+```
+
+Три эталонные игры (`examples/reference-3d-action`, `examples/reference-voxel-destruction`,
+`examples/reference-interactive-scene`) собраны на публичных схемах и лицензированы CC0-1.0.
+Их сквозные проверки — `crates/voxy_app/tests/reference_player.rs` и
+`crates/voxy_editor/tests/reference_games.rs`.
+
 ## Браузер: WebGPU / WebGL2
 
 Нужны Rust target `wasm32-unknown-unknown` и `wasm-bindgen-cli` версии `0.2.127`.

@@ -18,9 +18,66 @@ pub(crate) mod node_checkpoint;
 pub(crate) mod publication_checkpoint;
 
 /// Per-source bound shared by model import and its content watcher.
-pub(crate) const MODEL_INPUTS: usize = 34;
-pub(crate) const MODEL_INPUT_BYTES: usize = 32 * 1024 * 1024;
+pub(crate) const MODEL_INPUTS: usize = 35;
+pub(crate) const MODEL_INPUT_BYTES: usize = 32 * 1024 * 1024 + 4096;
 pub(crate) const SOURCE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Persistent sidecar settings (`<source>.import.json`) for 3D models and embedded textures.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelImportConfig {
+    pub version: u32,
+    pub uniform_scale: f32,
+    pub swap_yz: bool,
+    pub flip_v: bool,
+    pub texture_linear: bool,
+    pub texture_mips: bool,
+}
+
+impl Default for ModelImportConfig {
+    fn default() -> Self {
+        Self {
+            version: 1,
+            uniform_scale: 1.0,
+            swap_yz: false,
+            flip_v: false,
+            texture_linear: true,
+            texture_mips: true,
+        }
+    }
+}
+
+impl ModelImportConfig {
+    pub fn validate(&self) -> Result<(), EditorError> {
+        if self.version != 1 {
+            return Err("unsupported model import settings version".into());
+        }
+        if !self.uniform_scale.is_finite() || !(0.001..=1000.0).contains(&self.uniform_scale) {
+            return Err("model import uniform_scale must be in 0.001..=1000".into());
+        }
+        Ok(())
+    }
+
+    pub fn from_json(bytes: &[u8]) -> Result<Self, EditorError> {
+        if bytes.len() > 4096 {
+            return Err("model import settings exceed 4096 bytes".into());
+        }
+        let cfg: Self = serde_json::from_slice(bytes)?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    pub fn save_file(&self, path: &std::path::Path) -> Result<(), EditorError> {
+        self.validate()?;
+        let bytes = serde_json::to_vec_pretty(self)?;
+        voxy_assets::save_atomic_file(path, &bytes, 4096)
+            .map_err(|e| EditorError::from(e.to_string()))
+    }
+
+    pub fn sidecar_for(source: &SourcePath) -> Result<SourcePath, EditorError> {
+        SourcePath::new(format!("{}.import.json", source.as_str())).map_err(EditorError::from)
+    }
+}
 
 // Current common editor/build manifest policy; descriptor/scene budgets differ.
 pub(crate) const MANIFEST_ENTRIES: usize = 128;
@@ -113,6 +170,107 @@ pub(crate) fn load(
 }
 
 pub(crate) fn load_from(
+    source: &SourcePath,
+    read: &impl Fn(&AssetId, usize) -> Result<Vec<u8>, String>,
+    inputs: &mut ImportInputs,
+) -> Result<EditorAsset, EditorError> {
+    let sidecar_cfg = observe_optional_model_sidecar(source, read, inputs)?;
+    let mut asset = load_from_raw(source, read, inputs)?;
+    if let Some(cfg) = sidecar_cfg {
+        apply_model_import_config(&mut asset, cfg)?;
+    }
+    Ok(asset)
+}
+
+fn observe_optional_model_sidecar(
+    source: &SourcePath,
+    read: &impl Fn(&AssetId, usize) -> Result<Vec<u8>, String>,
+    inputs: &mut ImportInputs,
+) -> Result<Option<ModelImportConfig>, EditorError> {
+    let Ok(sidecar) = ModelImportConfig::sidecar_for(source) else {
+        return Ok(None);
+    };
+    let sidecar_id = sidecar.observation_id();
+    let Ok(probe) = read(&sidecar_id, 4096) else {
+        return Ok(None);
+    };
+    let _ = probe;
+    let snapshot = inputs
+        .read(sidecar_id, |id, limit| read(id, limit.min(4096)))
+        .map_err(|e| format!("model import sidecar: {e:?}"))?;
+    ModelImportConfig::from_json(&snapshot.bytes).map(Some)
+}
+
+fn transform_scene_mesh(
+    mesh: &SceneMesh,
+    cfg: ModelImportConfig,
+) -> Result<SceneMesh, EditorError> {
+    let s = cfg.uniform_scale;
+    let map_pos = |p: [f32; 3]| -> [f32; 3] {
+        let base = if cfg.swap_yz { [p[0], p[2], -p[1]] } else { p };
+        [base[0] * s, base[1] * s, base[2] * s]
+    };
+    let map_nrm = |n: [f32; 3]| -> [f32; 3] { if cfg.swap_yz { [n[0], n[2], -n[1]] } else { n } };
+    let vertices: Vec<_> = mesh
+        .vertices()
+        .iter()
+        .map(|v| {
+            let mut out = *v;
+            out.position = map_pos(v.position);
+            if cfg.flip_v {
+                out.uv[1] = 1.0 - v.uv[1];
+            }
+            out
+        })
+        .collect();
+    let mut rebuilt = SceneMesh::new(vertices, mesh.indices().to_vec())?;
+    if let Some(normals) = mesh.authored_normals() {
+        rebuilt = rebuilt.with_normals(normals.iter().copied().map(map_nrm).collect())?;
+    }
+    Ok(rebuilt.with_prepared_upload_streams())
+}
+
+fn apply_model_import_config(
+    asset: &mut EditorAsset,
+    cfg: ModelImportConfig,
+) -> Result<(), EditorError> {
+    cfg.validate()?;
+    let geom_changed = (cfg.uniform_scale - 1.0).abs() > f32::EPSILON || cfg.swap_yz || cfg.flip_v;
+    if geom_changed
+        && asset.lod.is_none()
+        && asset.skinned_lod.is_none()
+        && asset.animated.is_none()
+    {
+        asset.mesh = transform_scene_mesh(&asset.mesh, cfg)?;
+        for node in &mut asset.nodes {
+            node.local.translation *= cfg.uniform_scale;
+            if cfg.swap_yz {
+                let t = node.local.translation;
+                node.local.translation = Vec3::new(t.x, t.z, -t.y);
+            }
+            if let Some(m) = &node.mesh {
+                node.mesh = Some(transform_scene_mesh(m, cfg)?);
+            }
+        }
+    }
+    let filter = if cfg.texture_linear {
+        TextureFilter::Linear
+    } else {
+        TextureFilter::Nearest
+    };
+    for node in &mut asset.nodes {
+        node.sampling = TextureSampling {
+            mag_filter: filter,
+            min_filter: filter,
+            mipmap_filter: Some(filter),
+            ..node.sampling
+        };
+        node.use_mips = cfg.texture_mips;
+    }
+    Ok(())
+}
+
+fn load_from_raw(
     source: &SourcePath,
     read: &impl Fn(&AssetId, usize) -> Result<Vec<u8>, String>,
     inputs: &mut ImportInputs,

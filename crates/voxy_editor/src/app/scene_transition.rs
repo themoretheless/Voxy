@@ -494,4 +494,101 @@ mod tests {
         );
         pkg_game.stop().unwrap();
     }
+
+    #[test]
+    fn undeclared_json_ui_transition_scene_is_packaged_and_pending_audio_does_not_trap_stop() {
+        let temp = crate::project_prefab_tests::Temp::new();
+        let proj_dir = temp.0.join("proj_undeclared");
+        let proj = crate::project::create(&proj_dir, "UndeclaredDemo").unwrap();
+        std::fs::write(
+            proj_dir.join("quad_a.obj"),
+            "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+        )
+        .unwrap();
+        std::fs::write(
+            proj_dir.join("assets.json"),
+            r#"{"version":1,"assets":[{"asset":"quad-a","source":"quad_a.obj"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            proj_dir.join("main.scene.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "version": 1,
+                "objects": [{
+                    "id": "btn",
+                    "parent": null,
+                    "name": "Load Bonus",
+                    "active": true,
+                    "translation": [0.0, 0.0, 0.0],
+                    "rotation": [0.0, 0.0, 0.0, 1.0],
+                    "scale": [1.0, 1.0, 1.0],
+                    "components": {
+                        "game.ui-element.v1": {
+                            "origin": [0.0, 0.0],
+                            "size": [0.5, 0.5],
+                            "color": [0.2, 0.6, 0.4, 1.0],
+                            "layer": 0,
+                            "enabled": true,
+                            "action": "voxy.scene.load:bonus.json",
+                            "text": null
+                        }
+                    }
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        // Note: bonus.json is NOT listed in assets.json and uses `.json` instead of `.scene.json`!
+        std::fs::write(
+            proj_dir.join("bonus.json"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "version": 1,
+                "objects": [{
+                    "id": "bonus-prop",
+                    "parent": null,
+                    "name": "Bonus Prop",
+                    "active": true,
+                    "translation": [1.0, 2.0, 3.0],
+                    "rotation": [0.0, 0.0, 0.0, 1.0],
+                    "scale": [1.0, 1.0, 1.0],
+                    "components": { "editor.model.v1": "quad-a" }
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let pkg = temp.0.join("undeclared.voxypkg");
+        crate::export_project_package(&proj, &pkg).unwrap();
+
+        // Also verify pending audio during active Play does not trap toggle_play Stop!
+        let mut app = App::from_project(&proj).unwrap();
+        let authored = app.authoring_document().unwrap();
+        app.toggle_play().unwrap();
+        app.audio.request_play();
+        assert!(app.audio.is_pending() && app.play.playing.is_some());
+        app.toggle_play().unwrap();
+        assert!(app.play.playing.is_none());
+        assert!(!app.audio.is_pending());
+        assert_eq!(app.authoring_document().unwrap(), authored);
+        app.stop_workers().unwrap();
+
+        std::fs::remove_dir_all(&proj_dir).unwrap();
+        let mut pkg_game = HeadlessGame::open_package(
+            &pkg,
+            GameHost::new(crate::editor_component_registry().unwrap()),
+        )
+        .unwrap();
+        pkg_game.transition_scene("bonus.json").unwrap();
+        assert_eq!(pkg_game.active_scene_path(), Some("bonus.json"));
+        assert!(
+            pkg_game
+                .snapshot()
+                .unwrap()
+                .objects
+                .iter()
+                .any(|o| o.id.0 == "bonus-prop")
+        );
+        pkg_game.stop().unwrap();
+    }
 }

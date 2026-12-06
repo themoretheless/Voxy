@@ -151,6 +151,20 @@ fn ex_product_digit(a:ExInt,b:ExInt,k:u32,carry:u32,a_low:u32,b_low:u32)->ExProd
 fn ex_cmp_products(a:ExInt,b:ExInt,c:ExInt,d:ExInt)->ExOrdering {
  if (a.valid&b.valid&c.valid&d.valid)==0u||a.negative!=0u||b.negative!=0u||c.negative!=0u||d.negative!=0u {return ExOrdering(0,0u);}
  let al=ex_low_word(a);let bl=ex_low_word(b);let cl=ex_low_word(c);let dl=ex_low_word(d);
+ // Nonzero canonical factors with total length n produce n or n-1 digits.
+ // A separation of two digits therefore decides the comparison exactly.
+ let left_nonzero=al<a.length&&bl<b.length;
+ let right_nonzero=cl<c.length&&dl<d.length;
+ if !left_nonzero||!right_nonzero {
+  return ExOrdering(select(0,1,left_nonzero)-select(0,1,right_nonzero),1u);
+ }
+ let left_length=a.length+b.length;let right_length=c.length+d.length;
+ if left_length>=right_length+2u&&ex_word(a,a.length-1u)!=0u&&ex_word(b,b.length-1u)!=0u {
+  return ExOrdering(1,1u);
+ }
+ if right_length>=left_length+2u&&ex_word(c,c.length-1u)!=0u&&ex_word(d,d.length-1u)!=0u {
+  return ExOrdering(-1,1u);
+ }
  var ac=0u;var bc=0u;var order=0;
  for(var k=min(al+bl,cl+dl);k<max(a.length+b.length,c.length+d.length);k+=1u) {
   let left=ex_product_digit(a,b,k,ac,al,bl);let right=ex_product_digit(c,d,k,bc,cl,dl);ac=left.carry;bc=right.carry;

@@ -267,11 +267,15 @@ pub fn update_race(
     if progress.finished {
         return Ok(false);
     }
-    progress.elapsed += dt;
+    let next_elapsed = progress.elapsed + dt;
+    if !next_elapsed.is_finite() {
+        return Err(RaceError::InvalidProgress);
+    }
     let checkpoint = track.checkpoints[progress.next_checkpoint];
-    if segment_distance_squared(previous, current, checkpoint.center)
-        > checkpoint.radius * checkpoint.radius
-    {
+    let hit = segment_distance_squared(previous, current, checkpoint.center)
+        <= checkpoint.radius * checkpoint.radius;
+    progress.elapsed = next_elapsed;
+    if !hit {
         return Ok(false);
     }
     progress.next_checkpoint += 1;

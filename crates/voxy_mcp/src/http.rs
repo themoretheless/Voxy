@@ -22,6 +22,8 @@ const MAX_HISTORY_EVENTS: usize = 256;
 const MAX_CONNECTIONS: usize = 64;
 /// Upper bound on live sessions; `initialize` beyond it is refused.
 const MAX_SESSIONS: usize = 32;
+/// Upper bound on concurrent GET event streams per session; each one owns a thread.
+const MAX_SUBSCRIBERS: usize = 8;
 
 #[derive(Clone, Debug)]
 struct SseEvent {
@@ -74,12 +76,18 @@ impl<H: McpHandler> HttpSession<H> {
         let id = self.event_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let data = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_owned());
         let event = SseEvent { id, data };
-        if let Ok(mut history) = self.history.lock() {
-            if history.len() >= MAX_HISTORY_EVENTS {
-                history.pop_front();
-            }
-            history.push_back(event.clone());
+        // Keep the history lock across the subscriber fan-out. `register_subscriber`
+        // snapshots history and subscribes under the same lock in the same order, so a
+        // reconnecting client cannot receive one event both in its replay snapshot and
+        // live. A poisoned history lock still fans out below the retained guard.
+        let mut history = match self.history.lock() {
+            Ok(history) => history,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if history.len() >= MAX_HISTORY_EVENTS {
+            history.pop_front();
         }
+        history.push_back(event.clone());
         if let Ok(mut subs) = self.subscribers.lock() {
             subs.retain(|sub| sub.tx.send(event.clone()).is_ok());
         }
@@ -93,12 +101,15 @@ impl<H: McpHandler> HttpSession<H> {
     fn register_subscriber(
         self: &Arc<Self>,
         last_event_id: Option<u64>,
-    ) -> (Vec<SseEvent>, mpsc::Receiver<SseEvent>, SubscriberGuard<H>) {
+    ) -> Option<(Vec<SseEvent>, mpsc::Receiver<SseEvent>, SubscriberGuard<H>)> {
         let (tx, rx) = mpsc::channel();
         let sub_id = self.subscriber_seq.fetch_add(1, Ordering::Relaxed) + 1;
-        let replay = self
-            .history
-            .lock()
+        // Hold the history lock while registering the subscriber so a broadcast
+        // cannot slip between the replay snapshot and the subscription. Lock
+        // order matches `record_and_broadcast`: history first, then subscribers.
+        let history = self.history.lock();
+        let replay = history
+            .as_ref()
             .map(|history| {
                 history
                     .iter()
@@ -107,17 +118,22 @@ impl<H: McpHandler> HttpSession<H> {
                     .collect()
             })
             .unwrap_or_default();
-        if let Ok(mut subs) = self.subscribers.lock() {
+        {
+            let mut subs = self.subscribers.lock().ok()?;
+            if subs.len() >= MAX_SUBSCRIBERS {
+                return None;
+            }
             subs.push(SseSubscriber { id: sub_id, tx });
         }
-        (
+        drop(history);
+        Some((
             replay,
             rx,
             SubscriberGuard {
                 session: Arc::clone(self),
                 sub_id,
             },
-        )
+        ))
     }
 
     fn deliver_client_response(&self, msg: Value) {
@@ -250,11 +266,18 @@ impl<H: McpHandler> ServerState<H> {
     /// without a DELETE would otherwise pin their slots until restart. Returns
     /// `None` only when every session has a request or stream in progress.
     fn create_session(&self) -> Option<Arc<HttpSession<H>>> {
+        use std::hash::{BuildHasher, Hasher};
         let seq = self.session_seq.fetch_add(1, Ordering::Relaxed) + 1;
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |d| d.as_nanos());
-        let seed = format!("voxy-mcp:{}:{seq}:{nanos}", std::process::id());
+        let entropy = std::collections::hash_map::RandomState::new()
+            .build_hasher()
+            .finish();
+        let seed = format!(
+            "voxy-mcp:{}:{seq}:{nanos}:{entropy:016x}",
+            std::process::id()
+        );
         let session_id = blake3::hash(seed.as_bytes()).to_hex()[..32].to_owned();
         let mut guard = self.sessions.lock().ok()?;
         if guard.len() >= MAX_SESSIONS {
@@ -425,6 +448,7 @@ struct ParsedRequest {
 
 fn handle_connection<H: McpHandler + 'static>(mut stream: TcpStream, state: Arc<ServerState<H>>) {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
     let _ = stream.set_nonblocking(false);
     let Ok(cloned) = stream.try_clone() else {
         return;
@@ -456,20 +480,86 @@ fn handle_connection<H: McpHandler + 'static>(mut stream: TcpStream, state: Arc<
     }
 }
 
-fn read_http_request<R: BufRead>(reader: &mut R) -> Result<ParsedRequest, (&'static str, String)> {
-    let mut request_line = String::new();
-    let n = reader.read_line(&mut request_line).map_err(|_| {
+/// A `SO_RCVTIMEO` expiry on a blocking socket surfaces as `WouldBlock`, not `TimedOut`, so both
+/// kinds mean the client stopped feeding the request in time. The connection handler only ever
+/// hands this path blocking readers, which is what makes the mapping sound.
+fn is_timeout(err: &io::Error) -> bool {
+    matches!(
+        err.kind(),
+        io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock
+    )
+}
+
+/// Fills `buf` before `deadline`. `read_exact` restarts the socket timeout on every byte, so a
+/// client dripping one byte per timeout is only bounded by a deadline checked inside the loop.
+/// The check runs before each blocking read, so one stalled read can still overrun by a single
+/// socket timeout: the bound is the deadline plus `SO_RCVTIMEO`, not the deadline alone.
+fn fill_before_deadline<R: BufRead>(
+    reader: &mut R,
+    buf: &mut [u8],
+    deadline: std::time::Instant,
+    timeout_msg: &'static str,
+    truncated_msg: &'static str,
+) -> Result<(), (&'static str, String)> {
+    let timeout = || {
+        (
+            "408 Request Timeout",
+            format!(r#"{{"error":"{timeout_msg}"}}"#),
+        )
+    };
+    let truncated = || {
         (
             "400 Bad Request",
-            r#"{"error":"bad request line"}"#.to_owned(),
+            format!(r#"{{"error":"{truncated_msg}"}}"#),
         )
-    })?;
-    if n == 0 || request_line.len() > 8192 {
-        return Err((
-            "400 Bad Request",
-            r#"{"error":"empty or oversized request line"}"#.to_owned(),
-        ));
+    };
+    let mut filled = 0usize;
+    while filled < buf.len() {
+        if std::time::Instant::now() > deadline {
+            return Err(timeout());
+        }
+        let want = (buf.len() - filled).min(64 * 1024);
+        match reader.read(&mut buf[filled..filled + want]) {
+            Ok(n) if n > 0 => filled += n,
+            Ok(_) => return Err(truncated()),
+            Err(ref err) if err.kind() == io::ErrorKind::Interrupted => {}
+            Err(ref err) if is_timeout(err) => return Err(timeout()),
+            Err(_) => return Err(truncated()),
+        }
     }
+    Ok(())
+}
+
+fn read_bounded_utf8_line<R: BufRead>(
+    reader: &mut R,
+    max_bytes: usize,
+    err_msg: &'static str,
+    deadline: std::time::Instant,
+) -> Result<(usize, String), (&'static str, String)> {
+    let mut raw = Vec::new();
+    let n = crate::stdio::read_bounded_line_with_limit(reader, &mut raw, max_bytes, Some(deadline))
+        .map_err(|err| {
+            if is_timeout(&err) {
+                (
+                    "408 Request Timeout",
+                    r#"{"error":"request timeout"}"#.to_owned(),
+                )
+            } else {
+                ("400 Bad Request", format!(r#"{{"error":"{err_msg}"}}"#))
+            }
+        })?;
+    if n == 0 || raw.len() > max_bytes {
+        return Err(("400 Bad Request", format!(r#"{{"error":"{err_msg}"}}"#)));
+    }
+    let s = String::from_utf8(raw)
+        .map_err(|_| ("400 Bad Request", format!(r#"{{"error":"{err_msg}"}}"#)))?;
+    Ok((n, s))
+}
+
+fn read_http_request<R: BufRead>(reader: &mut R) -> Result<ParsedRequest, (&'static str, String)> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    let (_, request_line) =
+        read_bounded_utf8_line(reader, 8192, "empty or oversized request line", deadline)?;
     let parts: Vec<&str> = request_line.split_whitespace().collect();
     if parts.len() < 2 {
         return Err((
@@ -478,8 +568,8 @@ fn read_http_request<R: BufRead>(reader: &mut R) -> Result<ParsedRequest, (&'sta
         ));
     }
     let path = parts[1].split('?').next().unwrap_or(parts[1]).to_owned();
-    let headers = read_headers(reader)?;
-    let body = read_body(reader, &headers)?;
+    let headers = read_headers(reader, deadline)?;
+    let body = read_body(reader, &headers, deadline)?;
     Ok(ParsedRequest {
         method: parts[0].to_ascii_uppercase(),
         path,
@@ -490,24 +580,26 @@ fn read_http_request<R: BufRead>(reader: &mut R) -> Result<ParsedRequest, (&'sta
 
 fn read_headers<R: BufRead>(
     reader: &mut R,
+    deadline: std::time::Instant,
 ) -> Result<HashMap<String, String>, (&'static str, String)> {
     let mut headers = HashMap::new();
     let mut bytes_read = 0usize;
     loop {
-        let mut line = String::new();
-        let n = reader.read_line(&mut line).map_err(|_| {
-            (
-                "400 Bad Request",
-                r#"{"error":"header read failed"}"#.to_owned(),
-            )
-        })?;
-        bytes_read += n;
-        if n == 0 || bytes_read > MAX_HEADER_BYTES {
+        if std::time::Instant::now() > deadline {
+            return Err((
+                "408 Request Timeout",
+                r#"{"error":"request header timeout"}"#.to_owned(),
+            ));
+        }
+        let rem = MAX_HEADER_BYTES.saturating_sub(bytes_read);
+        if rem == 0 {
             return Err((
                 "400 Bad Request",
                 r#"{"error":"invalid headers"}"#.to_owned(),
             ));
         }
+        let (n, line) = read_bounded_utf8_line(reader, rem, "invalid headers", deadline)?;
+        bytes_read += n;
         let trimmed = line.trim_end_matches(['\r', '\n']);
         if trimmed.is_empty() {
             return Ok(headers);
@@ -525,12 +617,19 @@ fn read_headers<R: BufRead>(
 fn read_body<R: BufRead>(
     reader: &mut R,
     headers: &HashMap<String, String>,
+    deadline: std::time::Instant,
 ) -> Result<Vec<u8>, (&'static str, String)> {
+    if std::time::Instant::now() > deadline {
+        return Err((
+            "408 Request Timeout",
+            r#"{"error":"request body timeout"}"#.to_owned(),
+        ));
+    }
     if headers
         .get("transfer-encoding")
         .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"))
     {
-        return read_chunked_body(reader);
+        return read_chunked_body(reader, deadline);
     }
     let len = headers
         .get("content-length")
@@ -548,27 +647,30 @@ fn read_body<R: BufRead>(
         ));
     }
     let mut body = vec![0u8; len];
-    if len > 0 {
-        reader.read_exact(&mut body).map_err(|_| {
-            (
-                "400 Bad Request",
-                r#"{"error":"truncated request body"}"#.to_owned(),
-            )
-        })?;
-    }
+    fill_before_deadline(
+        reader,
+        &mut body,
+        deadline,
+        "request body timeout",
+        "truncated request body",
+    )?;
     Ok(body)
 }
 
-fn read_chunked_body<R: BufRead>(reader: &mut R) -> Result<Vec<u8>, (&'static str, String)> {
+fn read_chunked_body<R: BufRead>(
+    reader: &mut R,
+    deadline: std::time::Instant,
+) -> Result<Vec<u8>, (&'static str, String)> {
     let mut out = Vec::new();
     loop {
-        let mut size_line = String::new();
-        if reader.read_line(&mut size_line).is_err() {
+        if std::time::Instant::now() > deadline {
             return Err((
-                "400 Bad Request",
-                r#"{"error":"invalid chunked body"}"#.to_owned(),
+                "408 Request Timeout",
+                r#"{"error":"chunked body timeout"}"#.to_owned(),
             ));
         }
+        let (_, size_line) =
+            read_bounded_utf8_line(reader, 1024, "invalid chunked body", deadline)?;
         let hex = size_line.trim().split(';').next().unwrap_or("");
         let size = usize::from_str_radix(hex, 16).map_err(|_| {
             (
@@ -577,8 +679,9 @@ fn read_chunked_body<R: BufRead>(reader: &mut R) -> Result<Vec<u8>, (&'static st
             )
         })?;
         if size == 0 {
-            let mut tail = String::new();
-            let _ = reader.read_line(&mut tail);
+            let mut tail = Vec::new();
+            let _ =
+                crate::stdio::read_bounded_line_with_limit(reader, &mut tail, 1024, Some(deadline));
             return Ok(out);
         }
         if out.len().saturating_add(size) > MAX_BODY_BYTES {
@@ -589,14 +692,21 @@ fn read_chunked_body<R: BufRead>(reader: &mut R) -> Result<Vec<u8>, (&'static st
         }
         let prev = out.len();
         out.resize(prev + size, 0);
-        if reader.read_exact(&mut out[prev..]).is_err() {
-            return Err((
-                "400 Bad Request",
-                r#"{"error":"truncated chunk"}"#.to_owned(),
-            ));
-        }
+        fill_before_deadline(
+            reader,
+            &mut out[prev..],
+            deadline,
+            "chunked body timeout",
+            "truncated chunk",
+        )?;
         let mut crlf = [0u8; 2];
-        let _ = reader.read_exact(&mut crlf);
+        let _ = fill_before_deadline(
+            reader,
+            &mut crlf,
+            deadline,
+            "chunked body timeout",
+            "truncated chunk",
+        );
     }
 }
 
@@ -605,6 +715,14 @@ fn validate_common_headers(req: &ParsedRequest) -> Option<(&'static str, String)
         return Some((
             "404 Not Found",
             r#"{"error":"endpoint not found"}"#.to_owned(),
+        ));
+    }
+    if let Some(host) = req.headers.get("host")
+        && !is_loopback_host_port(host)
+    {
+        return Some((
+            "403 Forbidden",
+            r#"{"error":"non-loopback Host rejected"}"#.to_owned(),
         ));
     }
     if let Some(origin) = req.headers.get("origin")
@@ -626,6 +744,41 @@ fn validate_common_headers(req: &ParsedRequest) -> Option<(&'static str, String)
     None
 }
 
+fn is_loopback_host_port(host_port: &str) -> bool {
+    let trimmed = host_port.trim();
+    if trimmed.is_empty() || trimmed.contains(['/', '?', '#', '@']) {
+        return false;
+    }
+    if let Some(rest) = trimmed.strip_prefix('[') {
+        let Some((ipv6, port_part)) = rest.split_once(']') else {
+            return false;
+        };
+        if !port_part.is_empty()
+            && port_part
+                .strip_prefix(':')
+                .is_none_or(|p| p.parse::<u16>().is_err())
+        {
+            return false;
+        }
+        return ipv6
+            .parse::<std::net::Ipv6Addr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    }
+    let host = match trimmed.split_once(':') {
+        Some((h, port)) => {
+            if port.parse::<u16>().is_err() {
+                return false;
+            }
+            h
+        }
+        None => trimmed,
+    };
+    host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .is_ok_and(|ip| ip.is_loopback())
+}
+
 fn is_loopback_origin(origin: &str) -> bool {
     let rest = origin
         .strip_prefix("http://")
@@ -633,11 +786,7 @@ fn is_loopback_origin(origin: &str) -> bool {
     let Some(host_port) = rest else {
         return false;
     };
-    if host_port.contains(['/', '?', '#', '@']) {
-        return false;
-    }
-    let host = host_port.split(':').next().unwrap_or("");
-    matches!(host, "127.0.0.1" | "localhost")
+    is_loopback_host_port(host_port)
 }
 
 fn accept_flags(req: &ParsedRequest) -> (bool, bool, bool) {
@@ -924,7 +1073,15 @@ fn handle_get<H: McpHandler>(
         .headers
         .get("last-event-id")
         .and_then(|v| v.parse::<u64>().ok());
-    let (replay, rx, _guard) = session.register_subscriber(last_event_id);
+    let Some((replay, rx, _guard)) = session.register_subscriber(last_event_id) else {
+        let _ = write_simple_response(
+            stream,
+            "429 Too Many Requests",
+            "application/json",
+            br#"{"error":"too many event streams for this session"}"#,
+        );
+        return;
+    };
     if write_sse_headers(stream, Some(&session.id)).is_err() {
         return;
     }
@@ -1031,4 +1188,328 @@ fn write_sse_event(stream: &mut TcpStream, event: &SseEvent) -> io::Result<()> {
         event.id, event.data
     )?;
     stream.flush()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        fill_before_deadline, read_body, read_bounded_utf8_line, read_chunked_body, read_headers,
+    };
+    use std::collections::HashMap;
+    use std::io::{self, BufRead, BufReader, Read};
+    use std::time::{Duration, Instant};
+
+    /// Hands over one byte per call, which is what a client dripping below the socket
+    /// read timeout looks like from the server side.
+    struct Drip {
+        data: &'static [u8],
+        at: usize,
+    }
+
+    impl Read for Drip {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            if self.at >= self.data.len() {
+                return Ok(0);
+            }
+            buf[0] = self.data[self.at];
+            self.at += 1;
+            Ok(1)
+        }
+    }
+
+    impl BufRead for Drip {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            Ok(&self.data[self.at..(self.at + 1).min(self.data.len())])
+        }
+
+        fn consume(&mut self, amt: usize) {
+            self.at += amt;
+        }
+    }
+
+    fn content_length(n: usize) -> HashMap<String, String> {
+        let mut headers = HashMap::new();
+        headers.insert("content-length".to_owned(), n.to_string());
+        headers
+    }
+
+    /// A deadline the reader must treat as already passed, without sleeping to make one.
+    fn expired() -> Instant {
+        Instant::now()
+            .checked_sub(Duration::from_millis(1))
+            .expect("host uptime exceeds one millisecond")
+    }
+
+    #[test]
+    fn an_expired_deadline_refuses_a_dripping_body() {
+        let mut reader = BufReader::new(Drip {
+            data: b"xxxxxxxxxxxxxxxx",
+            at: 0,
+        });
+        let (status, _) = read_body(&mut reader, &content_length(8), expired())
+            .expect_err("an expired deadline must stop the body read");
+        assert_eq!(status, "408 Request Timeout");
+    }
+
+    #[test]
+    fn a_dripping_body_inside_the_deadline_is_still_read() {
+        let mut reader = BufReader::new(Drip {
+            data: b"12345678",
+            at: 0,
+        });
+        let later = Instant::now() + Duration::from_secs(30);
+        assert_eq!(
+            read_body(&mut reader, &content_length(8), later).unwrap(),
+            b"12345678".to_vec()
+        );
+    }
+
+    #[test]
+    fn an_expired_deadline_refuses_a_header_without_a_line_feed() {
+        let mut reader = BufReader::new(Drip {
+            data: b"Host: 127.0.0.1",
+            at: 0,
+        });
+        let (status, _) = read_headers(&mut reader, expired())
+            .expect_err("a long dripped header line must not outlive the deadline");
+        assert_eq!(status, "408 Request Timeout");
+    }
+
+    #[test]
+    fn a_framed_request_inside_the_deadline_still_parses() {
+        let mut reader = BufReader::new(Drip {
+            data: b"Host: 127.0.0.1\r\n\r\n",
+            at: 0,
+        });
+        let later = Instant::now() + Duration::from_secs(30);
+        let headers = read_headers(&mut reader, later).expect("a framed header block must parse");
+        assert_eq!(headers.get("host").map(String::as_str), Some("127.0.0.1"));
+    }
+
+    #[test]
+    fn the_shared_line_reader_keeps_blocking_without_a_deadline() {
+        let mut reader = BufReader::new(Drip {
+            data: b"keep",
+            at: 0,
+        });
+        let mut out = Vec::new();
+        let read = crate::stdio::read_bounded_line_with_limit(&mut reader, &mut out, 16, None)
+            .expect("stdio has no absolute deadline");
+        assert_eq!(read, 4);
+        assert_eq!(out, b"keep");
+    }
+
+    /// A deadline that is still ahead when the fill starts, so only a check inside the loop can
+    /// catch a client that keeps the socket alive below the read timeout.
+    #[test]
+    fn the_fill_loop_checks_the_deadline_after_every_short_read() {
+        let mut reader = BufReader::new(SlowDrip {
+            data: b"xxxxxxxxxxxxxxxx",
+            at: 0,
+        });
+        let mut body = vec![0u8; 16];
+        let (status, msg) = fill_before_deadline(
+            &mut reader,
+            &mut body,
+            Instant::now() + Duration::from_millis(10),
+            "request body timeout",
+            "truncated request body",
+        )
+        .expect_err("a deadline that passes mid-fill must stop the loop");
+        assert_eq!(status, "408 Request Timeout");
+        assert!(
+            msg.contains("request body timeout"),
+            "the client must learn which phase timed out, got {msg}"
+        );
+    }
+
+    /// A blocking socket whose `SO_RCVTIMEO` fired reports `WouldBlock`; that is a timeout, and
+    /// must not be reported to the client as a malformed request.
+    #[test]
+    fn a_stalled_socket_reads_as_a_timeout_not_a_bad_request() {
+        struct Stalled;
+
+        impl Read for Stalled {
+            fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "resource temporarily unavailable",
+                ))
+            }
+        }
+
+        impl BufRead for Stalled {
+            fn fill_buf(&mut self) -> io::Result<&[u8]> {
+                Ok(&[])
+            }
+
+            fn consume(&mut self, _amt: usize) {}
+        }
+
+        let mut reader = BufReader::new(Stalled);
+        let mut body = vec![0u8; 4];
+        let (status, msg) = fill_before_deadline(
+            &mut reader,
+            &mut body,
+            Instant::now() + Duration::from_secs(30),
+            "request body timeout",
+            "truncated request body",
+        )
+        .expect_err("a timed out read must not look like a completed body");
+        assert_eq!(status, "408 Request Timeout");
+        assert!(
+            msg.contains("request body timeout"),
+            "the client must learn which phase timed out, got {msg}"
+        );
+    }
+
+    /// Byte-per-call reader that pauses, so a fixed deadline passes while the payload is still
+    /// incomplete. The pre-check at the top of the caller cannot be what stops it.
+    struct SlowDrip {
+        data: &'static [u8],
+        at: usize,
+    }
+
+    impl SlowDrip {
+        fn drip(&self) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    impl Read for SlowDrip {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            self.drip();
+            if self.at >= self.data.len() {
+                return Ok(0);
+            }
+            buf[0] = self.data[self.at];
+            self.at += 1;
+            Ok(1)
+        }
+    }
+
+    impl BufRead for SlowDrip {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            if self.at >= self.data.len() {
+                self.drip();
+            }
+            Ok(&self.data[self.at..(self.at + 1).min(self.data.len())])
+        }
+
+        fn consume(&mut self, amt: usize) {
+            self.at += amt;
+        }
+    }
+
+    /// `0xc8` announces a 200 byte payload, delivered two milliseconds per byte — long enough that
+    /// only a deadline inside the fill can end the read before the payload runs out.
+    const fn chunk_fixture() -> [u8; 205] {
+        let mut out = [0u8; 205];
+        out[0] = b'c';
+        out[1] = b'8';
+        out[2] = b'\r';
+        out[3] = b'\n';
+        let mut index = 4;
+        while index < out.len() {
+            out[index] = b'y';
+            index += 1;
+        }
+        out
+    }
+
+    const DRIPPING_CHUNK: &[u8] = &chunk_fixture();
+
+    #[test]
+    fn a_dripping_chunk_payload_stops_at_the_deadline() {
+        let mut reader = BufReader::new(SlowDrip {
+            data: DRIPPING_CHUNK,
+            at: 0,
+        });
+        let (status, _) =
+            read_chunked_body(&mut reader, Instant::now() + Duration::from_millis(50))
+                .expect_err("a chunk announced but never delivered must not hold the connection");
+        assert_eq!(status, "408 Request Timeout");
+    }
+
+    /// Sleeps in `fill_buf`, because the shared line reader reads through `BufRead` rather than
+    /// `Read` and a fast `fill_buf` would finish the line before any deadline can pass.
+    struct SlowLine {
+        data: &'static [u8],
+        at: usize,
+    }
+
+    impl Read for SlowLine {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let available = self.fill_buf()?;
+            let take = available.len().min(buf.len());
+            buf[..take].copy_from_slice(&available[..take]);
+            self.consume(take);
+            Ok(take)
+        }
+    }
+
+    impl BufRead for SlowLine {
+        fn fill_buf(&mut self) -> io::Result<&[u8]> {
+            std::thread::sleep(Duration::from_millis(2));
+            Ok(&self.data[self.at..(self.at + 1).min(self.data.len())])
+        }
+
+        fn consume(&mut self, amt: usize) {
+            self.at += amt;
+        }
+    }
+
+    /// The header line is the first place a dripping client can hold a worker, and it is read by
+    /// the shared line reader, so the deadline has to be checked inside that loop too.
+    #[test]
+    fn a_dripping_header_line_stops_at_the_deadline() {
+        let mut reader = SlowLine {
+            data: b"Host: 127.0.0.1:0 never terminated",
+            at: 0,
+        };
+        let (status, _) = read_bounded_utf8_line(
+            &mut reader,
+            8192,
+            "invalid headers",
+            Instant::now() + Duration::from_millis(10),
+        )
+        .expect_err("a header line that never ends must not hold the connection");
+        assert_eq!(status, "408 Request Timeout");
+    }
+
+    /// A blocking socket whose `SO_RCVTIMEO` fired reports `WouldBlock` out of `fill_buf`, so the
+    /// line reader must classify it as a timeout rather than as a malformed header.
+    #[test]
+    fn a_stalled_header_line_reads_as_a_timeout_not_a_bad_request() {
+        struct StalledFill;
+
+        impl Read for StalledFill {
+            fn read(&mut self, _buf: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "resource temporarily unavailable",
+                ))
+            }
+        }
+
+        impl BufRead for StalledFill {
+            fn fill_buf(&mut self) -> io::Result<&[u8]> {
+                Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "resource temporarily unavailable",
+                ))
+            }
+
+            fn consume(&mut self, _amt: usize) {}
+        }
+
+        let (status, _) = read_bounded_utf8_line(
+            &mut StalledFill,
+            8192,
+            "invalid headers",
+            Instant::now() + Duration::from_secs(30),
+        )
+        .expect_err("a stalled socket must not look like a malformed header");
+        assert_eq!(status, "408 Request Timeout");
+    }
 }

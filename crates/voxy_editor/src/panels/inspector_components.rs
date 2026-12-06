@@ -153,7 +153,9 @@ impl Panels {
                 Some(button)
             } else if !playing && member.schema == "editor.model-animation.v1" {
                 let token = marker_token;
-                if member.path == "/events" {
+                if member.path == "/clip_name" {
+                    Some(("Pick", Action::ClipPick(index)))
+                } else if member.path == "/events" {
                     Some(("Add", Action::MarkerAdd(token)))
                 } else if member.path.starts_with("/events/") && member.path.ends_with("/name") {
                     member
@@ -172,6 +174,14 @@ impl Panels {
                 } else {
                     None
                 }
+            } else if !playing
+                && member.schema == "editor.model-locomotion.v1"
+                && matches!(
+                    member.path.as_str(),
+                    "/idle" | "/moving" | "/rising" | "/falling"
+                )
+            {
+                Some(("Pick", Action::ClipPick(index)))
             } else {
                 None
             };
@@ -220,6 +230,16 @@ impl Panels {
                     "/offset/0" => "Follow offset X",
                     "/offset/1" => "Follow offset Y",
                     "/offset/2" => "Follow offset Z",
+                    _ => member.path.as_str(),
+                }
+            } else if member.schema == "editor.model-locomotion.v1" {
+                match member.path.as_str() {
+                    "/idle" => "State: Idle clip",
+                    "/moving" => "State: Moving clip",
+                    "/rising" => "State: Rising clip",
+                    "/falling" => "State: Falling clip",
+                    "/speed_threshold" => "Move threshold (m/s)",
+                    "/transition_seconds" => "State blend (s)",
                     _ => member.path.as_str(),
                 }
             } else if member.schema == "editor.model-animation.v1" {
@@ -347,6 +367,28 @@ impl Panels {
                 )?;
                 self.regions.push((rect, action));
             }
+        }
+        if !playing
+            && !self.retarget_draft
+            && object.components.contains_key("editor.model.v1")
+            && !object.components.contains_key("editor.model-part.v1")
+        {
+            let has_loco = object.components.contains_key("editor.model-locomotion.v1");
+            let label = if has_loco {
+                "Remove locomotion FSM"
+            } else {
+                "Add locomotion FSM"
+            };
+            let rect = [rx + 8., 635., right - 16., 23.];
+            Self::solid(batch, rect, size, [0.16, 0.24, 0.30, 1.0])?;
+            self.text(
+                batch,
+                label,
+                Vec2::new(rect[0] + 6., rect[1] + 16.),
+                rect[2] - 12.,
+                size,
+            )?;
+            self.regions.push((rect, Action::LocomotionToggle));
         }
         for (y, label, forward) in [
             (280.0, "Previous fields", false),

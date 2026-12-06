@@ -213,10 +213,10 @@ impl App {
     ) -> Result<(), Box<dyn std::error::Error>> {
         self.validate_authoring_document(&edited)?;
         let registry = self.authoring.authoring_project.registry.clone();
-        let metadata = {
+        let (canonical_edited, metadata) = {
             let history = self.authoring.history.as_ref().ok_or("missing history")?;
             if history.metadata().is_null() {
-                Value::Null
+                (edited, Value::Null)
             } else {
                 let snap: crate::prefab_authoring::AuthoredScene =
                     serde_json::from_value(history.metadata().clone())?;
@@ -246,18 +246,19 @@ impl App {
                         })
                     })?
                     .document;
-                serde_json::to_value(crate::prefab_authoring::AuthoredScene {
+                let meta = serde_json::to_value(crate::prefab_authoring::AuthoredScene {
                     source,
-                    expanded,
+                    expanded: expanded.clone(),
                     dependencies: snap.dependencies,
-                })?
+                })?;
+                (expanded, meta)
             }
         };
         let history = self.authoring.history.as_mut().ok_or("missing history")?;
         if metadata.is_null() {
-            history.commit(edited, &registry)?;
+            history.commit(canonical_edited, &registry)?;
         } else {
-            history.commit_with_metadata(edited, metadata, &registry)?;
+            history.commit_with_metadata(canonical_edited, metadata, &registry)?;
         }
         self.restore_authoring()?;
         self.update_edit_title();

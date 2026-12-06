@@ -39,20 +39,20 @@ pub(super) struct DeriveContext<'a> {
     pub(super) token: &'a CancelToken,
 }
 
-fn halo_position(pos: ChunkPos, index: usize) -> ChunkPos {
+fn halo_position(pos: ChunkPos, index: usize) -> Option<ChunkPos> {
     let offset = HALO_OFFSETS[index];
-    ChunkPos {
-        x: pos.x + i64::from(offset.dx),
-        y: pos.y + i64::from(offset.dy),
-        z: pos.z + i64::from(offset.dz),
-    }
+    Some(ChunkPos {
+        x: pos.x.checked_add(i64::from(offset.dx))?,
+        y: pos.y.checked_add(i64::from(offset.dy))?,
+        z: pos.z.checked_add(i64::from(offset.dz))?,
+    })
 }
 
 fn halo_snapshots(
     pos: ChunkPos,
     fetch: &impl Fn(ChunkPos) -> Option<ChunkSnapshot>,
 ) -> [Option<ChunkSnapshot>; 26] {
-    std::array::from_fn(|index| fetch(halo_position(pos, index)))
+    std::array::from_fn(|index| halo_position(pos, index).and_then(fetch))
 }
 
 fn mesh_stamp_from_halo(

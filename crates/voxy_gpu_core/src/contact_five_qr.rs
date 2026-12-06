@@ -178,46 +178,78 @@ impl ExperimentalFiveQrInput {
         )
     }
     pub fn candidate(&self, bytes: &[u8]) -> Result<ExperimentalFiveQrReadback, JointDotError> {
+        self.decode(bytes, true)
+    }
+
+    /// Validate all records while retaining only coordinates and reactions.
+    /// The simulation caches factor bytes directly from the admitted snapshot.
+    ///
+    /// # Errors
+    /// Rejects the same invalid headers, inputs and factor records as `candidate`.
+    pub fn solution(
+        &self,
+        bytes: &[u8],
+    ) -> Result<(Vec<ExperimentalFiveQrValue>, Vec<ExperimentalFiveQrValue>), JointDotError> {
+        let output = self.decode(bytes, false)?;
+        Ok((output.coordinates, output.reactions))
+    }
+
+    fn decode(
+        &self,
+        bytes: &[u8],
+        keep_factors: bool,
+    ) -> Result<ExperimentalFiveQrReadback, JointDotError> {
         if bytes.len() != self.bytes().len() {
             return Err(JointDotError::Output);
         }
-        let words = bytes
-            .chunks_exact(4)
-            .map(|v| u32::from_le_bytes(v.try_into().unwrap()))
-            .collect::<Vec<_>>();
+        // Mapped GPU storage is aligned. Decode its words in place when the
+        // native layout matches the little-endian packet; snapshots from a
+        // byte stream may start at an unaligned offset.
+        let decoded;
+        let words: &[u32] = if cfg!(target_endian = "little")
+            && let Ok(words) = bytemuck::try_cast_slice(bytes)
+        {
+            words
+        } else {
+            decoded = bytes
+                .chunks_exact(4)
+                .map(|v| u32::from_le_bytes(v.try_into().unwrap()))
+                .collect::<Vec<_>>();
+            &decoded
+        };
         if words[6] != 0
             || words[7] as usize != self.steps()
             || (0..self.input_end).any(|i| i != 6 && i != 7 && words[i] != self.words[i])
         {
             return Err(JointDotError::Output);
         }
-        let read =
-            |start: usize, count: usize| -> Result<Vec<ExperimentalFiveQrValue>, JointDotError> {
-                words[start..start + count * VALUE]
-                    .chunks_exact(VALUE)
-                    .map(|v| {
-                        let parts: [u32; 5] = v[..5].try_into().unwrap();
-                        let error = f32::from_bits(v[6]);
-                        if v[7] != 1
-                            || parts.iter().any(|&w| !f32::from_bits(w).is_finite())
-                            || !error.is_finite()
-                            || error < 0.
-                        {
-                            return Err(JointDotError::Output);
-                        }
-                        Ok(ExperimentalFiveQrValue {
-                            words: parts,
-                            exponent: v[5] as i32,
-                            error_bound: error,
-                        })
-                    })
-                    .collect()
-            };
+        let read = |start: usize, count: usize, keep: bool| {
+            let mut values = Vec::with_capacity(if keep { count } else { 0 });
+            for record in words[start..start + count * VALUE].chunks_exact(VALUE) {
+                let parts: [u32; 5] = record[..5].try_into().unwrap();
+                let error = f32::from_bits(record[6]);
+                if record[7] != 1
+                    || parts.iter().any(|&w| !f32::from_bits(w).is_finite())
+                    || !error.is_finite()
+                    || error < 0.
+                {
+                    return Err(JointDotError::Output);
+                }
+                if keep {
+                    values.push(ExperimentalFiveQrValue {
+                        words: parts,
+                        exponent: record[5] as i32,
+                        error_bound: error,
+                    });
+                }
+            }
+            Ok(values)
+        };
         Ok(ExperimentalFiveQrReadback {
-            coordinates: read(self.state, self.width)?,
-            reactions: read(self.reaction, self.rows)?,
-            basis: read(self.q, self.rows * self.width)?,
-            triangular: read(self.r, self.rows * self.rows)?,
+            coordinates: read(self.state, self.width, true)?,
+            reactions: read(self.reaction, self.rows, true)?,
+            basis: read(self.q, self.rows * self.width, keep_factors)?,
+            triangular: read(self.r, self.rows * self.rows, keep_factors)?,
         })
     }
 }
@@ -290,11 +322,31 @@ mod tests {
             words[at] = 1f32.to_bits();
             words[at + 7] = 1;
         }
-        assert!(input.candidate(bytemuck::cast_slice(&words)).is_ok());
-        for i in [0, 1, 4, 5, 8, HEADER, input.state + 7] {
+        let bytes = bytemuck::cast_slice(&words);
+        let aligned = input.candidate(bytes).unwrap();
+        let mut storage = vec![0_u32; words.len() + 1];
+        let unaligned = &mut bytemuck::cast_slice_mut(&mut storage)[1..=bytes.len()];
+        unaligned.copy_from_slice(bytes);
+        let copied = input.candidate(unaligned).unwrap();
+        assert_eq!(copied.coordinates[0].words, aligned.coordinates[0].words);
+        let (coordinates, reactions) = input.solution(bytes).unwrap();
+        assert_eq!(coordinates[0].words, aligned.coordinates[0].words);
+        assert_eq!(reactions[0].words, aligned.reactions[0].words);
+        for i in [
+            0,
+            1,
+            4,
+            5,
+            8,
+            HEADER,
+            input.q + 7,
+            input.r + 7,
+            input.state + 7,
+        ] {
             let mut bad = words.clone();
             bad[i] ^= 1;
             assert!(input.candidate(bytemuck::cast_slice(&bad)).is_err());
+            assert!(input.solution(bytemuck::cast_slice(&bad)).is_err());
         }
         assert!(
             ExperimentalFiveQrInput::new(&[vec![[1., 0.]], vec![[2., 0.]]], &[1., 2.], 1e-14)

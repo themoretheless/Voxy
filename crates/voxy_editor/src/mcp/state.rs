@@ -70,7 +70,7 @@ impl std::fmt::Debug for HeadlessGpu {
 pub(crate) struct EngineState {
     pub registry: Arc<ComponentRegistry>,
     pub project: Option<ProjectSession>,
-    pub play: Option<PlayWorker>,
+    pub play: Option<Arc<PlayWorker>>,
     pub latest_render: Option<RenderedFrame>,
     pub gpu: Option<HeadlessGpu>,
     pub capture_seq: u64,
@@ -102,7 +102,7 @@ impl EngineState {
 
     pub(crate) fn require_play(&self) -> Result<&PlayWorker, String> {
         self.play
-            .as_ref()
+            .as_deref()
             .ok_or_else(|| "no play session running (call play_start first)".to_owned())
     }
 }

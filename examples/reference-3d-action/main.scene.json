@@ -1,0 +1,422 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "sun",
+      "parent": null,
+      "name": "SunLight",
+      "active": true,
+      "translation": [
+        0.0,
+        8.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.light.v1": {
+          "direction": [
+            0.45,
+            0.85,
+            0.55
+          ],
+          "intensity": 1.1
+        },
+        "editor.directional-shadow.v1": {
+          "enabled": true,
+          "center": [
+            0.0,
+            0.5,
+            0.0
+          ],
+          "extent": [
+            18.0,
+            18.0,
+            24.0
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "resolution": 1024,
+          "bias": 0.0005,
+          "filter": "pcf3x3"
+        },
+        "game.audio-bus.v1": {
+          "bus": 0,
+          "gain": 0.85
+        }
+      }
+    },
+    {
+      "id": "arena-floor",
+      "parent": null,
+      "name": "ArenaFloor",
+      "active": true,
+      "translation": [
+        0.0,
+        -0.2,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "floor-mesh",
+        "editor.material.v1": {
+          "tint": [
+            0.22,
+            0.26,
+            0.32,
+            1.0
+          ],
+          "lit": true
+        },
+        "game.box.v1": {
+          "half_extents": [
+            8.0,
+            0.2,
+            8.0
+          ]
+        }
+      }
+    },
+    {
+      "id": "hero",
+      "parent": null,
+      "name": "HeroRunner",
+      "active": true,
+      "translation": [
+        0.0,
+        0.51,
+        2.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "hero-mesh",
+        "editor.material.v1": {
+          "tint": [
+            0.25,
+            0.78,
+            0.96,
+            1.0
+          ],
+          "lit": true
+        },
+        "editor.opaque-shadow-caster.v1": {
+          "enabled": true
+        },
+        "game.character.v1": {
+          "half_extents": [
+            0.3,
+            0.5,
+            0.3
+          ],
+          "speed": 4.5,
+          "gravity": -14.0,
+          "jump_speed": 6.0
+        },
+        "game.audio-listener.v1": {}
+      }
+    },
+    {
+      "id": "arena-scout",
+      "parent": null,
+      "name": "ArenaScout",
+      "active": true,
+      "translation": [
+        1.0,
+        0.51,
+        3.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "hero-mesh",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            0.65,
+            0.18,
+            1.0
+          ],
+          "lit": true
+        },
+        "editor.opaque-shadow-caster.v1": {
+          "enabled": true
+        },
+        "game.character.v1": {
+          "half_extents": [
+            0.3,
+            0.5,
+            0.3
+          ],
+          "speed": 4.5,
+          "gravity": -14.0,
+          "jump_speed": 6.0
+        },
+        "game.npc-destination.v1": {
+          "origin": [
+            0.75,
+            2.75
+          ],
+          "cells": [
+            5,
+            3
+          ],
+          "cell_size": 0.5,
+          "floor_y": [
+            -0.1,
+            0.15
+          ],
+          "max_step_height": 0.02,
+          "max_slope_tan": 0.6,
+          "min_clearance": 1.0,
+          "goal": [
+            3.0,
+            3.0
+          ]
+        }
+      }
+    },
+    {
+      "id": "follow-cam",
+      "parent": null,
+      "name": "ArenaCamera",
+      "active": true,
+      "translation": [
+        0.0,
+        3.0,
+        6.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.camera.v1": {
+          "legacy": false,
+          "perspective": true,
+          "target": [
+            0.0,
+            0.6,
+            2.0
+          ],
+          "distance": 6.5,
+          "yaw": 0.25,
+          "pitch": 0.42
+        },
+        "game.follow-camera.v1": {
+          "target": "hero",
+          "offset": [
+            0.0,
+            0.5,
+            0.0
+          ],
+          "half_life": 0.12
+        }
+      }
+    },
+    {
+      "id": "moving-shuttle",
+      "parent": null,
+      "name": "MovingShuttle",
+      "active": true,
+      "translation": [
+        2.8,
+        0.45,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "platform-mesh",
+        "editor.material.v1": {
+          "tint": [
+            0.35,
+            0.85,
+            0.52,
+            1.0
+          ],
+          "lit": true
+        },
+        "game.box.v1": {
+          "half_extents": [
+            1.2,
+            0.15,
+            1.2
+          ]
+        },
+        "game.kinematic-body.v1": {
+          "velocity_m_s": [
+            0.0,
+            0.0,
+            -0.8
+          ]
+        }
+      }
+    },
+    {
+      "id": "goal-beacon",
+      "parent": null,
+      "name": "GoalBeacon",
+      "active": true,
+      "translation": [
+        0.0,
+        0.9,
+        0.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "beacon-mesh",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            0.84,
+            0.22,
+            1.0
+          ],
+          "lit": true
+        },
+        "game.angular-motion.v1": {
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "radians_per_second": 2.4
+        },
+        "game.box-trigger.v1": {
+          "half_extents": [
+            0.9,
+            1.0,
+            0.9
+          ]
+        },
+        "game.audio-source.v1": {
+          "asset": "pulse-sfx",
+          "bus": 0,
+          "gain": 0.6,
+          "looping": true,
+          "spatial": true,
+          "near": 1.0,
+          "far": 12.0
+        }
+      }
+    },
+    {
+      "id": "hud-advance-btn",
+      "parent": null,
+      "name": "AdvanceButton",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.03,
+            0.03
+          ],
+          "size": [
+            0.22,
+            0.08
+          ],
+          "color": [
+            0.18,
+            0.68,
+            0.42,
+            0.92
+          ],
+          "layer": 1,
+          "enabled": true,
+          "action": "voxy.scene.load:victory.scene.json"
+        }
+      }
+    }
+  ],
+  "instances": [
+    {
+      "id": "west-obstacle",
+      "asset": "obstacle-prefab",
+      "parent": null,
+      "overrides": {}
+    }
+  ]
+}

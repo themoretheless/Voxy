@@ -164,9 +164,17 @@ pub(crate) fn capture_payload(
         snapshot
             .source
             .capture_edits(&baseline, &document, registry, scene_limits::OBJECTS)?;
+    let expanded =
+        source
+            .expand(registry, scene_limits::PREFABS, |asset| {
+                snapshot.dependencies.get(asset).cloned().ok_or_else(|| {
+                    DocumentError::Invalid(format!("missing historical prefab {asset}"))
+                })
+            })?
+            .document;
     Ok(AutosavePayload::Composed {
         source,
-        expanded: document,
+        expanded,
         dependencies: snapshot.dependencies,
     })
 }
@@ -193,6 +201,20 @@ pub(crate) fn remove_journal(scene_path: &Path) -> Result<bool, String> {
             journal_path.display()
         )),
     }
+}
+
+fn scenes_equivalent_modulo_order(lhs: &SceneDocument, rhs: &SceneDocument) -> bool {
+    if lhs == rhs {
+        return true;
+    }
+    if lhs.version != rhs.version || lhs.objects.len() != rhs.objects.len() {
+        return false;
+    }
+    let lhs_map: std::collections::BTreeMap<&ObjectId, &voxy_scene::SceneObject> =
+        lhs.objects.iter().map(|obj| (&obj.id, obj)).collect();
+    let rhs_map: std::collections::BTreeMap<&ObjectId, &voxy_scene::SceneObject> =
+        rhs.objects.iter().map(|obj| (&obj.id, obj)).collect();
+    lhs_map.len() == lhs.objects.len() && lhs_map == rhs_map
 }
 
 pub(crate) fn inspect_journal(
@@ -248,7 +270,7 @@ pub(crate) fn inspect_journal(
                     })
                 })
                 .map_err(|e| format!("expand autosave prefab scene: {e}"))?;
-            if &reexpanded.document != expanded {
+            if !scenes_equivalent_modulo_order(&reexpanded.document, expanded) {
                 return Err("autosave composed scene does not match expanded snapshot".into());
             }
             expanded
@@ -408,6 +430,26 @@ impl App {
         let Some(recovery) = self.authoring.autosave.pending_recovery.take() else {
             return Err("no pending crash recovery journal".into());
         };
+        if !recovery.base_matches_disk {
+            self.authoring.autosave.pending_recovery = Some(recovery);
+            return Err(
+                "scene file changed on disk since crash autosave; back up disk changes or click Discard"
+                    .into(),
+            );
+        }
+        // `base_matches_disk` is a detect-time snapshot. Re-check the live file so
+        // recovering cannot overwrite scene edits saved after the journal was detected.
+        if let Some(scene_path) = self.authoring.scene_path.clone() {
+            let digest = file_blake3_hex(&scene_path, scene_limits::DOCUMENT_BYTES)
+                .map_err(EditorError::from)?;
+            if digest != recovery.journal.base_scene_blake3 {
+                self.authoring.autosave.pending_recovery = Some(recovery);
+                return Err(
+                    "scene file changed on disk since crash autosave; back up disk changes or click Discard"
+                        .into(),
+                );
+            }
+        }
         let result = (|| -> Result<(), Box<dyn std::error::Error>> {
             let registry = self.authoring.authoring_project.registry.clone();
             let document = recovery.document().clone();
@@ -482,32 +524,40 @@ impl App {
 
     pub(crate) fn autosave_notice(&self) -> Option<panels::ResourceNotice> {
         if let Some(recovery) = &self.authoring.autosave.pending_recovery {
-            let detail = if recovery.base_matches_disk {
-                format!(
-                    "Unsaved session found ({} objects{})",
-                    recovery.object_count(),
-                    if recovery.is_prefab_composed() {
-                        ", prefab"
-                    } else {
-                        ""
-                    }
+            let (detail, action_hint, allow_recover) = if recovery.base_matches_disk {
+                (
+                    format!(
+                        "Unsaved session found ({} objects{})",
+                        recovery.object_count(),
+                        if recovery.is_prefab_composed() {
+                            ", prefab"
+                        } else {
+                            ""
+                        }
+                    ),
+                    "Click Recover (or F11) to restore, or Discard",
+                    true,
                 )
             } else {
-                format!(
-                    "Disk file changed since autosave ({} objects)",
-                    recovery.object_count()
+                (
+                    format!(
+                        "Disk file changed since autosave ({} objects)",
+                        recovery.object_count()
+                    ),
+                    "Back up disk changes or click Discard to clear stale journal",
+                    false,
                 )
             };
             return Some(panels::ResourceNotice {
                 lines: [
                     format!("Crash recovery: {}", recovery.journal.scene_file_name),
                     detail,
-                    "Click Recover (or F11) to restore, or Discard".into(),
+                    action_hint.into(),
                 ],
                 retry: false,
                 relink: false,
                 editing: false,
-                recovery: true,
+                recovery: allow_recover,
                 discard_recovery: true,
             });
         }
@@ -667,5 +717,91 @@ mod tests {
         assert!(!autosave_path_for(&main_scene).exists());
         assert!(with_corrupt.authoring.autosave.recovery_error.is_none());
         with_corrupt.stop_workers().unwrap();
+    }
+
+    #[test]
+    fn composed_prefab_with_local_duplicate_recovers_and_rejects_stale_disk_overwrite() {
+        let temp = crate::project_prefab_tests::Temp::new();
+        let proj = crate::project::create(&temp.0.join("proj"), "AutosaveOrder").unwrap();
+        let root = temp.0.join("proj");
+        std::fs::write(
+            root.join("assets.json"),
+            r#"{"version":1,"assets":[{"asset":"prop","source":"prop.prefab"}]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("prop.prefab"),
+            serde_json::to_string_pretty(&serde_json::json!({
+                "version": 1,
+                "objects": [{
+                    "id": "root",
+                    "parent": null,
+                    "name": "Prop Root",
+                    "active": true,
+                    "translation": [0.0, 0.0, 0.0],
+                    "rotation": [0.0, 0.0, 0.0, 1.0],
+                    "scale": [1.0, 1.0, 1.0],
+                    "components": {}
+                }],
+                "instances": []
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let main_scene = root.join("main.scene.json");
+        std::fs::write(
+            &main_scene,
+            serde_json::to_string_pretty(&serde_json::json!({
+                "version": 1,
+                "objects": [],
+                "instances": [{
+                    "id": "inst-1",
+                    "asset": "prop",
+                    "parent": null,
+                    "overrides": {}
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        {
+            let mut app = App::from_project(&proj).unwrap();
+            app.authoring.autosave.interval = Duration::ZERO;
+            // Duplicate creates a local scene object appended AFTER the prefab instance node.
+            app.edit_key(KeyCode::KeyD).unwrap();
+            assert_eq!(app.instances.len(), 2);
+            app.tick().unwrap();
+            assert!(autosave_path_for(&main_scene).is_file());
+            app.stop_workers().unwrap();
+        }
+
+        // Reopen with clean disk file: journal must NOT be flagged corrupt!
+        let mut reopened = App::from_project(&proj).unwrap();
+        assert!(reopened.authoring.autosave.recovery_error.is_none());
+        assert!(reopened.authoring.autosave.pending_recovery.is_some());
+        reopened.recover_autosave().unwrap();
+        assert_eq!(reopened.instances.len(), 2);
+        reopened.stop_workers().unwrap();
+
+        // Now modify main.scene.json externally so base_matches_disk becomes false.
+        let disk_before = std::fs::read_to_string(&main_scene).unwrap();
+        std::fs::write(&main_scene, format!("{disk_before}\n")).unwrap();
+        let mut stale = App::from_project(&proj).unwrap();
+        assert!(
+            stale
+                .authoring
+                .autosave
+                .pending_recovery
+                .as_ref()
+                .is_some_and(|r| !r.base_matches_disk)
+        );
+        let notice = stale.selected_model_notice().unwrap();
+        assert!(!notice.recovery && notice.discard_recovery);
+        assert!(stale.recover_autosave().is_err());
+        assert!(stale.authoring.autosave.pending_recovery.is_some());
+        stale.discard_autosave().unwrap();
+        assert!(!autosave_path_for(&main_scene).exists());
+        stale.stop_workers().unwrap();
     }
 }

@@ -182,7 +182,7 @@ impl VulkanExportBuffer {
         }
         self.external = true;
         #[cfg(target_os = "linux")]
-        {
+        let exported: Result<File, Error> = (|| {
             let fd = unsafe {
                 self.exporter.get_memory_fd(
                     &vk::MemoryGetFdInfoKHR::default()
@@ -191,9 +191,9 @@ impl VulkanExportBuffer {
                 )?
             };
             Ok(unsafe { File::from_raw_fd(fd) })
-        }
+        })();
         #[cfg(target_os = "windows")]
-        {
+        let exported: Result<File, Error> = (|| {
             let handle = unsafe {
                 self.exporter.get_memory_win32_handle(
                     &vk::MemoryGetWin32HandleInfoKHR::default()
@@ -207,7 +207,13 @@ impl VulkanExportBuffer {
             // SAFETY: Vulkan returned an owned NT handle. File closes it exactly
             // once; the CUDA importer retains it for the full Win32 import lifetime.
             Ok(unsafe { File::from_raw_handle(handle as std::os::windows::io::RawHandle) })
+        })();
+        if exported.is_err() {
+            if unsafe { self.transition(false) }.is_ok() {
+                self.external = false;
+            }
         }
+        exported
     }
     /// # Safety
     /// External writes must have completed and all CUDA imports/mappings must

@@ -84,7 +84,7 @@ fn build_host_registrations<H: McpHandler + 'static>(
     ));
     register_mcp_hosts(&mut regs, tracker, rush_cancel);
     register_stash_hosts(&mut regs, tracker, rush_cancel);
-    register_json_hosts(&mut regs);
+    register_json_hosts(&mut regs, tracker, rush_cancel);
     let t = tracker.clone();
     regs.push(HostRegistration::new(
         "log_msg",
@@ -187,17 +187,29 @@ fn register_mcp_hosts<H: McpHandler + 'static>(
     ));
 }
 
+fn check_rush_alive<H: McpHandler>(
+    tracker: &Rc<RefCell<ExecTracker<H>>>,
+    cancel: &CancellationToken,
+) -> Result<(), String> {
+    if let Err(err) = tracker.borrow().check_alive() {
+        cancel.cancel();
+        return Err(err);
+    }
+    Ok(())
+}
+
 fn register_stash_hosts<H: McpHandler + 'static>(
     regs: &mut Vec<HostRegistration>,
     tracker: &Rc<RefCell<ExecTracker<H>>>,
-    _rush_cancel: &CancellationToken,
+    rush_cancel: &CancellationToken,
 ) {
-    let t = tracker.clone();
+    let (t, c) = (tracker.clone(), rush_cancel.clone());
     regs.push(HostRegistration::new(
         "stash_put",
         vec![ValueType::String, ValueType::String],
         ValueType::String,
         move |args, _| {
+            check_rush_alive(&t, &c)?;
             let (RushVal::String(key), RushVal::String(raw_val)) = (&args[0], &args[1]) else {
                 return Err("expected (key, json_str)".to_owned());
             };
@@ -210,12 +222,13 @@ fn register_stash_hosts<H: McpHandler + 'static>(
         },
     ));
 
-    let t = tracker.clone();
+    let (t, c) = (tracker.clone(), rush_cancel.clone());
     regs.push(HostRegistration::new(
         "stash_get",
         vec![ValueType::String],
         ValueType::String,
         move |args, _| {
+            check_rush_alive(&t, &c)?;
             let RushVal::String(key) = &args[0] else {
                 return Err("expected key".to_owned());
             };
@@ -226,12 +239,13 @@ fn register_stash_hosts<H: McpHandler + 'static>(
         },
     ));
 
-    let t = tracker.clone();
+    let (t, c) = (tracker.clone(), rush_cancel.clone());
     regs.push(HostRegistration::new(
         "stash_list",
         vec![],
         ValueType::String,
         move |_, _| {
+            check_rush_alive(&t, &c)?;
             let entries = t.borrow_mut().stash_list()?;
             serde_json::to_string(&entries)
                 .map_err(|e| e.to_string())
@@ -239,12 +253,13 @@ fn register_stash_hosts<H: McpHandler + 'static>(
         },
     ));
 
-    let t = tracker.clone();
+    let (t, c) = (tracker.clone(), rush_cancel.clone());
     regs.push(HostRegistration::new(
         "stash_delete",
         vec![ValueType::String],
         ValueType::Bool,
         move |args, _| {
+            check_rush_alive(&t, &c)?;
             let RushVal::String(key) = &args[0] else {
                 return Err("expected key".to_owned());
             };
@@ -252,24 +267,31 @@ fn register_stash_hosts<H: McpHandler + 'static>(
         },
     ));
 
-    let t = tracker.clone();
+    let (t, c) = (tracker.clone(), rush_cancel.clone());
     regs.push(HostRegistration::new(
         "stash_clear",
         vec![],
         ValueType::Number,
         move |_, _| {
+            check_rush_alive(&t, &c)?;
             let count = t.borrow_mut().stash_clear()?;
             Ok(RushVal::Number(count as f64))
         },
     ));
 }
 
-fn register_json_hosts(regs: &mut Vec<HostRegistration>) {
+fn register_json_hosts<H: McpHandler + 'static>(
+    regs: &mut Vec<HostRegistration>,
+    tracker: &Rc<RefCell<ExecTracker<H>>>,
+    rush_cancel: &CancellationToken,
+) {
+    let (t, c) = (tracker.clone(), rush_cancel.clone());
     regs.push(HostRegistration::new(
         "json_get",
         vec![ValueType::String, ValueType::String],
         ValueType::String,
-        |args, _| {
+        move |args, _| {
+            check_rush_alive(&t, &c)?;
             let (RushVal::String(raw), RushVal::String(ptr)) = (&args[0], &args[1]) else {
                 return Err("expected (json_str, pointer)".to_owned());
             };
@@ -281,11 +303,13 @@ fn register_json_hosts(regs: &mut Vec<HostRegistration>) {
             }))
         },
     ));
+    let (t, c) = (tracker.clone(), rush_cancel.clone());
     regs.push(HostRegistration::new(
         "json_num",
         vec![ValueType::String, ValueType::String],
         ValueType::Number,
-        |args, _| {
+        move |args, _| {
+            check_rush_alive(&t, &c)?;
             let (RushVal::String(raw), RushVal::String(ptr)) = (&args[0], &args[1]) else {
                 return Err("expected (json_str, pointer)".to_owned());
             };
@@ -297,11 +321,13 @@ fn register_json_hosts(regs: &mut Vec<HostRegistration>) {
                 .map(RushVal::Number)
         },
     ));
+    let (t, c) = (tracker.clone(), rush_cancel.clone());
     regs.push(HostRegistration::new(
         "json_bool",
         vec![ValueType::String, ValueType::String],
         ValueType::Bool,
-        |args, _| {
+        move |args, _| {
+            check_rush_alive(&t, &c)?;
             let (RushVal::String(raw), RushVal::String(ptr)) = (&args[0], &args[1]) else {
                 return Err("expected (json_str, pointer)".to_owned());
             };
@@ -313,11 +339,13 @@ fn register_json_hosts(regs: &mut Vec<HostRegistration>) {
                 .map(RushVal::Bool)
         },
     ));
+    let (t, c) = (tracker.clone(), rush_cancel.clone());
     regs.push(HostRegistration::new(
         "json_len",
         vec![ValueType::String, ValueType::String],
         ValueType::Number,
-        |args, _| {
+        move |args, _| {
+            check_rush_alive(&t, &c)?;
             let (RushVal::String(raw), RushVal::String(ptr)) = (&args[0], &args[1]) else {
                 return Err("expected (json_str, pointer)".to_owned());
             };

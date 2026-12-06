@@ -1,12 +1,13 @@
 //! Request execution context: cancellation, progress, logging, subscriptions, and client calls.
 
+use crate::code_mode::SessionStash;
 use crate::types::{ClientCapabilities, LogLevel, Root};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::{
-    Arc, Mutex,
-    atomic::{AtomicU64, Ordering},
+    Arc, Mutex, OnceLock,
+    atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc,
 };
 use std::time::Duration;
@@ -53,9 +54,11 @@ impl OutboundSink for NoopSink {
 pub struct SessionControls {
     log_level: Mutex<Option<LogLevel>>,
     subscriptions: Mutex<BTreeSet<String>>,
-    list_changed_opt_in: std::sync::atomic::AtomicBool,
+    list_changed_opt_in: AtomicBool,
+    standalone: AtomicBool,
     client_caps: Mutex<ClientCapabilities>,
     client_req_seq: AtomicU64,
+    stash: OnceLock<Arc<SessionStash>>,
 }
 
 impl SessionControls {
@@ -126,6 +129,14 @@ impl SessionControls {
         let seq = self.client_req_seq.fetch_add(1, Ordering::Relaxed) + 1;
         Value::String(format!("voxy-srv-{seq}"))
     }
+
+    #[must_use]
+    pub fn stash_or_fork(&self, seed: &Arc<SessionStash>) -> Arc<SessionStash> {
+        if self.standalone.load(Ordering::Acquire) {
+            return Arc::clone(seed);
+        }
+        Arc::clone(self.stash.get_or_init(|| Arc::new(seed.fork_snapshot())))
+    }
 }
 
 #[derive(Clone)]
@@ -163,12 +174,19 @@ impl RequestContext {
 
     #[must_use]
     pub fn standalone() -> Self {
+        let controls = SessionControls::new();
+        controls.standalone.store(true, Ordering::Release);
         Self::new(
-            Arc::new(SessionControls::new()),
+            Arc::new(controls),
             Arc::new(NoopSink),
             CancelToken::new(),
             None,
         )
+    }
+
+    #[must_use]
+    pub fn session_stash(&self, seed: &Arc<SessionStash>) -> Arc<SessionStash> {
+        self.controls.stash_or_fork(seed)
     }
 
     #[must_use]

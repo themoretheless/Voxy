@@ -52,7 +52,7 @@ impl App {
                 ));
                 return;
             }
-            if self.audio.is_pending() {
+            if self.audio.is_pending() && self.play.playing.is_none() {
                 window.set_title("Voxy — preparing audio; F6 cancels play");
                 return;
             }

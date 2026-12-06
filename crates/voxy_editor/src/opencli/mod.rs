@@ -144,7 +144,29 @@ fn run_rpc_subcommand(tail: &[String]) -> Result<Value, (i32, &'static str, Stri
     }
     let domain = &tail[0];
     let short_or_full = &tail[1];
-    let flags = tokenize_flags(&tail[2..], GLOBAL_BOOL_FLAGS).map_err(|m| (2, "USAGE_ERROR", m))?;
+    let mut dynamic_bools: Vec<String> =
+        GLOBAL_BOOL_FLAGS.iter().map(|s| (*s).to_owned()).collect();
+    if let Ok(server) = crate::mcp::EngineMcpServer::new(None, None) {
+        let normalized = short_or_full.replace('-', "_");
+        let prefixed = format!("{domain}_{normalized}");
+        for tool in voxy_mcp::McpHandler::list_tools(&server) {
+            if (tool.name == *short_or_full || tool.name == normalized || tool.name == prefixed)
+                && let Some(props) = tool
+                    .input_schema
+                    .get("properties")
+                    .and_then(Value::as_object)
+            {
+                for (prop_name, prop_schema) in props {
+                    if prop_schema.get("type").and_then(Value::as_str) == Some("boolean") {
+                        dynamic_bools.push(prop_name.clone());
+                        dynamic_bools.push(prop_name.replace('_', "-"));
+                    }
+                }
+            }
+        }
+    }
+    let bool_refs: Vec<&str> = dynamic_bools.iter().map(String::as_str).collect();
+    let flags = tokenize_flags(&tail[2..], &bool_refs).map_err(|m| (2, "USAGE_ERROR", m))?;
     workflows::run_rpc_domain_call(domain, short_or_full, &flags).map_err(exec_err)
 }
 
@@ -263,6 +285,34 @@ mod tests {
         ]);
         assert_eq!(rush_cm["ok"], true);
         assert_eq!(rush_cm["result"]["name"], "OpenCLI Test");
+
+        let model_path = dir.join("tri.obj");
+        std::fs::write(&model_path, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        let model_check = run(&["check", &model_path.display().to_string()]);
+        assert_eq!(model_check["ok"], true);
+        assert_eq!(model_check["kind"], "model");
+        assert_eq!(model_check["vertices"], 3);
+
+        let rpc_bool = run(&[
+            "rpc",
+            "scene",
+            "query",
+            "--active-only",
+            "--project",
+            &proj_dir.display().to_string(),
+        ]);
+        assert_eq!(rpc_bool["ok"], true);
+
+        let play_res = run(&[
+            "play",
+            &proj_dir.display().to_string(),
+            "--ticks",
+            "4",
+            "--key",
+            "ArrowRight",
+        ]);
+        assert_eq!(play_res["ok"], true);
+        assert_eq!(play_res["step"]["stepped"], 4);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -538,7 +538,7 @@ struct PanelRevisionKey {
     texture_has_image: bool,
     resource_notice: Option<panels::ResourceNotice>,
     prefab_choice: Option<AssetId>,
-    import_config: Option<voxy_gameplay::AudioImportConfig>,
+    import_config: Option<audio_settings::ActiveImportConfig>,
     field: Option<(usize, String)>,
     scroll: usize,
     parenting: bool,

@@ -536,6 +536,7 @@ mod tests {
         let (mut world, first, stone) = fixture_with_limits(WorldLimits {
             max_writes_per_transaction: 1,
             max_chunks_per_transaction: 1,
+            ..WorldLimits::default()
         });
         let second = VoxelWear::new(
             &world,

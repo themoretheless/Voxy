@@ -16,8 +16,8 @@ had grown to 33 crates. Four edges contradict the documented direction
 ## Decision
 
 1. `crates/voxy_depgraph` reads `cargo metadata` and asserts, in
-   `cargo test -p voxy_depgraph` (part of `tools/check.sh`; the repository has
-   no CI workflow, so the gate is run locally), that
+   `cargo test -p voxy_depgraph` (enforced both locally via `tools/check.sh` and
+   in `.github/workflows/ci.yml`), that
    every edge between workspace crates is on the documented allow-list
    (`tests/depgraph.rs::ALLOWED`), except a composition root (`voxy_app`),
    which may depend on anything.

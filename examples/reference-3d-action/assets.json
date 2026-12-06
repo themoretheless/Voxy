@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "assets": [
+    {
+      "asset": "floor-mesh",
+      "source": "models/floor.obj"
+    },
+    {
+      "asset": "hero-mesh",
+      "source": "models/hero.obj"
+    },
+    {
+      "asset": "platform-mesh",
+      "source": "models/platform.obj"
+    },
+    {
+      "asset": "pillar-mesh",
+      "source": "models/pillar.obj"
+    },
+    {
+      "asset": "beacon-mesh",
+      "source": "models/beacon.obj"
+    },
+    {
+      "asset": "pulse-sfx",
+      "source": "audio/pulse.wav"
+    },
+    {
+      "asset": "obstacle-prefab",
+      "source": "prefabs/obstacle.prefab"
+    },
+    {
+      "asset": "victory-scene",
+      "source": "victory.scene.json"
+    }
+  ]
+}

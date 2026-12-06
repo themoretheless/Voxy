@@ -114,39 +114,32 @@ where
     if dist < 1e-6 {
         return Ok(1.0);
     }
-    let mut current = [
-        listener[0].floor() as i32,
-        listener[1].floor() as i32,
-        listener[2].floor() as i32,
-    ];
-    let target = [
-        source[0].floor() as i32,
-        source[1].floor() as i32,
-        source[2].floor() as i32,
-    ];
-    let step = [
-        if dx >= 0.0 { 1 } else { -1 },
-        if dy >= 0.0 { 1 } else { -1 },
-        if dz >= 0.0 { 1 } else { -1 },
-    ];
-    let dir = [dx / dist, dy / dist, dz / dist];
-    let t_delta = [
-        if dir[0].abs() > 1e-12 {
-            (1.0 / dir[0]).abs()
+    const MIN_I32_F64: f64 = -2_147_483_648.0;
+    const MAX_I32_F64: f64 = 2_147_483_647.0;
+    let floor_vec = |v: [f32; 3]| -> Option<[i32; 3]> {
+        let fx = f64::from(v[0]).floor();
+        let fy = f64::from(v[1]).floor();
+        let fz = f64::from(v[2]).floor();
+        if (MIN_I32_F64..=MAX_I32_F64).contains(&fx)
+            && (MIN_I32_F64..=MAX_I32_F64).contains(&fy)
+            && (MIN_I32_F64..=MAX_I32_F64).contains(&fz)
+        {
+            Some([fx as i32, fy as i32, fz as i32])
+        } else {
+            None
+        }
+    };
+    let (Some(mut current), Some(target)) = (floor_vec(listener), floor_vec(source)) else {
+        return Ok(0.0);
+    };
+    let step = [dx, dy, dz].map(|d| if d >= 0.0 { 1 } else { -1 });
+    let t_delta = [dx / dist, dy / dist, dz / dist].map(|d| {
+        if d.abs() > 1e-12 {
+            (1.0 / d).abs()
         } else {
             f64::INFINITY
-        },
-        if dir[1].abs() > 1e-12 {
-            (1.0 / dir[1]).abs()
-        } else {
-            f64::INFINITY
-        },
-        if dir[2].abs() > 1e-12 {
-            (1.0 / dir[2]).abs()
-        } else {
-            f64::INFINITY
-        },
-    ];
+        }
+    });
     let init_t_max = |pos: f32, c: i32, s: i32, td: f64| {
         if !td.is_finite() {
             f64::INFINITY
@@ -170,25 +163,21 @@ where
         if is_solid(current) {
             occluded_voxels += 1;
         }
-        if t_max[0] <= t_max[1] && t_max[0] <= t_max[2] {
-            if t_max[0] > dist {
-                break;
-            }
-            current[0] += step[0];
-            t_max[0] += t_delta[0];
+        let axis = if t_max[0] <= t_max[1] && t_max[0] <= t_max[2] {
+            0
         } else if t_max[1] <= t_max[2] {
-            if t_max[1] > dist {
-                break;
-            }
-            current[1] += step[1];
-            t_max[1] += t_delta[1];
+            1
         } else {
-            if t_max[2] > dist {
-                break;
-            }
-            current[2] += step[2];
-            t_max[2] += t_delta[2];
+            2
+        };
+        if t_max[axis] > dist {
+            break;
         }
+        let Some(next) = current[axis].checked_add(step[axis]) else {
+            break;
+        };
+        current[axis] = next;
+        t_max[axis] += t_delta[axis];
     }
     let total_db_loss = f64::from(occluded_voxels) * f64::from(db_loss_per_solid_voxel);
     Ok(10.0_f64.powf(-total_db_loss / 20.0).clamp(0.0, 1.0) as f32)

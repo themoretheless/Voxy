@@ -226,6 +226,23 @@ impl FramePacer {
         ControlFlow::Poll
     }
 
+    pub(crate) fn control_flow_for_gpu(
+        &self,
+        now: Instant,
+        pending_since: Option<Instant>,
+    ) -> ControlFlow {
+        // Normal frames retain the pacer's low-latency polling. An overdue
+        // submission can occupy Metal for seconds. Pump the event loop while
+        // waiting so cancellation and the GPU timeout stay responsive.
+        if let Some(submitted) = pending_since
+            && now.saturating_duration_since(submitted).as_secs_f64()
+                >= super::benchmark_cycle::PHYSICS_DT
+        {
+            return ControlFlow::WaitUntil(now + Duration::from_millis(1));
+        }
+        self.control_flow(now)
+    }
+
     pub(crate) fn on_present(&mut self, frame_start: Instant, presented_at: Instant) {
         self.occluded_until = None;
         if self.policy != PresentPolicy::MonitorPaced {
@@ -264,6 +281,21 @@ mod tests {
             Instant::now(),
         );
         pacer
+    }
+
+    #[test]
+    fn overdue_gpu_submissions_yield_without_delaying_normal_frames() {
+        let pacer = pacer_with(PresentPolicy::Uncapped, 120.);
+        let now = Instant::now();
+        assert_eq!(pacer.control_flow_for_gpu(now, None), ControlFlow::Poll);
+        assert_eq!(
+            pacer.control_flow_for_gpu(now, now.checked_sub(Duration::from_millis(8))),
+            ControlFlow::Poll
+        );
+        assert_eq!(
+            pacer.control_flow_for_gpu(now, now.checked_sub(Duration::from_millis(9))),
+            ControlFlow::WaitUntil(now + Duration::from_millis(1))
+        );
     }
 
     #[test]

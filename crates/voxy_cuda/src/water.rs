@@ -100,7 +100,7 @@ fn validate(words: &[u32], max_bytes: usize) -> Result<(), CudaError> {
     }
     if words
         .len()
-        .checked_mul(8)
+        .checked_mul(4)
         .is_none_or(|bytes| bytes > max_bytes)
     {
         return Err(CudaError::BufferLimit);
@@ -113,8 +113,8 @@ mod tests {
     #[test]
     fn graph_bounds_precede_driver_access() {
         let words = [1, 1, 8, 4, 8, 0, 0, 1, 8, 8, 0, 0, 0, 0, 0, 0, 0];
-        assert!(validate(&words, 136).is_ok());
-        assert!(matches!(validate(&words, 135), Err(CudaError::BufferLimit)));
+        assert!(validate(&words, 68).is_ok());
+        assert!(matches!(validate(&words, 67), Err(CudaError::BufferLimit)));
         for index in [0, 2, 4, 7] {
             let mut invalid = words;
             invalid[index] = 0;

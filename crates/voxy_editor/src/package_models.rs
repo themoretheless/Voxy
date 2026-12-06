@@ -1,6 +1,43 @@
 //! Build the dependency closure of declared models and prefabs.
 use crate::*;
 
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum PackageSceneItem {
+    DeclaredAsset(AssetId),
+    DirectScene(SourcePath),
+}
+
+fn collect_ui_scene_targets_from_graph(
+    graph: &voxy_scene::SceneGraph,
+) -> Result<Vec<SourcePath>, Box<dyn std::error::Error>> {
+    let mut targets = Vec::new();
+    for (_, ui) in graph.components::<voxy_gameplay::UiElement>() {
+        if let Some(action) = ui.action.as_deref()
+            && let Some(raw_target) = voxy_player::parse_scene_load_action(action)
+        {
+            targets.push(SourcePath::new(raw_target)?);
+        }
+    }
+    Ok(targets)
+}
+
+fn collect_ui_scene_targets_from_doc(
+    doc: &voxy_scene::SceneDocument,
+) -> Result<Vec<SourcePath>, Box<dyn std::error::Error>> {
+    let mut targets = Vec::new();
+    for object in &doc.objects {
+        if let Some(value) = object.components.get("game.ui-element.v1") {
+            let ui: voxy_gameplay::UiElement = serde_json::from_value(value.clone())?;
+            if let Some(action) = ui.action.as_deref()
+                && let Some(raw_target) = voxy_player::parse_scene_load_action(action)
+            {
+                targets.push(SourcePath::new(raw_target)?);
+            }
+        }
+    }
+    Ok(targets)
+}
+
 // Use the same recipe, decoder, input quotas and final source validation as the
 // background import worker. Decoded models are dropped one at a time; package
 // publication revalidates every captured byte through its existing extra inputs.
@@ -21,6 +58,8 @@ pub(super) fn declared_sources(
         let accepted = decode_model(app, &provider, asset, drop)?;
         captured.retain(accepted.inputs())?;
     }
+    let mut queue = std::collections::VecDeque::new();
+    let mut visited = std::collections::BTreeSet::new();
     for asset in app
         .authoring
         .authoring_project
@@ -28,11 +67,49 @@ pub(super) fn declared_sources(
         .into_iter()
         .chain(app.authoring.authoring_project.declared_scenes()?)
     {
-        let imported = app
-            .authoring
-            .authoring_project
-            .load_prefab(&asset)
-            .map_err(|error| format!("declared prefab {}: {error}", asset.0))?;
+        let item = PackageSceneItem::DeclaredAsset(asset);
+        if visited.insert(item.clone()) {
+            queue.push_back(item);
+        }
+    }
+    for target in collect_ui_scene_targets_from_graph(&app.scene)? {
+        let item = PackageSceneItem::DirectScene(target);
+        if visited.insert(item.clone()) {
+            queue.push_back(item);
+        }
+    }
+    while let Some(item) = queue.pop_front() {
+        if visited.len() > 256 {
+            return Err("package scene transition closure budget exceeded".into());
+        }
+        let (label, imported) = match &item {
+            PackageSceneItem::DeclaredAsset(asset) => (
+                asset.0.clone(),
+                app.authoring
+                    .authoring_project
+                    .load_prefab(asset)
+                    .map_err(|error| format!("declared prefab {}: {error}", asset.0))?,
+            ),
+            PackageSceneItem::DirectScene(target) => {
+                let target_path = app.authoring.authoring_project.root().join(target.as_str());
+                (
+                    target.as_str().to_owned(),
+                    app.authoring
+                        .authoring_project
+                        .load(&target_path)
+                        .map_err(|error| {
+                            format!("referenced transition scene {}: {error}", target.as_str())
+                        })?,
+                )
+            }
+        };
+        for target in collect_ui_scene_targets_from_doc(&imported.value().expanded)? {
+            let next = PackageSceneItem::DirectScene(target);
+            if visited.insert(next.clone()) {
+                queue.push_back(next);
+            }
+        }
+        let asset = AssetId(label);
         if imported.value().expanded.objects.iter().any(|object| {
             object.components.contains_key("game.liquid-source.v1")
                 || object.components.contains_key("game.ui-element.v1")
@@ -268,7 +345,11 @@ fn decode_model<T>(
     asset: &AssetId,
     prepare: impl FnOnce(import::EditorAsset) -> T,
 ) -> Result<ImportedAsset<T>, Box<dyn std::error::Error>> {
-    let mut inputs = voxy_assets::ImportInputs::new(34, 32 * 1024 * 1024);
+    // Same quotas as the editor import (`MODEL_INPUTS`/`MODEL_INPUT_BYTES`): the import
+    // reads `<source>.import.json` in addition to the model's own inputs, so a smaller
+    // budget here rejects models the editor already imported and packaged.
+    let mut inputs =
+        voxy_assets::ImportInputs::new(import::MODEL_INPUTS, import::MODEL_INPUT_BYTES);
     let decoded = app
         .import_recipe
         .load(asset, provider, &mut inputs)

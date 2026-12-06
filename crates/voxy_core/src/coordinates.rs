@@ -881,9 +881,21 @@ impl RayGridIterator {
             direction[1] * inv_len,
             direction[2] * inv_len,
         ];
-        let vx = origin[0].floor() as i64;
-        let vy = origin[1].floor() as i64;
-        let vz = origin[2].floor() as i64;
+        // Clamp representable i64 floor bounds (-(2^63) .. 2^63 - 1024 in IEEE-754 f64).
+        const MIN_I64_F64: f64 = -9_223_372_036_854_775_808.0;
+        const MAX_I64_F64: f64 = 9_223_372_036_854_774_784.0;
+        let fx = origin[0].floor();
+        let fy = origin[1].floor();
+        let fz = origin[2].floor();
+        if !(MIN_I64_F64..=MAX_I64_F64).contains(&fx)
+            || !(MIN_I64_F64..=MAX_I64_F64).contains(&fy)
+            || !(MIN_I64_F64..=MAX_I64_F64).contains(&fz)
+        {
+            return None;
+        }
+        let vx = fx as i64;
+        let vy = fy as i64;
+        let vz = fz as i64;
         let coords = [vx, vy, vz];
         let mut step = [0_i64; 3];
         let mut t_max = [f64::INFINITY; 3];

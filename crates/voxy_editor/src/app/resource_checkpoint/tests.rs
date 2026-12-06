@@ -3,8 +3,8 @@ fn limits() -> import::catalog_checkpoint::Limits {
     import::catalog_checkpoint::Limits {
         assets: import::asset_checkpoint::EditorAssetCheckpointLimits::default(),
         inputs: voxy_assets::ImportedArchiveLimits {
-            max_inputs: 34,
-            max_input_bytes: 32 * 1024 * 1024,
+            max_inputs: crate::import::MODEL_INPUTS,
+            max_input_bytes: crate::import::MODEL_INPUT_BYTES,
             max_archive_bytes: 64 * 1024 * 1024,
         },
         max_bytes: 128 * 1024 * 1024,

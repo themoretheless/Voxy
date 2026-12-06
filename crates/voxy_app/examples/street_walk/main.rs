@@ -79,6 +79,7 @@ struct App {
     simulation_time: f64,
     simulation_steps: u64,
     measure_simulation_steps: u64,
+    measured_hdr_world_frames: usize,
     measure_water_start: Option<serde_json::Value>,
     frames: u64,
     measure_start: Option<Instant>,
@@ -191,6 +192,8 @@ impl App {
             .with_extension("interrupted.json");
         let diagnostic = serde_json::json!({
             "qualified": false,
+            "measured_hdr_world_frames": self.measured_hdr_world_frames,
+            "minimum_120_hdr_1080p_world_ray_presented_fps_passed": false,
             "benchmark_complete": self.benchmark_complete,
             "world_ray_audit_complete": self.world_ray_audit_complete,
             "frames": self.frames,
@@ -202,6 +205,13 @@ impl App {
             "probe_next_index": self.probe_bake.as_ref().map(|bake| bake.completed_faces() / 6),
             "probe_next_face": self.probe_bake.as_ref().map(|bake| bake.completed_faces() % 6),
             "gpu_wait_limit_ms": self.gpu_wait_timeout.map(|budget| budget.as_millis()),
+            "display": self.gpu.as_ref().map(|gpu| serde_json::json!({
+                "resolution": [gpu.config.width, gpu.config.height],
+                "internal_resolution": gpu.supersample.render_size(),
+                "surface_format": format!("{:?}", gpu.config.format),
+                "colour_space": format!("{:?}", gpu.config.color_space),
+                "live_headroom": gpu.hdr_headroom,
+            })),
             "world_ray_frame": self.gpu.as_ref().map(|gpu| gpu.renderer.world_ray_frame_enabled()),
             "world_ray_software": self.gpu.as_ref().map(|gpu| gpu.renderer.world_software_nearest_enabled()),
             "minimum_120_presented_fps_passed": false,
@@ -337,6 +347,7 @@ impl App {
             simulation_time: 0.,
             simulation_steps: 0,
             measure_simulation_steps: 0,
+            measured_hdr_world_frames: 0,
             measure_water_start: None,
             frames: 0,
             measure_start: None,
@@ -1223,21 +1234,27 @@ impl App {
         let gpu = self.gpu.as_mut().ok_or("missing renderer")?;
         // An offscreen target keeps the headroom selected at initialization.
         // Display notifications must not change its replay inputs mid-route.
+        let sample_live_edr = self.benchmark > 0.
+            && self.frames >= 180
+            && self.original
+            && gpu.renderer.world_ray_frame_enabled();
+        let mut measured_headroom = None;
         if gpu.offscreen.is_none()
             && gpu.config.color_space.is_hdr()
-            && gpu.hdr_last_check.elapsed().as_secs_f32() >= 1.
+            && (sample_live_edr || gpu.hdr_last_check.elapsed().as_secs_f32() >= 1.)
         {
             let info = gpu.surface.display_hdr_info(&gpu.adapter);
             let headroom = info.tone_map_headroom();
+            measured_headroom = info.headroom.and_then(|h| h.current);
             if headroom != gpu.hdr_headroom {
                 eprintln!("STREET live HDR headroom={headroom:?} info={info:?}");
+                gpu.hdr_headroom = headroom;
+                gpu.renderer.set_display_headroom(
+                    gpu.validation_headroom
+                        .unwrap_or(headroom.unwrap_or(1.))
+                        .max(1.),
+                )?;
             }
-            gpu.hdr_headroom = headroom;
-            gpu.renderer.set_display_headroom(
-                gpu.validation_headroom
-                    .unwrap_or(headroom.unwrap_or(1.))
-                    .max(1.),
-            )?;
             gpu.hdr_last_check = Instant::now();
         }
         let frame = if gpu.offscreen.is_some() {
@@ -1290,6 +1307,7 @@ impl App {
             })
         };
         let acquire_time = acquire_start.elapsed().as_secs_f64();
+        let ray_frames_before = gpu.renderer.world_ray_query_encoded_frames();
         let gpu_samples_before = gpu.renderer.gpu_times_ms.len();
         let render_start = Instant::now();
         let output = frame
@@ -1965,6 +1983,7 @@ impl App {
             gpu.renderer.gpu_ssr_times_ms.clear();
         }
         if self.frames == 180 {
+            self.measured_hdr_world_frames = 0;
             self.measure_water_start = gpu.renderer.water_render_stats();
             self.skipped_acquires = 0;
             self.surface_reconfigures = 0;
@@ -1990,6 +2009,20 @@ impl App {
                 } else {
                     // Measure successive host present calls, including event-loop gaps.
                     self.durations.push(interval);
+                    if sample_live_edr
+                        && gpu.validation_headroom.is_none()
+                        && gpu.renderer.antialiasing() == voxy_render::ArchiveAntialiasing::Temporal
+                        && benchmark_cycle::hdr_world_frame(
+                            measured_headroom,
+                            (gpu.config.width, gpu.config.height),
+                            gpu.supersample.render_size(),
+                            gpu.renderer
+                                .world_ray_query_encoded_frames()
+                                .checked_sub(ray_frames_before),
+                        )
+                    {
+                        self.measured_hdr_world_frames += 1;
+                    }
                 }
             }
             self.physics_seconds.push(physics_time);
@@ -2029,18 +2062,26 @@ impl App {
             })
             && (self.simulation_steps - self.measure_simulation_steps) as f64 * DT >= self.benchmark
         {
-            let _ = gpu.device.poll(wgpu::PollType::wait_indefinitely());
-            if self.offscreen_benchmark {
-                gpu.renderer.collect_completed_gpu_times()?;
-            }
-            let mut times = self.durations.clone();
-            times.sort_by(f64::total_cmp);
-            let n = times.len();
+            gpu.device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: self.gpu_wait_timeout,
+                })
+                .map_err(|error| {
+                    format!(
+                        "street benchmark final GPU wait failed at frame {}: {error}",
+                        self.frames
+                    )
+                })?;
             let measure_seconds = self.measure_start.unwrap().elapsed().as_secs_f64();
             let measure_end_unix_seconds = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .ok()
                 .map(|d| d.as_secs_f64());
+            gpu.renderer.collect_completed_gpu_times()?;
+            let mut times = self.durations.clone();
+            times.sort_by(f64::total_cmp);
+            let n = times.len();
             let crossover = gpu.renderer.refinement_crossover();
             let correctness_capture_active = gpu.renderer.opaque_ray_capture_enabled()
                 || std::env::var_os("VOXY_STREET_HDR_STAGE_CAPTURE").is_some()
@@ -2059,7 +2100,22 @@ impl App {
                 && !self.offscreen_benchmark
                 && self.skipped_acquires == 0
                 && self.surface_reconfigures == 0;
-            let mut report = serde_json::json!({"measurement_start_unix_seconds":self.measure_start_unix_seconds,"measurement_end_unix_seconds":measure_end_unix_seconds,"antialiasing":format!("{:?}",gpu.renderer.antialiasing()),"scene":if self.original{"Voxy Original Street"}else{"Bistro"},"measurement":if self.offscreen_benchmark{"completed_full_resolution_offscreen_frames"}else{"presented_window_frames"},"resolution":[gpu.config.width,gpu.config.height],"internal_resolution":[gpu.supersample.render_size().0,gpu.supersample.render_size().1],"present_mode":format!("{:?}",gpu.config.present_mode),"source_simplified":false,"camera_controlled":true,"motion_period_seconds":20,"measured_physics_steps":self.simulation_steps-self.measure_simulation_steps,"measured_simulation_seconds":(self.simulation_steps-self.measure_simulation_steps) as f64*DT,"complete_motion_cycles":(self.simulation_steps-self.measure_simulation_steps)/2400,"occluded_or_timed_out_acquires":self.skipped_acquires,"surface_reconfigures":self.surface_reconfigures,"sampled_frame_seconds":self.durations.iter().sum::<f64>(),"sampled_mean_fps":n as f64/self.durations.iter().sum::<f64>(),"window_measurement_valid":window_measurement_valid,"completed_offscreen_measurement_valid":self.offscreen_benchmark&&timing_valid,"frames":n,"seconds":measure_seconds,"mean_fps":n as f64/measure_seconds,"p50_ms":times[n/2]*1000.,"p95_ms":times[n*95/100]*1000.,"p99_ms":times[n*99/100]*1000.,"max_frame_ms":times[n-1]*1000.,"minimum_sampled_fps":1./times[n-1],"minimum_120_presented_fps_passed":benchmark_cycle::minimum_120_presented_fps(window_measurement_valid,self.simulation_steps-self.measure_simulation_steps,measure_seconds,&self.durations),"full_collision_triangles":collision.triangle_count(),"feet":self.feet.to_array(),"grounded":self.grounded,"cpu_physics_mean_ms":self.physics_seconds.iter().sum::<f64>()/n as f64*1000.,"cpu_render_mean_ms":self.render_seconds.iter().sum::<f64>()/n as f64*1000.,"surface_acquire_mean_ms":self.acquire_seconds.iter().sum::<f64>()/n as f64*1000.,"gpu_samples":gpu.renderer.gpu_times_ms.len(),"gpu_shading_mean_ms":if gpu.renderer.gpu_shading_times_ms.is_empty(){None}else{Some([0usize,1].map(|i|gpu.renderer.gpu_shading_times_ms.iter().map(|v|v[i]).sum::<f64>()/gpu.renderer.gpu_shading_times_ms.len() as f64))},"gpu_mean_ms":if gpu.renderer.gpu_times_ms.is_empty(){None}else{Some(gpu.renderer.gpu_times_ms.iter().sum::<f64>()/gpu.renderer.gpu_times_ms.len() as f64)}});
+            let presented_120 = benchmark_cycle::minimum_120_presented_fps(
+                window_measurement_valid,
+                self.simulation_steps - self.measure_simulation_steps,
+                measure_seconds,
+                &self.durations,
+            );
+            let mut report = serde_json::json!({"measurement_start_unix_seconds":self.measure_start_unix_seconds,"measurement_end_unix_seconds":measure_end_unix_seconds,"antialiasing":format!("{:?}",gpu.renderer.antialiasing()),"scene":if self.original{"Voxy Original Street"}else{"Bistro"},"measurement":if self.offscreen_benchmark{"completed_full_resolution_offscreen_frames"}else{"presented_window_frames"},"resolution":[gpu.config.width,gpu.config.height],"internal_resolution":[gpu.supersample.render_size().0,gpu.supersample.render_size().1],"present_mode":format!("{:?}",gpu.config.present_mode),"source_simplified":false,"camera_controlled":true,"motion_period_seconds":20,"measured_physics_steps":self.simulation_steps-self.measure_simulation_steps,"measured_simulation_seconds":(self.simulation_steps-self.measure_simulation_steps) as f64*DT,"complete_motion_cycles":(self.simulation_steps-self.measure_simulation_steps)/2400,"occluded_or_timed_out_acquires":self.skipped_acquires,"surface_reconfigures":self.surface_reconfigures,"sampled_frame_seconds":self.durations.iter().sum::<f64>(),"sampled_mean_fps":n as f64/self.durations.iter().sum::<f64>(),"window_measurement_valid":window_measurement_valid,"completed_offscreen_measurement_valid":self.offscreen_benchmark&&timing_valid,"frames":n,"seconds":measure_seconds,"mean_fps":n as f64/measure_seconds,"p50_ms":times[n/2]*1000.,"p95_ms":times[n*95/100]*1000.,"p99_ms":times[n*99/100]*1000.,"max_frame_ms":times[n-1]*1000.,"minimum_sampled_fps":1./times[n-1],"minimum_120_presented_fps_passed":presented_120,"full_collision_triangles":collision.triangle_count(),"feet":self.feet.to_array(),"grounded":self.grounded,"cpu_physics_mean_ms":self.physics_seconds.iter().sum::<f64>()/n as f64*1000.,"cpu_render_mean_ms":self.render_seconds.iter().sum::<f64>()/n as f64*1000.,"surface_acquire_mean_ms":self.acquire_seconds.iter().sum::<f64>()/n as f64*1000.,"gpu_samples":gpu.renderer.gpu_times_ms.len(),"gpu_shading_mean_ms":if gpu.renderer.gpu_shading_times_ms.is_empty(){None}else{Some([0usize,1].map(|i|gpu.renderer.gpu_shading_times_ms.iter().map(|v|v[i]).sum::<f64>()/gpu.renderer.gpu_shading_times_ms.len() as f64))},"gpu_mean_ms":if gpu.renderer.gpu_times_ms.is_empty(){None}else{Some(gpu.renderer.gpu_times_ms.iter().sum::<f64>()/gpu.renderer.gpu_times_ms.len() as f64)}});
+            report["measured_hdr_world_frames"] = self.measured_hdr_world_frames.into();
+            report["minimum_120_hdr_1080p_world_ray_presented_fps_passed"] =
+                (presented_120 && self.measured_hdr_world_frames == n).into();
+            report["samples_over_120hz_budget"] = self
+                .durations
+                .iter()
+                .filter(|&&seconds| seconds > benchmark_cycle::PHYSICS_DT)
+                .count()
+                .into();
             report["display"] = serde_json::json!({
                 "surface_format": format!("{:?}", gpu.config.format),
                 "colour_space": format!("{:?}", gpu.config.color_space),
@@ -2732,7 +2788,13 @@ impl ApplicationHandler for App {
                 }
             }
             if self.probe_bake.is_none() && !self.finished {
-                el.set_control_flow(self.pacer.control_flow(Instant::now()));
+                let now = Instant::now();
+                let pending_since = self.gpu.as_ref().and_then(|gpu| {
+                    gpu.pending_world_frame
+                        .as_ref()
+                        .map(|(_, submitted)| *submitted)
+                });
+                el.set_control_flow(self.pacer.control_flow_for_gpu(now, pending_since));
             }
         }
     }

@@ -7,12 +7,137 @@ pub struct ImportedArchiveLimits {
     pub max_input_bytes: usize,
     pub max_archive_bytes: usize,
 }
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct InputsWire {
+#[derive(Serialize)]
+struct InputsWire<'a> {
     max_inputs: usize,
     max_bytes: usize,
-    records: Vec<Record>,
+    records: &'a [Record],
+}
+
+enum WireError {
+    Capacity,
+    Invalid,
+}
+
+struct RecordsSeed {
+    max_inputs: usize,
+    max_input_bytes: usize,
+}
+
+impl<'de> serde::de::Visitor<'de> for RecordsSeed {
+    type Value = Vec<Record>;
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("bounded input records")
+    }
+    fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        let mut records = Vec::new();
+        let mut total_bytes = 0_usize;
+        while let Some(rec) = seq.next_element::<Record>()? {
+            if records.len() >= self.max_inputs {
+                return Err(serde::de::Error::custom("__CAPACITY__"));
+            }
+            total_bytes = total_bytes
+                .checked_add(rec.bytes.len())
+                .ok_or_else(|| serde::de::Error::custom("__CAPACITY__"))?;
+            if total_bytes > self.max_input_bytes {
+                return Err(serde::de::Error::custom("__CAPACITY__"));
+            }
+            records.push(rec);
+        }
+        Ok(records)
+    }
+}
+
+impl<'de> serde::de::DeserializeSeed<'de> for RecordsSeed {
+    type Value = Vec<Record>;
+    fn deserialize<D: serde::Deserializer<'de>>(
+        self,
+        deserializer: D,
+    ) -> Result<Self::Value, D::Error> {
+        deserializer.deserialize_seq(self)
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(field_identifier, rename_all = "snake_case")]
+enum WireField {
+    MaxInputs,
+    MaxBytes,
+    Records,
+}
+
+struct WireVisitor(ImportedArchiveLimits);
+
+impl<'de> serde::de::Visitor<'de> for WireVisitor {
+    type Value = (usize, usize, Vec<Record>);
+    fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InputsWire")
+    }
+    fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+        let mut max_inputs = None;
+        let mut max_bytes = None;
+        let mut records = None;
+        while let Some(field) = map.next_key::<WireField>()? {
+            match field {
+                WireField::MaxInputs => {
+                    if max_inputs.is_some() {
+                        return Err(serde::de::Error::duplicate_field("max_inputs"));
+                    }
+                    let v = map.next_value::<usize>()?;
+                    if v > self.0.max_inputs {
+                        return Err(serde::de::Error::custom("__CAPACITY__"));
+                    }
+                    max_inputs = Some(v);
+                }
+                WireField::MaxBytes => {
+                    if max_bytes.is_some() {
+                        return Err(serde::de::Error::duplicate_field("max_bytes"));
+                    }
+                    let v = map.next_value::<usize>()?;
+                    if v > self.0.max_input_bytes {
+                        return Err(serde::de::Error::custom("__CAPACITY__"));
+                    }
+                    max_bytes = Some(v);
+                }
+                WireField::Records => {
+                    if records.is_some() {
+                        return Err(serde::de::Error::duplicate_field("records"));
+                    }
+                    records = Some(map.next_value_seed(RecordsSeed {
+                        max_inputs: max_inputs.unwrap_or(self.0.max_inputs),
+                        max_input_bytes: max_bytes.unwrap_or(self.0.max_input_bytes),
+                    })?);
+                }
+            }
+        }
+        Ok((
+            max_inputs.ok_or_else(|| serde::de::Error::missing_field("max_inputs"))?,
+            max_bytes.ok_or_else(|| serde::de::Error::missing_field("max_bytes"))?,
+            records.ok_or_else(|| serde::de::Error::missing_field("records"))?,
+        ))
+    }
+}
+
+fn deserialize_bounded_wire(
+    slice: &[u8],
+    limits: ImportedArchiveLimits,
+) -> Result<(usize, usize, Vec<Record>), WireError> {
+    let mut de = serde_json::Deserializer::from_slice(slice);
+    let out = serde::Deserializer::deserialize_struct(
+        &mut de,
+        "InputsWire",
+        &["max_inputs", "max_bytes", "records"],
+        WireVisitor(limits),
+    )
+    .map_err(|e| {
+        if e.to_string().contains("__CAPACITY__") {
+            WireError::Capacity
+        } else {
+            WireError::Invalid
+        }
+    })?;
+    de.end().map_err(|_| WireError::Invalid)?;
+    Ok(out)
 }
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,7 +185,7 @@ impl<T> ImportedAsset<T> {
         let inputs = serde_json::to_vec(&InputsWire {
             max_inputs: self.inputs.max_inputs,
             max_bytes: self.inputs.max_bytes,
-            records,
+            records: &records,
         })
         .map_err(|_| invalid())?;
         let payload = encode(&self.value)?;
@@ -133,16 +258,18 @@ impl<T> ImportedAsset<T> {
         if blake3::hash(&bytes[HEADER..]).as_bytes() != &bytes[24..HEADER] {
             return Err(invalid());
         }
-        let wire: InputsWire =
-            serde_json::from_slice(&bytes[HEADER..HEADER + input_len]).map_err(|_| invalid())?;
-        if wire.max_inputs > limits.max_inputs
-            || wire.max_bytes > limits.max_input_bytes
-            || wire.records.len() > wire.max_inputs
-        {
+        let (wire_max_inputs, wire_max_bytes, wire_records) =
+            deserialize_bounded_wire(&bytes[HEADER..HEADER + input_len], limits).map_err(
+                |err| match err {
+                    WireError::Capacity => InputError::Capacity,
+                    WireError::Invalid => invalid(),
+                },
+            )?;
+        if wire_records.len() > wire_max_inputs {
             return Err(InputError::Capacity);
         }
-        let mut inputs = ImportInputs::new(wire.max_inputs, wire.max_bytes);
-        for record in wire.records {
+        let mut inputs = ImportInputs::new(wire_max_inputs, wire_max_bytes);
+        for record in wire_records {
             let id = AssetId(record.id);
             if id.0.is_empty() || inputs.observations.contains_key(&id) {
                 return Err(InputError::InvalidId);

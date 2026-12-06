@@ -288,9 +288,7 @@ impl Server {
         }
         self.state()
     }
-    fn snapshot(&self) -> Result<Value> {
-        self.check_project()?;
-        let scene = self.history.current();
+    fn validate_snapshot_scene(&self, scene: &voxy_scene::SceneDocument) -> Result<()> {
         let loaded = scene.load(&self.registry, CAPACITY)?;
         let cameras: Vec<_> = scene
             .objects
@@ -317,6 +315,12 @@ impl Server {
                 }
             }
         }
+        Ok(())
+    }
+    fn snapshot(&self) -> Result<Value> {
+        self.check_project()?;
+        let scene = self.history.current();
+        self.validate_snapshot_scene(scene)?;
         let stamp = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)?
             .as_nanos();
@@ -379,6 +383,11 @@ impl Server {
         )?;
         let path = directory.join("render.png");
         fs::write(&path, &png)?;
+        for idx in 0..assets.len() {
+            let _ = fs::remove_file(directory.join(format!("mesh-{idx}.obj")));
+        }
+        let _ = fs::remove_file(directory.join("assets.json"));
+        let _ = fs::remove_file(directory.join("project.voxy"));
         fs::write(directory.join("scene.json"), scene.to_json()?)?;
         let metadata = json!({"path":path,"revision":self.revision,"sceneHash":digest(scene)?,"meshHashes":hashes,"capture":"offscreen","width":1024,"height":1024,"liveEditorApplied":null,"supportedGeometry":"project-local OBJ","material":"editor Lambert tint, not PBR"});
         fs::write(

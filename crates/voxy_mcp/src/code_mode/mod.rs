@@ -84,7 +84,8 @@ impl<H: McpHandler + 'static> CodeModeHandler<H> {
         ctx: &RequestContext,
         opts: &ExecuteOptions,
     ) -> Result<ExecuteReport, String> {
-        execute_code(self.inner.clone(), self.stash.clone(), ctx, opts)
+        let session_stash = ctx.session_stash(&self.stash);
+        execute_code(self.inner.clone(), session_stash, ctx, opts)
     }
 }
 

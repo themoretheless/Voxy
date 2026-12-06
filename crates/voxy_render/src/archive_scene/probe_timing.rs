@@ -882,9 +882,18 @@ impl ArchiveSceneRenderer {
     }
 
     pub(super) fn collect_gpu_time_sample(&mut self) {
+        const MAX_GPU_TIME_SAMPLES: usize = 4096;
         if let Some(timing) = &mut self.timing
             && let Some((ms, gi, ssr)) = timing.collect(&self.device, &self.queue)
         {
+            if self.gpu_frame_stamps.len() >= MAX_GPU_TIME_SAMPLES {
+                let drop_n = self.gpu_frame_stamps.len() + 1 - MAX_GPU_TIME_SAMPLES;
+                self.gpu_frame_stamps.drain(..drop_n);
+                self.gpu_times_ms.drain(..drop_n);
+                self.gpu_shading_times_ms.drain(..drop_n);
+                self.gpu_gi_times_ms.drain(..drop_n);
+                self.gpu_ssr_times_ms.drain(..drop_n);
+            }
             self.gpu_frame_stamps.push(timing.frame_stamp);
             self.gpu_times_ms.push(ms[0]);
             self.gpu_shading_times_ms.push([ms[1], ms[2]]);

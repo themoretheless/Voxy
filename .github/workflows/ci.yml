@@ -44,13 +44,13 @@ jobs:
         run: python3 tools/check_engine_boundaries.py
 
       - name: Run architectural and source-tree ratchets
-        run: cargo test -p voxy_depgraph
+        run: cargo test --locked -p voxy_depgraph
 
       - name: Lint workspace all targets
-        run: cargo clippy --workspace --all-targets -- -D warnings
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
-      - name: Run workspace unit tests
-        run: cargo test --workspace --lib
+      - name: Run workspace unit, binary, and integration tests
+        run: cargo test --locked --workspace --lib --bins --tests
 
   demos-slow:
     name: Slow demo tests
@@ -74,7 +74,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Run voxy_demos tests longer than 20 s
-        run: cargo test -p voxy_demos --lib --features slow-tests
+        run: cargo test --locked -p voxy_demos --lib --features slow-tests
 
   cross-targets:
     name: Cross Targets (WASM / Mobile)
@@ -93,14 +93,15 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Check Web runtime for wasm32-unknown-unknown
-        run: cargo check -p voxy_web --target wasm32-unknown-unknown
+        run: cargo check --locked -p voxy_web --target wasm32-unknown-unknown
 
       - name: Check Mobile runtime for iOS and Android targets
         run: |
-          cargo check -p voxy_mobile --target aarch64-apple-ios
+          cargo check --locked -p voxy_mobile --target aarch64-apple-ios
           # blake3 compiles C for NEON, so cc-rs needs the NDK clang for the Android target.
-          ndk_bin="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/darwin-x86_64/bin"
+          ndk_prebuilt="$(ls -d "$ANDROID_NDK_LATEST_HOME"/toolchains/llvm/prebuilt/darwin-* | head -n 1)"
+          ndk_bin="$ndk_prebuilt/bin"
           export CC_aarch64_linux_android="$ndk_bin/aarch64-linux-android24-clang"
           export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
-          cargo check -p voxy_mobile --target aarch64-linux-android
+          cargo check --locked -p voxy_mobile --target aarch64-linux-android
 

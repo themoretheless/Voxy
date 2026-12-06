@@ -106,7 +106,7 @@ fn asset_tool_defs() -> Vec<ToolDef> {
                 "additionalProperties": false
             }),
         )
-        .with_annotations(ro),
+        .with_annotations(ro.clone()),
         ToolDef::new(
             "asset_register",
             "Bind or update a project-relative source file in assets.json and reload the active project.",
@@ -128,6 +128,30 @@ fn asset_tool_defs() -> Vec<ToolDef> {
                 "type": "object",
                 "properties": { "asset": { "type": "string" } },
                 "required": ["asset"],
+                "additionalProperties": false
+            }),
+        ),
+        ToolDef::new(
+            "asset_import_settings_get",
+            "Read persistent .import.json sidecar settings for a 3D model or WAV audio asset. Geometry fields apply only to static models without certified LOD.",
+            json!({
+                "type": "object",
+                "properties": { "asset": { "type": "string" } },
+                "required": ["asset"],
+                "additionalProperties": false
+            }),
+        )
+        .with_annotations(ro),
+        ToolDef::new(
+            "asset_import_settings_set",
+            "Atomically write persistent .import.json sidecar settings for a 3D model (uniform_scale, swap_yz, flip_v, texture_linear, texture_mips) or WAV audio asset. Geometry fields are ignored by the editor and standalone player for animated, skinned or certified-LOD models.",
+            json!({
+                "type": "object",
+                "properties": {
+                    "asset": { "type": "string" },
+                    "settings": { "type": "object" }
+                },
+                "required": ["asset", "settings"],
                 "additionalProperties": false
             }),
         ),
@@ -236,6 +260,8 @@ pub(crate) fn dispatch(
         "asset_inspect" => asset_inspect(state, arguments),
         "asset_register" => asset_register(state, arguments),
         "asset_remove" => asset_remove(state, arguments),
+        "asset_import_settings_get" => asset_import_settings_get(state, arguments),
+        "asset_import_settings_set" => asset_import_settings_set(state, arguments),
         _ => Err(format!("unknown project/asset tool: {name}")),
     }
 }
@@ -588,4 +614,119 @@ pub(crate) fn asset_row(root: &Path, id: &str, source: &str) -> Value {
         "bytes": bytes,
         "blake3": digest,
     })
+}
+
+fn resolve_asset_sidecar(
+    session: &ProjectSession,
+    asset: &str,
+) -> Result<(String, PathBuf, bool), String> {
+    let source = session
+        .project
+        .assets
+        .source(&AssetId(asset.to_owned()))
+        .ok_or_else(|| format!("unknown asset `{asset}`"))?;
+    let ext = Path::new(source.as_str())
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(str::to_ascii_lowercase)
+        .unwrap_or_default();
+    let is_audio = ext == "wav";
+    if !is_audio && !matches!(ext.as_str(), "obj" | "gltf" | "glb" | "vmodel") {
+        return Err(format!(
+            "asset `{asset}` (`{}`) does not use model/audio import settings",
+            source.as_str()
+        ));
+    }
+    let rel = format!("{}.import.json", source.as_str());
+    let abs = resolve_project_rel(&session.project.root, &rel, false)?;
+    Ok((rel, abs, is_audio))
+}
+
+fn asset_import_settings_get(state: &EngineState, arguments: Value) -> Result<ToolOutcome, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Args {
+        asset: String,
+    }
+    let args: Args = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
+    let session = state.require_project()?;
+    let (rel, abs, is_audio) = resolve_asset_sidecar(session, &args.asset)?;
+    let exists = abs.is_file();
+    let settings = if is_audio {
+        let cfg = if exists {
+            let bytes = read_bounded(&abs, 4096)?;
+            voxy_gameplay::AudioImportConfig::from_json(&bytes).map_err(|e| e.to_string())?
+        } else {
+            voxy_gameplay::AudioImportConfig {
+                version: 1,
+                max_input_bytes: 8 * 1024 * 1024,
+                max_frames: 480_000,
+                max_filter_evaluations: 480_000 * 65,
+            }
+        };
+        serde_json::to_value(cfg).map_err(|e| e.to_string())?
+    } else {
+        let cfg = if exists {
+            let bytes = read_bounded(&abs, 4096)?;
+            crate::import::ModelImportConfig::from_json(&bytes).map_err(|e| e.to_string())?
+        } else {
+            crate::import::ModelImportConfig::default()
+        };
+        serde_json::to_value(cfg).map_err(|e| e.to_string())?
+    };
+    Ok(ToolOutcome::ok(json!({
+        "asset": args.asset,
+        "kind": if is_audio { "audio" } else { "model" },
+        "sidecar": rel,
+        "sidecarExists": exists,
+        "settings": settings,
+    })))
+}
+
+fn asset_import_settings_set(
+    state: &mut EngineState,
+    arguments: Value,
+) -> Result<ToolOutcome, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Args {
+        asset: String,
+        settings: Value,
+    }
+    let args: Args = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
+    let session = state.require_project()?;
+    let (rel, abs, is_audio) = resolve_asset_sidecar(session, &args.asset)?;
+    let normalized = if is_audio {
+        let mut val = args.settings;
+        if let Some(map) = val.as_object_mut() {
+            map.entry("version").or_insert_with(|| json!(1));
+        }
+        let cfg: voxy_gameplay::AudioImportConfig =
+            serde_json::from_value(val).map_err(|e| e.to_string())?;
+        cfg.settings(48_000).map_err(|e| e.to_string())?;
+        cfg.save_file(&abs).map_err(|e| e.to_string())?;
+        serde_json::to_value(cfg).map_err(|e| e.to_string())?
+    } else {
+        let mut base = if abs.is_file() {
+            let bytes = read_bounded(&abs, 4096)?;
+            serde_json::to_value(
+                crate::import::ModelImportConfig::from_json(&bytes).map_err(|e| e.to_string())?,
+            )
+            .map_err(|e| e.to_string())?
+        } else {
+            serde_json::to_value(crate::import::ModelImportConfig::default())
+                .map_err(|e| e.to_string())?
+        };
+        super::state::json_merge_patch(&mut base, args.settings);
+        let cfg: crate::import::ModelImportConfig =
+            serde_json::from_value(base).map_err(|e| e.to_string())?;
+        cfg.save_file(&abs).map_err(|e| e.to_string())?;
+        serde_json::to_value(cfg).map_err(|e| e.to_string())?
+    };
+    Ok(ToolOutcome::ok(json!({
+        "asset": args.asset,
+        "sidecar": rel,
+        "settings": normalized,
+    }))
+    .with_updates(&["voxy://project/assets"]))
 }

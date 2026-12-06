@@ -43,7 +43,9 @@ fn nearest_instance_bound(slot:u32,axis:u32,upper:bool,ray:u32)->ExInt {
   let matrix_bits=exact_instances[slot*28u+k*4u+axis];
   let low=nearest_counts.values[mesh][k+1u];let high=nearest_counts.values[mesh+1u][k];
   let point=select(low,high,upper!=(matrix_bits>>31u!=0u));
-  value=ex_add(value,ex_mul(ex_float(matrix_bits,-149),ex_float(point,-149)));
+  // Both inputs are original binary32 words. Their exact product shares
+  // the 2^-298 unit of the translated bound, including subnormals.
+  value=ex_add(value,ex_float_product(matrix_bits,point,-298));
  }
  value=ex_sub(value,ex_float(exact_ray_word(ray+axis),-298));
  return ex_sub(value,ex_float(exact_ray_word(ray+4u+axis),-298));

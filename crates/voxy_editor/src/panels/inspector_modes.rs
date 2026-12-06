@@ -7,6 +7,23 @@ use voxy_scene::SceneObject;
 use super::{Action, Panels};
 use crate::InspectorMode;
 
+pub(crate) const COLOR_SWATCH_PRESETS: [[f32; 3]; 5] = [
+    [1.00, 1.00, 1.00],
+    [0.95, 0.35, 0.25],
+    [0.30, 0.85, 0.45],
+    [0.25, 0.60, 0.98],
+    [1.00, 0.82, 0.30],
+];
+
+pub(super) fn material_slider_fill(index: usize, value: f64) -> Option<f32> {
+    match index {
+        0..=3 => Some((value as f32).clamp(0.0, 1.0)),
+        5..=7 => Some(((value as f32 + 1.0) * 0.5).clamp(0.0, 1.0)),
+        8 => Some(((value as f32) / 10.0).clamp(0.0, 1.0)),
+        _ => None,
+    }
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "predates the function-size ratchet (docs/PLAN.md R1)"
@@ -15,6 +32,7 @@ pub(super) fn collect_mode_values(
     object: &SceneObject,
     inspector: InspectorMode,
     import_config: Option<voxy_gameplay::AudioImportConfig>,
+    model_import_config: Option<crate::import::ModelImportConfig>,
 ) -> Vec<(String, f64)> {
     let (x, y, z) = glam::Quat::from_array(object.rotation).to_euler(glam::EulerRot::XYZ);
     let transform_values = [
@@ -115,6 +133,15 @@ pub(super) fn collect_mode_values(
                     ("Frames".into(), config.max_frames as f64),
                     ("Filter work".into(), config.max_filter_evaluations as f64),
                 ]);
+            } else if let Some(cfg) = model_import_config {
+                let b = |flag: bool| if flag { 1.0 } else { 0.0 };
+                values.extend([
+                    ("Scale".into(), f64::from(cfg.uniform_scale)),
+                    ("Swap Y/Z 0/1".into(), b(cfg.swap_yz)),
+                    ("Flip V 0/1".into(), b(cfg.flip_v)),
+                    ("Linear tex 0/1".into(), b(cfg.texture_linear)),
+                    ("Mipmaps 0/1".into(), b(cfg.texture_mips)),
+                ]);
             }
         }
         InspectorMode::Mixer => {
@@ -176,6 +203,18 @@ pub(super) fn collect_mode_values(
                     },
                 ));
             }
+            if let Some(light) = object.components.get("editor.light.v1") {
+                for (index, label) in ["Dir X", "Dir Y", "Dir Z"].into_iter().enumerate() {
+                    values.push((
+                        label.into(),
+                        light["direction"][index].as_f64().unwrap_or(0.5),
+                    ));
+                }
+                values.push((
+                    "Intensity".into(),
+                    light["intensity"].as_f64().unwrap_or(0.8),
+                ));
+            }
         }
         InspectorMode::Transform
         | InspectorMode::Components(_)
@@ -187,6 +226,57 @@ pub(super) fn collect_mode_values(
 }
 
 impl Panels {
+    pub(super) fn build_material_visual_widgets(
+        &mut self,
+        batch: &mut SpriteBatch,
+        object: &SceneObject,
+        playing: bool,
+        rx: f32,
+        right: f32,
+        size: Vec2,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        // A directional light has no color field; only material/fog owners get swatches.
+        if !object.components.contains_key("editor.material.v1")
+            && !object.components.contains_key("scene.fog-volume.v1")
+        {
+            return Ok(());
+        }
+        let rgb = if let Some(mat) = object.components.get("editor.material.v1") {
+            [
+                mat["tint"][0].as_f64().unwrap_or(1.0) as f32,
+                mat["tint"][1].as_f64().unwrap_or(1.0) as f32,
+                mat["tint"][2].as_f64().unwrap_or(1.0) as f32,
+            ]
+        } else if let Some(fog) = object.components.get("scene.fog-volume.v1") {
+            let s = fog["single_scattering_albedo"].as_f64().unwrap_or(1.0) as f32;
+            [s, s, s]
+        } else {
+            [1.0, 1.0, 1.0]
+        };
+        Self::solid(
+            batch,
+            [rx + 6.0, 294.0, 26.0, 22.0],
+            size,
+            [
+                rgb[0].clamp(0.0, 1.0),
+                rgb[1].clamp(0.0, 1.0),
+                rgb[2].clamp(0.0, 1.0),
+                1.0,
+            ],
+        )?;
+        let avail = (right - 40.0).max(50.0);
+        let sw = (avail / COLOR_SWATCH_PRESETS.len() as f32 - 3.0).max(12.0);
+        for (idx, preset) in COLOR_SWATCH_PRESETS.iter().enumerate() {
+            let sx = rx + 36.0 + idx as f32 * (sw + 3.0);
+            let rect = [sx, 294.0, sw, 22.0];
+            Self::solid(batch, rect, size, [preset[0], preset[1], preset[2], 1.0])?;
+            if !playing {
+                self.regions.push((rect, Action::ColorPreset(idx as u8)));
+            }
+        }
+        Ok(())
+    }
+
     /// Component-page toggle below the keyboard hints; adding starts the hierarchy target pick.
     fn build_joint_button(
         &mut self,
@@ -272,8 +362,11 @@ impl Panels {
                     }
                 } else if matches!(
                     inspector,
-                    InspectorMode::Audio | InspectorMode::ImportSettings
-                ) {
+                    InspectorMode::Audio | InspectorMode::ImportSettings | InspectorMode::Transform
+                ) && (object.components.contains_key("game.audio-source.v1")
+                    || object.components.contains_key("editor.model.v1")
+                    || inspector != InspectorMode::Transform)
+                {
                     "Open/reload import settings"
                 } else if matches!(inspector, InspectorMode::Components(_)) {
                     if object.components.contains_key("editor.model-animation.v1") {
@@ -288,8 +381,11 @@ impl Panels {
                 },
                 if matches!(
                     inspector,
-                    InspectorMode::Audio | InspectorMode::ImportSettings
-                ) {
+                    InspectorMode::Audio | InspectorMode::ImportSettings | InspectorMode::Transform
+                ) && (object.components.contains_key("game.audio-source.v1")
+                    || object.components.contains_key("editor.model.v1")
+                    || inspector != InspectorMode::Transform)
+                {
                     Action::AudioSettingsLoad
                 } else if self.retarget_draft {
                     Action::RetargetPair(true)

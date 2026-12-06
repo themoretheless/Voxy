@@ -13,14 +13,19 @@ use voxy_mcp::{
 };
 
 pub fn normalize_project_path(raw: &str) -> PathBuf {
-    let p = PathBuf::from(raw);
-    if p.is_dir() {
-        let candidate = p.join("project.voxy");
+    let raw_path = PathBuf::from(raw);
+    let abs = if raw_path.is_absolute() {
+        raw_path
+    } else {
+        std::env::current_dir().map_or(raw_path, |cwd| cwd.join(raw))
+    };
+    if abs.is_dir() {
+        let candidate = abs.join("project.voxy");
         if candidate.is_file() {
             return candidate;
         }
     }
-    p
+    abs
 }
 
 fn open_engine(project: Option<&str>) -> Result<Arc<EngineMcpServer>, String> {
@@ -277,18 +282,51 @@ pub fn run_check_cli(flags: &ParsedFlags) -> Result<Value, String> {
     match ext.as_str() {
         "voxypkg" | "vpak" => check_package_file(&path),
         "json" => check_scene_json(&path),
-        "obj" | "gltf" | "glb" => {
-            let server = open_engine(None)?;
-            let res = server.call_tool(
-                &RequestContext::standalone(),
-                "asset_inspect",
-                json!({ "path": path.display().to_string() }),
-            )?;
-            finalize_tool_result("asset_inspect", res, None)
-        }
+        "obj" | "gltf" | "glb" | "vmodel" => check_model_file(&path),
         "r" => check_rush_file(&path),
         _ => Err(format!("unsupported check target `{}`", path.display())),
     }
+}
+
+fn check_model_file(path: &Path) -> Result<Value, String> {
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map_err(|e| e.to_string())?
+            .join(path)
+    };
+    let parent = abs
+        .parent()
+        .ok_or_else(|| format!("missing parent directory for `{}`", abs.display()))?;
+    let file_name = abs
+        .file_name()
+        .and_then(|n| n.to_str())
+        .ok_or_else(|| format!("non-UTF-8 model filename `{}`", abs.display()))?;
+    let provider = voxy_assets::FileInputs::new(parent).map_err(|e| e.to_string())?;
+    let source = voxy_assets::SourcePath::new(file_name.to_owned()).map_err(|e| e.to_string())?;
+    let mut inputs = voxy_assets::ImportInputs::new(
+        crate::import::MODEL_INPUTS,
+        crate::import::MODEL_INPUT_BYTES,
+    );
+    let asset =
+        crate::import::load_from(&source, &|id, limit| provider.read(id, limit), &mut inputs)
+            .map_err(|e| {
+                format!(
+                    "model import validation failed for `{}`: {e}",
+                    path.display()
+                )
+            })?;
+    Ok(json!({
+        "ok": true,
+        "kind": "model",
+        "path": path.display().to_string(),
+        "vertices": asset.mesh.vertices().len(),
+        "indices": asset.mesh.indices().len(),
+        "nodeCount": asset.nodes.len(),
+        "imageCount": asset.images.len(),
+        "animated": asset.animated.is_some(),
+    }))
 }
 
 fn check_package_file(path: &Path) -> Result<Value, String> {
@@ -310,20 +348,77 @@ fn check_package_file(path: &Path) -> Result<Value, String> {
 fn check_scene_json(path: &Path) -> Result<Value, String> {
     let text = read_bounded_utf8(path)?;
     let registry = crate::editor_component_registry().map_err(|e| e.to_string())?;
-    let doc = voxy_scene::SceneDocument::from_json(&text)
-        .map_err(|e| format!("scene document invalid: {e}"))?;
-    let loaded = doc
-        .load(&registry, 4096)
+    let (prefab_doc, migrated) =
+        voxy_scene::PrefabSceneDocument::from_json_migrated(&text, &registry)
+            .map_err(|e| format!("scene document invalid: {e}"))?;
+    for inst in &prefab_doc.instances {
+        if voxy_scene::has_parent_override_cycle(&inst.overrides) {
+            return Err(format!(
+                "parent override cycle in prefab instance `{}`",
+                inst.id.0
+            ));
+        }
+    }
+    let expanded = if prefab_doc.instances.is_empty() {
+        voxy_scene::SceneDocument {
+            version: prefab_doc.version,
+            objects: prefab_doc.objects.clone(),
+        }
+    } else if let Some(parent) = path.parent() {
+        let proj_file = normalize_project_path(&parent.display().to_string());
+        if proj_file.is_file()
+            && let Ok(opened) = crate::project::open_for_editor(&proj_file, &registry)
+        {
+            let root = opened.root.clone();
+            let map: std::collections::BTreeMap<String, String> = opened
+                .assets
+                .bindings()
+                .map(|(k, v)| (k.0.clone(), v.as_str().to_owned()))
+                .collect();
+            prefab_doc
+                .expand(&registry, crate::scene_limits::PREFABS, |asset_id| {
+                    let rel = map
+                        .get(asset_id)
+                        .cloned()
+                        .unwrap_or_else(|| asset_id.to_owned());
+                    let raw = std::fs::read_to_string(root.join(rel))
+                        .map_err(|e| voxy_scene::DocumentError::Invalid(e.to_string()))?;
+                    voxy_scene::PrefabSceneDocument::from_json_migrated(&raw, &registry)
+                        .map(|(d, _)| d)
+                })
+                .map_err(|e| format!("prefab expansion failed: {e}"))?
+                .document
+        } else {
+            return Ok(json!({
+                "ok": true,
+                "kind": "prefab_scene",
+                "path": path.display().to_string(),
+                "migrated": migrated.was_migrated(),
+                "authoredObjectCount": prefab_doc.objects.len(),
+                "instanceCount": prefab_doc.instances.len(),
+            }));
+        }
+    } else {
+        voxy_scene::SceneDocument {
+            version: prefab_doc.version,
+            objects: prefab_doc.objects.clone(),
+        }
+    };
+    let loaded = expanded
+        .load(&registry, crate::scene_limits::OBJECTS)
         .map_err(|e| format!("scene graph load failed: {e}"))?;
-    let gp_err = voxy_gameplay::validate_game_descriptors(&loaded.graph, 4096)
-        .err()
-        .map(|e| e.to_string());
+    if let Err(gp_err) =
+        voxy_gameplay::validate_game_descriptors(&loaded.graph, crate::scene_limits::OBJECTS)
+    {
+        return Err(format!("scene gameplay validation failed: {gp_err}"));
+    }
     Ok(json!({
-        "ok": gp_err.is_none(),
+        "ok": true,
         "kind": "scene",
         "path": path.display().to_string(),
-        "objectCount": doc.objects.len(),
-        "gameplayIssue": gp_err,
+        "migrated": migrated.was_migrated(),
+        "objectCount": expanded.objects.len(),
+        "instanceCount": prefab_doc.instances.len(),
     }))
 }
 
@@ -395,37 +490,53 @@ pub fn run_play_cli(flags: &ParsedFlags) -> Result<Value, String> {
     };
     let ctx = RequestContext::standalone();
     let start_args = if is_pkg {
-        json!({ "package_path": raw_proj })
+        let pkg_abs = normalize_project_path(raw_proj);
+        json!({ "package_path": pkg_abs.display().to_string() })
     } else {
         json!({})
     };
     let started = server.call_tool(&ctx, "play_start", start_args)?;
-    if started.is_error {
-        return finalize_tool_result("play_start", started, None);
-    }
+    let _ = finalize_tool_result("play_start", started, None)?;
     if let Some(scene) = flags.first_opt(&["scene"]) {
-        let _ = server.call_tool(
+        let tr = server.call_tool(
             &ctx,
             "play_transition_scene",
             json!({ "scene_path": scene }),
         )?;
+        if let Err(err) = finalize_tool_result("play_transition_scene", tr, None) {
+            let _ = server.call_tool(&ctx, "play_stop", json!({}));
+            return Err(err);
+        }
     }
     if let Some(key) = flags.first_opt(&["key"]) {
-        let _ = server.call_tool(
+        let inp = server.call_tool(
             &ctx,
             "play_input",
-            json!({ "focused": true, "key": key, "down": true }),
+            json!({ "focused": true, "key": key, "pressed": true }),
         )?;
+        if let Err(err) = finalize_tool_result("play_input", inp, None) {
+            let _ = server.call_tool(&ctx, "play_stop", json!({}));
+            return Err(err);
+        }
     }
     let ticks = parse_u64_opt(flags, "ticks")?.unwrap_or(60);
     let step = server.call_tool(&ctx, "play_step", json!({ "ticks": ticks }))?;
+    let step_val = match finalize_tool_result("play_step", step, None) {
+        Ok(v) => v["data"].clone(),
+        Err(err) => {
+            let _ = server.call_tool(&ctx, "play_stop", json!({}));
+            return Err(err);
+        }
+    };
     let snap = server.call_tool(&ctx, "play_snapshot", json!({}))?;
+    let snap_val = finalize_tool_result("play_snapshot", snap, None);
     let _ = server.call_tool(&ctx, "play_stop", json!({}));
+    let snap_data = snap_val?["data"].clone();
     Ok(json!({
         "ok": true,
         "ticks": ticks,
-        "step": step.structured_content,
-        "snapshot": snap.structured_content,
+        "step": step_val,
+        "snapshot": snap_data,
     }))
 }
 
@@ -482,6 +593,10 @@ fn build_editor_command_payload(sub: &str, flags: &ParsedFlags) -> Result<Value,
             Ok(json!({ "action": "reload_scene", "scene_path": flags.first_opt(&["scene"]) }))
         }
         "save" => Ok(json!({ "action": "save_scene" })),
+        "apply-prefab" | "apply_prefab" => Ok(json!({ "action": "apply_prefab" })),
+        "profiler" | "toggle-profiler" | "toggle_profiler" => {
+            Ok(json!({ "action": "toggle_profiler" }))
+        }
         "undo" => Ok(json!({ "action": "undo" })),
         "redo" => Ok(json!({ "action": "redo" })),
         "play" => {
