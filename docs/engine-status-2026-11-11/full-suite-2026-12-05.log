@@ -1,0 +1,197 @@
+# cargo test --locked --workspace --lib --bins --tests --no-fail-fast  (2026-12-05, nightly-2026-05-27)
+# exit 0; 4838 passed, 0 failed, 410 ignored, 97 test binaries
+
+     Running unittests src/lib.rs (target/debug/deps/physics-646dec0476f92554)
+test result: ok. 404 passed; 0 failed; 49 ignored; 0 measured; 0 filtered out; finished in 20.21s
+     Running tests/physics_film/main.rs (target/debug/deps/physics_film-a1c919fc55752857)
+test result: ok. 132 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.54s
+     Running tests/physics_hair/main.rs (target/debug/deps/physics_hair-d76bdf3ecacb7c78)
+test result: ok. 25 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.18s
+     Running tests/physics_liquid/main.rs (target/debug/deps/physics_liquid-d63331d80bd8a957)
+test result: ok. 502 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 6.95s
+     Running tests/physics_rigid/main.rs (target/debug/deps/physics_rigid-90531a5090a9bc17)
+test result: ok. 136 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.72s
+     Running tests/physics_solid/main.rs (target/debug/deps/physics_solid-9a5574e2508ff1e9)
+test result: ok. 261 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 5.52s
+     Running unittests src/lib.rs (target/debug/deps/physics_astro-3b427ff5d8d50c35)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/physics_astro/main.rs (target/debug/deps/physics_astro-c9732e32f2cc5386)
+test result: ok. 129 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.60s
+     Running unittests src/lib.rs (target/debug/deps/physics_bio-d648254f1edc1103)
+test result: ok. 130 passed; 0 failed; 17 ignored; 0 measured; 0 filtered out; finished in 1.78s
+     Running tests/physics_bio/main.rs (target/debug/deps/physics_bio-af0cf3af712bdb33)
+test result: ok. 408 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 151.62s
+     Running unittests src/lib.rs (target/debug/deps/physics_voxel-29d5c0552816782f)
+test result: ok. 51 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/debris_world.rs (target/debug/deps/debris_world-2fb2ff28aae04dfe)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running unittests src/lib.rs (target/debug/deps/voxy_animation-a4e312153cf20d48)
+test result: ok. 364 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 26.54s
+     Running unittests src/bin/model_mcp.rs (target/debug/deps/model_mcp-8d7db995d9995035)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.11s
+     Running unittests src/main.rs (target/debug/deps/voxy_app-2ff618ca32dd6d8a)
+test result: ok. 46 passed; 0 failed; 3 ignored; 0 measured; 0 filtered out; finished in 215.44s
+     Running unittests src/bin/voxy_bench.rs (target/debug/deps/voxy_bench-9a189873de8d0fc7)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/voxy_player.rs (target/debug/deps/voxy_player-2f61973cbb624db0)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.30s
+     Running tests/reference_player.rs (target/debug/deps/reference_player-a56e09167045e0d9)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.85s
+     Running unittests examples/bodycam.rs (target/debug/examples/bodycam-a7aa7fd9f468a6f1)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests examples/cam.rs (target/debug/examples/cam-131f12f7f33fe6e4)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests examples/camcorder.rs (target/debug/examples/camcorder-cef9085e084e6e19)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests examples/pinball/main.rs (target/debug/examples/pinball-23513d81750296fa)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.25s
+     Running unittests examples/street_walk/main.rs (target/debug/examples/street_walk-86eb3744ea105d08)
+test result: ok. 33 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 98.27s
+     Running unittests src/lib.rs (target/debug/deps/voxy_assets-14912d13ed9a2485)
+test result: ok. 73 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.21s
+     Running unittests src/lib.rs (target/debug/deps/voxy_audio-ceaab75562bbff8f)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/lib.rs (target/debug/deps/voxy_audio_device-5240d0dcd0486a2b)
+test result: ok. 25 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.14s
+     Running unittests src/lib.rs (target/debug/deps/voxy_core-f8e2b90345e67007)
+test result: ok. 22 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.55s
+     Running unittests src/lib.rs (target/debug/deps/voxy_cuda-b50ea2cf8237147a)
+test result: ok. 30 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/gravity_reference.rs (target/debug/deps/gravity_reference-6f984e711636baf0)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/medium_host_emulation.rs (target/debug/deps/medium_host_emulation-1e88f74a7b5909b9)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.11s
+     Running tests/medium_reference.rs (target/debug/deps/medium_reference-3528efbbb84cac25)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/deps/voxy_demos-8e34aa9796eeef29)
+test result: ok. 238 passed; 0 failed; 166 ignored; 0 measured; 0 filtered out; finished in 142.62s
+     Running unittests src/lib.rs (target/debug/deps/voxy_depgraph-be920be9c8d098ea)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running unittests src/bin/refactor_metrics.rs (target/debug/deps/refactor_metrics-7f78421a087310e6)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/depgraph.rs (target/debug/deps/depgraph-d9405e61223fced6)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.10s
+     Running tests/physics_modules.rs (target/debug/deps/physics_modules-9f3d61146b8a675a)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.12s
+     Running tests/sources.rs (target/debug/deps/sources-14601b368973fee6)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.81s
+     Running unittests src/lib.rs (target/debug/deps/voxy_editor-d30ae86a5b94a5e3)
+test result: ok. 452 passed; 0 failed; 55 ignored; 0 measured; 0 filtered out; finished in 331.17s
+     Running unittests src/bin/voxy.rs (target/debug/deps/voxy-af5a6290521c7051)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/main.rs (target/debug/deps/voxy_editor-2070ff0e4656cf50)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/voxy_game.rs (target/debug/deps/voxy_game-b7d25214194cef91)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/bin/voxy_mcp.rs (target/debug/deps/voxy_mcp-951b6caebd24b5de)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/bin/voxy_server.rs (target/debug/deps/voxy_server-66c92064b31d3fe4)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/reference_games.rs (target/debug/deps/reference_games-8e166dd237df2e53)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.00s
+     Running tests/server_character_replay.rs (target/debug/deps/server_character_replay-3ed5df528125b39a)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.87s
+     Running unittests src/lib.rs (target/debug/deps/voxy_gameplay-7ea6f555ccf1ca06)
+test result: ok. 263 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 164.06s
+     Running tests/integration.rs (target/debug/deps/integration-e5b342efcbbcd8a2)
+test result: ok. 50 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.16s
+     Running unittests src/lib.rs (target/debug/deps/voxy_gpu-7cb93a4900cb0a66)
+test result: ok. 23 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 1.34s
+     Running tests/gravity_reference.rs (target/debug/deps/gravity_reference-fbb068823a2dc507)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.78s
+     Running tests/medium_reference.rs (target/debug/deps/medium_reference-76781b5aa9d92c91)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.35s
+     Running tests/pose_eval_reference.rs (target/debug/deps/pose_eval_reference-ff7fa4a1e0ec2d7a)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.51s
+     Running unittests src/lib.rs (target/debug/deps/voxy_gpu_core-00c042ac76a840d3)
+test result: ok. 102 passed; 0 failed; 24 ignored; 0 measured; 0 filtered out; finished in 0.17s
+     Running unittests src/lib.rs (target/debug/deps/voxy_input-2340c01219153642)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/deps/voxy_lighting-b25f86412a82e5fc)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 20.23s
+     Running unittests src/lib.rs (target/debug/deps/voxy_mcp-18d9911f8f20b723)
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running tests/code_mode.rs (target/debug/deps/code_mode-50419a507cec9e3a)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.51s
+     Running tests/protocol.rs (target/debug/deps/protocol-5615645f38d3475d)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 5.39s
+     Running unittests src/lib.rs (target/debug/deps/voxy_mesher-fa46e78ed8f88d30)
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.20s
+     Running unittests src/lib.rs (target/debug/deps/voxy_mobile-675f5eb8f646bd27)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/deps/voxy_model-695eb44a2f6c2a75)
+test result: ok. 56 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1882.75s
+     Running tests/quaternius_animation_library.rs (target/debug/deps/quaternius_animation_library-23cefe0cba897547)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 27.11s
+     Running tests/scene_skinning.rs (target/debug/deps/scene_skinning-e7db714dd76af318)
+test result: ok. 1 passed; 0 failed; 10 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/skinned_normal_gpu.rs (target/debug/deps/skinned_normal_gpu-854f4adc6ff77aca)
+test result: ok. 1 passed; 0 failed; 2 ignored; 0 measured; 0 filtered out; finished in 0.10s
+     Running unittests src/lib.rs (target/debug/deps/voxy_navigation-795f771b5ed49e25)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.20s
+     Running unittests src/lib.rs (target/debug/deps/voxy_player-b884a46ef3714653)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running unittests src/main.rs (target/debug/deps/voxy_ray_probe-065b80e784917706)
+test result: ok. 10 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
+     Running unittests src/lib.rs (target/debug/deps/voxy_render-4886f502ebc2488a)
+test result: ok. 369 passed; 0 failed; 72 ignored; 0 measured; 0 filtered out; finished in 122.18s
+     Running tests/archive_antialiasing.rs (target/debug/deps/archive_antialiasing-f31a8b08ae806283)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 115.01s
+     Running tests/bsdf_furnace.rs (target/debug/deps/bsdf_furnace-2dafa1c182bde533)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running tests/fiber_surface.rs (target/debug/deps/fiber_surface-7e82eabf9767f732)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 13.91s
+     Running tests/fluid_optics.rs (target/debug/deps/fluid_optics-ccb201cf4d0497b0)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 22.61s
+     Running tests/photoreal_character_shading.rs (target/debug/deps/photoreal_character_shading-75cddd2037a2b5d2)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.70s
+     Running unittests src/lib.rs (target/debug/deps/voxy_runtime-806ff3d153114e24)
+test result: ok. 27 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 32.62s
+     Running tests/gameplay_loop.rs (target/debug/deps/gameplay_loop-3f1d1038cc3644f1)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 2.76s
+     Running unittests src/lib.rs (target/debug/deps/voxy_rush-42d8e554d4fc2f22)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+     Running tests/behavior.rs (target/debug/deps/behavior-2a28b44f925eace1)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+     Running unittests src/lib.rs (target/debug/deps/voxy_scene-7bc776a4b374cc4d)
+test result: ok. 124 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.90s
+     Running tests/associated_data.rs (target/debug/deps/associated_data-9dd03251c0dacc60)
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/component_requirements.rs (target/debug/deps/component_requirements-87466f96472515ae)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/component_revisions.rs (target/debug/deps/component_revisions-049194de6967af96)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/history_metadata.rs (target/debug/deps/history_metadata-7f6937108efeb618)
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running tests/persistent_prefabs.rs (target/debug/deps/persistent_prefabs-2ad4e69c335da800)
+test result: ok. 16 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.08s
+     Running tests/scheduled.rs (target/debug/deps/scheduled-d6c106cee8905d61)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running tests/table_publication.rs (target/debug/deps/table_publication-6baf968818b44ed4)
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/lib.rs (target/debug/deps/voxy_scene_host-e84d334807243eab)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+     Running unittests src/lib.rs (target/debug/deps/voxy_shell-4fc8ef47d09148f5)
+test result: ok. 30 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.09s
+     Running unittests src/lib.rs (target/debug/deps/voxy_storage-968de507a11189c1)
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.48s
+     Running unittests src/lib.rs (target/debug/deps/voxy_streamline-426f0b242a8ec77c)
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running unittests src/lib.rs (target/debug/deps/voxy_text-451875ba0d566337)
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.77s
+     Running unittests src/lib.rs (target/debug/deps/voxy_time-13bc7a81122eb43c)
+test result: ok. 8 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running unittests src/lib.rs (target/debug/deps/voxy_ui-ec35da1efbf51cfa)
+test result: ok. 11 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running unittests src/lib.rs (target/debug/deps/voxy_ui_winit-1cf3b82c85018a2e)
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running unittests src/lib.rs (target/debug/deps/voxy_vulkan-fe61d5b5bf5a69a7)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+     Running unittests src/lib.rs (target/debug/deps/voxy_water-9daa4ec790165635)
+test result: ok. 22 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.00s
+     Running unittests src/lib.rs (target/debug/deps/voxy_web-754b526d7240ec27)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
+     Running unittests src/lib.rs (target/debug/deps/voxy_world-87dc32a8ad97b537)
+test result: ok. 29 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 15.57s
+     Running unittests src/lib.rs (target/debug/deps/voxy_xr-ba3707b185716721)
+test result: ok. 23 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.02s
