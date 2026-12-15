@@ -398,6 +398,331 @@ mod tests {
     }
 
     #[test]
+    fn audio_reverb_generic_fields_validate_room_absorption_wet_and_damping() {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../voxy_render/examples/assets/quad.obj");
+        let mut app = App::new(&fixture, false).unwrap();
+        app.scene
+            .insert_component(app.instances[0], voxy_gameplay::AudioReverb::default())
+            .unwrap();
+        app.scene
+            .insert_component(app.instances[0], voxy_gameplay::AudioListener::default())
+            .unwrap();
+        app.commit_authoring().unwrap();
+        let before = app.authoring_document().unwrap();
+        let members = fields(&before.objects[0]).unwrap();
+        let index = |path: &str| {
+            members
+                .iter()
+                .position(|field| field.schema == "game.audio-reverb.v1" && field.path == path)
+                .unwrap()
+        };
+        let room_x = index("/room_size/0");
+        let absorption = index("/absorption");
+        let wet = index("/wet");
+        let damping = index("/damping");
+        let pre_delay = index("/pre_delay");
+        let falloff = index("/falloff");
+        for (field, text) in [
+            (room_x, "0.5"),
+            (room_x, "21"),
+            (absorption, "0.05"),
+            (absorption, "0.95"),
+            (wet, "1.5"),
+            (damping, "-0.1"),
+            (damping, "1.1"),
+            (pre_delay, "-0.1"),
+            (pre_delay, "0.26"),
+            (falloff, "-1"),
+            (falloff, "101"),
+        ] {
+            assert!(app.edit_component_field(field, text).is_err(), "{text}");
+            assert_eq!(app.authoring_document().unwrap(), before);
+        }
+        app.edit_component_field(room_x, "4.0").unwrap();
+        app.edit_component_field(absorption, "0.5").unwrap();
+        app.edit_component_field(wet, "0.75").unwrap();
+        app.edit_component_field(damping, "0.75").unwrap();
+        app.edit_component_field(pre_delay, "0.05").unwrap();
+        app.edit_component_field(falloff, "8").unwrap();
+        let edited = app.authoring_document().unwrap();
+        let settings = voxy_gameplay::extract_scene_audio(&app.scene, 1)
+            .unwrap()
+            .reverb
+            .unwrap();
+        assert_eq!(settings.wet, 0.75);
+        assert_eq!(settings.damping, 0.75);
+        assert_eq!(settings.pre_delay, 0.05);
+        let expected = voxy_audio::sabine_eyring_rt60(120.0, 164.0, 0.5).unwrap();
+        assert!((settings.rt60_seconds - expected).abs() < 1e-6);
+        app.edit_key(KeyCode::KeyZ).unwrap();
+        app.edit_key(KeyCode::KeyZ).unwrap();
+        app.edit_key(KeyCode::KeyZ).unwrap();
+        app.edit_key(KeyCode::KeyZ).unwrap();
+        app.edit_key(KeyCode::KeyZ).unwrap();
+        app.edit_key(KeyCode::KeyZ).unwrap();
+        assert_eq!(app.authoring_document().unwrap(), before);
+        app.edit_key(KeyCode::KeyY).unwrap();
+        assert_eq!(
+            app.authoring_document().unwrap().objects[0].components["game.audio-reverb.v1"]["room_size"]
+                [0],
+            4.0
+        );
+        assert_eq!(
+            edited.objects[0].components["game.audio-reverb.v1"]["wet"],
+            0.75
+        );
+        assert_eq!(
+            edited.objects[0].components["game.audio-reverb.v1"]["damping"],
+            0.75
+        );
+        assert!(
+            (edited.objects[0].components["game.audio-reverb.v1"]["pre_delay"]
+                .as_f64()
+                .unwrap()
+                - 0.05)
+                .abs()
+                < 1e-6
+        );
+        assert_eq!(
+            edited.objects[0].components["game.audio-reverb.v1"]["falloff"],
+            8.0
+        );
+        app.stop_workers().unwrap();
+    }
+
+    #[test]
+    fn audio_cone_generic_fields_validate_angles_gain_and_undo() {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../voxy_render/examples/assets/quad.obj");
+        let mut app = App::new(&fixture, false).unwrap();
+        app.scene
+            .insert_component(
+                app.instances[0],
+                voxy_gameplay::AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: false,
+                    spatial: true,
+                    near: 1.0,
+                    far: 10.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        app.scene
+            .insert_component(app.instances[0], voxy_gameplay::AudioCone::default())
+            .unwrap();
+        app.commit_authoring().unwrap();
+        let before = app.authoring_document().unwrap();
+        let members = fields(&before.objects[0]).unwrap();
+        let index = |path: &str| {
+            members
+                .iter()
+                .position(|field| field.schema == "game.audio-cone.v1" && field.path == path)
+                .unwrap()
+        };
+        let inner = index("/inner_cone_degrees");
+        let outer = index("/outer_cone_degrees");
+        let gain = index("/outer_gain");
+        for (field, text) in [
+            (inner, "-1"),
+            (inner, "361"),
+            (outer, "60"),
+            (outer, "361"),
+            (gain, "-0.1"),
+            (gain, "1.1"),
+        ] {
+            assert!(app.edit_component_field(field, text).is_err(), "{text}");
+            assert_eq!(app.authoring_document().unwrap(), before);
+        }
+        app.edit_component_field(inner, "30.0").unwrap();
+        app.edit_component_field(outer, "120.0").unwrap();
+        app.edit_component_field(gain, "0.25").unwrap();
+        let edited = app.authoring_document().unwrap();
+        let cone = voxy_gameplay::extract_scene_audio(&app.scene, 1)
+            .unwrap()
+            .sources[0]
+            .cone
+            .unwrap();
+        assert_eq!(
+            cone,
+            voxy_gameplay::AudioCone {
+                inner_cone_degrees: 30.0,
+                outer_cone_degrees: 120.0,
+                outer_gain: 0.25,
+            }
+        );
+        app.edit_key(KeyCode::KeyZ).unwrap();
+        app.edit_key(KeyCode::KeyZ).unwrap();
+        app.edit_key(KeyCode::KeyZ).unwrap();
+        assert_eq!(app.authoring_document().unwrap(), before);
+        app.edit_key(KeyCode::KeyY).unwrap();
+        assert_eq!(
+            app.authoring_document().unwrap().objects[0].components["game.audio-cone.v1"]["inner_cone_degrees"],
+            30.0
+        );
+        assert_eq!(
+            edited.objects[0].components["game.audio-cone.v1"]["outer_gain"],
+            0.25
+        );
+        app.stop_workers().unwrap();
+    }
+
+    #[test]
+    fn audio_source_reverb_send_generic_field_validates_and_undoes() {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../voxy_render/examples/assets/quad.obj");
+        let mut app = App::new(&fixture, false).unwrap();
+        app.scene
+            .insert_component(
+                app.instances[0],
+                voxy_gameplay::AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: false,
+                    spatial: false,
+                    near: 1.0,
+                    far: 10.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        app.commit_authoring().unwrap();
+        let before = app.authoring_document().unwrap();
+        assert_eq!(
+            before.objects[0].components["game.audio-source.v1"]["reverb_send"],
+            1.0
+        );
+        let members = fields(&before.objects[0]).unwrap();
+        let send = members
+            .iter()
+            .position(|field| {
+                field.schema == "game.audio-source.v1" && field.path == "/reverb_send"
+            })
+            .unwrap();
+        for invalid in ["-0.1", "1.1", "NaN", "inf"] {
+            assert!(
+                app.edit_component_field(send, invalid).is_err(),
+                "{invalid}"
+            );
+            assert_eq!(app.authoring_document().unwrap(), before);
+        }
+        app.edit_component_field(send, "0.5").unwrap();
+        let edited = app.authoring_document().unwrap();
+        assert_eq!(
+            voxy_gameplay::extract_scene_audio(&app.scene, 1)
+                .unwrap()
+                .sources[0]
+                .reverb_send,
+            0.5
+        );
+        app.edit_component_field(send, "0").unwrap();
+        assert_eq!(
+            voxy_gameplay::extract_scene_audio(&app.scene, 1)
+                .unwrap()
+                .sources[0]
+                .reverb_send,
+            0.0
+        );
+        app.edit_key(KeyCode::KeyZ).unwrap();
+        app.edit_key(KeyCode::KeyZ).unwrap();
+        assert_eq!(app.authoring_document().unwrap(), before);
+        app.edit_key(KeyCode::KeyY).unwrap();
+        assert_eq!(
+            app.authoring_document().unwrap().objects[0].components["game.audio-source.v1"]["reverb_send"],
+            0.5
+        );
+        assert_eq!(
+            edited.objects[0].components["game.audio-source.v1"]["reverb_send"],
+            0.5
+        );
+        app.stop_workers().unwrap();
+    }
+
+    #[test]
+    fn audio_listener_atmosphere_generic_fields_validate_extract_and_undo() {
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../voxy_render/examples/assets/quad.obj");
+        let mut app = App::new(&fixture, false).unwrap();
+        app.scene
+            .insert_component(app.instances[0], voxy_gameplay::AudioListener::default())
+            .unwrap();
+        app.commit_authoring().unwrap();
+        let before = app.authoring_document().unwrap();
+        let members = fields(&before.objects[0]).unwrap();
+        let index = |path: &str| {
+            members
+                .iter()
+                .position(|field| field.schema == "game.audio-listener.v1" && field.path == path)
+                .unwrap()
+        };
+        let temperature = index("/temperature_c");
+        let humidity = index("/humidity_percent");
+        let pressure = index("/pressure_kpa");
+        for (field, text) in [
+            (temperature, "-51"),
+            (temperature, "61"),
+            (temperature, "NaN"),
+            (humidity, "-1"),
+            (humidity, "101"),
+            (pressure, "49.9"),
+            (pressure, "110.1"),
+            (pressure, "inf"),
+        ] {
+            assert!(app.edit_component_field(field, text).is_err(), "{text}");
+            assert_eq!(app.authoring_document().unwrap(), before);
+        }
+        let defaults = voxy_gameplay::extract_scene_audio(&app.scene, 1)
+            .unwrap()
+            .listener
+            .unwrap();
+        assert_eq!(defaults.temperature_c, 20.0);
+        assert_eq!(defaults.humidity_percent, 50.0);
+        assert_eq!(defaults.pressure_kpa, 101.325);
+        app.edit_component_field(temperature, "35").unwrap();
+        app.edit_component_field(humidity, "20").unwrap();
+        app.edit_component_field(pressure, "80").unwrap();
+        let edited = app.authoring_document().unwrap();
+        let leaf = voxy_gameplay::extract_scene_audio(&app.scene, 1)
+            .unwrap()
+            .listener
+            .unwrap();
+        assert_eq!(leaf.temperature_c, 35.0);
+        assert_eq!(leaf.humidity_percent, 20.0);
+        assert_eq!(leaf.pressure_kpa, 80.0);
+        // Authored bound extremes are accepted.
+        app.edit_component_field(temperature, "-50").unwrap();
+        app.edit_component_field(humidity, "0").unwrap();
+        app.edit_component_field(pressure, "50").unwrap();
+        let cold = voxy_gameplay::extract_scene_audio(&app.scene, 1)
+            .unwrap()
+            .listener
+            .unwrap();
+        assert_eq!(cold.temperature_c, -50.0);
+        assert_eq!(cold.humidity_percent, 0.0);
+        assert_eq!(cold.pressure_kpa, 50.0);
+        for _ in 0..6 {
+            app.edit_key(KeyCode::KeyZ).unwrap();
+        }
+        assert_eq!(app.authoring_document().unwrap(), before);
+        app.edit_key(KeyCode::KeyY).unwrap();
+        assert_eq!(
+            app.authoring_document().unwrap().objects[0].components["game.audio-listener.v1"]["temperature_c"],
+            35.0
+        );
+        assert_eq!(
+            edited.objects[0].components["game.audio-listener.v1"]["humidity_percent"],
+            20.0
+        );
+        app.stop_workers().unwrap();
+    }
+
+    #[test]
     #[expect(
         clippy::too_many_lines,
         reason = "predates the function-size ratchet (docs/PLAN.md R1)"
@@ -834,6 +1159,12 @@ pub(crate) fn fields(object: &SceneObject) -> Result<Vec<ComponentField>, &'stat
         if depth > 32 || out.len() >= 16384 {
             return Err("component inspector capacity exceeded");
         }
+        // The visual graph owns topology. Only its typed inputs are editable here.
+        if schema == crate::ModelAnimationGraph::CODEC
+            && matches!(path.as_str(), "/document" | "/clock")
+        {
+            return Ok(());
+        }
         // Keep the marker list editable even when empty. Replacing the whole
         // list uses the existing atomic component codec/history transaction.
         if schema == "editor.model-animation.v1" && (path == "/events" || path == "/morph_weights")
@@ -874,6 +1205,32 @@ pub(crate) fn fields(object: &SceneObject) -> Result<Vec<ComponentField>, &'stat
         visit(schema, String::new(), value, 0, &mut out)?;
     }
     Ok(out)
+}
+
+/// Enforces the runtime bounds that serde codecs cannot express for authored
+/// decal descriptors. Runs on the candidate document before any history commit.
+pub(crate) fn validate_decal_descriptors(
+    document: &voxy_scene::SceneDocument,
+) -> Result<(), crate::EditorError> {
+    for object in &document.objects {
+        if let Some(value) = object.components.get("game.decal-3d.v1") {
+            let decal = serde_json::from_value::<voxy_gameplay::Decal3D>(value.clone())
+                .map_err(|_| crate::EditorError::from("invalid game.decal-3d.v1 descriptor"))?;
+            if !decal.valid() {
+                return Err("invalid game.decal-3d.v1 descriptor".into());
+            }
+        }
+        if let Some(value) = object.components.get("game.trigger-decal-3d.v1") {
+            let trigger = serde_json::from_value::<voxy_gameplay::TriggerDecal3D>(value.clone())
+                .map_err(|_| {
+                    crate::EditorError::from("invalid game.trigger-decal-3d.v1 descriptor")
+                })?;
+            if !trigger.valid() {
+                return Err("invalid game.trigger-decal-3d.v1 descriptor".into());
+            }
+        }
+    }
+    Ok(())
 }
 impl ComponentField {
     pub fn reset_path(&self, object: &SceneObject) -> String {
@@ -1115,6 +1472,7 @@ impl crate::App {
         }
         let mut document = self.authoring_document()?;
         binding.replace(&mut document, text)?;
+        validate_decal_descriptors(&document)?;
         let next = self.validate_authoring_document(&document)?;
         self.authoring
             .history

@@ -15,6 +15,8 @@ pub struct ImportedNode {
     pub sampling: TextureSampling,
     pub use_mips: bool,
     pub geometry_key: Option<(usize, usize)>,
+    /// Stable material key from the glTF material name or `material#<index>` fallback.
+    pub material: String,
 }
 /// A static model or the source data required by the animated importer.
 #[derive(Debug)]
@@ -34,13 +36,9 @@ pub enum ImportedGltf {
 ///
 /// # Errors
 /// Rejects malformed glTF, unsupported features, and inputs exceeding import budgets.
-#[expect(
-    clippy::too_many_lines,
-    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
-)]
 pub fn import_project_gltf<E>(
     bytes: &[u8],
-    mut read_uri: impl FnMut(&str) -> Result<Vec<u8>, E>,
+    read_uri: impl FnMut(&str) -> Result<Vec<u8>, E>,
 ) -> Result<ImportedGltf, E>
 where
     E: From<&'static str>
@@ -51,6 +49,58 @@ where
         + From<std::num::TryFromIntError>,
 {
     let gltf = gltf::Gltf::from_slice(bytes)?;
+    import_document(bytes.len(), &gltf, read_uri)
+}
+
+/// Admit rigged, animated and morph-only project files into fixed-step playback.
+/// Static geometry stays with the renderer and needs no headless texture reads.
+///
+/// # Errors
+/// Rejects malformed documents and invalid animated resources.
+pub fn import_playback_gltf<E>(
+    bytes: &[u8],
+    read_uri: impl FnMut(&str) -> Result<Vec<u8>, E>,
+) -> Result<Option<ImportedGltf>, E>
+where
+    E: From<&'static str>
+        + From<gltf::Error>
+        + From<crate::ModelError>
+        + From<voxy_render::SceneError>
+        + From<voxy_render::ImageAssetError>
+        + From<std::num::TryFromIntError>,
+{
+    let gltf = gltf::Gltf::from_slice(bytes)?;
+    uses_playback(&gltf)
+        .then(|| import_document(bytes.len(), &gltf, read_uri))
+        .transpose()
+}
+
+fn uses_playback(gltf: &gltf::Gltf) -> bool {
+    gltf.animations().next().is_some()
+        || gltf.skins().next().is_some()
+        || gltf.meshes().any(|mesh| {
+            mesh.primitives()
+                .any(|p| p.morph_targets().next().is_some())
+        })
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "one validated import for static and animated resources"
+)]
+fn import_document<E>(
+    source_bytes: usize,
+    gltf: &gltf::Gltf,
+    mut read_uri: impl FnMut(&str) -> Result<Vec<u8>, E>,
+) -> Result<ImportedGltf, E>
+where
+    E: From<&'static str>
+        + From<gltf::Error>
+        + From<crate::ModelError>
+        + From<voxy_render::SceneError>
+        + From<voxy_render::ImageAssetError>
+        + From<std::num::TryFromIntError>,
+{
     if gltf.extensions_required().next().is_some() {
         return Err("required glTF extensions unsupported".into());
     }
@@ -102,8 +152,8 @@ where
             .all(|image| matches!(image.source(), gltf::image::Source::View { .. }))
     {
         crate::ModelAsset::decode_embedded_images_from(
-            &gltf,
-            bytes.len(),
+            gltf,
+            source_bytes,
             ImageLimits {
                 source_bytes: 16 * 1024 * 1024,
                 dimension: 2048,
@@ -140,13 +190,7 @@ where
     if images.iter().map(|image| image.rgba().len()).sum::<usize>() > 32 * 1024 * 1024 {
         return Err("decoded image budget exceeded".into());
     }
-    if gltf.animations().next().is_some()
-        || gltf.skins().next().is_some()
-        || gltf.meshes().any(|mesh| {
-            mesh.primitives()
-                .any(|p| p.morph_targets().next().is_some())
-        })
-    {
+    if uses_playback(gltf) {
         return Ok(ImportedGltf::Animated { buffers, images });
     }
     let raw: Vec<_> = gltf.nodes().collect();
@@ -220,6 +264,7 @@ where
             sampling: TextureSampling::default(),
             use_mips: false,
             geometry_key: None,
+            material: crate::DEFAULT_MATERIAL_KEY.to_owned(),
         };
         if let Some(mesh) = node.mesh() {
             let count = mesh.primitives().count();
@@ -238,6 +283,7 @@ where
                 let mut part = imported.clone();
                 part.geometry_key = Some((mesh.index(), primitive.index()));
                 let material = primitive.material();
+                part.material = crate::material_key(material.name(), material.index());
                 let pbr = material.pbr_metallic_roughness();
                 if let Some(texture) = pbr.base_color_texture() {
                     if texture.tex_coord() != 0 {
@@ -400,4 +446,93 @@ where
         nodes,
         images,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn static_multi_material_fixture() -> (Vec<u8>, Vec<u8>) {
+        let mut bytes = Vec::new();
+        for value in [0f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend([0u16, 1, 2].iter().flat_map(|index| index.to_le_bytes()));
+        bytes.extend([0u8, 0]);
+        for value in [0f32, 0., 1., 0., 0., 1.] {
+            bytes.extend(value.to_le_bytes());
+        }
+        assert_eq!(bytes.len(), 68);
+        let document = serde_json::json!({
+            "asset": {"version": "2.0"},
+            "buffers": [{"uri": "static.bin", "byteLength": 68}],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+                {"buffer": 0, "byteOffset": 36, "byteLength": 6},
+                {"buffer": 0, "byteOffset": 44, "byteLength": 24}
+            ],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                 "min": [0, 0, 0], "max": [1, 1, 0]},
+                {"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"},
+                {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2"}
+            ],
+            "materials": [
+                {"name": "  Bark  ", "pbrMetallicRoughness": {}},
+                {"pbrMetallicRoughness": {}},
+                {"name": "wood/bark", "pbrMetallicRoughness": {}}
+            ],
+            "meshes": [
+                {"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 2},
+                                  "indices": 1, "material": 0}]},
+                {"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 2},
+                                  "indices": 1, "material": 1}]},
+                {"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 2},
+                                  "indices": 1}]}
+            ],
+            "nodes": [
+                {"name": "root", "children": [1, 2, 3]},
+                {"name": "bark", "mesh": 0},
+                {"name": "unnamed", "mesh": 1},
+                {"name": "plain", "mesh": 2}
+            ],
+            "scenes": [{"nodes": [0]}],
+            "scene": 0
+        });
+        (serde_json::to_vec(&document).unwrap(), bytes)
+    }
+
+    #[test]
+    fn static_nodes_carry_normalized_material_keys() {
+        let (json, bytes) = static_multi_material_fixture();
+        let imported = import_project_gltf::<Box<dyn std::error::Error>>(&json, |uri| {
+            if uri == "static.bin" {
+                Ok(bytes.clone())
+            } else {
+                Err(format!("unexpected uri {uri}").into())
+            }
+        })
+        .unwrap();
+        let ImportedGltf::Static { nodes, images, .. } = imported else {
+            panic!("static fixture must not require playback admission");
+        };
+        assert!(images.is_empty());
+        let keys: Vec<_> = nodes
+            .iter()
+            .map(|node| (node.name.as_str(), node.material.as_str()))
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                ("root", "material#default"),
+                ("bark", "Bark"),
+                ("unnamed", "material#1"),
+                ("plain", "material#default"),
+            ]
+        );
+        assert!(nodes[0].mesh.is_none());
+        assert_eq!(nodes[1].geometry_key, Some((0, 0)));
+        assert_eq!(nodes[2].geometry_key, Some((1, 0)));
+        assert_eq!(nodes[3].geometry_key, Some((2, 0)));
+    }
 }

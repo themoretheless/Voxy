@@ -35,10 +35,9 @@ impl SceneSimulation {
         scene: &SceneGraph,
         identify: impl Fn(NodeId) -> Option<ObjectId>,
     ) -> Result<SimulationPresentationCheckpoint, SimulationError> {
-        let clock = self.clock_checkpoint(scene)?;
         let mut ids: HashMap<NodeId, ObjectId> = HashMap::new();
         let mut owners: HashMap<ObjectId, NodeId> = HashMap::new();
-        let mut identify = |node| {
+        self.capture_presentation(scene, |node| {
             if let Some(id) = ids.get(&node) {
                 return Ok(id.clone());
             }
@@ -49,13 +48,35 @@ impl SceneSimulation {
             ids.insert(node, id.clone());
             owners.insert(id.clone(), node);
             Ok(id)
-        };
+        })
+    }
+
+    /// A validated checkpoint view already supplies unique, stable IDs for
+    /// the whole snapshot. Reuse it for both interpolation samples.
+    pub(super) fn presentation_checkpoint_view(
+        &self,
+        scene: &crate::SceneCheckpointView<'_>,
+    ) -> Result<SimulationPresentationCheckpoint, SimulationError> {
+        self.capture_presentation(scene.graph, |node| {
+            scene
+                .identity(node)
+                .cloned()
+                .ok_or(SimulationError::InvalidConfiguration)
+        })
+    }
+
+    fn capture_presentation(
+        &self,
+        scene: &SceneGraph,
+        mut identify: impl FnMut(NodeId) -> Result<ObjectId, SimulationError>,
+    ) -> Result<SimulationPresentationCheckpoint, SimulationError> {
+        let clock = self.clock_checkpoint(scene)?;
         fn capture(
             scene: &SceneGraph,
             poses: &PoseMap,
             identify: &mut impl FnMut(NodeId) -> Result<ObjectId, SimulationError>,
         ) -> Result<Vec<PoseWire>, SimulationError> {
-            let mut output = Vec::new();
+            let mut output = Vec::with_capacity(poses.len().min(scene.len()));
             for (&owner, pose) in poses {
                 if scene.local(owner).is_err()
                     || pose.parent.is_some_and(|p| scene.local(p).is_err())
@@ -221,6 +242,46 @@ mod tests {
         })
         .unwrap()
     }
+    #[test]
+    fn indexed_interpolation_agrees_with_callback_after_recycling_a_slot() {
+        let mut loaded = fixture();
+        let old = loaded.resolve(&ObjectId("child".into())).unwrap();
+        let parent = loaded.resolve(&ObjectId("parent".into())).unwrap();
+        let mut sim = SceneSimulation::new(&loaded.graph, limits()).unwrap();
+        advance(&mut sim, &mut loaded.graph, old, 0.023);
+        loaded.graph.remove_subtree(old).unwrap();
+        let new = loaded
+            .graph
+            .spawn(Some(parent), Transform::default())
+            .unwrap();
+        loaded.identify(new, ObjectId("again".into())).unwrap();
+        assert_eq!(old.slot, new.slot);
+        assert_ne!(old.generation, new.generation);
+        for elapsed in [0.0, 0.023, 0.048] {
+            advance(&mut sim, &mut loaded.graph, new, elapsed);
+            let reference = sim
+                .presentation_checkpoint(&loaded.graph, |node| loaded.identity(node).cloned())
+                .unwrap();
+            let owned = crate::SceneCheckpointView::new(
+                &loaded.graph,
+                [("again", new), ("parent", parent), ("child", old)]
+                    .map(|(id, node)| (ObjectId(id.into()), node)),
+            )
+            .unwrap();
+            for view in [&owned, &loaded.checkpoint_view()] {
+                let indexed = sim.presentation_checkpoint_view(view).unwrap();
+                assert_eq!(indexed, reference);
+                assert!(
+                    indexed
+                        .current
+                        .iter()
+                        .chain(&indexed.previous)
+                        .all(|p| p.owner.0 != "child")
+                );
+            }
+        }
+    }
+
     #[test]
     fn presentation_json_rebind_preserves_interpolated_world_and_following_frames() {
         let mut original = fixture();

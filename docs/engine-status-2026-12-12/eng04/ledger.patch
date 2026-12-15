@@ -1,0 +1,36 @@
+--- a/src/liquid_runtime/tests.rs
++++ b/src/liquid_runtime/tests.rs
+@@ -224,6 +224,23 @@
+     )
+     .unwrap();
+     let mut bodies = [rigid_body([0., 0.125, 0.], [0.; 3], 1e-12)];
++    // The candidate skips material forcing for owners with no point loads.
++    // Compare the complete support ledger and trajectory with the explicit empty recipe.
++    let mut with_empty_points = liquid.clone();
++    let mut reference = bodies;
++    let expected = with_empty_points
++        .step_with_supported_rigid_body_point_forces(
++            0.01,
++            &mut reference,
++            &world,
++            Default::default(),
++            1,
++            rigid_config(),
++            &[ContactWrench::default()],
++            &[Vec::new()],
++            Default::default(),
++        )
++        .unwrap();
+     let report = liquid
+         .step_with_supported_rigid_body_forces(
+             0.01,
+@@ -236,6 +253,9 @@
+             Default::default(),
+         )
+         .unwrap();
++    assert_eq!(report, expected);
++    assert_eq!(bodies, reference);
++    assert_eq!(liquid, with_empty_points);
+     assert_ne!(bodies[0].spin.unwrap().angular_momentum[2], 0.);
+     assert_ne!(bodies[0].spin.unwrap().orientation[2], 0.);
+     assert_eq!(report.rigid.world.dynamics.dissipated_energy, 0.);

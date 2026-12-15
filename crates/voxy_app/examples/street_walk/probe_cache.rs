@@ -1,6 +1,6 @@
 //! Identify the exact inputs used to render the probe faces before GPU upload.
 use crate::scene::StreetScene;
-use std::path::PathBuf;
+use std::{ffi::OsString, path::PathBuf};
 use voxy_render::archive_scene::{ArchiveEnvironmentSource, ArchiveImageSource};
 
 pub(super) fn path(
@@ -14,7 +14,28 @@ pub(super) fn path(
     // Bake shader and pipeline changes must invalidate caches too.
     let mut hash = blake3::Hasher::new();
     hash.update_reader(std::fs::File::open(std::env::current_exe()?)?)?;
-    let mut variables: Vec<_> = std::env::vars_os()
+    let variables = probe_inputs(std::env::vars_os());
+    let mut add = |bytes: &[u8]| {
+        hash.update(&(bytes.len() as u64).to_le_bytes());
+        hash.update(bytes);
+    };
+    add(format!("{settings:?}").as_bytes());
+    add(&(variables.len() as u64).to_le_bytes());
+    for (name, value) in variables {
+        add(name.as_encoded_bytes());
+        add(value.as_encoded_bytes());
+    }
+    hash_scene(add, scene, environment);
+    path.push(".");
+    path.push(hash.finalize().to_hex().as_str());
+    path.push(".vprobes");
+    Ok(Some(PathBuf::from(path)))
+}
+
+fn probe_inputs(
+    variables: impl Iterator<Item = (OsString, OsString)>,
+) -> Vec<(OsString, OsString)> {
+    let mut variables: Vec<_> = variables
         .filter(|(name, _)| {
             let name = name.as_encoded_bytes();
             (name.starts_with(b"VOXY_") || name.starts_with(b"WGPU_"))
@@ -31,28 +52,31 @@ pub(super) fn path(
                         | b"VOXY_STREET_WORLD_RAY_WIDE_NODES"
                         | b"VOXY_STREET_WORLD_RAY_WIDE_NEAR_FIRST"
                         | b"VOXY_STREET_WORLD_RAY_WORK_STATS"
+                        | b"VOXY_STREET_WORLD_RAY_EXACT_WORKERS"
+                        | b"VOXY_STREET_WORLD_RAY_EXACT_GROUP"
+                        | b"VOXY_STREET_WORLD_RAY_SINGLE_CLAIM"
                         | b"VOXY_STREET_WORLD_RAY_BATCH_TRACE"
                         | b"VOXY_STREET_WORLD_RAY_TRACE_SINGLE_REGION"
                         | b"VOXY_STREET_WORLD_RAY_INPUT_REPLAY"
                 )
         })
+        .map(|(name, mut value)| {
+            // Stage capture changes the resolve pipeline. Keep the switch in
+            // the key, so only moving the output to another run is free.
+            if matches!(
+                name.as_encoded_bytes(),
+                b"VOXY_STREET_HDR_STAGE_CAPTURE"
+                    | b"VOXY_STREET_WORLD_RAY_STAGE_REPORT"
+                    | b"VOXY_STREET_WORLD_RAY_FIRST_STAGE_REPORT"
+                    | b"VOXY_STREET_WORLD_RAY_INPUT_CAPTURE"
+            ) {
+                value.clear();
+            }
+            (name, value)
+        })
         .collect();
     variables.sort_unstable();
-    let mut add = |bytes: &[u8]| {
-        hash.update(&(bytes.len() as u64).to_le_bytes());
-        hash.update(bytes);
-    };
-    add(format!("{settings:?}").as_bytes());
-    add(&(variables.len() as u64).to_le_bytes());
-    for (name, value) in variables {
-        add(name.as_encoded_bytes());
-        add(value.as_encoded_bytes());
-    }
-    hash_scene(add, scene, environment);
-    path.push(".");
-    path.push(hash.finalize().to_hex().as_str());
-    path.push(".vprobes");
-    Ok(Some(PathBuf::from(path)))
+    variables
 }
 
 fn hash_scene(
@@ -123,6 +147,37 @@ mod tests {
     use voxy_render::archive_scene::{
         ArchiveLight, ArchiveMaterial, ArchiveMaterialSource, ArchiveMeshSource,
     };
+
+    #[test]
+    fn changing_capture_destination_reuses_only_the_same_probe_pipeline() {
+        let inputs = |variable: &str, path: &str| {
+            probe_inputs(std::iter::once((variable.into(), path.into())))
+        };
+        for key in [
+            "VOXY_STREET_HDR_STAGE_CAPTURE",
+            "VOXY_STREET_WORLD_RAY_STAGE_REPORT",
+            "VOXY_STREET_WORLD_RAY_FIRST_STAGE_REPORT",
+            "VOXY_STREET_WORLD_RAY_INPUT_CAPTURE",
+        ] {
+            let first = inputs(key, "run-a/first");
+            assert_eq!(first, inputs(key, "run-b/second"), "{key}");
+            assert!(!first.is_empty(), "presence of {key} must be preserved");
+        }
+        for key in [
+            "VOXY_STREET_WORLD_RAY_EXACT_WORKERS",
+            "VOXY_STREET_WORLD_RAY_EXACT_GROUP",
+            "VOXY_STREET_WORLD_RAY_SINGLE_CLAIM",
+        ] {
+            assert!(inputs(key, "1").is_empty(), "{key}");
+        }
+        for key in [
+            "VOXY_STREET_COMPUTE_GI",
+            "VOXY_STREET_MATERIALS",
+            "WGPU_BACKEND",
+        ] {
+            assert_ne!(inputs(key, "a"), inputs(key, "b"));
+        }
+    }
 
     #[test]
     fn lighting_material_and_geometry_edits_invalidate_unchanged_probe_grid() {

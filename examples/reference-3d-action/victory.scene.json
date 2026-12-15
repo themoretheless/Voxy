@@ -35,13 +35,47 @@
           "legacy": false,
           "perspective": true,
           "target": [
-            0.0,
-            1.0,
-            0.0
+            0,
+            1.1,
+            0
           ],
-          "distance": 4.2,
-          "yaw": 0.4,
-          "pitch": 0.35
+          "distance": 4.8,
+          "yaw": -0.35,
+          "pitch": 0.29
+        }
+      }
+    },
+    {
+      "id": "skyline",
+      "parent": null,
+      "name": "Skyline",
+      "active": true,
+      "translation": [
+        0,
+        -0.45,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "skyport",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
         }
       }
     },
@@ -51,9 +85,9 @@
       "name": "VictoryPedestal",
       "active": true,
       "translation": [
-        0.0,
-        -0.2,
-        0.0
+        0,
+        -0.33,
+        0
       ],
       "rotation": [
         0.0,
@@ -62,20 +96,54 @@
         1.0
       ],
       "scale": [
-        1.0,
-        1.0,
-        1.0
+        1.35,
+        2.2,
+        1.35
       ],
       "components": {
-        "editor.model.v1": "floor-mesh",
+        "editor.model.v1": "shuttle",
         "editor.material.v1": {
           "tint": [
-            0.18,
-            0.32,
-            0.26,
-            1.0
+            1.0,
+            1.0,
+            1.0,
+            1
           ],
-          "lit": true
+          "lit": false
+        }
+      }
+    },
+    {
+      "id": "trophy-halo",
+      "parent": null,
+      "name": "Trophy Halo",
+      "active": true,
+      "translation": [
+        0,
+        1.16,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.45,
+        1.45,
+        1.45
+      ],
+      "components": {
+        "editor.model.v1": "relay",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
         }
       }
     },
@@ -85,8 +153,50 @@
       "name": "VictoryTrophy",
       "active": true,
       "translation": [
+        0,
+        1.21,
+        0
+      ],
+      "rotation": [
         0.0,
-        1.1,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.6,
+        1.6,
+        1.6
+      ],
+      "components": {
+        "editor.model.v1": "prism",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.angular-motion.v1": {
+          "axis": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "radians_per_second": 3.2
+        }
+      }
+    },
+    {
+      "id": "play-again",
+      "parent": null,
+      "name": "Play Again",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
         0.0
       ],
       "rotation": [
@@ -96,28 +206,113 @@
         1.0
       ],
       "scale": [
-        1.4,
-        1.4,
-        1.4
+        1.0,
+        1.0,
+        1.0
       ],
       "components": {
-        "editor.model.v1": "beacon-mesh",
-        "editor.material.v1": {
-          "tint": [
-            1.0,
-            0.88,
-            0.3,
-            1.0
+        "game.ui-element.v1": {
+          "origin": [
+            0.0208333,
+            0.0333333
           ],
-          "lit": true
+          "size": [
+            0.15625,
+            0.0666667
+          ],
+          "color": [
+            0.0075052,
+            0.0116116,
+            0.042329,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "action": "voxy.scene.load:main.scene.json",
+          "text": {
+            "font": "interface",
+            "content": "<  PLAY AGAIN",
+            "size": 15,
+            "color": [
+              0.3005283,
+              1.0,
+              0.8878815,
+              1
+            ]
+          }
         },
-        "game.angular-motion.v1": {
-          "axis": [
-            0.0,
-            1.0,
-            0.0
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        }
+      }
+    },
+    {
+      "id": "podium-label",
+      "parent": null,
+      "name": "Podium Label",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.3125,
+            0.8537037
           ],
-          "radians_per_second": 3.2
+          "size": [
+            0.375,
+            0.0981481
+          ],
+          "color": [
+            0.0091315,
+            0.012282,
+            0.0369012,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "text": {
+            "font": "interface",
+            "content": "SKY RELAY    /    PODIUM",
+            "size": 21,
+            "color": [
+              1.0,
+              0.8147951,
+              0.215897,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
         }
       }
     }

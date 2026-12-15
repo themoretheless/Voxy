@@ -4,6 +4,9 @@
 /// Failures of the editor's import, authoring, playback and preview tools.
 #[derive(Debug, thiserror::Error)]
 pub enum EditorError {
+    /// Accepted skeletal playback or its checkpoint could not be prepared.
+    #[error(transparent)]
+    Playback(#[from] voxy_model_runtime::PlaybackError),
     /// A free-form failure message.
     #[error("{0}")]
     Message(String),

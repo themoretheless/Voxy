@@ -4,16 +4,23 @@
 //! translations during ticks. A character may rotate; its scale and ancestor
 //! rotation/scale must be identity. Static boxes support affine transforms.
 
+mod accessibility;
 mod angular_sweep;
 mod audio_assets;
 mod audio_runtime;
 mod audio_scene;
 mod behaviors;
+mod body_bindings;
+mod body_checkpoint;
+mod body_ownership;
 mod character_checkpoint;
 mod character_physics;
 mod character_world;
 mod convex;
 mod error;
+mod extension_sandbox;
+mod extension_wasm;
+mod extensions;
 mod follow_camera;
 mod foot_contact;
 pub mod foot_placement;
@@ -26,31 +33,47 @@ mod liquid_runtime;
 mod liquid_source;
 mod navigation;
 mod physics_2d;
+mod physics_3d;
 mod point_loads;
 mod rigid_frame;
 mod scene_2d;
+mod scene_resources;
+pub use scene_resources::{
+    SceneClips, SceneFonts, load_scene_clips, load_scene_fonts, load_scene_liquid, scene_font_ids,
+};
+mod scene_switch;
+mod scene_voxels;
 mod staged_tick;
 mod support;
 mod ui_actions;
+mod ui_input_hints;
+mod ui_layout;
 mod ui_runtime;
 mod ui_scene;
+mod ui_scrollbar;
 mod ui_text;
 
 pub use audio_assets::{
     AudioImportConfig, AudioImportSettings, decode_audio_observed, decode_wav_observed,
     import_audio_asset, import_audio_cached, import_audio_with_inputs, import_wav_asset,
     import_wav_cached, import_wav_with_inputs, synchronize_audio_assets,
+    synchronize_audio_assets_at,
 };
 pub use audio_runtime::{SceneAudioCheckpoint, SceneAudioCheckpointLimits, SceneAudioRuntime};
 pub use audio_scene::{
-    AudioBus, AudioListener, AudioListenerSnapshot, AudioSource, AudioSourceSnapshot,
-    SceneAudioSnapshot, compute_doppler_pitch_shift, extract_scene_audio,
-    inverse_distance_windowed_attenuation,
+    AUDIO_CONE_DEFAULT_INNER_DEGREES, AUDIO_CONE_DEFAULT_OUTER_DEGREES,
+    AUDIO_CONE_DEFAULT_OUTER_GAIN, AUDIO_REVERB_MAX_ABSORPTION, AUDIO_REVERB_MAX_FALLOFF_M,
+    AUDIO_REVERB_MAX_ROOM_M, AUDIO_REVERB_MIN_ABSORPTION, AUDIO_REVERB_MIN_ROOM_M, AudioBus,
+    AudioCone, AudioListener, AudioListenerSnapshot, AudioReverb, AudioSource, AudioSourceSnapshot,
+    SceneAudioSnapshot, atmospheric_speed_of_sound_m_s, compute_doppler_pitch_shift,
+    extract_scene_audio, head_shadow_strength_for_azimuth, inverse_distance_windowed_attenuation,
+    source_azimuth_radians, source_head_shadow_strength, source_itd_seconds,
 };
 pub use behaviors::{
     AngularMotion, AngularMotionBatch, AngularMotionCheckpoint, GameplayFixedError,
     bind_authored_behaviors, gameplay_schedule, validate_behavior_descriptors,
 };
+pub use camera_shake::CameraShake;
 pub use character_checkpoint::{CharacterCheckpointError, CharacterPhysicsCheckpoint};
 pub use character_physics::{
     AppliedCharacterMotion, AppliedCharacterTrajectoryMotion, CharacterCertifiedFadeMotion,
@@ -61,8 +84,25 @@ pub(crate) use character_world::{
     RuntimeBody, StaticBox, StaticWorld, affine_box, center_of, precise_center, static_world,
     validate_body, validate_extents, validate_static_collider,
 };
+pub use decal_3d::{
+    Decal3D, SceneDecals, SceneDecalsCheckpoint, TriggerDecal3D, checkpoint_identity_bindings,
+    extend_checkpoint_bindings, extend_checkpoint_identity_bindings,
+};
+pub use dynamics::{SceneDynamics, synchronize_rigid_bodies};
 pub use error::GameplayError;
-pub use follow_camera::{FollowCamera, FollowSmoother, FollowSmootherCheckpoint};
+pub use extension_sandbox::{ProcessSandbox, ProcessSandboxConfig};
+pub use extension_wasm::{
+    MAX_WASM_BYTES, MAX_WASM_CODE_BYTES, MAX_WASM_EXPORTS, MAX_WASM_FUNCTIONS, MAX_WASM_GLOBALS,
+    MAX_WASM_MEMORY_PAGES, WasmExtension, WasmExtensionAdapter, WasmExtensionConfig, WasmFrame,
+    WasmModuleSummary, validate_wasm_module,
+};
+pub use extensions::{
+    EXTENSION_API_VERSION, Extension, ExtensionCommand, ExtensionContext, ExtensionDiagnostic,
+    ExtensionError, ExtensionHost, ExtensionManifest, ExtensionStatus, validate_manifest,
+};
+pub use follow_camera::{
+    ActiveCamera, FollowCamera, FollowSmoother, FollowSmootherCheckpoint, SecondaryCamera,
+};
 pub use foot_contact::{
     FootContactCandidate, FootContactCheckpoint, FootContactCheckpointError, FootContactInput,
     FootContactSettings, FootContactState, FootContactStatus, FootPivotTransfer,
@@ -84,7 +124,8 @@ pub use joints::{
     step_physics_joints, step_scene_physics_joints, validate_physics_joints,
 };
 pub use kinematic::{
-    KinematicBody, PlatformMotion, step_kinematic_bodies, step_kinematic_bodies_with_dynamics,
+    KinematicBody, KinematicRotation, PlatformMotion, step_kinematic_bodies,
+    step_kinematic_bodies_with_dynamics,
 };
 pub use liquid_body::{LiquidBody, LiquidMassDistribution, LiquidMassPart};
 pub use liquid_runtime::{
@@ -93,25 +134,43 @@ pub use liquid_runtime::{
 };
 pub use liquid_source::{LiquidPulse, LiquidSource};
 pub use navigation::{
-    NavLinkElement, NavigationFollower, NpcDestination, NpcRoute, SceneNavigationError,
-    SceneNavigationGrid, SceneNavigationSettings, prepare_npc_routes, step_navigation_followers,
+    NavLinkElement, NavMeshLinkElement, NavPolygonElement, NavigationFollower, NpcDestination,
+    NpcNavMeshDestination, NpcRoute, SceneNavMesh, SceneNavigationError, SceneNavigationGrid,
+    SceneNavigationSettings, prepare_npc_routes, prepare_npc_routes_with_resolver,
+    step_navigation_followers,
 };
+pub use particles_3d::{Particle3D, ParticleEmitter3D, ParticleShape3D, ParticleSystem};
 pub use physics_2d::{
-    RigidBody2D, Scene2dBodyCheckpoint, Scene2dPhysics, Scene2dPhysicsCheckpoint, StaticBody2D,
-    body_transform_2d,
+    Cast2dHit, Overlap2dHit, Ray2dTarget, Raycast2dHit, RigidBody2D, Scene2dBodyCheckpoint,
+    Scene2dPhysics, Scene2dPhysicsCheckpoint, StaticBody2D, body_transform_2d,
+};
+pub use physics_3d::cross::{OverlapHit, RaycastHit, RaycastTarget};
+pub use physics_3d::{
+    CompositeCollider3D, CompositePart3D, RigidBody3D, RigidCapsule3D, RigidComposite3D,
+    RigidSphere3D, Scene3dBodyCheckpoint, Scene3dCapsuleCheckpoint, Scene3dPhysics,
+    Scene3dPhysicsCheckpoint, Scene3dSphereCheckpoint, StaticBody3D, StaticCapsule3D,
+    StaticSphere3D, TriangleMesh3D, body_transform_3d,
 };
 pub use point_loads::{RigidPointForce, RigidPointLoads};
 pub use rigid_frame::{PreparedRigidPose, RigidBodyFrame, RigidPoseEdit, publish_rigid_poses};
 pub use scene_2d::{
-    Scene2dOptions, Scene2dSnapshot, Sprite2D, SpriteQuad, Tile2D, TileMap2D, extract_scene_2d,
+    Scene2dAnimation, Scene2dAnimationCheckpoint, Scene2dOptions, Scene2dSnapshot, Sprite2D,
+    SpriteAnimation2D, SpriteFrame2D, SpriteQuad, Tile2D, TileMap2D, extract_scene_2d,
     sprite_transform_2d,
 };
+pub use scene_switch::{SCENE_SWITCH_ACTION, SceneGroup, SceneSwitch};
+pub use scene_voxels::{SceneVoxels, VOXEL_EDIT_ACTION, VoxelCell, VoxelEdit, VoxelEditResult};
 pub use staged_tick::{AcceptedCharacterPose, CharacterTickError, CharacterTickPreview};
 pub use support::{
     AngularBoxHit, BoxSweepHit, RayHit, RayQuery, SceneQueries, SupportAnchor,
     SupportAnchorCheckpoint, SupportContact, SupportProbe, SupportQueryBudget, SupportWorld,
     slope_traction_acceleration_scale,
 };
+pub use voxy_audio::ReverbSettings;
+mod camera_shake;
+mod decal_3d;
+mod dynamics;
+mod particles_3d;
 mod triggers;
 pub use triggers::{
     BoxTrigger, MAX_PAIRS as MAX_TRIGGER_PAIRS, TriggerEvent, TriggerPhase, TriggerTracker,
@@ -120,14 +179,25 @@ pub use ui_actions::{
     UiActionCheckpoint, UiActionCheckpointLimits, UiActionCheckpointRegistry, UiActionHandler,
     UiActionHandlers, UiActionRestoreContext, UiActionSetup, UiActionState,
 };
-pub use ui_runtime::{SceneUiCheckpoint, SceneUiRuntime, SceneUiSnapshotCheckpoint, UiActionEvent};
+pub use ui_input_hints::{UiHintSource, UiInputHints};
+pub use ui_layout::{
+    UiLayoutAlign, UiLayoutChild, UiLayoutDirection, UiLayoutGroup, UiLayoutJustify,
+};
+pub use ui_runtime::{
+    FocusDirection, SceneUiCheckpoint, SceneUiRuntime, SceneUiSnapshotCheckpoint, TextCaretLayout,
+    UiActionEvent, UiControlEvent,
+};
 pub use ui_runtime::{TextCursorMove, UiTextEvent};
 pub use ui_scene::{
-    SceneUiSnapshot, UiAccessibility, UiAccessibilityNode, UiControl, UiControlKind, UiElement,
-    UiElementSnapshot, UiRole, UiText, UiTextInput, control_overlay_rects, extract_scene_ui,
+    SceneUiSnapshot, UiAccessibility, UiAccessibilityNode, UiControl, UiControlKind, UiDropdown,
+    UiDropdownOption, UiElement, UiElementSnapshot, UiRole, UiScroll, UiTabPage, UiText,
+    UiTextAlign, UiTextAlignment, UiTextInput, UiTextScale, UiTextVAlign, UiTooltip, UiTooltipView,
+    append_focus_ring, control_overlay_rects, extract_scene_ui,
 };
+pub use ui_scrollbar::{scrollbar_input_rects, scrollbar_rects};
 pub use ui_text::{
-    PreparedUiText, decode_ui_font_observed, prepare_ui_text, prepare_ui_text_with_fallbacks,
+    PreparedUiText, decode_ui_font_observed, prepare_ui_text, prepare_ui_text_at_cursor,
+    prepare_ui_text_with_fallbacks,
 };
 
 use glam::Vec3;
@@ -289,6 +359,8 @@ impl std::error::Error for PhysicsError {}
 /// # Errors
 /// Rejects duplicate schema names or component types.
 pub fn register_follow_camera(registry: &mut ComponentRegistry) -> Result<(), DocumentError> {
+    registry.register::<ActiveCamera>("game.active-camera.v1")?;
+    registry.register::<SecondaryCamera>("game.secondary-camera.v1")?;
     registry.register_with_reference_remap::<FollowCamera>(
         "game.follow-camera.v1",
         |camera| vec![camera.target.clone()],
@@ -315,6 +387,78 @@ pub fn register_physics_joint(registry: &mut ComponentRegistry) -> Result<(), Do
     )
 }
 
+/// Validate joint targets before staging all NPC routes from the same scene.
+/// # Errors
+/// Rejects invalid links, failed path searches and exhausted query budgets.
+pub fn validate_and_prepare_routes(loaded: &mut voxy_scene::LoadedScene) -> Result<(), String> {
+    validate_physics_joints(&loaded.graph, |id| loaded.resolve(id))?;
+    let mut budget = SupportQueryBudget::new(65_536).map_err(|e| e.to_string())?;
+    let routes =
+        prepare_npc_routes_with_resolver(&loaded.graph, 128, &mut budget, |id| loaded.resolve(id))
+            .map_err(|e| e.to_string())?;
+    for (owner, route) in routes {
+        loaded
+            .graph
+            .insert_component(owner, route)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+/// Register route planning, navmesh authoring, serialized NPC progress and contact triggers.
+/// # Errors
+/// Returns an error if a name or component type already has a codec.
+pub fn register_routes_and_triggers(registry: &mut ComponentRegistry) -> Result<(), DocumentError> {
+    registry.register::<NpcRoute>("game.npc-route.v1")?;
+    registry.register::<NpcDestination>("game.npc-destination.v1")?;
+    registry.register::<NavPolygonElement>("game.nav-polygon.v1")?;
+    registry.register_with_reference_remap::<NavMeshLinkElement>(
+        "game.nav-mesh-link.v1",
+        |link| vec![link.from.clone(), link.to.clone()],
+        |link, ids| {
+            if let Some(from) = ids.get(&link.from) {
+                link.from = from.clone();
+            }
+            if let Some(to) = ids.get(&link.to) {
+                link.to = to.clone();
+            }
+        },
+    )?;
+    registry.register::<NpcNavMeshDestination>("game.npc-nav-mesh-destination.v1")?;
+    registry.register::<BoxTrigger>("game.box-trigger.v1")?;
+    Ok(())
+}
+
+/// Register scene switches, audio and labeled panels for interactive games.
+/// # Errors
+/// Reports a conflicting type or component name.
+pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(), DocumentError> {
+    registry.register::<SceneGroup>("game.group.v1")?;
+    registry.register::<SceneSwitch>("game.switch.v1")?;
+    registry.register::<AudioBus>("game.audio-bus.v1")?;
+    registry.register::<AudioListener>("game.audio-listener.v1")?;
+    registry.register::<AudioSource>("game.audio-source.v1")?;
+    registry.register::<AudioCone>("game.audio-cone.v1")?;
+    registry.register::<AudioReverb>("game.audio-reverb.v1")?;
+    registry.register::<UiElement>("game.ui-element.v1")?;
+    registry.register::<UiTextAlignment>("game.ui-text-alignment.v1")?;
+    registry.register::<UiInputHints>("game.ui-input-hints.v1")?;
+    registry.register::<UiTextScale>("game.ui-text-scale.v1")?;
+    Ok(())
+}
+
+/// Register liquid attachments and voxel edit descriptors with their runtime owners.
+/// # Errors
+/// Reports a conflicting type or component name.
+pub fn register_liquid_and_voxels(registry: &mut ComponentRegistry) -> Result<(), DocumentError> {
+    registry.register::<LiquidBody>("game.liquid-body.v1")?;
+    registry.register::<LiquidMassDistribution>("game.liquid-mass.v1")?;
+    registry.register::<LiquidSource>("game.liquid-source.v1")?;
+    registry.register::<VoxelCell>("game.voxel-cell.v1")?;
+    registry.register::<VoxelEdit>("game.voxel-edit.v1")?;
+    Ok(())
+}
+
 /// Adds authoring descriptors; controller velocity/grounding use separate runtime checkpoints.
 /// # Errors
 /// Rejects duplicate schema names/types.
@@ -322,29 +466,52 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Docum
     register_follow_camera(registry)?;
     register_physics_joint(registry)?;
     registry.register::<RigidPointLoads>("game.rigid-point-loads.v1")?;
-    registry.register::<LiquidBody>("game.liquid-body.v1")?;
-    registry.register::<LiquidMassDistribution>("game.liquid-mass.v1")?;
-    registry.register::<LiquidSource>("game.liquid-source.v1")?;
-    registry.register::<KinematicBody>("game.kinematic-body.v1")?;
+    register_liquid_and_voxels(registry)?;
     registry.register::<CharacterBody>("game.character.v1")?;
-    registry.register::<NpcRoute>("game.npc-route.v1")?;
-    registry.register::<NpcDestination>("game.npc-destination.v1")?;
+    register_routes_and_triggers(registry)?;
     registry.register::<BoxCollider>("game.box.v1")?;
     registry.register::<CollisionLayers>("game.collision-layers.v1")?;
-    registry.register::<BoxTrigger>("game.box-trigger.v1")?;
-    registry.register::<AudioBus>("game.audio-bus.v1")?;
-    registry.register::<AudioListener>("game.audio-listener.v1")?;
-    registry.register::<AudioSource>("game.audio-source.v1")?;
+
+    register_scene_presentation(registry)?;
     registry.register::<AngularMotion>("game.angular-motion.v1")?;
-    registry.register::<UiElement>("game.ui-element.v1")?;
     registry.register::<UiControl>("game.ui-control.v1")?;
     registry.register::<UiAccessibility>("game.ui-accessibility.v1")?;
     registry.register::<UiTextInput>("game.ui-text-input.v1")?;
+    registry.register::<UiScroll>("game.ui-scroll.v1")?;
+    registry.register::<UiDropdown>("game.ui-dropdown.v1")?;
+    registry.register::<UiDropdownOption>("game.ui-dropdown-option.v1")?;
+    registry.register::<UiTabPage>("game.ui-tab-page.v1")?;
+    registry.register::<UiTooltip>("game.ui-tooltip.v1")?;
+    registry.register::<UiLayoutGroup>("game.ui-layout-group.v1")?;
+    registry.register::<UiLayoutChild>("game.ui-layout-child.v1")?;
+    registry.register::<ParticleEmitter3D>("game.particle-emitter-3d.v1")?;
+    registry.register::<Decal3D>("game.decal-3d.v1")?;
+    registry.register::<TriggerDecal3D>("game.trigger-decal-3d.v1")?;
     registry.register::<NavLinkElement>("game.nav-link.v1")?;
     registry.register::<Sprite2D>("game.sprite-2d.v1")?;
+    registry.register::<SpriteAnimation2D>("game.sprite-animation-2d.v1")?;
     registry.register::<TileMap2D>("game.tilemap-2d.v1")?;
+    register_rigid_bodies(registry)
+}
+
+/// Register the bounded rigid solvers and kinematic platforms for native and
+/// browser hosts. Joint identity remapping is registered separately.
+/// # Errors
+/// Rejects duplicate schema names or types.
+pub fn register_rigid_bodies(registry: &mut ComponentRegistry) -> Result<(), DocumentError> {
+    registry.register::<KinematicBody>("game.kinematic-body.v1")?;
+    registry.register::<KinematicRotation>("game.kinematic-rotation.v1")?;
     registry.register::<RigidBody2D>("game.rigid-body-2d.v1")?;
+    registry.register::<RigidBody3D>("game.rigid-body-3d.v1")?;
     registry.register::<StaticBody2D>("game.static-body-2d.v1")?;
+    registry.register::<StaticBody3D>("game.static-body-3d.v1")?;
+    registry.register::<RigidSphere3D>("game.rigid-sphere-3d.v1")?;
+    registry.register::<StaticSphere3D>("game.static-sphere-3d.v1")?;
+    registry.register::<RigidCapsule3D>("game.rigid-capsule-3d.v1")?;
+    registry.register::<StaticCapsule3D>("game.static-capsule-3d.v1")?;
+    registry.register::<CompositeCollider3D>("game.composite-collider-3d.v1")?;
+    registry.register::<RigidComposite3D>("game.rigid-composite-3d.v1")?;
+    registry.register::<TriangleMesh3D>("game.triangle-mesh-3d.v1")?;
     Ok(())
 }
 
@@ -356,11 +523,7 @@ pub fn validate_game_descriptors(scene: &SceneGraph, capacity: usize) -> Result<
     if scene.components::<RigidPointLoads>().next().is_some() {
         return Err("rigid point loads require a point-load contact runtime".into());
     }
-    for (_, source) in scene.components::<LiquidSource>() {
-        source
-            .prepare([0.; 3], 0)
-            .map_err(|e| format!("invalid game.liquid-source.v1: {e:?}"))?;
-    }
+    validate_liquid_source_descriptors(scene)?;
     if scene.components::<LiquidSource>().next().is_some()
         || scene.components::<LiquidBody>().next().is_some()
         || scene
@@ -371,6 +534,30 @@ pub fn validate_game_descriptors(scene: &SceneGraph, capacity: usize) -> Result<
         return Err("game.liquid-source.v1 requires an attached scene liquid runtime".into());
     }
     validate_common_game_descriptors(scene, capacity)
+}
+
+/// Authoring preflight for MCP/CLI/editor scene documents.
+///
+/// Validates static liquid source descriptors and every shared descriptor while
+/// leaving runtime attachment requirements (liquid/point-load owners) to
+/// [`validate_game_descriptors`].
+/// # Errors
+/// Rejects invalid descriptor values or extraction budgets without changing scene.
+pub fn validate_authoring_game_descriptors(
+    scene: &SceneGraph,
+    capacity: usize,
+) -> Result<(), GameplayError> {
+    validate_liquid_source_descriptors(scene)?;
+    validate_common_game_descriptors(scene, capacity)
+}
+
+fn validate_liquid_source_descriptors(scene: &SceneGraph) -> Result<(), GameplayError> {
+    for (_, source) in scene.components::<LiquidSource>() {
+        source
+            .prepare([0.; 3], 0)
+            .map_err(|e| format!("invalid game.liquid-source.v1: {e:?}"))?;
+    }
+    Ok(())
 }
 
 /// Preflight for hosts that attach and tick the admitted liquid owner.
@@ -385,10 +572,148 @@ pub fn validate_game_descriptors_with_liquid_runtime(
     validate_common_game_descriptors(scene, capacity)
 }
 
+/// Validates authored navmesh link endpoints for authoring tools without
+/// constructing a runtime navigation owner.
+///
+/// Mirrors route-preparation admission: scenes with no active polygon, link or
+/// destination components are left untouched, while active navmesh data is
+/// resolved through `resolve` and must form a valid mesh.
+/// # Errors
+/// Rejects malformed descriptors, missing/non-polygon/inactive link targets,
+/// duplicate links and empty active geometry when active navmesh data exists.
+pub fn validate_authoring_navmesh(
+    scene: &SceneGraph,
+    resolve: impl Fn(&voxy_scene::ObjectId) -> Option<voxy_scene::NodeId>,
+) -> Result<(), SceneNavigationError> {
+    if scene
+        .active_components::<NavPolygonElement>()
+        .next()
+        .is_none()
+        && scene
+            .active_components::<NavMeshLinkElement>()
+            .next()
+            .is_none()
+        && scene
+            .active_components::<NpcNavMeshDestination>()
+            .next()
+            .is_none()
+    {
+        return Ok(());
+    }
+    SceneNavMesh::build(scene, resolve).map(|_| ())
+}
+
+fn validate_physics_3d_descriptors(scene: &SceneGraph) -> Result<(), GameplayError> {
+    body_ownership::validate(scene)?;
+    if scene
+        .components::<RigidBody3D>()
+        .any(|(_, body)| !body.valid())
+    {
+        return Err("invalid game.rigid-body-3d.v1 descriptor".into());
+    }
+    if scene
+        .components::<StaticBody3D>()
+        .any(|(_, body)| !body.valid())
+    {
+        return Err("invalid game.static-body-3d.v1 descriptor".into());
+    }
+    if scene
+        .components::<RigidSphere3D>()
+        .any(|(_, body)| !body.valid())
+    {
+        return Err("invalid game.rigid-sphere-3d.v1 descriptor".into());
+    }
+    if scene
+        .components::<StaticSphere3D>()
+        .any(|(_, body)| !body.valid())
+    {
+        return Err("invalid game.static-sphere-3d.v1 descriptor".into());
+    }
+    if scene
+        .components::<RigidCapsule3D>()
+        .any(|(_, body)| !body.valid())
+    {
+        return Err("invalid game.rigid-capsule-3d.v1 descriptor".into());
+    }
+    if scene
+        .components::<StaticCapsule3D>()
+        .any(|(_, body)| !body.valid())
+    {
+        return Err("invalid game.static-capsule-3d.v1 descriptor".into());
+    }
+    if scene
+        .components::<RigidComposite3D>()
+        .any(|(_, body)| !body.valid())
+    {
+        return Err("invalid game.rigid-composite-3d.v1 descriptor".into());
+    }
+    if scene
+        .components::<CompositeCollider3D>()
+        .any(|(_, body)| !body.valid())
+    {
+        return Err("invalid game.composite-collider-3d.v1 descriptor".into());
+    }
+    if scene
+        .components::<TriangleMesh3D>()
+        .any(|(_, mesh)| !mesh.valid())
+    {
+        return Err("invalid game.triangle-mesh-3d.v1 descriptor".into());
+    }
+    Ok(())
+}
+
+fn validate_navmesh_descriptors(scene: &SceneGraph) -> Result<(), GameplayError> {
+    if scene
+        .components::<NavPolygonElement>()
+        .any(|(_, polygon)| !polygon.valid())
+    {
+        return Err("invalid game.nav-polygon.v1 descriptor".into());
+    }
+    if scene
+        .components::<NavMeshLinkElement>()
+        .any(|(_, link)| !link.valid())
+    {
+        return Err("invalid game.nav-mesh-link.v1 descriptor".into());
+    }
+    if scene
+        .components::<NpcNavMeshDestination>()
+        .any(|(_, destination)| !destination.valid())
+    {
+        return Err("invalid game.npc-nav-mesh-destination.v1 descriptor".into());
+    }
+    if scene.components::<NpcDestination>().any(|(owner, _)| {
+        scene
+            .component::<NpcNavMeshDestination>(owner)
+            .ok()
+            .flatten()
+            .is_some()
+    }) {
+        return Err(
+            "conflicting game.npc-destination.v1 and game.npc-nav-mesh-destination.v1 descriptors"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
 fn validate_common_game_descriptors(
     scene: &SceneGraph,
     capacity: usize,
 ) -> Result<(), GameplayError> {
+    scene_voxels::validate(scene, capacity)?;
+    scene_switch::validate(scene)?;
+    if scene
+        .components::<Decal3D>()
+        .any(|(_, decal)| !decal.valid())
+    {
+        return Err("invalid game.decal-3d.v1 descriptor".into());
+    }
+    if scene
+        .components::<TriggerDecal3D>()
+        .any(|(_, trigger)| !trigger.valid())
+    {
+        return Err("invalid game.trigger-decal-3d.v1 descriptor".into());
+    }
     if scene
         .components::<FollowCamera>()
         .any(|(_, camera)| !camera.valid())
@@ -414,23 +739,37 @@ fn validate_common_game_descriptors(
         return Err("invalid game.ui-text-input.v1 descriptor".into());
     }
     if scene
+        .components::<UiScroll>()
+        .any(|(_, scroll)| !scroll.valid())
+    {
+        return Err("invalid game.ui-scroll.v1 descriptor".into());
+    }
+    if scene
+        .components::<UiDropdown>()
+        .any(|(_, dropdown)| !dropdown.valid())
+    {
+        return Err("invalid game.ui-dropdown.v1 descriptor".into());
+    }
+    if scene
+        .components::<UiDropdownOption>()
+        .any(|(_, option)| !option.valid())
+    {
+        return Err("invalid game.ui-dropdown-option.v1 descriptor".into());
+    }
+    if scene
         .components::<NavLinkElement>()
         .any(|(_, link)| !link.valid())
     {
         return Err("invalid game.nav-link.v1 descriptor".into());
     }
+    validate_navmesh_descriptors(scene)?;
     if scene
         .components::<RigidBody2D>()
         .any(|(_, body)| !body.valid())
     {
         return Err("invalid game.rigid-body-2d.v1 descriptor".into());
     }
-    if scene
-        .components::<StaticBody2D>()
-        .any(|(_, body)| !body.valid())
-    {
-        return Err("invalid game.static-body-2d.v1 descriptor".into());
-    }
+    validate_physics_3d_descriptors(scene)?;
     if scene
         .components::<PhysicsJoint>()
         .any(|(_, joint)| !joint.valid())
@@ -463,6 +802,28 @@ pub const JUMP: Control = Control { device: 0, code: 5 };
 pub const GAMEPAD_X: Control = Control { device: 1, code: 1 };
 pub const GAMEPAD_Z: Control = Control { device: 1, code: 2 };
 pub const GAMEPAD_JUMP: Control = Control { device: 1, code: 3 };
+pub const GAMEPAD_LOOK_X: Control = Control { device: 1, code: 4 };
+pub const GAMEPAD_LOOK_Y: Control = Control { device: 1, code: 5 };
+pub const GAMEPAD_START: Control = Control {
+    device: 1,
+    code: 16,
+};
+pub const GAMEPAD_UI_UP: Control = Control {
+    device: 1,
+    code: 17,
+};
+pub const GAMEPAD_UI_DOWN: Control = Control {
+    device: 1,
+    code: 18,
+};
+pub const GAMEPAD_UI_LEFT: Control = Control {
+    device: 1,
+    code: 19,
+};
+pub const GAMEPAD_UI_RIGHT: Control = Control {
+    device: 1,
+    code: 20,
+};
 
 /// Platform adapters translate physical controls into these named actions.
 /// Clear edges with `finish_frame` only after a successful fixed tick, never on a
@@ -481,7 +842,9 @@ pub fn player_input_with_gamepad() -> Result<InputMap, voxy_input::InputError> {
 }
 
 fn build_player_input(gamepad: bool) -> Result<InputMap, voxy_input::InputError> {
-    let mut input = InputMap::new(131, if gamepad { 8 } else { 5 });
+    // The desktop layout already uses sixteen bindings before the player opens
+    // F2. Reserve room for additional keys within the replication wire limit.
+    let mut input = InputMap::new(131, if gamepad { 64 } else { 5 });
     let mut move_x = vec![
         Binding {
             control: LEFT,
@@ -519,6 +882,36 @@ fn build_player_input(gamepad: bool) -> Result<InputMap, voxy_input::InputError>
             control: GAMEPAD_JUMP,
             scale: 1.0,
         });
+        input.bind(
+            "look_x",
+            vec![Binding {
+                control: GAMEPAD_LOOK_X,
+                scale: 1.0,
+            }],
+        )?;
+        input.bind(
+            "look_y",
+            vec![Binding {
+                control: GAMEPAD_LOOK_Y,
+                scale: 1.0,
+            }],
+        )?;
+        for (name, control) in [
+            ("ui_up", GAMEPAD_UI_UP),
+            ("ui_down", GAMEPAD_UI_DOWN),
+            ("ui_left", GAMEPAD_UI_LEFT),
+            ("ui_right", GAMEPAD_UI_RIGHT),
+            ("ui_activate", GAMEPAD_JUMP),
+            ("ui_toggle_nav", GAMEPAD_START),
+        ] {
+            input.bind(
+                name,
+                vec![Binding {
+                    control,
+                    scale: 1.0,
+                }],
+            )?;
+        }
     }
     input.bind("move_x", move_x)?;
     input.bind("move_z", move_z)?;
@@ -601,5 +994,206 @@ mod n8_gameplay_ai_tests {
         );
         assert!((vis_center - 0.5).abs() < 1e-5);
         assert_eq!(vis_behind, 0.0);
+    }
+
+    #[test]
+    fn gamepad_input_map_exposes_ui_navigation_actions() {
+        let mut input = player_input_with_gamepad().unwrap();
+        input.event(GAMEPAD_UI_RIGHT, 1.0).unwrap();
+        input.event(GAMEPAD_JUMP, 1.0).unwrap();
+        assert!(input.state("ui_right").unwrap().pressed);
+        assert!(input.state("ui_activate").unwrap().pressed);
+        input.event(GAMEPAD_START, 1.0).unwrap();
+        assert!(input.state("ui_toggle_nav").unwrap().pressed);
+        input.event(GAMEPAD_LOOK_X, 0.7).unwrap();
+        assert!((input.state("look_x").unwrap().value - 0.7).abs() < 1e-6);
+        assert!(input.state("jump").unwrap().pressed);
+        input.finish_frame();
+        input.event(GAMEPAD_UI_RIGHT, 0.0).unwrap();
+        input.event(GAMEPAD_JUMP, 0.0).unwrap();
+        input.finish_frame();
+        assert!(!input.state("ui_right").unwrap().pressed);
+        assert!(!input.state("ui_right").unwrap().held);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers liquid/point-load authoring admission, Play runtime rejection and shared descriptor bounds"
+    )]
+    fn authoring_validation_admits_liquid_and_point_loads_while_play_requires_runtime() {
+        use voxy_scene::Transform;
+        let source = LiquidSource {
+            pulses: vec![LiquidPulse {
+                start_s: 0.0,
+                duration_s: 1.0,
+                volume_m3: 0.001,
+                speed_m_s: 2.0,
+            }],
+            density_kg_m3: 1000.0,
+            particle_volume_m3: 0.0001,
+            nozzle_radius_m: 0.0,
+            direction: [1.0, 0.0, 0.0],
+            material_asset: "liquids/water".into(),
+        };
+        let mut scene = SceneGraph::new(4);
+        let source_node = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(source_node, source).unwrap();
+        let body = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                body,
+                LiquidBody {
+                    mass_kg: 1.0,
+                    initial_velocity_m_s: [0.0; 3],
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                body,
+                LiquidMassDistribution {
+                    parts: vec![LiquidMassPart {
+                        mass_kg: 1.0,
+                        center_m: [0.0; 3],
+                        half_edges_m: [[0.5; 3]; 3],
+                    }],
+                },
+            )
+            .unwrap();
+        validate_authoring_game_descriptors(&scene, 128).unwrap();
+        assert_eq!(
+            validate_game_descriptors(&scene, 128)
+                .unwrap_err()
+                .to_string(),
+            "game.liquid-source.v1 requires an attached scene liquid runtime"
+        );
+        let loads = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                loads,
+                RigidPointLoads {
+                    points: vec![RigidPointForce {
+                        root_point_m: [0.0; 3],
+                        world_force_n: [0.0, -1.0, 0.0],
+                        world_force_rate_n_s: [0.0; 3],
+                    }],
+                },
+            )
+            .unwrap();
+        validate_authoring_game_descriptors(&scene, 128).unwrap();
+        assert_eq!(
+            validate_game_descriptors(&scene, 128)
+                .unwrap_err()
+                .to_string(),
+            "rigid point loads require a point-load contact runtime"
+        );
+        // Shared and navmesh descriptor bounds still reject invalid authoring data.
+        scene
+            .insert_component(
+                body,
+                Decal3D {
+                    size: [0.0, 1.0],
+                    color: [1.0; 4],
+                    lifetime: Some(1.0),
+                    fade: true,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            validate_authoring_game_descriptors(&scene, 128)
+                .unwrap_err()
+                .to_string(),
+            "invalid game.decal-3d.v1 descriptor"
+        );
+        scene.remove_component::<Decal3D>(body).unwrap();
+        scene
+            .insert_component(
+                body,
+                TriggerDecal3D {
+                    decal: Decal3D {
+                        size: [1.0, 1.0],
+                        color: [2.0, 1.0, 1.0, 1.0],
+                        lifetime: None,
+                        fade: true,
+                    },
+                    despawn_on_exit: true,
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            validate_authoring_game_descriptors(&scene, 128)
+                .unwrap_err()
+                .to_string(),
+            "invalid game.trigger-decal-3d.v1 descriptor"
+        );
+        scene.remove_component::<TriggerDecal3D>(body).unwrap();
+        scene
+            .insert_component(
+                loads,
+                NavPolygonElement {
+                    vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            validate_authoring_game_descriptors(&scene, 128)
+                .unwrap_err()
+                .to_string(),
+            "invalid game.nav-polygon.v1 descriptor"
+        );
+    }
+
+    #[test]
+    fn authoring_navmesh_validation_rejects_non_polygon_and_inactive_targets() {
+        use voxy_scene::{ObjectId, Transform};
+        let polygon = || NavPolygonElement {
+            vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]],
+        };
+        let link = |from: &str, to: &str| NavMeshLinkElement {
+            from: ObjectId(from.into()),
+            to: ObjectId(to.into()),
+            midpoint: [0.5, 0.0, 0.5],
+            cost: 1.0,
+            bidirectional: true,
+        };
+        let mut scene = SceneGraph::new(8);
+        validate_authoring_navmesh(&scene, |_| None).unwrap();
+        let poly_a = scene.spawn(None, Transform::default()).unwrap();
+        let poly_b = scene.spawn(None, Transform::default()).unwrap();
+        let prop = scene.spawn(None, Transform::default()).unwrap();
+        let link_node = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(poly_a, polygon()).unwrap();
+        scene.insert_component(poly_b, polygon()).unwrap();
+        let ids = [
+            (ObjectId("a".into()), poly_a),
+            (ObjectId("b".into()), poly_b),
+            (ObjectId("prop".into()), prop),
+        ];
+        let resolve = |id: &ObjectId| {
+            ids.iter()
+                .find(|(candidate, _)| candidate == id)
+                .map(|(_, node)| *node)
+        };
+        scene.insert_component(link_node, link("a", "b")).unwrap();
+        validate_authoring_navmesh(&scene, resolve).unwrap();
+        scene
+            .insert_component(link_node, link("a", "prop"))
+            .unwrap();
+        assert!(matches!(
+            validate_authoring_navmesh(&scene, resolve),
+            Err(SceneNavigationError::MissingNavMeshLinkTarget)
+        ));
+        scene.insert_component(link_node, link("a", "b")).unwrap();
+        scene.set_active(poly_b, false).unwrap();
+        assert!(matches!(
+            validate_authoring_navmesh(&scene, resolve),
+            Err(SceneNavigationError::InactiveNavMeshLinkTarget)
+        ));
+        scene.set_active(poly_b, true).unwrap();
+        validate_authoring_navmesh(&scene, resolve).unwrap();
+        // Inactive links are ignored, matching route-preparation admission.
+        scene.set_active(link_node, false).unwrap();
+        validate_authoring_navmesh(&scene, resolve).unwrap();
     }
 }

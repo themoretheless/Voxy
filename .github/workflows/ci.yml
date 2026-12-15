@@ -24,7 +24,12 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libwayland-dev libxkbcommon-dev libvulkan-dev libasound2-dev
+          sudo apt-get install -y pkg-config openssl libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libvulkan-dev libasound2-dev libudev-dev mesa-vulkan-drivers xvfb xauth python3-xlib python3-pyatspi python3-dbus at-spi2-core dbus-daemon
+
+      - name: Set up Python for desktop verification
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
 
       - name: Install pinned Rust toolchain from rust-toolchain.toml
         uses: dtolnay/rust-toolchain@master
@@ -43,14 +48,93 @@ jobs:
         if: matrix.os == 'macos-latest'
         run: python3 tools/check_engine_boundaries.py
 
+      - name: Check desktop frame budget admission
+        run: python -m unittest tools.test_qualify_desktop tools.test_reload_timing tools.test_audit_engine_readiness
+
       - name: Run architectural and source-tree ratchets
         run: cargo test --locked -p voxy_depgraph
 
       - name: Lint workspace all targets
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
 
+      - name: Check the CUDA library with dynamic driver loading
+        run: cargo check --locked -p voxy_cuda --features cuda --lib
+
       - name: Run workspace unit, binary, and integration tests
         run: cargo test --locked --workspace --lib --bins --tests
+
+      - name: Build desktop entry points
+        run: cargo build --locked -p voxy_editor --bin voxy_editor --bin voxy_game --bin voxy_server -p voxy_app --bin voxy_player --bin voxy_qualify
+
+      - name: Check template exports, Play, standalone and save continuation
+        if: runner.os != 'Linux'
+        run: python tools/qualify_desktop.py --output target/desktop-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Check graph transitions, interrupted fades and portable saves
+        if: runner.os != 'Linux'
+        run: python tools/test_animation_desktop.py --bin target/debug --output target/animation-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Check authored and mapped motion, live fades and cross-host continuation
+        run: python tools/test_retarget_desktop.py --bin target/debug --catalogue --output target/rigs-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Check 2D and 3D physics in Play, packages and mid-flight saves
+        run: python tools/test_dynamics_desktop.py --bin target/debug --output target/dynamics-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Check TLS roles, retries and full save continuation on loopback
+        if: runner.os == 'Linux'
+        run: python tools/test_replication_desktop.py --bin target/debug --output target/replication-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Check Linux GPU regressions on software Vulkan
+        if: runner.os == 'Linux'
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          python3 tools/test_linux_gpu.py
+
+      - name: Check native windows, capture and saves on Linux software Vulkan
+        if: runner.os == 'Linux'
+        env:
+          WGPU_BACKEND: vulkan
+          WINIT_UNIX_BACKEND: x11
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          xvfb-run -a -s "-screen 0 1920x1080x24" python3 tools/qualify_desktop.py --window --capture --timeout 600 --output target/desktop-${{ github.run_id }}-${{ github.run_attempt }}
+          xvfb-run -a -s "-screen 0 1920x1080x24" python3 tools/test_animation_desktop.py --bin target/debug --capture --output target/animation-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Check long play, late actions and cross-host continuation
+        run: python tools/test_desktop_endurance.py --bin target/debug --reference target/desktop-${{ github.run_id }}-${{ github.run_attempt }} --output target/endurance-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Continue original River Run saves through Play and the packaged game
+        run: python tools/test_legacy_river.py --bin target/debug --reference target/desktop-${{ github.run_id }}-${{ github.run_attempt }} --output target/legacy-river-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Compare saved games and continuations with the shared platform reference
+        run: >-
+          python tools/test_portable_slots.py --bin target/debug
+          --expected tools/reference_games/portable.json
+          --reference target/desktop-${{ github.run_id }}-${{ github.run_attempt }}
+          --rigs target/rigs-${{ github.run_id }}-${{ github.run_attempt }}
+          --legacy target/legacy-river-${{ github.run_id }}-${{ github.run_attempt }}
+          --endurance target/endurance-${{ github.run_id }}-${{ github.run_attempt }}
+          --graph target/animation-${{ github.run_id }}-${{ github.run_attempt }}
+          --dynamics target/dynamics-${{ github.run_id }}-${{ github.run_attempt }}
+          --output target/portable-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Exercise editor input, recovery, import, build and player saves on X11
+        if: runner.os == 'Linux'
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          /usr/bin/python3 tools/test_editor_x11.py --binary target/debug/voxy_editor --output target/x11-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Navigate the three games through AT-SPI in Play and the standalone window
+        if: runner.os == 'Linux'
+        run: >-
+          /usr/bin/python3 tools/test_accessibility_linux.py --bin target/debug
+          --reference target/desktop-${{ github.run_id }}-${{ github.run_attempt }}
+          --output target/atspi-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Build a custom Rust component outside the workspace and relocate its game
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/target
+        run: python tools/test-rust-game.py
 
   demos-slow:
     name: Slow demo tests
@@ -63,7 +147,7 @@ jobs:
       - name: Install Linux system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libwayland-dev libxkbcommon-dev libvulkan-dev libasound2-dev
+          sudo apt-get install -y pkg-config libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxinerama-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 libvulkan-dev libasound2-dev libudev-dev
 
       - name: Install pinned Rust toolchain from rust-toolchain.toml
         uses: dtolnay/rust-toolchain@master
@@ -92,8 +176,14 @@ jobs:
       - name: Cache Cargo registry and build artifacts
         uses: Swatinem/rust-cache@v2
 
+      - name: Check browser package loading, timing and audio
+        run: node --test web/tests/game-clock.mjs web/tests/game-loader.mjs web/tests/game-sound.mjs
+
       - name: Check Web runtime for wasm32-unknown-unknown
         run: cargo check --locked -p voxy_web --target wasm32-unknown-unknown
+
+      - name: Validate Android package and screen checks
+        run: python3 -m unittest discover -s mobile/android
 
       - name: Check Mobile runtime for iOS and Android targets
         run: |
@@ -101,7 +191,12 @@ jobs:
           # blake3 compiles C for NEON, so cc-rs needs the NDK clang for the Android target.
           ndk_prebuilt="$(ls -d "$ANDROID_NDK_LATEST_HOME"/toolchains/llvm/prebuilt/darwin-* | head -n 1)"
           ndk_bin="$ndk_prebuilt/bin"
-          export CC_aarch64_linux_android="$ndk_bin/aarch64-linux-android24-clang"
+          export CC_aarch64_linux_android="$ndk_bin/aarch64-linux-android26-clang"
+          export CXX_aarch64_linux_android="$ndk_bin/aarch64-linux-android26-clang++"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$CC_aarch64_linux_android"
           export AR_aarch64_linux_android="$ndk_bin/llvm-ar"
-          cargo check --locked -p voxy_mobile --target aarch64-linux-android
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_RUSTFLAGS="-Clink-arg=-Wl,-z,max-page-size=16384"
+          cargo build --locked -p voxy_mobile --target aarch64-linux-android
+          cargo build --locked -p voxy_mobile --target aarch64-linux-android --features game
+          cargo build --locked -p voxy_mobile --target aarch64-linux-android --features game-qa
 

@@ -22,7 +22,11 @@ impl GameUiInput {
         let Self {
             runtime,
             activation_keys,
+            text_pressed_keys: _,
             admitted,
+            stick_nav: _,
+            stick_nav_repeat: _,
+            last_hover: _,
         } = self;
         let identify = |node| view.reserved_identity(node).cloned();
         let saved = GameUiInputCheckpoint {
@@ -46,7 +50,11 @@ impl GameUiInput {
         let Self {
             runtime,
             activation_keys,
+            text_pressed_keys: _,
             admitted,
+            stick_nav: _,
+            stick_nav_repeat: _,
+            last_hover: _,
         } = self;
         let identify = |node| {
             scene.local(node).ok()?;
@@ -101,9 +109,13 @@ impl GameUiInputCheckpoint {
             .map(|snapshot| snapshot.prepare_historical(view, max_elements, max_bytes))
             .transpose()?;
         Ok(GameUiInput {
+            last_hover: std::time::Instant::now(),
             runtime,
             activation_keys: self.activation_keys,
+            text_pressed_keys: Vec::new(),
             admitted,
+            stick_nav: None,
+            stick_nav_repeat: 0,
         })
     }
     pub(crate) fn prepare(
@@ -123,9 +135,13 @@ impl GameUiInputCheckpoint {
             .map(|snapshot| snapshot.prepare(scene, &resolve, max_elements, max_bytes))
             .transpose()?;
         Ok(GameUiInput {
+            last_hover: std::time::Instant::now(),
             runtime,
             activation_keys: self.activation_keys,
+            text_pressed_keys: Vec::new(),
             admitted,
+            stick_nav: None,
+            stick_nav_repeat: 0,
         })
     }
 }

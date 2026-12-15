@@ -192,12 +192,11 @@ impl ProjectPackageLaunch {
         Ok(path)
     }
 }
-#[derive(Debug, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-struct Entry {
-    bytes: Vec<u8>,
-    digest: [u8; 32],
-}
+mod compact;
+mod encoded;
+mod entry;
+use entry::{Entry, EntrySeed, Payload};
+
 #[derive(Debug, Serialize)]
 pub struct ResourcePackage {
     version: u32,
@@ -215,20 +214,19 @@ impl<'de> serde::de::Visitor<'de> for BoundedEntries {
     }
     fn visit_map<M: serde::de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
         let mut entries = BTreeMap::new();
-        let mut total_bytes = 0_usize;
-        while let Some((path, entry)) = map.next_entry::<String, Entry>()? {
+        let mut remaining = self.max_payload_bytes;
+        while let Some(path) = map.next_key::<String>()? {
             if entries.len() >= self.max_entries {
                 return Err(serde::de::Error::custom("invalid package version/count"));
             }
-            total_bytes = total_bytes
-                .checked_add(entry.bytes.len())
-                .ok_or_else(|| serde::de::Error::custom("package byte overflow"))?;
-            if total_bytes > self.max_payload_bytes {
-                return Err(serde::de::Error::custom("package payload budget exceeded"));
-            }
-            if entries.insert(path, entry).is_some() {
+            let std::collections::btree_map::Entry::Vacant(slot) = entries.entry(path) else {
                 return Err(serde::de::Error::custom("duplicate package source"));
-            }
+            };
+            let entry = map.next_value_seed(EntrySeed(remaining))?;
+            remaining = remaining
+                .checked_sub(entry.bytes.len())
+                .ok_or_else(|| serde::de::Error::custom("package payload budget exceeded"))?;
+            slot.insert(entry);
         }
         Ok(entries)
     }
@@ -327,8 +325,8 @@ impl ResourcePackage {
             entries.insert(
                 path.as_str().to_owned(),
                 Entry {
-                    digest: *blake3::hash(&input.bytes).as_bytes(),
-                    bytes: input.bytes.to_vec(),
+                    digest: input.digest,
+                    bytes: Payload::Captured(input.bytes),
                 },
             );
         }
@@ -337,7 +335,7 @@ impl ResourcePackage {
             entries,
         };
         package.validate(limits)?;
-        package.to_bytes(limits)?;
+        encoded::len(&package, limits.max_document_bytes)?;
         inputs
             .finish(package, read)
             .map_err(|error| format!("package inputs changed: {error:?}"))
@@ -365,9 +363,15 @@ impl ResourcePackage {
     /// Rejects invalid contents and serialized document quotas.
     pub fn to_bytes(&self, limits: PackageLimits) -> Result<Vec<u8>, String> {
         self.validate(limits)?;
-        let bytes = serde_json::to_vec(self).map_err(|error| error.to_string())?;
-        if bytes.len() > limits.max_document_bytes {
-            return Err("package document budget exceeded".into());
+        let exact = encoded::len(self, limits.max_document_bytes)?;
+        let mut bytes = Vec::with_capacity(exact);
+        self.serialize(&mut serde_json::Serializer::with_formatter(
+            &mut bytes,
+            encoded::Compact,
+        ))
+        .map_err(|error| error.to_string())?;
+        if bytes.len() != exact {
+            return Err("package document size mismatch".into());
         }
         Ok(bytes)
     }
@@ -377,6 +381,15 @@ impl ResourcePackage {
         if bytes.len() > limits.max_document_bytes {
             return Err("package document budget exceeded".into());
         }
+        let package = match compact::decode(bytes, limits) {
+            Some(package) => package,
+            None => Self::decode_document(bytes, limits)?,
+        };
+        package.validate(limits)?;
+        Ok(package)
+    }
+
+    fn decode_document(bytes: &[u8], limits: PackageLimits) -> Result<Self, String> {
         let mut deserializer = serde_json::Deserializer::from_slice(bytes);
         let (version, entries) = serde::de::DeserializeSeed::deserialize(
             PackageDocumentSeed { limits },
@@ -384,9 +397,7 @@ impl ResourcePackage {
         )
         .map_err(|error| error.to_string())?;
         deserializer.end().map_err(|error| error.to_string())?;
-        let package = Self { version, entries };
-        package.validate(limits)?;
-        Ok(package)
+        Ok(Self { version, entries })
     }
     /// Validated root-relative source paths in deterministic order.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
@@ -396,15 +407,23 @@ impl ResourcePackage {
     /// # Errors
     /// Rejects invalid/missing source IDs and per-read quotas.
     pub fn read(&self, id: &AssetId, max_bytes: usize) -> Result<Vec<u8>, String> {
+        self.read_optional(id, max_bytes)?
+            .ok_or_else(|| format!("missing packaged source {}", id.0))
+    }
+
+    /// Read an optional source, distinguishing a missing entry from invalid input.
+    ///
+    /// # Errors
+    /// Rejects malformed source IDs and entries larger than the read budget.
+    pub fn read_optional(&self, id: &AssetId, max_bytes: usize) -> Result<Option<Vec<u8>>, String> {
         SourcePath::new(id.0.clone()).map_err(|error| error.to_string())?;
-        let entry = self
-            .entries
-            .get(&id.0)
-            .ok_or_else(|| format!("missing packaged source {}", id.0))?;
+        let Some(entry) = self.entries.get(&id.0) else {
+            return Ok(None);
+        };
         if entry.bytes.len() > max_bytes {
             return Err("package read budget exceeded".into());
         }
-        Ok(entry.bytes.clone())
+        Ok(Some(entry.bytes.to_vec()))
     }
     /// Returns the pre-verified BLAKE3 digest for a packaged source after enforcing
     /// path normalization and byte budget, without re-hashing the payload.
@@ -440,6 +459,104 @@ impl ResourcePackage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn exact_v1_json_size_and_shared_captured_snapshot() {
+        let limits = PROJECT_PACKAGE_LIMITS;
+        let path = SourcePath::new("товар \"🌳\"/line\n.glb").unwrap();
+        for size in [0, 1, 2, 10, 100, 256, 257, 4095, 4096, 4097, 16_385] {
+            let data: Vec<_> = (0..=u8::MAX).cycle().take(size).collect();
+            let digest = *blake3::hash(&data).as_bytes();
+            let imported = ResourcePackage::capture(std::slice::from_ref(&path), limits, |_, _| {
+                Ok(data.clone())
+            })
+            .unwrap();
+            let package = imported.value();
+            let Payload::Captured(bytes) = &package.entries[path.as_str()].bytes else {
+                panic!("capture lost the source snapshot");
+            };
+            let input = imported.inputs().observations()[&path.observation_id()]
+                .as_ref()
+                .unwrap();
+            assert!(std::sync::Arc::ptr_eq(bytes, &input.bytes));
+            let expected = format!(
+                r#"{{"version":1,"entries":{{{}:{{"bytes":{},"digest":{}}}}}}}"#,
+                serde_json::to_string(path.as_str()).unwrap(),
+                serde_json::to_string(&data).unwrap(),
+                serde_json::to_string(&digest).unwrap()
+            );
+            let exact = PackageLimits {
+                max_document_bytes: expected.len(),
+                ..limits
+            };
+            let short = PackageLimits {
+                max_document_bytes: expected.len() - 1,
+                ..limits
+            };
+            let encoded = package.to_bytes(exact).unwrap();
+            assert_eq!(encoded, expected.as_bytes());
+            assert!(compact::decode(&encoded, exact).is_some());
+            assert_eq!(
+                ResourcePackage::decode_document(&encoded, exact)
+                    .unwrap()
+                    .to_bytes(exact)
+                    .unwrap(),
+                encoded
+            );
+            let decoded = ResourcePackage::from_bytes(&encoded, exact).unwrap();
+            assert_eq!(decoded.to_bytes(exact).unwrap(), encoded);
+            assert!(package.to_bytes(short).is_err());
+            assert!(
+                ResourcePackage::capture(std::slice::from_ref(&path), short, |_, _| Ok(
+                    data.clone()
+                ))
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    fn v1_entry_schema_stays_strict_and_positional_entries_remain_readable() {
+        let digest = serde_json::to_string(blake3::hash(&[5]).as_bytes()).unwrap();
+        let parse = |entry: &str| {
+            let wire = format!(r#"{{"version":1,"entries":{{"x":{entry}}}}}"#);
+            ResourcePackage::from_bytes(wire.as_bytes(), PROJECT_PACKAGE_LIMITS)
+        };
+        assert!(parse(&format!("[[5],{digest}]")).is_ok());
+        assert!(parse(&format!(r#"{{"digest":{digest},"bytes":[5]}}"#)).is_ok());
+        for invalid in [
+            format!("[[5],{digest},6]"),
+            format!(r#"{{"bytes":[5],"digest":{digest},"other":0}}"#),
+            format!(r#"{{"bytes":[5],"digest":{digest},"bytes":[5]}}"#),
+            format!(r#"{{"bytes":[5],"digest":{digest},"digest":{digest}}}"#),
+            format!(r#"{{"bytes":[256],"digest":{digest}}}"#),
+            format!(r#"{{"digest":{digest}}}"#),
+        ] {
+            assert!(parse(&invalid).is_err(), "{invalid}");
+        }
+    }
+
+    #[test]
+    fn package_rejects_excess_entries_and_bytes_before_parsing_the_rest() {
+        let limits = PackageLimits {
+            max_entries: 1,
+            max_payload_bytes: 2,
+            max_document_bytes: 1024,
+        };
+        let first = serde_json::json!({"digest": vec![0; 32], "bytes": [9]});
+        let prefix = format!(r#"{{"version":1,"entries":{{"a":{first},"b":"#);
+        let error = ResourcePackage::from_bytes(prefix.as_bytes(), limits).unwrap_err();
+        assert!(error.contains("version/count"), "{error}");
+        let body = format!("{prefix}{{\"bytes\":[1,2,");
+        let error = ResourcePackage::from_bytes(
+            body.as_bytes(),
+            PackageLimits {
+                max_entries: 2,
+                ..limits
+            },
+        )
+        .unwrap_err();
+        assert!(error.contains("payload budget"), "{error}");
+    }
     #[test]
     fn package_roundtrip_quota_integrity_and_source_change() {
         let limits = PackageLimits {

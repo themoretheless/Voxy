@@ -4,7 +4,7 @@
     {
       "id": "aftermath-cam",
       "parent": null,
-      "name": "AftermathCamera",
+      "name": "Lookout",
       "active": true,
       "translation": [
         0.0,
@@ -35,24 +35,194 @@
           "legacy": false,
           "perspective": true,
           "target": [
-            0.0,
-            0.4,
-            -1.5
+            0,
+            1,
+            -4.8
           ],
-          "distance": 6.0,
-          "yaw": -0.25,
-          "pitch": 0.38
+          "distance": 5,
+          "yaw": -0.52,
+          "pitch": 0.24
         }
       }
     },
     {
-      "id": "crater-floor",
+      "id": "valley",
       "parent": null,
-      "name": "CraterBedrock",
+      "name": "Valley",
+      "active": true,
+      "translation": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "valley",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        }
+      }
+    },
+    {
+      "id": "shrine",
+      "parent": null,
+      "name": "Shrine",
+      "active": true,
+      "translation": [
+        0,
+        0.01,
+        -4.8
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "finish",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        }
+      }
+    },
+    {
+      "id": "keeper",
+      "parent": null,
+      "name": "Keeper",
+      "active": true,
+      "translation": [
+        0,
+        0.54,
+        -4.45
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "keeper",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        }
+      }
+    },
+    {
+      "id": "keeper-contact",
+      "parent": null,
+      "name": "Keeper Contact",
+      "active": true,
+      "translation": [
+        0,
+        0.025,
+        -4.45
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "keeper-pad",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        }
+      }
+    },
+    {
+      "id": "parcel",
+      "parent": null,
+      "name": "Parcel",
+      "active": true,
+      "translation": [
+        0.66,
+        0.245,
+        -4.12
+      ],
+      "rotation": [
+        0.0,
+        0.07991469,
+        0.0,
+        0.99680171
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "parcel",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        }
+      }
+    },
+    {
+      "id": "again",
+      "parent": null,
+      "name": "Again",
       "active": true,
       "translation": [
         0.0,
-        -0.25,
+        0.0,
         0.0
       ],
       "rotation": [
@@ -67,27 +237,57 @@
         1.0
       ],
       "components": {
-        "editor.model.v1": "outpost-slab",
-        "editor.material.v1": {
-          "tint": [
-            0.24,
-            0.22,
-            0.2,
-            1.0
+        "game.ui-element.v1": {
+          "origin": [
+            0.0208333,
+            0.0333333
           ],
-          "lit": true
+          "size": [
+            0.1583333,
+            0.0666667
+          ],
+          "color": [
+            0.0097152,
+            0.0369012,
+            0.0331048,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "action": "voxy.scene.load:main.scene.json",
+          "text": {
+            "font": "interface",
+            "content": "<   CROSSING",
+            "size": 15,
+            "color": [
+              1.0,
+              0.8796265,
+              0.4851646,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
         }
       }
     },
     {
-      "id": "rubble-piece",
+      "id": "view",
       "parent": null,
-      "name": "SurvivedVoxelRubble",
+      "name": "View",
       "active": true,
       "translation": [
-        1.05,
-        0.55,
-        -2.0
+        0.0,
+        0.0,
+        0.0
       ],
       "rotation": [
         0.0,
@@ -101,15 +301,44 @@
         1.0
       ],
       "components": {
-        "editor.model.v1": "voxel-block",
-        "editor.material.v1": {
-          "tint": [
-            0.48,
-            0.44,
-            0.4,
-            1.0
+        "game.ui-element.v1": {
+          "origin": [
+            0.3291667,
+            0.8648148
           ],
-          "lit": true
+          "size": [
+            0.3416667,
+            0.0925926
+          ],
+          "color": [
+            0.0075052,
+            0.0369012,
+            0.0355873,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "text": {
+            "font": "interface",
+            "content": "RIVER RUN   /   LOOKOUT",
+            "size": 19,
+            "color": [
+              1.0,
+              0.799138,
+              0.2622302,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
         }
       }
     }

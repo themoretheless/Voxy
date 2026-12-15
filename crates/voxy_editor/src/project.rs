@@ -8,6 +8,10 @@ pub use voxy_assets::ProjectDescriptor;
 
 const LIMIT: usize = 8 * 1024 * 1024;
 pub const PROJECT_FILE: &str = "project.voxy";
+#[cfg(feature = "project-browser")]
+mod templates;
+#[cfg(feature = "project-browser")]
+pub use templates::Template;
 #[derive(Debug)]
 pub struct OpenProject {
     pub root: PathBuf,
@@ -19,9 +23,23 @@ pub struct OpenProject {
     pub migrated: bool,
     pub(super) descriptor_path: PathBuf,
     descriptor_text: String,
+    manifest_digest: blake3::Hash,
 }
 
 impl OpenProject {
+    /// The editor may have read the descriptor and manifest well before an
+    /// operation reaches the disk. Check the original bytes under the writer lock.
+    pub(super) fn check_manifest_revision(&self, manifest: &[u8]) -> Result<(), String> {
+        if blake3::hash(manifest) != self.manifest_digest
+            || text(&self.descriptor_path).map_err(|e| e.to_string())? != self.descriptor_text
+        {
+            return Err(
+                "project or asset manifest changed externally, reopen before saving".into(),
+            );
+        }
+        Ok(())
+    }
+
     /// Validate and atomically replace only the project descriptor. Scenes and
     /// manifests keep their own authoring transactions; this is not Save As.
     /// Reopen after external edits. Caller changes to public fields are not
@@ -132,6 +150,11 @@ fn open_observed_policy(
     allow_missing_models: bool,
 ) -> Result<(OpenProject, String), ProjectError> {
     let path = path.canonicalize()?;
+    let path = if path.is_dir() {
+        resolve(&path, &path, Path::new(PROJECT_FILE))?
+    } else {
+        path
+    };
     let descriptor_text = text(&path)?;
     let project = load_descriptor(&path, &descriptor_text, registry, allow_missing_models)?;
     if text(&path)? != descriptor_text {
@@ -294,6 +317,7 @@ fn load_descriptor(
         migrated,
         descriptor_path: path.to_owned(),
         descriptor_text: descriptor_text.to_owned(),
+        manifest_digest: blake3::hash(&manifest.bytes),
     })
 }
 /// Exclusively claim a NEW directory. Publish the descriptor last as a readiness
@@ -303,6 +327,45 @@ fn load_descriptor(
 /// Rejects an empty name, an existing destination or any write/publication error.
 /// No crash-durability guarantee is made for the new directory entry.
 pub fn create(directory: &Path, name: &str) -> Result<PathBuf, ProjectError> {
+    let scene = voxy_scene::SceneDocument {
+        version: 1,
+        objects: Vec::new(),
+    }
+    .to_json()
+    .map_err(|e| ProjectError::Invalid(e.to_string()))?;
+    // New projects can render their first UI label without a machine-specific
+    // font path. Use the same portable, authored asset as the game templates.
+    let mut assets = voxy_assets::AssetLocations::new(
+        crate::import::MANIFEST_ENTRIES,
+        crate::import::MANIFEST_BYTES,
+    );
+    let font = voxy_assets::SourcePath::new("fonts/axis.ttf")
+        .map_err(|e| ProjectError::Invalid(e.to_string()))?;
+    assets
+        .bind(voxy_assets::AssetId("interface".into()), font)
+        .map_err(|e| ProjectError::Invalid(format!("font: {e:?}")))?;
+    let assets = assets
+        .to_json(crate::import::MANIFEST_BYTES)
+        .map_err(|e| ProjectError::Invalid(format!("manifest: {e:?}")))?;
+    publish_project(
+        directory,
+        name,
+        &[
+            ("assets.json", assets.as_bytes()),
+            ("main.scene.json", scene.as_bytes()),
+            (
+                "fonts/axis.ttf",
+                include_bytes!("../../../examples/reference-3d-action/fonts/axis.ttf"),
+            ),
+        ],
+    )
+}
+
+fn publish_project(
+    directory: &Path,
+    name: &str,
+    sources: &[(&str, &[u8])],
+) -> Result<PathBuf, ProjectError> {
     if name.trim().is_empty() {
         return Err(ProjectError::Invalid("empty name".into()));
     }
@@ -318,39 +381,37 @@ pub fn create(directory: &Path, name: &str) -> Result<PathBuf, ProjectError> {
     }
     fs::create_dir(directory)?;
     let mut owned = Vec::new();
+    let mut directories = Vec::new();
     let result = (|| {
-        let scene = voxy_scene::SceneDocument {
-            version: 1,
-            objects: Vec::new(),
-        };
-        let assets = voxy_assets::AssetLocations::new(
-            crate::import::MANIFEST_ENTRIES,
-            crate::import::MANIFEST_BYTES,
-        );
-        let mut write = |file: &str, content: &str| -> Result<(), ProjectError> {
-            let path = directory.join(file);
+        let mut write = |file: &str, content: &[u8]| -> Result<(), ProjectError> {
+            let relative = Path::new(file);
+            if relative
+                .components()
+                .any(|part| !matches!(part, Component::Normal(_)))
+            {
+                return Err(ProjectError::Invalid("invalid starter file path".into()));
+            }
+            let path = directory.join(relative);
+            if let Some(parent) = path.parent()
+                && parent != directory
+                && !directories.iter().any(|p| p == parent)
+            {
+                fs::create_dir(parent)?;
+                directories.push(parent.to_owned());
+            }
             let mut f = fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&path)?;
             owned.push(path);
-            f.write_all(content.as_bytes())?;
+            f.write_all(content)?;
             f.sync_all()?;
             Ok(())
         };
-        write(
-            "assets.json",
-            &assets
-                .to_json(crate::import::MANIFEST_BYTES)
-                .map_err(|e| ProjectError::Invalid(format!("manifest: {e:?}")))?,
-        )?;
-        write(
-            "main.scene.json",
-            &scene
-                .to_json()
-                .map_err(|e| ProjectError::Invalid(e.to_string()))?,
-        )?;
-        write(".project.pending", &encoded)?;
+        for &(file, bytes) in sources {
+            write(file, bytes)?;
+        }
+        write(".project.pending", encoded.as_bytes())?;
         let published = directory.join(PROJECT_FILE);
         fs::hard_link(directory.join(".project.pending"), &published)?;
         owned.push(published.clone());
@@ -360,6 +421,9 @@ pub fn create(directory: &Path, name: &str) -> Result<PathBuf, ProjectError> {
     if result.is_err() {
         for path in owned.iter().rev() {
             let _ = fs::remove_file(path);
+        }
+        for path in directories.iter().rev() {
+            let _ = fs::remove_dir(path);
         }
         let _ = fs::remove_dir(directory);
     }
@@ -384,6 +448,49 @@ mod tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+    #[cfg(feature = "project-browser")]
+    #[test]
+    fn templates_make_independent_relocatable_projects() {
+        let temp = Temp::new();
+        let registry = crate::editor_component_registry().unwrap();
+        for template in Template::ALL {
+            let dir = temp.0.join(template.id());
+            let descriptor = template.create(&dir, "Игра").unwrap();
+            let data = fs::read(&descriptor).unwrap();
+            assert!(template.create(&dir, "Duplicate").is_err());
+            assert_eq!(fs::read(&descriptor).unwrap(), data);
+            assert!(!dir.join(".project.pending").exists());
+            assert!(!dir.join(".voxy-cache").exists());
+            let moved = temp.0.join(template.title());
+            fs::rename(&dir, &moved).unwrap();
+            let project = open(&moved.join(PROJECT_FILE), &registry).unwrap();
+            assert_eq!(project.descriptor.name, "Игра");
+            assert!(!project.scene.objects.is_empty());
+        }
+    }
+
+    #[test]
+    fn failed_template_publish_leaves_no_descriptor_or_partial_content() {
+        let temp = Temp::new();
+        let target = temp.0.join("game");
+        for invalid in [
+            "..",
+            "../other",
+            "data/payload",
+            ".project.pending",
+            PROJECT_FILE,
+        ] {
+            let result = publish_project(
+                &target,
+                "Game",
+                &[("data/payload", b"ok"), (invalid, b"bad")],
+            );
+            assert!(result.is_err(), "{invalid:?} was accepted");
+            assert!(!target.exists());
+            assert!(!temp.0.join("other").exists());
+        }
+    }
+
     #[test]
     fn empty_project_reopens_after_relocation_and_does_not_overwrite() {
         let t = Temp::new();
@@ -391,6 +498,10 @@ mod tests {
         let path = create(&dir, "Example").unwrap();
         let registry = voxy_scene::ComponentRegistry::default();
         assert!(open(&path, &registry).unwrap().scene.objects.is_empty());
+        assert_eq!(
+            open(&dir, &registry).unwrap().descriptor_path,
+            path.canonicalize().unwrap()
+        );
         let before = fs::read(&path).unwrap();
         assert!(create(&dir, "Other").is_err());
         assert_eq!(fs::read(&path).unwrap(), before);

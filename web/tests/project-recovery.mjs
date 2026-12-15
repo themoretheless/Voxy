@@ -1,51 +1,17 @@
-import {writeFileSync} from 'node:fs';
+import {projectBrowser} from './project-browser.mjs';
 import {basename, resolve} from 'node:path';
 import assert from 'node:assert/strict';
 
 const [port, url, fixture, mode, screenshot] = process.argv.slice(2);
 assert.ok(port && url && fixture && ['auto', 'retry'].includes(mode),
-  'Usage: node project-recovery.mjs CDP_PORT GAME_URL GLTF_VPAK auto|retry [SCREENSHOT]');
+  'Usage: node project-recovery.mjs CDP_PORT|webkit|firefox GAME_URL GLTF_VPAK auto|retry [SCREENSHOT]');
 const packageName = basename(fixture);
 const packageUrl = new URL(encodeURIComponent(packageName), url).href;
 const moduleUrl = new URL('pkg/voxy_web.js', url).href;
-const targets = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
-const page = targets.find(target => target.type === 'page');
-assert.ok(page?.webSocketDebuggerUrl, 'Launch Chrome with a blank tab and CDP enabled');
-const ws = new WebSocket(page.webSocketDebuggerUrl);
-await new Promise(resolve => ws.addEventListener('open', resolve, {once:true}));
-let id = 0;
-const waiting = new Map();
-const errors = [];
-ws.addEventListener('message', event => {
-  const m = JSON.parse(event.data);
-  if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); }
-  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails);
-});
-async function send(method, params = {}) {
-  const seq = ++id;
-  const p = new Promise(resolve => waiting.set(seq, resolve));
-  ws.send(JSON.stringify({id:seq, method, params}));
-  const reply = await p;
-  assert.equal(reply.error, undefined, JSON.stringify(reply.error));
-  return reply.result;
-}
-async function evaluate(expression) {
-  const result = await send('Runtime.evaluate', {expression,awaitPromise:true,returnByValue:true});
-  assert.equal(result.exceptionDetails, undefined, JSON.stringify(result.exceptionDetails));
-  return result.result.value;
-}
-async function waitFor(expression) {
-  for (let attempt = 0; attempt < 120; attempt++) {
-    if (await evaluate(expression)) return;
-    await new Promise(resolve => setTimeout(resolve, 250));
-  }
-  throw Error('Timed out: ' + await evaluate("document.querySelector('#status')?.textContent"));
-}
+const browser = await projectBrowser(port);
+const {errors, evaluate, waitFor} = browser;
 try {
-  await send('Runtime.enable');
-  await send('Page.enable');
-  await send('Page.navigate', {url});
-  await waitFor("document.querySelector('#package')?.disabled === false");
+  await browser.open(url);
   await evaluate(`(async () => {
     const {WebEngine} = await import(${JSON.stringify(moduleUrl)});
     const create = WebEngine.create;
@@ -80,9 +46,7 @@ try {
     };
     return true;
   })()`);
-  const {root} = await send('DOM.getDocument');
-  const {nodeId} = await send('DOM.querySelector', {nodeId:root.nodeId,selector:'#package'});
-  await send('DOM.setFileInputFiles', {nodeId,files:[resolve(fixture)]});
+  await browser.load(resolve(fixture));
   await waitFor("window.testRecovery.ticks >= 30");
   const before = await evaluate(`(() => {
     const t = window.testRecovery;
@@ -126,6 +90,13 @@ try {
     const {WebEngine} = await import(${JSON.stringify(moduleUrl)});
     const engine = await WebEngine.create(document.createElement('canvas'), 'webgpu');
     const bytes = new Uint8Array(await (await fetch(${JSON.stringify(packageUrl)})).arrayBuffer());
+    const stale = await engine.prepare_project_package(bytes);
+    try {
+      window.testRecovery.last.install_project_package(stale);
+      throw new Error("installed a package from another GPU device");
+    } catch (error) {
+      if (!String(error).includes("different device")) throw error;
+    }
     engine.load_project_package(bytes);
     let remaining = ${after.ticks};
     while (remaining > 0) {
@@ -137,13 +108,10 @@ try {
   })()`);
   assert.equal(after.state,control);
   assert.deepEqual(errors,[]);
-  if (screenshot) {
-    const {data} = await send('Page.captureScreenshot');
-    writeFileSync(screenshot,Buffer.from(data,'base64'));
-  }
+  if (screenshot) await browser.capture(screenshot);
   for (const row of [before, checkpoint, stopped, after].filter(Boolean)) {
     row.state = JSON.parse(row.state);
     if (row.restored) row.restored = JSON.parse(row.restored);
   }
   console.log(JSON.stringify({mode,before,checkpoint,stopped,after,matchesUninterrupted:true},null,2));
-} finally { ws.close(); }
+} finally { await browser.close(); }

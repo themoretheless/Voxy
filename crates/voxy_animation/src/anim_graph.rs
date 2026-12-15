@@ -11,6 +11,7 @@ use std::sync::Arc;
 use glam::{Mat4, Vec2, Vec3};
 
 use crate::events::ClipEvents;
+mod clip_clock;
 use crate::state_machine::{
     ActiveFade, CompiledState, MachineState, MachineStatus, PhaseSync, StateId, StateMachine,
     StateMachineDesc,
@@ -19,6 +20,7 @@ use crate::{
     AnimationClip, AnimationError, AnimationPhaseInterval, BlendSpace1D, BlendSpace2D, BoneMask,
     FabrikSettings, IkChain, LookAtChain, Playback, Pose, Skeleton, TwoBoneChain, rigs_match,
 };
+pub use clip_clock::ClipMachineClock;
 
 /// Default per-clip event budget per tick.
 pub const DEFAULT_EVENT_BUDGET: usize = 16;

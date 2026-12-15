@@ -220,6 +220,7 @@ fn verify_audio_manifest_watch(root: &std::path::Path) {
                 spatial: false,
                 near: 1.,
                 far: 5.,
+                reverb_send: 1.0,
             },
         )
         .unwrap();
@@ -326,6 +327,7 @@ fn play_imports_scene_audio_advances_pcm_and_stop_releases_session() {
         spatial: false,
         near: 1.,
         far: 5.,
+        reverb_send: 1.0,
     };
     app.scene
         .insert_component(app.instances[0], descriptor.clone())
@@ -407,6 +409,7 @@ fn audio_settings_reference_inspector_supports_default_and_history() {
                 spatial: true,
                 near: 1.,
                 far: 5.,
+                reverb_send: 1.0,
             },
         )
         .unwrap();
@@ -465,6 +468,10 @@ fn audio_component_crud_discovers_assets_and_rejects_competing_listener() {
         source.objects[0].components["game.audio-source.v1"]["asset"],
         "tone.wav"
     );
+    assert_eq!(
+        source.objects[0].components["game.audio-source.v1"]["reverb_send"],
+        1.0
+    );
     app.panel_action(panels::Action::AudioSource).unwrap();
     app.edit_key(KeyCode::KeyZ).unwrap();
     assert_eq!(app.authoring_document().unwrap(), source);
@@ -472,6 +479,10 @@ fn audio_component_crud_discovers_assets_and_rejects_competing_listener() {
     app.selected = 0;
     app.panel_action(panels::Action::AudioListener).unwrap();
     let one_listener = app.authoring_document().unwrap();
+    let atmosphere = &one_listener.objects[0].components["game.audio-listener.v1"];
+    assert_eq!(atmosphere["temperature_c"], 20.0);
+    assert_eq!(atmosphere["humidity_percent"], 50.0);
+    assert!((atmosphere["pressure_kpa"].as_f64().unwrap() - 101.325).abs() < 1e-4);
     app.selected = 1;
     assert!(app.panel_action(panels::Action::AudioListener).is_err());
     assert_eq!(app.authoring_document().unwrap(), one_listener);
@@ -529,8 +540,12 @@ fn mixer_inspector_round_trip_history_and_duplicate_bus_rollback() {
     app.field_key(KeyCode::Digit2, Some("2")).unwrap();
     assert!(app.field_key(KeyCode::Enter, None).is_err());
     assert_eq!(app.authoring_document().unwrap(), expected);
+    let identity = app.authoring.next_object_id;
+    let selection = app.selected_indices();
     assert!(app.edit_key(KeyCode::KeyD).is_err());
     assert_eq!(app.authoring_document().unwrap(), expected);
+    assert_eq!(app.selected_indices(), selection);
+    assert_eq!(app.authoring.next_object_id, identity);
     app.panel_action(panels::Action::AudioBus).unwrap();
     app.edit_key(KeyCode::KeyZ).unwrap();
     assert_eq!(app.authoring_document().unwrap(), expected);
@@ -556,6 +571,7 @@ fn audio_inspector_edits_asset_and_parameters_with_validated_history() {
                 spatial: false,
                 near: 1.,
                 far: 5.,
+                reverb_send: 1.0,
             },
         )
         .unwrap();
@@ -2120,5 +2136,874 @@ fn reload_preserves_scene_instance_and_edited_transform() {
     let after_new_edit = app.authoring_document().unwrap();
     app.edit_key(KeyCode::KeyY).unwrap();
     assert_eq!(app.authoring_document().unwrap(), after_new_edit);
+    app.stop_workers().unwrap();
+}
+
+#[test]
+fn decal_action_on_empty_scene_places_at_camera_target_and_undoes() {
+    use crate::project_prefab_tests::Temp;
+    let temp = Temp::new();
+    let project = project::create(&temp.0.join("decal-empty"), "Decal").unwrap();
+    let mut app = App::from_project(&project).unwrap();
+    let before = app.authoring_document().unwrap();
+    assert!(before.objects.is_empty());
+    app.panel_action(panels::Action::AddDecal).unwrap();
+    let placed = app.authoring_document().unwrap();
+    assert_eq!(placed.objects.len(), 1);
+    assert_eq!(app.instances.len(), 1);
+    assert_eq!(app.selected, 0);
+    assert_eq!(app.inspector, InspectorMode::Components(0));
+    assert_eq!(app.object_ids[0].0, "object-1");
+    let object = &placed.objects[0];
+    assert_eq!(object.name, "Decal 1");
+    assert_eq!(object.parent, None);
+    assert_eq!(object.translation, app.camera.target.to_array());
+    assert_eq!(object.rotation, [0., 0., 0., 1.]);
+    assert_eq!(object.scale, [1.; 3]);
+    assert_eq!(
+        object.components["game.decal-3d.v1"],
+        serde_json::json!({
+            "size": [1.0, 1.0],
+            "color": [1.0, 1.0, 1.0, 1.0],
+            "lifetime": 5.0,
+            "fade": true
+        })
+    );
+    assert!(
+        app.decal_mesh(Some(glam::Vec3::new(0., 0., 10.)))
+            .unwrap()
+            .is_some()
+    );
+    app.edit_key(KeyCode::KeyZ).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), before);
+    assert!(app.instances.is_empty());
+    app.edit_key(KeyCode::KeyY).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), placed);
+    app.panel_action(panels::Action::Play).unwrap();
+    app.panel_action(panels::Action::AddDecal).unwrap();
+    assert_eq!(app.instances.len(), 1);
+    app.panel_action(panels::Action::Play).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), placed);
+    app.stop_workers().unwrap();
+}
+
+#[test]
+fn decal_action_places_on_selected_surface_and_round_trips_save_load() {
+    use crate::project_prefab_tests::Temp;
+    let temp = Temp::new();
+    let project = project::create(&temp.0.join("decal-selected"), "Decal").unwrap();
+    let mut app = App::from_project(&project).unwrap();
+    app.edit_key(KeyCode::KeyD).unwrap();
+    let base = app.instances[0];
+    let pose = voxy_scene::Transform {
+        translation: glam::Vec3::new(1.0, 2.0, 3.0),
+        rotation: glam::Quat::from_rotation_y(0.75),
+        scale: glam::Vec3::splat(2.0),
+    };
+    app.scene.set_local(base, pose).unwrap();
+    app.commit_authoring().unwrap();
+    let before = app.authoring_document().unwrap();
+    app.panel_action(panels::Action::AddDecal).unwrap();
+    let placed = app.authoring_document().unwrap();
+    assert_eq!(placed.objects.len(), 2);
+    assert_eq!(app.instances.len(), 2);
+    assert_eq!(app.selected, 1);
+    assert_eq!(app.inspector, InspectorMode::Components(0));
+    let object = &placed.objects[1];
+    assert_eq!(object.id.0, "object-2");
+    assert_eq!(object.name, "Decal 2");
+    assert_eq!(object.parent, None);
+    assert_eq!(object.translation, [1.0, 2.0, 3.0]);
+    let rotation = glam::Quat::from_array(object.rotation);
+    assert!(rotation.dot(pose.rotation).abs() > 0.999);
+    assert_eq!(object.scale, [1.0; 3]);
+    assert!(
+        app.scene
+            .component::<voxy_gameplay::Decal3D>(app.instances[1])
+            .unwrap()
+            .is_some()
+    );
+    let mesh = app
+        .decal_mesh(Some(glam::Vec3::new(1.0, 2.0, 13.0)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(mesh.vertices().len(), 4);
+    let center = mesh
+        .vertices()
+        .iter()
+        .map(|vertex| glam::Vec3::from_array(vertex.position))
+        .sum::<glam::Vec3>()
+        / 4.0;
+    assert!((center.y - 2.0).abs() < 1e-4);
+    assert!((center - pose.translation).length() < 0.01);
+    app.edit_key(KeyCode::KeyZ).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), before);
+    assert_eq!(app.instances.len(), 1);
+    app.edit_key(KeyCode::KeyY).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), placed);
+    app.save_authoring().unwrap();
+    app.load_authoring().unwrap();
+    assert_eq!(app.authoring_document().unwrap(), placed);
+    assert_eq!(app.instances.len(), 2);
+    app.stop_workers().unwrap();
+    drop(app);
+    let mut reopened = App::from_project(&project).unwrap();
+    assert_eq!(reopened.authoring_document().unwrap(), placed);
+    assert_eq!(reopened.instances.len(), 2);
+    assert_eq!(reopened.object_ids[1].0, "object-2");
+    reopened.stop_workers().unwrap();
+}
+
+#[test]
+fn decal_inspector_edits_validate_and_undo_redo() {
+    use crate::project_prefab_tests::Temp;
+    let temp = Temp::new();
+    let project = project::create(&temp.0.join("decal-edit"), "Decal").unwrap();
+    let mut app = App::from_project(&project).unwrap();
+    app.panel_action(panels::Action::AddDecal).unwrap();
+    let before = app.authoring_document().unwrap();
+    let fields = crate::component_fields::fields(&before.objects[0]).unwrap();
+    let index = |path: &str| {
+        fields
+            .iter()
+            .position(|field| field.schema == "game.decal-3d.v1" && field.path == path)
+            .unwrap_or_else(|| panic!("missing decal field {path}"))
+    };
+    let size_x = index("/size/0");
+    let color_g = index("/color/1");
+    let lifetime = index("/lifetime");
+    let fade = index("/fade");
+    app.panel_action(panels::Action::Field(size_x)).unwrap();
+    app.field_key(KeyCode::Digit2, Some("2.5")).unwrap();
+    app.field_key(KeyCode::Enter, None).unwrap();
+    let edited = app.authoring_document().unwrap();
+    assert_eq!(
+        edited.objects[0].components["game.decal-3d.v1"]["size"][0],
+        2.5
+    );
+    app.edit_key(KeyCode::KeyZ).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), before);
+    app.edit_key(KeyCode::KeyY).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), edited);
+    app.edit_component_field(color_g, "0.25").unwrap();
+    app.edit_component_field(lifetime, "2.0").unwrap();
+    app.edit_component_field(fade, "false").unwrap();
+    let edited = app.authoring_document().unwrap();
+    assert_eq!(
+        edited.objects[0].components["game.decal-3d.v1"],
+        serde_json::json!({
+            "size": [2.5, 1.0],
+            "color": [1.0, 0.25, 1.0, 1.0],
+            "lifetime": 2.0,
+            "fade": false
+        })
+    );
+    app.edit_component_field(fade, "true").unwrap();
+    let edited = app.authoring_document().unwrap();
+    for (field, text) in [
+        (size_x, "0"),
+        (size_x, "-1"),
+        (size_x, "1001"),
+        (color_g, "1.5"),
+        (color_g, "-0.25"),
+        (lifetime, "0.001"),
+        (lifetime, "601"),
+        (fade, "1"),
+        (size_x, "NaN"),
+    ] {
+        assert!(app.edit_component_field(field, text).is_err(), "{text}");
+        assert_eq!(app.authoring_document().unwrap(), edited);
+    }
+    app.panel_action(panels::Action::Field(size_x)).unwrap();
+    app.field_key(KeyCode::Digit0, Some("0")).unwrap();
+    assert!(app.field_key(KeyCode::Enter, None).is_err());
+    assert_eq!(app.authoring_document().unwrap(), edited);
+    assert!(app.field.is_some());
+    app.field_key(KeyCode::Escape, None).unwrap();
+    app.stop_workers().unwrap();
+}
+
+#[test]
+fn decal_play_samples_authored_lifetime_fade_and_restores_authoring() {
+    use crate::project_prefab_tests::Temp;
+    let temp = Temp::new();
+    let project = project::create(&temp.0.join("decal-play"), "Decal").unwrap();
+    let mut app = App::from_project(&project).unwrap();
+    app.panel_action(panels::Action::AddDecal).unwrap();
+    let before = app.authoring_document().unwrap();
+    let fields = crate::component_fields::fields(&before.objects[0]).unwrap();
+    let index = |path: &str| {
+        fields
+            .iter()
+            .position(|field| field.schema == "game.decal-3d.v1" && field.path == path)
+            .unwrap()
+    };
+    app.edit_component_field(index("/lifetime"), "2.0").unwrap();
+    app.edit_component_field(index("/color/3"), "0.5").unwrap();
+    let authored = app.authoring_document().unwrap();
+    app.panel_action(panels::Action::Play).unwrap();
+    let owner = app.instances[0];
+    {
+        let decals = app.play.decals.as_ref().unwrap();
+        assert_eq!(decals.len(), 1);
+        assert_eq!(decals.remaining(owner), Some(2.0));
+        assert!((decals.alpha(owner) - 1.0).abs() < 1e-6);
+    }
+    let eye = Some(glam::Vec3::new(0., 0., 10.));
+    let mesh = app.decal_mesh(eye).unwrap().unwrap();
+    assert!((mesh.vertices()[0].color[3] - 0.5).abs() < 1e-6);
+    for _ in 0..60 {
+        app.advance_game(1.0 / 60.0).unwrap();
+    }
+    let alpha = app.play.decals.as_ref().unwrap().alpha(owner);
+    assert!((alpha - 0.5).abs() < 0.03, "{alpha}");
+    let mesh = app.decal_mesh(eye).unwrap().unwrap();
+    assert!((mesh.vertices()[0].color[3] - 0.25).abs() < 0.02);
+    for _ in 0..65 {
+        app.advance_game(1.0 / 60.0).unwrap();
+    }
+    assert!(
+        app.play.decals.as_ref().unwrap().is_empty(),
+        "authored finite lifetime must expire once during Play"
+    );
+    assert!(
+        app.decal_mesh(eye).unwrap().is_none(),
+        "expired authored decal must not be resurrected by SceneDecals sync"
+    );
+    app.panel_action(panels::Action::Play).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), authored);
+    app.stop_workers().unwrap();
+}
+
+#[test]
+fn trigger_decal_action_toggles_fields_previews_and_undoes() {
+    use crate::project_prefab_tests::Temp;
+    let temp = Temp::new();
+    let project = project::create(&temp.0.join("trigger-decal"), "Trigger decal").unwrap();
+    let mut app = App::from_project(&project).unwrap();
+    let empty = app.authoring_document().unwrap();
+    assert!(app.panel_action(panels::Action::TriggerDecal).is_err());
+    assert_eq!(app.authoring_document().unwrap(), empty);
+    app.panel_action(panels::Action::AddDecal).unwrap();
+    app.panel_action(panels::Action::Trigger).unwrap();
+    app.panel_action(panels::Action::TriggerDecal).unwrap();
+    let with_trigger = app.authoring_document().unwrap();
+    let component = &with_trigger.objects[0].components["game.trigger-decal-3d.v1"];
+    assert_eq!(component["despawn_on_exit"], true);
+    assert_eq!(
+        component["decal"],
+        with_trigger.objects[0].components["game.decal-3d.v1"]
+    );
+    let fields = crate::component_fields::fields(&with_trigger.objects[0]).unwrap();
+    let index = |path: &str| {
+        fields
+            .iter()
+            .position(|field| field.schema == "game.trigger-decal-3d.v1" && field.path == path)
+            .unwrap()
+    };
+    let size_x = index("/decal/size/0");
+    let color_r = index("/decal/color/0");
+    let despawn = index("/despawn_on_exit");
+    assert_eq!(
+        app.inspector,
+        InspectorMode::Components(color_r / 6),
+        "trigger decal fields should open on the page containing the component"
+    );
+    app.edit_component_field(size_x, "3.0").unwrap();
+    app.edit_component_field(despawn, "false").unwrap();
+    let edited = app.authoring_document().unwrap();
+    assert_eq!(
+        edited.objects[0].components["game.trigger-decal-3d.v1"]["decal"]["size"][0],
+        3.0
+    );
+    assert_eq!(
+        edited.objects[0].components["game.trigger-decal-3d.v1"]["despawn_on_exit"],
+        false
+    );
+    for (field, text) in [(color_r, "1.5"), (size_x, "0"), (despawn, "1")] {
+        assert!(app.edit_component_field(field, text).is_err(), "{text}");
+        assert_eq!(app.authoring_document().unwrap(), edited);
+    }
+    let eye = Some(glam::Vec3::new(0., 0., 10.));
+    let edit_mesh = app.decal_mesh(eye).unwrap().unwrap();
+    assert_eq!(edit_mesh.vertices().len(), 8);
+    app.panel_action(panels::Action::Play).unwrap();
+    assert_eq!(app.play.decals.as_ref().unwrap().len(), 1);
+    let play_mesh = app.decal_mesh(eye).unwrap().unwrap();
+    assert_eq!(play_mesh.vertices().len(), 4);
+    app.panel_action(panels::Action::Play).unwrap();
+    app.edit_key(KeyCode::KeyZ).unwrap();
+    app.edit_key(KeyCode::KeyZ).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), with_trigger);
+    app.edit_key(KeyCode::KeyY).unwrap();
+    app.edit_key(KeyCode::KeyY).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), edited);
+    app.panel_action(panels::Action::TriggerDecal).unwrap();
+    let removed = app.authoring_document().unwrap();
+    assert!(
+        !removed.objects[0]
+            .components
+            .contains_key("game.trigger-decal-3d.v1")
+    );
+    app.edit_key(KeyCode::KeyZ).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), edited);
+    app.save_authoring().unwrap();
+    app.load_authoring().unwrap();
+    assert_eq!(app.authoring_document().unwrap(), edited);
+    app.stop_workers().unwrap();
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers multi-zone toggle, history, Mixer row shifts, validation, save/load and selection"
+)]
+fn audio_reverb_toggle_fields_history_and_extraction() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../voxy_render/examples/assets/quad.obj");
+    let mut app = App::new(&fixture, false).unwrap();
+    app.edit_key(KeyCode::KeyD).unwrap();
+    app.selected = 0;
+    app.scene
+        .insert_component(app.instances[0], voxy_gameplay::AudioListener::default())
+        .unwrap();
+    app.commit_authoring().unwrap();
+    app.inspector = InspectorMode::Audio;
+    app.panel_action(panels::Action::AudioReverb).unwrap();
+    let with_reverb = app.authoring_document().unwrap();
+    assert_eq!(
+        with_reverb.objects[0].components["game.audio-reverb.v1"]["room_size"],
+        serde_json::json!([8.0, 3.0, 10.0])
+    );
+    assert!(
+        (with_reverb.objects[0].components["game.audio-reverb.v1"]["absorption"]
+            .as_f64()
+            .unwrap()
+            - 0.3)
+            .abs()
+            < 1e-6
+    );
+    assert_eq!(
+        with_reverb.objects[0].components["game.audio-reverb.v1"]["wet"],
+        0.25
+    );
+    assert_eq!(
+        with_reverb.objects[0].components["game.audio-reverb.v1"]["damping"],
+        0.25
+    );
+    assert!(
+        (with_reverb.objects[0].components["game.audio-reverb.v1"]["pre_delay"]
+            .as_f64()
+            .unwrap()
+            - 0.02)
+            .abs()
+            < 1e-6
+    );
+    assert_eq!(
+        with_reverb.objects[0].components["game.audio-reverb.v1"]["falloff"],
+        2.0
+    );
+    let settings = voxy_gameplay::extract_scene_audio(&app.scene, 1)
+        .unwrap()
+        .reverb
+        .unwrap();
+    assert_eq!(settings.wet, 0.25);
+    assert_eq!(settings.damping, 0.25);
+    assert_eq!(settings.pre_delay, 0.02);
+    assert!(settings.rt60_seconds > 0.0 && settings.rt60_seconds <= 10.0);
+    // Multiple active reverb owners are zones: toggling adds a second zone on
+    // the duplicate object, and undo/redo tracks it.
+    app.selected = 1;
+    app.panel_action(panels::Action::AudioReverb).unwrap();
+    let with_two_zones = app.authoring_document().unwrap();
+    assert!(
+        with_two_zones.objects[0]
+            .components
+            .contains_key("game.audio-reverb.v1")
+    );
+    assert!(
+        with_two_zones.objects[1]
+            .components
+            .contains_key("game.audio-reverb.v1")
+    );
+    app.edit_key(KeyCode::KeyZ).unwrap();
+    assert!(
+        !app.authoring_document().unwrap().objects[1]
+            .components
+            .contains_key("game.audio-reverb.v1")
+    );
+    app.edit_key(KeyCode::KeyY).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), with_two_zones);
+    // Mixer fields edit zone A's room dimensions, absorption and wet.
+    app.selected = 0;
+    app.inspector = InspectorMode::Mixer;
+    for (index, text) in [
+        (0, "4"),
+        (1, "3.5"),
+        (2, "5"),
+        (3, "0.5"),
+        (4, "0.75"),
+        (5, "0.75"),
+        (6, "0.05"),
+        (7, "4"),
+    ] {
+        app.panel_action(panels::Action::Field(index)).unwrap();
+        app.field_key(KeyCode::Digit1, Some(text)).unwrap();
+        app.field_key(KeyCode::Enter, None).unwrap();
+    }
+    let edited_a = app.authoring_document().unwrap();
+    let data = &edited_a.objects[0].components["game.audio-reverb.v1"];
+    assert_eq!(data["room_size"], serde_json::json!([4.0, 3.5, 5.0]));
+    assert_eq!(data["absorption"], 0.5);
+    assert_eq!(data["wet"], 0.75);
+    assert_eq!(data["damping"], 0.75);
+    assert!((data["pre_delay"].as_f64().unwrap() - 0.05).abs() < 1e-6);
+    assert_eq!(data["falloff"], 4.0);
+    let settings = voxy_gameplay::extract_scene_audio(&app.scene, 1)
+        .unwrap()
+        .reverb
+        .unwrap();
+    assert_eq!(settings.wet, 0.75);
+    assert_eq!(settings.damping, 0.75);
+    assert_eq!(settings.pre_delay, 0.05);
+    let expected_rt60 = voxy_audio::sabine_eyring_rt60(70.0, 103.0, 0.5).unwrap();
+    assert!((settings.rt60_seconds - expected_rt60).abs() < 1e-6);
+    for (index, text) in [
+        (0, "0.5"),
+        (0, "21"),
+        (3, "0.05"),
+        (3, "0.95"),
+        (4, "1.5"),
+        (5, "-0.1"),
+        (5, "1.5"),
+        (6, "-0.1"),
+        (6, "0.26"),
+        (7, "-1"),
+        (7, "101"),
+    ] {
+        app.panel_action(panels::Action::Field(index)).unwrap();
+        app.field_key(KeyCode::Digit1, Some(text)).unwrap();
+        assert!(
+            app.field_key(KeyCode::Enter, None).is_err(),
+            "{index}:{text}"
+        );
+        assert_eq!(app.authoring_document().unwrap(), edited_a);
+    }
+    app.field_key(KeyCode::Escape, None).unwrap();
+    app.edit_key(KeyCode::KeyZ).unwrap();
+    assert_eq!(
+        app.authoring_document().unwrap().objects[0].components["game.audio-reverb.v1"]["falloff"],
+        2.0
+    );
+    assert_eq!(
+        app.authoring_document().unwrap().objects[0].components["game.audio-reverb.v1"]["wet"],
+        0.75
+    );
+    assert_eq!(
+        app.authoring_document().unwrap().objects[0].components["game.audio-reverb.v1"]["damping"],
+        0.75
+    );
+    assert!(
+        (app.authoring_document().unwrap().objects[0].components["game.audio-reverb.v1"]
+            ["pre_delay"]
+            .as_f64()
+            .unwrap()
+            - 0.05)
+            .abs()
+            < 1e-6
+    );
+    app.edit_key(KeyCode::KeyY).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), edited_a);
+    // Edit zone B smaller than A; the origin listener is inside both, so the
+    // innermost zone B is selected.
+    app.selected = 1;
+    app.inspector = InspectorMode::Mixer;
+    for (index, text) in [
+        (0, "4"),
+        (1, "3"),
+        (2, "5"),
+        (3, "0.4"),
+        (4, "0.5"),
+        (5, "0.5"),
+        (6, "0.1"),
+        (7, "6"),
+    ] {
+        app.panel_action(panels::Action::Field(index)).unwrap();
+        app.field_key(KeyCode::Digit1, Some(text)).unwrap();
+        app.field_key(KeyCode::Enter, None).unwrap();
+    }
+    let edited = app.authoring_document().unwrap();
+    let settings = voxy_gameplay::extract_scene_audio(&app.scene, 1)
+        .unwrap()
+        .reverb
+        .unwrap();
+    assert_eq!(settings.wet, 0.5);
+    assert_eq!(settings.damping, 0.5);
+    assert_eq!(settings.pre_delay, 0.1);
+    let expected_rt60 = voxy_audio::sabine_eyring_rt60(60.0, 94.0, 0.4).unwrap();
+    assert!((settings.rt60_seconds - expected_rt60).abs() < 1e-6);
+    assert_eq!(
+        edited.objects[1].components["game.audio-reverb.v1"]["wet"],
+        0.5
+    );
+    assert_eq!(
+        edited.objects[1].components["game.audio-reverb.v1"]["damping"],
+        0.5
+    );
+    assert!(
+        (edited.objects[1].components["game.audio-reverb.v1"]["pre_delay"]
+            .as_f64()
+            .unwrap()
+            - 0.1)
+            .abs()
+            < 1e-6
+    );
+    assert_eq!(
+        edited.objects[1].components["game.audio-reverb.v1"]["falloff"],
+        6.0
+    );
+    for (index, text) in [
+        (0, "0.5"),
+        (1, "21"),
+        (3, "0.05"),
+        (4, "1.5"),
+        (5, "1.5"),
+        (6, "1"),
+        (7, "101"),
+    ] {
+        app.panel_action(panels::Action::Field(index)).unwrap();
+        app.field_key(KeyCode::Digit1, Some(text)).unwrap();
+        assert!(
+            app.field_key(KeyCode::Enter, None).is_err(),
+            "{index}:{text}"
+        );
+        assert_eq!(app.authoring_document().unwrap(), edited);
+    }
+    app.field_key(KeyCode::Escape, None).unwrap();
+    let temp = crate::project_prefab_tests::Temp::new();
+    app.authoring.scene_path = Some(temp.0.join("scene.json"));
+    app.save_authoring().unwrap();
+    app.load_authoring().unwrap();
+    assert_eq!(app.authoring_document().unwrap(), edited);
+    app.selected = 0;
+    // With an audio bus on zone A, reverb fields follow the two bus fields.
+    app.inspector = InspectorMode::Mixer;
+    app.panel_action(panels::Action::AudioBus).unwrap();
+    app.panel_action(panels::Action::Field(6)).unwrap();
+    app.field_key(KeyCode::Digit1, Some("0.5")).unwrap();
+    app.field_key(KeyCode::Enter, None).unwrap();
+    app.panel_action(panels::Action::Field(7)).unwrap();
+    app.field_key(KeyCode::Digit1, Some("0.75")).unwrap();
+    app.field_key(KeyCode::Enter, None).unwrap();
+    app.panel_action(panels::Action::Field(8)).unwrap();
+    app.field_key(KeyCode::Digit1, Some("0.05")).unwrap();
+    app.field_key(KeyCode::Enter, None).unwrap();
+    app.panel_action(panels::Action::Field(9)).unwrap();
+    app.field_key(KeyCode::Digit1, Some("3")).unwrap();
+    app.field_key(KeyCode::Enter, None).unwrap();
+    assert_eq!(
+        app.authoring_document().unwrap().objects[0].components["game.audio-reverb.v1"]["wet"],
+        0.5
+    );
+    assert_eq!(
+        app.authoring_document().unwrap().objects[0].components["game.audio-reverb.v1"]["damping"],
+        0.75
+    );
+    assert!(
+        (app.authoring_document().unwrap().objects[0].components["game.audio-reverb.v1"]
+            ["pre_delay"]
+            .as_f64()
+            .unwrap()
+            - 0.05)
+            .abs()
+            < 1e-6
+    );
+    assert_eq!(
+        app.authoring_document().unwrap().objects[0].components["game.audio-reverb.v1"]["falloff"],
+        3.0
+    );
+    // Removing zone A leaves zone B active and selected for the origin listener.
+    app.inspector = InspectorMode::Audio;
+    app.panel_action(panels::Action::AudioReverb).unwrap();
+    assert!(
+        !app.authoring_document().unwrap().objects[0]
+            .components
+            .contains_key("game.audio-reverb.v1")
+    );
+    assert!(
+        app.authoring_document().unwrap().objects[1]
+            .components
+            .contains_key("game.audio-reverb.v1")
+    );
+    let settings = voxy_gameplay::extract_scene_audio(&app.scene, 1)
+        .unwrap()
+        .reverb
+        .unwrap();
+    assert_eq!(settings.wet, 0.5);
+    // Removing the last zone disables scene reverb.
+    app.selected = 1;
+    app.panel_action(panels::Action::AudioReverb).unwrap();
+    assert_eq!(
+        voxy_gameplay::extract_scene_audio(&app.scene, 1)
+            .unwrap()
+            .reverb,
+        None
+    );
+    app.stop_workers().unwrap();
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers toggle, history, Mixer row shifts, validation and save/load for audio cones"
+)]
+fn audio_cone_toggle_fields_history_and_extraction() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../voxy_render/examples/assets/quad.obj");
+    let mut app = App::new(&fixture, false).unwrap();
+    app.scene
+        .insert_component(
+            app.instances[0],
+            voxy_gameplay::AudioSource {
+                asset: "tone".into(),
+                import_settings: None,
+                bus: 0,
+                gain: 1.0,
+                looping: false,
+                spatial: true,
+                near: 1.0,
+                far: 10.0,
+                reverb_send: 1.0,
+            },
+        )
+        .unwrap();
+    app.commit_authoring().unwrap();
+    app.inspector = InspectorMode::Audio;
+    app.panel_action(panels::Action::AudioCone).unwrap();
+    let with_cone = app.authoring_document().unwrap();
+    assert_eq!(
+        with_cone.objects[0].components["game.audio-cone.v1"],
+        serde_json::json!({
+            "inner_cone_degrees": 90.0,
+            "outer_cone_degrees": 180.0,
+            "outer_gain": 0.5,
+        })
+    );
+    let snapshot = voxy_gameplay::extract_scene_audio(&app.scene, 1).unwrap();
+    assert_eq!(
+        snapshot.sources[0].cone,
+        Some(voxy_gameplay::AudioCone::default())
+    );
+    assert_eq!(snapshot.sources[0].forward, Some([0.0, 0.0, -1.0]));
+    app.panel_action(panels::Action::AudioCone).unwrap();
+    assert!(
+        !app.authoring_document().unwrap().objects[0]
+            .components
+            .contains_key("game.audio-cone.v1")
+    );
+    assert_eq!(
+        voxy_gameplay::extract_scene_audio(&app.scene, 1)
+            .unwrap()
+            .sources[0]
+            .cone,
+        None
+    );
+    app.edit_key(KeyCode::KeyZ).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), with_cone);
+    app.edit_key(KeyCode::KeyY).unwrap();
+    assert!(
+        !app.authoring_document().unwrap().objects[0]
+            .components
+            .contains_key("game.audio-cone.v1")
+    );
+    app.edit_key(KeyCode::KeyZ).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), with_cone);
+    // Mixer rows without bus/reverb: 0 Inner, 1 Outer, 2 Outer gain.
+    app.inspector = InspectorMode::Mixer;
+    for (index, text) in [(0, "30"), (1, "120"), (2, "0.25")] {
+        app.panel_action(panels::Action::Field(index)).unwrap();
+        app.field_key(KeyCode::Digit1, Some(text)).unwrap();
+        app.field_key(KeyCode::Enter, None).unwrap();
+    }
+    let edited = app.authoring_document().unwrap();
+    let data = &edited.objects[0].components["game.audio-cone.v1"];
+    assert_eq!(data["inner_cone_degrees"], 30.0);
+    assert_eq!(data["outer_cone_degrees"], 120.0);
+    assert_eq!(data["outer_gain"], 0.25);
+    let snapshot = voxy_gameplay::extract_scene_audio(&app.scene, 1).unwrap();
+    assert_eq!(
+        snapshot.sources[0].cone,
+        Some(voxy_gameplay::AudioCone {
+            inner_cone_degrees: 30.0,
+            outer_cone_degrees: 120.0,
+            outer_gain: 0.25,
+        })
+    );
+    for (index, text) in [(0, "361"), (1, "20"), (2, "1.5")] {
+        app.panel_action(panels::Action::Field(index)).unwrap();
+        app.field_key(KeyCode::Digit1, Some(text)).unwrap();
+        assert!(
+            app.field_key(KeyCode::Enter, None).is_err(),
+            "{index}:{text}"
+        );
+        assert_eq!(app.authoring_document().unwrap(), edited);
+    }
+    app.field_key(KeyCode::Escape, None).unwrap();
+    app.edit_key(KeyCode::KeyZ).unwrap();
+    assert_eq!(
+        app.authoring_document().unwrap().objects[0].components["game.audio-cone.v1"]["outer_gain"],
+        0.5
+    );
+    app.edit_key(KeyCode::KeyY).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), edited);
+    let temp = crate::project_prefab_tests::Temp::new();
+    app.authoring.scene_path = Some(temp.0.join("scene.json"));
+    app.save_authoring().unwrap();
+    app.load_authoring().unwrap();
+    assert_eq!(app.authoring_document().unwrap(), edited);
+    app.selected = 0;
+    // Bus + reverb + cone: rows 0/1 bus, 2..=9 reverb, 10/11/12 cone.
+    app.inspector = InspectorMode::Mixer;
+    app.panel_action(panels::Action::AudioBus).unwrap();
+    app.panel_action(panels::Action::AudioReverb).unwrap();
+    app.panel_action(panels::Action::Field(11)).unwrap();
+    app.field_key(KeyCode::Digit1, Some("150")).unwrap();
+    app.field_key(KeyCode::Enter, None).unwrap();
+    assert_eq!(
+        app.authoring_document().unwrap().objects[0].components["game.audio-cone.v1"]["outer_cone_degrees"],
+        150.0
+    );
+    app.inspector = InspectorMode::Audio;
+    app.panel_action(panels::Action::AudioCone).unwrap();
+    assert!(
+        !app.authoring_document().unwrap().objects[0]
+            .components
+            .contains_key("game.audio-cone.v1")
+    );
+    assert_eq!(
+        voxy_gameplay::extract_scene_audio(&app.scene, 1)
+            .unwrap()
+            .sources[0]
+            .cone,
+        None
+    );
+    app.stop_workers().unwrap();
+}
+
+#[test]
+fn audio_mixer_layout_fits_bus_reverb_damping_and_cone_rows() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../voxy_render/examples/assets/quad.obj");
+    let mut app = App::new(&fixture, false).unwrap();
+    app.scene
+        .insert_component(
+            app.instances[0],
+            voxy_gameplay::AudioBus { bus: 0, gain: 0.5 },
+        )
+        .unwrap();
+    app.scene
+        .insert_component(app.instances[0], voxy_gameplay::AudioReverb::default())
+        .unwrap();
+    app.scene
+        .insert_component(app.instances[0], voxy_gameplay::AudioCone::default())
+        .unwrap();
+    app.commit_authoring().unwrap();
+    app.inspector = InspectorMode::Mixer;
+    let document = app.authoring_document().unwrap();
+    let mut panel = panels::Panels::new().unwrap();
+    panel
+        .build(
+            &document,
+            app.selected,
+            Vec2::new(1280., 720.),
+            false,
+            None,
+            0,
+            false,
+            app.inspector,
+            "",
+            "",
+            None,
+        )
+        .unwrap();
+    panel.frame_outcome(voxy_render::RenderOutcome::Presented);
+    let footer_y = panel
+        .regions
+        .iter()
+        .find(|(_, action)| *action == panels::Action::AudioBus)
+        .expect("mixer footer bus row")
+        .0[1];
+    for index in 0..=12 {
+        let (rect, _) = panel
+            .regions
+            .iter()
+            .find(|(_, action)| *action == panels::Action::Field(index))
+            .unwrap_or_else(|| panic!("missing mixer field {index}"));
+        assert!(
+            rect[1] + rect[3] <= footer_y,
+            "field {index} overlaps footer: {rect:?} vs {footer_y}"
+        );
+    }
+    app.stop_workers().unwrap();
+}
+
+#[test]
+fn audio_reverb_footer_action_is_exposed_in_audio_mode() {
+    let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../voxy_render/examples/assets/quad.obj");
+    let mut app = App::new(&fixture, false).unwrap();
+    let mut panel = panels::Panels::new().unwrap();
+    app.inspector = InspectorMode::Audio;
+    let document = app.authoring_document().unwrap();
+    panel
+        .build(
+            &document,
+            app.selected,
+            Vec2::new(1280., 720.),
+            false,
+            None,
+            0,
+            false,
+            app.inspector,
+            "",
+            "",
+            None,
+        )
+        .unwrap();
+    assert!(
+        panel
+            .regions
+            .iter()
+            .any(|(_, action)| *action == panels::Action::AudioReverb)
+    );
+    assert!(
+        panel
+            .regions
+            .iter()
+            .any(|(_, action)| *action == panels::Action::AudioCone)
+    );
+    app.panel_action(panels::Action::AudioReverb).unwrap();
+    let document = app.authoring_document().unwrap();
+    panel
+        .build(
+            &document,
+            app.selected,
+            Vec2::new(1280., 720.),
+            false,
+            None,
+            0,
+            false,
+            app.inspector,
+            "",
+            "",
+            None,
+        )
+        .unwrap();
+    assert!(
+        panel
+            .regions
+            .iter()
+            .any(|(_, action)| *action == panels::Action::AudioReverb)
+    );
     app.stop_workers().unwrap();
 }

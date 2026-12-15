@@ -20,6 +20,7 @@ pub(crate) struct Pending {
     device: wgpu::Device,
     cache: (u64, u64, u64, u64),
     cache_identity: Arc<()>,
+    destination: Arc<()>,
     geometry: u64,
     restaged: bool,
     checks: Pin<Box<dyn Future<Output = Result<ReadyModelBatch, RejectedModelBatch>>>>,
@@ -206,6 +207,19 @@ impl App {
                     .into(),
             );
         }
+        for (node, graph) in self.scene.components::<crate::ModelAnimationGraph>() {
+            if self
+                .scene
+                .component::<ModelInstance>(node)?
+                .is_some_and(|instance| &instance.asset == output)
+            {
+                let source = candidate
+                    .animated
+                    .as_ref()
+                    .ok_or("A graph needs an animated model.")?;
+                graph.clone().bind(source)?;
+            }
+        }
         for (owner, controller) in self.scene.components::<ModelLocomotion>() {
             let source = self
                 .scene
@@ -291,8 +305,12 @@ impl App {
         let source = result.map_err(|_| "validated model result changed")?;
         let assets = BTreeMap::from([(ticket.asset().clone(), Arc::new(source))]);
         let source = assets[ticket.asset()].clone();
-        let graphics = self.graphics.as_ref().ok_or("model graphics disappeared")?;
+        let graphics = self.graphics.as_mut().ok_or("model graphics disappeared")?;
         let geometry = graphics.geometry_bytes();
+        // Snapshot the same live inventory that UploadTarget admits. A UI
+        // publication between frames can leave the cached byte count one frame
+        // behind reality and a later refresh would invalidate our own upload.
+        graphics.residency_cache.geometry_live = geometry;
         let target = UploadTarget {
             renderer: &graphics.renderer,
             device: &graphics.device,
@@ -323,6 +341,7 @@ impl App {
                     device: graphics.device.clone(),
                     cache: graphics.residency_cache.state(),
                     cache_identity: graphics.residency_cache.identity(),
+                    destination: graphics.residency_cache.model_destination().clone(),
                     geometry,
                     restaged,
                     checks: Box::pin(pending.validate()),
@@ -378,10 +397,30 @@ impl App {
             Ok(mut ready) => {
                 let source = take_source(std::mem::take(&mut ready.assets), ticket.asset())?;
                 let stable = self.graphics.as_ref().is_some_and(|g| {
-                    g.device == pending.device
-                        && Arc::ptr_eq(&g.residency_cache.identity(), &pending.cache_identity)
-                        && g.residency_cache.state() == pending.cache
-                        && g.geometry_bytes() == pending.geometry
+                    let cache = &g.residency_cache;
+                    if g.device != pending.device
+                        || !Arc::ptr_eq(cache.model_destination(), &pending.destination)
+                    {
+                        return false;
+                    }
+                    let live = g.geometry_bytes();
+                    if Arc::ptr_eq(&cache.identity(), &pending.cache_identity)
+                        && cache.state() == pending.cache
+                        && live == pending.geometry
+                    {
+                        return true;
+                    }
+                    let Some(candidate) = ready.models.get(ticket.asset()) else {
+                        return false;
+                    };
+                    ready.cache.admit_concurrent_draws(
+                        cache,
+                        live,
+                        g.models
+                            .get(ticket.asset())
+                            .map_or(0, ModelGraphics::geometry_bytes),
+                        candidate.geometry_bytes(),
+                    )
                 });
                 if !stable && !pending.restaged && self.graphics.is_some() {
                     // The old candidate owns GPU allocations counted in its
@@ -416,13 +455,13 @@ impl App {
         }) = self.pending_model.take()
         {
             drop(checks);
-            let source =
-                Arc::try_unwrap(source).map_err(|_| "cancelled GPU publication still shared")?;
-            self.complete_model_reload(
-                &ticket,
-                Err(source.into_failed("GPU publication cancelled during shutdown".into())),
-                None,
-            )?;
+            Arc::try_unwrap(source).map_err(|_| "cancelled GPU publication still shared")?;
+            // Closing the window did not make the file invalid. Release just
+            // this ticket without publishing obsolete source observations.
+            match self.catalog.cancel(&ticket) {
+                Ok(()) | Err(AssetError::StaleTicket) => {}
+                Err(error) => return Err(error.into()),
+            }
         }
         Ok(())
     }
@@ -507,9 +546,10 @@ impl App {
             Ok(true) => {
                 self.recovered |= self.failed_at.is_some();
                 self.last_publication = Some(Instant::now());
-                if let Some(window) = &self.window {
-                    window.set_title("Voxy — model loaded");
-                }
+                // Publication can finish while the user is entering a snapshot
+                // path, preparing audio or playing. Keep the active command's
+                // title and shortcuts instead of overwriting them per asset.
+                self.update_edit_title();
                 if self.window.is_some()
                     && let Some(asset) = self.catalog.snapshot(output)
                 {
@@ -524,7 +564,10 @@ impl App {
             }
             Ok(false) => {
                 self.failed_at.get_or_insert(self.frames);
-                if let Some(window) = &self.window {
+                if self.snapshot_draft.is_none()
+                    && self.snapshot_error.is_none()
+                    && let Some(window) = &self.window
+                {
                     window.set_title("Voxy — import failed; showing previous model");
                 }
                 if self.window.is_some() {
@@ -550,3 +593,7 @@ mod tests;
 #[cfg(test)]
 #[path = "model_reload/gpu_app_tests.rs"]
 mod gpu_app_tests;
+
+#[cfg(test)]
+#[path = "model_reload/dependency_graph_tests.rs"]
+mod dependency_graph_tests;

@@ -96,7 +96,7 @@ fn same_layout(a: &Pose, b: &Pose) -> Result<(), AnimationError> {
 fn lerp_transform(a: Transform, b: Transform, weight: f32) -> Transform {
     Transform {
         translation: lerp_vec3(a.translation, b.translation, weight),
-        rotation: a.rotation.slerp(b.rotation, weight).normalize(),
+        rotation: crate::pose::interpolate_rotation(a.rotation, b.rotation, weight),
         scale: lerp_vec3(a.scale, b.scale, weight),
     }
 }

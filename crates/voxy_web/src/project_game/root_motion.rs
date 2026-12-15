@@ -22,6 +22,7 @@ pub(super) struct RootBasis {
     pub matrix: Mat4,
     pub rotation: glam::DQuat,
     pub scale: f64,
+    source_axes: [bool; 3],
 }
 
 pub(super) fn root_basis(
@@ -44,11 +45,20 @@ pub(super) fn root_basis(
         ));
     }
     let joint = settings.resolve_motion_joint(model).map_err(error)?;
+    let mut source_axes = settings.root_motion_axes;
     let (matrix, rotation, scale) = if let Some(retarget) = retarget {
         if settings.root_motion_rotation {
-            return Err(error(
-                "browser retargeted rotational root motion is not supported",
-            ));
+            source_axes = retarget
+                .profile
+                .root_similarity(
+                    model,
+                    &retarget.target,
+                    &retarget.binding,
+                    joint,
+                    settings.root_motion_axes,
+                )
+                .map_err(error)?
+                .source_axes;
         }
         let target_joint = retarget.binding.target_motion_joint(joint).map_err(error)?;
         voxy_model::retarget_parent_basis(
@@ -56,13 +66,14 @@ pub(super) fn root_basis(
             model,
             &retarget.profile,
             target_joint,
-            false,
+            settings.root_motion_rotation,
         )
         .map_err(error)?
     } else {
         voxy_model::constant_parent_basis(model, settings, joint).map_err(error)?
     };
     Ok(Some(RootBasis {
+        source_axes,
         matrix,
         rotation,
         scale,
@@ -199,6 +210,9 @@ impl ClipOverride {
         dt: f64,
     ) -> Result<StagedClip, String> {
         let mut animator = self.animator.clone();
+        let axes = self
+            .root_basis
+            .map_or(self.settings.root_motion_axes, |b| b.source_axes);
         if self.settings.root_motion_rotation
             && self.settings.speed > 0.0
             && let Some(reference) = self.root_reference
@@ -206,7 +220,7 @@ impl ClipOverride {
                 .prepare_root_rigid_fade_wall(
                     &self.model.skeleton,
                     dt,
-                    self.settings.root_motion_axes,
+                    axes,
                     voxy_animation::MAX_ROOT_ROTATION_SPANS,
                 )
                 .map_err(|error| error.to_string())?
@@ -235,10 +249,23 @@ impl ClipOverride {
                 .advance_with_root_rigid_motion_wall(
                     &self.model.skeleton,
                     dt,
-                    self.settings.root_motion_axes,
+                    axes,
                     voxy_animation::MAX_ROOT_ROTATION_SPANS,
                 )
                 .map_err(|error| error.to_string())?;
+            // The ordered physical path uses the source mask. Transport it
+            // before display_frame changes the joint index to the target rig.
+            let path = match &self.retarget {
+                Some(retarget) => retarget
+                    .binding
+                    .apply_root_path(
+                        &path,
+                        frame.root_motion_joint,
+                        self.settings.root_motion_axes,
+                    )
+                    .map_err(|error| error.to_string())?,
+                None => path,
+            };
             (frame, Some(path))
         } else {
             (
@@ -321,10 +348,24 @@ impl RootReference {
                 .settings
                 .resolve_motion_joint(&owner.model)
                 .map_err(|error| error.to_string())?;
-            let (parent, scale) =
-                voxy_model::constant_parent_similarity_enclosure(&owner.model, joint)
+            let (axes, parent, scale) = if let Some(retarget) = &owner.retarget {
+                let mapping = retarget
+                    .profile
+                    .root_similarity(
+                        &owner.model,
+                        &retarget.target,
+                        &retarget.binding,
+                        joint,
+                        owner.settings.root_motion_axes,
+                    )
                     .map_err(|error| error.to_string())?;
-            let axes = owner.settings.root_motion_axes;
+                (mapping.source_axes, mapping.frame, mapping.scale)
+            } else {
+                let (parent, scale) =
+                    voxy_model::constant_parent_similarity_enclosure(&owner.model, joint)
+                        .map_err(|error| error.to_string())?;
+                (owner.settings.root_motion_axes, parent, scale)
+            };
             let factor = match animator
                 .root_rigid_source_phase_factor_enclosure(axes)
                 .map_err(|error| error.to_string())?
@@ -395,18 +436,22 @@ pub(super) struct TickAnimations<'a> {
     pub tick: u64,
 }
 
-pub(super) fn apply_character_motion(
-    physics: &mut CharacterPhysics,
-    scene: &mut SceneGraph,
-    input: &mut InputMap,
-    dt: f64,
-    animations: TickAnimations<'_>,
-) -> Result<(), String> {
+struct CharacterPaths<'a> {
+    motion: Vec<(NodeId, Vec3)>,
+    paths: Vec<voxy_gameplay::CharacterRigidTrajectoryMotion<'a>>,
+    fades: Vec<CharacterCertifiedFadeMotion<'a>>,
+}
+
+fn character_paths<'a>(
+    physics: &CharacterPhysics,
+    scene: &SceneGraph,
+    staged: &'a [(NodeId, StagedClip)],
+) -> Result<CharacterPaths<'a>, String> {
     let mut motion = Vec::new();
     let mut paths = Vec::new();
     let mut fades = Vec::new();
     let mut spans = 0;
-    for (owner, state) in animations.staged.iter() {
+    for (owner, state) in staged {
         if let Some((basis, displacement)) = state.displacement {
             motion.push((
                 *owner,
@@ -454,6 +499,25 @@ pub(super) fn apply_character_motion(
             return Err("aggregate root rotation trajectory capacity exceeded".into());
         }
     }
+    Ok(CharacterPaths {
+        motion,
+        paths,
+        fades,
+    })
+}
+
+pub(super) fn apply_character_motion(
+    physics: &mut CharacterPhysics,
+    scene: &mut SceneGraph,
+    input: &mut InputMap,
+    dt: f64,
+    animations: TickAnimations<'_>,
+) -> Result<(), String> {
+    let CharacterPaths {
+        motion,
+        paths,
+        fades,
+    } = character_paths(physics, scene, animations.staged)?;
     if paths.is_empty() && fades.is_empty() {
         return physics
             .fixed_step_with_motion(scene, input, dt, &motion)
@@ -503,15 +567,23 @@ pub(super) fn apply_character_motion(
                             .plan
                             .prepare_accepted_frame(&current.model.skeleton, wall)
                             .map_err(|error| error.to_string())?;
-                        let (mut frame, _) = extract(frame, &current.model, &current.settings)
-                            .map_err(|error| error.to_string())?;
+                        let model = current
+                            .retarget
+                            .as_ref()
+                            .map_or(&current.model, |r| &r.target);
+                        let (mut frame, _) = display_frame(
+                            frame,
+                            &current.model,
+                            &current.settings,
+                            current.retarget.as_ref(),
+                        )
+                        .map_err(|error| error.to_string())?;
                         current
                             .settings
-                            .apply_morph_weights(&current.model, &mut frame)
+                            .apply_morph_weights(model, &mut frame)
                             .map_err(|error| error.to_string())?;
-                        let pose =
-                            SampledProjectPose::from_frame(&current.model, frame, animations.tick)
-                                .map_err(|error| error.to_string())?;
+                        let pose = SampledProjectPose::from_frame(model, frame, animations.tick)
+                            .map_err(|error| error.to_string())?;
                         current.stage_events(animations.batch, animations.tick, wall)?;
                         Some((animator, pose))
                     } else {

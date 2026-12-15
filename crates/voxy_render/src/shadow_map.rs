@@ -28,9 +28,28 @@ impl ShadowDrawMask {
     }
 }
 
-/// What one shadow raster depended on: geometry identity and revision plus the
-/// light clip-from-model transform bits.
-type ShadowKey = (u64, u64, [u32; 16]);
+/// An immutable light clip-from-model binding. Keep one per fixed
+/// transform and attach the current caster geometry when recording a frame.
+#[derive(Debug)]
+pub struct ShadowTransform {
+    device: wgpu::Device,
+    bindings: wgpu::BindGroup,
+}
+
+impl ShadowTransform {
+    /// # Errors
+    /// Rejects geometry from a different device.
+    pub fn draw<'a>(&self, geometry: &'a SceneGeometry) -> Result<ShadowDraw<'a>, SceneError> {
+        if !geometry.belongs_to(&self.device) {
+            return Err(SceneError::DeviceMismatch);
+        }
+        Ok(ShadowDraw {
+            device: self.device.clone(),
+            geometry,
+            bindings: self.bindings.clone(),
+        })
+    }
+}
 
 #[derive(Debug)]
 pub struct ShadowMap {
@@ -39,8 +58,6 @@ pub struct ShadowMap {
     view: wgpu::TextureView,
     layout: wgpu::BindGroupLayout,
     pipeline: wgpu::RenderPipeline,
-    /// Keys of the draws the retained depth texture currently holds.
-    encoded: std::sync::Mutex<Vec<ShadowKey>>,
 }
 /// Immutable light-camera snapshot borrowing the current opaque geometry.
 #[derive(Debug)]
@@ -48,8 +65,30 @@ pub struct ShadowDraw<'a> {
     device: wgpu::Device,
     geometry: &'a SceneGeometry,
     bindings: wgpu::BindGroup,
-    key: ShadowKey,
 }
+/// One opaque depth pass preceding the scene. An empty draw list must still
+/// clear its map so the next frame cannot inherit a vanished caster.
+#[derive(Debug)]
+pub struct ShadowPass<'a> {
+    pub map: &'a ShadowMap,
+    pub draws: Vec<ShadowDraw<'a>>,
+}
+
+/// Record the shadow passes in order and forward the first timestamp to the scene.
+/// # Errors
+/// Rejects invalid geometry or incompatible resources.
+pub fn encode_shadow_passes<'t>(
+    encoder: &mut wgpu::CommandEncoder,
+    passes: &[ShadowPass<'_>],
+    mut timing: Option<crate::FrameTimestamps<'t>>,
+) -> Result<Option<crate::FrameTimestamps<'t>>, SceneError> {
+    for pass in passes {
+        pass.map.encode_timed(encoder, &pass.draws, timing)?;
+        timing = timing.map(crate::FrameTimestamps::after_start);
+    }
+    Ok(timing)
+}
+
 impl ShadowMap {
     pub(crate) fn belongs_to(&self, device: &wgpu::Device) -> bool {
         &self.device == device
@@ -128,7 +167,6 @@ impl ShadowMap {
             view,
             layout,
             pipeline,
-            encoded: std::sync::Mutex::new(Vec::new()),
         })
     }
     /// Prepare an opaque draw with a finite light clip-from-model matrix.
@@ -143,6 +181,19 @@ impl ShadowMap {
         if !geometry.belongs_to(&self.device) {
             return Err(SceneError::DeviceMismatch);
         }
+        let transform = self.prepare_transform(clip_from_model)?;
+        Ok(ShadowDraw {
+            device: transform.device,
+            geometry,
+            bindings: transform.bindings,
+        })
+    }
+
+    /// Allocate an immutable light matrix independently of the geometry.
+    /// Changing the mesh, skin pose or index LOD does not change this matrix.
+    /// # Errors
+    /// Rejects nonfinite light clip-from-model transforms.
+    pub fn prepare_transform(&self, clip_from_model: Mat4) -> Result<ShadowTransform, SceneError> {
         if !clip_from_model.is_finite() {
             return Err(SceneError::InvalidTransform);
         }
@@ -156,18 +207,12 @@ impl ShadowMap {
         let bindings = voxy_gpu_core::BindGroupBuilder::new(Some("shadow draw"), &self.layout)
             .buffer(0, &uniform)
             .build(&self.device);
-        let (identity, revision) = geometry.shadow_key();
-        Ok(ShadowDraw {
+        Ok(ShadowTransform {
             device: self.device.clone(),
-            geometry,
             bindings,
-            key: (
-                identity,
-                revision,
-                clip_from_model.to_cols_array().map(f32::to_bits),
-            ),
         })
     }
+
     /// Clear and rasterize all supplied opaque triangles. Encode before map consumers.
     /// This stage ignores texture alpha/transmission and supplies no comparison bias.
     /// # Errors
@@ -177,22 +222,24 @@ impl ShadowMap {
         encoder: &mut wgpu::CommandEncoder,
         draws: &[ShadowDraw<'_>],
     ) -> Result<(), SceneError> {
+        self.encode_timed(encoder, draws, None)
+    }
+
+    fn encode_timed(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        draws: &[ShadowDraw<'_>],
+        timing: Option<crate::FrameTimestamps<'_>>,
+    ) -> Result<(), SceneError> {
         if draws.iter().any(|draw| draw.device != self.device) {
             return Err(SceneError::DeviceMismatch);
         }
-        // The depth texture is retained, so an identical draw list (same geometry
-        // allocations, no vertex/index writes since, same light transforms) already
-        // holds this raster and the pass is skipped.
-        let keys: Vec<ShadowKey> = draws.iter().map(|draw| draw.key).collect();
-        let mut encoded = self
-            .encoded
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !keys.is_empty() && *encoded == keys {
-            return Ok(());
-        }
+        // A compute skinning pass may have rewritten the same vertex allocation.
+        // Also, a previous encoder can be discarded or submitted out of order.
+        // Recording commands is not evidence that the texture contains a raster.
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("opaque shadow raster"),
+            timestamp_writes: timing.and_then(|t| t.writes(true, false)),
             color_attachments: &[],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: &self.view,
@@ -209,8 +256,6 @@ impl ShadowMap {
             pass.set_bind_group(0, &draw.bindings, &[]);
             draw.geometry.encode_shadow_geometry(&mut pass);
         }
-        drop(pass);
-        *encoded = keys;
         Ok(())
     }
     #[must_use]

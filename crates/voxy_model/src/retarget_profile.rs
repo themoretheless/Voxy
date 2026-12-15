@@ -92,6 +92,31 @@ impl ModelRetarget {
         RetargetBinding::new(&source.skeleton, &target.skeleton, &mapping)
             .map_err(|error| fail(error.to_string()))
     }
+    /// Map the original clip into the target parent's static frame, including
+    /// bind offsets and the common scale. Use the binding compiled from this
+    /// profile and these two models. The resulting axes are in the source rig.
+    pub fn root_similarity(
+        &self,
+        source: &ModelAsset,
+        target: &ModelAsset,
+        binding: &RetargetBinding,
+        joint: u16,
+        axes: [bool; 3],
+    ) -> Result<voxy_animation::RetargetRootSimilarity, ModelError> {
+        let mapping = binding
+            .root_similarity_enclosure(joint, axes)
+            .map_err(|error| fail(error.to_string()))?;
+        validate_retarget_motion_parents(target, source, self, mapping.target_joint)?;
+        let (frame, scale) = crate::static_parent_similarity_enclosure(
+            target,
+            mapping.target_joint,
+            |_, parent| Ok(parent.bind_local),
+        )?;
+        mapping
+            .in_parent(frame, scale)
+            .map_err(|error| fail(error.to_string()))
+    }
+
     pub fn compile(
         &self,
         source: &Skeleton,

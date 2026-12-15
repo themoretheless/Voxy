@@ -317,7 +317,8 @@ impl PreparedOutputCheckpoint {
     ) -> Result<Option<ReadyOutputPublication>, Error> {
         self.validate_connection(connection)?;
         let gate = frozen.as_mut().ok_or_else(invalid)?;
-        if !gate.belongs_to(connection.sender())
+        if gate.recovery_only()
+            || !gate.belongs_to(connection.sender())
             || target.block_frames() > self.limits.max_pump_frames
         {
             return Err(invalid());
@@ -370,6 +371,7 @@ impl PreparedOutputCheckpoint {
         if self.pump.is_none()
             || target.block_frames() > self.limits.max_pump_frames
             || connection.sample_rate() != self.limits.sample_rate
+            || frozen.recovery_only()
             || !frozen.belongs_to(connection.sender())
         {
             return Err(invalid());

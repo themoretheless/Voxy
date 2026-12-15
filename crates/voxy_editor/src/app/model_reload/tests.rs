@@ -187,7 +187,7 @@ fn native_transaction_switches_cpu_gpu_together_and_rejects_stale_or_failed_work
         }
         .stage(BTreeMap::from([(
             id.clone(),
-            Arc::new(candidate_with_two_sources(&id)),
+            Arc::new(candidate_with_sources(&id, 2)),
         )]))
         .unwrap_or_else(|e| panic!("{}", e.error));
         let mut ready =
@@ -228,6 +228,7 @@ fn native_transaction_switches_cpu_gpu_together_and_rejects_stale_or_failed_work
         device: device.clone(),
         cache: cache.state(),
         cache_identity: cache.identity(),
+        destination: cache.model_destination().clone(),
         geometry: new_bytes,
         restaged: false,
         checks: Box::pin(async move {
@@ -253,6 +254,7 @@ fn native_transaction_switches_cpu_gpu_together_and_rejects_stale_or_failed_work
         device: device.clone(),
         cache: cache.state(),
         cache_identity: cache.identity(),
+        destination: cache.model_destination().clone(),
         geometry: new_bytes,
         restaged: false,
         checks: Box::pin(async move {
@@ -299,9 +301,11 @@ fn model_completions_cannot_override_watcher_owned_manifest_inventory() {
     app.stop_workers().unwrap();
 }
 
-fn candidate_with_two_sources(root: &AssetId) -> ImportedAsset<import::EditorAsset> {
-    let mut inputs = voxy_assets::ImportInputs::new(2, 2);
-    for id in [root.clone(), AssetId("new-dependency.bin".into())] {
+fn candidate_with_sources(root: &AssetId, count: usize) -> ImportedAsset<import::EditorAsset> {
+    let mut inputs = voxy_assets::ImportInputs::new(count, count);
+    let ids = std::iter::once(root.clone())
+        .chain((1..count).map(|index| AssetId(format!("new-dependency-{index}.bin"))));
+    for id in ids {
         inputs.read(id, |_, _| Ok(vec![1])).unwrap();
     }
     inputs
@@ -347,7 +351,8 @@ fn exercise_source_budget_failure(watcher_limited: bool) {
         assert_eq!(app.watcher.as_ref().unwrap().source_capacity(), 1);
         app.resume_model_checkpoint().unwrap();
     }
-    let mut sources = SourceDependencies::new(1, if watcher_limited { 512 } else { 1 });
+    // The loaded quad model also watches its absent `.import.json` sidecar.
+    let mut sources = SourceDependencies::new(1, if watcher_limited { 512 } else { 2 });
     sources
         .record(
             id.clone(),
@@ -360,8 +365,13 @@ fn exercise_source_budget_failure(watcher_limited: bool) {
     let source_token = app.sources.change_token();
     let stale = app.catalog.request(id.clone()).unwrap();
     let ticket = app.catalog.request(id.clone()).unwrap();
-    app.complete_model_reload(&stale, Ok(candidate_with_two_sources(&id)), None)
-        .unwrap();
+    let candidate_count = if watcher_limited { 2 } else { 3 };
+    app.complete_model_reload(
+        &stale,
+        Ok(candidate_with_sources(&id, candidate_count)),
+        None,
+    )
+    .unwrap();
     assert_eq!(app.catalog.pending(), 1);
     assert!(matches!(
         app.catalog.status(&id),
@@ -370,8 +380,12 @@ fn exercise_source_budget_failure(watcher_limited: bool) {
     assert!(Arc::ptr_eq(&old, &app.catalog.snapshot(&id).unwrap()));
     assert_eq!(app.sources.change_token(), source_token);
     assert!(app.failed_at.is_none());
-    app.complete_model_reload(&ticket, Ok(candidate_with_two_sources(&id)), None)
-        .unwrap();
+    app.complete_model_reload(
+        &ticket,
+        Ok(candidate_with_sources(&id, candidate_count)),
+        None,
+    )
+    .unwrap();
     assert_eq!(app.catalog.pending(), 0);
     assert!(
         matches!(app.catalog.status(&id), Some(voxy_assets::AssetStatus::Failed(error)) if error.contains("dependency budget"))
@@ -434,7 +448,7 @@ fn watcher_byte_budget_refuses_grown_source_and_recovers_when_valid_source_fits_
     app.watcher = Some(
         SourcePollWorker::new_with_observations(
             FileInputs::new(&root).unwrap(),
-            1,
+            2,
             original.len(),
             old.inputs().observations(),
         )

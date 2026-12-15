@@ -8,9 +8,10 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use voxy_assets::{AssetId, AssetLocations, SourcePath};
 use voxy_mcp::{ToolAnnotations, ToolDef};
-use voxy_scene::{ComponentRegistry, PrefabSceneDocument, SceneDocument, SceneHistory};
+use voxy_scene::{ComponentRegistry, PrefabSceneDocument, SceneHistory};
 
 pub(crate) fn tool_defs() -> Vec<ToolDef> {
     let mut defs = project_tool_defs();
@@ -133,7 +134,7 @@ fn asset_tool_defs() -> Vec<ToolDef> {
         ),
         ToolDef::new(
             "asset_import_settings_get",
-            "Read persistent .import.json sidecar settings for a 3D model or WAV audio asset. Geometry fields apply only to static models without certified LOD.",
+            "Read persistent .import.json sidecar settings for a 3D model or WAV audio asset. Model controls report whether geometry and base color texture settings are editable, the model's material keys (controls.materials) and the per-material override limit (controls.material_limit). Per-material overrides live in settings.materials keyed by material key.",
             json!({
                 "type": "object",
                 "properties": { "asset": { "type": "string" } },
@@ -144,7 +145,7 @@ fn asset_tool_defs() -> Vec<ToolDef> {
         .with_annotations(ro),
         ToolDef::new(
             "asset_import_settings_set",
-            "Atomically write persistent .import.json sidecar settings for a 3D model (uniform_scale, swap_yz, flip_v, texture_linear, texture_mips) or WAV audio asset. Geometry fields are ignored by the editor and standalone player for animated, skinned or certified-LOD models.",
+            "Patch model import settings or write a WAV recipe. Textured animated models allow texture_linear, texture_mips, texture_wrap and texture_anisotropy. Per-material overrides are patched through settings.materials as a JSON map keyed by a key from controls.materials (e.g. {\"materials\":{\"bark\":{\"texture_wrap\":\"mirror\",\"texture_anisotropy\":4}}}); null removes an entry or override field, unset fields inherit model-wide values and at most 32 material entries are stored. Only static models without certified LOD allow geometry changes. Unchanged, unknown-material or unsupported model edits fail.",
             json!({
                 "type": "object",
                 "properties": {
@@ -160,7 +161,7 @@ fn asset_tool_defs() -> Vec<ToolDef> {
 
 pub(crate) fn open_project_session(
     path: &Path,
-    registry: &ComponentRegistry,
+    registry: &Arc<ComponentRegistry>,
 ) -> Result<ProjectSession, String> {
     if !path.is_absolute() {
         return Err("project path must be absolute".to_owned());
@@ -179,39 +180,35 @@ pub(crate) fn open_scene_session(
     project: crate::project::OpenProject,
     scene_path: PathBuf,
     scene_rel: PathBuf,
-    registry: &ComponentRegistry,
+    registry: &Arc<ComponentRegistry>,
 ) -> Result<ProjectSession, String> {
+    let manifest = project
+        .descriptor
+        .asset_manifest
+        .to_str()
+        .ok_or("asset manifest path must be UTF-8")?
+        .replace(std::path::MAIN_SEPARATOR, "/");
+    let id = SourcePath::new(&manifest)
+        .map_err(|e| format!("{e:?}"))?
+        .observation_id();
+    let authoring = crate::prefab_authoring::AuthoringProject::with_package(
+        &project.root,
+        &crate::InputRecipe::Manifest(id),
+        Arc::clone(registry),
+        None,
+    )
+    .map_err(|error| error.to_string())?;
+    let observed = authoring
+        .load(&scene_path)
+        .map_err(|error| error.to_string())?;
     let disk_bytes = read_bounded(&scene_path, MAX_DOC_BYTES)?;
-    let disk_text = std::str::from_utf8(&disk_bytes).map_err(|e| format!("scene UTF-8: {e}"))?;
-    let (prefab_doc, _) = PrefabSceneDocument::from_json_migrated(disk_text, registry)
-        .map_err(|e| format!("parse scene: {e}"))?;
-    let is_prefab_composed = !prefab_doc.instances.is_empty();
-    let expanded = if is_prefab_composed {
-        let root = project.root.clone();
-        let asset_map: std::collections::BTreeMap<String, String> = project
-            .assets
-            .bindings()
-            .map(|(id, src)| (id.0.clone(), src.as_str().to_owned()))
-            .collect();
-        prefab_doc
-            .expand(registry, crate::scene_limits::PREFABS, |asset_id| {
-                let source = asset_map.get(asset_id).ok_or_else(|| {
-                    voxy_scene::DocumentError::Invalid(format!("unknown prefab asset {asset_id}"))
-                })?;
-                let target = root.join(source);
-                let raw = fs::read_to_string(&target).map_err(|e| {
-                    voxy_scene::DocumentError::Invalid(format!("read prefab {asset_id}: {e}"))
-                })?;
-                PrefabSceneDocument::from_json_migrated(&raw, registry).map(|(doc, _)| doc)
-            })
-            .map_err(|e| format!("expand prefab scene: {e}"))?
-            .document
-    } else {
-        SceneDocument {
-            version: prefab_doc.version,
-            objects: prefab_doc.objects,
-        }
-    };
+    project.check_manifest_revision(&read_bounded(
+        &project.root.join(manifest),
+        crate::import::MANIFEST_BYTES,
+    )?)?;
+    authoring.validate(&observed).map_err(|e| e.to_string())?;
+    let is_prefab_composed = !observed.value().source.instances.is_empty();
+    let expanded = observed.value().expanded.clone();
     let history = SceneHistory::new(
         expanded.clone(),
         registry,
@@ -220,7 +217,9 @@ pub(crate) fn open_scene_session(
         crate::scene_limits::HISTORY_BYTES,
     )
     .map_err(|e| e.to_string())?;
+    let mut journal = crate::autosave::JournalRevision::default();
     let (pending_autosave, autosave_error) = match crate::autosave::inspect_journal(
+        &mut journal,
         &scene_path,
         registry,
         SCENE_CAPACITY,
@@ -232,6 +231,8 @@ pub(crate) fn open_scene_session(
     };
     Ok(ProjectSession {
         project,
+        authoring,
+        observed,
         scene_path,
         scene_rel,
         history,
@@ -240,6 +241,7 @@ pub(crate) fn open_scene_session(
         is_prefab_composed,
         revision: 0,
         camera_override: None,
+        journal,
         pending_autosave,
         autosave_error,
     })
@@ -279,6 +281,9 @@ fn project_create(state: &mut EngineState, arguments: Value) -> Result<ToolOutco
         true
     }
     let args: Args = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
+    if args.open && state.terrain.is_some() {
+        return Err("close the terrain with world_close before switching projects".into());
+    }
     let path = crate::project::create(Path::new(&args.directory), &args.name)
         .map_err(|e| format!("project_create: {e}"))?;
     let abs = path.canonicalize().unwrap_or(path);
@@ -311,6 +316,9 @@ fn project_open(state: &mut EngineState, arguments: Value) -> Result<ToolOutcome
         path: String,
     }
     let args: Args = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
+    if state.terrain.is_some() {
+        return Err("close the terrain with world_close before switching projects".into());
+    }
     let session = open_project_session(Path::new(&args.path), &state.registry)?;
     state.project = Some(session);
     let summary = project_summary(state.require_project()?);
@@ -347,17 +355,23 @@ fn project_validate(state: &mut EngineState, arguments: Value) -> Result<ToolOut
         .scene
         .load(&state.registry, SCENE_CAPACITY)
         .map_err(|e| format!("scene load failed: {e}"))?;
-    let gameplay_check = voxy_gameplay::validate_game_descriptors(&loaded.graph, SCENE_CAPACITY)
+    let graph_issue = opened
+        .validate_model_graphs(&loaded.graph)
         .err()
         .map(|e| e.to_string());
+    let report = crate::authoring_validate::project_report(&loaded, Some(&opened.assets));
+    let valid = report.valid() && graph_issue.is_none();
     Ok(ToolOutcome::ok(json!({
-        "valid": gameplay_check.is_none(),
+        "valid": valid,
+        "animationGraphIssue": graph_issue,
         "path": target.display().to_string(),
         "name": opened.descriptor.name,
         "migrated": opened.migrated,
         "objectCount": opened.scene.objects.len(),
         "assetCount": opened.assets.bindings().count(),
-        "gameplayIssue": gameplay_check,
+        "gameplayIssue": report.gameplay,
+        "lightIssue": report.light,
+        "authoringIssue": report.authoring,
     })))
 }
 
@@ -375,6 +389,9 @@ fn project_update_descriptor(
     let args: Args = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
     let registry = state.registry.clone();
     let session = state.require_project_mut()?;
+    session.require_clean_sources()?;
+    let _guard = session.journal.lock(&session.scene_path)?;
+    let _descriptor_lock = crate::autosave::lock_authoring_file(&session.project.descriptor_path)?;
     let mut descriptor = session.project.descriptor.clone();
     if let Some(name) = args.name {
         descriptor.name = name;
@@ -457,7 +474,7 @@ fn asset_inspect(state: &mut EngineState, arguments: Value) -> Result<ToolOutcom
                     .map_err(|e| e.to_string())?;
                 if let Ok(imported) = crate::import::load_from(
                     &sp,
-                    &|id, limit| provider.read(id, limit),
+                    &|id, limit| provider.read_optional(id, limit),
                     &mut inputs,
                 ) {
                     row["model"] = json!({
@@ -466,6 +483,7 @@ fn asset_inspect(state: &mut EngineState, arguments: Value) -> Result<ToolOutcom
                         "indices": imported.mesh.indices().len(),
                         "textures": imported.images.len(),
                         "animations": imported.animated.as_ref().map_or(0, |a| a.animations.len()),
+                        "materials": imported.material_keys(),
                     });
                 }
             }
@@ -576,36 +594,73 @@ fn save_manifest_and_reopen(
     descriptor_path: &Path,
     manifest_path: &Path,
     locations: &AssetLocations,
-    registry: &ComponentRegistry,
+    registry: &Arc<ComponentRegistry>,
 ) -> Result<(), String> {
+    let session = state.require_project()?;
+    let _scene = session.journal.lock(&session.scene_path)?;
+    let _manifest = crate::autosave::lock_authoring_file(manifest_path)?;
+    session.require_clean_sources()?;
+    let limit = crate::import::MANIFEST_BYTES;
+    let before = read_bounded(manifest_path, limit)?;
+    session.project.check_manifest_revision(&before)?;
     let encoded = locations
-        .to_json(crate::import::MANIFEST_BYTES)
+        .to_json(limit)
         .map_err(|e| format!("encode manifest: {e:?}"))?;
-    voxy_assets::save_atomic_file(
-        manifest_path,
-        encoded.as_bytes(),
-        crate::import::MANIFEST_BYTES,
-    )
-    .map_err(|e| format!("save manifest: {e}"))?;
-    state.project = Some(open_project_session(descriptor_path, registry)?);
-    Ok(())
+    voxy_assets::save_atomic_file(manifest_path, encoded.as_bytes(), limit)
+        .map_err(|e| format!("save manifest: {e}"))?;
+    // Reopen the active file, which may differ from the project's startup
+    // scene. Both must remain valid, including their transitive prefab inputs.
+    let refreshed = crate::project::open_for_editor(descriptor_path, registry)
+        .map_err(|error| error.to_string())
+        .and_then(|project| {
+            open_scene_session(
+                project,
+                session.scene_path.clone(),
+                session.scene_rel.clone(),
+                registry,
+            )
+        });
+    match refreshed {
+        Ok(mut opened) => {
+            opened.revision = session.revision + 1;
+            opened.camera_override.clone_from(&session.camera_override);
+            state.project = Some(opened);
+            Ok(())
+        }
+        Err(error) => {
+            if read_bounded(manifest_path, limit)? != encoded.as_bytes() {
+                return Err(format!(
+                    "{error}. External manifest change prevents rollback"
+                ));
+            }
+            voxy_assets::save_atomic_file(manifest_path, &before, limit)
+                .map_err(|restore| format!("{error}. Failed to restore manifest: {restore}"))?;
+            Err(format!("{error}. Original manifest restored"))
+        }
+    }
 }
 
 pub(crate) fn asset_row(root: &Path, id: &str, source: &str) -> Value {
-    let full = root.join(source);
-    let ext = full
+    let ext = Path::new(source)
         .extension()
         .and_then(|e| e.to_str())
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
-    let (exists, bytes, digest) = match fs::read(&full) {
-        Ok(data) => (
-            true,
-            Some(data.len()),
-            Some(blake3::hash(&data).to_hex().to_string()),
-        ),
-        Err(_) => (false, None, None),
-    };
+    let file = resolve_project_rel(root, source, true)
+        .ok()
+        .and_then(|path| {
+            fs::metadata(&path)
+                .ok()
+                .filter(fs::Metadata::is_file)
+                .map(|m| (path, m.len()))
+        });
+    let bytes = file.as_ref().map(|(_, len)| *len);
+    let digest = file
+        .as_ref()
+        .filter(|(_, len)| *len <= crate::import::SOURCE_BYTES as u64)
+        .and_then(|(path, _)| read_bounded(path, crate::import::SOURCE_BYTES).ok())
+        .map(|data| blake3::hash(&data).to_hex().to_string());
+    let exists = file.is_some();
     json!({
         "asset": id,
         "source": source,
@@ -642,6 +697,36 @@ fn resolve_asset_sidecar(
     Ok((rel, abs, is_audio))
 }
 
+fn model_for_settings(
+    session: &ProjectSession,
+    asset: &str,
+) -> Result<voxy_assets::ImportedAsset<crate::import::EditorAsset>, String> {
+    session.project.check_manifest_revision(&read_bounded(
+        &session.manifest_path(),
+        crate::import::MANIFEST_BYTES,
+    )?)?;
+    let source = session
+        .project
+        .assets
+        .source(&AssetId(asset.to_owned()))
+        .ok_or("unknown model")?;
+    let provider =
+        voxy_assets::FileInputs::new(&session.project.root).map_err(|e| e.to_string())?;
+    let mut inputs = voxy_assets::ImportInputs::new(
+        crate::import::MODEL_INPUTS,
+        crate::import::MODEL_INPUT_BYTES,
+    );
+    let model = crate::import::load_from(
+        source,
+        &|id, limit| provider.read_optional(id, limit),
+        &mut inputs,
+    )
+    .map_err(|e| e.to_string())?;
+    inputs
+        .finish(model, |id, limit| provider.read(id, limit))
+        .map_err(|e| format!("model changed during import: {e:?}"))
+}
+
 fn asset_import_settings_get(state: &EngineState, arguments: Value) -> Result<ToolOutcome, String> {
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -650,12 +735,14 @@ fn asset_import_settings_get(state: &EngineState, arguments: Value) -> Result<To
     }
     let args: Args = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
     let session = state.require_project()?;
-    let (rel, abs, is_audio) = resolve_asset_sidecar(session, &args.asset)?;
-    let exists = abs.is_file();
-    let settings = if is_audio {
-        let cfg = if exists {
-            let bytes = read_bounded(&abs, 4096)?;
-            voxy_gameplay::AudioImportConfig::from_json(&bytes).map_err(|e| e.to_string())?
+    let (rel, _, is_audio) = resolve_asset_sidecar(session, &args.asset)?;
+    let provider =
+        voxy_assets::FileInputs::new(&session.project.root).map_err(|e| e.to_string())?;
+    let bytes = provider.read_optional(&AssetId(rel.clone()), 4096)?;
+    let exists = bytes.is_some();
+    let (settings, controls) = if is_audio {
+        let cfg = if let Some(raw) = bytes {
+            voxy_gameplay::AudioImportConfig::from_json(&raw).map_err(|e| e.to_string())?
         } else {
             voxy_gameplay::AudioImportConfig {
                 version: 1,
@@ -664,21 +751,48 @@ fn asset_import_settings_get(state: &EngineState, arguments: Value) -> Result<To
                 max_filter_evaluations: 480_000 * 65,
             }
         };
-        serde_json::to_value(cfg).map_err(|e| e.to_string())?
+        (
+            serde_json::to_value(cfg).map_err(|e| e.to_string())?,
+            Value::Null,
+        )
     } else {
-        let cfg = if exists {
-            let bytes = read_bounded(&abs, 4096)?;
-            crate::import::ModelImportConfig::from_json(&bytes).map_err(|e| e.to_string())?
+        let controls = model_for_settings(session, &args.asset).map(|model| {
+            let keys = model.value().material_keys();
+            let defaults = crate::audio_settings::model_defaults(model.value());
+            let fields = crate::audio_settings::ModelFields::for_asset(model.value());
+            (fields, keys, defaults)
+        });
+        let cfg = if let Some(raw) = bytes {
+            crate::import::ModelImportConfig::from_json(&raw)?
         } else {
-            crate::import::ModelImportConfig::default()
+            controls
+                .as_ref()
+                .ok()
+                .map_or_else(Default::default, |(_, _, defaults)| *defaults)
         };
-        serde_json::to_value(cfg).map_err(|e| e.to_string())?
+        let (geometry, texture, materials, reason) = match controls.as_ref() {
+            Ok((Ok(fields), keys, _)) => (fields.allows(0), fields.allows(3), keys.clone(), None),
+            Ok((Err(reason), keys, _)) => (false, false, keys.clone(), Some(reason.clone())),
+            Err(reason) => (false, false, Vec::new(), Some(reason.clone())),
+        };
+        let details = json!({
+            "geometry":geometry,
+            "texture":texture,
+            "materials":materials,
+            "material_limit":voxy_model::MAX_MATERIAL_OVERRIDES,
+            "reason":reason
+        });
+        (
+            serde_json::to_value(cfg).map_err(|e| e.to_string())?,
+            details,
+        )
     };
     Ok(ToolOutcome::ok(json!({
         "asset": args.asset,
         "kind": if is_audio { "audio" } else { "model" },
         "sidecar": rel,
         "sidecarExists": exists,
+        "controls": controls,
         "settings": settings,
     })))
 }
@@ -707,21 +821,42 @@ fn asset_import_settings_set(
         cfg.save_file(&abs).map_err(|e| e.to_string())?;
         serde_json::to_value(cfg).map_err(|e| e.to_string())?
     } else {
-        let mut base = if abs.is_file() {
-            let bytes = read_bounded(&abs, 4096)?;
-            serde_json::to_value(
-                crate::import::ModelImportConfig::from_json(&bytes).map_err(|e| e.to_string())?,
-            )
-            .map_err(|e| e.to_string())?
-        } else {
-            serde_json::to_value(crate::import::ModelImportConfig::default())
-                .map_err(|e| e.to_string())?
-        };
+        let snapshot = model_for_settings(session, &args.asset)?;
+        let mut draft = session
+            .authoring
+            .model_settings_draft(&args.asset)
+            .map_err(|e| e.to_string())?;
+        if draft.source != rel {
+            return Err("model path changed, reopen the project".into());
+        }
+        if !draft.sidecar_existed {
+            draft.config = crate::audio_settings::model_defaults(snapshot.value());
+        }
+        let before = draft.config;
+        let mut base = serde_json::to_value(draft.config).map_err(|e| e.to_string())?;
         super::state::json_merge_patch(&mut base, args.settings);
-        let cfg: crate::import::ModelImportConfig =
-            serde_json::from_value(base).map_err(|e| e.to_string())?;
-        cfg.save_file(&abs).map_err(|e| e.to_string())?;
-        serde_json::to_value(cfg).map_err(|e| e.to_string())?
+        draft.config = serde_json::from_value(base).map_err(|e| e.to_string())?;
+        let known = snapshot.value().material_keys();
+        for (key, settings) in draft.config.materials.iter() {
+            if settings.is_empty() || before.materials.get(key) == Some(settings) {
+                continue;
+            }
+            if !known.iter().any(|candidate| candidate == key) {
+                return Err(format!(
+                    "unknown model material {key:?}; controls.materials lists available keys"
+                ));
+            }
+        }
+        session
+            .authoring
+            .save_model_settings(
+                &AssetId(args.asset.clone()),
+                &snapshot,
+                &draft,
+                &std::collections::BTreeMap::new(),
+            )
+            .map_err(|e| e.to_string())?;
+        serde_json::to_value(draft.config).map_err(|e| e.to_string())?
     };
     Ok(ToolOutcome::ok(json!({
         "asset": args.asset,
@@ -729,4 +864,167 @@ fn asset_import_settings_set(
         "settings": normalized,
     }))
     .with_updates(&["voxy://project/assets"]))
+}
+
+#[cfg(test)]
+#[test]
+fn animated_texture_controls_reject_geometry_patches_and_keep_authored_values() {
+    let temp = crate::project_prefab_tests::Temp::new();
+    let root = temp.0.join("game");
+    let path = crate::audio_settings::tests::textured_project(&root);
+    let mut state = EngineState::new(Arc::new(crate::editor_component_registry().unwrap()));
+    project_open(&mut state, json!({"path":path})).unwrap();
+    let get = |state: &EngineState| {
+        asset_import_settings_get(state, json!({"asset":"fox"}))
+            .unwrap()
+            .structured
+    };
+    let before = get(&state);
+    assert_eq!(before["controls"]["geometry"], false);
+    assert_eq!(before["controls"]["texture"], true);
+    let file = root.join("fox.glb.import.json");
+    let original = fs::read(&file).unwrap();
+    for patch in [
+        json!({"uniform_scale":1.}),
+        json!({"flip_v":false,"texture_linear":false}),
+        json!({"normals":"calculate"}),
+        json!({"texture_mips":true}),
+    ] {
+        assert!(
+            asset_import_settings_set(&mut state, json!({"asset":"fox","settings":patch})).is_err()
+        );
+        assert_eq!(fs::read(&file).unwrap(), original);
+    }
+    asset_import_settings_set(&mut state,json!({"asset":"fox","settings":{"texture_wrap":"mirror","texture_linear":false,"texture_mips":false}})).unwrap();
+    let result = get(&state);
+    for key in ["uniform_scale", "flip_v", "swap_yz", "normals"] {
+        assert_eq!(result["settings"][key], before["settings"][key]);
+    }
+    assert_eq!(result["settings"]["texture_wrap"], "mirror");
+    assert_eq!(result["settings"]["texture_mips"], false);
+}
+
+#[cfg(test)]
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "MCP validation, merge-patch and legacy-sidecar scenarios share one project fixture"
+)]
+fn per_material_import_settings_roundtrip_and_validation_through_mcp() {
+    let temp = crate::project_prefab_tests::Temp::new();
+    let root = temp.0.join("game");
+    let path = crate::audio_settings::tests::textured_project(&root);
+    let mut state = EngineState::new(Arc::new(crate::editor_component_registry().unwrap()));
+    project_open(&mut state, json!({"path": path})).unwrap();
+    let get = |state: &EngineState| {
+        asset_import_settings_get(state, json!({"asset": "fox"}))
+            .unwrap()
+            .structured
+    };
+    let set = |state: &mut EngineState, patch: Value| {
+        asset_import_settings_set(state, json!({"asset": "fox", "settings": patch}))
+    };
+    let before = get(&state);
+    assert_eq!(before["controls"]["materials"], json!(["fox_material"]));
+    assert_eq!(before["controls"]["material_limit"], 32);
+    assert_eq!(before["controls"]["texture"], true);
+    let file = root.join("fox.glb.import.json");
+    let original = fs::read(&file).unwrap();
+
+    // Unknown material keys, invalid overrides and malformed maps fail before writing.
+    for patch in [
+        json!({"materials": {"missing": {"texture_wrap": "repeat"}}}),
+        json!({"materials": {"fox_material": {"texture_anisotropy": 17}}}),
+        json!({"materials": {"fox_material": {"texture_linear": false, "texture_anisotropy": 4}}}),
+        json!({"materials": {"bad/key": {"texture_wrap": "repeat"}}}),
+        json!({"materials": []}),
+    ] {
+        assert!(set(&mut state, patch).is_err());
+        assert_eq!(fs::read(&file).unwrap(), original);
+    }
+
+    let result = set(
+        &mut state,
+        json!({"materials": {"fox_material": {
+            "texture_wrap": "mirror",
+            "texture_linear": true,
+            "texture_mips": true,
+            "texture_anisotropy": 4
+        }}}),
+    )
+    .unwrap();
+    assert_eq!(
+        result.structured["settings"]["materials"]["fox_material"]["texture_wrap"],
+        "mirror"
+    );
+    let after = get(&state);
+    for key in [
+        "uniform_scale",
+        "flip_v",
+        "swap_yz",
+        "normals",
+        "texture_wrap",
+        "texture_linear",
+        "texture_mips",
+        "texture_anisotropy",
+    ] {
+        assert_eq!(after["settings"][key], before["settings"][key], "{key}");
+    }
+    assert_eq!(
+        after["settings"]["materials"]["fox_material"]["texture_anisotropy"],
+        4
+    );
+    assert_eq!(after["controls"]["materials"], json!(["fox_material"]));
+
+    // Nested merge patch keeps unspecified override fields; null clears a field or entry.
+    set(
+        &mut state,
+        json!({"materials": {"fox_material": {"texture_anisotropy": null}}}),
+    )
+    .unwrap();
+    let cleared_field = get(&state);
+    assert_eq!(
+        cleared_field["settings"]["materials"]["fox_material"]["texture_wrap"],
+        "mirror"
+    );
+    assert!(
+        cleared_field["settings"]["materials"]["fox_material"]
+            .get("texture_anisotropy")
+            .is_none()
+    );
+    set(&mut state, json!({"materials": {"fox_material": null}})).unwrap();
+    let cleared = get(&state);
+    assert!(cleared["settings"].get("materials").is_none());
+    let saved = crate::import::ModelImportConfig::from_json(&fs::read(&file).unwrap()).unwrap();
+    assert_eq!(serde_json::to_value(saved).unwrap(), before["settings"]);
+
+    // Legacy sidecars without materials load unchanged and accept new overrides.
+    let legacy = crate::import::ModelImportConfig {
+        texture_wrap: voxy_render::TextureWrap::Repeat,
+        ..Default::default()
+    };
+    crate::import::save_model_settings(&legacy, &file).unwrap();
+    let legacy_get = get(&state);
+    assert!(legacy_get["settings"].get("materials").is_none());
+    assert_eq!(legacy_get["controls"]["materials"], json!(["fox_material"]));
+    set(
+        &mut state,
+        json!({"materials": {"fox_material": {"texture_wrap": "clamp"}}}),
+    )
+    .unwrap();
+    let extended = get(&state);
+    assert_eq!(extended["settings"]["texture_wrap"], "repeat");
+    assert_eq!(
+        extended["settings"]["materials"]["fox_material"]["texture_wrap"],
+        "clamp"
+    );
+    set(&mut state, json!({"materials": {"fox_material": null}})).unwrap();
+    assert!(!fs::read_to_string(&file).unwrap().contains("materials"));
+
+    // Non-material model-wide edits and unchanged patches keep their previous behavior.
+    let before_edit = get(&state)["settings"].clone();
+    assert!(set(&mut state, json!({"texture_wrap": "repeat"})).is_err());
+    assert_eq!(get(&state)["settings"], before_edit);
+    set(&mut state, json!({"texture_wrap": "mirror"})).unwrap();
+    assert_eq!(get(&state)["settings"]["texture_wrap"], "mirror");
 }

@@ -125,6 +125,12 @@ struct Node {
     sampling: Sampling,
     use_mips: bool,
     geometry_key: Option<(usize, usize)>,
+    /// Added after the first checkpoint revision; older records use the default key.
+    #[serde(default = "default_material")]
+    material: String,
+}
+fn default_material() -> String {
+    voxy_model::DEFAULT_MATERIAL_KEY.to_owned()
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -176,8 +182,10 @@ impl ImportedNodesCheckpoint {
                 sampling,
                 use_mips,
                 geometry_key,
+                material,
             } = node;
             add(&mut strings, name.len(), limits.max_string_bytes)?;
+            add(&mut strings, material.len(), limits.max_string_bytes)?;
             let mesh = mesh
                 .as_ref()
                 .map(|m| {
@@ -195,6 +203,7 @@ impl ImportedNodesCheckpoint {
                 sampling: Sampling::capture(*sampling),
                 use_mips: *use_mips,
                 geometry_key: *geometry_key,
+                material: material.clone(),
             });
         }
         let mut pixels = 0u64;
@@ -233,6 +242,10 @@ impl ImportedNodesCheckpoint {
         let mut geometry = std::collections::BTreeMap::new();
         for (index, node) in self.nodes.iter().enumerate() {
             add(&mut strings, node.name.len(), limits.max_string_bytes)?;
+            add(&mut strings, node.material.len(), limits.max_string_bytes)?;
+            if !voxy_model::is_valid_material_key(&node.material) {
+                return Err(bad());
+            }
             if node.parent.is_some_and(|p| p >= index)
                 || node.image.is_some_and(|i| i >= self.images.len())
             {
@@ -339,6 +352,7 @@ impl ImportedNodesCheckpoint {
                 sampling: node.sampling.prepare()?,
                 use_mips: node.use_mips,
                 geometry_key: node.geometry_key,
+                material: node.material.clone(),
             });
         }
         if Self::capture(&nodes, &images, limits)? != *self {

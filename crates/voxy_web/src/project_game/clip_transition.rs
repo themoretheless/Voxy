@@ -64,19 +64,98 @@ impl ProjectGame {
             &settings,
             retarget.as_ref(),
         )?;
+        let change = Transition {
+            tick: self.animation_ticks,
+            playback,
+            previous,
+            model: &model,
+            display_model: &display_model,
+            retarget: retarget.as_ref(),
+            settings: &settings,
+        };
+        let (root_joint, root_reference) = change.check_root(root_basis)?;
+        let target = model
+            .animations
+            .get(next)
+            .ok_or_else(|| error("invalid target clip"))?;
+        let (animator, pose) = change.prepare(next, target, root_joint)?;
+        self.validate_skin_pose(playback, &pose)?;
+        let track = (!settings.events.is_empty())
+            .then(|| clip_event_track(&settings, target))
+            .transpose()
+            .map_err(error)?;
+        self.clip_overrides.insert(
+            owner,
+            ClipOverride {
+                model,
+                retarget,
+                animator,
+                settings,
+                identity: identity.to_owned(),
+                track,
+                pose,
+                root_basis,
+                root_reference,
+            },
+        );
+        self.graphics.last_skin_tick = None;
+        Ok(())
+    }
+
+    fn validate_skin_pose(
+        &self,
+        playback: &ProjectPlayback,
+        pose: &SampledProjectPose,
+    ) -> Result<(), JsValue> {
+        if let Some(skinner) = &self.graphics.skinner {
+            for (skin, weights) in playback.skins.iter().zip(&pose.weights) {
+                if let Some(skin) = skin {
+                    if weights.is_empty() {
+                        skinner.prepare_pose(skin, &pose.joints).map_err(error)?;
+                    } else {
+                        skinner
+                            .prepare_morph_pose(skin, &pose.joints, weights)
+                            .map_err(error)?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Validate root alignment and stage the first pose before publishing an override.
+struct Transition<'a> {
+    tick: u64,
+    playback: &'a ProjectPlayback,
+    previous: Option<&'a ClipOverride>,
+    model: &'a voxy_model::ModelAsset,
+    display_model: &'a voxy_model::ModelAsset,
+    retarget: Option<&'a super::RetargetPlayback>,
+    settings: &'a ModelAnimation,
+}
+
+impl Transition<'_> {
+    fn check_root(
+        &self,
+        root_basis: Option<super::root_motion::RootBasis>,
+    ) -> Result<(Option<u16>, Option<super::root_motion::RootReference>), JsValue> {
+        let Self {
+            playback,
+            previous,
+            model,
+            settings,
+            ..
+        } = *self;
         let source_settings = previous.map_or(&playback.settings, |state| &state.settings);
         let source_basis = previous.map_or(playback.root_basis, |state| state.root_basis);
         let root_joint = if root_basis.is_some() {
-            Some(settings.resolve_motion_joint(&model).map_err(error)?)
+            Some(settings.resolve_motion_joint(model).map_err(error)?)
         } else {
             None
         };
         let source_root_joint = if source_basis.is_some() {
-            Some(
-                source_settings
-                    .resolve_motion_joint(&model)
-                    .map_err(error)?,
-            )
+            Some(source_settings.resolve_motion_joint(model).map_err(error)?)
         } else {
             None
         };
@@ -100,17 +179,32 @@ impl ProjectGame {
                 "rotational fade requires a physically accepted root reference",
             ));
         }
-        let target = model
-            .animations
-            .get(next)
-            .ok_or_else(|| error("invalid target clip"))?;
+        Ok((root_joint, root_reference))
+    }
+
+    fn prepare(
+        &self,
+        next: usize,
+        target: &std::sync::Arc<voxy_animation::AnimationClip>,
+        root_joint: Option<u16>,
+    ) -> Result<(voxy_animation::Animator, SampledProjectPose), JsValue> {
+        let Self {
+            tick,
+            playback,
+            previous,
+            model,
+            display_model,
+            retarget,
+            settings,
+        } = *self;
+        let source_settings = previous.map_or(&playback.settings, |state| &state.settings);
         let mut animator = if let Some(state) = previous {
             state.animator.clone()
         } else if let Some(initial) = playback.settings.clip {
             let clip = &model.animations[initial];
             let mut animator = model.animator(initial).map_err(error)?;
             let phase = animation_phase_at_tick(
-                self.animation_ticks,
+                tick,
                 f64::from(playback.settings.speed),
                 f64::from(clip.duration()),
             )
@@ -133,10 +227,9 @@ impl ProjectGame {
         }
         let frame = animator.advance_wall(&model.skeleton, 0.0).map_err(error)?;
         let (mut frame, _) =
-            super::root_motion::display_frame(frame, &model, &settings, retarget.as_ref())
-                .map_err(error)?;
+            super::root_motion::display_frame(frame, model, settings, retarget).map_err(error)?;
         settings
-            .apply_morph_weights(&display_model, &mut frame)
+            .apply_morph_weights(display_model, &mut frame)
             .map_err(error)?;
         let pose = if settings.transition_seconds > 0.0
             && settings.morph_weights == source_settings.morph_weights
@@ -146,51 +239,13 @@ impl ProjectGame {
             if let Some(state) = previous {
                 state.pose.clone()
             } else {
-                let source = ProjectPlayback::sample(
-                    &display_model,
-                    source_settings,
-                    self.animation_ticks,
-                    retarget.as_ref(),
-                )?;
-                SampledProjectPose::from_frame(&display_model, source, self.animation_ticks)
-                    .map_err(error)?
+                let source =
+                    ProjectPlayback::sample(display_model, source_settings, tick, retarget)?;
+                SampledProjectPose::from_frame(display_model, source, tick).map_err(error)?
             }
         } else {
-            SampledProjectPose::from_frame(&display_model, frame, self.animation_ticks)
-                .map_err(error)?
+            SampledProjectPose::from_frame(display_model, frame, tick).map_err(error)?
         };
-        if let Some(skinner) = &self.graphics.skinner {
-            for (skin, weights) in playback.skins.iter().zip(&pose.weights) {
-                if let Some(skin) = skin {
-                    if weights.is_empty() {
-                        skinner.prepare_pose(skin, &pose.joints).map_err(error)?;
-                    } else {
-                        skinner
-                            .prepare_morph_pose(skin, &pose.joints, weights)
-                            .map_err(error)?;
-                    }
-                }
-            }
-        }
-        let track = (!settings.events.is_empty())
-            .then(|| clip_event_track(&settings, target))
-            .transpose()
-            .map_err(error)?;
-        self.clip_overrides.insert(
-            owner,
-            ClipOverride {
-                model,
-                retarget,
-                animator,
-                settings,
-                identity: identity.to_owned(),
-                track,
-                pose,
-                root_basis,
-                root_reference,
-            },
-        );
-        self.graphics.last_skin_tick = None;
-        Ok(())
+        Ok((animator, pose))
     }
 }

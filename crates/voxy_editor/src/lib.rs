@@ -2,51 +2,73 @@
 pub mod project;
 #[cfg(test)]
 mod project_prefab_tests;
+mod system_clipboard;
 mod app {
+    mod add_model;
     mod audio_control;
     mod authoring;
     pub(crate) mod authoring_checkpoint;
+    mod decals;
     mod focus_bounds;
     mod game_ui;
+    mod hud_area;
     mod inspector;
+    #[cfg(feature = "project-browser")]
+    mod model_graph;
     mod model_notice;
     pub(crate) mod model_relink;
     pub(crate) mod model_reload;
+    mod navmesh_overlay;
+    mod particles;
     mod picking_drag;
+    mod play_debug;
     mod play_mode;
+    mod project_tools;
+    pub(crate) mod rebind;
     mod residency;
     pub(crate) mod resource_checkpoint;
     pub(crate) mod restore_barrier;
     pub(crate) mod restore_guard;
     mod scene_transition;
+    pub(crate) mod screenshot;
     mod selection_clipboard;
     pub(crate) mod snapshot_commands;
+    pub(crate) mod ui_scrollbar;
+    mod ui_text_caret;
     mod viewport;
     pub(crate) mod window_events;
 }
 pub(crate) use app::window_events::panic_message;
 mod error;
 pub use error::EditorError;
+mod accessibility_bridge;
 mod animation_preview;
-mod animation_sources;
+use voxy_model_runtime::animation_sources;
 mod asset_checkpoint_wire;
 mod audio_play;
 mod audio_reload;
 mod audio_session;
 mod audio_settings;
 mod authoring_session;
+mod authoring_validate;
 mod autosave;
 mod camera;
 mod camera_authoring;
 #[cfg(test)]
 mod camera_authoring_tests;
+mod checkpoint_bytes;
+mod fog_fields;
+mod fog_preview;
 mod joint_authoring;
 #[cfg(test)]
 mod joint_authoring_tests;
+mod lighting_fields;
 mod navigation_authoring;
+mod viewport_grid;
 use camera_authoring::PickPurpose;
 mod component_collections;
 mod component_fields;
+mod directional_draw;
 mod fog_draw;
 mod follow_camera;
 #[cfg(test)]
@@ -54,6 +76,8 @@ mod follow_camera_tests;
 mod frame_attribution;
 pub use frame_attribution::{DomainTimingUs, FrameAttributionWindow, FrameDomainAttribution};
 mod frame_pacing;
+mod live_pacing;
+pub use live_pacing::PresentationSnapshot;
 mod frame_styles;
 mod game_host;
 mod headless_game;
@@ -61,12 +85,15 @@ mod ui_action_codecs;
 pub use headless_game::{AnimationSnapshot, CharacterReplicationSnapshot, HeadlessGame};
 #[cfg(test)]
 mod game_host_tests;
+mod graph_binding;
 mod liquid_draw;
 mod live_bridge;
-mod locomotion;
+use voxy_model_runtime::locomotion;
 #[cfg(test)]
 mod locomotion_tests;
 pub mod mcp;
+mod motion_file;
+pub use voxy_model::{GraphParameter, ModelAnimationGraph};
 pub mod opencli;
 pub use locomotion::ModelLocomotion;
 mod lod_smoke;
@@ -80,13 +107,21 @@ mod profiler_panel;
 pub use profiler_panel::ProfilerSnapshot;
 mod universal_inspector;
 mod viewport_runner;
-pub use game_host::{BehaviorSetup, GameHost, run_project_with_host};
+pub use game_host::{
+    BehaviorSetup, GameHost, GameHostFactory, run_editor_with_host_factory, run_project_with_host,
+};
 pub use package_export::{
     export_game_package, export_project_package, export_project_package_with_components,
     export_project_package_with_host,
 };
+mod desktop_bundle;
+pub use desktop_bundle::{bundle_host_package, bundle_package};
 mod editor_build;
+#[cfg(feature = "project-browser")]
+mod project_browser;
 mod project_runtime;
+#[cfg(feature = "project-browser")]
+pub use project_browser::{run_animation_graph, run_project_browser, run_rust_game_workspace};
 pub use project_runtime::{
     run_project, run_project_with_components, run_project_with_package_player,
 };
@@ -108,13 +143,22 @@ pub use packaged_game::{
 pub use view_layout::compute_split_pane_rects;
 mod prefab_smoke;
 pub use camera::ViewportCamera as EditorCamera;
-mod animation_runtime;
-mod foot_placement;
+#[cfg(test)]
+#[path = "foot_placement/tests.rs"]
+mod animation_foot_tests;
+#[cfg(test)]
+#[path = "animation_runtime/tests.rs"]
+mod animation_play_tests;
+#[cfg(test)]
+#[path = "animation_runtime/rotation_tests.rs"]
+mod animation_rotation_tests;
+use voxy_model_runtime::animation_runtime;
+use voxy_model_runtime::foot_placement;
 mod gameplay_smoke;
 mod gizmo;
 mod gpu_model;
 mod gpu_source_bindings;
-mod model_playback;
+use voxy_model_runtime::model_playback;
 mod retarget_authoring;
 mod retarget_profile;
 pub use foot_placement::{
@@ -127,21 +171,23 @@ mod animation_smoke;
 mod scene_limits;
 pub use model_playback::{ModelAnimation, ModelAnimationEvent};
 mod import;
-mod material;
 mod scene3d_smoke;
 #[cfg(test)]
 mod scene3d_tests;
 #[cfg(test)]
 mod selection_focus_tests;
 mod shadow_authoring;
-pub use material::{DirectionalLight, SceneMaterial};
 pub use shadow_authoring::{DirectionalShadow, DirectionalShadowFilter, OpaqueShadowCaster};
+pub use voxy_scene::{DirectionalLight, SceneMaterial};
 mod game_ui_input;
 mod panel_focus;
 mod panels;
+mod ui_design;
 mod ui_draw;
 mod ui_live;
+mod ui_probe;
 mod ui_text;
+mod view_return;
 pub use follow_camera::follow_camera_spring_step;
 use gizmo::DragAxis;
 pub use gizmo::{
@@ -151,33 +197,6 @@ pub use gizmo::{
 mod picking;
 mod selection;
 pub use selection::selection_outline;
-
-/// A scene instance references a logical resource independently of its geometry revision.
-#[derive(Clone, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModelInstance {
-    #[serde(with = "model_instance_asset_id")]
-    pub asset: voxy_assets::AssetId,
-}
-mod model_instance_asset_id {
-    pub fn serialize<S: serde::Serializer>(
-        id: &voxy_assets::AssetId,
-        serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        serializer.serialize_str(&id.0)
-    }
-    pub fn deserialize<'de, D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<voxy_assets::AssetId, D::Error> {
-        <String as serde::Deserialize>::deserialize(deserializer).map(voxy_assets::AssetId)
-    }
-}
-/// Index of an imported hierarchy node in a shared model resource.
-#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModelPart {
-    pub node: u32,
-}
 
 use glam::{Mat4, Vec2, Vec3};
 use std::{
@@ -192,6 +211,7 @@ use voxy_assets::{
     PublicationError, SourceDependencies, SourcePath, SourcePollWorker,
 };
 use voxy_gameplay::{BoxCollider, CharacterBody, CharacterPhysics};
+pub use voxy_model_runtime::{ModelInstance, ModelPart};
 #[cfg(test)]
 use voxy_render::{ObjAsset, ObjLimits};
 use voxy_render::{
@@ -207,16 +227,16 @@ use voxy_scene::{PickBounds, PickViewport};
 use winit::{
     application::ApplicationHandler,
     event::{ElementState, MouseButton, WindowEvent},
-    event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
+    event_loop::{ActiveEventLoop, ControlFlow},
     keyboard::{KeyCode, PhysicalKey},
     window::{Window, WindowId},
 };
 fn game_control(key: KeyCode) -> Option<voxy_input::Control> {
     match key {
-        KeyCode::ArrowLeft => Some(voxy_gameplay::LEFT),
-        KeyCode::ArrowRight => Some(voxy_gameplay::RIGHT),
-        KeyCode::KeyW => Some(voxy_gameplay::FORWARD),
-        KeyCode::KeyS => Some(voxy_gameplay::BACK),
+        KeyCode::ArrowLeft | KeyCode::KeyA => Some(voxy_gameplay::LEFT),
+        KeyCode::ArrowRight | KeyCode::KeyD => Some(voxy_gameplay::RIGHT),
+        KeyCode::KeyW | KeyCode::ArrowUp => Some(voxy_gameplay::FORWARD),
+        KeyCode::KeyS | KeyCode::ArrowDown => Some(voxy_gameplay::BACK),
         KeyCode::Space => Some(voxy_gameplay::JUMP),
         _ => None,
     }
@@ -226,6 +246,7 @@ fn model_registry() -> Result<ComponentRegistry, voxy_scene::DocumentError> {
     registry.register::<String>("editor.model.v1")?;
     registry.register::<ModelPart>("editor.model-part.v1")?;
     registry.register::<ModelAnimation>("editor.model-animation.v1")?;
+    registry.register::<ModelAnimationGraph>(ModelAnimationGraph::CODEC)?;
     registry.register::<ModelLocomotion>("editor.model-locomotion.v1")?;
     registry.register::<ModelFootPlacement>("editor.foot-placement.v1")?;
     registry.register::<ModelRetarget>("editor.model-retarget.v1")?;
@@ -236,7 +257,7 @@ fn model_registry() -> Result<ComponentRegistry, voxy_scene::DocumentError> {
     registry.register::<voxy_scene::FogVolume>("scene.fog.v1")?;
     registry.register::<EditorCamera>("editor.camera.v1")?;
     voxy_gameplay::register_components(&mut registry)?;
-    universal_inspector::seed_builtin_schema_defaults(&mut registry);
+    universal_inspector::seed_builtin_schema_defaults(&mut registry)?;
     Ok(registry)
 }
 #[derive(Debug)]
@@ -246,6 +267,7 @@ struct Graphics {
     queue: wgpu::Queue,
     host: Option<SceneSurface>,
     fog: Option<fog_draw::FogDraw>,
+    directional: directional_draw::DirectionalDraw,
     renderer: SceneRenderer,
     models: BTreeMap<AssetId, ModelGraphics>,
     animated_models: animated_models::AnimatedModels,
@@ -255,6 +277,7 @@ struct Graphics {
     liquid_revision: Option<(voxy_scene::SceneId, u64)>,
     liquid_geometry: Option<SceneGeometry>,
     liquid_transforms: BTreeMap<u8, SceneTransform>,
+    grids: BTreeMap<u8, viewport_grid::Grid>,
     gizmo_geometry: SceneGeometry,
     rotate_gizmo_geometry: Option<SceneGeometry>,
     scale_gizmo_geometry: Option<SceneGeometry>,
@@ -268,13 +291,22 @@ struct Graphics {
     panel_geometry: Option<SceneGeometry>,
     panel_texture: Option<SceneTexture>,
     panel_transform: SceneTransform,
+    hud_transform: Option<(Mat4, SceneTransform)>,
     ui_draws: Vec<ui_live::GpuDraw>,
     ui_focus: Vec<ui_live::GpuDraw>,
-    ui_runtime_text: Vec<ui_live::GpuDraw>,
-    ui_runtime_text_key: Option<[u8; 32]>,
+    ui_runtime_frame: Vec<ui_live::GpuDraw>,
+    ui_runtime_frame_key: Option<ui_live::RuntimeFrame>,
+    ui_tooltip: Vec<ui_live::GpuDraw>,
+    ui_tooltip_key: Option<ui_live::TooltipFrame>,
     ui_focus_key: Option<ui_draw::FocusRing>,
+    rebind_geometry: Option<SceneGeometry>,
     ui_focus_deferred: Option<(ui_draw::FocusRing, (u64, u64, u64, u64))>,
     ui_presented: bool,
+    particle_geometries: Vec<SceneGeometry>,
+    decal_geometries: BTreeMap<u8, SceneGeometry>,
+    decal_transforms: BTreeMap<u8, SceneTransform>,
+    navmesh_geometry: Option<SceneGeometry>,
+    navmesh_transforms: BTreeMap<u8, SceneTransform>,
 }
 impl Graphics {
     fn new(
@@ -287,7 +319,7 @@ impl Graphics {
         budgets: (u64, u64),
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let (image_budget, geometry_budget) = budgets;
-        pollster::block_on(renderer.reload_shader(&device, include_str!("material.wgsl")))?;
+        pollster::block_on(renderer.reload_shader(&device, voxy_render::LAMBERT_SCENE_SHADER))?;
         let texture = renderer.upload_texture(&device, &queue, 1, 1, &[255; 4])?;
         let gizmo_geometry = renderer.upload_mesh(&device, &translation_gizmo()?)?;
         let gizmo_transform = renderer.create_transform(&device, Mat4::IDENTITY)?;
@@ -300,6 +332,7 @@ impl Graphics {
             queue,
             host,
             fog: None,
+            directional: Default::default(),
             renderer,
             models: BTreeMap::new(),
             residency_cache: gpu_model::ResidencyCache::with_budget(image_budget),
@@ -308,6 +341,7 @@ impl Graphics {
             liquid_revision: None,
             liquid_geometry: None,
             liquid_transforms: BTreeMap::new(),
+            grids: BTreeMap::new(),
             gizmo_geometry,
             rotate_gizmo_geometry: None,
             scale_gizmo_geometry: None,
@@ -321,13 +355,22 @@ impl Graphics {
             panel_geometry: None,
             panel_texture,
             panel_transform,
+            hud_transform: None,
             ui_draws: Vec::new(),
             ui_focus: Vec::new(),
-            ui_runtime_text: Vec::new(),
-            ui_runtime_text_key: None,
+            ui_runtime_frame: Vec::new(),
+            ui_runtime_frame_key: None,
+            ui_tooltip: Vec::new(),
+            ui_tooltip_key: None,
             ui_focus_key: None,
+            rebind_geometry: None,
             ui_focus_deferred: None,
             ui_presented: false,
+            particle_geometries: Vec::new(),
+            decal_geometries: BTreeMap::new(),
+            decal_transforms: BTreeMap::new(),
+            navmesh_geometry: None,
+            navmesh_transforms: BTreeMap::new(),
         };
         graphics.residency_cache.geometry_budget = geometry_budget;
         Ok(graphics)
@@ -338,10 +381,16 @@ impl Graphics {
             .map(ModelGraphics::geometry_bytes)
             .sum::<u64>()
             + self.animated_models.allocation_bytes()
+            + self.directional.allocation_bytes()
             + self
                 .fog
                 .as_ref()
                 .map_or(0, fog_draw::FogDraw::allocation_bytes)
+            + self
+                .grids
+                .values()
+                .map(|g| g.geometry.allocation_bytes())
+                .sum::<u64>()
             + self.gizmo_geometry.allocation_bytes()
             + self
                 .rotate_gizmo_geometry
@@ -372,8 +421,14 @@ impl Graphics {
                 .ui_draws
                 .iter()
                 .chain(self.ui_focus.iter())
+                .chain(self.ui_runtime_frame.iter())
+                .chain(self.ui_tooltip.iter())
                 .map(|draw| draw.geometry.allocation_bytes())
                 .sum::<u64>()
+            + self
+                .navmesh_geometry
+                .as_ref()
+                .map_or(0, SceneGeometry::allocation_bytes)
     }
 }
 #[derive(Debug)]
@@ -450,7 +505,11 @@ impl InputRecipe {
             import::MODEL_INPUTS,
             import::MODEL_INPUT_BYTES,
             move |asset, provider, inputs| {
-                recipe.load_from(asset, &|id, limit| provider.read(id, limit), inputs)
+                recipe.load_from(
+                    asset,
+                    &|id, limit| provider.read_optional(id, limit),
+                    inputs,
+                )
             },
         )
     }
@@ -461,13 +520,17 @@ impl InputRecipe {
         provider: &FileInputs,
         inputs: &mut voxy_assets::ImportInputs,
     ) -> Result<import::EditorAsset, String> {
-        self.load_from(asset, &|id, limit| provider.read(id, limit), inputs)
+        self.load_from(
+            asset,
+            &|id, limit| provider.read_optional(id, limit),
+            inputs,
+        )
     }
 
     fn load_from(
         &self,
         asset: &AssetId,
-        read: &impl Fn(&AssetId, usize) -> Result<Vec<u8>, String>,
+        read: &impl Fn(&AssetId, usize) -> Result<Option<Vec<u8>>, String>,
         inputs: &mut voxy_assets::ImportInputs,
     ) -> Result<import::EditorAsset, String> {
         let source_path = match self {
@@ -475,7 +538,8 @@ impl InputRecipe {
             InputRecipe::Manifest(manifest) => {
                 let snapshot = inputs
                     .read(manifest.clone(), |id, limit| {
-                        read(id, limit.min(import::MANIFEST_BYTES))
+                        read(id, limit.min(import::MANIFEST_BYTES))?
+                            .ok_or_else(|| format!("missing manifest {}", id.0))
                     })
                     .map_err(|e| format!("{e:?}"))?;
                 let locations =
@@ -511,9 +575,11 @@ struct InputTrace {
 use audio_session::AudioOutputMode;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum InspectorMode {
+    GameUi,
     Transform,
     Physics,
     Material,
+    Lighting,
     Behavior,
     Audio,
     Mixer,
@@ -526,19 +592,20 @@ enum InspectorMode {
 #[derive(Debug, PartialEq)]
 struct PanelRevisionKey {
     scene_id: voxy_scene::SceneId,
-    scene_token: voxy_scene::SceneChangeToken,
+    scene_token: Option<voxy_scene::SceneChangeToken>,
     history_doc_ptr: usize,
     retarget_draft: bool,
     bone_picker_page: Option<(usize, usize)>,
     preview_phase_bits: Option<u64>,
     deleted_page: usize,
     focused: Option<voxy_ui::WidgetId>,
+    hovered: Option<voxy_ui::WidgetId>,
     selected: usize,
     extra_selected: BTreeSet<usize>,
     size_bits: [u32; 2],
     playing: bool,
     inspector: InspectorMode,
-    profiler: Option<ProfilerSnapshot>,
+    profiler_refresh: Option<Instant>,
     texture_has_image: bool,
     resource_notice: Option<panels::ResourceNotice>,
     prefab_choice: Option<AssetId>,
@@ -558,7 +625,16 @@ struct SmokePlay {
 struct App {
     authoring: authoring_session::AuthoringSession,
     play: play_session::PlaySession,
+    // A debugger is local to the authoring window, independent of save files.
+    play_paused: bool,
     gamepad: Option<voxy_gamepad::GamepadAdapter>,
+    accessibility: Option<accessibility_bridge::AccessibilityBridge>,
+    rebind: Option<app::rebind::EditorRebind>,
+    game_ui_drag: bool,
+    touch_scroll: Option<Vec2>,
+    touch_points: BTreeMap<u64, Vec2>,
+    touch_pan_last: Option<Vec2>,
+    touch_pinch_last: Option<f32>,
     audio: audio_session::AudioSession,
     scene: SceneGraph,
     extraction: SceneExtraction<ModelInstance>,
@@ -573,9 +649,15 @@ struct App {
     active_view: u8,
     msaa4: bool,
     camera_drag: Option<(MouseButton, Vec2)>,
+    grid_visible: bool,
+    navmesh_visible: bool,
+    navmesh_overlay_key: Option<(voxy_scene::SceneChangeToken, Option<NodeId>, bool)>,
+    navmesh_overlay_builds: u64,
     gizmo_mode: gizmo::GizmoMode,
     gizmo_snap: gizmo::GizmoSnapConfig,
     drag: Option<ModelDrag>,
+    ui_drag: Option<ui_design::Drag>,
+    ui_field: Option<ui_design::FieldEdit>,
     ui_live: ui_live::UiLive,
     game_ui_input: game_ui_input::GameUiInput,
     ui_action_setup: Option<voxy_gameplay::UiActionSetup>,
@@ -584,10 +666,15 @@ struct App {
     ui_action_checkpoints: Arc<voxy_gameplay::UiActionCheckpointRegistry>,
     retired_ui_workers: Vec<std::thread::JoinHandle<()>>,
     startup_scene_rel: Option<SourcePath>,
+    portable: Option<headless_game::portable_play::Transfer>,
     active_play_scene: Option<SourcePath>,
     pending_play_scene_transition: Option<SourcePath>,
     standalone: bool,
     keyboard_device: Option<winit::event::DeviceId>,
+    play_inspector_return: Option<InspectorMode>,
+    edit_view: Option<view_return::EditView>,
+    inspected_node: Option<voxy_scene::NodeId>,
+    play_tree_scroll: usize,
     inspector: InspectorMode,
     smoke_play: Option<SmokePlay>,
     gameplay_smoke: Option<gameplay_smoke::Smoke>,
@@ -599,6 +686,8 @@ struct App {
     panel_cache: Option<PanelRevisionKey>,
     build: editor_build::Build,
     modifiers: winit::keyboard::ModifiersState,
+    text_clipboard: String,
+    system_clipboard: Option<system_clipboard::SystemClipboard>,
     field: Option<(usize, String)>,
     component_edit: Option<component_fields::BoundComponentField>,
     retarget_draft: Option<retarget_authoring::Draft>,
@@ -613,6 +702,7 @@ struct App {
     model_package: Option<Arc<voxy_assets::ResourcePackage>>,
     pending_model: Option<app::model_reload::Pending>,
     gpu_budget_retries: BTreeMap<AssetId, app::model_reload::BudgetRetry>,
+    model_import_error: Option<String>,
     model_relink: Option<app::model_relink::Pending>,
     model_relink_draft: Option<app::model_relink::Draft>,
     retired_model_relink: Option<std::thread::JoinHandle<()>>,
@@ -623,15 +713,21 @@ struct App {
     editor_load: Option<app::restore_barrier::load::PendingEditorLoad>,
     snapshot_draft: Option<app::snapshot_commands::SnapshotDraft>,
     snapshot_error: Option<String>,
+    edit_error: Option<String>,
     standalone_snapshot_identity: Option<String>,
     standalone_snapshot_smoke: Option<(voxy_scene::SceneId, bool)>,
     sources: SourceDependencies,
     imports: Option<AssetImportWorker<import::EditorAsset>>,
     watcher: Option<SourcePollWorker>,
     window: Option<Arc<Window>>,
+    screenshot_pending: bool,
+    jump_was_pressed: bool,
+    ui_pointer_hover: bool,
     window_occluded: bool,
     live_bridge: live_bridge::LiveBridge,
+    unattended_capture: bool,
     presentation: frame_pacing::Presentation,
+    live_pacing: live_pacing::LivePacing,
     frame_attribution: frame_attribution::FrameAttributionWindow,
     pending_step_timing: frame_attribution::DomainTimingUs,
     graphics: Option<Graphics>,
@@ -641,11 +737,14 @@ struct App {
     last_scan: Instant,
     last_publication: Option<Instant>,
     reload_frame_sample: Option<Instant>,
+    reload_display: Option<frame_pacing::ReloadDisplay>,
     frames: u64,
     trace: InputTrace,
     failed_at: Option<u64>,
     recovered: bool,
     smoke_deadline: Option<Instant>,
+    /// A native replay drives the simulation explicitly, like the offscreen host.
+    replay_viewport: Option<[u32; 2]>,
     error: Option<String>,
 }
 impl App {
@@ -763,7 +862,16 @@ impl App {
             instances.push(model_node);
             object_ids.push(ObjectId("model-0".into()));
         }
+        // Only command-driven captures opt out of desktop input. A regular
+        // interactive session can publish its live status and still be edited.
+        let unattended_capture = std::env::var_os("VOXY_UNATTENDED_WINDOW").as_deref()
+            == Some(std::ffi::OsStr::new("1"))
+            && std::env::var_os("VOXY_EDITOR_LIVE_DIR").is_some_and(|path| !path.is_empty());
         let mut app = Self {
+            unattended_capture,
+            screenshot_pending: false,
+            jump_was_pressed: false,
+            ui_pointer_hover: false,
             authoring: authoring_session::AuthoringSession {
                 preview_seek: None,
                 animation_preview: None,
@@ -780,14 +888,27 @@ impl App {
                 autosave: autosave::AutosaveState::from_env(),
                 authoring_project,
             },
-            gamepad: match voxy_gamepad::GamepadAdapter::new() {
-                Ok(adapter) => Some(adapter),
-                Err(error) => {
-                    eprintln!("GAME INPUT: no gamepad backend: {error}");
-                    None
+            gamepad: if unattended_capture {
+                None
+            } else {
+                match voxy_gamepad::GamepadAdapter::new() {
+                    Ok(adapter) => Some(adapter),
+                    Err(error) => {
+                        eprintln!("GAME INPUT: no gamepad backend: {error}");
+                        None
+                    }
                 }
             },
+            accessibility: None,
+            rebind: None,
+            game_ui_drag: false,
+            touch_scroll: None,
+            touch_points: BTreeMap::new(),
+            touch_pan_last: None,
+            touch_pinch_last: None,
+            play_paused: false,
             play: play_session::PlaySession {
+                key_map: play_session::default_key_map(),
                 playing: None,
                 simulation_time: Instant::now(),
                 triggers: None,
@@ -798,9 +919,13 @@ impl App {
                 follow_camera: None,
                 physics: None,
                 physics_2d: None,
+                animation_2d: None,
+                particles: None,
+                decals: None,
+                physics_3d: None,
                 liquid: None,
                 liquid_optics: Vec::new(),
-                player_input: voxy_gameplay::player_input()?,
+                player_input: voxy_gameplay::player_input_with_gamepad()?,
                 ui_actions: None,
             },
             scene,
@@ -816,9 +941,15 @@ impl App {
             active_view: 0,
             msaa4: false,
             camera_drag: None,
+            grid_visible: true,
+            navmesh_visible: false,
+            navmesh_overlay_key: None,
+            navmesh_overlay_builds: 0,
             gizmo_mode: gizmo::GizmoMode::default(),
             gizmo_snap: gizmo::GizmoSnapConfig::default(),
             drag: None,
+            ui_drag: None,
+            ui_field: None,
             audio: audio_session::AudioSession::default(),
             ui_live: ui_live::UiLive::default(),
             game_ui_input: game_ui_input::GameUiInput::new(),
@@ -828,11 +959,16 @@ impl App {
             ui_action_checkpoints: Arc::new(ui_action_codecs::registry()),
             retired_ui_workers: Vec::new(),
             startup_scene_rel: None,
+            portable: None,
             active_play_scene: None,
             pending_play_scene_transition: None,
             standalone: false,
             keyboard_device: None,
             inspector: InspectorMode::Transform,
+            play_inspector_return: None,
+            edit_view: None,
+            inspected_node: None,
+            play_tree_scroll: 0,
             smoke_play: None,
             gameplay_smoke: None,
             scene3d_smoke: None,
@@ -843,6 +979,8 @@ impl App {
             panel_cache: None,
             build: Default::default(),
             modifiers: winit::keyboard::ModifiersState::empty(),
+            text_clipboard: String::new(),
+            system_clipboard: None,
             field: None,
             component_edit: None,
             retarget_draft: None,
@@ -860,6 +998,7 @@ impl App {
             model_package,
             pending_model: None,
             gpu_budget_retries: BTreeMap::new(),
+            model_import_error: None,
             model_relink: None,
             model_relink_draft: None,
             retired_model_relink: None,
@@ -870,12 +1009,14 @@ impl App {
             editor_load: None,
             snapshot_draft: None,
             snapshot_error: None,
+            edit_error: None,
             standalone_snapshot_identity: None,
             standalone_snapshot_smoke: None,
             window: None,
             window_occluded: false,
             live_bridge: live_bridge::LiveBridge::default(),
             presentation: frame_pacing::Presentation::from_environment()?,
+            live_pacing: live_pacing::LivePacing::default(),
             frame_attribution: frame_attribution::FrameAttributionWindow::default(),
             pending_step_timing: frame_attribution::DomainTimingUs::default(),
             graphics: None,
@@ -886,6 +1027,7 @@ impl App {
             last_publication: None,
             reload_frame_sample: std::env::var_os("VOXY_EDITOR_TRACE_RELOAD_FRAMES")
                 .map(|_| Instant::now()),
+            reload_display: None,
             frames: 0,
             trace: InputTrace {
                 enabled: std::env::var_os("VOXY_EDITOR_TRACE_INPUT").is_some(),
@@ -895,6 +1037,7 @@ impl App {
             failed_at: None,
             recovered: false,
             smoke_deadline: smoke.then(|| Instant::now() + Duration::from_secs(15)),
+            replay_viewport: None,
             error: None,
         };
         app.authoring.history = Some(SceneHistory::new(
@@ -1044,38 +1187,67 @@ impl App {
         ))
     }
 
+    fn window_attributes(&self, events: &ActiveEventLoop) -> winit::window::WindowAttributes {
+        let attrs = Window::default_attributes()
+            .with_visible(false)
+            .with_window_level(
+                if (self.smoke_deadline.is_some()
+                    || self.replay_viewport.is_some()
+                    || self.unattended_capture)
+                    && std::env::var_os("VOXY_GAME_SMOKE_KEEP_VISIBLE").is_some()
+                {
+                    winit::window::WindowLevel::AlwaysOnTop
+                } else {
+                    winit::window::WindowLevel::Normal
+                },
+            )
+            .with_title(if self.standalone {
+                "Voxy Game"
+            } else {
+                "Voxy model viewport"
+            });
+        let physical = self
+            .replay_viewport
+            .or_else(|| self.reload_display.as_ref().map(|_| [1920, 1080]));
+        if let Some([width, height]) = physical {
+            // Replay and reload benchmarks use physical pixels, including pointer coordinates.
+            let size = winit::dpi::PhysicalSize::new(width, height);
+            attrs
+                .with_inner_size(size)
+                .with_min_inner_size(size)
+                .with_max_inner_size(size)
+                .with_resizable(false)
+        } else if !self.standalone && self.smoke_deadline.is_none() {
+            let desktop = events
+                .primary_monitor()
+                .or_else(|| events.available_monitors().next())
+                .map_or(winit::dpi::LogicalSize::new(1440., 900.), |monitor| {
+                    monitor.size().to_logical::<f64>(monitor.scale_factor())
+                });
+            let width = (desktop.width - 72.).clamp(480., 1280.);
+            let height = (desktop.height - 88.).clamp(680., 800.);
+            attrs
+                .with_inner_size(winit::dpi::LogicalSize::new(width, height))
+                .with_min_inner_size(winit::dpi::LogicalSize::new(480., 680.))
+        } else {
+            let height = if self.standalone { 480.0 } else { 680.0 };
+            attrs
+                .with_inner_size(winit::dpi::LogicalSize::new(640.0, height))
+                .with_min_inner_size(winit::dpi::LogicalSize::new(480.0, height))
+        }
+    }
+
     fn initialize(&mut self, events: &ActiveEventLoop) -> Result<(), Box<dyn std::error::Error>> {
         if self.window.is_some() {
             return Ok(());
         }
-        let window = Arc::new(
-            events.create_window(
-                Window::default_attributes()
-                    .with_visible(false)
-                    .with_window_level(
-                        if self.smoke_deadline.is_some()
-                            && std::env::var_os("VOXY_GAME_SMOKE_KEEP_VISIBLE").is_some()
-                        {
-                            winit::window::WindowLevel::AlwaysOnTop
-                        } else {
-                            winit::window::WindowLevel::Normal
-                        },
-                    )
-                    .with_title(if self.standalone {
-                        "Voxy Game"
-                    } else {
-                        "Voxy model viewport"
-                    })
-                    .with_inner_size(winit::dpi::LogicalSize::new(
-                        640.0,
-                        if self.standalone { 480.0 } else { 680.0 },
-                    ))
-                    .with_min_inner_size(winit::dpi::LogicalSize::new(
-                        480.0,
-                        if self.standalone { 480.0 } else { 680.0 },
-                    )),
-            )?,
-        );
+        let attrs = self.window_attributes(events);
+        let window = Arc::new(events.create_window(attrs)?);
+        voxy_player::desktop::placement::place_hidden(&window)?;
+        self.accessibility = Some(crate::accessibility_bridge::AccessibilityBridge::new(
+            events,
+            window.as_ref(),
+        ));
         let size = window.inner_size();
         let mut host = pollster::block_on(SceneSurface::new(
             Arc::clone(&window),
@@ -1083,6 +1255,12 @@ impl App {
             size.height,
         ))?;
         self.presentation.apply(&mut host)?;
+        // Attribute GPU buffer acquisition separately on ordinary editor frames too.
+        host.measure_surface_acquire();
+        self.live_pacing = live_pacing::LivePacing::default();
+        if let Some(trace) = &mut self.reload_display {
+            trace.attach(&host);
+        }
         if self.msaa4 {
             host.enable_msaa4()?;
         }
@@ -1094,8 +1272,7 @@ impl App {
         {
             let panels =
                 panels::Panels::with_registry(self.authoring.authoring_project.registry.clone())?;
-            let texture =
-                renderer.upload_texture(host.device(), host.queue(), 512, 128, &panels.rgba)?;
+            let texture = panels.upload(&renderer, host.device(), host.queue())?;
             self.panels = Some(panels);
             Some(texture)
         } else {
@@ -1116,8 +1293,13 @@ impl App {
             panel_texture,
             budgets,
         )?);
-        window.set_visible(true);
-        window.focus_window();
+        #[cfg(target_os = "macos")]
+        if self.unattended_capture {
+            window.set_cursor_hittest(false)?;
+        }
+        if voxy_player::desktop::placement::show(&window)? && !self.unattended_capture {
+            window.focus_window();
+        }
         window.request_redraw();
         self.window = Some(window);
         if self.smoke_deadline.is_some() {
@@ -1127,18 +1309,30 @@ impl App {
     }
 
     fn tick(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        if self.play.simulation.is_some() {
+        if self.play.simulation.is_some() && !self.play_paused {
             if let Some(gamepad) = &mut self.gamepad
                 && let Err(error) = gamepad.poll(&mut self.play.player_input)
             {
                 eprintln!("GAME INPUT: gamepad failed: {error}");
                 self.gamepad = None;
             }
+            let focus_before = self.game_ui_input.focused_owner();
+            if let Some(event) = self.game_ui_input.poll_gamepad_ui(&self.play.player_input) {
+                if let Some(gamepad) = &mut self.gamepad {
+                    let _ = gamepad.rumble(0.15, 40);
+                }
+                self.activate_game_ui(event)?;
+            }
+            if self.game_ui_input.focused_owner() != focus_before {
+                let _ = self.game_ui_input.ensure_focus_visible(&mut self.scene);
+            }
         } else if let Some(gamepad) = &mut self.gamepad {
             gamepad.drain();
         }
         self.poll_model_relink();
-        if !self.restore_audio_frozen() {
+        // Portable playback advances its immutable mixer on simulation ticks.
+        // Polling the live catalog here would restart voices on every redraw.
+        if self.portable.is_none() && !self.restore_audio_frozen() {
             self.poll_audio_device()?;
             if let Some(audio) = self.audio.play_mut() {
                 audio.poll_reload(&self.scene)?;

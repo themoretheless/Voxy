@@ -26,6 +26,10 @@ fn read_bytes(path: &Path) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
 }
 
 impl SceneRevision {
+    pub(super) fn digest_for(&self, path: &Path) -> Option<blake3::Hash> {
+        (path == self.path).then_some(self.digest)
+    }
+
     pub(super) fn read(path: &Path) -> Result<(SceneDocument, Self), Box<dyn std::error::Error>> {
         let bytes = read_bytes(path)?;
         let document = SceneDocument::from_json(std::str::from_utf8(&bytes)?)?;

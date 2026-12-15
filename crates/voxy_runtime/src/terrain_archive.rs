@@ -1,6 +1,6 @@
 //! Session-local backing store for edited chunks outside the resident terrain window.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, DirBuilder};
 use std::io;
 use std::path::PathBuf;
@@ -48,8 +48,21 @@ impl Default for TerrainArchiveLimits {
 struct ArchiveInventory {
     sizes: BTreeMap<ChunkPos, usize>,
     lru: VecDeque<ChunkPos>,
-    quota_evicted: BTreeSet<ChunkPos>,
     total_bytes: usize,
+}
+
+impl ArchiveInventory {
+    fn touch(&mut self, pos: ChunkPos) {
+        self.lru.retain(|old| *old != pos);
+        self.lru.push_back(pos);
+    }
+
+    fn forget(&mut self, pos: ChunkPos) {
+        if let Some(old) = self.sizes.remove(&pos) {
+            self.total_bytes -= old;
+            self.lru.retain(|candidate| *candidate != pos);
+        }
+    }
 }
 
 /// Stores edited chunks on disk and decodes only the requested terrain halo.
@@ -117,32 +130,30 @@ impl TerrainArchive {
             let Some(revision) = world.unloaded_chunk_revision(pos) else {
                 continue;
             };
-            if self
-                .inventory
-                .lock()
-                .is_ok_and(|inv| inv.quota_evicted.contains(&pos))
-            {
+            // Keep file contents, recency and sizes in a single serial order.
+            // Only committed files are readable, including after a quota eviction.
+            let mut inv = self.lock()?;
+            let Some(&size) = inv.sizes.get(&pos) else {
                 continue;
-            }
-            let bytes = match fs::read(self.chunk_path(pos)) {
-                Ok(bytes) => bytes,
-                // The chunk may have been evicted by the byte/chunk quota, or its
-                // eviction tombstone may have been trimmed. A missing file means there
-                // is nothing to restore for this position; it must not abort the whole
-                // window, which would stop streaming for the session.
-                Err(err) if err.kind() == io::ErrorKind::NotFound => continue,
-                Err(err) => return Err(err.into()),
             };
-            if let Ok(mut inv) = self.inventory.lock() {
-                inv.lru.push_back(pos);
-                // Cancelled window preparations never reach `save_evictions`, so bound
-                // the recency list here as well instead of only during quota trimming.
-                let max_entries = self.limits.max_chunks.max(1).saturating_mul(4);
-                if inv.lru.len() > max_entries {
-                    let ArchiveInventory { lru, sizes, .. } = &mut *inv;
-                    lru.retain(|candidate| sizes.contains_key(candidate));
+            let path = self.chunk_path(pos);
+            let mut file = match fs::File::open(path) {
+                Ok(file) => file,
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    inv.forget(pos);
+                    continue;
                 }
+                Err(e) => return Err(e.into()),
+            };
+            if file.metadata()?.len() != size as u64 {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "terrain archive size mismatch",
+                )
+                .into());
             }
+            let mut bytes = vec![0; size];
+            io::Read::read_exact(&mut file, &mut bytes)?;
             let chunk = decode_chunk(&bytes, world.registry())?;
             if chunk.pos != pos {
                 return Err(TerrainArchiveError::PositionMismatch(pos));
@@ -150,6 +161,7 @@ impl TerrainArchive {
             if chunk.revision != revision {
                 return Err(TerrainArchiveError::RevisionMismatch(pos));
             }
+            inv.touch(pos);
             snapshots.insert(
                 pos,
                 ChunkSnapshot {
@@ -173,9 +185,17 @@ impl TerrainArchive {
         snapshots: &[ChunkSnapshot],
     ) -> Result<(), TerrainArchiveError> {
         static NEXT_TMP: AtomicU64 = AtomicU64::new(1);
-        let max_chunks = self.limits.max_chunks.max(1);
-        let max_bytes = self.limits.max_bytes.max(4096);
+        let TerrainArchiveLimits {
+            max_chunks,
+            max_bytes,
+        } = self.limits;
         for snapshot in snapshots {
+            if world
+                .unloaded_chunk_revision(snapshot.pos)
+                .is_some_and(|rev| rev != snapshot.revision)
+            {
+                return Err(TerrainArchiveError::RevisionMismatch(snapshot.pos));
+            }
             let chunk = StoredChunk {
                 pos: snapshot.pos,
                 revision: snapshot.revision,
@@ -183,10 +203,10 @@ impl TerrainArchive {
             };
             let bytes = encode_chunk(&chunk, world.registry())?;
             let encoded_len = bytes.len();
-            if encoded_len > max_bytes {
+            if max_chunks == 0 || encoded_len > max_bytes {
                 return Err(TerrainArchiveError::Io(io::Error::new(
                     io::ErrorKind::FileTooLarge,
-                    "encoded chunk exceeds terrain archive byte quota",
+                    "encoded chunk exceeds terrain archive quota",
                 )));
             }
             let path = self.chunk_path(snapshot.pos);
@@ -195,52 +215,57 @@ impl TerrainArchive {
                 ".{}_{}_{}.tmp-{nonce}",
                 snapshot.pos.x, snapshot.pos.y, snapshot.pos.z
             ));
-            fs::write(&staging, bytes)?;
-            if let Err(err) = fs::rename(&staging, &path) {
-                let _ = fs::remove_file(&staging);
-                return Err(TerrainArchiveError::Io(err));
-            }
-            if let Ok(mut inv) = self.inventory.lock() {
-                inv.quota_evicted.remove(&snapshot.pos);
-                if let Some(prev) = inv.sizes.insert(snapshot.pos, encoded_len) {
-                    inv.total_bytes = inv.total_bytes.saturating_sub(prev);
-                }
-                inv.total_bytes = inv.total_bytes.saturating_add(encoded_len);
-                inv.lru.push_back(snapshot.pos);
-                while inv.sizes.len() > max_chunks || inv.total_bytes > max_bytes {
-                    let Some(victim) = inv.lru.pop_front() else {
-                        break;
-                    };
-                    if victim == snapshot.pos {
-                        continue;
+            let mut inv = self.lock()?;
+            let old = inv.sizes.get(&snapshot.pos).copied();
+            // Keep the previous file until its complete replacement is ready.
+            // A single private staging file may coexist with committed bytes.
+            let mut file = fs::File::create_new(&staging)?;
+            let written = io::Write::write_all(&mut file, &bytes);
+            drop(file);
+            let publish = written.and_then(|()| {
+                while inv.sizes.len() - usize::from(old.is_some()) >= max_chunks
+                    || inv.total_bytes - old.unwrap_or(0) > max_bytes - encoded_len
+                {
+                    let victim = inv
+                        .lru
+                        .iter()
+                        .copied()
+                        .find(|&v| v != snapshot.pos)
+                        .ok_or_else(|| {
+                            io::Error::other("terrain archive recency index is incomplete")
+                        })?;
+                    match fs::remove_file(self.chunk_path(victim)) {
+                        Ok(()) => (),
+                        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+                        Err(e) => return Err(e),
                     }
-                    if let Some(removed_len) = inv.sizes.get(&victim).copied() {
-                        match fs::remove_file(self.chunk_path(victim)) {
-                            Ok(()) => {}
-                            // Already gone; the tombstone is still required so a later
-                            // window load does not treat the chunk as archived.
-                            Err(err) if err.kind() == io::ErrorKind::NotFound => {}
-                            // The file cannot be evicted right now: keep it accounted so
-                            // a later pass retries instead of marking it absent.
-                            Err(_) => continue,
-                        }
-                        inv.sizes.remove(&victim);
-                        inv.total_bytes = inv.total_bytes.saturating_sub(removed_len);
-                        inv.quota_evicted.insert(victim);
-                        if inv.quota_evicted.len() > max_chunks.saturating_mul(2)
-                            && let Some(&first) = inv.quota_evicted.iter().next()
-                        {
-                            inv.quota_evicted.remove(&first);
-                        }
-                    }
+                    inv.forget(victim);
                 }
-                if inv.lru.len() > max_chunks.saturating_mul(2) {
-                    let ArchiveInventory { sizes, lru, .. } = &mut *inv;
-                    lru.retain(|pos| sizes.contains_key(pos));
-                }
+                fs::rename(&staging, &path)
+            });
+            if let Err(err) = publish {
+                let _ = fs::remove_file(staging);
+                return Err(err.into());
             }
+            inv.forget(snapshot.pos);
+            inv.sizes.insert(snapshot.pos, encoded_len);
+            inv.total_bytes += encoded_len;
+            inv.lru.push_back(snapshot.pos);
         }
         Ok(())
+    }
+
+    fn lock(&self) -> io::Result<std::sync::MutexGuard<'_, ArchiveInventory>> {
+        self.inventory
+            .lock()
+            .map_err(|_| io::Error::other("terrain archive inventory poisoned"))
+    }
+
+    /// Committed file count and encoded bytes. The temporary write is serialized
+    /// with readers and does not count as part of the published archive.
+    pub fn committed_usage(&self) -> io::Result<(usize, usize)> {
+        let inv = self.lock()?;
+        Ok((inv.sizes.len(), inv.total_bytes))
     }
 
     #[must_use]
@@ -396,7 +421,7 @@ mod tests {
                 .unwrap();
         }
         // Walking far away evicts the edited chunks; the one-chunk archive quota then
-        // removes most archived files and trims the oldest eviction tombstones.
+        // removes most archived files and retires their recency entries.
         let moved = ChunkPos {
             x: origin.x + 100,
             ..origin
@@ -413,11 +438,156 @@ mod tests {
         archive
             .save_evictions(&second.world, &second.evicted)
             .unwrap();
-        // Returning must skip quota-evicted and tombstone-trimmed chunks instead of
+        // Returning must skip quota-evicted chunks instead of
         // aborting the window: a failure here stops terrain streaming for the session.
         let reloaded = archive
             .load_window(&second.world, origin, 1)
             .expect("quota-evicted chunks must not abort the window load");
         assert!(reloaded.len() <= 1, "reloaded {}", reloaded.len());
+    }
+    fn archive_world() -> World {
+        crate::build_bootstrap_scene(23, 0).unwrap().world
+    }
+
+    #[test]
+    fn repeated_window_loads_and_rewrites_keep_one_lru_entry_per_chunk() {
+        let mut world = archive_world();
+        let archive = TerrainArchive::with_limits(TerrainArchiveLimits {
+            max_chunks: 2,
+            max_bytes: 1 << 20,
+        })
+        .unwrap();
+        let [a, b, c] = [-1, 0, 1].map(|x| world.unload_chunk(ChunkPos { x, y: 0, z: 0 }).unwrap());
+        archive
+            .save_evictions(&world, &[a.clone(), b.clone()])
+            .unwrap();
+        let center = ChunkPos { x: -2, ..a.pos };
+        for _ in 0..24 {
+            let loaded = archive.load_window(&world, center, 0).unwrap();
+            assert_eq!(loaded[&a.pos].data, a.data);
+            archive
+                .save_evictions(&world, std::slice::from_ref(&a))
+                .unwrap();
+        }
+        assert_eq!(archive.inventory.lock().unwrap().lru.len(), 2);
+        archive
+            .save_evictions(&world, std::slice::from_ref(&c))
+            .unwrap();
+        assert!(archive.contains_chunk(a.pos));
+        assert!(!archive.contains_chunk(b.pos));
+        assert!(archive.contains_chunk(c.pos));
+    }
+
+    #[test]
+    fn an_explicit_minuscule_archive_quota_is_not_rounded_up() {
+        let mut world = archive_world();
+        let pos = ChunkPos { x: 0, y: -1, z: 0 };
+        let snapshot = world.unload_chunk(pos).unwrap();
+        for (max_chunks, max_bytes) in [(1, 1), (0, 1 << 20)] {
+            let archive = TerrainArchive::with_limits(TerrainArchiveLimits {
+                max_chunks,
+                max_bytes,
+            })
+            .unwrap();
+            assert!(
+                archive
+                    .save_evictions(&world, std::slice::from_ref(&snapshot))
+                    .is_err()
+            );
+            assert!(!archive.contains_chunk(pos));
+            assert_eq!(fs::read_dir(&archive.directory).unwrap().count(), 0);
+        }
+    }
+    #[test]
+    fn overwrite_and_reopen_charge_only_latest_bytes_and_check_exact_boundary() {
+        let mut world = archive_world();
+        let pos = ChunkPos { x: -1, y: 0, z: 0 };
+        let first = world.unload_chunk(pos).unwrap();
+        let archive = TerrainArchive::new().unwrap();
+        archive
+            .save_evictions(&world, std::slice::from_ref(&first))
+            .unwrap();
+        let first_size = fs::metadata(archive.chunk_path(pos)).unwrap().len() as usize;
+        assert_eq!(archive.committed_usage().unwrap(), (1, first_size));
+        world.restore_chunk(&first).unwrap();
+        let p = VoxelPos { x: -1, y: 28, z: 4 };
+        let stone = world
+            .registry()
+            .find(&ResourceKey::parse("voxy:stone").unwrap())
+            .unwrap();
+        let block = if first.data.blocks.get(voxy_core::split_voxel(p).1.index()) == stone {
+            voxy_world::BlockStateId::AIR
+        } else {
+            stone
+        };
+        world
+            .commit(EditTxn {
+                source: EditSource::Player(5),
+                expected: vec![],
+                writes: vec![VoxelWrite { pos: p, block }],
+            })
+            .unwrap();
+        let second = world.unload_chunk(pos).unwrap();
+        archive
+            .save_evictions(&world, std::slice::from_ref(&second))
+            .unwrap();
+        let size = fs::metadata(archive.chunk_path(pos)).unwrap().len() as usize;
+        assert_eq!(archive.committed_usage().unwrap(), (1, size));
+        assert!(
+            matches!(archive.save_evictions(&world,std::slice::from_ref(&first)),Err(TerrainArchiveError::RevisionMismatch(p)) if p==pos)
+        );
+        let loaded = archive.load_window(&world, pos, 0).unwrap();
+        assert_eq!(loaded[&pos].data, second.data);
+        assert_eq!(loaded[&pos].revision, second.revision);
+        for cap in [size - 1, size] {
+            let checked = TerrainArchive::with_limits(TerrainArchiveLimits {
+                max_chunks: 1,
+                max_bytes: cap,
+            })
+            .unwrap();
+            let ok = checked
+                .save_evictions(&world, std::slice::from_ref(&second))
+                .is_ok();
+            assert_eq!(ok, cap == size);
+            assert_eq!(
+                checked.committed_usage().unwrap(),
+                if ok { (1, size) } else { (0, 0) }
+            );
+        }
+        fs::remove_file(archive.chunk_path(pos)).unwrap();
+        assert!(archive.load_window(&world, pos, 0).unwrap().is_empty());
+        assert_eq!(archive.committed_usage().unwrap(), (0, 0));
+    }
+
+    #[test]
+    fn failed_quota_removal_keeps_the_victim_accounted_and_allows_retry() {
+        let mut world = archive_world();
+        let [a, b] = [-1, 0].map(|x| world.unload_chunk(ChunkPos { x, y: 0, z: 0 }).unwrap());
+        let archive = TerrainArchive::with_limits(TerrainArchiveLimits {
+            max_chunks: 1,
+            max_bytes: 1 << 20,
+        })
+        .unwrap();
+        archive
+            .save_evictions(&world, std::slice::from_ref(&a))
+            .unwrap();
+        let before = archive.committed_usage().unwrap();
+        let path = archive.chunk_path(a.pos);
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(
+            archive
+                .save_evictions(&world, std::slice::from_ref(&b))
+                .is_err()
+        );
+        assert_eq!(archive.committed_usage().unwrap(), before);
+        assert_eq!(fs::read_dir(&archive.directory).unwrap().count(), 1);
+        assert!(!archive.contains_chunk(b.pos));
+        fs::remove_dir(path).unwrap();
+        archive
+            .save_evictions(&world, std::slice::from_ref(&b))
+            .unwrap();
+        assert!(archive.contains_chunk(b.pos));
+        assert!(!archive.contains_chunk(a.pos));
     }
 }

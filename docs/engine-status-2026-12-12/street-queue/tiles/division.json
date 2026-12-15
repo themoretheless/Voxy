@@ -1,0 +1,24 @@
+{
+  "pairs": 1161,
+  "groups": {
+    "boundary": 24,
+    "midpoint": 96,
+    "random": 1024,
+    "capacity": 17
+  },
+  "valid": 1125,
+  "nonzero_tail": 1002,
+  "midpoint_tests": 3129,
+  "peak_slots": [
+    118,
+    59,
+    2
+  ],
+  "all_bits_exact": true,
+  "seed": 1448040537,
+  "sha256": {
+    "voxy_ray_probe": "50d86cdb006dab5155f0866c27c6d88337a131404f943c4dc43dd9c7067fb834",
+    "operands.bin": "5b587b7cf42875a3dcf291be51891d6f5c2bbdd7fd2a9ad8690513f340a3faae",
+    "results.bin": "788de312569a2b04990a6103386d4da1f1adc20712729c0f1800811461158e9d"
+  }
+}

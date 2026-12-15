@@ -4,13 +4,24 @@ mod retarget_profile;
 pub use retarget_profile::{
     ModelRetarget, RetargetJointProfile, retarget_parent_basis, validate_retarget_motion_parents,
 };
+mod animation_graph;
+pub use animation_graph::{
+    CompiledClipGraph, GraphParameter, MAX_MODEL_GRAPH_TRANSITIONS, ModelAnimationGraph,
+    ModelGraphBatch, compile_clip_graph,
+};
 mod project_animation;
 pub use project_animation::{
     ModelAnimation, ModelAnimationEvent, constant_parent_basis,
     constant_parent_similarity_enclosure, static_parent_similarity_enclosure,
 };
+mod import_config;
+pub use import_config::{
+    DEFAULT_MATERIAL_KEY, EffectiveTextureSettings, MAX_IMPORT_CONFIG_BYTES,
+    MAX_MATERIAL_KEY_BYTES, MAX_MATERIAL_OVERRIDES, MaterialOverrides, MaterialTextureSettings,
+    ModelImportConfig, NormalImportMode, is_valid_material_key, material_key,
+};
 mod project_gltf;
-pub use project_gltf::{ImportedGltf, ImportedNode, import_project_gltf};
+pub use project_gltf::{ImportedGltf, ImportedNode, import_playback_gltf, import_project_gltf};
 pub mod animals;
 mod checkpoint;
 mod gltf_animation;
@@ -50,6 +61,8 @@ pub struct ModelPrimitive {
     pub geometry: ModelGeometry,
     pub color: [f32; 4],
     pub base_color_texture: Option<ModelTexture>,
+    /// Stable material key from the source material name or `material#<index>` fallback.
+    pub material: String,
 }
 
 /// Double-precision posed geometry in original primitive/vertex/index order.
@@ -470,6 +483,7 @@ impl ModelAsset {
                     geometry,
                     color,
                     base_color_texture,
+                    material: material_key(material.name(), material.index()),
                 };
                 let binding = if allow_morph && primitive.morph_targets().next().is_some() {
                     let targets = reader
@@ -1144,6 +1158,37 @@ mod tests {
     }
 
     #[test]
+    fn timed_palette_matches_cpu_morph_reference_across_the_loop() {
+        let (doc, bytes) = morph_import_fixture();
+        let source = serde_json::to_vec(&doc).unwrap();
+        let model = ModelAsset::parse_animated(&source, &[&bytes], ModelLimits::default()).unwrap();
+        assert!(model.has_morph());
+        for clip in [None, Some(0)] {
+            for time in [0., 0.123, 0.5, 0.9999, 1., 1.5, 12.75] {
+                let frame = model.sample_frame_time(clip, time).unwrap();
+                assert_eq!(
+                    model.frame_weights(&frame).unwrap(),
+                    model.sample_weights(clip, time).unwrap()
+                );
+                let expected = model.sample_meshes(clip, time).unwrap();
+                let actual = model.scene_meshes_frame(&frame).unwrap();
+                assert_eq!(actual.len(), expected.len());
+                for (x, y) in actual.iter().zip(&expected) {
+                    assert_eq!(x.vertices(), y.vertices());
+                    assert_eq!(x.authored_normals(), y.authored_normals());
+                    assert_eq!(x.indices(), y.indices());
+                }
+            }
+        }
+        assert!(
+            model
+                .sample_frame_time(Some(model.animations.len()), 0.)
+                .is_err()
+        );
+        assert!(model.sample_frame_time(None, f32::NAN).is_err());
+    }
+
+    #[test]
     fn shared_morph_asset_preserves_ownership_phase_endpoints_and_clip_reordering() {
         let (mut doc, bytes) = morph_import_fixture();
         let source = serde_json::to_vec(&doc).unwrap();
@@ -1688,6 +1733,42 @@ mod tests {
         .unwrap();
         assert_eq!(joints, [2, 5, 1, 9]);
         assert_eq!(weights.iter().map(|&w| u32::from(w)).sum::<u32>(), 65535);
+    }
+
+    #[test]
+    fn primitives_carry_normalized_material_keys() {
+        let (json, bytes) = fixture();
+        let mut document: serde_json::Value = serde_json::from_str(&json).unwrap();
+        document["materials"] = serde_json::json!([
+            {"name": "  Bark  ", "pbrMetallicRoughness": {}},
+            {"pbrMetallicRoughness": {}},
+            {"name": "wood/bark", "pbrMetallicRoughness": {}}
+        ]);
+        let mut template = document["meshes"][0]["primitives"][0].clone();
+        template["material"] = 0.into();
+        let mut unnamed = template.clone();
+        unnamed["material"] = 1.into();
+        let mut invalid_name = template.clone();
+        invalid_name["material"] = 2.into();
+        let mut default_material = template.clone();
+        default_material.as_object_mut().unwrap().remove("material");
+        document["meshes"][0]["primitives"] =
+            serde_json::json!([template, unnamed, invalid_name, default_material]);
+        let model = ModelAsset::parse(
+            &serde_json::to_vec(&document).unwrap(),
+            &[&bytes],
+            ModelLimits::default(),
+        )
+        .unwrap();
+        let keys: Vec<_> = model
+            .primitives
+            .iter()
+            .map(|primitive| primitive.material.as_str())
+            .collect();
+        assert_eq!(
+            keys,
+            ["Bark", "material#1", "material#2", "material#default"]
+        );
     }
 }
 

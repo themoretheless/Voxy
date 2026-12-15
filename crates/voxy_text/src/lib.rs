@@ -1,8 +1,8 @@
 //! Bounded Unicode glyph rasterization. Shaping and layout are separate layers.
 mod run;
 pub use run::{
-    PlacedGlyph, PlacedGlyphCheckpoint, RunOptions, TextFont, TextFontCheckpoint, TextRun,
-    TextRunCheckpoint, knuth_plass_line_badness,
+    EditableLine, PlacedGlyph, PlacedGlyphCheckpoint, RunOptions, TextFont, TextFontCheckpoint,
+    TextRun, TextRunCheckpoint, bidi_visual_runs, knuth_plass_line_badness,
 };
 mod shape;
 pub use shape::{RunDirection, ShapeFont, ShapedGlyph};

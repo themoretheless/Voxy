@@ -40,6 +40,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     (
         "voxy_editor",
         &[
+            "voxy_model_runtime",
             "voxy_model",
             "physics",
             "voxy_animation",
@@ -52,6 +53,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "voxy_mcp",
             "voxy_player",
             "voxy_render",
+            "voxy_runtime",
             "voxy_scene",
             "voxy_text",
             "voxy_ui",
@@ -63,6 +65,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
         &[
             "physics",
             "voxy_animation",
+            "voxy_core",
             "voxy_assets",
             "voxy_audio",
             "voxy_input",
@@ -70,6 +73,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "voxy_scene",
             "voxy_text",
             "voxy_ui",
+            "voxy_world",
         ],
     ),
     (
@@ -87,7 +91,24 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ),
     ("voxy_lighting", &["voxy_core", "voxy_world"]),
     ("voxy_mcp", &["voxy_core"]),
-    ("voxy_mobile", &["voxy_shell"]),
+    ("voxy_mobile", &["voxy_native_player", "voxy_shell"]),
+    (
+        "voxy_native_player",
+        &[
+            "voxy_animation",
+            "voxy_assets",
+            "voxy_audio",
+            "voxy_audio_device",
+            "voxy_gameplay",
+            "voxy_input",
+            "voxy_model_runtime",
+            "voxy_model",
+            "voxy_player",
+            "voxy_render",
+            "voxy_scene",
+            "voxy_text",
+        ],
+    ),
     (
         "voxy_shell",
         &[
@@ -104,12 +125,24 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("voxy_mesher", &["voxy_core", "voxy_world"]),
     ("voxy_ray_probe", &["voxy_demos", "voxy_render"]),
     (
+        "voxy_model_runtime",
+        &[
+            "physics",
+            "voxy_animation",
+            "voxy_assets",
+            "voxy_gameplay",
+            "voxy_input",
+            "voxy_model",
+            "voxy_scene",
+        ],
+    ),
+    (
         "voxy_model",
         &["voxy_animation", "voxy_render", "voxy_scene"],
     ),
     (
         "voxy_player",
-        &["voxy_assets", "voxy_gameplay", "voxy_scene"],
+        &["voxy_assets", "voxy_gameplay", "voxy_input", "voxy_scene"],
     ),
     (
         "voxy_render",

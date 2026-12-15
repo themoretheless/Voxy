@@ -102,11 +102,12 @@ impl AudioOwnerCheckpoint {
         self.playback.validate_native_output(max_bytes)
     }
     pub(crate) fn to_json(&self, max_bytes: usize) -> Result<String, EditorError> {
-        let json = serde_json::to_string(self)?;
-        if json.len() > max_bytes {
-            return Err("audio owner checkpoint byte budget".into());
-        }
-        Ok(json)
+        voxy_assets::serialize_compact_json_bounded(self, max_bytes).map_err(|e| match e {
+            voxy_assets::JsonDocumentError::CapacityExceeded => {
+                "audio owner checkpoint byte budget".into()
+            }
+            _ => format!("audio owner checkpoint: {e}").into(),
+        })
     }
     pub(crate) fn from_json(json: &str, max_bytes: usize) -> Result<Self, EditorError> {
         if json.len() > max_bytes {
@@ -261,6 +262,7 @@ mod tests {
             spatial: false,
             near: 1.,
             far: 5.,
+            reverb_send: 1.0,
         };
         scene.insert_component(owner, source.clone()).unwrap();
         let mut inputs = ImportInputs::new(1, 4);

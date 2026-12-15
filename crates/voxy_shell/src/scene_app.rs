@@ -407,26 +407,7 @@ impl SceneApp {
             r.world_transform.update_motion(r.host.queue(), motion)?;
             r.last_world_motion = Some(motion);
         }
-        let overlay_vp = SceneCamera {
-            eye: Vec3::Z,
-            target: Vec3::ZERO,
-            up: Vec3::Y,
-            projection: SceneProjection::Orthographic {
-                left: 0.0,
-                right: size.width as f32,
-                bottom: 0.0,
-                top: size.height as f32,
-                near: 0.0,
-                far: 2.0,
-            },
-        }
-        .view_projection()?;
-        let model = Mat4::from_scale_rotation_translation(
-            Vec3::new(160.0, 64.0, 1.0),
-            Quat::IDENTITY,
-            Vec3::new(110.0, size.height as f32 - 60.0, 0.0),
-        );
-        let overlay_mvp = overlay_vp * model;
+        let overlay_mvp = framing::overlay(window, size)?;
         if r.last_overlay_mvp != Some(overlay_mvp) {
             r.overlay_transform.update(r.host.queue(), overlay_mvp)?;
             r.last_overlay_mvp = Some(overlay_mvp);
@@ -638,4 +619,5 @@ fn set_title_if_changed(window: &Window, last_title: &mut String, title: String)
 
 mod demo_input;
 mod events;
+mod framing;
 mod init;

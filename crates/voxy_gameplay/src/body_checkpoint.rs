@@ -1,0 +1,261 @@
+//! Ordinary scene transforms store f32 translations and rotations. Resuming
+//! integration from those rounded centres and velocities changes contact times.
+//! Keep the f64 bits of every dynamic part, including runtime material/mass
+//! edits and dynamic-sphere angular state. Version one contained one velocity
+//! per owner and is still accepted on an explicitly v1 read. Version two stored
+//! exact linear state only; version three adds angular velocity and orientation
+//! for spherical bodies.
+
+use crate::GameplayError;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use voxy_scene::{NodeId, ObjectId, SceneGraph};
+
+/// A save contains both the scene and the solver. Accept exactly the position
+/// the scene writer would have published, including subpixel precise roots.
+pub(super) fn check_position<const N: usize>(
+    scene: &SceneGraph,
+    owner: NodeId,
+    center: [f64; N],
+) -> Result<(), GameplayError> {
+    let expected = scene.local_translation_f64(owner)?.to_array();
+    let precise = scene.precise_translation_bits(owner)?.is_some();
+    for (actual, expected) in center.into_iter().zip(expected) {
+        let published = if precise {
+            actual
+        } else {
+            f64::from(actual as f32)
+        };
+        if published != expected {
+            return Err("saved body position differs from the scene transform".into());
+        }
+    }
+    Ok(())
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub(super) enum SavedBody<Bits, Velocity> {
+    Exact {
+        owner: ObjectId,
+        parts: Vec<Motion<Bits>>,
+    },
+    Legacy {
+        owner: ObjectId,
+        velocity: Velocity,
+        #[serde(default)]
+        sleeping: bool,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Motion<T> {
+    center: T,
+    velocity: T,
+    mass: u64,
+    friction: u64,
+    restitution: u64,
+    sleeping: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    angular_velocity: Option<[u64; 3]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    orientation: Option<[u64; 4]>,
+}
+
+type Exact<const N: usize> = Motion<[u64; N]>;
+pub(super) type Record<const N: usize> = SavedBody<[u64; N], [f32; N]>;
+
+pub(super) trait Dynamic<const N: usize>: Copy {
+    /// Whether this body family carries angular velocity and orientation bits.
+    const ANGULAR: bool = false;
+    fn snapshot(self) -> Exact<N>;
+    fn restore(&mut self, state: &Exact<N>);
+}
+
+macro_rules! dynamic_body {
+    ($body:ty, $dimension:literal) => {
+        impl Dynamic<$dimension> for $body {
+            fn snapshot(self) -> Exact<$dimension> {
+                Motion {
+                    center: self.center.map(f64::to_bits),
+                    velocity: self.velocity.map(f64::to_bits),
+                    mass: self.mass.to_bits(),
+                    friction: self.friction.to_bits(),
+                    restitution: self.restitution.to_bits(),
+                    sleeping: self.sleeping,
+                    angular_velocity: None,
+                    orientation: None,
+                }
+            }
+
+            fn restore(&mut self, state: &Exact<$dimension>) {
+                self.center = state.center.map(f64::from_bits);
+                self.velocity = state.velocity.map(f64::from_bits);
+                self.mass = f64::from_bits(state.mass);
+                self.friction = f64::from_bits(state.friction);
+                self.restitution = f64::from_bits(state.restitution);
+                self.sleeping = state.sleeping;
+            }
+        }
+    };
+}
+
+dynamic_body!(physics::rigid_2d::Body2D, 2);
+dynamic_body!(physics::rigid_3d::Body3D, 3);
+dynamic_body!(physics::capsule_3d::CapsuleBody3D, 3);
+
+impl Dynamic<3> for physics::sphere_3d::SphereBody3D {
+    const ANGULAR: bool = true;
+
+    fn snapshot(self) -> Exact<3> {
+        Motion {
+            center: self.center.map(f64::to_bits),
+            velocity: self.velocity.map(f64::to_bits),
+            mass: self.mass.to_bits(),
+            friction: self.friction.to_bits(),
+            restitution: self.restitution.to_bits(),
+            sleeping: self.sleeping,
+            angular_velocity: Some(self.angular_velocity.map(f64::to_bits)),
+            orientation: Some(self.orientation.map(f64::to_bits)),
+        }
+    }
+
+    fn restore(&mut self, state: &Exact<3>) {
+        self.center = state.center.map(f64::from_bits);
+        self.velocity = state.velocity.map(f64::from_bits);
+        self.mass = f64::from_bits(state.mass);
+        self.friction = f64::from_bits(state.friction);
+        self.restitution = f64::from_bits(state.restitution);
+        self.sleeping = state.sleeping;
+        match (state.angular_velocity, state.orientation) {
+            (Some(velocity), Some(orientation)) => {
+                self.angular_velocity = velocity.map(f64::from_bits);
+                self.orientation = orientation.map(f64::from_bits);
+            }
+            // Legacy v1/v2 records predate sphere rotation: restore the
+            // stable non-rotating state.
+            _ => {
+                self.angular_velocity = [0.0; 3];
+                self.orientation = [0.0, 0.0, 0.0, 1.0];
+            }
+        }
+    }
+}
+
+impl<const N: usize> Exact<N> {
+    fn angular_present(&self) -> bool {
+        self.angular_velocity.is_some() || self.orientation.is_some()
+    }
+
+    fn valid_angular(&self) -> bool {
+        match (self.angular_velocity, self.orientation) {
+            (None, None) => true,
+            (Some(velocity), Some(orientation)) if N == 3 => {
+                velocity.iter().all(|&bits| {
+                    let value = f64::from_bits(bits);
+                    value.is_finite() && (value as f32).is_finite()
+                }) && physics::sphere_3d::is_unit_orientation(orientation.map(f64::from_bits))
+            }
+            _ => false,
+        }
+    }
+
+    fn validate(&self) -> Result<(), GameplayError> {
+        let mass = f64::from_bits(self.mass);
+        let friction = f64::from_bits(self.friction);
+        if self
+            .center
+            .iter()
+            .chain(&self.velocity)
+            .any(|&v| !(f64::from_bits(v) as f32).is_finite())
+            || !mass.is_finite()
+            || mass <= 0.
+            || !mass.recip().is_finite()
+            || !friction.is_finite()
+            || friction < 0.
+            || !(0. ..=1.).contains(&f64::from_bits(self.restitution))
+            || !self.valid_angular()
+        {
+            return Err("invalid rigid body checkpoint state".into());
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn capture<const N: usize, B: Dynamic<N>>(
+    bodies: impl Iterator<Item = (NodeId, B)>,
+    identify: &impl Fn(NodeId) -> Option<ObjectId>,
+) -> Result<Vec<Record<N>>, GameplayError> {
+    let mut groups = BTreeMap::<ObjectId, (NodeId, Vec<Exact<N>>)>::new();
+    for (node, body) in bodies {
+        let owner = identify(node).ok_or("unidentified physics body")?;
+        let (first, parts) = groups.entry(owner).or_insert_with(|| (node, Vec::new()));
+        if *first != node {
+            return Err("duplicate rigid body identity".into());
+        }
+        let state = body.snapshot();
+        state.validate()?;
+        parts.push(state);
+    }
+    Ok(groups
+        .into_iter()
+        .map(|(owner, (_, parts))| SavedBody::Exact { owner, parts })
+        .collect())
+}
+
+/// Resolve and stage every owner. Callers swap in the returned bodies only
+/// after all shape families pass, so a bad capsule cannot update a box.
+pub(super) fn prepare<const N: usize, B: Dynamic<N>>(
+    version: u32,
+    records: &[Record<N>],
+    bodies: impl Iterator<Item = (NodeId, B)>,
+    resolve: &impl Fn(&ObjectId) -> Option<NodeId>,
+) -> Result<Vec<B>, GameplayError> {
+    if !matches!(version, 1..=3) || (version == 3 && N != 3) {
+        return Err("unsupported rigid body checkpoint version".into());
+    }
+    let mut grouped = BTreeMap::<NodeId, Vec<usize>>::new();
+    let mut staged = Vec::new();
+    for (node, body) in bodies {
+        grouped.entry(node).or_default().push(staged.len());
+        staged.push(body);
+    }
+    if grouped.len() != records.len() {
+        return Err("rigid body checkpoint count mismatch".into());
+    }
+    for record in records {
+        let (SavedBody::Exact { owner, .. } | SavedBody::Legacy { owner, .. }) = record;
+        let node = resolve(owner).ok_or("unresolved physics owner")?;
+        let indices = grouped
+            .remove(&node)
+            .ok_or("missing or duplicate physics owner")?;
+        match record {
+            SavedBody::Exact { parts, .. } if version >= 2 && indices.len() == parts.len() => {
+                for (&index, part) in indices.iter().zip(parts) {
+                    let angular = part.angular_present();
+                    if (version == 2 && angular) || (version == 3 && angular != B::ANGULAR) {
+                        return Err("rigid body checkpoint layout mismatch".into());
+                    }
+                    part.validate()?;
+                    staged[index].restore(part);
+                }
+            }
+            SavedBody::Legacy {
+                velocity, sleeping, ..
+            } if version == 1 => {
+                for index in indices {
+                    let mut state = staged[index].snapshot();
+                    state.velocity = velocity.map(|v| f64::from(v).to_bits());
+                    state.sleeping = *sleeping;
+                    state.angular_velocity = None;
+                    state.orientation = None;
+                    state.validate()?;
+                    staged[index].restore(&state);
+                }
+            }
+            _ => return Err("rigid body checkpoint layout mismatch".into()),
+        }
+    }
+    Ok(staged)
+}

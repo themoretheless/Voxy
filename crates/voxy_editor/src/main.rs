@@ -2,6 +2,7 @@
 use voxy_editor::{ModelSource, ViewportMode, run_model_viewport_with_scene};
 #[cfg(target_os = "macos")]
 mod project_picker;
+mod replay_cli;
 
 #[expect(
     clippy::too_many_lines,
@@ -14,13 +15,66 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if let Some(package) = embedded_game_package()? {
                 return voxy_editor::run_packaged_game(&package, ViewportMode::Game);
             }
-            #[cfg(target_os = "macos")]
-            {
-                if let Some(path) = project_picker::choose()? {
-                    return open_project(&path, ViewportMode::Interactive);
+            #[cfg(feature = "project-browser")]
+            return voxy_editor::run_project_browser(None);
+            #[cfg(all(target_os = "macos", not(feature = "project-browser")))]
+            return native_picker();
+        }
+        #[cfg(feature = "project-browser")]
+        [flag, options @ ..] if flag == "--rust-game" => {
+            let (path, capture) = match options {
+                [] => (None, None),
+                [path] => (Some(path), None),
+                [key, file] if key == "--capture" => (None, Some(file.into())),
+                [path, key, file] if key == "--capture" => (Some(path), Some(file.into())),
+                _ => return Err("expected --rust-game [PROJECT] [--capture IMAGE.png]".into()),
+            };
+            return voxy_editor::run_rust_game_workspace(path.map(std::path::Path::new), capture);
+        }
+        #[cfg(feature = "project-browser")]
+        [flag, project, options @ ..] if flag == "--animation-graph" => {
+            let (mut file, mut preview, mut capture) = (None, None, None);
+            for pair in options.chunks(2) {
+                match pair {
+                    [key, value] if key == "--capture" && capture.is_none() => {
+                        capture = Some(value.into());
+                    }
+                    [key, value] if key == "--preview" && preview.is_none() => {
+                        preview = Some(value.as_str());
+                    }
+                    [key, value] if key == "--machine" && file.is_none() => {
+                        file = Some(value.as_str());
+                    }
+                    _ => return Err(
+                        "expected [--machine FILE.json] [--preview MODEL_ID] [--capture IMAGE.png]"
+                            .into(),
+                    ),
                 }
-                return Ok(());
             }
+            return voxy_editor::run_animation_graph(
+                std::path::Path::new(project),
+                file,
+                preview,
+                capture,
+            );
+        }
+        #[cfg(feature = "project-browser")]
+        [flag] if flag == "--projects" => return voxy_editor::run_project_browser(None),
+        #[cfg(feature = "project-browser")]
+        [flag, capture, path] if flag == "--projects" && capture == "--capture" => {
+            return voxy_editor::run_project_browser(Some(path.into()));
+        }
+        #[cfg(target_os = "macos")]
+        [flag] if flag == "--native-picker" => return native_picker(),
+        #[cfg(feature = "project-browser")]
+        [flag, path, name, arg, id] if flag == "--create-project" && arg == "--template" => {
+            let template = voxy_editor::project::Template::ALL
+                .into_iter()
+                .find(|t| t.id() == id)
+                .ok_or("expected sky-relay, river-run or atelier")?;
+            let file = template.create(std::path::Path::new(path), name)?;
+            println!("Created {}", file.display());
+            return Ok(());
         }
         [flag]
             if matches!(
@@ -38,6 +92,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return voxy_editor::run_packaged_game(&package, mode);
         }
         [flag] if flag == "--help" || flag == "-h" => {
+            #[cfg(feature = "project-browser")]
+            println!(
+                "Desktop projects\n  --projects [--capture IMAGE.png]\n  --rust-game [PROJECT] [--capture IMAGE.png]\n  --animation-graph PROJECT [--machine FILE.json] [--preview MODEL_ID] [--capture IMAGE.png]\n  --create-project DIRECTORY NAME --template sky-relay|river-run|atelier"
+            );
+            #[cfg(target_os = "macos")]
+            println!("  --native-picker");
             println!(
                 "Voxy editor\n\
                  Headless project commands:\n\
@@ -45,6 +105,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                    --validate-project PROJECT\n\
                    --rename-project PROJECT NAME\n\
                    --build-project PROJECT OUTPUT\n\
+                   --bundle-package GAME.vpak NEW_DIRECTORY (NEW_GAME.app on macOS)\n\
+                   --project PROJECT --replay FILE.json [--load SLOT] [--save NEW_SLOT] [--frame-report REPORT.json [--msaa4] [--frame-png NEW.png]]\n\
+                   --package PACKAGE --replay FILE.json [--load SLOT] [--save NEW_SLOT] [--frame-report REPORT.json [--msaa4] [--frame-png NEW.png]]\n\
+                   --project PROJECT --import-slot SLOT NEW.voxyedr\n\
+                   --project PROJECT --export-slot SNAPSHOT.voxyedr NEW_SLOT\n\
+                   --package PACKAGE --export-slot SNAPSHOT.voxyedr NEW_SLOT\n\
                    --project PROJECT --game-check\n\
                    --package PACKAGE --game-check\n\
                  Native editor/game commands (open windows):\n\
@@ -53,6 +119,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                    --manifest MANIFEST ASSET [--scene SCENE]"
             );
             return Ok(());
+        }
+        [kind, path, operation, input, output]
+            if (kind == "--project" && operation == "--import-slot")
+                || (matches!(kind.as_str(), "--project" | "--package")
+                    && operation == "--export-slot") =>
+        {
+            return replay_cli::convert(kind, path, operation, input, output);
+        }
+        [kind, path, flag, trace, options @ ..]
+            if matches!(kind.as_str(), "--project" | "--package") && flag == "--replay" =>
+        {
+            return replay_cli::run(kind, path, trace, options);
         }
         [command, path, name] if command == "--rename-project" => {
             let registry = voxy_editor::editor_component_registry()?;
@@ -66,6 +144,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [command, directory, name] if command == "--create-project" => {
             let path = voxy_editor::project::create(std::path::Path::new(directory), name)?;
             println!("Created {}", path.display());
+            return Ok(());
+        }
+        [command, path, output] if command == "--bundle-package" => {
+            let binary = voxy_editor::bundle_package(
+                std::path::Path::new(path),
+                std::path::Path::new(output),
+            )?;
+            println!("Created {}", binary.display());
             return Ok(());
         }
         [command, path, output] if command == "--build-project" => {
@@ -105,6 +191,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         [command, path] if command == "--validate-project" => {
             let registry = voxy_editor::editor_component_registry()?;
             let project = voxy_editor::project::open(std::path::Path::new(path), &registry)?;
+            let loaded = project.scene.load(&registry, 4096)?;
+            project.validate_model_graphs(&loaded.graph)?;
             println!(
                 "Validated project {:?}: {} scene objects",
                 project.descriptor.name,
@@ -189,6 +277,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     run_model_viewport_with_scene(&source, mode, scene.as_deref())
+}
+
+#[cfg(target_os = "macos")]
+fn native_picker() -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(path) = project_picker::choose()? {
+        return open_project(&path, ViewportMode::Interactive);
+    }
+    Ok(())
 }
 
 fn open_project(

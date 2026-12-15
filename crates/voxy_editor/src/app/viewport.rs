@@ -5,6 +5,9 @@
 
 use crate::*;
 
+#[path = "viewport/panels.rs"]
+mod panel_frame;
+
 impl App {
     pub(crate) fn draw(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.draw_frame(None)
@@ -65,18 +68,45 @@ impl App {
         let build_label = self.build_label();
         let package_run_label = self.package_run_label();
         let load_status = self.editor_file_status();
+        let tools = panels::ToolState {
+            mode: self.gizmo_mode,
+            can_undo: self
+                .authoring
+                .history
+                .as_ref()
+                .is_some_and(|h| h.undo_len() > 0),
+            can_redo: self
+                .authoring
+                .history
+                .as_ref()
+                .is_some_and(|h| h.redo_len() > 0),
+            saved: build_label.is_some() && self.scene_matches_save(),
+            #[cfg(feature = "project-browser")]
+            graph_available: self.build.player.is_some() && self.build.compiled.is_none(),
+            has_light: self
+                .scene
+                .active_components::<crate::DirectionalLight>()
+                .next()
+                .is_some(),
+            grid: self.grid_visible,
+            navmesh: self.navmesh_visible,
+            snap: self.gizmo_snap.enabled,
+            perspective: self.camera.perspective,
+        };
         if let Some(panels) = &mut self.panels
-            && (panels.load_status != load_status
+            && (panels.tools != tools
+                || panels.load_status != load_status
                 || panels.build_label != build_label
                 || panels.package_run_label != package_run_label)
         {
+            panels.tools = tools;
             panels.load_status = load_status;
             panels.build_label = build_label;
             panels.package_run_label = package_run_label;
             panels.invalidate_presentation();
             self.panel_cache = None;
         }
-        if offscreen.is_none() && !self.restore_play_frozen() {
+        if offscreen.is_none() && self.replay_viewport.is_none() && !self.restore_play_frozen() {
             let elapsed = self.play.simulation_time.elapsed().as_secs_f64();
             self.play.simulation_time = Instant::now();
             self.advance_game(elapsed)?;
@@ -104,6 +134,13 @@ impl App {
                 render_world,
             )?;
             self.extraction.refresh_scoped_with(access, render_world)?;
+            if !styles.fog.is_empty() {
+                // Picking, gizmos and both panes must use the drawn projection.
+                self.camera.legacy = false;
+                if let Some(other) = &mut self.secondary_camera {
+                    other.legacy = false;
+                }
+            }
             self.frame_styles = Some(styles);
             Ok::<(), EditorError>(())
         })?;
@@ -112,9 +149,6 @@ impl App {
         // The staged restore accounts for retained geometry, including the
         // editor panel. Keep its last mesh alive while GPU/audio admission runs.
         let ui_start = Instant::now();
-        if !self.editor_load_holds_gpu_inventory() {
-            self.update_editor_panels_for_frame()?;
-        }
         let viewport = offscreen.as_ref().map_or_else(
             || {
                 self.window.as_ref().map_or([1, 1], |window| {
@@ -127,12 +161,36 @@ impl App {
                 [size.width, size.height]
             },
         );
+        self.check_fog_preview(viewport, offscreen.is_none())?;
+        let panels_visible = self.editor_panels_visible();
+        self.sync_navmesh_overlay(panels_visible)?;
+        let designing_ui = self.designing_ui();
+        if !self.editor_load_holds_gpu_inventory() {
+            // Reuse the native editor mesh on live captures. Rebuilding here
+            // would revoke the presented hit regions without a window ACK.
+            if panels_visible && (offscreen.is_none() || self.window.is_none()) {
+                self.update_editor_panels_for_frame()?;
+            }
+            self.update_rebind_geometry()?;
+        }
+        // A scaled capture of a live window reuses the native HUD layout.
+        // Reflowing to the capture resolution would invalidate input and focus.
+        let hud = if self.window.is_some() {
+            self.window_hud_area()
+        } else {
+            self.hud_area(Vec2::new(viewport[0] as f32, viewport[1] as f32))
+        };
         if let Some(graphics) = &mut self.graphics {
-            if self.play.playing.is_some() || self.standalone || self.restore_barrier.is_some() {
+            hud.prepare(graphics)?;
+            if self.play.playing.is_some()
+                || self.standalone
+                || self.restore_barrier.is_some()
+                || designing_ui
+            {
                 if let Err(error) = self.ui_live.poll(
                     &self.scene,
                     &self.authoring.authoring_project,
-                    [viewport[0] as f32, viewport[1] as f32],
+                    hud.size.to_array(),
                     graphics,
                 ) {
                     eprintln!("GAME UI publication retained previous resources: {error}");
@@ -153,7 +211,10 @@ impl App {
             self.poll_restore_barrier(|node| identities.get(&node).cloned())?;
         }
         self.update_ui_focus_ring()?;
-        self.update_ui_runtime_text()?;
+        self.update_ui_tooltip(hud.size.to_array())?;
+        self.update_ui_runtime_frame()?;
+        self.publish_accessibility();
+        self.poll_accessibility_actions()?;
         frame_timing.ui_layout_us =
             u64::try_from(ui_start.elapsed().as_micros()).unwrap_or(u64::MAX);
         self.poll_snapshot_save_command();
@@ -176,10 +237,28 @@ impl App {
                     .ok_or("missing second camera")?
             };
             let size = Vec2::new(region[2] as f32, region[3] as f32);
-            views.push((id, region, camera.matrix(size)?, camera.scene_camera(size)?));
+            let lod_camera = camera.scene_camera(size)?;
+            views.push((id, region, camera.matrix(size)?, lod_camera));
         }
         if views.is_empty() {
             return Ok(());
+        }
+        let mut particle_meshes = Vec::new();
+        if let Some(system) = self
+            .play
+            .particles
+            .as_ref()
+            .filter(|particles| !particles.is_empty())
+        {
+            for (_, region, view_projection, _) in &views {
+                if let Some(mesh) = super::particles::build_mesh(
+                    system.particles(),
+                    *view_projection,
+                    Vec2::new(region[2] as f32, region[3] as f32),
+                )? {
+                    particle_meshes.push(mesh);
+                }
+            }
         }
         let animation_requests = self.collect_animation_requests(styles);
         let optical_particles = if !self.msaa4 && views.iter().any(|v| v.3.is_some()) {
@@ -214,6 +293,22 @@ impl App {
             .filter_map(|idx| self.instances.get(idx).copied())
             .collect();
         if let Some(graphics) = &mut self.graphics {
+            let grid_visible = panels_visible
+                && self.grid_visible
+                && self.play.playing.is_none()
+                && !self.standalone
+                && self.build.project.is_some()
+                && !self.instances.is_empty()
+                && styles.fog.is_empty();
+            graphics
+                .grids
+                .retain(|&id, _| grid_visible && views.iter().any(|v| v.0 == id && v.3.is_some()));
+            graphics.particle_geometries.clear();
+            for mesh in &particle_meshes {
+                graphics
+                    .particle_geometries
+                    .push(graphics.renderer.upload_mesh(&graphics.device, mesh)?);
+            }
             if selected_trigger.is_none()
                 || (graphics.trigger_outline.is_some()
                     && graphics.geometry_bytes() > graphics.residency_cache.geometry_budget)
@@ -341,7 +436,8 @@ impl App {
                     .iter()
                     .find(|instance| instance.owner == *node)
             });
-            let gizmo_origin = if self.play.playing.is_none()
+            let gizmo_origin = if !designing_ui
+                && self.play.playing.is_none()
                 && !self.standalone
                 && let Some(&owner) = self.instances.get(self.selected)
                 && self.scene.active_in_hierarchy(owner)?
@@ -416,9 +512,11 @@ impl App {
             }
             graphics.animated_models.evict_unused_lod();
             let lod_us = lod_start.map_or(0., |start| start.elapsed().as_secs_f64() * 1e6);
+            let mut receives_light = false;
             let mut requirements =
                 Vec::with_capacity(views.len() * self.extraction.instances().len());
             for &(view, region, view_projection, lod_camera) in &views {
+                graphics.update_navmesh_overlay_transform(view, view_projection)?;
                 if graphics.liquid_geometry.is_some() {
                     let transform = match graphics.liquid_transforms.entry(view) {
                         std::collections::btree_map::Entry::Occupied(e) => e.into_mut(),
@@ -446,23 +544,17 @@ impl App {
                         .get(&instance.owner)
                         .copied()
                         .unwrap_or_default();
-                    let light =
-                        styles
-                            .light
-                            .filter(|_| material.lit)
-                            .map_or([0., 0., 1., 0.], |light| {
-                                [
-                                    light.direction[0],
-                                    light.direction[1],
-                                    light.direction[2],
-                                    light.intensity,
-                                ]
-                            });
+                    let light = material.direct_light(styles.light);
+                    receives_light |= light[3] > 0.;
                     transform.update_scene_material(
                         &graphics.queue,
                         instance.world,
                         material.tint,
                         light,
+                    )?;
+                    transform.update_scene_light_color(
+                        &graphics.queue,
+                        material.light_color(styles.light),
                     )?;
                     if !styles.parts.contains_key(&instance.owner) {
                         requirements.push(gpu_model::LodViewRequest {
@@ -528,12 +620,58 @@ impl App {
             }
             graphics.lod_pending = pending;
             graphics.residency_cache.geometry_live = live;
+            let mut decal_meshes = Vec::new();
+            for &(view, _, _, ref camera) in &views {
+                let eye = camera.as_ref().map(|camera| camera.eye);
+                if let Some(mesh) =
+                    super::decals::build_mesh(&self.scene, self.play.decals.as_ref(), eye)?
+                {
+                    decal_meshes.push((view, mesh));
+                }
+            }
+            graphics.decal_geometries.clear();
+            for (view, mesh) in &decal_meshes {
+                let mut geometry = graphics.renderer.upload_mesh(&graphics.device, mesh)?;
+                geometry.set_depth_mode(voxy_render::SceneDepthMode::Transparent);
+                graphics.decal_geometries.insert(*view, geometry);
+            }
+            for &(view, _, view_projection, _) in &views {
+                if !graphics.decal_geometries.contains_key(&view) {
+                    continue;
+                }
+                if !graphics.decal_transforms.contains_key(&view) {
+                    graphics.decal_transforms.insert(
+                        view,
+                        graphics
+                            .renderer
+                            .create_transform(&graphics.device, Mat4::IDENTITY)?,
+                    );
+                }
+                if let Some(transform) = graphics.decal_transforms.get_mut(&view) {
+                    transform.update(&graphics.queue, view_projection)?;
+                }
+            }
+            if grid_visible {
+                for &(view, region, projection, camera) in &views {
+                    if let Some(camera) = camera {
+                        graphics.prepare_grid(view, camera, projection, [region[2], region[3]])?;
+                    }
+                }
+            }
             let mut view_draws = Vec::with_capacity(views.len());
             let mut view_casters = Vec::with_capacity(views.len());
             let mut gpu_caster_draws = 0;
             let mut gpu_caster_owners = Vec::new();
             for &(view, region, _, lod_camera) in &views {
-                let mut draws = Vec::with_capacity(self.extraction.instances().len() + 2);
+                let mut draws = Vec::with_capacity(self.extraction.instances().len() + 3);
+                if let Some(grid) = graphics.grids.get(&view) {
+                    draws.push(SceneDraw {
+                        geometry: &grid.geometry,
+                        texture: &graphics.texture,
+                        transform: &graphics.panel_transform,
+                        overlay: false,
+                    });
+                }
                 let mut casters = Vec::new();
                 for instance in self.extraction.instances() {
                     if let Some(geometries) = graphics
@@ -635,7 +773,17 @@ impl App {
                         });
                     }
                 }
-                if !self.standalone {
+                if let Some(geometry) = &graphics.navmesh_geometry
+                    && let Some(transform) = graphics.navmesh_transforms.get(&view)
+                {
+                    draws.push(SceneDraw {
+                        geometry,
+                        texture: &graphics.texture,
+                        transform,
+                        overlay: true,
+                    });
+                }
+                if !self.standalone && self.play.playing.is_none() {
                     for instance in self.extraction.instances() {
                         if !selected_owners.contains(&instance.owner) {
                             continue;
@@ -700,27 +848,53 @@ impl App {
                         overlay: false,
                     });
                 }
+                if let Some(geometry) = graphics.decal_geometries.get(&view)
+                    && let Some(transform) = graphics.decal_transforms.get(&view)
+                {
+                    draws.push(SceneDraw {
+                        geometry,
+                        texture: &graphics.texture,
+                        transform,
+                        overlay: false,
+                    });
+                }
                 view_draws.push(draws);
                 view_casters.push(casters);
             }
             let mut overlays = Vec::new();
-            for ui in graphics
-                .ui_draws
+            let game_ui = if graphics.ui_runtime_frame_key.is_some() {
+                &graphics.ui_runtime_frame
+            } else {
+                &graphics.ui_draws
+            };
+            for ui in game_ui
                 .iter()
-                .chain(graphics.ui_runtime_text.iter())
                 .chain(graphics.ui_focus.iter())
+                .chain(graphics.ui_tooltip.iter())
             {
                 if styles.ui_owners.contains(&ui.owner) {
                     overlays.push(SceneDraw {
                         geometry: &ui.geometry,
                         texture: ui.texture.as_deref().unwrap_or(&graphics.texture),
-                        transform: &graphics.panel_transform,
+                        transform: graphics
+                            .hud_transform
+                            .as_ref()
+                            .map_or(&graphics.panel_transform, |(_, transform)| transform),
                         overlay: true,
                     });
                 }
             }
-            if let (Some(geometry), Some(texture)) =
-                (&graphics.panel_geometry, &graphics.panel_texture)
+            for geometry in &graphics.particle_geometries {
+                overlays.push(SceneDraw {
+                    geometry,
+                    texture: &graphics.texture,
+                    transform: &graphics.panel_transform,
+                    overlay: true,
+                });
+            }
+            if panels_visible
+                && let (Some(geometry), Some(texture)) =
+                    (&graphics.panel_geometry, &graphics.panel_texture)
             {
                 overlays.push(SceneDraw {
                     geometry,
@@ -729,6 +903,49 @@ impl App {
                     overlay: true,
                 });
             }
+            if let (Some(geometry), Some(texture)) =
+                (&graphics.rebind_geometry, &graphics.panel_texture)
+            {
+                overlays.push(SceneDraw {
+                    geometry,
+                    texture,
+                    transform: &graphics.panel_transform,
+                    overlay: true,
+                });
+            }
+            if styles.fog.is_empty()
+                && let Some(fog) = &mut graphics.fog
+                && fog.deactivate(&graphics.device)?
+            {
+                graphics.fog = None;
+            }
+            let direct = styles
+                .shadow
+                .filter(|_| styles.fog.is_empty() && receives_light);
+            if direct.is_some() || graphics.directional.active() {
+                let other = graphics
+                    .geometry_bytes()
+                    .saturating_sub(graphics.directional.allocation_bytes());
+                let budget = graphics
+                    .residency_cache
+                    .geometry_budget
+                    .saturating_sub(other);
+                graphics.directional.prepare(
+                    &graphics.device,
+                    &mut graphics.renderer,
+                    direct,
+                    &view_casters,
+                    budget,
+                )?;
+            }
+            let shadow_passes = if let Some((_, settings)) = direct {
+                graphics
+                    .directional
+                    .passes(&view_casters, settings.light_from_world)?
+            } else {
+                Vec::new()
+            };
+            let caster_count = shadow_passes.iter().map(|pass| pass.draws.len()).sum();
             if let Some(targets) = offscreen.as_ref().filter(|_| styles.fog.is_empty()) {
                 let scene_views: Vec<_> = views
                     .iter()
@@ -744,6 +961,9 @@ impl App {
                         .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                             label: Some("native offscreen viewport frame"),
                         });
+                for pass in &shadow_passes {
+                    pass.map.encode(&mut encoder, &pass.draws)?;
+                }
                 let targets = voxy_render::SceneViewTargets {
                     color: targets.color,
                     depth: targets.depth,
@@ -780,18 +1000,15 @@ impl App {
                     )?;
                 }
                 graphics.queue.submit([encoder.finish()]);
+                graphics
+                    .directional
+                    .submitted(&graphics.queue, caster_count);
                 frame_timing.render_submit_us =
                     u64::try_from(render_prep_start.elapsed().as_micros()).unwrap_or(u64::MAX);
                 return Ok(());
             }
             let draw_count = view_draws.iter().map(Vec::len).sum::<usize>() + overlays.len();
             let present_start = profile_start.map(|_| Instant::now());
-            if styles.fog.is_empty()
-                && let Some(fog) = &mut graphics.fog
-                && fog.deactivate(&graphics.device)?
-            {
-                graphics.fog = None;
-            }
             if offscreen.is_none() && std::env::var_os("VOXY_WINDOW_PIXEL_PROBE").is_some() {
                 if let Some((frame, pixel)) = graphics
                     .host
@@ -822,17 +1039,20 @@ impl App {
                     }
                 }
             }
-            if reload_trace_start.is_some()
-                && let Some(host) = &mut graphics.host
-            {
-                host.measure_surface_acquire();
+            if offscreen.is_none() {
+                if panels_visible
+                    && self.inspector == InspectorMode::Profiler
+                    && !self.window_occluded
+                    && let Some(host) = graphics.host.as_ref()
+                {
+                    self.live_pacing.prepare(host, self.play.playing.is_some());
+                } else {
+                    self.live_pacing.stop();
+                }
             }
             let outcome = if let Some((_, volume, bounds)) = styles.fog.first() {
                 if styles.fog.len() != 1 {
                     return Err("multiple overlapping fog volumes are not yet composed".into());
-                }
-                if self.msaa4 {
-                    return Err("editor fog requires single-sample scene inputs".into());
                 }
                 if !graphics.optical_liquids.is_empty() {
                     return Err("fog/liquid merged optical depth is not yet available".into());
@@ -862,14 +1082,38 @@ impl App {
                     .checked_sub(other)
                     .ok_or("fog scene memory budget exceeded")?;
                 let fog = graphics.fog.as_mut().unwrap();
-                fog.prepare_targets_with_shadow(
+                fog.sampling = voxy_render::scene_fog::FogSampling {
+                    msaa4: self.msaa4,
+                    xray: view_draws.iter().flatten().any(|draw| {
+                        !draw.overlay
+                            && draw.geometry.depth_mode() == voxy_render::SceneDepthMode::Xray
+                    }),
+                };
+                if let Err(error) = fog.prepare_targets_with_shadow(
                     &device,
                     viewport,
                     &views,
                     styles.shadow,
                     view_casters.iter().map(Vec::len).sum(),
                     budget,
-                )?;
+                ) {
+                    if error.is::<fog_draw::FogBudget>()
+                        && offscreen.is_none()
+                        && self.replay_viewport.is_none()
+                        && self.smoke_deadline.is_none()
+                        && fog.release_for_retry(
+                            &device,
+                            viewport,
+                            &views,
+                            styles.shadow.map(|(map, _)| map.resolution),
+                        )?
+                    {
+                        // Redraw on the next event. A skipped frame never advances
+                        // the presentation counter and never publishes a capture.
+                        return Ok(());
+                    }
+                    return Err(error);
+                }
                 if let Some(targets) = &offscreen {
                     let mut encoder =
                         device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -878,7 +1122,7 @@ impl App {
                     if let Err(error) = fog.encode(
                         &device,
                         &mut encoder,
-                        targets.color,
+                        targets.resolve.unwrap_or(targets.color),
                         &graphics.renderer,
                         &views,
                         &view_draws,
@@ -925,7 +1169,10 @@ impl App {
                     fog.discard_unsubmitted();
                 }
                 result?
-            } else if !split || views.len() == 1 {
+            } else if shadow_passes.is_empty()
+                && (!split || views.len() == 1)
+                && (!self.msaa4 || !graphics.optical_liquids.is_empty())
+            {
                 let mut draws = view_draws.pop().ok_or("missing view draws")?;
                 draws.extend(overlays);
                 if let Some(fluid) = graphics.optical_liquids.get(&views[0].0) {
@@ -951,6 +1198,8 @@ impl App {
                         .render_scene(&graphics.renderer, &draws)?
                 }
             } else {
+                // Keep the HUD out of multisample world coverage and blending.
+                // Player and offscreen captures also draw it after color resolve.
                 let scene_views: Vec<_> = views
                     .iter()
                     .zip(&view_draws)
@@ -964,7 +1213,13 @@ impl App {
                         .host
                         .as_mut()
                         .ok_or("missing presentation surface")?
-                        .render_scene_views(&graphics.renderer, &scene_views, &overlays)?
+                        .render_scene_views_with_shadows(
+                            &graphics.renderer,
+                            &scene_views,
+                            &overlays,
+                            &shadow_passes,
+                            None,
+                        )?
                 } else {
                     let fluids: Vec<_> = views
                         .iter()
@@ -977,14 +1232,23 @@ impl App {
                         .host
                         .as_mut()
                         .ok_or("missing presentation surface")?
-                        .render_scene_views_with_fluids(
+                        .render_scene_views_with_fluids_and_shadows(
                             &graphics.renderer,
                             &scene_views,
                             &fluids,
                             &overlays,
+                            &shadow_passes,
                         )?
                 }
             };
+            if offscreen.is_none() && panels_visible && self.inspector == InspectorMode::Profiler {
+                self.live_pacing.observe(outcome, Instant::now());
+            }
+            if matches!(outcome, voxy_render::RenderOutcome::Presented) {
+                graphics
+                    .directional
+                    .submitted(&graphics.queue, caster_count);
+            }
             let acquire_us_recorded = graphics
                 .host
                 .as_ref()
@@ -1021,8 +1285,17 @@ impl App {
                 );
             }
             self.trace.last_outcome = Some(outcome);
+            if let Some(trace) = &mut self.reload_display
+                && let Some(host) = &graphics.host
+            {
+                trace.observe(host, outcome);
+            }
             if let Some(panels) = &mut self.panels {
-                panels.frame_outcome(outcome);
+                if panels_visible {
+                    panels.frame_outcome(outcome);
+                } else if panels.input_ready() {
+                    panels.invalidate_presentation();
+                }
             }
             if outcome == RenderOutcome::Presented {
                 if !styles.fog.is_empty() && self.trace.enabled {
@@ -1077,6 +1350,7 @@ impl App {
                 }
             }
         }
+        self.finish_screenshot();
         Ok(())
     }
 
@@ -1137,210 +1411,17 @@ impl App {
         let size = window.inner_size();
         let size = Vec2::new(size.width as f32, size.height as f32) / scale;
         let cursor = cursor / scale;
-        let (left, right) = panels::side_widths(size);
-        cursor.x >= left && cursor.x < size.x - right && cursor.y >= 0. && cursor.y < size.y
-    }
-
-    #[expect(
-        clippy::too_many_lines,
-        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
-    )]
-    fn update_editor_panels_for_frame(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let Some(window) = &self.window else {
-            return Ok(());
+        let (left, right) = if self.editor_panels_visible() {
+            panels::side_widths(size)
+        } else {
+            (0., 0.)
         };
-        if self.panels.is_none() {
-            return Ok(());
-        }
-        let size = window.inner_size().to_logical::<f32>(window.scale_factor());
-        if size.width <= 0.0 || size.height <= 0.0 {
-            return Ok(());
-        }
-        if self.component_edit.is_some()
-            && (self.field.is_none() || !matches!(self.inspector, InspectorMode::Components(_)))
-        {
-            self.component_edit = None;
-        }
-        let preview_phase = self
-            .authoring
-            .animation_preview
-            .as_ref()
-            .filter(|preview| self.instances.get(self.selected) == Some(&preview.owner))
-            .map(|preview| preview.phase);
-        let retarget_draft = self.retarget_draft.is_some();
-        let bone_picker_page = self
-            .retarget_picker
-            .as_ref()
-            .map(|picker| (picker.choices.len(), picker.page));
-        let texture_has_image = self
-            .instances
-            .get(self.selected)
-            .and_then(|node| {
-                let model = self
-                    .scene
-                    .component::<ModelInstance>(*node)
-                    .ok()
-                    .flatten()?;
-                let asset = self.catalog.snapshot(&model.asset)?;
-                let part = self.scene.component::<ModelPart>(*node).ok().flatten()?;
-                asset.value().nodes.get(part.node as usize)?.image
-            })
-            .is_some();
-        let (focused, deleted_page) = self.panels.as_ref().map_or((None, 0), |panels| {
-            (panels.focus.focused(), panels.deleted_page)
-        });
-        let profiler =
-            (self.inspector == InspectorMode::Profiler).then(|| self.capture_profiler_snapshot());
-        let mut key = PanelRevisionKey {
-            scene_id: self.scene.identity(),
-            scene_token: self.scene.change_token(),
-            history_doc_ptr: self
-                .authoring
-                .history
-                .as_ref()
-                .map_or(0, |history| std::ptr::from_ref(history.current()) as usize),
-            retarget_draft,
-            bone_picker_page,
-            preview_phase_bits: preview_phase.map(f64::to_bits),
-            deleted_page,
-            focused,
-            selected: self.selected,
-            extra_selected: self.extra_selected.clone(),
-            size_bits: [size.width.to_bits(), size.height.to_bits()],
-            playing: self.play.playing.is_some(),
-            inspector: self.inspector,
-            profiler,
-            texture_has_image,
-            resource_notice: self.selected_model_notice(),
-            prefab_choice: self
-                .authoring
-                .prefab_assets
-                .get(self.authoring.prefab_choice)
-                .cloned(),
-            import_config: self.active_import_config(),
-            field: self.field.clone(),
-            scroll: self.tree_scroll,
-            parenting: self.parenting.is_some(),
-            follow_pick: self.follow_pick.as_ref().map(|pick| pick.key),
+        let top = if self.editor_panels_visible() {
+            self.editor_toolbar_height(size)
+        } else {
+            0.
         };
-        if self.panel_cache.as_ref() != Some(&key) {
-            let document = self.panel_document()?;
-            self.reconcile_component_edit(&document)?;
-            key.field.clone_from(&self.field);
-            key.inspector = self.inspector;
-            let bone_picker = self
-                .retarget_picker
-                .as_ref()
-                .map(|p| (p.choices.clone(), p.page));
-            let overrides = self.prefab_overridden_fields(&document)?;
-            let collection_resets = self.prefab_collection_resets(&document)?;
-            let order_resets = self.prefab_collection_order_resets(&document)?;
-            let deleted_items = self.prefab_collection_deleted_items(&document)?;
-            let deleted_resets = deleted_items.keys().copied().collect();
-            let texture_label = if texture_has_image {
-                "Texture: PNG/JPEG"
-            } else {
-                "Texture: none"
-            };
-            let prefab_label = key
-                .prefab_choice
-                .as_ref()
-                .map_or_else(|| "Prefab: none".into(), |id| format!("Prefab: {}", id.0));
-            let panels = self.panels.as_mut().ok_or("missing panels")?;
-            panels.preview_phase = preview_phase;
-            panels.retarget_draft = retarget_draft;
-            panels.bone_picker = bone_picker;
-            panels.collection_deleted_resets = deleted_resets;
-            panels.collection_deleted_items = deleted_items;
-            panels.collection_order_resets = order_resets;
-            panels.collection_resets = collection_resets;
-            panels.overridden_fields = overrides;
-            panels.extra_selected.clone_from(&key.extra_selected);
-            panels.follow_pick = key.follow_pick;
-            if let Some(pick) = &self.follow_pick {
-                panels.pick_title = pick.purpose.title();
-            }
-            panels.resource_notice.clone_from(&key.resource_notice);
-            panels.profiler.clone_from(&key.profiler);
-            panels.model_import_config = match key.import_config {
-                Some(crate::audio_settings::ActiveImportConfig::Model(cfg)) => Some(cfg),
-                _ => None,
-            };
-            let audio_import_cfg = match key.import_config {
-                Some(crate::audio_settings::ActiveImportConfig::Audio(cfg)) => Some(cfg),
-                _ => None,
-            };
-            let mesh = panels.build(
-                &document,
-                key.selected,
-                Vec2::new(size.width, size.height),
-                key.playing,
-                key.field.as_ref().map(|(id, text)| (*id, text.as_str())),
-                key.scroll,
-                key.parenting,
-                key.inspector,
-                texture_label,
-                &prefab_label,
-                audio_import_cfg,
-            )?;
-            if let Some(graphics) = &mut self.graphics {
-                graphics.panel_geometry =
-                    Some(graphics.renderer.upload_mesh(&graphics.device, &mesh)?);
-            }
-            self.panel_cache = Some(key);
-        }
-        Ok(())
-    }
-
-    fn update_ui_focus_ring(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        let ring = self
-            .ui_live
-            .focus_snapshot()
-            .and_then(|snapshot| self.game_ui_input.focus_ring(snapshot));
-        let Some(graphics) = &mut self.graphics else {
-            return Ok(());
-        };
-        graphics.residency_cache.geometry_live = graphics.geometry_bytes();
-        let deferred = ring.as_ref().is_some_and(|ring| {
-            graphics
-                .ui_focus_deferred
-                .as_ref()
-                .is_some_and(|(prior, state)| {
-                    prior == ring && *state == graphics.residency_cache.state()
-                })
-        });
-        if graphics.ui_focus_key != ring && !deferred {
-            if let Some(ring) = &ring {
-                let mesh = ring.mesh()?;
-                graphics.residency_cache.geometry_live = graphics.geometry_bytes();
-                match ui_live::upload_on(
-                    &graphics.renderer,
-                    &graphics.device,
-                    &graphics.queue,
-                    &mut graphics.residency_cache,
-                    &[mesh],
-                ) {
-                    Ok(draws) => {
-                        graphics.ui_focus = draws;
-                        graphics.ui_focus_key = Some(ring.clone());
-                        graphics.ui_focus_deferred = None;
-                    }
-                    Err(error) => {
-                        graphics.ui_focus.clear();
-                        graphics.ui_focus_key = None;
-                        graphics.residency_cache.geometry_live = graphics.geometry_bytes();
-                        graphics.ui_focus_deferred =
-                            Some((ring.clone(), graphics.residency_cache.state()));
-                        eprintln!("GAME UI FOCUS DEFERRED: {error}");
-                    }
-                }
-            } else {
-                graphics.ui_focus.clear();
-                graphics.ui_focus_key = None;
-                graphics.ui_focus_deferred = None;
-            }
-        }
-        Ok(())
+        cursor.x >= left && cursor.x < size.x - right && cursor.y >= top && cursor.y < size.y
     }
 
     fn collect_animation_requests(
@@ -1372,7 +1453,7 @@ impl App {
                         ..ModelAnimation::default()
                     });
                 let frame = if self.play.playing.is_some() || self.standalone {
-                    self.play.animations.frame(instance.owner, &model)
+                    self.playing_frame(instance.owner, &model)
                 } else if let Some(preview) =
                     self.preview_animation_frame(instance.owner, &model, &settings)
                 {

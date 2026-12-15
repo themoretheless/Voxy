@@ -197,7 +197,7 @@
       "owner": "Animator / AnimationRuntime",
       "evidence": {
         "api": "crates/voxy_animation/src/lib.rs",
-        "consumer": "crates/voxy_editor/src/animation_runtime.rs",
+        "consumer": "crates/voxy_model_runtime/src/animation_runtime.rs",
         "test": "crates/voxy_animation/src/tests.rs"
       },
       "acceptance": "Clips/fades/root motion/IK and rejected pose rollback",

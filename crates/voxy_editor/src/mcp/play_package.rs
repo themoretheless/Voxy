@@ -12,7 +12,17 @@ use voxy_mcp::{CancelToken, RequestContext, ToolDef};
 use voxy_scene::ComponentRegistry;
 use winit::keyboard::KeyCode;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct InputModifiers {
+    shift: bool,
+    ctrl: bool,
+}
+
 enum PlayCommand {
+    Ui {
+        request: super::ui::PlayUiRequest,
+        reply: mpsc::Sender<Result<Value, String>>,
+    },
     Step {
         ticks: u32,
         dt: f64,
@@ -23,6 +33,8 @@ enum PlayCommand {
     },
     Input {
         key: Option<(KeyCode, bool)>,
+        text: Option<String>,
+        modifiers: Option<InputModifiers>,
         pointer: Option<([f32; 2], Option<[f32; 2]>, bool)>,
         focused: Option<bool>,
         reply: mpsc::Sender<Result<Value, String>>,
@@ -138,6 +150,12 @@ impl PlayWorker {
         }
     }
 
+    pub(super) fn ui(&self, request: super::ui::PlayUiRequest) -> Result<Value, String> {
+        let (reply, rx) = mpsc::channel();
+        self.send(PlayCommand::Ui { request, reply })?;
+        rx.recv().map_err(|_| "play worker stopped".to_owned())?
+    }
+
     pub(crate) fn snapshot(&self, animation_node_id: Option<&str>) -> Result<Value, String> {
         let (tx, rx) = mpsc::channel();
         self.send(PlayCommand::Snapshot {
@@ -186,8 +204,23 @@ impl Drop for PlayWorker {
 
 fn run_play_actor(game: &mut HeadlessGame, source: &Path, rx: mpsc::Receiver<PlayCommand>) {
     let mut viewport = [1280.0_f32, 720.0_f32];
+    let mut revision = 0u64;
     while let Ok(cmd) = rx.recv() {
+        if matches!(
+            &cmd,
+            PlayCommand::Step { .. }
+                | PlayCommand::Input { .. }
+                | PlayCommand::TransitionScene { .. }
+        ) {
+            revision = revision.saturating_add(1);
+        }
         match cmd {
+            PlayCommand::Ui { request, reply } => {
+                let result = request
+                    .service(game, &mut viewport, &mut revision)
+                    .map_err(|e| e.to_string());
+                let _ = reply.send(result);
+            }
             PlayCommand::Step {
                 ticks,
                 dt,
@@ -201,11 +234,21 @@ fn run_play_actor(game: &mut HeadlessGame, source: &Path, rx: mpsc::Receiver<Pla
             }
             PlayCommand::Input {
                 key,
+                text,
+                modifiers,
                 pointer,
                 focused,
                 reply,
             } => {
-                let res = apply_game_input(game, &mut viewport, key, pointer, focused);
+                let res = apply_game_input(
+                    game,
+                    &mut viewport,
+                    key,
+                    text.as_deref(),
+                    modifiers,
+                    pointer,
+                    focused,
+                );
                 let _ = reply.send(res);
             }
             PlayCommand::Snapshot {
@@ -279,20 +322,37 @@ fn apply_game_input(
     game: &mut HeadlessGame,
     viewport: &mut [f32; 2],
     key: Option<(KeyCode, bool)>,
+    text: Option<&str>,
+    modifiers: Option<InputModifiers>,
     pointer: Option<([f32; 2], Option<[f32; 2]>, bool)>,
     focused: Option<bool>,
 ) -> Result<Value, String> {
+    // Modifiers apply before focus so an explicit focus-loss edge always clears
+    // them, matching native window focus handling.
+    if let Some(modifiers) = modifiers {
+        game.set_modifiers(modifiers.shift, modifiers.ctrl);
+    }
     if let Some(f) = focused {
         game.set_focused(f);
     }
-    if let Some((code, pressed)) = key {
-        game.key(code, pressed).map_err(|e| e.to_string())?;
+    match (key, text) {
+        (Some((code, pressed)), text) => game
+            .text_key(code, pressed, text)
+            .map_err(|e| e.to_string())?,
+        (None, Some(text)) => match game.ime(text) {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err("no focused editable UI text field for text input".to_owned());
+            }
+            Err(error) => return Err(format!("text input rejected: {error}")),
+        },
+        (None, None) => {}
     }
     if let Some((point, vp, pressed)) = pointer {
         let size = vp.unwrap_or(*viewport);
-        *viewport = size;
         game.pointer(point, size, pressed)
             .map_err(|e| e.to_string())?;
+        *viewport = size;
     }
     Ok(json!({ "applied": true, "fixedTicks": game.fixed_ticks() }))
 }
@@ -356,12 +416,25 @@ fn play_tool_defs() -> Vec<ToolDef> {
         ),
         ToolDef::new(
             "play_input",
-            "Deliver keyboard press/release, pointer click/move, or focus change to the active HeadlessGame session.",
+            "Deliver keyboard press/release, typed text, pointer click/move, modifier state, or focus change to the active HeadlessGame session. Editing keys include Backspace, Delete, Home and End. modifiers replaces the Play Shift/Ctrl state (omitted keeps current; [] clears; focus loss and Play start/stop clear it) and enables native-like Shift+Arrow/Home/End selection plus Ctrl+A/C/X/V and Ctrl+Left/Right/Backspace/Delete. Headless text input keeps an internal clipboard for Ctrl+C/X/V when no system clipboard is available (copy/cut update it). Clicking an editable UI text field places the caret at the clicked character boundary. With key, text routes like native key+text input; without key, text requires a focused editable UI text field and inserts at the caret. Text above the 256-byte input bound or the focused field's max_bytes budget is rejected explicitly without leaking the key press.",
             json!({
                 "type": "object",
                 "properties": {
                     "key": { "type": "string" },
                     "pressed": { "type": "boolean" },
+                    "modifiers": {
+                        "type": "array",
+                        "items": { "type": "string", "enum": ["shift", "ctrl"] },
+                        "uniqueItems": true,
+                        "maxItems": 2,
+                        "description": "Replace the current Play modifier state: unique shift/ctrl values. Omit to keep the current state; [] clears it. Focus loss and Play start/stop also clear modifiers."
+                    },
+                    "text": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256,
+                        "description": "Printable text (no control characters) for the focused UI text field. The authoritative bound is 1..=256 UTF-8 bytes (JSON maxLength counts code points); focused fields may allow fewer bytes via max_bytes. Pair with key for native key+text routing or send alone to insert at the caret."
+                    },
                     "pointer": {
                         "type": "object",
                         "properties": {
@@ -646,6 +719,8 @@ fn play_input(state: &mut EngineState, arguments: Value) -> Result<ToolOutcome, 
     struct Args {
         key: Option<String>,
         pressed: Option<bool>,
+        modifiers: Option<Vec<String>>,
+        text: Option<String>,
         pointer: Option<PointerArgs>,
         focused: Option<bool>,
     }
@@ -654,11 +729,21 @@ fn play_input(state: &mut EngineState, arguments: Value) -> Result<ToolOutcome, 
         Some(name) => Some((parse_key_code(name)?, args.pressed.unwrap_or(true))),
         None => None,
     };
+    let modifiers = args.modifiers.as_deref().map(parse_modifiers).transpose()?;
+    let text = match &args.text {
+        Some(value) => {
+            validate_input_text(value)?;
+            Some(value.clone())
+        }
+        None => None,
+    };
     let pointer = args.pointer.map(|p| (p.point, p.viewport, p.pressed));
     let play = state.require_play()?;
     let (tx, rx) = mpsc::channel();
     play.send(PlayCommand::Input {
         key,
+        text,
+        modifiers,
         pointer,
         focused: args.focused,
         reply: tx,
@@ -780,6 +865,12 @@ fn parse_key_code(name: &str) -> Result<KeyCode, String> {
         "ArrowRight" | "Right" => Ok(KeyCode::ArrowRight),
         "ArrowUp" | "Up" => Ok(KeyCode::ArrowUp),
         "ArrowDown" | "Down" => Ok(KeyCode::ArrowDown),
+        "Backspace" | "Bksp" => Ok(KeyCode::Backspace),
+        "Delete" | "Del" => Ok(KeyCode::Delete),
+        "Home" => Ok(KeyCode::Home),
+        "End" => Ok(KeyCode::End),
+        "PageUp" => Ok(KeyCode::PageUp),
+        "PageDown" => Ok(KeyCode::PageDown),
         "Space" | " " => Ok(KeyCode::Space),
         "Enter" | "Return" => Ok(KeyCode::Enter),
         "Escape" | "Esc" => Ok(KeyCode::Escape),
@@ -790,6 +881,11 @@ fn parse_key_code(name: &str) -> Result<KeyCode, String> {
         "KeyD" | "D" | "d" => Ok(KeyCode::KeyD),
         "KeyQ" | "Q" | "q" => Ok(KeyCode::KeyQ),
         "KeyE" | "E" | "e" => Ok(KeyCode::KeyE),
+        "KeyC" | "C" | "c" => Ok(KeyCode::KeyC),
+        "KeyX" | "X" | "x" => Ok(KeyCode::KeyX),
+        "KeyV" | "V" | "v" => Ok(KeyCode::KeyV),
+        "KeyZ" | "Z" | "z" => Ok(KeyCode::KeyZ),
+        "KeyY" | "Y" | "y" => Ok(KeyCode::KeyY),
         "Digit0" | "0" => Ok(KeyCode::Digit0),
         "Digit1" | "1" => Ok(KeyCode::Digit1),
         "Digit2" | "2" => Ok(KeyCode::Digit2),
@@ -800,5 +896,97 @@ fn parse_key_code(name: &str) -> Result<KeyCode, String> {
         "F9" => Ok(KeyCode::F9),
         "F10" => Ok(KeyCode::F10),
         _ => Err(format!("unsupported key code `{name}`")),
+    }
+}
+
+const MAX_INPUT_TEXT_BYTES: usize = 256;
+
+fn validate_input_text(text: &str) -> Result<(), String> {
+    if text.is_empty() || text.len() > MAX_INPUT_TEXT_BYTES {
+        return Err(format!(
+            "text must contain 1..={MAX_INPUT_TEXT_BYTES} UTF-8 bytes"
+        ));
+    }
+    if text.chars().any(char::is_control) {
+        return Err("text must not contain control characters".to_owned());
+    }
+    Ok(())
+}
+
+fn parse_modifiers(names: &[String]) -> Result<InputModifiers, String> {
+    if names.len() > 2 {
+        return Err("modifiers accepts at most two unique values: shift, ctrl".to_owned());
+    }
+    let mut shift = false;
+    let mut ctrl = false;
+    for name in names {
+        match name.as_str() {
+            "shift" if !shift => shift = true,
+            "ctrl" if !ctrl => ctrl = true,
+            "shift" | "ctrl" => return Err(format!("duplicate modifier `{name}`")),
+            other => {
+                return Err(format!(
+                    "unsupported modifier `{other}`; expected shift or ctrl"
+                ));
+            }
+        }
+    }
+    Ok(InputModifiers { shift, ctrl })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_key_parser_covers_editing_keys_and_rejects_unknown() {
+        assert_eq!(parse_key_code("Backspace").unwrap(), KeyCode::Backspace);
+        assert_eq!(parse_key_code("Delete").unwrap(), KeyCode::Delete);
+        assert_eq!(parse_key_code("Home").unwrap(), KeyCode::Home);
+        assert_eq!(parse_key_code("End").unwrap(), KeyCode::End);
+        assert_eq!(parse_key_code("PageUp").unwrap(), KeyCode::PageUp);
+        assert_eq!(parse_key_code("PageDown").unwrap(), KeyCode::PageDown);
+        assert_eq!(parse_key_code("KeyC").unwrap(), KeyCode::KeyC);
+        assert_eq!(parse_key_code("KeyX").unwrap(), KeyCode::KeyX);
+        assert_eq!(parse_key_code("KeyV").unwrap(), KeyCode::KeyV);
+        assert!(parse_key_code("NotAKey").is_err());
+    }
+
+    #[test]
+    fn input_modifiers_parse_unique_shift_ctrl_and_reject_duplicates_unknown_or_excess() {
+        assert_eq!(
+            parse_modifiers(&[]).unwrap(),
+            InputModifiers {
+                shift: false,
+                ctrl: false
+            }
+        );
+        assert_eq!(
+            parse_modifiers(&["shift".into()]).unwrap(),
+            InputModifiers {
+                shift: true,
+                ctrl: false
+            }
+        );
+        assert_eq!(
+            parse_modifiers(&["ctrl".into(), "shift".into()]).unwrap(),
+            InputModifiers {
+                shift: true,
+                ctrl: true
+            }
+        );
+        assert!(parse_modifiers(&["shift".into(), "shift".into()]).is_err());
+        assert!(parse_modifiers(&["alt".into()]).is_err());
+        assert!(parse_modifiers(&["shift".into(), "ctrl".into(), "shift".into()]).is_err());
+    }
+
+    #[test]
+    fn input_text_validation_accepts_unicode_and_rejects_empty_control_or_oversized() {
+        assert!(validate_input_text("Hello, мир!").is_ok());
+        assert!(validate_input_text("").is_err());
+        assert!(validate_input_text("bad\nline").is_err());
+        assert!(validate_input_text("tab\there").is_err());
+        assert!(validate_input_text(&"a".repeat(MAX_INPUT_TEXT_BYTES)).is_ok());
+        assert!(validate_input_text(&"a".repeat(MAX_INPUT_TEXT_BYTES + 1)).is_err());
     }
 }

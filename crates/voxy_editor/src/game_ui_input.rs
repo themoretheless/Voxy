@@ -1,26 +1,97 @@
 //! Native pointer adapter. Revalidate live ownership before both activation edges.
 use crate::EditorError;
-use voxy_gameplay::{SceneUiRuntime, UiActionEvent};
+use voxy_gameplay::{FocusDirection, SceneUiRuntime, UiActionEvent};
 use voxy_scene::SceneGraph;
 use winit::{event::ElementState, keyboard::KeyCode};
+
+const MAX_TEXT_PRESSED_KEYS: usize = 32;
 
 #[derive(Debug)]
 pub(super) struct GameUiInput {
     runtime: SceneUiRuntime,
     activation_keys: u8,
+    /// Keys whose press edge was consumed by the focused text field. Only
+    /// their releases are swallowed; releases of keys that fell through to
+    /// gameplay or UI activation must still reach those routers.
+    text_pressed_keys: Vec<KeyCode>,
     admitted: Option<voxy_gameplay::SceneUiSnapshot>,
+    stick_nav: Option<FocusDirection>,
+    stick_nav_repeat: u32,
+    last_hover: std::time::Instant,
 }
 impl GameUiInput {
+    pub(super) fn portable_checkpoint(
+        &self,
+        view: &voxy_scene::SceneCheckpointView<'_>,
+    ) -> Result<(voxy_gameplay::SceneUiCheckpoint, u8), EditorError> {
+        Ok((
+            self.runtime.checkpoint(
+                |node| view.reserved_identity(node).cloned(),
+                voxy_player::desktop::save::LIMIT,
+            )?,
+            self.activation_keys,
+        ))
+    }
+
+    pub(super) fn portable_start(scene: &SceneGraph) -> Result<Self, EditorError> {
+        let mut input = Self::new();
+        input.runtime.refresh(scene, [1280., 720.])?;
+        Ok(input)
+    }
+
+    pub(super) fn restore_portable(
+        scene: &voxy_scene::LoadedScene,
+        checkpoint: &voxy_gameplay::SceneUiCheckpoint,
+        activation_keys: u8,
+    ) -> Result<Self, EditorError> {
+        let runtime = checkpoint.prepare_historical(
+            &scene.checkpoint_view(),
+            128,
+            voxy_player::desktop::save::LIMIT,
+        )?;
+        let mut admitted = runtime.snapshot().cloned();
+        // Earlier VOXYSAV1 files omitted label alignment. Only recover the
+        // cosmetic placement from the same restored owner. Keep the accepted
+        // action, rectangle, clip, enabled state and focus untouched.
+        if let Some(snapshot) = &mut admitted {
+            for element in &mut snapshot.elements {
+                if element.text_align == voxy_gameplay::UiTextAlign::Start
+                    && element.text_valign == voxy_gameplay::UiTextVAlign::Top
+                    && let Ok(Some(alignment)) = scene
+                        .graph
+                        .component::<voxy_gameplay::UiTextAlignment>(element.owner)
+                {
+                    element.text_align = alignment.align;
+                    element.text_valign = alignment.vertical;
+                }
+            }
+        }
+        Ok(Self {
+            runtime,
+            activation_keys,
+            // A key may be down across the save boundary. Carry its historical
+            // target until admit_presented checks the first actual frame. Any
+            // difference in the scene, layout or displayed UI still cancels it.
+            admitted,
+            ..Self::new()
+        })
+    }
+
     pub(super) fn new() -> Self {
         Self {
             runtime: SceneUiRuntime::new(128),
             activation_keys: 0,
+            text_pressed_keys: Vec::new(),
             admitted: None,
+            stick_nav: None,
+            stick_nav_repeat: 0,
+            last_hover: std::time::Instant::now(),
         }
     }
     pub(super) fn cancel(&mut self) {
         self.runtime.cancel();
         self.activation_keys = 0;
+        self.text_pressed_keys.clear();
         self.admitted = None;
     }
     pub(super) fn admit_presented(
@@ -43,13 +114,154 @@ impl GameUiInput {
         self.admitted = admitted.then_some(current);
         Ok(admitted)
     }
+    /// Replay advances on simulation time. A skipped presentation or an extra
+    /// loading frame cannot change focus, tooltips, or the saved viewport.
+    pub(super) fn advance_replay(
+        &mut self,
+        scene: &SceneGraph,
+        viewport: Option<[u32; 2]>,
+        dt: f32,
+    ) -> Result<(), EditorError> {
+        let viewport = viewport
+            .map(|size| size.map(|n| n as f32))
+            .or_else(|| self.runtime.snapshot().map(|snapshot| snapshot.viewport))
+            .unwrap_or([1280., 720.]);
+        self.runtime.refresh(scene, viewport)?;
+        self.runtime.update_hover(scene, dt)?;
+        Ok(())
+    }
+
+    pub(super) fn update_hover(
+        &mut self,
+        scene: &SceneGraph,
+        viewport: [f32; 2],
+    ) -> Result<(), EditorError> {
+        self.runtime.refresh(scene, viewport)?;
+        let now = std::time::Instant::now();
+        let dt = now.duration_since(self.last_hover).as_secs_f32().min(0.25);
+        self.last_hover = now;
+        self.runtime.update_hover(scene, dt)?;
+        Ok(())
+    }
+
+    pub(super) fn move_pointer(&mut self, point: Option<[f32; 2]>) {
+        self.runtime.pointer_move(point);
+    }
+
+    pub(super) fn interactive_at(&self, cursor: [f32; 2]) -> bool {
+        self.runtime.interactive_at(cursor)
+    }
+
+    pub(super) fn editing_text(&self) -> bool {
+        self.runtime.text_focus().is_some()
+    }
+
+    pub(super) fn tooltip(&self) -> Option<&voxy_gameplay::UiTooltipView> {
+        self.runtime.tooltip()
+    }
+
+    pub(super) fn focus_owner(
+        &mut self,
+        scene: &SceneGraph,
+        viewport: [f32; 2],
+        owner: voxy_scene::NodeId,
+    ) -> Result<bool, EditorError> {
+        if let Err(error) = self.runtime.refresh(scene, viewport) {
+            self.cancel();
+            return Err(error.into());
+        }
+        Ok(self.runtime.focus_owner(owner))
+    }
+
+    pub(super) fn accessibility_runtime(&self) -> &SceneUiRuntime {
+        &self.runtime
+    }
+
+    pub(super) fn set_accessible_selection(
+        &mut self,
+        owner: voxy_scene::NodeId,
+        range: &voxy_player::desktop::accessibility::Selection,
+    ) -> bool {
+        range.apply(&mut self.runtime, owner)
+    }
+
+    pub(super) fn text_caret_state(
+        &self,
+        owner: voxy_scene::NodeId,
+    ) -> Option<(usize, Option<(usize, usize)>)> {
+        if self.runtime.text_focus() != Some(owner) {
+            return None;
+        }
+        Some((
+            self.runtime.text_cursor(owner)?,
+            self.runtime.text_selection(owner),
+        ))
+    }
+
+    fn matches_admitted_layout(&self, admitted: &voxy_gameplay::SceneUiSnapshot) -> bool {
+        let Some(live) = self.runtime.snapshot() else {
+            return false;
+        };
+        if live == admitted {
+            return true;
+        }
+        let mut original = live.clone();
+        for e in &mut original.elements {
+            e.control_state = e.control.map(|control| (control.value, control.checked));
+        }
+        &original == admitted
+    }
+
     pub(super) fn text_overlay_snapshot(&self) -> Option<voxy_gameplay::SceneUiSnapshot> {
         let admitted = self.admitted.as_ref()?;
-        (Some(admitted) == self.runtime.snapshot()).then(|| {
-            self.runtime
-                .text_overlay_snapshot()
-                .expect("retained UI snapshot")
-        })
+        if !self.matches_admitted_layout(admitted) {
+            return None;
+        }
+        self.runtime.text_overlay_snapshot()
+    }
+
+    /// Keep the painter order of the whole admitted layout. Painting fresh text
+    /// or controls above their old, translucent pixels would expose both values.
+    pub(super) fn runtime_frame(
+        &self,
+        presented: &voxy_gameplay::SceneUiSnapshot,
+    ) -> Option<voxy_gameplay::SceneUiSnapshot> {
+        if !presented
+            .elements
+            .iter()
+            .any(|e| e.control.is_some() || e.text_input.is_some())
+            || self.admitted.as_ref() != Some(presented)
+            || !self.matches_admitted_layout(presented)
+        {
+            return None;
+        }
+        let edits = self.text_overlay_snapshot();
+        let mut snapshot = presented.clone();
+        let mut changed = false;
+        for element in &mut snapshot.elements {
+            if let Some(value) = self.runtime.control_value(element.owner)
+                && element.control_state != Some(value)
+            {
+                element.control_state = Some(value);
+                changed = true;
+            }
+            if element.text_input.is_some() {
+                if let Some(updated) = edits.as_ref().and_then(|ui| {
+                    ui.elements
+                        .iter()
+                        .find(|edited| edited.owner == element.owner)
+                }) {
+                    element.descriptor.text.clone_from(&updated.descriptor.text);
+                    changed = true;
+                }
+                changed |= self.runtime.text_focus() == Some(element.owner);
+            }
+        }
+        changed.then_some(snapshot)
+    }
+
+    pub(super) fn ensure_focus_visible(&mut self, scene: &mut SceneGraph) -> bool {
+        self.runtime.ensure_focus_visible(scene).unwrap_or(false)
     }
 
     pub(super) fn focus_ring(
@@ -74,6 +286,234 @@ impl GameUiInput {
             clip: element.clip?,
         })
     }
+    pub(super) fn activate_control(
+        &mut self,
+        owner: voxy_scene::NodeId,
+    ) -> Option<voxy_gameplay::UiControlEvent> {
+        self.runtime.activate_control(owner)
+    }
+
+    pub(super) fn set_control_value(
+        &mut self,
+        owner: voxy_scene::NodeId,
+        value: f32,
+    ) -> Option<voxy_gameplay::UiControlEvent> {
+        self.runtime.set_control_value(owner, value)
+    }
+
+    pub(super) fn scroll_into_view(
+        &mut self,
+        scene: &mut SceneGraph,
+        owner: voxy_scene::NodeId,
+    ) -> Result<bool, voxy_gameplay::GameplayError> {
+        self.runtime.scroll_into_view(scene, owner)
+    }
+
+    pub(super) fn set_scroll_owner(
+        &mut self,
+        scene: &mut SceneGraph,
+        owner: voxy_scene::NodeId,
+        offset: [f32; 2],
+    ) -> Result<bool, voxy_gameplay::GameplayError> {
+        self.runtime.set_scroll_owner(scene, owner, offset)
+    }
+
+    pub(super) fn scroll_owner(
+        &mut self,
+        scene: &mut SceneGraph,
+        owner: voxy_scene::NodeId,
+        delta: [f32; 2],
+    ) -> Result<bool, voxy_gameplay::GameplayError> {
+        self.runtime.scroll_owner(scene, owner, delta)
+    }
+
+    pub(super) fn replace_text(
+        &mut self,
+        owner: voxy_scene::NodeId,
+        text: &str,
+        selection_only: bool,
+    ) -> Result<Option<voxy_gameplay::UiTextEvent>, voxy_gameplay::GameplayError> {
+        if selection_only {
+            self.runtime.replace_selected_text(owner, text)
+        } else {
+            self.runtime.replace_text(owner, text)
+        }
+    }
+
+    fn stick_navigation_direction(
+        &mut self,
+        input: &voxy_input::InputMap,
+    ) -> Option<FocusDirection> {
+        let Some(stick) = stick_focus_direction(input) else {
+            self.stick_nav = None;
+            return None;
+        };
+        if self.stick_nav == Some(stick) {
+            if self.stick_nav_repeat == 0 {
+                self.stick_nav_repeat = 6;
+                Some(stick)
+            } else {
+                self.stick_nav_repeat -= 1;
+                None
+            }
+        } else {
+            self.stick_nav = Some(stick);
+            self.stick_nav_repeat = 18;
+            Some(stick)
+        }
+    }
+
+    pub(super) fn poll_gamepad_ui(
+        &mut self,
+        input: &voxy_input::InputMap,
+    ) -> Option<UiActionEvent> {
+        if input
+            .state("ui_toggle_nav")
+            .is_some_and(|state| state.pressed)
+        {
+            self.runtime.toggle_keyboard_navigation();
+        }
+        if !self.runtime.keyboard_navigation_active() {
+            return None;
+        }
+        let pad_direction = if input.state("ui_up").is_some_and(|state| state.pressed) {
+            Some(voxy_gameplay::FocusDirection::Up)
+        } else if input.state("ui_down").is_some_and(|state| state.pressed) {
+            Some(voxy_gameplay::FocusDirection::Down)
+        } else if input.state("ui_left").is_some_and(|state| state.pressed) {
+            Some(voxy_gameplay::FocusDirection::Left)
+        } else if input.state("ui_right").is_some_and(|state| state.pressed) {
+            Some(voxy_gameplay::FocusDirection::Right)
+        } else {
+            None
+        };
+        let direction = pad_direction.or_else(|| self.stick_navigation_direction(input));
+        if let Some(direction) = direction {
+            let slider =
+                self.runtime.focused_control_kind() == Some(voxy_gameplay::UiControlKind::Slider);
+            if slider
+                && matches!(
+                    direction,
+                    voxy_gameplay::FocusDirection::Left | voxy_gameplay::FocusDirection::Right
+                )
+            {
+                let delta = if direction == voxy_gameplay::FocusDirection::Left {
+                    -1.0
+                } else {
+                    1.0
+                };
+                if let Some(event) = self.runtime.adjust_focused_control(delta)
+                    && let Some(action) = event.action
+                {
+                    return Some(UiActionEvent {
+                        owner: event.owner,
+                        action,
+                    });
+                }
+            } else {
+                let _ = self.runtime.focus_direction(direction);
+            }
+        }
+        if input
+            .state("ui_activate")
+            .is_some_and(|state| state.pressed)
+        {
+            self.runtime.key_press();
+            let mut event = self.runtime.key_release();
+            if event.is_none()
+                && let Some(control) = self.runtime.take_control_event()
+                && let Some(action) = control.action
+            {
+                event = Some(UiActionEvent {
+                    owner: control.owner,
+                    action,
+                });
+            }
+            return event;
+        }
+        None
+    }
+
+    pub(super) fn adjust_control(
+        &mut self,
+        owner: voxy_scene::NodeId,
+        direction: f32,
+    ) -> Option<voxy_gameplay::UiControlEvent> {
+        self.runtime.adjust_control(owner, direction)
+    }
+
+    pub(super) fn click_dropdown(
+        &mut self,
+        scene: &mut SceneGraph,
+        viewport: [f32; 2],
+        cursor: [f32; 2],
+    ) -> Result<Option<voxy_gameplay::UiControlEvent>, EditorError> {
+        if !self.runtime.click_dropdown(scene, viewport, cursor)? {
+            return Ok(None);
+        }
+        Ok(self.runtime.take_control_event())
+    }
+
+    pub(super) fn drag(
+        &mut self,
+        scene: &mut SceneGraph,
+        viewport: [f32; 2],
+        cursor: [f32; 2],
+    ) -> Result<bool, EditorError> {
+        self.runtime.refresh(scene, viewport)?;
+        if self.runtime.scrollbar_dragging() {
+            return Ok(self.runtime.drag_scrollbar(scene, cursor)?);
+        }
+        self.runtime.pointer_move(Some(cursor));
+        Ok(self.runtime.drag_scroll(scene)?)
+    }
+
+    pub(super) fn pinch(
+        &mut self,
+        scene: &mut SceneGraph,
+        viewport: [f32; 2],
+        cursor: [f32; 2],
+        ratio: f32,
+    ) -> Result<bool, EditorError> {
+        self.runtime.refresh(scene, viewport)?;
+        Ok(self.runtime.pinch_at(scene, cursor, ratio)?)
+    }
+
+    pub(super) fn scrollbar_track_click(
+        &mut self,
+        scene: &mut SceneGraph,
+        cursor: [f32; 2],
+    ) -> Result<bool, EditorError> {
+        Ok(self.runtime.scrollbar_track_click(scene, cursor)?)
+    }
+
+    pub(super) fn page_scroll(
+        &mut self,
+        scene: &mut SceneGraph,
+        direction: i32,
+    ) -> Result<bool, EditorError> {
+        Ok(self.runtime.scroll_focused_page(scene, direction)?)
+    }
+
+    pub(super) fn focused_owner(&self) -> Option<voxy_scene::NodeId> {
+        self.runtime.focused_owner()
+    }
+
+    pub(super) fn scroll_drag_active(&self) -> bool {
+        self.runtime.scroll_drag_active()
+    }
+
+    pub(super) fn scroll(
+        &mut self,
+        scene: &mut SceneGraph,
+        viewport: [f32; 2],
+        cursor: [f32; 2],
+        delta: [f32; 2],
+    ) -> Result<bool, EditorError> {
+        self.runtime.refresh(scene, viewport)?;
+        Ok(self.runtime.scroll_at(scene, cursor, delta)?)
+    }
+
     pub(super) fn key(
         &mut self,
         scene: &SceneGraph,
@@ -83,49 +523,28 @@ impl GameUiInput {
         repeat: bool,
         reverse: bool,
     ) -> Result<(bool, Option<UiActionEvent>), EditorError> {
-        if !matches!(key, KeyCode::Tab | KeyCode::Enter | KeyCode::Space) {
-            return Ok((false, None));
-        }
-        if let Err(error) = self.runtime.refresh(scene, viewport) {
-            self.cancel();
-            return Err(error.into());
-        }
-        let pressed = state == ElementState::Pressed;
-        if key == KeyCode::Tab {
-            if pressed && !repeat {
-                // Moving focus during an activation cancels its target. Keep the
-                // held-key mask until release so no extra activation is synthesized.
-                let _ = self.runtime.key_release();
-                self.runtime.traverse(reverse);
-                self.runtime.focus_text_from_focus();
+        match voxy_player::desktop::ui_key(
+            &mut self.runtime,
+            &mut self.activation_keys,
+            scene,
+            viewport,
+            voxy_player::desktop::KeyEdge {
+                code: key,
+                state,
+                repeat,
+                reverse,
+            },
+        ) {
+            Ok(result) => Ok(result),
+            Err(error) => {
+                self.cancel();
+                Err(error.into())
             }
-            return Ok((self.runtime.focused_owner().is_some(), None));
         }
-        let bit = if key == KeyCode::Enter { 1 } else { 2 };
-        let before = self.activation_keys;
-        if before == 0 && self.runtime.focused_owner().is_none() {
-            return Ok((false, None));
-        }
-        if pressed {
-            if repeat {
-                return Ok((true, None));
-            }
-            self.activation_keys |= bit;
-        } else {
-            self.activation_keys &= !bit;
-        }
-        if before == 0 && self.activation_keys != 0 {
-            self.runtime.key_press();
-        }
-        let event = if before != 0 && self.activation_keys == 0 {
-            self.runtime.key_release()
-        } else {
-            None
-        };
-        Ok((true, event))
     }
     /// Routes printable/editing keys to a focused scene text field. Returns
     /// whether the event was consumed before gameplay input.
+    #[cfg(test)]
     pub(super) fn text_key(
         &mut self,
         scene: &SceneGraph,
@@ -134,15 +553,117 @@ impl GameUiInput {
         state: ElementState,
         text: Option<&str>,
     ) -> Result<bool, EditorError> {
+        let mut clipboard = String::new();
+        self.text_key_with_clipboard(
+            scene,
+            viewport,
+            key,
+            state,
+            text,
+            false,
+            false,
+            &mut clipboard,
+        )
+    }
+
+    fn remember_text_key(&mut self, key: KeyCode) {
+        if !self.text_pressed_keys.contains(&key)
+            && self.text_pressed_keys.len() < MAX_TEXT_PRESSED_KEYS
+        {
+            self.text_pressed_keys.push(key);
+        }
+    }
+
+    fn take_text_consumed_key(&mut self, key: KeyCode) -> bool {
+        let Some(index) = self
+            .text_pressed_keys
+            .iter()
+            .position(|candidate| *candidate == key)
+        else {
+            return false;
+        };
+        self.text_pressed_keys.remove(index);
+        true
+    }
+
+    /// Pre-validate editable text against the focused field's descriptor before
+    /// mutating it. A budget or constraint error is then reported explicitly
+    /// instead of falling through to gameplay or being misreported as no focus.
+    fn ensure_text_insertable(&self, scene: &SceneGraph, text: &str) -> Result<(), EditorError> {
+        let Some(owner) = self.runtime.text_focus() else {
+            return Ok(());
+        };
+        if text.chars().any(char::is_control) {
+            return Err("UI text input rejects control characters".into());
+        }
+        let Some(descriptor) = scene.component::<voxy_gameplay::UiTextInput>(owner)? else {
+            return Ok(());
+        };
+        let current = self.runtime.text_value(owner).unwrap_or("");
+        let replaced = self
+            .runtime
+            .text_selection(owner)
+            .map_or(0, |(start, end)| end.saturating_sub(start));
+        let required = current
+            .len()
+            .saturating_sub(replaced)
+            .saturating_add(text.len());
+        if required > descriptor.max_bytes {
+            return Err(format!(
+                "text input exceeds the focused UI field budget ({required} UTF-8 bytes needed, {} allowed)",
+                descriptor.max_bytes
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "text routing keeps scene, pointer viewport, key state and clipboard explicit"
+    )]
+    pub(super) fn text_key_with_clipboard(
+        &mut self,
+        scene: &SceneGraph,
+        viewport: [f32; 2],
+        key: KeyCode,
+        state: ElementState,
+        text: Option<&str>,
+        ctrl: bool,
+        shift: bool,
+        clipboard: &mut String,
+    ) -> Result<bool, EditorError> {
         if let Err(error) = self.runtime.refresh(scene, viewport) {
             self.cancel();
             return Err(error.into());
         }
+        if state != ElementState::Pressed {
+            // Swallow only releases of presses the text field consumed. Keys
+            // that fell through on press (e.g. KeyW or Space without event
+            // text) must still release gameplay bindings and UI activation.
+            return Ok(self.take_text_consumed_key(key));
+        }
         if self.runtime.text_focus().is_none() {
             return Ok(false);
         }
-        if state != ElementState::Pressed {
-            return Ok(true);
+        let consumed = self.text_key_pressed(scene, key, text, ctrl, shift, clipboard)?;
+        if consumed {
+            self.remember_text_key(key);
+        }
+        Ok(consumed)
+    }
+
+    fn text_key_pressed(
+        &mut self,
+        scene: &SceneGraph,
+        key: KeyCode,
+        text: Option<&str>,
+        ctrl: bool,
+        shift: bool,
+        clipboard: &mut String,
+    ) -> Result<bool, EditorError> {
+        if ctrl && let Some(consumed) = self.text_key_ctrl(scene, key, shift, clipboard)? {
+            return Ok(consumed);
         }
         match key {
             KeyCode::Escape | KeyCode::Enter => {
@@ -159,22 +680,22 @@ impl GameUiInput {
             }
             KeyCode::ArrowLeft => {
                 self.runtime
-                    .move_text_cursor(voxy_gameplay::TextCursorMove::Left, false);
+                    .move_text_cursor(voxy_gameplay::TextCursorMove::Left, shift);
                 Ok(true)
             }
             KeyCode::ArrowRight => {
                 self.runtime
-                    .move_text_cursor(voxy_gameplay::TextCursorMove::Right, false);
+                    .move_text_cursor(voxy_gameplay::TextCursorMove::Right, shift);
                 Ok(true)
             }
             KeyCode::Home => {
                 self.runtime
-                    .move_text_cursor(voxy_gameplay::TextCursorMove::Home, false);
+                    .move_text_cursor(voxy_gameplay::TextCursorMove::Home, shift);
                 Ok(true)
             }
             KeyCode::End => {
                 self.runtime
-                    .move_text_cursor(voxy_gameplay::TextCursorMove::End, false);
+                    .move_text_cursor(voxy_gameplay::TextCursorMove::End, shift);
                 Ok(true)
             }
             _ => {
@@ -182,12 +703,69 @@ impl GameUiInput {
                     && !text.is_empty()
                     && !text.chars().any(char::is_control)
                 {
+                    self.ensure_text_insertable(scene, text)?;
                     self.runtime.insert_text(text)?;
                     return Ok(true);
                 }
                 Ok(false)
             }
         }
+    }
+
+    /// Control-modified editing and clipboard shortcuts for a focused text
+    /// field. Returns `None` when the key is not a text shortcut.
+    fn text_key_ctrl(
+        &mut self,
+        scene: &SceneGraph,
+        key: KeyCode,
+        shift: bool,
+        clipboard: &mut String,
+    ) -> Result<Option<bool>, EditorError> {
+        match key {
+            KeyCode::KeyA => {
+                self.runtime.select_all_text();
+            }
+            KeyCode::KeyC => {
+                if let Some(text) = self.runtime.copy_text() {
+                    *clipboard = text;
+                }
+            }
+            KeyCode::KeyX => {
+                if let Ok(Some((text, _))) = self.runtime.cut_text() {
+                    *clipboard = text;
+                }
+            }
+            KeyCode::KeyV => {
+                if !clipboard.is_empty() {
+                    self.ensure_text_insertable(scene, clipboard)?;
+                    self.runtime.paste_text(clipboard)?;
+                }
+            }
+            KeyCode::KeyZ => {
+                if shift {
+                    self.runtime.redo_text();
+                } else {
+                    self.runtime.undo_text();
+                }
+            }
+            KeyCode::KeyY => {
+                self.runtime.redo_text();
+            }
+            KeyCode::ArrowLeft => {
+                self.runtime.move_text_word(-1, shift);
+            }
+            KeyCode::ArrowRight => {
+                self.runtime.move_text_word(1, shift);
+            }
+            KeyCode::Backspace => {
+                self.runtime.backspace_word_text();
+            }
+            KeyCode::Delete => {
+                self.runtime.delete_word_text();
+            }
+            _ => return Ok(None),
+        }
+        Ok(Some(true))
     }
 
     pub(super) fn ime(
@@ -203,10 +781,23 @@ impl GameUiInput {
         if self.runtime.text_focus().is_none() {
             return Ok(false);
         }
+        self.ensure_text_insertable(scene, text)?;
         self.runtime.insert_text(text)?;
         Ok(true)
     }
 
+    pub(super) fn refresh(
+        &mut self,
+        scene: &SceneGraph,
+        viewport: [f32; 2],
+    ) -> Result<(), EditorError> {
+        self.runtime.refresh(scene, viewport)?;
+        Ok(())
+    }
+
+    /// Test-facing pointer helper; production Play routes through
+    /// [`Self::pointer_with_caret`] so rendered caret metrics are published.
+    #[cfg(test)]
     pub(super) fn pointer(
         &mut self,
         scene: &SceneGraph,
@@ -214,18 +805,65 @@ impl GameUiInput {
         cursor: [f32; 2],
         pressed: bool,
     ) -> Result<Option<UiActionEvent>, EditorError> {
+        self.pointer_with_caret(scene, viewport, cursor, pressed, None, false)
+    }
+
+    pub(super) fn pointer_with_caret(
+        &mut self,
+        scene: &SceneGraph,
+        viewport: [f32; 2],
+        cursor: [f32; 2],
+        pressed: bool,
+        caret: Option<(voxy_scene::NodeId, voxy_gameplay::TextCaretLayout)>,
+        shift: bool,
+    ) -> Result<Option<UiActionEvent>, EditorError> {
         if let Err(error) = self.runtime.refresh(scene, viewport) {
             // Retained visuals must never authorize stale input after failed admission.
             self.cancel();
             return Err(error.into());
         }
+        if pressed && let Some((owner, layout)) = caret {
+            self.runtime.set_text_caret_layout(owner, layout);
+        }
         self.runtime.pointer_move(Some(cursor));
         if pressed {
-            self.runtime.pointer_press()?;
+            if self.runtime.begin_scrollbar_drag(scene, cursor) {
+                return Ok(None);
+            }
+            self.runtime.pointer_press_with_shift(shift)?;
             Ok(None)
         } else {
-            Ok(self.runtime.pointer_release().1)
+            let (_, mut event) = self.runtime.pointer_release();
+            if event.is_none()
+                && let Some(control) = self.runtime.take_control_event()
+                && let Some(action) = control.action
+            {
+                event = Some(voxy_gameplay::UiActionEvent {
+                    owner: control.owner,
+                    action,
+                });
+            }
+            Ok(event)
         }
+    }
+}
+
+fn stick_focus_direction(input: &voxy_input::InputMap) -> Option<FocusDirection> {
+    let x = input.state("move_x").map_or(0.0, |state| state.value);
+    let z = input.state("move_z").map_or(0.0, |state| state.value);
+    if x.abs() < 0.5 && z.abs() < 0.5 {
+        return None;
+    }
+    if x.abs() >= z.abs() {
+        Some(if x > 0.0 {
+            FocusDirection::Right
+        } else {
+            FocusDirection::Left
+        })
+    } else if z > 0.0 {
+        Some(FocusDirection::Down)
+    } else {
+        Some(FocusDirection::Up)
     }
 }
 
@@ -233,7 +871,7 @@ impl GameUiInput {
 mod tests {
     use super::*;
     use voxy_gameplay::{UiElement, UiTextInput};
-    use voxy_scene::Transform;
+    use voxy_scene::{NodeId, Transform};
     fn button() -> UiElement {
         UiElement {
             origin: [0.0; 2],
@@ -245,6 +883,57 @@ mod tests {
             text: None,
         }
     }
+    fn focused_text_field(
+        text: &str,
+        max_bytes: usize,
+    ) -> (SceneGraph, NodeId, GameUiInput, [f32; 2]) {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, button()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: text.into(),
+                    max_bytes,
+                },
+            )
+            .unwrap();
+        let viewport = [100.0; 2];
+        let mut input = GameUiInput::new();
+        input.pointer(&scene, viewport, [50.0; 2], true).unwrap();
+        input.pointer(&scene, viewport, [50.0; 2], false).unwrap();
+        (scene, owner, input, viewport)
+    }
+    #[test]
+    fn editor_hover_resolves_tooltip_for_admitted_button() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, button()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiTooltip {
+                    text: "Start game".into(),
+                    font: "interface".into(),
+                    delay: 0.0,
+                },
+            )
+            .unwrap();
+        let mut input = GameUiInput::new();
+        let viewport = [100.0; 2];
+        input.pointer(&scene, viewport, [0.5, 0.5], false).unwrap();
+        input.update_hover(&scene, viewport).unwrap();
+        assert_eq!(input.tooltip().unwrap().text, "Start game");
+        input.move_pointer(None);
+        input.update_hover(&scene, viewport).unwrap();
+        assert!(input.tooltip().is_none());
+        input.move_pointer(Some([35., 70.]));
+        input.update_hover(&scene, viewport).unwrap();
+        assert_eq!(input.tooltip().unwrap().text, "Start game");
+        assert_eq!(input.focused_owner(), None);
+    }
+
     #[test]
     fn focus_visual_uses_admitted_visible_owner_and_clears_on_cancel_or_publication_change() {
         let mut scene = SceneGraph::new(1);
@@ -371,6 +1060,59 @@ mod tests {
                 .admit_presented(&scene, [100.0; 2], Some(&newest))
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn portable_enter_release_requires_the_same_presented_target() {
+        let mut loaded = voxy_scene::SceneDocument {
+            version: voxy_scene::SceneDocument::CURRENT_VERSION,
+            objects: Vec::new(),
+        }
+        .load(&voxy_scene::ComponentRegistry::default(), 1)
+        .unwrap();
+        let node = loaded.graph.spawn(None, Transform::default()).unwrap();
+        loaded
+            .identify(node, voxy_scene::ObjectId("detail".into()))
+            .unwrap();
+        loaded.graph.insert_component(node, button()).unwrap();
+        let scene = &loaded.graph;
+        let size = [960., 540.];
+        let visible = voxy_gameplay::extract_scene_ui(scene, size, 128).unwrap();
+        let mut live = GameUiInput::portable_start(scene).unwrap();
+        assert!(live.admit_presented(scene, size, Some(&visible)).unwrap());
+        for code in [KeyCode::Tab, KeyCode::Enter] {
+            live.key(scene, size, code, ElementState::Pressed, false, false)
+                .unwrap();
+        }
+        let (ui, keys) = live.portable_checkpoint(&loaded.checkpoint_view()).unwrap();
+        assert_ne!(keys, 0);
+        for (viewport, activate) in [(size, true), ([640., 480.], false)] {
+            let mut restored = GameUiInput::restore_portable(&loaded, &ui, keys).unwrap();
+            let first = voxy_gameplay::extract_scene_ui(scene, viewport, 128).unwrap();
+            assert!(
+                restored
+                    .admit_presented(scene, viewport, Some(&first))
+                    .unwrap()
+            );
+            let mut release = || {
+                restored
+                    .key(
+                        scene,
+                        viewport,
+                        KeyCode::Enter,
+                        ElementState::Released,
+                        false,
+                        false,
+                    )
+                    .unwrap()
+                    .1
+            };
+            assert_eq!(release().map(|e| e.owner), activate.then_some(node));
+            assert!(release().is_none());
+        }
+        let mut hidden = GameUiInput::restore_portable(&loaded, &ui, keys).unwrap();
+        assert!(!hidden.admit_presented(scene, size, None).unwrap());
+        assert_eq!(hidden.activation_keys, 0);
     }
 
     #[test]
@@ -522,6 +1264,407 @@ mod tests {
     }
 
     #[test]
+    fn pointer_away_and_focus_loss_stop_text_editing_focus() {
+        fn element_at(origin: [f32; 2], size: [f32; 2], action: Option<&str>) -> UiElement {
+            UiElement {
+                origin,
+                size,
+                color: [1.0; 4],
+                layer: 0,
+                enabled: true,
+                action: action.map(str::to_owned),
+                text: None,
+            }
+        }
+        let mut scene = SceneGraph::new(2);
+        let field = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(field, element_at([0.0, 0.0], [0.4, 0.4], None))
+            .unwrap();
+        scene
+            .insert_component(
+                field,
+                UiTextInput {
+                    text: "ab".into(),
+                    max_bytes: 8,
+                },
+            )
+            .unwrap();
+        let other = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(other, element_at([0.5, 0.0], [0.4, 0.4], Some("start")))
+            .unwrap();
+        let viewport = [100.0; 2];
+        let mut input = GameUiInput::new();
+        let click = |input: &mut GameUiInput, point: [f32; 2]| {
+            input.pointer(&scene, viewport, point, true).unwrap();
+            input.pointer(&scene, viewport, point, false).unwrap();
+        };
+        click(&mut input, [10.0, 10.0]);
+        assert!(input.ime(&scene, viewport, "c").unwrap());
+        // Pointer focus on another control replaces text editing focus.
+        click(&mut input, [70.0, 10.0]);
+        assert!(!input.ime(&scene, viewport, "q").unwrap());
+        assert!(
+            !input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyQ,
+                    ElementState::Pressed,
+                    Some("q"),
+                )
+                .unwrap()
+        );
+        // Pressing empty space also stops text input.
+        click(&mut input, [10.0, 10.0]);
+        assert!(input.ime(&scene, viewport, "c").unwrap());
+        click(&mut input, [95.0, 95.0]);
+        assert!(!input.ime(&scene, viewport, "q").unwrap());
+        // Focus loss cancels text editing, matching pointer capture cancellation.
+        click(&mut input, [10.0, 10.0]);
+        assert!(input.ime(&scene, viewport, "c").unwrap());
+        input.cancel();
+        assert!(!input.ime(&scene, viewport, "q").unwrap());
+        assert!(
+            !input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyQ,
+                    ElementState::Pressed,
+                    Some("q"),
+                )
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn text_focus_swallows_only_consumed_releases() {
+        let (scene, owner, mut input, viewport) = focused_text_field("ab", 8);
+        // A key that fell through on press must not have its release swallowed.
+        assert!(
+            !input
+                .text_key(&scene, viewport, KeyCode::KeyW, ElementState::Pressed, None)
+                .unwrap()
+        );
+        assert!(
+            !input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyW,
+                    ElementState::Released,
+                    None
+                )
+                .unwrap()
+        );
+        // Text-editing keys consume both edges; the release is remembered once.
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyA,
+                    ElementState::Pressed,
+                    Some("a"),
+                )
+                .unwrap()
+        );
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyA,
+                    ElementState::Released,
+                    Some("a"),
+                )
+                .unwrap()
+        );
+        assert!(
+            !input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyA,
+                    ElementState::Released,
+                    None
+                )
+                .unwrap()
+        );
+        assert_eq!(input.runtime.text_value(owner), Some("aba"));
+    }
+
+    #[test]
+    fn text_focus_tracked_releases_survive_escape() {
+        let (scene, _owner, mut input, viewport) = focused_text_field("ab", 8);
+        // Escape clears text focus; its release is consumed, as is the release
+        // of a key whose press the text field consumed before Escape.
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyC,
+                    ElementState::Pressed,
+                    Some("c"),
+                )
+                .unwrap()
+        );
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::Escape,
+                    ElementState::Pressed,
+                    None
+                )
+                .unwrap()
+        );
+        assert!(input.runtime.text_focus().is_none());
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::Escape,
+                    ElementState::Released,
+                    None,
+                )
+                .unwrap()
+        );
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyC,
+                    ElementState::Released,
+                    None
+                )
+                .unwrap()
+        );
+        // Typing outside text focus was never consumed, so neither edge is.
+        assert!(
+            !input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyD,
+                    ElementState::Pressed,
+                    Some("d"),
+                )
+                .unwrap()
+        );
+        assert!(
+            !input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyD,
+                    ElementState::Released,
+                    Some("d"),
+                )
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn text_focus_cancel_clears_tracked_presses() {
+        let (scene, _owner, mut input, viewport) = focused_text_field("ab", 8);
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyD,
+                    ElementState::Pressed,
+                    Some("d"),
+                )
+                .unwrap()
+        );
+        input.cancel();
+        assert!(
+            !input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyD,
+                    ElementState::Released,
+                    None,
+                )
+                .unwrap()
+        );
+        assert!(
+            !input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyD,
+                    ElementState::Pressed,
+                    Some("d"),
+                )
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn text_focus_space_release_clears_activation_without_leaking() {
+        let (scene, owner, mut input, viewport) = focused_text_field("ab", 8);
+        // Space without typed text falls through to the UI activation router.
+        assert!(
+            !input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::Space,
+                    ElementState::Pressed,
+                    None
+                )
+                .unwrap()
+        );
+        let (consumed, event) = input
+            .key(
+                &scene,
+                viewport,
+                KeyCode::Space,
+                ElementState::Pressed,
+                false,
+                false,
+            )
+            .unwrap();
+        assert!(consumed && event.is_none());
+        assert_eq!(input.activation_keys, 2);
+        assert!(
+            !input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::Space,
+                    ElementState::Released,
+                    None
+                )
+                .unwrap()
+        );
+        let (consumed, event) = input
+            .key(
+                &scene,
+                viewport,
+                KeyCode::Space,
+                ElementState::Released,
+                false,
+                false,
+            )
+            .unwrap();
+        assert!(consumed);
+        let event = event.expect("Space release must activate the focused action");
+        assert_eq!(event.owner, owner);
+        assert_eq!(event.action, "start");
+        assert_eq!(
+            input.activation_keys, 0,
+            "Space activation must be released"
+        );
+        // Space with native text inserts a space and consumes both edges; the
+        // activation router sees neither.
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::Space,
+                    ElementState::Pressed,
+                    Some(" "),
+                )
+                .unwrap()
+        );
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::Space,
+                    ElementState::Released,
+                    Some(" "),
+                )
+                .unwrap()
+        );
+        assert_eq!(input.activation_keys, 0);
+        assert_eq!(input.runtime.text_value(owner), Some("ab "));
+    }
+
+    #[test]
+    fn text_budget_is_prevalidated_for_ime_and_key_text() {
+        let (scene, owner, mut input, viewport) = focused_text_field("ab", 4);
+        // IME: explicit budget error, field unchanged.
+        let error = input.ime(&scene, viewport, "cde").unwrap_err().to_string();
+        assert!(error.contains("budget") && error.contains('4'), "{error}");
+        let error = input.ime(&scene, viewport, "c\n").unwrap_err().to_string();
+        assert!(error.contains("control"), "{error}");
+        assert_eq!(input.runtime.text_value(owner), Some("ab"));
+        // Key+text: explicit budget error before insertion; press is not tracked.
+        let error = input
+            .text_key(
+                &scene,
+                viewport,
+                KeyCode::KeyA,
+                ElementState::Pressed,
+                Some("cde"),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("budget"), "{error}");
+        assert_eq!(input.runtime.text_value(owner), Some("ab"));
+        assert!(
+            !input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyA,
+                    ElementState::Released,
+                    None
+                )
+                .unwrap(),
+            "a rejected press must not make its release consumed"
+        );
+        // Insertions that fit still work; selection replacement counts.
+        assert!(input.ime(&scene, viewport, "cd").unwrap());
+        assert_eq!(input.runtime.text_value(owner), Some("abcd"));
+        let error = input.ime(&scene, viewport, "e").unwrap_err().to_string();
+        assert!(error.contains("budget"), "{error}");
+        assert_eq!(input.runtime.text_value(owner), Some("abcd"));
+        input.runtime.select_all_text();
+        assert!(
+            input
+                .text_key(
+                    &scene,
+                    viewport,
+                    KeyCode::KeyA,
+                    ElementState::Pressed,
+                    Some("wxyz"),
+                )
+                .unwrap()
+        );
+        assert_eq!(input.runtime.text_value(owner), Some("wxyz"));
+        let error = input
+            .text_key(
+                &scene,
+                viewport,
+                KeyCode::KeyB,
+                ElementState::Pressed,
+                Some("!"),
+            )
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("budget"), "{error}");
+        assert_eq!(input.runtime.text_value(owner), Some("wxyz"));
+        // No focus: IME returns Ok(false), not an error or a budget message.
+        input.cancel();
+        assert!(!input.ime(&scene, viewport, "x").unwrap());
+    }
+
+    #[test]
     fn tab_focus_reaches_text_inputs_through_the_keyboard_router() {
         let mut scene = SceneGraph::new(1);
         let owner = scene.spawn(None, Transform::default()).unwrap();
@@ -560,6 +1703,67 @@ mod tests {
     }
 
     #[test]
+    fn edited_controls_keep_the_presented_painter_order_and_require_admission() {
+        use voxy_gameplay::UiControl;
+        let mut scene = SceneGraph::new(3);
+        let checkbox = scene.spawn(None, Transform::default()).unwrap();
+        let slider = scene.spawn(None, Transform::default()).unwrap();
+        let foreground = scene.spawn(None, Transform::default()).unwrap();
+        for (layer, owner) in [(0, checkbox), (1, slider), (2, foreground)] {
+            let mut element = button();
+            element.layer = layer;
+            element.color[3] = 0.4;
+            scene.insert_component(owner, element).unwrap();
+        }
+        let checkbox_control: UiControl = serde_json::from_str(r#"{"kind":"checkbox"}"#).unwrap();
+        let slider_control: UiControl =
+            serde_json::from_str(r#"{"kind":"slider","max":10,"step":1}"#).unwrap();
+        scene.insert_component(checkbox, checkbox_control).unwrap();
+        scene.insert_component(slider, slider_control).unwrap();
+        let viewport = [400., 300.];
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, viewport, 128).unwrap();
+        let mut input = GameUiInput::new();
+        input.update_hover(&scene, viewport).unwrap();
+        assert!(
+            input
+                .admit_presented(&scene, viewport, Some(&snapshot))
+                .unwrap()
+        );
+        assert!(input.runtime_frame(&snapshot).is_none());
+        input.activate_control(checkbox).unwrap();
+        input.set_control_value(slider, 7.).unwrap();
+        input.update_hover(&scene, viewport).unwrap();
+        let frame = input.runtime_frame(&snapshot).unwrap();
+        assert_eq!(frame.elements[0].control_state, Some((1., true)));
+        assert_eq!(frame.elements[1].control_state, Some((7., false)));
+        assert_eq!(frame.elements[2], snapshot.elements[2]);
+        assert_ne!(frame, snapshot);
+        let mut moved = snapshot.clone();
+        moved.elements[0].rect[0] += 1.;
+        assert!(input.runtime_frame(&moved).is_none());
+        input.cancel();
+        assert!(input.runtime_frame(&snapshot).is_none());
+    }
+
+    #[test]
+    fn admitted_unedited_ui_needs_no_runtime_text() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, button()).unwrap();
+        let viewport = [960., 540.];
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, viewport, 128).unwrap();
+        let mut input = GameUiInput::new();
+        assert!(
+            input
+                .admit_presented(&scene, viewport, Some(&snapshot))
+                .unwrap()
+        );
+        input.update_hover(&scene, viewport).unwrap();
+        assert_eq!(input.runtime.snapshot(), Some(&snapshot));
+        assert!(input.text_overlay_snapshot().is_none());
+    }
+
+    #[test]
     fn runtime_text_overlay_requires_admission_and_tracks_edits() {
         let mut scene = SceneGraph::new(1);
         let owner = scene.spawn(None, Transform::default()).unwrap();
@@ -586,7 +1790,10 @@ mod tests {
         input
             .admit_presented(&scene, [100.0; 2], Some(&snapshot))
             .unwrap();
-        input.pointer(&scene, [100.0; 2], [50.0; 2], true).unwrap();
+        // Click right padding so the caret starts after "authored".
+        input
+            .pointer(&scene, [100.0; 2], [95.0, 50.0], true)
+            .unwrap();
         assert!(
             input
                 .text_key(
@@ -646,6 +1853,265 @@ mod tests {
         assert_eq!(
             input.pointer(&scene, [100.0; 2], [50.0; 2], false).unwrap(),
             None
+        );
+    }
+    #[test]
+    fn editor_stick_direction_uses_dominant_axis_and_deadzone() {
+        let mut input = voxy_gameplay::player_input_with_gamepad().unwrap();
+        input.event(voxy_gameplay::GAMEPAD_Z, -0.9).unwrap();
+        assert_eq!(stick_focus_direction(&input), Some(FocusDirection::Up));
+        input.event(voxy_gameplay::GAMEPAD_Z, 0.0).unwrap();
+        input.event(voxy_gameplay::GAMEPAD_X, -0.8).unwrap();
+        assert_eq!(stick_focus_direction(&input), Some(FocusDirection::Left));
+    }
+
+    #[test]
+    fn text_key_routes_ctrl_clipboard_actions() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, button()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: "ab".into(),
+                    max_bytes: 8,
+                },
+            )
+            .unwrap();
+        let mut input = GameUiInput::new();
+        input.pointer(&scene, [100.0; 2], [50.0; 2], true).unwrap();
+        let mut clipboard = String::new();
+        input
+            .text_key_with_clipboard(
+                &scene,
+                [100.0; 2],
+                KeyCode::KeyA,
+                ElementState::Pressed,
+                None,
+                true,
+                false,
+                &mut clipboard,
+            )
+            .unwrap();
+        assert!(
+            input
+                .text_key_with_clipboard(
+                    &scene,
+                    [100.0; 2],
+                    KeyCode::KeyC,
+                    ElementState::Pressed,
+                    None,
+                    true,
+                    false,
+                    &mut clipboard,
+                )
+                .unwrap()
+        );
+        assert_eq!(clipboard, "ab");
+        input
+            .text_key_with_clipboard(
+                &scene,
+                [100.0; 2],
+                KeyCode::KeyX,
+                ElementState::Pressed,
+                None,
+                true,
+                false,
+                &mut clipboard,
+            )
+            .unwrap();
+        assert_eq!(clipboard, "ab");
+        assert_eq!(input.runtime.text_value(owner), Some(""));
+        input
+            .text_key_with_clipboard(
+                &scene,
+                [100.0; 2],
+                KeyCode::KeyV,
+                ElementState::Pressed,
+                None,
+                true,
+                false,
+                &mut clipboard,
+            )
+            .unwrap();
+        assert_eq!(input.runtime.text_value(owner), Some("ab"));
+    }
+
+    #[test]
+    fn shift_arrow_extends_text_selection_for_copy() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, button()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: "ab".into(),
+                    max_bytes: 8,
+                },
+            )
+            .unwrap();
+        let mut input = GameUiInput::new();
+        input.pointer(&scene, [100.0; 2], [50.0; 2], true).unwrap();
+        let mut clipboard = String::new();
+        input
+            .text_key_with_clipboard(
+                &scene,
+                [100.0; 2],
+                KeyCode::Home,
+                ElementState::Pressed,
+                None,
+                false,
+                false,
+                &mut clipboard,
+            )
+            .unwrap();
+        input
+            .text_key_with_clipboard(
+                &scene,
+                [100.0; 2],
+                KeyCode::ArrowRight,
+                ElementState::Pressed,
+                None,
+                false,
+                true,
+                &mut clipboard,
+            )
+            .unwrap();
+        input
+            .text_key_with_clipboard(
+                &scene,
+                [100.0; 2],
+                KeyCode::KeyC,
+                ElementState::Pressed,
+                None,
+                true,
+                false,
+                &mut clipboard,
+            )
+            .unwrap();
+        assert_eq!(clipboard, "a");
+    }
+
+    #[test]
+    fn shift_pointer_click_extends_selection_and_plain_click_collapses() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, button()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: "ab".into(),
+                    max_bytes: 8,
+                },
+            )
+            .unwrap();
+        let mut input = GameUiInput::new();
+        // Click byte 1 (fallback boundary at 8.8 px) and release.
+        input
+            .pointer_with_caret(&scene, [100.0; 2], [9.0, 50.0], true, None, false)
+            .unwrap();
+        input
+            .pointer_with_caret(&scene, [100.0; 2], [9.0, 50.0], false, None, false)
+            .unwrap();
+        assert_eq!(input.runtime.text_cursor(owner), Some(1));
+        assert_eq!(input.runtime.text_selection(owner), None);
+        // Shift+click at the right padding extends from anchor 1 to byte 2.
+        input
+            .pointer_with_caret(&scene, [100.0; 2], [50.0, 50.0], true, None, true)
+            .unwrap();
+        assert_eq!(input.runtime.text_cursor(owner), Some(2));
+        assert_eq!(input.runtime.text_selection(owner), Some((1, 2)));
+        input
+            .pointer_with_caret(&scene, [100.0; 2], [50.0, 50.0], false, None, false)
+            .unwrap();
+        // A plain click collapses the selection and places the caret at byte 0.
+        input
+            .pointer_with_caret(&scene, [100.0; 2], [1.0, 50.0], true, None, false)
+            .unwrap();
+        assert_eq!(input.runtime.text_cursor(owner), Some(0));
+        assert_eq!(input.runtime.text_selection(owner), None);
+        input
+            .pointer_with_caret(&scene, [100.0; 2], [1.0, 50.0], false, None, false)
+            .unwrap();
+    }
+
+    #[test]
+    fn page_scroll_moves_focused_scroll_container() {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, button()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::UiScroll {
+                    offset: [0.0; 2],
+                    zoom: 1.0,
+                },
+            )
+            .unwrap();
+        let child = scene.spawn(Some(owner), Transform::default()).unwrap();
+        let mut oversized = button();
+        oversized.size = [2.0, 2.0];
+        scene.insert_component(child, oversized).unwrap();
+        let mut input = GameUiInput::new();
+        input.pointer(&scene, [100.0; 2], [50.0; 2], true).unwrap();
+        assert!(input.focused_owner().is_some());
+        assert!(input.page_scroll(&mut scene, 1).unwrap());
+        let offset = scene
+            .component::<voxy_gameplay::UiScroll>(owner)
+            .unwrap()
+            .unwrap()
+            .offset;
+        assert_eq!(offset, [0., 50.]);
+        let view = voxy_gameplay::extract_scene_ui(&scene, [100.; 2], 2).unwrap();
+        let item = view.elements.iter().find(|e| e.owner == child).unwrap();
+        assert_eq!(item.rect, [0., -50., 200., 200.]);
+        assert_eq!(item.clip, Some([0., 0., 100., 100.]));
+        assert!(input.page_scroll(&mut scene, -1).unwrap());
+        assert_eq!(
+            scene
+                .component::<voxy_gameplay::UiScroll>(owner)
+                .unwrap()
+                .unwrap()
+                .offset,
+            [0.; 2]
+        );
+    }
+
+    #[test]
+    fn ensure_focus_visible_scrolls_focused_child_into_view() {
+        let mut scene = SceneGraph::new(3);
+        let container = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(container, button()).unwrap();
+        scene
+            .insert_component(
+                container,
+                voxy_gameplay::UiScroll {
+                    offset: [0.0; 2],
+                    zoom: 1.0,
+                },
+            )
+            .unwrap();
+        let first = scene.spawn(Some(container), Transform::default()).unwrap();
+        scene.insert_component(first, button()).unwrap();
+        let second = scene.spawn(Some(container), Transform::default()).unwrap();
+        let mut lower = button();
+        lower.origin = [0.0, 0.8];
+        scene.insert_component(second, lower).unwrap();
+        let mut input = GameUiInput::new();
+        assert!(input.focus_owner(&scene, [100.0; 2], second).unwrap());
+        assert!(input.ensure_focus_visible(&mut scene));
+        let offset = scene
+            .component::<voxy_gameplay::UiScroll>(container)
+            .unwrap()
+            .unwrap()
+            .offset;
+        assert!(
+            offset[1] >= 70.0,
+            "focused child must scroll into view: {offset:?}"
         );
     }
 }

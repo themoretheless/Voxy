@@ -3,6 +3,41 @@
 use image::ImageEncoder as _;
 use std::sync::{Arc, Mutex};
 
+/// Return a PNG for a trusted surface capture or a raw RGBA8 buffer. GPU
+/// captures are already encoded and can go directly to either desktop host.
+///
+/// # Errors
+/// Rejects empty, oversize, truncated or dimensionally inconsistent input.
+pub fn screenshot_png(pixels: &[u8], size: [u32; 2]) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+    use std::borrow::Cow;
+    let expected = usize::try_from(size[0])
+        .ok()
+        .zip(usize::try_from(size[1]).ok())
+        .and_then(|(width, height)| width.checked_mul(height)?.checked_mul(4));
+    if expected.is_none_or(|n| n == 0 || n > 256 * 1024 * 1024) || pixels.len() > 272 * 1024 * 1024
+    {
+        return Err("invalid screenshot buffer".into());
+    }
+    if pixels.starts_with(b"\x89PNG\r\n\x1a\n") {
+        let dimensions =
+            image::ImageReader::with_format(std::io::Cursor::new(pixels), image::ImageFormat::Png)
+                .into_dimensions()
+                .map_err(|e| e.to_string())?;
+        if dimensions != (size[0], size[1]) || !pixels.ends_with(b"\0\0\0\0IEND\xae\x42\x60\x82") {
+            return Err("invalid surface PNG or dimensions".into());
+        }
+        return Ok(Cow::Borrowed(pixels));
+    }
+    if expected != Some(pixels.len()) {
+        return Err("invalid screenshot buffer".into());
+    }
+    let mut png = Vec::new();
+    image::codecs::png::PngEncoder::new(&mut png)
+        .write_image(pixels, size[0], size[1], image::ExtendedColorType::Rgba8)
+        .map_err(|e| e.to_string())?;
+    Ok(Cow::Owned(png))
+}
+
 type FrameCaptureResult = Result<(Vec<u8>, [u32; 2]), String>;
 
 #[derive(Debug)]

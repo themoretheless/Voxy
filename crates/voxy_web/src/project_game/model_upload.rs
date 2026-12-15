@@ -1,15 +1,24 @@
 //! GPU resources shared across instances of a packaged model.
-use super::{GEOMETRY_BYTES, ModelPart, PartGeometry, ProjectModel, SOURCE_BYTES, error};
+use super::{
+    GEOMETRY_BYTES, ModelPart, PartGeometry, ProjectModel, SOURCE_BYTES, StaticPart, error,
+};
 use glam::Mat4;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 use voxy_assets::{ImportInputs, ResourcePackage, SourcePath};
 use voxy_model::{
-    ImportedGltf, ModelAsset, ModelGeometry, ModelLimits, ModelTexture, import_project_gltf,
+    ImportedGltf, ModelAsset, ModelGeometry, ModelImportConfig, ModelLimits, ModelTexture,
+    import_project_gltf,
 };
 use voxy_render::{
-    ObjAsset, ObjLimits, SceneMesh, SceneRenderer, SceneSkinner, SceneTexture, TextureSampling,
+    ObjAsset, ObjLimits, SceneMesh, SceneRenderer, SceneSkinError, SceneSkinner, SceneTexture,
+    TextureSampling,
 };
 use wasm_bindgen::JsValue;
+
+mod lod;
+pub(super) use lod::{ProjectLod, select_geometry, select_lod};
+mod skinned_lod;
+pub(super) use skinned_lod::prepare_skinned_lod;
 
 fn decode_gltf(
     package: &ResourcePackage,
@@ -61,13 +70,151 @@ pub(super) fn load_animation_source(
     parse_animated(&bytes, &buffers).map(Arc::new)
 }
 
+// Depth precision is optional. It cannot reduce the existing GPU mesh
+// allowance or make a formerly valid package fail to load.
+pub(super) struct UploadBudget {
+    pub(super) geometry: u64,
+    bounds: u64,
+}
+
+impl UploadBudget {
+    pub(super) fn new() -> Self {
+        Self {
+            geometry: GEOMETRY_BYTES,
+            bounds: 2 * 1024 * 1024,
+        }
+    }
+
+    fn depth_bounds(&mut self, mesh: &SceneMesh) -> Option<voxy_render::SceneDepthBounds> {
+        if self.bounds == 0 {
+            return None;
+        }
+        let bounds = voxy_render::SceneDepthBounds::new(mesh);
+        self.bounds = self.bounds.checked_sub(bounds.allocation_bytes())?;
+        Some(bounds)
+    }
+}
+
+fn upload_geometry(
+    renderer: &SceneRenderer,
+    device: &wgpu::Device,
+    mesh: &SceneMesh,
+    remaining: &mut UploadBudget,
+) -> Result<Rc<StaticPart>, JsValue> {
+    remaining.geometry = remaining
+        .geometry
+        .checked_sub(SceneRenderer::mesh_allocation_bytes(mesh))
+        .ok_or_else(|| error("browser project geometry budget exceeded"))?;
+    let bounds = remaining.depth_bounds(mesh);
+    let geometry = renderer.upload_mesh(device, mesh).map_err(error)?;
+    Ok(Rc::new(StaticPart { geometry, bounds }))
+}
+
+fn upload_animated(
+    model: ModelAsset,
+    textures: &mut ProjectTextures<'_>,
+    remaining_geometry: &mut UploadBudget,
+    skinner: &mut Option<SceneSkinner>,
+) -> Result<ProjectModel, JsValue> {
+    let needs_skinner = model.has_morph()
+        || model
+            .primitives
+            .iter()
+            .any(|primitive| matches!(primitive.geometry, ModelGeometry::Skinned(_)));
+    let mut cpu_fallback = false;
+    if needs_skinner && skinner.is_none() {
+        match SceneSkinner::new(textures.renderer) {
+            Ok(created) => *skinner = Some(created),
+            Err(failure)
+                if matches!(failure, SceneSkinError::Unsupported) && !model.has_morph() =>
+            {
+                // WebGL/no-compute backends bake non-morph skinned parts on the CPU.
+                cpu_fallback = true;
+            }
+            Err(failure) => return Err(error(failure)),
+        }
+    }
+    let mut parts = Vec::with_capacity(model.primitives.len());
+    for (index, primitive) in model.primitives.iter().enumerate() {
+        let morph = model.morph_source(index).map_err(error)?;
+        let geometry = match (&primitive.geometry, morph) {
+            (ModelGeometry::Static(mesh), None) => PartGeometry::Static(upload_geometry(
+                textures.renderer,
+                textures.device,
+                mesh,
+                remaining_geometry,
+            )?),
+            (ModelGeometry::Skinned(mesh), None) if cpu_fallback => PartGeometry::CpuSkin {
+                mesh: Arc::new(mesh.clone()),
+                color: primitive.color,
+            },
+            (geometry, morph) => {
+                let skinner = skinner
+                    .as_ref()
+                    .ok_or_else(|| error("scene skinning error: Unsupported"))?;
+                let live = GEOMETRY_BYTES - remaining_geometry.geometry;
+                let source = match (geometry, morph) {
+                    (_, Some(morph)) => {
+                        skinner.upload_morph_source(Arc::new(morph), live, GEOMETRY_BYTES)
+                    }
+                    (ModelGeometry::Skinned(mesh), None) => {
+                        skinner.upload_source(Arc::new(mesh.clone()), live, GEOMETRY_BYTES)
+                    }
+                    (ModelGeometry::Static(_), None) => unreachable!(),
+                }
+                .map_err(error)?;
+                remaining_geometry.geometry -= source.allocation_bytes();
+                PartGeometry::Skin {
+                    source,
+                    color: primitive.color,
+                }
+            }
+        };
+        parts.push(ModelPart {
+            matrix: Mat4::IDENTITY,
+            geometry,
+            texture: textures.binding(&primitive.material, primitive.base_color_texture)?,
+        });
+    }
+    Ok(ProjectModel {
+        parts,
+        animation: Some(Arc::new(model)),
+        lod: None,
+    })
+}
+
+fn node_texture(node: &voxy_model::ImportedNode) -> Option<ModelTexture> {
+    node.image.map(|image| ModelTexture {
+        image,
+        sampling: node.sampling,
+        use_mips: node.use_mips,
+    })
+}
+
+fn read_sidecar(
+    package: &ResourcePackage,
+    source: &SourcePath,
+) -> Result<Option<ModelImportConfig>, JsValue> {
+    let settings = SourcePath::new(format!("{}.import.json", source.as_str())).map_err(error)?;
+    package
+        .read_optional(&settings.observation_id(), 4096)
+        .map_err(error)?
+        .map(|bytes| ModelImportConfig::from_json(&bytes))
+        .transpose()
+        .map_err(|reason| error(format!("model sidecar: {reason}")))
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "static, animated and certified LOD model loading share one bounded entry point"
+)]
 pub(super) fn load_model(
     package: &ResourcePackage,
     source: &SourcePath,
     renderer: &SceneRenderer,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    remaining_geometry: &mut u64,
+    remaining_geometry: &mut UploadBudget,
     skinner: &mut Option<SceneSkinner>,
 ) -> Result<ProjectModel, JsValue> {
     let extension = std::path::Path::new(source.as_str())
@@ -75,15 +222,39 @@ pub(super) fn load_model(
         .and_then(|value| value.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
-    let upload = |mesh: &SceneMesh, remaining: &mut u64| {
-        *remaining = remaining
-            .checked_sub(SceneRenderer::mesh_allocation_bytes(mesh))
-            .ok_or_else(|| error("browser project geometry budget exceeded"))?;
-        renderer
-            .upload_mesh(device, mesh)
-            .map(Arc::new)
-            .map_err(error)
+    if extension == "vmodel" {
+        return lod::load_vmodel(
+            package,
+            source,
+            renderer,
+            device,
+            queue,
+            remaining_geometry,
+            skinner,
+        );
+    }
+    let sidecar = read_sidecar(package, source)?;
+    let upload = |mesh: &SceneMesh, remaining: &mut UploadBudget| {
+        upload_geometry(renderer, device, mesh, remaining)
     };
+    let upload_static = |mesh: &SceneMesh, remaining: &mut UploadBudget| {
+        let Some(cfg) = sidecar.filter(|cfg| cfg.changes_static_mesh()) else {
+            return upload(mesh, remaining);
+        };
+        upload(&cfg.static_mesh(mesh).map_err(error)?, remaining)
+    };
+    let single =
+        |mesh: &SceneMesh, remaining: &mut UploadBudget| -> Result<ProjectModel, JsValue> {
+            Ok(ProjectModel {
+                parts: vec![ModelPart {
+                    matrix: Mat4::IDENTITY,
+                    geometry: PartGeometry::Static(upload_static(mesh, remaining)?),
+                    texture: None,
+                }],
+                animation: None,
+                lod: None,
+            })
+        };
     if extension == "obj" {
         let limits = ObjLimits::default();
         let bytes = package
@@ -91,14 +262,7 @@ pub(super) fn load_model(
             .map_err(error)?;
         let obj =
             ObjAsset::parse(std::str::from_utf8(&bytes).map_err(error)?, limits).map_err(error)?;
-        return Ok(ProjectModel {
-            parts: vec![ModelPart {
-                matrix: Mat4::IDENTITY,
-                geometry: PartGeometry::Static(upload(&obj.mesh, remaining_geometry)?),
-                texture: None,
-            }],
-            animation: None,
-        });
+        return single(&obj.mesh, remaining_geometry);
     }
     if extension != "gltf" && extension != "glb" {
         return Err(error(format!(
@@ -108,80 +272,50 @@ pub(super) fn load_model(
     }
     let (bytes, imported) = decode_gltf(package, source)?;
     let (nodes, images) = match imported {
-        ImportedGltf::Static { nodes, images, .. } => (nodes, images),
+        ImportedGltf::Static {
+            mesh,
+            nodes,
+            images,
+        } => {
+            // Play and standalone transform the combined mesh for whole,
+            // untextured static models (including inverse-transpose normals).
+            if nodes.iter().all(|node| node.image.is_none()) {
+                return single(&mesh, remaining_geometry);
+            }
+            (nodes, images)
+        }
         ImportedGltf::Animated { buffers, images } => {
             let model = parse_animated(&bytes, &buffers)?;
-            let mut textures = ProjectTextures::new(renderer, device, queue, &images);
-            let mut parts = Vec::with_capacity(model.primitives.len());
-            for (index, primitive) in model.primitives.iter().enumerate() {
-                let morph = model.morph_source(index).map_err(error)?;
-                let geometry = match (&primitive.geometry, morph) {
-                    (ModelGeometry::Static(mesh), None) => {
-                        PartGeometry::Static(upload(mesh, remaining_geometry)?)
-                    }
-                    (geometry, morph) => {
-                        if skinner.is_none() {
-                            *skinner = Some(SceneSkinner::new(renderer).map_err(error)?);
-                        }
-                        let skinner = skinner
-                            .as_ref()
-                            .ok_or_else(|| error("missing project skinner"))?;
-                        let live = GEOMETRY_BYTES - *remaining_geometry;
-                        let source = match (geometry, morph) {
-                            (_, Some(morph)) => {
-                                skinner.upload_morph_source(Arc::new(morph), live, GEOMETRY_BYTES)
-                            }
-                            (ModelGeometry::Skinned(mesh), None) => {
-                                skinner.upload_source(Arc::new(mesh.clone()), live, GEOMETRY_BYTES)
-                            }
-                            (ModelGeometry::Static(_), None) => unreachable!(),
-                        }
-                        .map_err(error)?;
-                        *remaining_geometry -= source.allocation_bytes();
-                        PartGeometry::Skin {
-                            source,
-                            color: primitive.color,
-                        }
-                    }
-                };
-                parts.push(ModelPart {
-                    matrix: Mat4::IDENTITY,
-                    geometry,
-                    texture: textures.binding(primitive.base_color_texture)?,
-                });
-            }
-            return Ok(ProjectModel {
-                parts,
-                animation: Some(Arc::new(model)),
-            });
+            let mut textures = ProjectTextures::new(renderer, device, queue, &images, sidecar);
+            return upload_animated(model, &mut textures, remaining_geometry, skinner);
         }
     };
     let mut worlds: Vec<Mat4> = Vec::with_capacity(nodes.len());
     let mut parts = Vec::new();
     let mut geometry = BTreeMap::new();
-    let mut textures = ProjectTextures::new(renderer, device, queue, &images);
+    let mut textures = ProjectTextures::new(renderer, device, queue, &images, sidecar);
     for node in nodes {
-        let local = node.local.matrix().map_err(error)?;
+        let mut local = node.local;
+        if let Some(cfg) = sidecar {
+            local.translation = cfg.translation(local.translation);
+        }
+        let local = local.matrix().map_err(error)?;
         let matrix = node.parent.map_or(local, |parent| worlds[parent] * local);
         if !matrix.is_finite() {
             return Err(error("glTF world transform overflow"));
         }
         worlds.push(matrix);
-        let Some(mesh) = node.mesh else { continue };
+        let Some(mesh) = &node.mesh else { continue };
         let key = node
             .geometry_key
             .ok_or_else(|| error("missing glTF primitive identity"))?;
         let geometry = match geometry.entry(key) {
-            std::collections::btree_map::Entry::Occupied(entry) => Arc::clone(entry.get()),
+            std::collections::btree_map::Entry::Occupied(entry) => Rc::clone(entry.get()),
             std::collections::btree_map::Entry::Vacant(entry) => {
-                Arc::clone(entry.insert(upload(&mesh, remaining_geometry)?))
+                Rc::clone(entry.insert(upload_static(mesh, remaining_geometry)?))
             }
         };
-        let texture = textures.binding(node.image.map(|image| ModelTexture {
-            image,
-            sampling: node.sampling,
-            use_mips: node.use_mips,
-        }))?;
+        let texture = textures.binding(&node.material, node_texture(&node))?;
         parts.push(ModelPart {
             matrix,
             geometry: PartGeometry::Static(geometry),
@@ -191,6 +325,7 @@ pub(super) fn load_model(
     Ok(ProjectModel {
         parts,
         animation: None,
+        lod: None,
     })
 }
 
@@ -199,8 +334,22 @@ struct ProjectTextures<'a> {
     device: &'a wgpu::Device,
     queue: &'a wgpu::Queue,
     images: &'a [voxy_render::ImageAsset],
+    sidecar: Option<ModelImportConfig>,
     storage: BTreeMap<usize, SceneTexture>,
-    bindings: Vec<((usize, TextureSampling, bool), Arc<SceneTexture>)>,
+    bindings: Vec<((usize, TextureSampling, bool), Rc<SceneTexture>)>,
+}
+
+/// Resolves one texture binding against optional model-wide/per-material sidecar settings.
+///
+/// Mirrors the editor and native player: a material override replaces each set
+/// field over model-wide values, unlisted materials inherit model-wide values and
+/// a missing sidecar keeps the glTF-authored sampling.
+fn resolved_texture_binding(
+    material: &str,
+    descriptor: Option<ModelTexture>,
+    sidecar: Option<&ModelImportConfig>,
+) -> Option<ModelTexture> {
+    descriptor.map(|texture| sidecar.map_or(texture, |cfg| cfg.resolve_texture(material, texture)))
 }
 
 impl<'a> ProjectTextures<'a> {
@@ -209,12 +358,14 @@ impl<'a> ProjectTextures<'a> {
         device: &'a wgpu::Device,
         queue: &'a wgpu::Queue,
         images: &'a [voxy_render::ImageAsset],
+        sidecar: Option<ModelImportConfig>,
     ) -> Self {
         Self {
             renderer,
             device,
             queue,
             images,
+            sidecar,
             storage: BTreeMap::new(),
             bindings: Vec::new(),
         }
@@ -222,15 +373,18 @@ impl<'a> ProjectTextures<'a> {
 
     fn binding(
         &mut self,
+        material: &str,
         descriptor: Option<ModelTexture>,
-    ) -> Result<Option<Arc<SceneTexture>>, JsValue> {
-        let Some(descriptor) = descriptor else {
+    ) -> Result<Option<Rc<SceneTexture>>, JsValue> {
+        let Some(descriptor) =
+            resolved_texture_binding(material, descriptor, self.sidecar.as_ref())
+        else {
             return Ok(None);
         };
         let index = descriptor.image;
         let key = (index, descriptor.sampling, descriptor.use_mips);
         if let Some((_, texture)) = self.bindings.iter().find(|(binding, _)| *binding == key) {
-            return Ok(Some(Arc::clone(texture)));
+            return Ok(Some(Rc::clone(texture)));
         }
         if let std::collections::btree_map::Entry::Vacant(entry) = self.storage.entry(index) {
             let image = self
@@ -254,12 +408,12 @@ impl<'a> ProjectTextures<'a> {
         } else {
             1
         };
-        let texture = Arc::new(
+        let texture = Rc::new(
             self.renderer
                 .texture_binding(self.device, image, descriptor.sampling, levels)
                 .map_err(error)?,
         );
-        self.bindings.push((key, Arc::clone(&texture)));
+        self.bindings.push((key, Rc::clone(&texture)));
         Ok(Some(texture))
     }
 }

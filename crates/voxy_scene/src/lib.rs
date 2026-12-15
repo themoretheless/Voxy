@@ -1,12 +1,15 @@
 //! Renderer-independent scene hierarchy with generational object handles.
+mod material;
+pub use material::{DirectionalLight, SceneMaterial};
+
 mod fog;
 pub use fog::{FogBounds, FogError, FogVolume};
 
 mod simulation;
 pub use simulation::{
     RenderWorldCache, SceneCheckpointError, SceneSimulation, SceneSimulationCheckpoint,
-    SimulationError, SimulationFrame, SimulationLimits, SimulationPresentationCheckpoint,
-    SimulationStepError,
+    SimulationAdvance, SimulationError, SimulationFrame, SimulationLimits,
+    SimulationPresentationCheckpoint, SimulationStepError,
 };
 mod extraction;
 pub use extraction::{
@@ -81,10 +84,151 @@ mod prefab;
 pub use prefab::{Prefab, PrefabError, PrefabNode};
 
 mod replication;
+mod replication_session;
+mod replication_session_auth;
 pub use replication::{
-    PredictionClient, PredictionUpdate, SceneDeltaStreamError, SceneSnapshotDelta,
-    SnapshotBaseline, SnapshotRollbackBuffer, SnapshotUpdate, TickSnapshot,
+    AuthenticatedPredictionClient, PredictionClient, PredictionUpdate, SceneDeltaStreamError,
+    SceneSnapshotDelta, SnapshotBaseline, SnapshotRollbackBuffer, SnapshotUpdate, TickSnapshot,
 };
+pub use replication_session::{
+    LEGACY_EPOCH, ReplicationClient, ReplicationServer, SCOPED_AUTHENTICATED_PREDICTION_HEADER,
+    SCOPED_AUTHENTICATED_SNAPSHOT_HEADER, SCOPED_PREDICTION_REPLY_HEADER,
+    SCOPED_PREDICTION_REQUEST_HEADER, SCOPED_SNAPSHOT_REPLY_HEADER, SCOPED_SNAPSHOT_REQUEST_HEADER,
+    ScopedAuthenticatedPredictionReply, ScopedAuthenticatedSnapshotReply, ScopedPredictionReply,
+    ScopedRequest, ScopedRequestKind, ScopedSnapshotReply,
+};
+pub use replication_session_auth::{
+    APPLIED_INPUT_TAG_DOMAIN, AUTHENTICATED_APPLIED_INPUT_HEADER, AUTHENTICATED_CHARACTER_HEADER,
+    AUTHENTICATED_CHECKPOINT_HEADER, AUTHENTICATED_HEADER, AUTHENTICATED_INPUT_ACK_HEADER,
+    AUTHENTICATED_MAGIC, AUTHENTICATED_NONCE_BYTES, AUTHENTICATED_OVERHEAD,
+    AUTHENTICATED_PREDICTION_HEADER, AUTHENTICATED_TAG_BYTES,
+    AUTHENTICATED_UNSEQUENCED_INPUT_ACK_HEADER, AuthenticatedPredictionReply, AuthenticatedRecord,
+    AuthenticatedRecordKind, AuthenticatedReply, CHARACTER_TAG_DOMAIN, CHECKPOINT_TAG_DOMAIN,
+    INPUT_ACK_TAG_DOMAIN, NonceWatermark, PREDICTION_TAG_DOMAIN, PersistentWatermark,
+    ReplicationKey, ReplicationKeyFileError, SCOPED_PREDICTION_TAG_DOMAIN,
+    SCOPED_SNAPSHOT_TAG_DOMAIN, SERVER_NONCE_BLOCK, SERVER_NONCE_BYTES, SERVER_NONCE_MAGIC,
+    SERVER_NONCE_TAG_DOMAIN, SNAPSHOT_TAG_DOMAIN, ServerNonceBlock, ServerNonceCounter,
+    ServerNonceFileError, UNSEQUENCED_INPUT_ACK_TAG_DOMAIN, WATERMARK_BYTES, WATERMARK_MAGIC,
+    WATERMARK_TAG_DOMAIN, WatermarkFileError, authenticated_prefix_u64,
+    authenticated_record_overhead, owned_full, read_authenticated_record,
+    write_authenticated_record,
+};
+
+/// Computes the keyed-BLAKE3 tag used by scoped authenticated records over
+/// `domain || nonce(LE) || prefix || payload`. Kept public so production
+/// servers/clients can frame scoped records outside this crate's fixed record
+/// families with the same domain-separated primitive.
+#[must_use]
+pub fn scoped_record_tag(
+    key: &ReplicationKey,
+    domain: &[u8],
+    nonce: u64,
+    prefix: &[u8],
+    payload: &[u8],
+) -> [u8; 32] {
+    key.scoped_record_tag(domain, nonce, prefix, payload)
+}
+
+/// Verifies a `domain || nonce(LE) || prefix || payload` tag in constant time.
+#[must_use]
+pub fn verify_scoped_record_tag(
+    key: &ReplicationKey,
+    domain: &[u8],
+    nonce: u64,
+    prefix: &[u8],
+    payload: &[u8],
+    tag: &[u8; 32],
+) -> bool {
+    crate::replication_session_auth::tags_equal(
+        &key.scoped_record_tag(domain, nonce, prefix, payload),
+        tag,
+    )
+}
+
+fn validate_scoped_sign_inputs(request: &ScopedRequest, epoch: u64) -> Result<(), DocumentError> {
+    if request.session_id == 0 {
+        return Err(DocumentError::Invalid(
+            "invalid replication session id".into(),
+        ));
+    }
+    if epoch == LEGACY_EPOCH {
+        return Err(DocumentError::Invalid("invalid server epoch".into()));
+    }
+    Ok(())
+}
+
+/// Signs a scoped snapshot reply for a server that owns snapshot history
+/// directly instead of using [`ReplicationServer`]. The tag authenticates the
+/// session id, epoch and canonical update payload under
+/// [`SCOPED_SNAPSHOT_TAG_DOMAIN`].
+/// # Errors
+/// Rejects zero sessions/epochs and invalid update payloads.
+pub fn sign_scoped_snapshot_reply(
+    key: &ReplicationKey,
+    request: &ScopedRequest,
+    epoch: u64,
+    nonce: u64,
+    update: SnapshotUpdate<'static>,
+) -> Result<ScopedAuthenticatedSnapshotReply, DocumentError> {
+    validate_scoped_sign_inputs(request, epoch)?;
+    let payload = update.encode_wire()?;
+    let mut prefix = [0u8; 16];
+    prefix[..8].copy_from_slice(&request.session_id.to_be_bytes());
+    prefix[8..].copy_from_slice(&epoch.to_be_bytes());
+    let tag = key.scoped_record_tag(SCOPED_SNAPSHOT_TAG_DOMAIN, nonce, &prefix, &payload);
+    Ok(ScopedAuthenticatedSnapshotReply {
+        session_id: request.session_id,
+        epoch,
+        nonce,
+        tag,
+        update,
+    })
+}
+
+/// Signs a scoped prediction reply for a server that owns snapshot history
+/// directly. The tag authenticates session id, epoch, acknowledgement/state
+/// ticks and the canonical update payload under
+/// [`SCOPED_PREDICTION_TAG_DOMAIN`].
+/// # Errors
+/// Rejects mismatched request/session ids, zero sessions/epochs, inconsistent
+/// ticks and invalid update payloads.
+pub fn sign_scoped_prediction_reply(
+    key: &ReplicationKey,
+    request: &ScopedRequest,
+    nonce: u64,
+    reply: ScopedPredictionReply,
+) -> Result<ScopedAuthenticatedPredictionReply, DocumentError> {
+    if request.session_id != reply.session_id {
+        return Err(DocumentError::Invalid(
+            "replication session mismatch".into(),
+        ));
+    }
+    validate_scoped_sign_inputs(request, reply.epoch)?;
+    crate::replication::validate_prediction_ticks(
+        reply.applied_sequence,
+        reply.applied_tick,
+        reply.state_tick,
+        &reply.update,
+    )?;
+    let payload = reply.update.encode_wire()?;
+    let mut prefix = [0u8; 40];
+    prefix[..8].copy_from_slice(&request.session_id.to_be_bytes());
+    prefix[8..16].copy_from_slice(&reply.epoch.to_be_bytes());
+    prefix[16..24].copy_from_slice(&reply.applied_sequence.to_be_bytes());
+    prefix[24..32].copy_from_slice(&reply.applied_tick.to_be_bytes());
+    prefix[32..].copy_from_slice(&reply.state_tick.to_be_bytes());
+    let tag = key.scoped_record_tag(SCOPED_PREDICTION_TAG_DOMAIN, nonce, &prefix, &payload);
+    Ok(ScopedAuthenticatedPredictionReply {
+        session_id: request.session_id,
+        epoch: reply.epoch,
+        applied_sequence: reply.applied_sequence,
+        applied_tick: reply.applied_tick,
+        state_tick: reply.state_tick,
+        nonce,
+        tag,
+        update: reply.update,
+    })
+}
 
 use glam::{DMat4, DVec3, Mat4, Quat, Vec3};
 use std::any::{Any, TypeId};
@@ -97,7 +241,7 @@ pub struct SceneId(u64);
 
 /// Process-local observation token for scene writes, including transforms and names.
 /// Compare for equality; it is not a persistent revision or content digest.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct SceneChangeToken {
     scene: SceneId,
     revision: u64,

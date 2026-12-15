@@ -1,0 +1,88 @@
+{
+  "package": "b6525a8f0a8fec9be5c86813aa52c97c09051a0b7e649f50a0166addf3eca930",
+  "tls": "TLSv1.3",
+  "transport": "internal-bridge",
+  "snapshots": [
+    {
+      "crc32c": 2526595505,
+      "kind": "full",
+      "objects": 9,
+      "tick": 162
+    },
+    {
+      "crc32c": 1136047865,
+      "kind": "delta",
+      "objects": 9,
+      "tick": 170
+    },
+    {
+      "crc32c": 3129956807,
+      "kind": "delta",
+      "objects": 9,
+      "tick": 178
+    }
+  ],
+  "rejected": [
+    "unlisted",
+    "wrong_host",
+    "spectator_input",
+    "spectator_save",
+    "changed_retry",
+    "sequence_gap",
+    "overwrite"
+  ],
+  "dropped_ack": {
+    "applied": 212,
+    "sequence": 1
+  },
+  "delays": [
+    {
+      "tick": 266,
+      "crc32c": 1417650217,
+      "elapsed_ms": 88.18470098776743,
+      "fragments": 3
+    },
+    {
+      "tick": 399,
+      "crc32c": 2788719513,
+      "elapsed_ms": 198.32898396998644,
+      "fragments": 3
+    }
+  ],
+  "saves": [
+    {
+      "applied": 212,
+      "blake3": "d96a0c822d74e0dba0fad6fcdf852044d13e199d6e89c24fd106168fcd430235",
+      "bytes": 31632,
+      "scene": "main.scene.json",
+      "sequence": 1,
+      "tick": 254
+    },
+    {
+      "applied": 212,
+      "blake3": "6e28fa463a40d71239446b34588829830765868280bce9e942e57c0376d9b7cb",
+      "bytes": 31612,
+      "scene": "main.scene.json",
+      "sequence": 1,
+      "tick": 409
+    }
+  ],
+  "ticks_replayed": 155,
+  "final_slot": "9f656b14abd632cf3526c4d1a69ccfec9b10c1458a01d22d823c0d0c5afb8a5d",
+  "same_slot_in_both_hosts": true,
+  "server_ip": "172.19.0.2",
+  "client_ip": "172.19.0.3",
+  "server_sha256": "5d360abf51eeb14461e972ce2869968192623af287e215d14962eb29a7b9d772",
+  "cross_os": {
+    "voxy_editor": "615046bb4f5032b26eb2a3de06a691c3b59f449383156a5c9ea640fcd9728146",
+    "voxy_player": "65ce42ad8c8084b7c97c813703d4c36ee9e3d001b837c39ac89f24e01f49a44b"
+  },
+  "replayed_by": [
+    "linux-arm64-server",
+    "linux-arm64-player",
+    "linux-arm64-editor",
+    "macos-arm64-player",
+    "macos-arm64-editor"
+  ],
+  "start_sha256": "aaab35054593d645bae16326804aef31e24fc0023f9c913cec97512ec2c2397d"
+}

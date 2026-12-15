@@ -1,0 +1,6539 @@
+VOXYSAV1¢Šdî_:> ¸‰tLQÈHàeUWæ>"©S™¸{´ïq{
+  "project": [
+    176,
+    221,
+    135,
+    74,
+    12,
+    19,
+    189,
+    27,
+    252,
+    210,
+    203,
+    203,
+    234,
+    4,
+    69,
+    17,
+    240,
+    171,
+    165,
+    49,
+    30,
+    115,
+    61,
+    140,
+    69,
+    240,
+    88,
+    89,
+    242,
+    184,
+    6,
+    82
+  ],
+  "scene_path": "main.scene.json",
+  "scene": {
+    "version": 1,
+    "scene": {
+      "version": 1,
+      "objects": [
+        {
+          "id": "8:marker-010:base-voxel",
+          "parent": null,
+          "name": "BaseVoxel",
+          "active": true,
+          "translation": [
+            -3.6,
+            0.55,
+            -3.91
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "sandstone",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.collision-layers.v1": {
+              "mask": 3,
+              "membership": 1
+            }
+          }
+        },
+        {
+          "id": "8:marker-09:top-voxel",
+          "parent": "8:marker-010:base-voxel",
+          "name": "TopVoxel",
+          "active": true,
+          "translation": [
+            0.0,
+            1.02,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "sandstone",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.collision-layers.v1": {
+              "mask": 3,
+              "membership": 1
+            }
+          }
+        },
+        {
+          "id": "8:marker-110:base-voxel",
+          "parent": null,
+          "name": "BaseVoxel",
+          "active": true,
+          "translation": [
+            3.6,
+            0.55,
+            -3.91
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "sandstone",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.collision-layers.v1": {
+              "mask": 3,
+              "membership": 1
+            }
+          }
+        },
+        {
+          "id": "8:marker-19:top-voxel",
+          "parent": "8:marker-110:base-voxel",
+          "name": "TopVoxel",
+          "active": true,
+          "translation": [
+            0.0,
+            1.02,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "sandstone",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.collision-layers.v1": {
+              "mask": 3,
+              "membership": 1
+            }
+          }
+        },
+        {
+          "id": "bedrock",
+          "parent": null,
+          "name": "VoxelBedrock",
+          "active": true,
+          "translation": [
+            0.0,
+            -0.25,
+            3.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.box.v1": {
+              "half_extents": [
+                6.0,
+                0.25,
+                4.5
+              ]
+            },
+            "game.collision-layers.v1": {
+              "mask": 3,
+              "membership": 1
+            }
+          }
+        },
+        {
+          "id": "blast-sensor",
+          "parent": null,
+          "name": "Valley Crossing",
+          "active": true,
+          "translation": [
+            0.0,
+            0.75,
+            -4.8
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.box-trigger.v1": {
+              "half_extents": [
+                1.0199999809265137,
+                0.9200000166893005,
+                0.6399999856948853
+              ]
+            },
+            "game.group.v1": "journey",
+            "game.switch.v1": {
+              "actor": "keeper",
+              "disable": [
+                "journey"
+              ],
+              "enable": [
+                "arrived"
+              ]
+            }
+          }
+        },
+        {
+          "id": "breach-projectile",
+          "parent": null,
+          "name": "Supply Parcel",
+          "active": true,
+          "translation": [
+            -1.8533332,
+            0.25,
+            1.9416667
+          ],
+          "precise_translation_bits": [
+            13834397526907319291,
+            4598175219545277451,
+            4611423308449124638
+          ],
+          "rotation": [
+            5.032202e-16,
+            5.742128e-17,
+            5.713876e-16,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "parcel",
+            "game.box.v1": {
+              "half_extents": [
+                0.25,
+                0.25,
+                0.25
+              ]
+            },
+            "game.collision-layers.v1": {
+              "mask": 1,
+              "membership": 2
+            },
+            "game.liquid-body.v1": {
+              "initial_velocity_m_s": [
+                0.2,
+                0.32,
+                -0.25
+              ],
+              "mass_kg": 4.0
+            },
+            "game.liquid-mass.v1": {
+              "parts": [
+                {
+                  "center_m": [
+                    0.0,
+                    0.0,
+                    0.0
+                  ],
+                  "half_edges_m": [
+                    [
+                      0.25,
+                      0.0,
+                      0.0
+                    ],
+                    [
+                      0.0,
+                      0.25,
+                      0.0
+                    ],
+                    [
+                      0.0,
+                      0.0,
+                      0.25
+                    ]
+                  ],
+                  "mass_kg": 4.0
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "bridge-0-0",
+          "parent": null,
+          "name": "Bridge 0 0",
+          "active": false,
+          "translation": [
+            -0.5,
+            -0.5,
+            -2.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "planks",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.voxel-cell.v1": {}
+          }
+        },
+        {
+          "id": "bridge-0-1",
+          "parent": null,
+          "name": "Bridge 0 1",
+          "active": false,
+          "translation": [
+            -0.5,
+            -0.5,
+            -1.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "planks",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.voxel-cell.v1": {}
+          }
+        },
+        {
+          "id": "bridge-1-0",
+          "parent": null,
+          "name": "Bridge 1 0",
+          "active": false,
+          "translation": [
+            0.5,
+            -0.5,
+            -2.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "planks",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.voxel-cell.v1": {}
+          }
+        },
+        {
+          "id": "bridge-1-1",
+          "parent": null,
+          "name": "Bridge 1 1",
+          "active": false,
+          "translation": [
+            0.5,
+            -0.5,
+            -1.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "planks",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.voxel-cell.v1": {}
+          }
+        },
+        {
+          "id": "complete",
+          "parent": null,
+          "name": "Complete",
+          "active": false,
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.group.v1": "arrived",
+            "game.ui-element.v1": {
+              "action": "voxy.scene.load:aftermath.scene.json",
+              "color": [
+                1.0,
+                0.715609073638916,
+                0.14413860440254211,
+                1.0
+              ],
+              "enabled": true,
+              "layer": 5,
+              "origin": [
+                0.319791704416275,
+                0.03333330154418945
+              ],
+              "size": [
+                0.3604167103767395,
+                0.08703699707984924
+              ],
+              "text": {
+                "color": [
+                  0.00913149956613779,
+                  0.03558729961514473,
+                  0.033104799687862396,
+                  1.0
+                ],
+                "content": "TRAIL COMPLETE    /    LOOKOUT  >",
+                "font": "interface",
+                "size": 16.0
+              }
+            },
+            "game.ui-text-alignment.v1": {
+              "align": "center",
+              "vertical": "center"
+            },
+            "game.ui-text-scale.v1": {
+              "reference": [
+                960,
+                540
+              ]
+            }
+          }
+        },
+        {
+          "id": "controls",
+          "parent": null,
+          "name": "Controls",
+          "active": true,
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.ui-element.v1": {
+              "color": [
+                0.006991500034928322,
+                0.03690119832754135,
+                0.030726300552487373,
+                0.949999988079071
+              ],
+              "enabled": true,
+              "layer": 3,
+              "origin": [
+                0.020833300426602364,
+                0.8962963223457336
+              ],
+              "size": [
+                0.19374999403953552,
+                0.06666669994592667
+              ],
+              "text": {
+                "color": [
+                  0.9385783076286316,
+                  1.0,
+                  0.737891674041748,
+                  1.0
+                ],
+                "content": "WASD  /  SPACE",
+                "font": "interface",
+                "size": 15.0
+              }
+            },
+            "game.ui-input-hints.v1": {
+              "gestures": "DRAG L  /  TAP R",
+              "touch_buttons": "ARROWS  /  JUMP"
+            },
+            "game.ui-text-alignment.v1": {
+              "align": "center",
+              "vertical": "center"
+            },
+            "game.ui-text-scale.v1": {
+              "reference": [
+                960,
+                540
+              ]
+            }
+          }
+        },
+        {
+          "id": "detonate-ui",
+          "parent": null,
+          "name": "DetonateUiButton",
+          "active": true,
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.ui-element.v1": {
+              "action": "voxy.scene.load:aftermath.scene.json",
+              "color": [
+                0.00913149956613779,
+                0.040904801338911057,
+                0.040904801338911057,
+                0.949999988079071
+              ],
+              "enabled": true,
+              "layer": 3,
+              "origin": [
+                0.020833300426602364,
+                0.03333330154418945
+              ],
+              "size": [
+                0.14687499403953552,
+                0.06666669994592667
+              ],
+              "text": {
+                "color": [
+                  1.0,
+                  0.8147950768470764,
+                  0.4341591000556946,
+                  1.0
+                ],
+                "content": "LOOKOUT  >",
+                "font": "interface",
+                "size": 15.0
+              }
+            },
+            "game.ui-text-alignment.v1": {
+              "align": "center",
+              "vertical": "center"
+            },
+            "game.ui-text-scale.v1": {
+              "reference": [
+                960,
+                540
+              ]
+            }
+          }
+        },
+        {
+          "id": "edge-0",
+          "parent": null,
+          "name": "Edge 0",
+          "active": true,
+          "translation": [
+            -2.95,
+            1.275,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.box.v1": {
+              "half_extents": [
+                0.11999999731779099,
+                1.274999976158142,
+                6.679999828338623
+              ]
+            }
+          }
+        },
+        {
+          "id": "edge-1",
+          "parent": null,
+          "name": "Edge 1",
+          "active": true,
+          "translation": [
+            2.95,
+            1.275,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.box.v1": {
+              "half_extents": [
+                0.11999999731779099,
+                1.274999976158142,
+                6.679999828338623
+              ]
+            }
+          }
+        },
+        {
+          "id": "edit-0",
+          "parent": null,
+          "name": "Edit 0",
+          "active": true,
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.ui-element.v1": {
+              "action": "voxy.voxel.edit",
+              "color": [
+                1.0,
+                0.6794747710227966,
+                0.10945799946784973,
+                1.0
+              ],
+              "enabled": true,
+              "layer": 4,
+              "origin": [
+                0.2354166954755783,
+                0.885185182094574
+              ],
+              "size": [
+                0.18125000596046448,
+                0.08518519997596741
+              ],
+              "text": {
+                "color": [
+                  0.023151900619268417,
+                  0.020278900861740112,
+                  0.015206200070679188,
+                  1.0
+                ],
+                "content": "1   CLEAR WALL",
+                "font": "interface",
+                "size": 15.0
+              }
+            },
+            "game.ui-text-alignment.v1": {
+              "align": "center",
+              "vertical": "center"
+            },
+            "game.ui-text-scale.v1": {
+              "reference": [
+                960,
+                540
+              ]
+            },
+            "game.voxel-edit.v1": {
+              "filled": false,
+              "max": [
+                0,
+                1,
+                0
+              ],
+              "min": [
+                -1,
+                0,
+                0
+              ]
+            }
+          }
+        },
+        {
+          "id": "edit-1",
+          "parent": null,
+          "name": "Edit 1",
+          "active": true,
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.ui-element.v1": {
+              "action": "voxy.voxel.edit",
+              "color": [
+                0.1412889063358307,
+                0.8796265125274658,
+                0.7010983228683472,
+                1.0
+              ],
+              "enabled": true,
+              "layer": 4,
+              "origin": [
+                0.42604169249534607,
+                0.885185182094574
+              ],
+              "size": [
+                0.18125000596046448,
+                0.08518519997596741
+              ],
+              "text": {
+                "color": [
+                  0.008026699535548687,
+                  0.027323100715875626,
+                  0.029546499252319336,
+                  1.0
+                ],
+                "content": "2   LAY BRIDGE",
+                "font": "interface",
+                "size": 15.0
+              }
+            },
+            "game.ui-text-alignment.v1": {
+              "align": "center",
+              "vertical": "center"
+            },
+            "game.ui-text-scale.v1": {
+              "reference": [
+                960,
+                540
+              ]
+            },
+            "game.voxel-edit.v1": {
+              "filled": true,
+              "max": [
+                0,
+                -1,
+                -2
+              ],
+              "min": [
+                -1,
+                -1,
+                -3
+              ]
+            }
+          }
+        },
+        {
+          "id": "edit-2",
+          "parent": null,
+          "name": "Edit 2",
+          "active": true,
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.ui-element.v1": {
+              "action": "voxy.voxel.edit",
+              "color": [
+                0.015206200070679188,
+                0.040904801338911057,
+                0.03690119832754135,
+                1.0
+              ],
+              "enabled": true,
+              "layer": 4,
+              "origin": [
+                0.6166666746139526,
+                0.885185182094574
+              ],
+              "size": [
+                0.18125000596046448,
+                0.08518519997596741
+              ],
+              "text": {
+                "color": [
+                  1.0,
+                  0.8796265125274658,
+                  0.5209650993347168,
+                  1.0
+                ],
+                "content": "REPAIR WALL",
+                "font": "interface",
+                "size": 15.0
+              }
+            },
+            "game.ui-text-alignment.v1": {
+              "align": "center",
+              "vertical": "center"
+            },
+            "game.ui-text-scale.v1": {
+              "reference": [
+                960,
+                540
+              ]
+            },
+            "game.voxel-edit.v1": {
+              "filled": true,
+              "max": [
+                0,
+                1,
+                0
+              ],
+              "min": [
+                -1,
+                0,
+                0
+              ]
+            }
+          }
+        },
+        {
+          "id": "end-0",
+          "parent": null,
+          "name": "End 0",
+          "active": true,
+          "translation": [
+            0.0,
+            1.275,
+            -6.68
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.box.v1": {
+              "half_extents": [
+                2.950000047683716,
+                1.274999976158142,
+                0.11999999731779099
+              ]
+            }
+          }
+        },
+        {
+          "id": "end-1",
+          "parent": null,
+          "name": "End 1",
+          "active": true,
+          "translation": [
+            0.0,
+            1.275,
+            6.68
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.box.v1": {
+              "half_extents": [
+                2.950000047683716,
+                1.274999976158142,
+                0.11999999731779099
+              ]
+            }
+          }
+        },
+        {
+          "id": "far-bank",
+          "parent": null,
+          "name": "Far Bank",
+          "active": true,
+          "translation": [
+            0.0,
+            -0.25,
+            -6.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.box.v1": {
+              "half_extents": [
+                6.0,
+                0.25,
+                3.0
+              ]
+            }
+          }
+        },
+        {
+          "id": "keeper-contact",
+          "parent": "sapper",
+          "name": "Keeper Contact",
+          "active": true,
+          "translation": [
+            0.0,
+            -0.475,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "keeper-pad"
+          }
+        },
+        {
+          "id": "outpost-cam",
+          "parent": null,
+          "name": "Crossing View",
+          "active": true,
+          "translation": [
+            0.0,
+            3.5,
+            5.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.camera.v1": {
+              "distance": 11.649999618530273,
+              "legacy": false,
+              "perspective": true,
+              "pitch": 0.7400000095367432,
+              "target": [
+                0.0,
+                0.6499999761581421,
+                -0.550000011920929
+              ],
+              "yaw": 0.3100000023841858
+            }
+          }
+        },
+        {
+          "id": "outpost-env",
+          "parent": null,
+          "name": "Valley Sky",
+          "active": true,
+          "translation": [
+            -6.0,
+            0.0,
+            -6.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.light.v1": {
+              "direction": [
+                -0.44999998807907104,
+                0.8399999737739563,
+                0.6000000238418579
+              ],
+              "intensity": 1.1100000143051147
+            },
+            "game.audio-bus.v1": {
+              "bus": 0,
+              "gain": 0.8999999761581421
+            },
+            "scene.fog.v1": {
+              "asymmetry": 0.15000000596046448,
+              "enabled": true,
+              "extinction_m_inverse": 0.08,
+              "samples": 24,
+              "single_scattering_albedo": 0.75,
+              "size": [
+                12.0,
+                6.0,
+                12.0
+              ]
+            }
+          }
+        },
+        {
+          "id": "quest",
+          "parent": null,
+          "name": "Quest",
+          "active": true,
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.group.v1": "journey",
+            "game.ui-element.v1": {
+              "color": [
+                0.008568700402975082,
+                0.040904801338911057,
+                0.03558729961514473,
+                0.949999988079071
+              ],
+              "enabled": true,
+              "layer": 3,
+              "origin": [
+                0.319791704416275,
+                0.03333330154418945
+              ],
+              "size": [
+                0.3604167103767395,
+                0.06666669994592667
+              ],
+              "text": {
+                "color": [
+                  1.0,
+                  0.9131324887275696,
+                  0.6171324849128723,
+                  1.0
+                ],
+                "content": "RIVER RUN   /   REACH THE LANTERNS",
+                "font": "interface",
+                "size": 15.0
+              }
+            },
+            "game.ui-text-alignment.v1": {
+              "align": "center",
+              "vertical": "center"
+            },
+            "game.ui-text-scale.v1": {
+              "reference": [
+                960,
+                540
+              ]
+            }
+          }
+        },
+        {
+          "id": "restart",
+          "parent": null,
+          "name": "Restart",
+          "active": true,
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.ui-element.v1": {
+              "action": "voxy.scene.load:main.scene.json",
+              "color": [
+                0.009715200401842594,
+                0.03558729961514473,
+                0.03558729961514473,
+                0.949999988079071
+              ],
+              "enabled": true,
+              "layer": 3,
+              "origin": [
+                0.871874988079071,
+                0.03333330154418945
+              ],
+              "size": [
+                0.10729169845581055,
+                0.06666669994592667
+              ],
+              "text": {
+                "color": [
+                  1.0,
+                  0.9473714232444763,
+                  0.7453441023826599,
+                  1.0
+                ],
+                "content": "RESET",
+                "font": "interface",
+                "size": 14.0
+              }
+            },
+            "game.ui-text-alignment.v1": {
+              "align": "center",
+              "vertical": "center"
+            },
+            "game.ui-text-scale.v1": {
+              "reference": [
+                960,
+                540
+              ]
+            }
+          }
+        },
+        {
+          "id": "sapper",
+          "parent": null,
+          "name": "Trail Keeper",
+          "active": true,
+          "translation": [
+            0.0,
+            0.5,
+            3.45
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "keeper",
+            "game.audio-listener.v1": {},
+            "game.character.v1": {
+              "gravity": -12.0,
+              "half_extents": [
+                0.30000001192092896,
+                0.5,
+                0.30000001192092896
+              ],
+              "jump_speed": 5.0,
+              "speed": 3.8
+            },
+            "game.group.v1": "keeper"
+          }
+        },
+        {
+          "id": "shrine",
+          "parent": null,
+          "name": "Shrine",
+          "active": true,
+          "translation": [
+            0.0,
+            0.01,
+            -4.8
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "finish"
+          }
+        },
+        {
+          "id": "stream-bed",
+          "parent": null,
+          "name": "Stream Bed",
+          "active": true,
+          "translation": [
+            0.0,
+            -1.25,
+            -2.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.box.v1": {
+              "half_extents": [
+                6.0,
+                0.25,
+                1.0
+              ]
+            }
+          }
+        },
+        {
+          "id": "valley",
+          "parent": null,
+          "name": "Valley",
+          "active": true,
+          "translation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "valley"
+          }
+        },
+        {
+          "id": "wall-0-0",
+          "parent": null,
+          "name": "Sandstone / -3 0",
+          "active": true,
+          "translation": [
+            -2.5,
+            0.5,
+            0.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "sandstone",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.voxel-cell.v1": {}
+          }
+        },
+        {
+          "id": "wall-0-1",
+          "parent": null,
+          "name": "Sandstone / -3 1",
+          "active": true,
+          "translation": [
+            -2.5,
+            1.5,
+            0.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "sandstone",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.voxel-cell.v1": {}
+          }
+        },
+        {
+          "id": "wall-1-0",
+          "parent": null,
+          "name": "Sandstone / -2 0",
+          "active": true,
+          "translation": [
+            -1.5,
+            0.5,
+            0.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "sandstone",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.voxel-cell.v1": {}
+          }
+        },
+        {
+          "id": "wall-1-1",
+          "parent": null,
+          "name": "Sandstone / -2 1",
+          "active": true,
+          "translation": [
+            -1.5,
+            1.5,
+            0.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "sandstone",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.voxel-cell.v1": {}
+          }
+        },
+        {
+          "id": "wall-2-0",
+          "parent": null,
+          "name": "Sandstone / -1 0",
+          "active": true,
+          "translation": [
+            -0.5,
+            0.5,
+            0.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "sandstone",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.voxel-cell.v1": {}
+          }
+        },
+        {
+          "id": "wall-2-1",
+          "parent": null,
+          "name": "Sandstone / -1 1",
+          "active": true,
+          "translation": [
+            -0.5,
+            1.5,
+            0.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "sandstone",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.voxel-cell.v1": {}
+          }
+        },
+        {
+          "id": "wall-3-0",
+          "parent": null,
+          "name": "Sandstone / 0 0",
+          "active": true,
+          "translation": [
+            0.5,
+            0.5,
+            0.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "sandstone",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.voxel-cell.v1": {}
+          }
+        },
+        {
+          "id": "wall-3-1",
+          "parent": null,
+          "name": "Sandstone / 0 1",
+          "active": true,
+          "translation": [
+            0.5,
+            1.5,
+            0.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "sandstone",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.voxel-cell.v1": {}
+          }
+        },
+        {
+          "id": "wall-4-0",
+          "parent": null,
+          "name": "Sandstone / 1 0",
+          "active": true,
+          "translation": [
+            1.5,
+            0.5,
+            0.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "sandstone",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.voxel-cell.v1": {}
+          }
+        },
+        {
+          "id": "wall-4-1",
+          "parent": null,
+          "name": "Sandstone / 1 1",
+          "active": true,
+          "translation": [
+            1.5,
+            1.5,
+            0.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "sandstone",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.voxel-cell.v1": {}
+          }
+        },
+        {
+          "id": "wall-5-0",
+          "parent": null,
+          "name": "Sandstone / 2 0",
+          "active": true,
+          "translation": [
+            2.5,
+            0.5,
+            0.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "sandstone",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.voxel-cell.v1": {}
+          }
+        },
+        {
+          "id": "wall-5-1",
+          "parent": null,
+          "name": "Sandstone / 2 1",
+          "active": true,
+          "translation": [
+            2.5,
+            1.5,
+            0.5
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "editor.material.v1": {
+              "lit": false,
+              "tint": [
+                1.0,
+                1.0,
+                1.0,
+                1.0
+              ]
+            },
+            "editor.model.v1": "sandstone",
+            "game.box.v1": {
+              "half_extents": [
+                0.5,
+                0.5,
+                0.5
+              ]
+            },
+            "game.voxel-cell.v1": {}
+          }
+        },
+        {
+          "id": "water-sound",
+          "parent": null,
+          "name": "Water Sound",
+          "active": true,
+          "translation": [
+            0.0,
+            0.7,
+            -2.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.audio-source.v1": {
+              "asset": "rumble-sfx",
+              "bus": 0,
+              "far": 17.0,
+              "gain": 0.12999999523162842,
+              "looping": true,
+              "near": 1.0,
+              "spatial": true
+            }
+          }
+        }
+      ]
+    },
+    "allocation": {
+      "version": 1,
+      "capacity": 4096,
+      "structure_revision": 52,
+      "slots": [
+        {
+          "generation": 0,
+          "owner": "outpost-env",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "valley",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "bedrock",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "far-bank",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "stream-bed",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "edge-0",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "end-0",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "edge-1",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "end-1",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "sapper",
+          "children": [
+            "keeper-contact"
+          ]
+        },
+        {
+          "generation": 0,
+          "owner": "keeper-contact",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "outpost-cam",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "breach-projectile",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "water-sound",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "blast-sensor",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "shrine",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "wall-0-0",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "wall-0-1",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "wall-1-0",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "wall-1-1",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "wall-2-0",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "wall-2-1",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "wall-3-0",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "wall-3-1",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "wall-4-0",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "wall-4-1",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "wall-5-0",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "wall-5-1",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "bridge-0-0",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "bridge-0-1",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "bridge-1-0",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "bridge-1-1",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "detonate-ui",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "restart",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "quest",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "complete",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "controls",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "edit-0",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "edit-1",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "edit-2",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "8:marker-010:base-voxel",
+          "children": [
+            "8:marker-09:top-voxel"
+          ]
+        },
+        {
+          "generation": 0,
+          "owner": "8:marker-09:top-voxel",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "8:marker-110:base-voxel",
+          "children": [
+            "8:marker-19:top-voxel"
+          ]
+        },
+        {
+          "generation": 0,
+          "owner": "8:marker-19:top-voxel",
+          "children": []
+        }
+      ],
+      "free": [],
+      "retired_ids": []
+    },
+    "presentation": {
+      "version": 1,
+      "clock": [
+        1,
+        4580461061010952465,
+        4607182418800017408,
+        4607182418800017408,
+        0,
+        0,
+        4607182418800017408,
+        0,
+        0,
+        8
+      ],
+      "alpha": 0,
+      "previous": [
+        {
+          "owner": "8:marker-010:base-voxel",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3227936358,
+            1057803469,
+            3229236593
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "8:marker-09:top-voxel",
+          "parent": "8:marker-010:base-voxel",
+          "active": true,
+          "translation": [
+            0,
+            1065520988,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "8:marker-110:base-voxel",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1080452710,
+            1057803469,
+            3229236593
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "8:marker-19:top-voxel",
+          "parent": "8:marker-110:base-voxel",
+          "active": true,
+          "translation": [
+            0,
+            1065520988,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "bedrock",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            3196059648,
+            1080033280
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "blast-sensor",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            1061158912,
+            3231291802
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "breach-projectile",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3220023104,
+            1048576000,
+            1073287441
+          ],
+          "rotation": [
+            638500258,
+            611748972,
+            639642411,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "bridge-0-0",
+          "parent": null,
+          "active": false,
+          "translation": [
+            3204448256,
+            3204448256,
+            3223322624
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "bridge-0-1",
+          "parent": null,
+          "active": false,
+          "translation": [
+            3204448256,
+            3204448256,
+            3217031168
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "bridge-1-0",
+          "parent": null,
+          "active": false,
+          "translation": [
+            1056964608,
+            3204448256,
+            3223322624
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "bridge-1-1",
+          "parent": null,
+          "active": false,
+          "translation": [
+            1056964608,
+            3204448256,
+            3217031168
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "complete",
+          "parent": null,
+          "active": false,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "controls",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "detonate-ui",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "edge-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3225210061,
+            1067660083,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "edge-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1077726413,
+            1067660083,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "edit-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "edit-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "edit-2",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "end-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            1067660083,
+            3235234447
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "end-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            1067660083,
+            1087750799
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "far-bank",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            3196059648,
+            3233808384
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "keeper-contact",
+          "parent": "sapper",
+          "active": true,
+          "translation": [
+            0,
+            3203609395,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "outpost-cam",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            1080033280,
+            1085276160
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "outpost-env",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3233808384,
+            0,
+            3233808384
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "quest",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "restart",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "sapper",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            1056964608,
+            1079823565
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "shrine",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            1008981770,
+            3231291802
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "stream-bed",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            3214934016,
+            3221225472
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "valley",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-0-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3223322624,
+            1056964608,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-0-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3223322624,
+            1069547520,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-1-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3217031168,
+            1056964608,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-1-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3217031168,
+            1069547520,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-2-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3204448256,
+            1056964608,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-2-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3204448256,
+            1069547520,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-3-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1056964608,
+            1056964608,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-3-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1056964608,
+            1069547520,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-4-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1069547520,
+            1056964608,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-4-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1069547520,
+            1069547520,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-5-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1075838976,
+            1056964608,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-5-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1075838976,
+            1069547520,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "water-sound",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            1060320051,
+            3221225472
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        }
+      ],
+      "current": [
+        {
+          "owner": "8:marker-010:base-voxel",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3227936358,
+            1057803469,
+            3229236593
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "8:marker-09:top-voxel",
+          "parent": "8:marker-010:base-voxel",
+          "active": true,
+          "translation": [
+            0,
+            1065520988,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "8:marker-110:base-voxel",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1080452710,
+            1057803469,
+            3229236593
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "8:marker-19:top-voxel",
+          "parent": "8:marker-110:base-voxel",
+          "active": true,
+          "translation": [
+            0,
+            1065520988,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "bedrock",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            3196059648,
+            1080033280
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "blast-sensor",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            1061158912,
+            3231291802
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "breach-projectile",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3219995142,
+            1048576000,
+            1073252489
+          ],
+          "rotation": [
+            638651161,
+            612657034,
+            639938807,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "bridge-0-0",
+          "parent": null,
+          "active": false,
+          "translation": [
+            3204448256,
+            3204448256,
+            3223322624
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "bridge-0-1",
+          "parent": null,
+          "active": false,
+          "translation": [
+            3204448256,
+            3204448256,
+            3217031168
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "bridge-1-0",
+          "parent": null,
+          "active": false,
+          "translation": [
+            1056964608,
+            3204448256,
+            3223322624
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "bridge-1-1",
+          "parent": null,
+          "active": false,
+          "translation": [
+            1056964608,
+            3204448256,
+            3217031168
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "complete",
+          "parent": null,
+          "active": false,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "controls",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "detonate-ui",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "edge-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3225210061,
+            1067660083,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "edge-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1077726413,
+            1067660083,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "edit-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "edit-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "edit-2",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "end-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            1067660083,
+            3235234447
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "end-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            1067660083,
+            1087750799
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "far-bank",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            3196059648,
+            3233808384
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "keeper-contact",
+          "parent": "sapper",
+          "active": true,
+          "translation": [
+            0,
+            3203609395,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "outpost-cam",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            1080033280,
+            1085276160
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "outpost-env",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3233808384,
+            0,
+            3233808384
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "quest",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "restart",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "sapper",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            1056964608,
+            1079823565
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "shrine",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            1008981770,
+            3231291802
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "stream-bed",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            3214934016,
+            3221225472
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "valley",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            0,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-0-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3223322624,
+            1056964608,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-0-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3223322624,
+            1069547520,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-1-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3217031168,
+            1056964608,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-1-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3217031168,
+            1069547520,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-2-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3204448256,
+            1056964608,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-2-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3204448256,
+            1069547520,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-3-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1056964608,
+            1056964608,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-3-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1056964608,
+            1069547520,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-4-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1069547520,
+            1056964608,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-4-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1069547520,
+            1069547520,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-5-0",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1075838976,
+            1056964608,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "wall-5-1",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1075838976,
+            1069547520,
+            1056964608
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "water-sound",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            1060320051,
+            3221225472
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        }
+      ]
+    },
+    "behaviors": {
+      "version": 1,
+      "entries": []
+    },
+    "commands": {
+      "version": 1,
+      "capacity": 256,
+      "scene_capacity": 4096,
+      "commands": [],
+      "spawned": []
+    },
+    "max_behaviors": 128
+  },
+  "physics": {
+    "version": 1,
+    "depenetration": true,
+    "angular_iterations": 256,
+    "trajectory_queries": 65536,
+    "bodies": [
+      [
+        "sapper",
+        {
+          "anchor": [
+            0,
+            0,
+            0
+          ],
+          "min": [
+            13822447976540274688,
+            0,
+            4614275588293656576
+          ],
+          "max": [
+            4599075939685498880,
+            4607182418800017408,
+            4615626668235554816
+          ],
+          "velocity": [
+            0,
+            0,
+            0
+          ],
+          "grounded": true,
+          "published": [
+            0,
+            1056964608,
+            1079823565
+          ],
+          "extents": [
+            1050253722,
+            1056964608,
+            1050253722
+          ],
+          "speed": 4615739258092021350,
+          "gravity": 13846317054350589952,
+          "jump": 4617315517961601024,
+          "edges": [
+            [
+              4599075939685498880,
+              0,
+              0
+            ],
+            [
+              0,
+              4602678819172646912,
+              0
+            ],
+            [
+              0,
+              0,
+              4599075939685498880
+            ]
+          ],
+          "rest_edges": [
+            [
+              4599075939685498880,
+              0,
+              0
+            ],
+            [
+              0,
+              4602678819172646912,
+              0
+            ],
+            [
+              0,
+              0,
+              4599075939685498880
+            ]
+          ],
+          "orientation": [
+            0,
+            0,
+            0,
+            4607182418800017408
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ]
+        }
+      ]
+    ]
+  },
+  "physics_2d": {
+    "version": 1,
+    "bodies": []
+  },
+  "animation_2d": {
+    "version": 1,
+    "entries": []
+  },
+  "physics_3d": {
+    "version": 1,
+    "bodies": []
+  },
+  "liquid": [
+    86,
+    79,
+    88,
+    89,
+    83,
+    76,
+    48,
+    49,
+    139,
+    5,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    37,
+    128,
+    189,
+    27,
+    195,
+    89,
+    115,
+    239,
+    234,
+    241,
+    171,
+    115,
+    164,
+    40,
+    255,
+    198,
+    81,
+    157,
+    153,
+    215,
+    126,
+    208,
+    131,
+    239,
+    203,
+    75,
+    5,
+    90,
+    52,
+    57,
+    158,
+    28,
+    1,
+    0,
+    0,
+    0,
+    191,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    86,
+    79,
+    88,
+    89,
+    76,
+    81,
+    48,
+    49,
+    1,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    64,
+    143,
+    64,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    52,
+    64,
+    252,
+    169,
+    241,
+    210,
+    77,
+    98,
+    80,
+    63,
+    154,
+    153,
+    153,
+    153,
+    153,
+    153,
+    201,
+    63,
+    154,
+    153,
+    153,
+    153,
+    153,
+    153,
+    153,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    31,
+    133,
+    235,
+    81,
+    184,
+    158,
+    35,
+    192,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    64,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    64,
+    66,
+    15,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    9,
+    61,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    64,
+    143,
+    64,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    52,
+    64,
+    252,
+    169,
+    241,
+    210,
+    77,
+    98,
+    80,
+    63,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    64,
+    143,
+    64,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    52,
+    64,
+    252,
+    169,
+    241,
+    210,
+    77,
+    98,
+    80,
+    63,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    64,
+    143,
+    64,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    52,
+    64,
+    252,
+    169,
+    241,
+    210,
+    77,
+    98,
+    80,
+    63,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    154,
+    153,
+    153,
+    153,
+    153,
+    153,
+    201,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    17,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    98,
+    114,
+    101,
+    97,
+    99,
+    104,
+    45,
+    112,
+    114,
+    111,
+    106,
+    101,
+    99,
+    116,
+    105,
+    108,
+    101,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    16,
+    64,
+    154,
+    153,
+    153,
+    153,
+    153,
+    153,
+    201,
+    63,
+    123,
+    20,
+    174,
+    71,
+    225,
+    122,
+    212,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    208,
+    191,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    16,
+    64,
+    251,
+    115,
+    218,
+    192,
+    64,
+    167,
+    253,
+    191,
+    11,
+    4,
+    0,
+    0,
+    0,
+    0,
+    208,
+    63,
+    30,
+    17,
+    17,
+    17,
+    17,
+    17,
+    255,
+    63,
+    154,
+    153,
+    153,
+    153,
+    153,
+    153,
+    201,
+    63,
+    34,
+    36,
+    3,
+    112,
+    228,
+    230,
+    175,
+    60,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    208,
+    191,
+    1,
+    216,
+    82,
+    39,
+    20,
+    99,
+    33,
+    194,
+    60,
+    212,
+    7,
+    76,
+    69,
+    241,
+    140,
+    144,
+    60,
+    7,
+    205,
+    4,
+    237,
+    30,
+    150,
+    196,
+    60,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    240,
+    63,
+    79,
+    204,
+    237,
+    34,
+    134,
+    241,
+    166,
+    60,
+    12,
+    8,
+    210,
+    38,
+    182,
+    133,
+    151,
+    60,
+    81,
+    105,
+    84,
+    93,
+    67,
+    127,
+    182,
+    60,
+    87,
+    85,
+    85,
+    85,
+    85,
+    85,
+    197,
+    63,
+    87,
+    85,
+    85,
+    85,
+    85,
+    85,
+    197,
+    63,
+    87,
+    85,
+    85,
+    85,
+    85,
+    85,
+    197,
+    63,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    208,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    208,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    208,
+    63,
+    6,
+    58,
+    237,
+    191,
+    0,
+    0,
+    128,
+    62,
+    137,
+    136,
+    248,
+    63,
+    25,
+    11,
+    17,
+    38,
+    138,
+    103,
+    132,
+    36,
+    247,
+    176,
+    36,
+    38,
+    0,
+    0,
+    128,
+    63,
+    0,
+    0,
+    128,
+    63,
+    0,
+    0,
+    128,
+    63,
+    0,
+    0,
+    128,
+    63,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    17,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    98,
+    114,
+    101,
+    97,
+    99,
+    104,
+    45,
+    112,
+    114,
+    111,
+    106,
+    101,
+    99,
+    116,
+    105,
+    108,
+    101,
+    0,
+    0,
+    128,
+    62,
+    0,
+    0,
+    128,
+    62,
+    0,
+    0,
+    128,
+    62,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    1,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    16,
+    64,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    208,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    208,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    208,
+    63,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    16,
+    64,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    87,
+    85,
+    85,
+    85,
+    85,
+    85,
+    197,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    87,
+    85,
+    85,
+    85,
+    85,
+    85,
+    197,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    87,
+    85,
+    85,
+    85,
+    85,
+    85,
+    197,
+    63,
+    87,
+    85,
+    85,
+    85,
+    85,
+    85,
+    197,
+    63,
+    87,
+    85,
+    85,
+    85,
+    85,
+    85,
+    197,
+    63,
+    87,
+    85,
+    85,
+    85,
+    85,
+    85,
+    197,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    240,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    240,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    240,
+    63,
+    1,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    240,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    240,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    240,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    240,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    240,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    16,
+    64,
+    87,
+    85,
+    85,
+    85,
+    85,
+    85,
+    197,
+    63,
+    87,
+    85,
+    85,
+    85,
+    85,
+    85,
+    197,
+    63,
+    87,
+    85,
+    85,
+    85,
+    85,
+    85,
+    197,
+    63,
+    0,
+    0,
+    128,
+    63,
+    0,
+    0,
+    128,
+    63,
+    0,
+    0,
+    128,
+    63,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0
+  ],
+  "angular": {
+    "version": 1,
+    "capacity": 4096
+  },
+  "key_map": [
+    {
+      "key": 19,
+      "device": 0,
+      "code": 1
+    },
+    {
+      "key": 22,
+      "device": 0,
+      "code": 2
+    },
+    {
+      "key": 37,
+      "device": 0,
+      "code": 4
+    },
+    {
+      "key": 41,
+      "device": 0,
+      "code": 3
+    },
+    {
+      "key": 62,
+      "device": 0,
+      "code": 5
+    },
+    {
+      "key": 79,
+      "device": 0,
+      "code": 4
+    },
+    {
+      "key": 80,
+      "device": 0,
+      "code": 1
+    },
+    {
+      "key": 81,
+      "device": 0,
+      "code": 2
+    },
+    {
+      "key": 82,
+      "device": 0,
+      "code": 3
+    }
+  ],
+  "input": "{\"version\":1,\"focused\":true,\"actions\":[{\"name\":\"jump\",\"bindings\":[[0,5,1065353216],[1,3,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"look_x\",\"bindings\":[[1,4,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"look_y\",\"bindings\":[[1,5,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"move_x\",\"bindings\":[[0,1,3212836864],[0,2,1065353216],[1,1,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"move_z\",\"bindings\":[[0,3,3212836864],[0,4,1065353216],[1,2,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"ui_activate\",\"bindings\":[[1,3,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"ui_down\",\"bindings\":[[1,18,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"ui_left\",\"bindings\":[[1,19,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"ui_right\",\"bindings\":[[1,20,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"ui_toggle_nav\",\"bindings\":[[1,16,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"ui_up\",\"bindings\":[[1,17,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false}],\"controls\":[]}",
+  "triggers": [
+    [
+      "blast-sensor",
+      "far-bank"
+    ]
+  ],
+  "events": [
+    [
+      "blast-sensor",
+      "far-bank",
+      true
+    ]
+  ],
+  "ui": {
+    "version": 1,
+    "capacity": 128,
+    "next": 8,
+    "viewport": [
+      1148190720,
+      1141309440
+    ],
+    "elements": [
+      {
+        "id": 1,
+        "owner": "detonate-ui",
+        "descriptor": {
+          "origin": [
+            0.0208333,
+            0.0333333
+          ],
+          "size": [
+            0.146875,
+            0.0666667
+          ],
+          "color": [
+            0.0091315,
+            0.0409048,
+            0.0409048,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "action": "voxy.scene.load:aftermath.scene.json",
+          "text": {
+            "font": "interface",
+            "content": "LOOKOUT  >",
+            "size": 15.0,
+            "color": [
+              1.0,
+              0.8147951,
+              0.4341591,
+              1.0
+            ]
+          }
+        },
+        "layout": {
+          "alignment": {
+            "align": "center",
+            "vertical": "center"
+          },
+          "scroll": null,
+          "selected": null
+        },
+        "rect": [
+          1101004783,
+          1099956215,
+          1124925440,
+          1108344837
+        ],
+        "clip": [
+          1101004783,
+          1099956215,
+          1124925440,
+          1108344836
+        ],
+        "enabled": true
+      },
+      {
+        "id": 2,
+        "owner": "restart",
+        "descriptor": {
+          "origin": [
+            0.871875,
+            0.0333333
+          ],
+          "size": [
+            0.1072917,
+            0.0666667
+          ],
+          "color": [
+            0.0097152,
+            0.0355873,
+            0.0355873,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "action": "voxy.scene.load:main.scene.json",
+          "text": {
+            "font": "interface",
+            "content": "RESET",
+            "size": 14.0,
+            "color": [
+              1.0,
+              0.9473714,
+              0.7453441,
+              1.0
+            ]
+          }
+        },
+        "layout": {
+          "alignment": {
+            "align": "center",
+            "vertical": "center"
+          },
+          "scroll": null,
+          "selected": null
+        },
+        "rect": [
+          1146175488,
+          1099956215,
+          1120796676,
+          1108344837
+        ],
+        "clip": [
+          1146175488,
+          1099956215,
+          1120796672,
+          1108344836
+        ],
+        "enabled": true
+      },
+      {
+        "id": 3,
+        "owner": "quest",
+        "descriptor": {
+          "origin": [
+            0.3197917,
+            0.0333333
+          ],
+          "size": [
+            0.3604167,
+            0.0666667
+          ],
+          "color": [
+            0.0085687,
+            0.0409048,
+            0.0355873,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "text": {
+            "font": "interface",
+            "content": "RIVER RUN   /   REACH THE LANTERNS",
+            "size": 15.0,
+            "color": [
+              1.0,
+              0.9131325,
+              0.6171325,
+              1.0
+            ]
+          }
+        },
+        "layout": {
+          "alignment": {
+            "align": "center",
+            "vertical": "center"
+          },
+          "scroll": null,
+          "selected": null
+        },
+        "rect": [
+          1134133249,
+          1099956215,
+          1135411201,
+          1108344837
+        ],
+        "clip": [
+          1134133249,
+          1099956215,
+          1135411201,
+          1108344836
+        ],
+        "enabled": true
+      },
+      {
+        "id": 4,
+        "owner": "controls",
+        "descriptor": {
+          "origin": [
+            0.0208333,
+            0.8962963
+          ],
+          "size": [
+            0.19375,
+            0.0666667
+          ],
+          "color": [
+            0.0069915,
+            0.0369012,
+            0.0307263,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "text": {
+            "font": "interface",
+            "content": "WASD  /  SPACE",
+            "size": 15.0,
+            "color": [
+              0.9385783,
+              1.0,
+              0.7378917,
+              1.0
+            ]
+          }
+        },
+        "layout": {
+          "alignment": {
+            "align": "center",
+            "vertical": "center"
+          },
+          "scroll": null,
+          "selected": null
+        },
+        "rect": [
+          1101004783,
+          1139933184,
+          1127874560,
+          1108344837
+        ],
+        "clip": [
+          1101004783,
+          1139933184,
+          1127874560,
+          1108344832
+        ],
+        "enabled": true
+      },
+      {
+        "id": 5,
+        "owner": "edit-0",
+        "descriptor": {
+          "origin": [
+            0.2354167,
+            0.8851852
+          ],
+          "size": [
+            0.18125,
+            0.0851852
+          ],
+          "color": [
+            1.0,
+            0.6794748,
+            0.109458,
+            1.0
+          ],
+          "layer": 4,
+          "enabled": true,
+          "action": "voxy.voxel.edit",
+          "text": {
+            "font": "interface",
+            "content": "1   CLEAR WALL",
+            "size": 15.0,
+            "color": [
+              0.0231519,
+              0.0202789,
+              0.0152062,
+              1.0
+            ]
+          }
+        },
+        "layout": {
+          "alignment": {
+            "align": "center",
+            "vertical": "center"
+          },
+          "scroll": null,
+          "selected": null
+        },
+        "rect": [
+          1130496002,
+          1139736576,
+          1127088128,
+          1110966274
+        ],
+        "clip": [
+          1130496002,
+          1139736576,
+          1127088128,
+          1110966272
+        ],
+        "enabled": true
+      },
+      {
+        "id": 6,
+        "owner": "edit-1",
+        "descriptor": {
+          "origin": [
+            0.4260417,
+            0.8851852
+          ],
+          "size": [
+            0.18125,
+            0.0851852
+          ],
+          "color": [
+            0.1412889,
+            0.8796265,
+            0.7010983,
+            1.0
+          ],
+          "layer": 4,
+          "enabled": true,
+          "action": "voxy.voxel.edit",
+          "text": {
+            "font": "interface",
+            "content": "2   LAY BRIDGE",
+            "size": 15.0,
+            "color": [
+              0.0080267,
+              0.0273231,
+              0.0295465,
+              1.0
+            ]
+          }
+        },
+        "layout": {
+          "alignment": {
+            "align": "center",
+            "vertical": "center"
+          },
+          "scroll": null,
+          "selected": null
+        },
+        "rect": [
+          1137475585,
+          1139736576,
+          1127088128,
+          1110966274
+        ],
+        "clip": [
+          1137475585,
+          1139736576,
+          1127088126,
+          1110966272
+        ],
+        "enabled": true
+      },
+      {
+        "id": 7,
+        "owner": "edit-2",
+        "descriptor": {
+          "origin": [
+            0.6166667,
+            0.8851852
+          ],
+          "size": [
+            0.18125,
+            0.0851852
+          ],
+          "color": [
+            0.0152062,
+            0.0409048,
+            0.0369012,
+            1.0
+          ],
+          "layer": 4,
+          "enabled": true,
+          "action": "voxy.voxel.edit",
+          "text": {
+            "font": "interface",
+            "content": "REPAIR WALL",
+            "size": 15.0,
+            "color": [
+              1.0,
+              0.8796265,
+              0.5209651,
+              1.0
+            ]
+          }
+        },
+        "layout": {
+          "alignment": {
+            "align": "center",
+            "vertical": "center"
+          },
+          "scroll": null,
+          "selected": null
+        },
+        "rect": [
+          1142161408,
+          1139736576,
+          1127088128,
+          1110966274
+        ],
+        "clip": [
+          1142161408,
+          1139736576,
+          1127088128,
+          1110966272
+        ],
+        "enabled": true
+      }
+    ],
+    "pointer": {
+      "position": null,
+      "captured": null,
+      "held": false
+    },
+    "focus": {
+      "focused": null,
+      "pressed": null,
+      "held": false
+    }
+  },
+  "activation_keys": 0,
+  "actions": {
+    "version": 1,
+    "event_capacity": 128,
+    "handler_capacity": 128,
+    "command_capacity": 128,
+    "handlers": [
+      [
+        "voxy.scene.switch",
+        {
+          "schema": "voxy.scene.switch.v1",
+          "payload": []
+        }
+      ],
+      [
+        "voxy.ui.hide",
+        {
+          "schema": "voxy.ui.hide.v1",
+          "payload": []
+        }
+      ],
+      [
+        "voxy.voxel.edit",
+        {
+          "schema": "voxy.voxel.edit.v1",
+          "payload": []
+        }
+      ]
+    ],
+    "events": []
+  },
+  "pending_scene": null,
+  "audio": {
+    "version": 1,
+    "mixer": {
+      "version": 1,
+      "serial": 1,
+      "rate": 48000,
+      "voices": [
+        {
+          "serial": 1,
+          "clip": "rumble-sfx",
+          "cursor": 59200,
+          "fraction": 0,
+          "speed": 1065353216,
+          "bus": 0,
+          "gain": {
+            "current": 4593851763731202048,
+            "target": 4593851763731202048,
+            "remaining": 0
+          },
+          "channels": [
+            {
+              "current": 4602771418667548672,
+              "target": 4602771418667548672,
+              "remaining": 0
+            },
+            {
+              "current": 4602771418667548672,
+              "target": 4602771418667548672,
+              "remaining": 0
+            }
+          ],
+          "looping": true,
+          "paused": false
+        },
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "buses": [
+        {
+          "current": 4606281698659794944,
+          "target": 4606281698659794944,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        }
+      ]
+    },
+    "sources": [
+      {
+        "owner": "water-sound",
+        "descriptor": {
+          "asset": "rumble-sfx",
+          "bus": 0,
+          "gain": 0.13,
+          "looping": true,
+          "spatial": true,
+          "near": 1.0,
+          "far": 17.0
+        },
+        "voice": 1,
+        "revision": 0
+      }
+    ],
+    "authored_buses": [
+      0
+    ]
+  },
+  "rms": 4573863479493857979,
+  "samples": 118400,
+  "animation_time": 1067310554,
+  "ticks": 74,
+  "transitions": 0,
+  "camera": null,
+  "authored_view": {
+    "legacy": false,
+    "perspective": true,
+    "target": [
+      0.0,
+      0.65,
+      -0.55
+    ],
+    "distance": 11.65,
+    "yaw": 0.31,
+    "pitch": 0.74
+  }
+}

@@ -1,5 +1,8 @@
 //! Bounded, immutable importer inputs. The importer reads through this provider.
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use crate::AssetId;
 
@@ -98,16 +101,18 @@ pub struct RejectedImport<T> {
 #[derive(Clone, Debug)]
 pub struct ImportInputs {
     observations: BTreeMap<AssetId, Result<InputSnapshot, InputError>>,
+    optional_watches: BTreeSet<AssetId>,
     max_inputs: usize,
     max_bytes: usize,
     bytes: usize,
-    rejected: Option<InputError>,
+    rejected: Option<Box<InputError>>,
 }
 impl ImportInputs {
     #[must_use]
     pub fn new(max_inputs: usize, max_bytes: usize) -> Self {
         Self {
             observations: BTreeMap::new(),
+            optional_watches: BTreeSet::new(),
             max_inputs,
             max_bytes,
             bytes: 0,
@@ -143,14 +148,14 @@ impl ImportInputs {
         reader: impl FnOnce(&AssetId, usize) -> Result<Vec<u8>, String>,
     ) -> Result<InputSnapshot, InputError> {
         if id.0.is_empty() {
-            self.rejected.get_or_insert(InputError::InvalidId);
+            self.reject(InputError::InvalidId);
             return Err(InputError::InvalidId);
         }
         if let Some(result) = self.observations.get(&id) {
             return result.clone();
         }
         if self.observations.len() >= self.max_inputs {
-            self.rejected.get_or_insert(InputError::Capacity);
+            self.reject(InputError::Capacity);
             return Err(InputError::Capacity);
         }
         let remaining = self.max_bytes - self.bytes;
@@ -167,8 +172,81 @@ impl ImportInputs {
                     digest,
                 })
             });
+        self.optional_watches.remove(&id);
         self.observations.insert(id, result.clone());
         result
+    }
+    /// Probes an optional dependency through the same bounded provider contract
+    /// as [`Self::read`]. A present source becomes a normal validated observation;
+    /// a missing source (`Ok(None)`) is retained as an absent watch that the owner
+    /// records for invalidation without requiring the source to exist now.
+    /// Provider errors and oversized content are recorded as failed observations.
+    /// Absent probes use a separate `max_inputs` watch budget so they never consume
+    /// observation slots; the owner's source index still counts them as watched
+    /// dependencies for capacity and invalidation.
+    /// # Errors
+    /// Rejects empty identities, input-count exhaustion, provider errors and
+    /// oversized optional content. The provider must enforce the supplied limit.
+    pub fn probe_optional(
+        &mut self,
+        id: AssetId,
+        reader: impl FnOnce(&AssetId, usize) -> Result<Option<Vec<u8>>, String>,
+    ) -> Result<Option<InputSnapshot>, InputError> {
+        if id.0.is_empty() {
+            self.reject(InputError::InvalidId);
+            return Err(InputError::InvalidId);
+        }
+        if let Some(result) = self.observations.get(&id) {
+            return result.clone().map(Some);
+        }
+        if self.optional_watches.contains(&id) {
+            return Ok(None);
+        }
+        if self.observations.len() >= self.max_inputs
+            && self.optional_watches.len() >= self.max_inputs
+        {
+            self.reject(InputError::Capacity);
+            return Err(InputError::Capacity);
+        }
+        let remaining = self.max_bytes - self.bytes;
+        match reader(&id, remaining) {
+            Ok(Some(bytes)) => {
+                if self.observations.len() >= self.max_inputs {
+                    self.reject(InputError::Capacity);
+                    return Err(InputError::Capacity);
+                }
+                if bytes.len() > remaining {
+                    let error = InputError::Capacity;
+                    self.observations.insert(id, Err(error.clone()));
+                    return Err(error);
+                }
+                let digest = *blake3::hash(&bytes).as_bytes();
+                self.bytes += bytes.len();
+                let snapshot = InputSnapshot {
+                    bytes: bytes.into(),
+                    digest,
+                };
+                self.observations.insert(id, Ok(snapshot.clone()));
+                Ok(Some(snapshot))
+            }
+            Ok(None) => {
+                if self.optional_watches.len() >= self.max_inputs {
+                    self.reject(InputError::Capacity);
+                    return Err(InputError::Capacity);
+                }
+                self.optional_watches.insert(id);
+                Ok(None)
+            }
+            Err(message) => {
+                if self.observations.len() >= self.max_inputs {
+                    self.reject(InputError::Capacity);
+                    return Err(InputError::Capacity);
+                }
+                let error = InputError::Read(message);
+                self.observations.insert(id, Err(error.clone()));
+                Err(error)
+            }
+        }
     }
     /// Packages a decoded value with its observations after content validation.
     /// This does not lock external files or replace catalog ticket validation.
@@ -226,7 +304,7 @@ impl ImportInputs {
             return Err(InputError::InvalidId);
         }
         if let Some(error) = &self.rejected {
-            return Err(error.clone());
+            return Err(error.as_ref().clone());
         }
         let mut hash = blake3::Hasher::new_derive_key("voxy.asset.import.v1");
         for field in [
@@ -260,7 +338,7 @@ impl ImportInputs {
         mut reader: impl FnMut(&AssetId, usize) -> Result<Vec<u8>, String>,
     ) -> Result<(), InputError> {
         if let Some(error) = &self.rejected {
-            return Err(error.clone());
+            return Err(error.as_ref().clone());
         }
         for (id, observation) in &self.observations {
             let snapshot = observation.as_ref().map_err(Clone::clone)?;
@@ -277,6 +355,16 @@ impl ImportInputs {
     #[must_use]
     pub fn observations(&self) -> &BTreeMap<AssetId, Result<InputSnapshot, InputError>> {
         &self.observations
+    }
+    /// Sorted sources probed as optional and absent during this attempt.
+    /// These are watched for creation without being part of [`Self::finish`]
+    /// validation or captured bytes.
+    #[must_use]
+    pub fn optional_watches(&self) -> &BTreeSet<AssetId> {
+        &self.optional_watches
+    }
+    fn reject(&mut self, error: InputError) {
+        self.rejected.get_or_insert_with(|| Box::new(error));
     }
     #[must_use]
     pub const fn captured_bytes(&self) -> usize {
@@ -662,6 +750,102 @@ mod tests {
         );
         assert_eq!(original.inputs().captured_bytes(), 7);
         assert_eq!(original.inputs().validate(read), Ok(()));
+    }
+    #[test]
+    fn optional_probe_records_absence_and_promotes_present_sources() {
+        let sidecar = AssetId("model.obj.import.json".into());
+        let mut inputs = ImportInputs::new(2, 8);
+        assert_eq!(
+            inputs
+                .probe_optional(sidecar.clone(), |_, limit| {
+                    assert_eq!(limit, 8);
+                    Ok(None)
+                })
+                .unwrap(),
+            None
+        );
+        assert!(inputs.optional_watches().contains(&sidecar));
+        assert!(inputs.observations().is_empty());
+        // Repeated probes are cached and do not consume another input slot.
+        assert_eq!(
+            inputs
+                .probe_optional(sidecar.clone(), |_, _| panic!("cached absence"))
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            inputs.validate(|_, _| panic!("absent probe has no observation")),
+            Ok(())
+        );
+        let artifact = inputs.finish(7_u32, |_, _| panic!("no captures")).unwrap();
+        assert_eq!(
+            artifact.inputs().optional_watches(),
+            &BTreeSet::from([sidecar.clone()])
+        );
+
+        let mut inputs = ImportInputs::new(2, 8);
+        let found = inputs
+            .probe_optional(sidecar.clone(), |_, limit| {
+                assert_eq!(limit, 8);
+                Ok(Some(vec![1, 2]))
+            })
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.digest, *blake3::hash(&[1, 2]).as_bytes());
+        assert!(inputs.optional_watches().is_empty());
+        assert!(inputs.observations().contains_key(&sidecar));
+        let artifact = inputs.finish(7_u32, |_, _| Ok(vec![1, 2])).unwrap();
+        assert_eq!(artifact.inputs().captured_bytes(), 2);
+        assert_eq!(
+            artifact.inputs().validate(|_, _| Ok(vec![2, 1])),
+            Err(InputError::Changed(sidecar))
+        );
+    }
+    #[test]
+    fn optional_probe_errors_capacity_and_required_promotion_stay_bounded() {
+        let id = AssetId("sidecar".into());
+        let mut inputs = ImportInputs::new(1, 4);
+        assert!(matches!(
+            inputs.probe_optional(id.clone(), |_, _| Err("io".into())),
+            Err(InputError::Read(_))
+        ));
+        assert_eq!(
+            inputs.validate(|_, _| panic!("failed probe is an observation")),
+            Err(InputError::Read("io".into()))
+        );
+
+        let mut inputs = ImportInputs::new(1, 4);
+        let oversized = AssetId("big".into());
+        assert_eq!(
+            inputs.probe_optional(oversized.clone(), |_, _| Ok(Some(vec![0; 5]))),
+            Err(InputError::Capacity)
+        );
+        assert_eq!(inputs.captured_bytes(), 0);
+        assert!(inputs.observations().contains_key(&oversized));
+
+        let mut inputs = ImportInputs::new(1, 4);
+        inputs.probe_optional(id.clone(), |_, _| Ok(None)).unwrap();
+        assert_eq!(
+            inputs.probe_optional(AssetId("other".into()), |_, _| Ok(None)),
+            Err(InputError::Capacity)
+        );
+        let snapshot = inputs.read(id.clone(), |_, _| Ok(vec![1])).unwrap();
+        assert_eq!(snapshot.bytes.as_ref(), &[1]);
+        assert!(inputs.optional_watches().is_empty());
+        assert_eq!(inputs.observations().len(), 1);
+        assert_eq!(
+            inputs
+                .probe_optional(id, |_, _| panic!("cached observation"))
+                .unwrap()
+                .unwrap()
+                .bytes
+                .as_ref(),
+            &[1]
+        );
+        assert_eq!(
+            ImportInputs::new(1, 4).probe_optional(AssetId(String::new()), |_, _| panic!()),
+            Err(InputError::InvalidId)
+        );
     }
 }
 

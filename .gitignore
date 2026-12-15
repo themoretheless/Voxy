@@ -27,6 +27,14 @@ __pycache__/
 /docs/architecture-performance/
 /.research/
 *.vpak
+# Small, versioned browser and replay fixtures.
+!/docs/engine-status-2026-11-11/web-project-package/**/*.vpak
+!/docs/engine-status-2026-12-12/dynamics/assembly.vpak
+!/docs/engine-status-2026-12-12/dynamics/scaled.vpak
+!/docs/engine-status-2026-12-12/sessions/preliminary.vpak
+!/docs/engine-status-2026-12-12/retarget/*.vpak
+!/docs/engine-status-2026-12-12/vmodel/browser-vmodel.vpak
+!/docs/engine-status-2026-12-12/vmodel/skinned/browser-skinned-vmodel.vpak
 *.vprobes.tmp
 *_skipped.face
 *_skipped.node

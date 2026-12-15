@@ -113,11 +113,23 @@ pub(super) fn declared_sources(
         if imported.value().expanded.objects.iter().any(|object| {
             object.components.contains_key("game.liquid-source.v1")
                 || object.components.contains_key("game.ui-element.v1")
+                || object
+                    .components
+                    .contains_key(crate::ModelAnimationGraph::CODEC)
         }) {
             let loaded = imported.value().expanded.load(
                 &app.authoring.authoring_project.registry,
                 scene_limits::OBJECTS,
             )?;
+            crate::graph_binding::validate_sources(&loaded.graph, |id| {
+                let decoded = decode_model(app, &provider, id, std::convert::identity)?;
+                captured.retain(decoded.inputs())?;
+                decoded
+                    .value()
+                    .animated
+                    .clone()
+                    .ok_or_else(|| "A graph needs an animated model.".into())
+            })?;
             if let Some(materials) = app
                 .authoring
                 .authoring_project

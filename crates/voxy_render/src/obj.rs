@@ -1,6 +1,7 @@
 //! Bounded import of triangulated Wavefront OBJ geometry.
 use crate::{SceneMesh, SceneVertex};
-use std::collections::HashMap;
+mod shading;
+use shading::{Corners, Smoothing};
 
 #[derive(Clone, Copy, Debug)]
 pub struct ObjLimits {
@@ -22,7 +23,7 @@ impl Default for ObjLimits {
 #[derive(Clone, Debug)]
 pub struct ObjAsset {
     pub mesh: SceneMesh,
-    /// OBJ normals retained per rendered vertex for future lighting/material passes.
+    /// Original OBJ normals by rendered vertex. The mesh also carries the resolved stream.
     pub normals: Vec<Option<[f32; 3]>>,
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -75,23 +76,30 @@ impl ObjAsset {
         }
         let (mut positions, mut uvs, mut normals) = (Vec::new(), Vec::new(), Vec::new());
         let (mut vertices, mut vertex_normals, mut indices) = (Vec::new(), Vec::new(), Vec::new());
-        let mut unique = HashMap::new();
+        let mut unique = Corners::new();
+        let mut smoothing = Smoothing::default();
         for (offset, raw) in source.lines().enumerate() {
             let line = offset + 1;
             let raw = raw.split('#').next().unwrap_or_default();
             let mut words = raw.split_whitespace();
             let Some(kind) = words.next() else { continue };
-            // Bound token allocation even for a malicious single face line.
-            let values: Vec<_> = words.take(5).collect();
+            // Four fields suffice to distinguish a triangle from excess data.
+            let mut slots = [""; 4];
+            let mut count = 0;
+            for (slot, token) in slots.iter_mut().zip(words) {
+                *slot = token;
+                count += 1;
+            }
+            let values = &slots[..count];
             match kind {
                 "v" | "vt" | "vn" => {
                     if positions.len() + uvs.len() + normals.len() >= limits.attributes {
                         return Err(error(line, "attribute budget exceeded"));
                     }
                     match kind {
-                        "v" => positions.push(numbers::<3>(&values, line)?),
-                        "vt" => uvs.push(numbers::<2>(&values, line)?),
-                        _ => normals.push(numbers::<3>(&values, line)?),
+                        "v" => positions.push(numbers::<3>(values, line)?),
+                        "vt" => uvs.push(numbers::<2>(values, line)?),
+                        _ => normals.push(numbers::<3>(values, line)?),
                     }
                 }
                 "f" => {
@@ -101,6 +109,7 @@ impl ObjAsset {
                     if indices.len() / 3 >= limits.triangles {
                         return Err(error(line, "triangle budget exceeded"));
                     }
+                    let face = indices.len() / 3;
                     for value in values {
                         let mut fields = value.split('/');
                         let p = index(fields.next().unwrap_or_default(), positions.len(), line)?;
@@ -117,7 +126,7 @@ impl ObjAsset {
                         if fields.next().is_some() {
                             return Err(error(line, "invalid face corner"));
                         }
-                        let key = (p, uv, normal);
+                        let key = (p, uv, smoothing.key(normal, face));
                         let id = if let Some(&id) = unique.get(&key) {
                             id
                         } else {
@@ -138,14 +147,15 @@ impl ObjAsset {
                         indices.push(id);
                     }
                 }
-                "o" | "g" | "s" | "mtllib" | "usemtl" => {}
+                "s" => smoothing.set(values, line)?,
+                "o" | "g" | "mtllib" | "usemtl" => {}
                 _ => return Err(error(line, "unsupported OBJ directive")),
             }
         }
         let mesh =
             SceneMesh::new(vertices, indices).map_err(|_| error(0, "empty or invalid geometry"))?;
         Ok(Self {
-            mesh,
+            mesh: smoothing.finish(mesh, &unique, &vertex_normals)?,
             normals: vertex_normals,
         })
     }
@@ -203,3 +213,6 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod shading_tests;

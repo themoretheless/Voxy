@@ -54,14 +54,42 @@ pub struct ArchiveInstance {
 
 impl ArchiveInstance {
     pub fn new(world: Mat4) -> Self {
-        let normal = world.inverse().transpose();
+        let normal = if !world.determinant().is_normal() && world.is_finite() {
+            // A zero scale can leave a visible plane, e.g. a doorway infill.
+            // The cofactor maps oriented area vectors without dividing by the
+            // determinant. Normalize the matrix as a whole before narrowing so
+            // even very small or large finite scales preserve the direction.
+            let [x, y, z] =
+                [world.x_axis, world.y_axis, world.z_axis].map(|v| v.truncate().as_dvec3());
+            let columns = [y.cross(z), z.cross(x), x.cross(y)];
+            let scale = columns
+                .iter()
+                .map(|v| v.abs().max_element())
+                .fold(0., f64::max);
+            if scale == 0. {
+                // A line or point has no surviving face.
+                [[0.; 4]; 3]
+            } else {
+                // If only the f32 determinant underflowed or overflowed,
+                // match the orientation of the inverse transpose.
+                let divisor = if x.dot(columns[0]) < 0. {
+                    -scale
+                } else {
+                    scale
+                };
+                columns.map(|v| (v / divisor).as_vec3().extend(0.).to_array())
+            }
+        } else {
+            let inverse = world.inverse().transpose();
+            [
+                inverse.x_axis.to_array(),
+                inverse.y_axis.to_array(),
+                inverse.z_axis.to_array(),
+            ]
+        };
         Self {
             world: world.to_cols_array_2d(),
-            normal: [
-                normal.x_axis.to_array(),
-                normal.y_axis.to_array(),
-                normal.z_axis.to_array(),
-            ],
+            normal,
         }
     }
 }
@@ -505,6 +533,65 @@ pub fn adaptive_gi_ray_budget(
     let t = ((ratio - 0.5) / 1.0).clamp(0.0, 1.0);
     let steps = (lo as f32 + (hi - lo) as f32 * t).round() as u32;
     steps.clamp(lo, hi)
+}
+
+#[cfg(test)]
+mod instance_normal_tests {
+    use super::*;
+    use glam::Quat;
+
+    #[test]
+    fn zero_depth_doorway_keeps_world_and_surviving_face_normal() {
+        for width in [0.28, -0.28] {
+            let world = Mat4::from_scale_rotation_translation(
+                Vec3::new(width, 2.3, 0.),
+                Quat::from_rotation_y(0.31),
+                Vec3::new(-9.563895, 1.15, 15.786018),
+            );
+            let instance = ArchiveInstance::new(world);
+            assert_eq!(instance.world, world.to_cols_array_2d());
+            assert!(instance.normal.iter().flatten().all(|v| v.is_finite()));
+            let face = world
+                .transform_vector3(Vec3::X)
+                .cross(world.transform_vector3(Vec3::Y))
+                .normalize();
+            let actual = Vec3::from_slice(&instance.normal[2]).normalize();
+            assert!(actual.dot(face) > 0.999999);
+        }
+    }
+
+    #[test]
+    fn finite_normal_payload_survives_extreme_scales_and_lower_rank() {
+        for scale in [1e-20, 1e20] {
+            let world = Mat4::from_scale(Vec3::new(-scale, scale, scale));
+            let columns = ArchiveInstance::new(world).normal;
+            assert_eq!(Vec3::from_slice(&columns[0]), -Vec3::X);
+            assert_eq!(Vec3::from_slice(&columns[1]), Vec3::Y);
+            assert_eq!(Vec3::from_slice(&columns[2]), Vec3::Z);
+        }
+        for scale in [Vec3::ZERO, Vec3::Y] {
+            assert_eq!(
+                ArchiveInstance::new(Mat4::from_scale(scale)).normal,
+                [[0.; 4]; 3]
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_reflected_instance_keeps_inverse_transpose_words() {
+        let world = Mat4::from_scale_rotation_translation(
+            Vec3::new(-0.3, 1.2, 7.),
+            Quat::from_rotation_z(1.),
+            Vec3::new(3., 4., 5.),
+        );
+        let original = world.inverse().transpose().to_cols_array_2d();
+        assert_eq!(
+            ArchiveInstance::new(world)
+                .normal
+                .map(|v| v.map(f32::to_bits)),
+            [0, 1, 2].map(|i| original[i].map(f32::to_bits))
+        );
+    }
 }
 
 #[cfg(test)]

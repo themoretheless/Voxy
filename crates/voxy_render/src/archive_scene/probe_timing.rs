@@ -189,6 +189,7 @@ pub struct ArchiveProbeBake {
     started: std::time::Instant,
     initial_world_query_frames: u64,
     finished: bool,
+    diagnostics_taken: bool,
 }
 
 #[derive(Debug)]
@@ -359,6 +360,7 @@ impl ArchiveSceneRenderer {
             started: std::time::Instant::now(),
             initial_world_query_frames: self.world_ray_query_encoded_frames(),
             finished: false,
+            diagnostics_taken: false,
         })
     }
 
@@ -902,6 +904,37 @@ impl ArchiveSceneRenderer {
         }
     }
 
+    /// A fresh bake submits six real views per probe, which can also draw
+    /// water. Drain them before frame one so a cache hit and a cold start
+    /// measure the same workload. Preserve the preparation data separately.
+    #[doc(hidden)]
+    pub fn take_probe_diagnostics(
+        &mut self,
+        bake: &mut ArchiveProbeBake,
+    ) -> Result<serde_json::Value, crate::ComputeError> {
+        if !Arc::ptr_eq(&bake.owner, &self.probe_bake_owner)
+            || !bake.finished
+            || bake.diagnostics_taken
+            || self.benchmark_frame != 0
+        {
+            return Err(crate::ComputeError::Validation(
+                "expected a fresh completed bake before the first benchmark frame".into(),
+            ));
+        }
+        self.collect_completed_gpu_times()?;
+        bake.diagnostics_taken = true;
+        Ok(serde_json::json!({
+            "probes": bake.points.len(),
+            "faces": bake.completed_faces(),
+            "water_render_stats": self.water.as_mut().map(crate::archive_water::ArchiveWater::take_render_stats),
+            "gpu_frame_stamps": std::mem::take(&mut self.gpu_frame_stamps),
+            "gpu_times_ms": std::mem::take(&mut self.gpu_times_ms),
+            "gpu_shading_times_ms": std::mem::take(&mut self.gpu_shading_times_ms),
+            "gpu_gi_samples": std::mem::take(&mut self.gpu_gi_times_ms),
+            "gpu_ssr_samples": std::mem::take(&mut self.gpu_ssr_times_ms),
+        }))
+    }
+
     /// Finish delayed timestamp readback without drawing an extra frame.
     /// Intended for explicit diagnostics/benchmark completion, not interactive draws.
     pub fn collect_completed_gpu_times(&mut self) -> Result<(), crate::ComputeError> {
@@ -1029,12 +1062,18 @@ mod bake_tests {
         let mut bounded = renderer();
         bounded.set_display_headroom(6.).unwrap();
         let mut bake = bounded.begin_irradiance_probe_bake(min, max, 1.).unwrap();
+        assert!(bounded.take_probe_diagnostics(&mut bake).is_err());
         let deadline = std::time::Instant::now() + std::time::Duration::from_mins(1);
         while !bounded.advance_irradiance_probe_bake(&mut bake).unwrap() {
             assert!(std::time::Instant::now() < deadline);
         }
         assert_eq!(bake.progress(), (8, 8));
         assert!(bake.pending_face.is_none());
+        assert!(reference.take_probe_diagnostics(&mut bake).is_err());
+        let diagnostics = bounded.take_probe_diagnostics(&mut bake).unwrap();
+        assert_eq!(diagnostics["faces"], 48);
+        assert!(bounded.gpu_frame_stamps.is_empty());
+        assert!(bounded.take_probe_diagnostics(&mut bake).is_err());
         assert_eq!(read(&bounded), expected);
 
         // A cache read back from the bake restores identical coefficients without rendering.

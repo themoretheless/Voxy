@@ -79,6 +79,7 @@ flowchart BT
     voxy_app --> voxy_gpu
     voxy_app --> voxy_input
     voxy_app --> voxy_model
+    voxy_app --> voxy_native_player
     voxy_app --> voxy_render
     voxy_app --> voxy_runtime
     voxy_app --> voxy_shell
@@ -113,6 +114,7 @@ flowchart BT
     voxy_editor --> voxy_model
     voxy_editor --> voxy_player
     voxy_editor --> voxy_render
+    voxy_editor --> voxy_runtime
     voxy_editor --> voxy_scene
     voxy_editor --> voxy_text
     voxy_editor --> voxy_ui
@@ -121,6 +123,7 @@ flowchart BT
     voxy_gameplay --> voxy_animation
     voxy_gameplay --> voxy_assets
     voxy_gameplay --> voxy_audio
+    voxy_gameplay --> voxy_core
     voxy_gameplay --> voxy_input
     voxy_gameplay --> voxy_navigation
     voxy_gameplay --> voxy_scene
@@ -138,10 +141,22 @@ flowchart BT
     voxy_lighting --> voxy_world
     voxy_mesher --> voxy_core
     voxy_mesher --> voxy_world
+    voxy_mobile --> voxy_native_player
     voxy_mobile --> voxy_shell
     voxy_model --> voxy_animation
     voxy_model --> voxy_render
     voxy_model --> voxy_scene
+    voxy_native_player --> voxy_animation
+    voxy_native_player --> voxy_assets
+    voxy_native_player --> voxy_audio
+    voxy_native_player --> voxy_audio_device
+    voxy_native_player --> voxy_gameplay
+    voxy_native_player --> voxy_input
+    voxy_native_player --> voxy_model
+    voxy_native_player --> voxy_player
+    voxy_native_player --> voxy_render
+    voxy_native_player --> voxy_scene
+    voxy_native_player --> voxy_text
     voxy_player --> voxy_assets
     voxy_player --> voxy_gameplay
     voxy_player --> voxy_scene
@@ -218,6 +233,7 @@ flowchart BT
 | `physics_bio` | soft-tissue FEM biomechanics, skin deformation, secondary motion, circulation/lymph/respiration | GPU, window, voxel world, ECS |
 | `voxy_navigation` | grid and heightfield (2.5D) A* path search, steering agents; no workspace dependencies, not yet consumed by a runtime crate | scene, physics, GPU, window |
 | `voxy_player` | platform-independent game host (`GameHost`), UI action codecs, zero-extract in-memory `.vpak` project loader (`InMemoryPackagedProject`) | `winit`, `wgpu`, editor UI panels |
+| `voxy_native_player` | desktop and Android game loading, simulation, input and GPU presentation | `voxy_app`, `voxy_editor`, `voxy_shell`, `voxy_demos` |
 | `voxy_app` | desktop binary: voxel terrain game on the shell, composition root | `voxy_editor`, canonical domain logic |
 
 Правило зависимостей проверяется не интерфейсами ради интерфейсов, а crate graph. Traits вводятся только на настоящих заменяемых границах: generator, storage actor backend, clock/test executor. В hot path используются concrete types и generics, а не повсеместный `dyn Trait`.

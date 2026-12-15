@@ -61,6 +61,27 @@ pub fn serialize_json_bounded<T: Serialize>(
     String::from_utf8(writer.bytes).map_err(|e| JsonDocumentError::Parse(e.to_string()))
 }
 
+/// Encode a compact checkpoint, enforcing the byte limit during serialization.
+/// # Errors
+/// Reports capacity exhaustion or an invalid representation.
+pub fn serialize_compact_json_bounded<T: Serialize>(
+    value: &T,
+    limit: usize,
+) -> Result<String, JsonDocumentError> {
+    let mut writer = LimitedWriter {
+        bytes: Vec::with_capacity(limit.min(4096)),
+        limit,
+    };
+    serde_json::to_writer(&mut writer, value).map_err(|error| {
+        if error.is_io() {
+            JsonDocumentError::CapacityExceeded
+        } else {
+            JsonDocumentError::Parse(error.to_string())
+        }
+    })?;
+    String::from_utf8(writer.bytes).map_err(|e| JsonDocumentError::Parse(e.to_string()))
+}
+
 /// Trait providing bounded JSON serialization, parsing, and atomic disk persistence.
 pub trait JsonDocument: Serialize + DeserializeOwned {
     /// Serializes `self` to pretty JSON bounded by `max_document_bytes`.
@@ -142,6 +163,22 @@ mod tests {
         schema: String,
         version: u32,
         entries: Vec<String>,
+    }
+
+    #[test]
+    fn compact_json_rejects_one_byte_less_and_preserves_utf8_and_escaping() {
+        let sample = ["Моя сцена", "line\n\t", "\u{0}", "🎧"];
+        let expected = serde_json::to_string(&sample).unwrap();
+        assert_eq!(
+            serialize_compact_json_bounded(&sample, expected.len()).unwrap(),
+            expected
+        );
+        for limit in [0, 1, expected.len() - 1] {
+            assert!(matches!(
+                serialize_compact_json_bounded(&sample, limit),
+                Err(JsonDocumentError::CapacityExceeded)
+            ));
+        }
     }
 
     #[test]

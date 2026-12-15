@@ -3,17 +3,58 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Voxy Game</title>
+<link rel="icon" href="data:,">
 <style>
-  body { margin: 0; background: #15171c; color: #f4f6fa; font: 16px system-ui; }
-  header { padding: 1rem; display: flex; flex-wrap: wrap; gap: 1rem; }
-  main { position: relative; }
+  :root { color-scheme: dark; }
+  body {
+    margin: 0; height: 100vh; height: 100dvh;
+    display: grid; grid-template-rows: auto minmax(0, 1fr);
+    background: #11151b; color: #edf3fa; font: 14px system-ui;
+  }
+  header {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 10px 18px;
+    padding: 10px max(16px, env(safe-area-inset-right)) 10px max(16px, env(safe-area-inset-left));
+    border-bottom: 1px solid #303843;
+  }
+  strong { font-size: 19px; letter-spacing: -.6px; }
+  #picker, #recover, #fallback, #sound {
+    border: 1px solid #43615d; border-radius: 7px; padding: 9px 14px; font: inherit;
+    font-weight: 600; background: #193831; color: #9af2d1; position: relative; cursor: pointer;
+  }
+  #picker:hover, #recover:hover, #fallback:hover, #sound:hover { background: #254e45; }
+  #picker:has(:disabled) { opacity: .5; cursor: progress; }
+  #picker:focus-within, #recover:focus-visible, #fallback:focus-visible, #sound:focus-visible {
+    outline: 2px solid #a5c6ff; outline-offset: 3px;
+  }
+  #package { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: inherit; }
+  #status { flex: 1 1 150px; overflow-wrap: anywhere; line-height: 1.45; }
+  #keyboard-help { color: #c2cada; }
+  kbd { font: 600 12px system-ui; border: 1px solid #495360; padding: 3px 6px; border-radius: 4px; }
+  main { position: relative; min-width: 0; min-height: 0; }
+  #empty {
+    position: absolute; inset: 12%; border: 1px dashed #445567; border-radius: 14px;
+    display: grid; place-content: center; gap: 12px; padding: 16px; text-align: center;
+    color: #b8c8d8; pointer-events: none;
+  }
+  #empty[hidden] { display: none; }
+  #empty svg { margin: auto; color: #7ceac8; }
+  main:has(#empty:not([hidden])) canvas { background: #141b24; }
+  @media (max-width: 740px) {
+    #keyboard-help { display: none; }
+    header { gap: 8px 12px; }
+    #status { flex-basis: 110px; font-size: 13px; }
+    #empty { inset: 6%; }
+  }
+  @media (max-height: 360px) { #empty svg { display: none; } }
   #touch-controls { display: none; }
   @media (any-pointer: coarse) {
     #keyboard-help { display: none; }
+    /* Reserve space below the canvas. Scene buttons near the edge remain tappable. */
+    main { display: grid; grid-template-rows: minmax(0, 1fr) auto; }
+    main canvas { min-height: 0; min-width: 0; touch-action: none; }
     #touch-controls:not([hidden]) {
-      position: absolute;
-      inset: auto 0 max(12px, env(safe-area-inset-bottom));
-      padding: 0 12px;
+      min-width: 0;
+      padding: 8px max(12px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
       border: 0;
       margin: 0;
       display: flex;
@@ -40,16 +81,33 @@
     .directions button:first-child { grid-column: 2; }
     .directions button:nth-child(2) { grid-column: 1; }
   }
-  canvas { width: 100%; height: 80vh; display: block; background: #000; }
+  @media (any-pointer: coarse) and (max-height: 500px) {
+    .directions { display: flex; }
+    #touch-controls:not([hidden]) { padding-top: 4px; }
+  }
+  canvas { width: 100%; height: 100%; display: block; background: #000; }
+  /* Keep keyboard focus visible outside the playable pixels. */
+  canvas:focus { outline: 2px solid #a5c6ff; outline-offset: 0; }
 </style>
 <header>
-  <label>Game package <input id="package" type="file" accept=".vpak" disabled></label>
+  <strong>Voxy</strong>
+  <label id="picker">Open game<input id="package" type="file" accept=".vpak" disabled></label>
+  <button id="sound" type="button" aria-pressed="false" hidden>Sound off</button>
   <button id="recover" hidden>Restore graphics</button>
-  <span id="keyboard-help">WASD to move · Space to jump</span>
+  <a id="fallback" hidden>Open with WebGL 2</a>
   <output id="status" role="status">Starting Voxy…</output>
+  <span id="keyboard-help"><kbd>WASD</kbd> Move &nbsp; <kbd>Space</kbd> Jump</span>
 </header>
 <main>
   <canvas id="game" tabindex="0" aria-label="Voxy game viewport"></canvas>
+  <div id="empty">
+    <svg aria-hidden="true" width="54" height="60" viewBox="0 0 54 60" fill="none"
+        stroke="currentColor" stroke-linejoin="round" stroke-width="2">
+      <path d="M27 2 52 16 52 44 27 58 2 44 2 16Z M2 16 27 30 52 16 M27 30V58"/>
+      <path d="M27 9 41 17 27 25 13 17Z" fill="currentColor" stroke="none"/>
+    </svg>
+    Drop a .vpak file here or select Open game
+  </div>
   <fieldset id="touch-controls" aria-label="Touch controls" hidden disabled>
     <div class="directions">
       <button type="button" data-code="KeyW" aria-label="Move forward">↑</button>
@@ -61,22 +119,55 @@
   </fieldset>
 </main>
 <script type="module">
-  import init, { WebEngine } from "./pkg/voxy_web.js";
-
   const input = document.querySelector("#package");
   let canvas = document.querySelector("#game");
   const touch = document.querySelector("#touch-controls");
+  const empty = document.querySelector("#empty");
   const retry = document.querySelector("#recover");
   const status = document.querySelector("#status");
-  const packageLimit = 256 * 1024 * 1024;
+  const backend = new URL(location.href).searchParams.get("backend") ?? "auto";
+  let creatingRenderer = false;
 
+  // Never navigate away from a live game when a file is dropped over the window.
+  window.addEventListener("dragover", event => event.preventDefault());
+  window.addEventListener("drop", event => event.preventDefault());
   try {
+    const {gameSound} = await import("./game-sound.mjs");
+    const sound = gameSound();
+    const audioButton = document.querySelector("#sound");
+    const {gameClock} = await import("./game-clock.mjs");
+    const {default: init, WebEngine, install_game_diagnostics} = await import("./pkg/voxy_web.js");
     await init();
-    let engine = await WebEngine.create(canvas, "auto");
-    let request = 0;
+    install_game_diagnostics?.();
+    creatingRenderer = true;
+    if (backend === "webgpu" && !navigator.gpu) {
+      throw new Error(window.isSecureContext
+        ? "WebGPU is unavailable in this browser."
+        : "WebGPU requires HTTPS or localhost.");
+    }
+    let engine = await WebEngine.create(canvas, backend);
+    creatingRenderer = false;
+    canvas.dataset.backend = engine.backend();
+    const {gameLoader} = await import("./game-loader.mjs");
     let gameName = null;
     let recovering = false;
-    let frame = 0;
+    const touchDisplay = matchMedia("(any-pointer: coarse)");
+    function syncLegends() {
+      if (!recovering && gameName !== null) {
+        engine.set_project_touch_buttons(touchDisplay.matches);
+      }
+    }
+    touchDisplay.addEventListener("change", () => {
+      if (!recovering && gameName !== null) {
+        resetInput();
+        syncLegends();
+      }
+    });
+    const clock = gameClock({
+      advance: draw,
+      lost: () => Boolean(engine.device_failure()),
+      recover: restoreGraphics,
+    });
     let previous = null;
     let gameFocused = false;
     let gamepadAvailable = typeof navigator.getGamepads === "function";
@@ -87,10 +178,28 @@
     let padJump = false;
     const keys = new Set();
     const pointers = new Map();
+    let tap = null;
     const controls = new Map([...touch.querySelectorAll("button")]
       .map(button => [button.dataset.code, button]));
 
+    audioButton.addEventListener("click", async () => {
+      audioButton.disabled = true;
+      try {
+        const on = await sound.enable(audioButton.getAttribute("aria-pressed") !== "true");
+        audioButton.setAttribute("aria-pressed", String(on));
+        audioButton.textContent = on ? "Sound on" : "Sound off";
+      } catch {
+        audioButton.setAttribute("aria-pressed", "false");
+        audioButton.textContent = "Retry sound";
+      } finally {
+        audioButton.disabled = false;
+        canvas.focus({preventScroll:true});
+        syncFocus();
+      }
+    });
+
     function resetInput() {
+      sound.clear();
       gameFocused = false;
       selectedPad = null;
       padNeedsNeutral = true;
@@ -99,6 +208,7 @@
       padJump = false;
       engine.set_project_game_focus(false);
       keys.clear();
+      clearTap();
       const captured = [...pointers];
       pointers.clear();
       for (const [id, button] of captured) {
@@ -189,19 +299,20 @@
     async function restoreGraphics() {
       if (recovering) return;
       recovering = true;
-      ++request;
+      loader.cancel();
       input.value = "";
       input.disabled = true;
       touch.disabled = true;
       resetInput();
       retry.hidden = true;
-      cancelAnimationFrame(frame);
+      clock.stop();
       previous = null;
       status.textContent = "Restoring graphics…";
       const nextCanvas = canvas.cloneNode();
       let candidate;
       try {
-        candidate = await WebEngine.create(nextCanvas, "auto");
+        candidate = await WebEngine.create(nextCanvas, backend);
+        nextCanvas.dataset.backend = candidate.backend();
         if (gameName !== null) await candidate.recover_project_game_from(engine);
       } catch (error) {
         candidate?.free();
@@ -218,10 +329,11 @@
       recovering = false;
       input.disabled = false;
       touch.disabled = gameName === null;
+      engine.set_project_touch_buttons(touchDisplay.matches);
       status.textContent = gameName ?? "Choose a .vpak game package";
       if (gameName !== null) canvas.focus({ preventScroll: true });
       syncFocus();
-      frame = requestAnimationFrame(draw);
+      clock.start(true);
     }
 
     retry.addEventListener("click", restoreGraphics);
@@ -235,16 +347,68 @@
       }
     }
 
+    function activate(event) {
+      if (event.target !== canvas || gameName === null || recovering || event.button !== 0) return;
+      const bounds = canvas.getBoundingClientRect();
+      if (event.clientX >= bounds.left && event.clientX < bounds.right
+          && event.clientY >= bounds.top && event.clientY < bounds.bottom) {
+        canvas.focus({preventScroll:true});
+        engine.project_game_click((event.clientX - bounds.x) * canvas.width / bounds.width,
+                                  (event.clientY - bounds.y) * canvas.height / bounds.height);
+      }
+    }
+
+    // Only the primary finger generates a compatibility click. A second
+    // finger must still be able to use the scene UI while moving.
+    function clearTap() {
+      const id = tap?.id;
+      tap = null;
+      if (id !== undefined && canvas.hasPointerCapture(id)) canvas.releasePointerCapture(id);
+    }
+    const moved = event => Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 8;
+    document.addEventListener("pointerdown", event => {
+      if (event.target !== canvas || event.pointerType !== "touch" || event.button !== 0
+          || gameName === null || recovering || tap) return;
+      event.preventDefault();
+      canvas.focus({preventScroll:true});
+      canvas.setPointerCapture(event.pointerId);
+      tap = {id:event.pointerId, x:event.clientX, y:event.clientY};
+    });
+    document.addEventListener("pointermove", event => {
+      if (tap?.id === event.pointerId && moved(event)) clearTap();
+    });
+    for (const name of ["pointerup", "pointercancel", "lostpointercapture"]) {
+      document.addEventListener(name, event => {
+        if (tap?.id !== event.pointerId) return;
+        const pressed = name === "pointerup" && !moved(event);
+        clearTap();
+        if (pressed) activate(event);
+      });
+    }
+    document.addEventListener("click", event => {
+      if (event.pointerType !== "touch" && !event.sourceCapabilities?.firesTouchEvents) activate(event);
+    });
+
+    const uiCodes = new Set(["Tab", "Enter", "ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"]);
     function dispatchKey(event) {
       const code = event.code;
-      if (event.target !== canvas || gameName === null || recovering || !controls.has(code)) return;
+      if (event.target !== canvas || gameName === null || recovering) return;
+      if (code === "Escape" && event.type === "keydown") {
+        input.focus({preventScroll: true});
+        return;
+      }
+      if (!controls.has(code) && !uiCodes.has(code)) return;
       const pressed = event.type === "keydown";
       if (pressed && (event.altKey || event.ctrlKey || event.metaKey)) return;
-      event.preventDefault();
-      if (event.repeat) return;
+      if (event.repeat) {
+        if (keys.has(code)) event.preventDefault();
+        return;
+      }
       if (pressed) keys.add(code);
       else keys.delete(code);
-      if (!pointerHeld(code)) engine.project_game_key(code, pressed);
+      if (pointerHeld(code) || engine.project_key_with_shift(code, pressed, event.shiftKey)) {
+        event.preventDefault();
+      }
     }
 
     document.addEventListener("keydown", dispatchKey);
@@ -265,17 +429,19 @@
     function draw(now) {
       if (engine.device_failure()) {
         void restoreGraphics();
-        return;
+        return false;
       }
-      if (gameName === null || document.hidden) {
-        frame = requestAnimationFrame(draw);
-        return;
-      }
+      if (gameName === null || document.hidden) return true;
       try {
+        // A resumed animation timestamp can precede the last timer by one refresh.
+        if (previous !== null && now < previous) return true;
         const elapsed = previous === null ? 0 : (now - previous) / 1000;
         previous = now;
         pollGamepad();
-        engine.advance_project_frame(elapsed);
+        const steps = engine.advance_project_frame(elapsed);
+        if (steps > 0 && gameFocused && audioButton.getAttribute("aria-pressed") === "true") {
+          sound.submit(engine.take_project_audio());
+        }
         const events = engine.take_project_animation_events();
         if (events !== undefined) {
           for (const detail of JSON.parse(events)) {
@@ -285,46 +451,70 @@
         const scale = window.devicePixelRatio;
         engine.render(0, Math.round(canvas.clientWidth * scale),
                          Math.round(canvas.clientHeight * scale));
-        frame = requestAnimationFrame(draw);
+        return true;
       } catch (error) {
         if (engine.device_failure()) {
           void restoreGraphics();
         } else {
           status.textContent = String(error);
         }
+        return false;
       }
     }
 
-    input.addEventListener("change", async () => {
-      const id = ++request;
-      const file = input.files[0];
-      if (!file) return;
-      try {
-        if (file.size > packageLimit) throw new Error("Package exceeds 256 MiB");
-        const bytes = new Uint8Array(await file.arrayBuffer());
-        if (id !== request) return;
-        engine.load_project_package(bytes);
+    const loader = gameLoader({
+      current: () => engine,
+      opening(file) {
+        status.textContent = "Opening " + file.name + "…";
+      },
+      success(file) {
         resetInput();
         gameName = file.name;
+        audioButton.hidden = !window.AudioContext;
+        empty.hidden = true;
         touch.hidden = false;
         touch.disabled = false;
+        syncLegends();
         canvas.focus({ preventScroll: true });
         syncFocus();
-        cancelAnimationFrame(frame);
         previous = null;
         status.textContent = file.name;
-        frame = requestAnimationFrame(draw);
-      } catch (error) {
-        if (id === request) status.textContent = String(error);
-      } finally {
-        if (id === request) input.value = "";
+        clock.start();
+      },
+      failure(file, error) {
+        status.textContent = "Could not open " + file.name + ". " + String(error)
+          + (gameName === null ? "" : " Still playing " + gameName + ".");
+      },
+    });
+
+    input.addEventListener("change", () => {
+      const file = input.files[0];
+      input.value = "";
+      if (file && !input.disabled) void loader.open(file);
+    });
+    window.addEventListener("drop", event => {
+      if (input.disabled || !event.dataTransfer?.files.length) return;
+      if (event.dataTransfer.files.length === 1) {
+        void loader.open(event.dataTransfer.files[0]);
+      } else {
+        loader.cancel();
+        status.textContent = "Open one .vpak file at a time.";
       }
     });
     input.disabled = false;
     status.textContent = "Choose a .vpak game package";
-    frame = requestAnimationFrame(draw);
+    clock.start();
   } catch (error) {
-    status.textContent = String(error);
+    input.disabled = true;
+    empty.hidden = true;
+    status.textContent = "Voxy could not start. " + String(error);
+    if (creatingRenderer && (backend === "webgpu" || backend === "auto")) {
+      const link = document.querySelector("#fallback");
+      const url = new URL(location.href);
+      url.searchParams.set("backend", "webgl");
+      link.href = url.href;
+      link.hidden = false;
+    }
   }
 </script>
 </html>

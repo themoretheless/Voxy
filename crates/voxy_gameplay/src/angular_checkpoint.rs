@@ -34,6 +34,7 @@ impl AngularMotionCheckpoint {
         }
         Ok(AngularMotionBatch {
             scene: scene.identity(),
+            structure_revision: u64::MAX,
             capacity: self.capacity,
             motions: Vec::new(),
             staging: Vec::new(),

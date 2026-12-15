@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "viewport": [
+    960,
+    540
+  ],
+  "ticks": 173,
+  "events": [
+    {
+      "tick": 0,
+      "action": {
+        "press": "W"
+      }
+    },
+    {
+      "tick": 43,
+      "action": {
+        "click": [
+          300,
+          500
+        ]
+      }
+    },
+    {
+      "tick": 54,
+      "action": {
+        "click": [
+          470,
+          500
+        ]
+      }
+    },
+    {
+      "tick": 83,
+      "action": {
+        "click": [
+          663,
+          500
+        ]
+      }
+    },
+    {
+      "tick": 141,
+      "action": {
+        "release": "W"
+      }
+    },
+    {
+      "tick": 148,
+      "action": {
+        "click": [
+          480,
+          36
+        ]
+      }
+    },
+    {
+      "tick": 156,
+      "action": {
+        "click": [
+          60,
+          30
+        ]
+      }
+    },
+    {
+      "tick": 162,
+      "action": {
+        "click": [
+          300,
+          500
+        ]
+      }
+    },
+    {
+      "tick": 168,
+      "action": {
+        "click": [
+          882,
+          38
+        ]
+      }
+    }
+  ],
+  "samples": [
+    0,
+    1,
+    41,
+    43,
+    44,
+    54,
+    55,
+    74,
+    83,
+    84,
+    110,
+    141,
+    148,
+    149,
+    156,
+    157,
+    163,
+    169
+  ],
+  "watch": [
+    "sapper",
+    "wall-2-0",
+    "wall-3-0",
+    "wall-2-1",
+    "wall-3-1",
+    "wall-4-1",
+    "bridge-0-0",
+    "bridge-0-1",
+    "bridge-1-0",
+    "bridge-1-1",
+    "complete",
+    "keeper"
+  ]
+}

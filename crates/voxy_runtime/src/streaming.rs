@@ -9,7 +9,8 @@ use std::sync::mpsc::{self, Receiver, SyncSender, TrySendError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use voxy_core::{ChunkPos, WorldEpoch};
+use voxy_core::{CancelToken, ChunkPos, WorldEpoch};
+use voxy_lighting::LightingBudget;
 use voxy_storage::{
     ActorJoinError, JournalSubmitError, PersistCommit, StorageActor, StoragePending, StorageResult,
     StoreError, WalRecovery,
@@ -18,7 +19,7 @@ use voxy_world::{BlockRegistry, ChunkSnapshot, CommitError, CommitId, CommitRece
 
 use crate::{
     BarrierQueue, BootstrapChunk, BootstrapError, Completion, CompletionKey, JobClass,
-    rebuild_chunks_from_snapshots, rebuild_vertical_chunks_from_snapshots,
+    bootstrap::{rebuild_local_controlled, rebuild_vertical_controlled},
 };
 
 #[derive(Debug)]
@@ -30,6 +31,8 @@ pub struct RebuildBatchOutcome {
 }
 
 struct RebuildRequest {
+    token: CancelToken,
+    lighting_budget: LightingBudget,
     world_epoch: WorldEpoch,
     key: CompletionKey,
     derivation_epoch: u64,
@@ -51,6 +54,8 @@ pub enum RebuildSubmitError {
 /// completed batches through a [`BarrierQueue`] for epoch-checked, deterministic application.
 #[derive(Debug)]
 pub struct RebuildWorkerPool {
+    token: CancelToken,
+    lighting_budget: LightingBudget,
     sender: Option<SyncSender<RebuildRequest>>,
     receiver: Receiver<Option<Completion<RebuildBatchOutcome>>>,
     active_epoch: Arc<AtomicU64>,
@@ -97,21 +102,19 @@ impl RebuildWorkerPool {
                             continue;
                         }
                         let started = Instant::now();
-                        let result = if request.vertical_propagation {
-                            rebuild_vertical_chunks_from_snapshots(
-                                &request.registry,
-                                &request.snapshots,
-                                &request.positions,
-                                request.derivation_epoch,
-                            )
+                        let derive = if request.vertical_propagation {
+                            rebuild_vertical_controlled
                         } else {
-                            rebuild_chunks_from_snapshots(
-                                &request.registry,
-                                &request.snapshots,
-                                &request.positions,
-                                request.derivation_epoch,
-                            )
+                            rebuild_local_controlled
                         };
+                        let result = derive(
+                            &request.registry,
+                            &request.snapshots,
+                            &request.positions,
+                            request.derivation_epoch,
+                            request.lighting_budget,
+                            &request.token,
+                        );
                         let completion = Completion {
                             world_epoch: request.world_epoch,
                             key: request.key,
@@ -135,6 +138,8 @@ impl RebuildWorkerPool {
         let max_outstanding = queue_capacity.saturating_add(workers.len());
         Self {
             sender: Some(work_tx),
+            token: CancelToken::new(),
+            lighting_budget: LightingBudget::default(),
             receiver: done_rx,
             active_epoch,
             barrier: BarrierQueue::new(world_epoch),
@@ -155,12 +160,29 @@ impl RebuildWorkerPool {
         self.in_flight
     }
 
+    /// Applies the per-propagation budget to subsequent requests only.
+    pub fn set_lighting_step_budget(&mut self, max_propagation_steps: usize) {
+        self.lighting_budget = LightingBudget {
+            max_propagation_steps,
+        };
+    }
+
+    /// Signal cancellation to queued and running jobs. Their completions still carry
+    /// the original epoch and dirty positions for the consumer to requeue.
+    /// Already completed jobs may still have succeeded.
+    pub fn cancel_pending(&mut self) {
+        if self.in_flight != 0 {
+            self.token.cancel();
+            self.token = CancelToken::new();
+        }
+    }
+
     /// Advances the active [`WorldEpoch`], discarding unpublished old-world results.
-    /// Workers skip queued requests from older epochs. An already running
-    /// rebuild may finish, and the barrier discards its result.
+    /// Workers skip old queued requests and cancel in-progress derivation cooperatively.
     pub fn advance_epoch(&mut self) -> Option<WorldEpoch> {
         let epoch = self.barrier.advance_epoch()?;
         self.active_epoch.store(epoch.get(), Ordering::Release);
+        self.cancel_pending();
         Some(epoch)
     }
 
@@ -195,6 +217,8 @@ impl RebuildWorkerPool {
             ticket,
         };
         let request = RebuildRequest {
+            token: self.token.clone(),
+            lighting_budget: self.lighting_budget,
             world_epoch: self.barrier.world_epoch(),
             key,
             derivation_epoch,
@@ -231,6 +255,7 @@ impl Drop for RebuildWorkerPool {
         // Zero is never a live world epoch. Pending requests can be dropped
         // without running their rebuild while shutdown joins active workers.
         self.active_epoch.store(0, Ordering::Release);
+        self.token.cancel();
         self.sender.take();
         for worker in self.workers.drain(..) {
             let _ = worker.join();
@@ -400,6 +425,56 @@ mod tests {
     }
 
     #[test]
+    fn budget_and_cancellation_leave_dirty_positions_and_capacity_recoverable() {
+        let scene = build_procedural_scene(19, 0).unwrap();
+        let mut pool = RebuildWorkerPool::new(scene.world.epoch(), 1, 1);
+        let pos = scene.anchor;
+        for vertical in [false, true] {
+            for (epoch, steps) in [(1, 0), (2, 1), (3, 2_000_000), (4, 2_000_000)] {
+                pool.set_lighting_step_budget(steps);
+                // Force a queued cancellation without relying on thread scheduling.
+                if epoch == 3 {
+                    pool.token.cancel();
+                }
+                pool.try_submit(
+                    JobClass::Visible,
+                    epoch,
+                    vertical,
+                    scene.world.registry_handle(),
+                    crate::extract_chunk_neighborhood(&scene.world, &[pos]),
+                    vec![pos],
+                )
+                .unwrap();
+                if epoch == 3 {
+                    pool.cancel_pending();
+                }
+                let end = Instant::now() + Duration::from_secs(10);
+                let outcome = loop {
+                    if let Some((_, r)) = pool.drain_ready(1).pop() {
+                        break r;
+                    }
+                    assert!(Instant::now() < end);
+                    thread::sleep(Duration::from_millis(1));
+                };
+                assert_eq!(pool.in_flight(), 0);
+                assert_eq!(outcome.positions, [pos]);
+                assert_eq!(outcome.derivation_epoch, epoch);
+                match epoch {
+                    1 => assert!(matches!(
+                        outcome.result,
+                        Err(BootstrapError::Lighting(
+                            voxy_lighting::LightingError::InvalidBudget
+                        ))
+                    )),
+                    2 => assert!(outcome.result.unwrap_err().is_lighting_budget_exceeded()),
+                    3 => assert!(outcome.result.unwrap_err().is_cancelled()),
+                    _ => assert!(outcome.result.unwrap()[0].matches_world(&scene.world, epoch)),
+                }
+            }
+        }
+    }
+
+    #[test]
     fn unpublished_rebuilds_apply_backpressure_until_drained_or_invalidated() {
         let scene = build_procedural_scene(19, 0).unwrap();
         let mut pool = RebuildWorkerPool::new(scene.world.epoch(), 1, 1);
@@ -468,6 +543,8 @@ mod tests {
             .as_ref()
             .unwrap()
             .send(RebuildRequest {
+                lighting_budget: LightingBudget::default(),
+                token: CancelToken::new(),
                 world_epoch: old_epoch,
                 key: CompletionKey {
                     class: JobClass::Visible,

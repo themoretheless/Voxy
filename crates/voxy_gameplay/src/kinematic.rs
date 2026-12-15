@@ -15,6 +15,13 @@ pub struct KinematicBody {
     pub velocity_m_s: [f64; 3],
 }
 
+/// Yaw rotation applied to a stationary kinematic platform and its riders.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct KinematicRotation {
+    pub angular_velocity_y_rad_s: f64,
+}
+
 pub(crate) fn validate_kinematic_bodies(scene: &SceneGraph) -> Result<(), GameplayError> {
     for (index, (owner, body)) in scene.components::<KinematicBody>().enumerate() {
         if index >= MAX_MOVERS
@@ -47,6 +54,14 @@ pub(crate) fn validate_kinematic_bodies(scene: &SceneGraph) -> Result<(), Gamepl
             ancestor = scene.parent(parent)?;
         }
     }
+    for (owner, rotation) in scene.components::<KinematicRotation>() {
+        if !rotation.angular_velocity_y_rad_s.is_finite()
+            || scene.parent(owner)?.is_some()
+            || scene.component::<KinematicBody>(owner)?.is_none()
+        {
+            return Err("kinematic rotation requires a root kinematic body".into());
+        }
+    }
     Ok(())
 }
 
@@ -62,6 +77,33 @@ pub struct PlatformMotion {
 }
 
 impl PlatformMotion {
+    // Use the accepted pose, including partial travel and yaw, when a rigid
+    // joint follows a platform or a marker below it.
+    pub(super) fn anchor_velocity(
+        &self,
+        scene: &SceneGraph,
+        mut node: NodeId,
+        point: DVec3,
+    ) -> Result<DVec3, GameplayError> {
+        if self.originals.is_empty() {
+            return Ok(DVec3::ZERO);
+        }
+        while let Some(parent) = scene.parent(node)? {
+            node = parent;
+        }
+        let Some((_, start)) = self.originals.iter().find(|(owner, _)| *owner == node) else {
+            return Ok(DVec3::ZERO);
+        };
+        let local = scene
+            .local(node)?
+            .matrix()?
+            .as_dmat4()
+            .inverse()
+            .transform_point3(point);
+        let old = start.matrix()?.as_dmat4().transform_point3(local);
+        Ok((point - old) / self.step_s)
+    }
+
     /// Restore platform poses when the shared dynamics phase rejects the step.
     /// # Errors
     /// Rejects a receipt after the scene has changed.
@@ -266,11 +308,120 @@ pub(crate) fn step_kinematic_with_limits(
             edits.push((owner, accepted));
         }
     }
+    for (owner, rotation) in scene.components::<KinematicRotation>() {
+        if !scene.active_in_hierarchy(owner)? {
+            continue;
+        }
+        let pose = scene.local(owner)?;
+        let Some(body) = scene.component::<KinematicBody>(owner)? else {
+            continue;
+        };
+        if body.velocity_m_s != [0.0; 3] || rotation.angular_velocity_y_rad_s == 0.0 {
+            continue;
+        }
+        let angle = rotation.angular_velocity_y_rad_s * dt;
+        if !angle.is_finite() {
+            return Err(PhysicsError::InvalidMotion.into());
+        }
+        let platform_index = obstacles
+            .iter()
+            .position(|(id, _, _)| *id == owner)
+            .ok_or(PhysicsError::InvalidBody)?;
+        let group: Vec<usize> = std::iter::once(platform_index)
+            .chain(
+                supports
+                    .iter()
+                    .filter_map(|&(platform, rider)| (platform == owner).then_some(rider)),
+            )
+            .collect();
+        let angle = rotation_limit(
+            &obstacles[platform_index].1,
+            obstacles[platform_index].2,
+            angle,
+            &group,
+            &obstacles,
+            &dynamic_colliders,
+        );
+        if angle == 0.0 {
+            continue;
+        }
+        let delta = glam::Quat::from_rotation_y(angle as f32);
+        let accepted = Transform {
+            rotation: delta * pose.rotation,
+            ..pose
+        };
+        edits.push((owner, accepted));
+        motion.originals.push((owner, pose));
+        for &(platform, rider) in &supports {
+            if platform != owner {
+                continue;
+            }
+            let rider_owner = obstacles[rider].0;
+            let rider_pose = scene.local(rider_owner)?;
+            let offset = rider_pose.translation - pose.translation;
+            let next = Transform {
+                translation: pose.translation + delta * offset,
+                rotation: delta * rider_pose.rotation,
+                ..rider_pose
+            };
+            edits.push((rider_owner, next));
+            motion.riders.push((
+                rider_owner,
+                (next.translation - rider_pose.translation).as_dvec3(),
+            ));
+            motion.originals.push((rider_owner, rider_pose));
+        }
+    }
     scene.set_locals(&edits)?;
-    if !motion.riders.is_empty() || !motion.boundaries.is_empty() {
+    if !motion.riders.is_empty() || !motion.boundaries.is_empty() || !motion.originals.is_empty() {
         motion.scene_revision = Some(scene.change_token());
     }
     Ok(motion)
+}
+
+fn rotation_limit(
+    shape: &crate::convex::AffineBox,
+    layers: CollisionLayers,
+    angle: f64,
+    group: &[usize],
+    obstacles: &[Obstacle],
+    dynamic_colliders: &[usize],
+) -> f64 {
+    let sign = angle.signum();
+    let magnitude = angle.abs();
+    let clear = |candidate: f64| {
+        let candidate_rotation = glam::DQuat::from_rotation_y(candidate * sign);
+        let candidate_edges = [
+            candidate_rotation * shape.edges[0],
+            candidate_rotation * shape.edges[1],
+            candidate_rotation * shape.edges[2],
+        ];
+        !obstacles
+            .iter()
+            .enumerate()
+            .any(|(slot, (_, obstacle, other))| {
+                !group.contains(&slot)
+                    && !dynamic_colliders.contains(&slot)
+                    && layers.interacts(*other)
+                    && obstacle
+                        .penetration_affine(shape.center, candidate_edges)
+                        .is_some()
+            })
+    };
+    if clear(magnitude) {
+        return magnitude * sign;
+    }
+    let mut low = 0.0;
+    let mut high = magnitude;
+    for _ in 0..12 {
+        let mid = (low + high) * 0.5;
+        if clear(mid) {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    low * sign
 }
 
 fn spend(remaining: &mut usize, count: usize) -> Result<(), PhysicsError> {
@@ -381,6 +532,158 @@ fn stop_at_contact(
 mod tests {
     use super::*;
     use glam::Vec3;
+
+    #[test]
+    fn stationary_platform_yaw_rotates_its_transform() {
+        let mut scene = SceneGraph::new(2);
+        let platform = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(platform, BoxCollider::default())
+            .unwrap();
+        scene
+            .insert_component(
+                platform,
+                KinematicBody {
+                    velocity_m_s: [0.0; 3],
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                platform,
+                KinematicRotation {
+                    angular_velocity_y_rad_s: 1.0,
+                },
+            )
+            .unwrap();
+        let motion = step_kinematic_bodies(&mut scene, None, 0.05).unwrap();
+        assert!(motion.originals.iter().any(|(owner, _)| *owner == platform));
+        let rotated = scene.local(platform).unwrap();
+        let expected = glam::Quat::from_rotation_y(0.05);
+        assert!(rotated.rotation.angle_between(expected).abs() < 1e-6);
+    }
+
+    #[test]
+    fn platform_rotation_limits_before_hitting_a_wall() {
+        let mut scene = SceneGraph::new(3);
+        let platform = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                platform,
+                BoxCollider {
+                    half_extents: [0.1; 3],
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                platform,
+                KinematicBody {
+                    velocity_m_s: [0.0; 3],
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                platform,
+                KinematicRotation {
+                    angular_velocity_y_rad_s: 4.0,
+                },
+            )
+            .unwrap();
+        let wall = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(0.16, 0.0, 0.0),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(wall, BoxCollider::default())
+            .unwrap();
+        let motion = step_kinematic_bodies(&mut scene, None, 0.05).unwrap();
+        assert!(motion.originals.iter().any(|(owner, _)| *owner == platform));
+        let rotated = scene.local(platform).unwrap();
+        let angle = rotated.rotation.to_euler(glam::EulerRot::YXZ).0;
+        assert!(angle > 0.0 && angle < 0.2, "angle={angle}");
+    }
+
+    #[test]
+    fn yaw_platform_carries_rider_around_its_center() {
+        let mut scene = SceneGraph::new(4);
+        let platform = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                platform,
+                BoxCollider {
+                    half_extents: [2.0, 0.1, 2.0],
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                platform,
+                KinematicBody {
+                    velocity_m_s: [0.0; 3],
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                platform,
+                KinematicRotation {
+                    angular_velocity_y_rad_s: 1.0,
+                },
+            )
+            .unwrap();
+        let rider = scene
+            .spawn(
+                None,
+                Transform {
+                    // The support query sweeps down by 5 mm, so leave that gap
+                    // above the platform top to avoid an exact-touch miss.
+                    translation: Vec3::new(1.0, 0.205, 0.0),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                rider,
+                CharacterBody {
+                    half_extents: [0.1, 0.1, 0.1],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let physics = CharacterPhysics::new(&scene, 16, 16);
+        let motion = step_kinematic_bodies(&mut scene, Some(&physics), 0.05).unwrap();
+        assert!(
+            motion.riders.iter().any(|(owner, _)| *owner == rider),
+            "riders={:?} rider_pose={:?} platform_pose={:?}",
+            motion.riders,
+            scene.local(rider).unwrap(),
+            scene.local(platform).unwrap()
+        );
+        let pose = scene.local(rider).unwrap();
+        let angle = 0.05_f32;
+        let expected = Vec3::new(angle.cos(), 0.205, -angle.sin());
+        assert!(
+            (pose.translation - expected).length() < 1e-5,
+            "translation={:?}",
+            pose.translation
+        );
+        assert!(
+            pose.rotation
+                .angle_between(glam::Quat::from_rotation_y(angle))
+                .abs()
+                < 1e-5,
+            "rotation={:?}",
+            pose.rotation
+        );
+    }
 
     #[test]
     fn rejected_second_mover_preserves_first_candidate_pose() {

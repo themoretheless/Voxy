@@ -3,7 +3,8 @@
 //! The first connected pad drives the existing player actions: left-stick X/Z
 //! and the south button use the shared gamepad controls, while additional
 //! buttons/axes receive stable codes for project-specific bindings.
-use gilrs::{Axis, Button, EventType, Gilrs};
+use gilrs::ff::{BaseEffect, BaseEffectType, Effect, EffectBuilder, Replay, Ticks};
+use gilrs::{Axis, Button, EventType, GamepadId, Gilrs};
 use voxy_input::{Control, InputMap};
 
 /// Left-stick X control code (matches `voxy_gameplay::GAMEPAD_X`).
@@ -31,9 +32,22 @@ pub const AXIS_DPAD_X: u32 = 6;
 pub const AXIS_DPAD_Y: u32 = 7;
 const DEADZONE: f32 = 0.15;
 
-#[derive(Debug)]
 pub struct GamepadAdapter {
     gilrs: Gilrs,
+    effects: Vec<Effect>,
+}
+
+#[expect(
+    clippy::missing_fields_in_debug,
+    reason = "gilrs/ff internals are not part of the public debug view"
+)]
+impl std::fmt::Debug for GamepadAdapter {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("GamepadAdapter")
+            .field("effects", &self.effects.len())
+            .finish()
+    }
 }
 
 impl GamepadAdapter {
@@ -41,13 +55,77 @@ impl GamepadAdapter {
     /// Propagates native gamepad-backend initialization failures.
     pub fn new() -> Result<Self, String> {
         Gilrs::new()
-            .map(|gilrs| Self { gilrs })
+            .map(|gilrs| Self {
+                gilrs,
+                effects: Vec::new(),
+            })
             .map_err(|error| format!("gamepad backend: {error}"))
+    }
+
+    /// Number of currently connected native pads.
+    #[must_use]
+    pub fn connected_count(&self) -> usize {
+        self.gilrs.gamepads().count()
+    }
+
+    /// Native pad names in backend order.
+    #[must_use]
+    pub fn connected_names(&self) -> Vec<String> {
+        self.gilrs
+            .gamepads()
+            .map(|(_, pad)| pad.name().to_owned())
+            .collect()
     }
 
     /// Discards queued native events without touching an input map.
     pub fn drain(&mut self) {
         while self.gilrs.next_event().is_some() {}
+    }
+
+    /// Plays a strong+weak rumble pulse on every force-feedback-capable pad.
+    /// `strength` is clamped to `[0, 1]`; zero clears active pulses.
+    /// # Errors
+    /// Rejects nonfinite strength/zero duration and backend effect failures.
+    pub fn rumble(&mut self, strength: f32, duration_ms: u32) -> Result<(), String> {
+        let (magnitude, duration_ms) = validated_rumble(strength, duration_ms)?;
+        self.effects.clear();
+        if magnitude == 0 {
+            return Ok(());
+        }
+        let pads: Vec<GamepadId> = self
+            .gilrs
+            .gamepads()
+            .filter_map(|(id, pad)| pad.is_ff_supported().then_some(id))
+            .collect();
+        if pads.is_empty() {
+            return Err("no force-feedback gamepad".into());
+        }
+        let duration = Ticks::from_ms(duration_ms);
+        let effect = EffectBuilder::new()
+            .add_effect(BaseEffect {
+                kind: BaseEffectType::Strong { magnitude },
+                scheduling: Replay {
+                    play_for: duration,
+                    ..Default::default()
+                },
+                envelope: Default::default(),
+            })
+            .add_effect(BaseEffect {
+                kind: BaseEffectType::Weak { magnitude },
+                scheduling: Replay {
+                    play_for: duration,
+                    ..Default::default()
+                },
+                envelope: Default::default(),
+            })
+            .gamepads(&pads)
+            .finish(&mut self.gilrs)
+            .map_err(|error| format!("gamepad effect: {error}"))?;
+        effect
+            .play()
+            .map_err(|error| format!("gamepad rumble: {error}"))?;
+        self.effects.push(effect);
+        Ok(())
     }
 
     /// Drains every queued native event into `input`. A disconnected pad clears
@@ -91,9 +169,7 @@ impl GamepadAdapter {
     }
 }
 
-/// Stable project-facing code for a native button.
-#[must_use]
-pub fn button_code(button: Button) -> Option<u32> {
+fn button_code(button: Button) -> Option<u32> {
     Some(match button {
         Button::South => BUTTON_JUMP,
         Button::East => BUTTON_EAST,
@@ -111,6 +187,14 @@ pub fn button_code(button: Button) -> Option<u32> {
         Button::RightThumb => BUTTON_RIGHT_THUMB,
         _ => return None,
     })
+}
+
+pub fn validated_rumble(strength: f32, duration_ms: u32) -> Result<(u16, u32), String> {
+    if !strength.is_finite() || duration_ms == 0 || duration_ms > 5_000 {
+        return Err("invalid gamepad rumble".into());
+    }
+    let magnitude = (strength.clamp(0.0, 1.0) * f32::from(u16::MAX)) as u16;
+    Ok((magnitude, duration_ms))
 }
 
 /// Stable project-facing code for a native axis.
@@ -186,5 +270,15 @@ mod tests {
         assert_eq!(input.state("move_x").unwrap().value, 0.0);
         apply_control(&mut input, 1, AXIS_MOVE_X, f32::NAN).unwrap();
         assert_eq!(input.state("move_x").unwrap().value, 0.0);
+    }
+
+    #[test]
+    fn rumble_validation_clamps_and_rejects_bad_input() {
+        assert_eq!(validated_rumble(0.5, 80).unwrap().1, 80);
+        assert_eq!(validated_rumble(2.0, 80).unwrap().0, u16::MAX);
+        assert_eq!(validated_rumble(-1.0, 80).unwrap().0, 0);
+        assert!(validated_rumble(f32::NAN, 80).is_err());
+        assert!(validated_rumble(0.5, 0).is_err());
+        assert!(validated_rumble(0.5, 10_000).is_err());
     }
 }

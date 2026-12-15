@@ -26,6 +26,7 @@ impl std::error::Error for GeometryBudgetExceeded {}
 #[derive(Debug)]
 pub(super) struct ResidencyCache {
     identity: Arc<()>,
+    ui_origin: Option<Arc<()>>,
     images: BTreeMap<[u8; 32], (Weak<SceneTexture>, u64)>,
     pub(super) budget: u64,
     epoch: u64,
@@ -44,6 +45,7 @@ impl ResidencyCache {
         let Self {
             images,
             identity: _,
+            ui_origin: _,
             budget,
             epoch,
             geometry_live,
@@ -51,6 +53,7 @@ impl ResidencyCache {
         } = self;
         Self {
             identity: Arc::new(()),
+            ui_origin: None,
             images: images.clone(),
             budget: *budget,
             epoch: *epoch,
@@ -58,9 +61,63 @@ impl ResidencyCache {
             geometry_budget: *geometry_budget,
         }
     }
+    // Only a UI transaction preserves the destination for a staged model.
+    // Normal cache replacements still invalidate every outstanding upload.
+    pub(super) fn fork_for_ui(&self) -> Self {
+        let mut cache = self.fork_for_upload();
+        cache.ui_origin = Some(self.model_destination().clone());
+        cache
+    }
+
+    pub(super) fn model_destination(&self) -> &Arc<()> {
+        self.ui_origin.as_ref().unwrap_or(&self.identity)
+    }
+
+    // Mutates the private candidate only. Count both old and new geometry
+    // until the exclusive swap and keep every still-live UI texture indexed.
+    pub(super) fn admit_concurrent_draws(
+        &mut self,
+        live: &Self,
+        geometry: u64,
+        replaced: u64,
+        added: u64,
+    ) -> bool {
+        if self.budget != live.budget
+            || self.geometry_budget != live.geometry_budget
+            || geometry < replaced
+            || geometry
+                .checked_add(added)
+                .is_none_or(|peak| peak > live.geometry_budget)
+        {
+            return false;
+        }
+        self.prune();
+        for (&key, (texture, bytes)) in &live.images {
+            if texture.strong_count() == 0 {
+                continue;
+            }
+            // Two independent uploads of identical bytes cannot share a
+            // single weak entry. Restage against the current index instead.
+            if let Some((other, _)) = self.images.get(&key) {
+                if !texture.ptr_eq(other) {
+                    return false;
+                }
+            } else {
+                self.images.insert(key, (texture.clone(), *bytes));
+            }
+        }
+        if self.live_bytes() > live.budget {
+            return false;
+        }
+        self.epoch = live.epoch.wrapping_add(1);
+        self.geometry_live = geometry - replaced + added;
+        true
+    }
+
     pub(super) fn with_budget(budget: u64) -> Self {
         Self {
             identity: Arc::new(()),
+            ui_origin: None,
             images: BTreeMap::new(),
             budget,
             epoch: 0,
@@ -1223,6 +1280,53 @@ mod tests {
         assert!(!models[&a].geometry_residency_valid(&asset));
     }
     use super::*;
+    #[test]
+    fn concurrent_ui_admission_keeps_both_budgets_and_rejects_texture_aliases() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let upload = |cache: &mut ResidencyCache, red| {
+            let image =
+                voxy_render::ImageAsset::from_rgba(1, 1, vec![red, 0, 0, 255], Default::default())
+                    .unwrap();
+            cache
+                .get_or_upload_on(&renderer, &device, &queue, &image)
+                .unwrap()
+        };
+        let mut live = ResidencyCache::with_budget(8);
+        live.geometry_budget = 10;
+        let mut staged = live.fork_for_upload();
+        let mut ui = live.fork_for_ui().fork_for_ui();
+        assert!(Arc::ptr_eq(
+            live.model_destination(),
+            ui.model_destination()
+        ));
+        assert!(!Arc::ptr_eq(
+            staged.model_destination(),
+            ui.model_destination()
+        ));
+        let model = upload(&mut staged, 1);
+        let glyph = upload(&mut ui, 2);
+        let state = ui.state();
+        assert!(!staged.admit_concurrent_draws(&ui, 7, 3, 4));
+        assert!(!staged.admit_concurrent_draws(&ui, 1, 3, 4));
+        assert!(staged.admit_concurrent_draws(&ui, 6, 3, 4));
+        assert_eq!(staged.geometry_live, 7);
+        assert_eq!(staged.live_bytes(), 8);
+        assert!(Arc::ptr_eq(&glyph, &upload(&mut staged, 2)));
+        assert!(Arc::ptr_eq(&model, &upload(&mut staged, 1)));
+        assert_eq!(ui.state(), state);
+        let extra = upload(&mut ui, 3);
+        assert!(
+            !staged
+                .fork_for_upload()
+                .admit_concurrent_draws(&ui, 6, 3, 4)
+        );
+        drop(extra);
+        let duplicate = upload(&mut ui, 1);
+        assert!(!Arc::ptr_eq(&model, &duplicate));
+        assert!(!staged.admit_concurrent_draws(&ui, 6, 3, 4));
+    }
+
     #[test]
     fn deferral_wakes_on_source_budget_or_residency_change() {
         let source = || {

@@ -1,7 +1,9 @@
+mod editable;
 use crate::{
     FontLimits, GlyphAtlas, GlyphRegion, RasterFont, RunDirection, ShapeFont, ShapedGlyph,
     TextError,
 };
+pub use editable::EditableLine;
 use std::collections::{BTreeMap, btree_map::Entry};
 use unicode_bidi::BidiInfo;
 #[derive(Clone, Copy, Debug)]
@@ -19,12 +21,131 @@ pub struct PlacedGlyph {
     pub origin: [f32; 2],
     pub cluster: u32,
 }
+/// Visual-order bidi runs for one single-line paragraph: source byte ranges
+/// with their resolved RTL direction, in display order. Uses the same Unicode
+/// bidi resolution as [`TextFont::prepare_bidi`].
+#[must_use]
+pub fn bidi_visual_runs(text: &str) -> Vec<(std::ops::Range<usize>, bool)> {
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let bidi = BidiInfo::new(text, None);
+    let Some(paragraph) = bidi.paragraphs.first() else {
+        return Vec::new();
+    };
+    let (levels, ranges) = bidi.visual_runs(paragraph, paragraph.range.clone());
+    ranges
+        .into_iter()
+        .map(|range| {
+            let rtl = levels
+                .get(range.start)
+                .is_some_and(unicode_bidi::Level::is_rtl);
+            (range, rtl)
+        })
+        .collect()
+}
+#[derive(Clone, Copy, Debug)]
+struct CaretGroup {
+    byte: usize,
+    left: f32,
+    right: f32,
+    run: usize,
+    rtl: bool,
+}
+/// Pen interval of one shaped glyph in visual order. Kept alongside placed
+/// glyphs so caret and click mapping can resolve omitted-space boundaries and
+/// run edges from actual shaped advances instead of approximating them from
+/// neighbouring glyph origins.
+#[derive(Clone, Copy, Debug)]
+struct ShapedSpan {
+    cluster: u32,
+    start: f32,
+    end: f32,
+    placed: bool,
+}
+/// End byte of the source characters belonging to a shaped cluster, stopping
+/// before omitted trailing whitespace (spaces have no placed glyph).
+fn cluster_trailing_byte(text: &str, byte: usize, limit: usize) -> Option<usize> {
+    let first = text.get(byte..)?.chars().next()?;
+    let mut end = byte.checked_add(first.len_utf8())?;
+    while end < limit {
+        let next = text.get(end..)?.chars().next()?;
+        if next.is_whitespace() {
+            break;
+        }
+        end = end.checked_add(next.len_utf8())?;
+    }
+    Some(end.min(limit))
+}
+/// Choose canonical visual x per UTF-8 boundary and interpolate any boundary
+/// that has no direct glyph/run edge (for example inside multiple spaces).
+fn resolve_carets(
+    text: &str,
+    boundaries: &[usize],
+    candidates: &BTreeMap<usize, Vec<f32>>,
+    overrides: &BTreeMap<usize, f32>,
+    runs: &[(std::ops::Range<usize>, bool)],
+) -> Option<Vec<(usize, f32)>> {
+    let mut resolved: Vec<Option<f32>> = boundaries
+        .iter()
+        .map(|byte| {
+            if let Some(x) = overrides.get(byte) {
+                return Some(*x);
+            }
+            let xs = candidates.get(byte)?.iter().copied();
+            if *byte >= text.len() {
+                xs.reduce(f32::min)
+            } else {
+                let rtl = runs
+                    .iter()
+                    .find(|(range, _)| range.contains(byte))
+                    .is_some_and(|(_, rtl)| *rtl);
+                if rtl {
+                    xs.reduce(f32::max)
+                } else {
+                    xs.reduce(f32::min)
+                }
+            }
+        })
+        .collect();
+    let mut index = 0;
+    while index < resolved.len() {
+        if resolved[index].is_some() {
+            index += 1;
+            continue;
+        }
+        let previous = (0..index).rev().find(|&at| resolved[at].is_some());
+        let next = (index..resolved.len()).find(|&at| resolved[at].is_some());
+        let x = match (previous, next) {
+            (Some(previous), Some(next)) => {
+                let from = resolved[previous]?;
+                let to = resolved[next]?;
+                let t = (index - previous) as f32 / (next - previous) as f32;
+                from + (to - from) * t
+            }
+            (Some(previous), None) => resolved[previous]?,
+            (None, Some(next)) => resolved[next]?,
+            (None, None) => return None,
+        };
+        resolved[index] = Some(x);
+        index += 1;
+    }
+    Some(
+        boundaries
+            .iter()
+            .copied()
+            .zip(resolved)
+            .map(|(byte, x)| (byte, x.expect("resolved caret x")))
+            .collect(),
+    )
+}
 /// Immutable prepared directional run. Independent from font/scene/device owners.
 #[derive(Debug)]
 pub struct TextRun {
     atlas: GlyphAtlas,
     glyphs: Vec<PlacedGlyph>,
     advance: [f32; 2],
+    spans: Vec<ShapedSpan>,
 }
 impl TextRun {
     #[must_use]
@@ -38,6 +159,457 @@ impl TextRun {
     #[must_use]
     pub fn advance(&self) -> [f32; 2] {
         self.advance
+    }
+
+    /// Logical caret boundaries in visual x (relative to the shaping baseline)
+    /// for `text`. Boundaries include each shaped cluster's logical start and
+    /// each visual run's logical start/end, so RTL logical start maps to the
+    /// visual right edge and RTL logical end to the visual left edge; mixed
+    /// LTR/RTL runs keep per-run edges. Returns `None` when glyph clusters do
+    /// not match the text's bidi runs (for example LTR fallback-replacement
+    /// shaping of RTL source) or when metrics are non-finite/out of bounds.
+    /// This is the established placed-glyph/run-edge mapping; omitted spaces
+    /// have no boundary here. `TextCaretLayout` clicks use
+    /// [`Self::caret_click_boundaries`], which also includes exact omitted-space
+    /// pen edges while preserving LTR semantics.
+    #[must_use]
+    pub fn caret_boundaries(&self, text: &str) -> Option<Vec<(usize, f32)>> {
+        if text.is_empty() {
+            return self.glyphs.is_empty().then_some(vec![(0, 0.0)]);
+        }
+        let (groups, runs) = self.caret_edges(text)?;
+        let mut boundaries = Vec::with_capacity(groups.len() + runs.len() + 1);
+        for group in &groups {
+            boundaries.push((group.byte, if group.rtl { group.right } else { group.left }));
+        }
+        for (index, (range, rtl)) in runs.iter().enumerate() {
+            let Some(first) = groups.iter().position(|group| group.run == index) else {
+                continue;
+            };
+            let last = groups.iter().rposition(|group| group.run == index)?;
+            if *rtl {
+                boundaries.push((range.start, groups[last].right));
+                boundaries.push((range.end, groups[first].left));
+            } else {
+                boundaries.push((range.start, groups[first].left));
+                boundaries.push((range.end, groups[last].right));
+            }
+        }
+        let last_logical = groups.iter().max_by_key(|group| group.byte)?;
+        boundaries.push((
+            text.len(),
+            if last_logical.rtl {
+                last_logical.left
+            } else {
+                last_logical.right
+            },
+        ));
+        boundaries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+        boundaries.dedup();
+        Some(boundaries)
+    }
+
+    /// Visual caret positions for every UTF-8 character boundary in `text`.
+    ///
+    /// LTR-only runs preserve the legacy next-cluster/advance mapping exactly.
+    /// RTL/mixed runs use bidi run edges and cluster trailing edges so omitted
+    /// spaces and other unshaped source characters still have caret positions.
+    /// Omitted whitespace uses the exact shaped pen interval when it is
+    /// available (so space ends before RTL clusters use the true edge);
+    /// checkpoints or unshaped gaps fall back to the neighbouring-edge model,
+    /// and remaining boundaries are interpolated between their nearest resolved
+    /// logical neighbours. Returns `None` when the run cannot be mapped to the
+    /// text (mismatched fallback shaping, newlines, or empty shaped input).
+    #[must_use]
+    pub fn caret_positions(&self, text: &str) -> Option<Vec<(usize, f32)>> {
+        let boundaries: Vec<usize> = text
+            .char_indices()
+            .map(|(index, _)| index)
+            .chain(std::iter::once(text.len()))
+            .collect();
+        if text.is_empty() {
+            return self.glyphs.is_empty().then_some(vec![(0, 0.0)]);
+        }
+        let runs = bidi_visual_runs(text);
+        if !runs.iter().any(|(_, rtl)| *rtl) {
+            return Some(
+                boundaries
+                    .into_iter()
+                    .map(|byte| (byte, self.legacy_caret_x(byte)))
+                    .collect(),
+            );
+        }
+        let (groups, runs) = self.caret_edges(text)?;
+        let (candidates, overrides) = self.caret_candidates(text, &groups, &runs);
+        resolve_carets(text, &boundaries, &candidates, &overrides, &runs)
+    }
+
+    /// Clickable caret boundaries consistent with the exact omitted-space
+    /// positions from [`Self::caret_positions`], while preserving the
+    /// established LTR click semantics.
+    ///
+    /// LTR-only runs keep [`Self::caret_boundaries`] unchanged. For RTL/mixed
+    /// runs, glyph/run edges and omitted-whitespace boundaries are derived
+    /// from the shaped pen spans: dropped spaces contribute their exact pen
+    /// starts/ends, RTL leading edges and run starts stop at the first
+    /// following space instead of the next placed glyph, and LTR run ends use
+    /// the trailing space edge. Direction boundaries retain both visual
+    /// candidates (sorted by byte then x) so nearest-boundary and
+    /// smaller-byte tie rules keep prior mixed behavior where it was correct.
+    /// Boundaries still absent (for example inside a ligature) use the
+    /// canonical interpolation from [`Self::caret_positions`]. Returns `None`
+    /// under the same mismatched-shaping/newline guards as
+    /// [`Self::caret_boundaries`]. Checkpoint-restored runs without pen spans
+    /// fall back to the documented neighbour-edge approximation.
+    #[must_use]
+    pub fn caret_click_boundaries(&self, text: &str) -> Option<Vec<(usize, f32)>> {
+        let base = self.caret_boundaries(text)?;
+        let runs = bidi_visual_runs(text);
+        if !runs.iter().any(|(_, rtl)| *rtl) {
+            return Some(base);
+        }
+        let (groups, runs) = self.caret_edges(text)?;
+        let exact_right = self.exact_group_rights(&groups);
+        let overrides = self.space_overrides(text, &runs);
+        let mut candidates: BTreeMap<usize, Vec<f32>> = BTreeMap::new();
+        {
+            let mut add = |byte: usize, x: f32| {
+                if x.is_finite() {
+                    candidates.entry(byte).or_default().push(x);
+                }
+            };
+            for (index, group) in groups.iter().enumerate() {
+                add(
+                    group.byte,
+                    if group.rtl {
+                        exact_right[index]
+                    } else {
+                        group.left
+                    },
+                );
+            }
+            let mut logical: Vec<(usize, &CaretGroup)> = groups.iter().enumerate().collect();
+            logical.sort_by_key(|(_, group)| group.byte);
+            for (position, (index, group)) in logical.iter().enumerate() {
+                let limit = logical
+                    .get(position + 1)
+                    .map_or(text.len(), |(_, next)| next.byte);
+                let Some(trailing) = cluster_trailing_byte(text, group.byte, limit) else {
+                    continue;
+                };
+                add(
+                    trailing,
+                    if group.rtl {
+                        group.left
+                    } else {
+                        exact_right[*index]
+                    },
+                );
+            }
+            for (byte, x) in self.exact_run_edges(&groups, &runs, &exact_right) {
+                add(byte, x);
+            }
+            for (&byte, &x) in &overrides {
+                add(byte, x);
+            }
+        }
+        let all_boundaries: Vec<usize> = text
+            .char_indices()
+            .map(|(byte, _)| byte)
+            .chain(std::iter::once(text.len()))
+            .collect();
+        let canonical = resolve_carets(text, &all_boundaries, &candidates, &overrides, &runs)?;
+        for (byte, x) in canonical {
+            if !candidates.contains_key(&byte) && x.is_finite() {
+                candidates.entry(byte).or_default().push(x);
+            }
+        }
+        let mut boundaries: Vec<(usize, f32)> = candidates
+            .into_iter()
+            .flat_map(|(byte, xs)| xs.into_iter().map(move |x| (byte, x)))
+            .collect();
+        boundaries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
+        boundaries.dedup();
+        Some(boundaries)
+    }
+
+    /// Exact right edge of each placed cluster in visual order, stopping at an
+    /// omitted space after the cluster when present. Falls back to the
+    /// neighbour-origin edge for checkpoint-restored runs without pen spans.
+    fn exact_group_rights(&self, groups: &[CaretGroup]) -> Vec<f32> {
+        let advance = self.advance[0];
+        groups
+            .iter()
+            .enumerate()
+            .map(|(index, group)| {
+                let fallback = group.right;
+                let Some(last) = self
+                    .spans
+                    .iter()
+                    .rposition(|span| span.placed && span.cluster as usize == group.byte)
+                else {
+                    return fallback;
+                };
+                let right = match self.spans.get(last + 1) {
+                    Some(next) if !next.placed => next.start,
+                    Some(_) => groups.get(index + 1).map_or(advance, |next| next.left),
+                    None => advance,
+                };
+                if right.is_finite() {
+                    right.max(group.left)
+                } else {
+                    fallback
+                }
+            })
+            .collect()
+    }
+
+    fn exact_run_edges(
+        &self,
+        groups: &[CaretGroup],
+        runs: &[(std::ops::Range<usize>, bool)],
+        exact_right: &[f32],
+    ) -> Vec<(usize, f32)> {
+        let advance = self.advance[0];
+        let mut edges = Vec::new();
+        for (run, (range, rtl)) in runs.iter().enumerate() {
+            let items: Vec<&ShapedSpan> = self
+                .spans
+                .iter()
+                .filter(|span| range.contains(&(span.cluster as usize)))
+                .collect();
+            let (left, right) = if let (Some(first), Some(last)) = (items.first(), items.last()) {
+                let left = if first.placed {
+                    groups
+                        .iter()
+                        .find(|group| group.byte == first.cluster as usize && group.run == run)
+                        .map_or(first.start, |group| group.left)
+                } else {
+                    first.start
+                };
+                let right = if last.placed {
+                    groups
+                        .iter()
+                        .position(|group| group.byte == last.cluster as usize)
+                        .map_or(advance, |index| exact_right[index])
+                } else {
+                    last.end
+                };
+                (left, right)
+            } else {
+                let first = groups.iter().find(|group| group.run == run);
+                let last = groups
+                    .iter()
+                    .enumerate()
+                    .rfind(|(_, group)| group.run == run);
+                match (first, last) {
+                    (Some(first), Some((index, _))) => (first.left, exact_right[index]),
+                    _ => continue,
+                }
+            };
+            if !left.is_finite() || !right.is_finite() {
+                continue;
+            }
+            if *rtl {
+                edges.push((range.start, right));
+                edges.push((range.end, left));
+            } else {
+                edges.push((range.start, left));
+                edges.push((range.end, right));
+            }
+        }
+        edges
+    }
+
+    fn space_overrides(
+        &self,
+        text: &str,
+        runs: &[(std::ops::Range<usize>, bool)],
+    ) -> BTreeMap<usize, f32> {
+        let mut overrides = BTreeMap::new();
+        for span in &self.spans {
+            if span.placed {
+                continue;
+            }
+            let byte = span.cluster as usize;
+            if byte >= text.len()
+                || !text.is_char_boundary(byte)
+                || !span.start.is_finite()
+                || !span.end.is_finite()
+            {
+                continue;
+            }
+            let Some(character) = text.get(byte..).and_then(|tail| tail.chars().next()) else {
+                continue;
+            };
+            if !character.is_whitespace() {
+                continue;
+            }
+            let end = byte + character.len_utf8();
+            let rtl = runs
+                .iter()
+                .find(|(range, _)| range.contains(&byte))
+                .is_some_and(|(_, rtl)| *rtl);
+            let (before, after) = if rtl {
+                (span.end, span.start)
+            } else {
+                (span.start, span.end)
+            };
+            overrides.entry(byte).or_insert(before);
+            overrides.entry(end).or_insert(after);
+        }
+        overrides
+    }
+
+    fn caret_candidates(
+        &self,
+        text: &str,
+        groups: &[CaretGroup],
+        runs: &[(std::ops::Range<usize>, bool)],
+    ) -> (BTreeMap<usize, Vec<f32>>, BTreeMap<usize, f32>) {
+        let mut candidates: BTreeMap<usize, Vec<f32>> = BTreeMap::new();
+        let mut add = |byte: usize, x: f32| {
+            if x.is_finite() {
+                candidates.entry(byte).or_default().push(x);
+            }
+        };
+        for group in groups {
+            add(group.byte, if group.rtl { group.right } else { group.left });
+        }
+        for (index, (range, rtl)) in runs.iter().enumerate() {
+            let Some(first) = groups.iter().position(|group| group.run == index) else {
+                continue;
+            };
+            let Some(last) = groups.iter().rposition(|group| group.run == index) else {
+                continue;
+            };
+            if *rtl {
+                add(range.start, groups[last].right);
+                add(range.end, groups[first].left);
+            } else {
+                add(range.start, groups[first].left);
+                add(range.end, groups[last].right);
+            }
+        }
+        if let Some(last_logical) = groups.iter().max_by_key(|group| group.byte) {
+            add(
+                text.len(),
+                if last_logical.rtl {
+                    last_logical.left
+                } else {
+                    last_logical.right
+                },
+            );
+        }
+        // Trailing cluster edges cover omitted spaces and other unshaped
+        // source characters immediately after a shaped cluster.
+        let mut logical: Vec<&CaretGroup> = groups.iter().collect();
+        logical.sort_by_key(|group| group.byte);
+        for (index, group) in logical.iter().enumerate() {
+            let limit = logical.get(index + 1).map_or(text.len(), |next| next.byte);
+            let Some(trailing) = cluster_trailing_byte(text, group.byte, limit) else {
+                continue;
+            };
+            add(trailing, if group.rtl { group.left } else { group.right });
+        }
+        (candidates, self.space_overrides(text, runs))
+    }
+
+    /// Visual caret x for one UTF-8 character boundary. Returns `None` for a
+    /// non-boundary cursor or when the run cannot be mapped to the text.
+    #[must_use]
+    pub fn caret_x(&self, text: &str, cursor: usize) -> Option<f32> {
+        if cursor > text.len() || !text.is_char_boundary(cursor) {
+            return None;
+        }
+        if !bidi_visual_runs(text).iter().any(|(_, rtl)| *rtl) {
+            return Some(self.legacy_caret_x(cursor));
+        }
+        self.caret_positions(text)?
+            .into_iter()
+            .find(|(byte, _)| *byte == cursor)
+            .map(|(_, x)| x)
+    }
+
+    fn legacy_caret_x(&self, cursor: usize) -> f32 {
+        self.glyphs
+            .iter()
+            .find(|glyph| glyph.cluster as usize >= cursor)
+            .map_or(self.advance[0], |glyph| glyph.origin[0])
+    }
+
+    fn caret_edges(
+        &self,
+        text: &str,
+    ) -> Option<(Vec<CaretGroup>, Vec<(std::ops::Range<usize>, bool)>)> {
+        if text.contains(['\n', '\r']) {
+            return None;
+        }
+        let advance = self.advance[0];
+        if !advance.is_finite() || advance < 0.0 {
+            return None;
+        }
+        let runs = bidi_visual_runs(text);
+        if runs.is_empty() {
+            return None;
+        }
+        let mut groups = self.caret_groups(text, &runs)?;
+        for index in 0..groups.len() {
+            let right = groups.get(index + 1).map_or(advance, |next| next.left);
+            let group = &mut groups[index];
+            group.right = right.max(group.left);
+        }
+        Some((groups, runs))
+    }
+
+    fn caret_groups(
+        &self,
+        text: &str,
+        runs: &[(std::ops::Range<usize>, bool)],
+    ) -> Option<Vec<CaretGroup>> {
+        let mut groups: Vec<CaretGroup> = Vec::new();
+        for glyph in &self.glyphs {
+            let byte = glyph.cluster as usize;
+            let origin = glyph.origin[0];
+            if byte > text.len() || !text.is_char_boundary(byte) || !origin.is_finite() {
+                return None;
+            }
+            if let Some(last) = groups.last_mut()
+                && last.byte == byte
+            {
+                last.left = last.left.min(origin);
+                continue;
+            }
+            if let Some(last) = groups.last()
+                && origin < last.left
+            {
+                return None;
+            }
+            let run = runs.iter().position(|(range, _)| range.contains(&byte))?;
+            let rtl = runs[run].1;
+            if let Some(last) = groups.last() {
+                if run < last.run {
+                    return None;
+                }
+                if run == last.run
+                    && (if rtl {
+                        byte >= last.byte
+                    } else {
+                        byte <= last.byte
+                    })
+                {
+                    return None;
+                }
+            }
+            groups.push(CaretGroup {
+                byte,
+                left: origin,
+                right: 0.0,
+                run,
+                rtl,
+            });
+        }
+        (!groups.is_empty()).then_some(groups)
     }
 }
 /// Shaper and rasterizer always refer to the same face-zero font source.
@@ -182,7 +754,11 @@ impl TextFont {
             return Err(TextError::Capacity);
         }
         let mut shaped = Vec::new();
-        for (level, range) in levels.into_iter().zip(ranges) {
+        for range in ranges {
+            // `levels` is indexed by source byte, not by visual run; read the
+            // resolved level at the run's start so mixed LTR/RTL runs shape in
+            // their own direction.
+            let level = levels[range.start];
             let direction = if level.is_rtl() {
                 RunDirection::RightToLeft
             } else {
@@ -347,15 +923,22 @@ impl TextFont {
             options.max_glyphs,
         )?;
         let mut glyphs = Vec::new();
+        let mut spans = Vec::new();
         let mut cache = BTreeMap::new();
         let mut total = 0_usize;
         let mut max_advance = [0.0_f64; 2];
+        let mut previous_baseline = None;
+        let mut pen = [0.0_f64; 2];
         for (font_index, shaped, baseline) in runs {
             if baseline.iter().any(|value| !value.is_finite()) {
                 return Err(TextError::InvalidSize);
             }
             let font = fonts.get(font_index).ok_or(TextError::InvalidFont)?;
-            let mut pen = [0.0_f64; 2];
+            // Font changes preserve the pen. A new line gets a fresh origin.
+            if previous_baseline != Some(baseline.map(f32::to_bits)) {
+                pen = [0.0; 2];
+                previous_baseline = Some(baseline.map(f32::to_bits));
+            }
             for item in shaped {
                 if total >= options.max_glyphs {
                     return Err(TextError::Capacity);
@@ -375,7 +958,18 @@ impl TextFont {
                         })
                     }
                 };
+                let pen_start = pen[0];
                 let origin = placement(baseline, pen, item.offset, cached.bearing, cached.height)?;
+                let span_start = pen_start as f32;
+                let span_end = (pen_start + f64::from(item.advance[0])) as f32;
+                if span_start.is_finite() && span_end.is_finite() {
+                    spans.push(ShapedSpan {
+                        cluster: item.cluster,
+                        start: span_start,
+                        end: span_end,
+                        placed: cached.region.is_some(),
+                    });
+                }
                 if let Some(region) = cached.region {
                     glyphs.push(PlacedGlyph {
                         region,
@@ -394,6 +988,7 @@ impl TextFont {
             atlas,
             glyphs,
             advance: finite_pixels(max_advance)?,
+            spans,
         })
     }
 }
@@ -498,6 +1093,119 @@ fn finite_pixels(values: [f64; 2]) -> Result<[f32; 2], TextError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn editable_fonts() -> (TextFont, TextFont, RunOptions) {
+        let limits = FontLimits {
+            max_font_bytes: 4 * 1024 * 1024,
+            max_glyph_pixels: 256 * 256,
+            max_size: 128.,
+        };
+        (
+            TextFont::parse(
+                include_bytes!("../../../examples/reference-3d-action/fonts/axis.ttf"),
+                limits,
+            )
+            .unwrap(),
+            TextFont::parse(epaint_default_fonts::HACK_REGULAR, limits).unwrap(),
+            RunOptions {
+                size: 22.,
+                direction: RunDirection::Guess,
+                max_text_bytes: 4096,
+                max_glyphs: 1024,
+                atlas_size: [512, 256],
+                max_atlas_pixels: 512 * 256,
+            },
+        )
+    }
+
+    #[test]
+    fn fallback_faces_continue_the_line_instead_of_restarting_the_pen() {
+        let (axis, hack, options) = editable_fonts();
+        let baseline = [0., 22.];
+        let value = "AЖB";
+        assert!(!axis.has_glyph('Ж') && hack.has_glyph('Ж'));
+        let expected: f32 = [(&axis, "A"), (&hack, "Ж"), (&axis, "B")]
+            .into_iter()
+            .map(|(font, text)| font.prepare(text, baseline, options).unwrap().advance()[0])
+            .sum();
+        for run in [
+            axis.prepare_fallback(value, baseline, options, &[&hack], 4)
+                .unwrap(),
+            axis.prepare_paragraph_fallback(value, baseline, options, &[&hack], 256., 3)
+                .unwrap(),
+        ] {
+            assert!(
+                (run.advance()[0] - expected).abs() < 0.001,
+                "{} against {expected}",
+                run.advance()[0]
+            );
+            assert_eq!(
+                run.glyphs().iter().map(|g| g.cluster).collect::<Vec<_>>(),
+                [0, 1, 3]
+            );
+            assert!(
+                run.glyphs()
+                    .windows(2)
+                    .all(|pair| pair[0].origin[0] < pair[1].origin[0])
+            );
+        }
+    }
+
+    #[test]
+    fn editable_text_keeps_source_clusters_with_missing_glyphs_and_a_scrolling_caret() {
+        let (axis, _, options) = editable_fonts();
+        let prepare = |text: &str, cursor, width| {
+            axis.prepare_editable(
+                EditableLine {
+                    text,
+                    cursor,
+                    width,
+                },
+                [0., 22.],
+                options,
+                &[],
+            )
+        };
+        let text = "Иван 猫!";
+        assert!(matches!(
+            axis.prepare(text, [0., 22.], options),
+            Err(TextError::MissingGlyph)
+        ));
+        let run = prepare(text, text.len(), 260.).unwrap();
+        assert_eq!(
+            run.glyphs().iter().map(|g| g.cluster).collect::<Vec<_>>(),
+            [0, 2, 4, 6, 9, 12]
+        );
+        assert!(
+            run.glyphs()
+                .windows(2)
+                .all(|pair| pair[0].origin[0] < pair[1].origin[0])
+        );
+        assert!(prepare(text, 1, 120.).is_err());
+        let long = "Ж".repeat(2048);
+        for cursor in [0, 512, 2048, 4096] {
+            let run = prepare(&long, cursor, 160.).unwrap();
+            assert!(run.glyphs().len() <= 1024);
+            assert!(
+                run.glyphs()
+                    .iter()
+                    .all(|g| long.is_char_boundary(g.cluster as usize))
+            );
+            if cursor == long.len() {
+                assert_eq!(run.glyphs().last().unwrap().cluster, 4094);
+                assert!(run.advance()[0] <= 160.);
+            } else {
+                let glyph = run
+                    .glyphs()
+                    .iter()
+                    .find(|g| g.cluster as usize == cursor)
+                    .unwrap();
+                assert!((0.0..=160.0).contains(&glyph.origin[0]));
+            }
+        }
+        assert!(prepare(&"A".repeat(4097), 0, 100.).is_err());
+        assert!(prepare("", 0, 100.).unwrap().glyphs().is_empty());
+    }
+
     #[test]
     fn paragraph_wraps_words_and_rejects_line_budget() {
         let bytes = [
@@ -583,6 +1291,891 @@ mod tests {
         assert!(font.prepare_bidi("abc", [0.0, 20.0], options, 0).is_err());
     }
 
+    fn unicode_font() -> Option<TextFont> {
+        let bytes = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())?;
+        TextFont::parse(
+            &bytes,
+            FontLimits {
+                max_font_bytes: 4 * 1024 * 1024,
+                max_glyph_pixels: 16384,
+                max_size: 128.0,
+            },
+        )
+        .ok()
+    }
+
+    fn rtl_options() -> RunOptions {
+        RunOptions {
+            size: 20.0,
+            direction: RunDirection::Guess,
+            max_text_bytes: 256,
+            max_glyphs: 128,
+            atlas_size: [256, 256],
+            max_atlas_pixels: 65536,
+        }
+    }
+
+    #[test]
+    fn bidi_mixed_runs_shape_visual_order_in_their_own_direction() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping mixed bidi shaping test: no Unicode system font");
+            return;
+        };
+        let options = rtl_options();
+        for (text, expected_clusters) in [
+            ("abc אבג", vec![0, 1, 2, 8, 6, 4]),
+            ("אבג abc", vec![7, 8, 9, 4, 2, 0]),
+            ("ab אב cd", vec![0, 1, 5, 3, 8, 9]),
+        ] {
+            let run = font.prepare_bidi(text, [0.0, 20.0], options, 8).unwrap();
+            let clusters = run
+                .glyphs()
+                .iter()
+                .map(|glyph| glyph.cluster)
+                .collect::<Vec<_>>();
+            assert_eq!(clusters, expected_clusters, "text={text:?}");
+            assert!(
+                run.glyphs()
+                    .windows(2)
+                    .all(|pair| pair[0].origin[0] < pair[1].origin[0]),
+                "glyphs must be in visual left-to-right order for {text:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn caret_boundaries_map_pure_and_mixed_bidi_runs() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping bidi caret boundary test: no Unicode system font");
+            return;
+        };
+        let options = rtl_options();
+        let at = |boundaries: &[(usize, f32)], byte: usize| -> Vec<f32> {
+            boundaries
+                .iter()
+                .filter(|(offset, _)| *offset == byte)
+                .map(|(_, x)| *x)
+                .collect()
+        };
+        let close = |left: f32, right: f32| (left - right).abs() < 0.01;
+
+        let ltr = font.prepare_bidi("abc", [0.0, 20.0], options, 8).unwrap();
+        let bounds = ltr.caret_boundaries("abc").unwrap();
+        let origin = |run: &TextRun, cluster: usize| {
+            run.glyphs()
+                .iter()
+                .find(|glyph| glyph.cluster as usize == cluster)
+                .unwrap()
+                .origin[0]
+        };
+        assert!(close(at(&bounds, 0)[0], origin(&ltr, 0)));
+        assert!(close(at(&bounds, 1)[0], origin(&ltr, 1)));
+        assert!(close(at(&bounds, 2)[0], origin(&ltr, 2)));
+        assert!(close(at(&bounds, 3)[0], ltr.advance()[0]));
+
+        let rtl = font.prepare_bidi("אבג", [0.0, 20.0], options, 8).unwrap();
+        let bounds = rtl.caret_boundaries("אבג").unwrap();
+        assert_eq!(bounds.len(), 4);
+        assert!(close(at(&bounds, 0)[0], rtl.advance()[0]));
+        assert!(close(at(&bounds, 2)[0], origin(&rtl, 0)));
+        assert!(close(at(&bounds, 4)[0], origin(&rtl, 2)));
+        assert!(close(at(&bounds, 6)[0], origin(&rtl, 4)));
+        assert!(at(&bounds, 0)[0] > at(&bounds, 2)[0]);
+        assert!(at(&bounds, 2)[0] > at(&bounds, 4)[0]);
+        assert!(at(&bounds, 4)[0] > at(&bounds, 6)[0]);
+
+        let ltr_first = font
+            .prepare_bidi("abc אבג", [0.0, 20.0], options, 8)
+            .unwrap();
+        let bounds = ltr_first.caret_boundaries("abc אבג").unwrap();
+        assert!(close(at(&bounds, 0)[0], origin(&ltr_first, 0)));
+        assert!(close(at(&bounds, 2)[0], origin(&ltr_first, 2)));
+        let byte4 = at(&bounds, 4);
+        assert_eq!(byte4.len(), 2);
+        assert!(close(byte4[0], origin(&ltr_first, 8)));
+        assert!(close(byte4[1], ltr_first.advance()[0]));
+        assert!(close(at(&bounds, 6)[0], origin(&ltr_first, 4)));
+        assert!(close(at(&bounds, 8)[0], origin(&ltr_first, 6)));
+        assert!(close(at(&bounds, 10)[0], origin(&ltr_first, 8)));
+
+        let rtl_first = font
+            .prepare_bidi("אבג abc", [0.0, 20.0], options, 8)
+            .unwrap();
+        let bounds = rtl_first.caret_boundaries("אבג abc").unwrap();
+        assert!(close(at(&bounds, 0)[0], rtl_first.advance()[0]));
+        assert!(close(at(&bounds, 2)[0], origin(&rtl_first, 0)));
+        assert!(close(at(&bounds, 4)[0], origin(&rtl_first, 2)));
+        let byte7 = at(&bounds, 7);
+        assert_eq!(byte7.len(), 2);
+        assert!(close(byte7[0], origin(&rtl_first, 7)));
+        assert!(close(byte7[1], origin(&rtl_first, 4)));
+        assert!(close(at(&bounds, 8)[0], origin(&rtl_first, 8)));
+        assert!(close(at(&bounds, 9)[0], origin(&rtl_first, 9)));
+        assert!(close(at(&bounds, 10)[0], origin(&rtl_first, 4)));
+
+        let internal = font
+            .prepare_bidi("ab אב cd", [0.0, 20.0], options, 8)
+            .unwrap();
+        let bounds = internal.caret_boundaries("ab אב cd").unwrap();
+        let byte3 = at(&bounds, 3);
+        assert_eq!(byte3.len(), 2);
+        assert!(close(byte3[0], origin(&internal, 5)));
+        assert!(close(byte3[1], origin(&internal, 8)));
+        assert!(close(at(&bounds, 5)[0], origin(&internal, 3)));
+        let byte7 = at(&bounds, 7);
+        assert_eq!(byte7.len(), 2);
+        assert!(close(byte7[0], origin(&internal, 5)));
+        assert!(close(byte7[1], origin(&internal, 8)));
+        assert!(close(at(&bounds, 8)[0], origin(&internal, 8)));
+        assert!(close(at(&bounds, 10)[0], internal.advance()[0]));
+    }
+
+    #[test]
+    fn caret_boundaries_guard_mismatched_runs_and_scrolled_windows() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping scrolled/guard bidi caret test: no Unicode system font");
+            return;
+        };
+        let options = rtl_options();
+        // LTR fallback shaping of RTL text does not match bidi run order and
+        // must be rejected so callers use the bidi-aware fallback instead.
+        let fallback = font
+            .prepare_fallback("אבג", [0.0, 20.0], options, &[], 4)
+            .unwrap();
+        assert!(fallback.caret_boundaries("אבג").is_none());
+        let ltr = font.prepare_bidi("abc", [0.0, 20.0], options, 8).unwrap();
+        assert!(ltr.caret_boundaries("abc").is_some());
+        assert!(ltr.caret_boundaries("ab").is_none());
+        assert!(ltr.caret_boundaries("a\nb").is_none());
+        assert_eq!(
+            font.prepare_bidi("", [0.0, 20.0], options, 8)
+                .unwrap()
+                .caret_boundaries(""),
+            Some(vec![(0, 0.0)])
+        );
+
+        let text = "M".repeat(50);
+        let scrolled = font
+            .prepare_editable(
+                EditableLine {
+                    text: &text,
+                    cursor: text.len(),
+                    width: 76.8,
+                },
+                [0.0, 20.0],
+                options,
+                &[],
+            )
+            .unwrap();
+        let bounds = scrolled.caret_boundaries(&text).unwrap();
+        let first = bounds.first().copied().unwrap();
+        let last = bounds.last().copied().unwrap();
+        assert_eq!(first.0, 0);
+        assert!(first.1 < 0.0, "scrolled prefix must be clipped: {first:?}");
+        assert_eq!(last.0, 50);
+        assert!((last.1 - scrolled.advance()[0]).abs() < 0.01);
+        let first_visible = bounds
+            .iter()
+            .find(|(_, x)| *x >= -0.5 && *x <= 76.8 + 0.5)
+            .copied()
+            .unwrap();
+        assert!(
+            first_visible.0 > first.0,
+            "first visible boundary must not be the hidden prefix: {first_visible:?}"
+        );
+    }
+
+    fn caret_x_for(run: &TextRun, text: &str, cursor: usize) -> Option<f32> {
+        run.caret_x(text, cursor)
+    }
+
+    #[test]
+    fn editable_rtl_windows_keep_the_logical_caret_visible() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping RTL scroll-window test: no Unicode system font");
+            return;
+        };
+        let options = rtl_options();
+        let baseline = [0.0, 20.0];
+        let text = "אבג".repeat(12);
+        let width = 80.0;
+        let prepare = |cursor, width| {
+            font.prepare_editable(
+                EditableLine {
+                    text: &text,
+                    cursor,
+                    width,
+                },
+                baseline,
+                options,
+                &[],
+            )
+            .unwrap()
+        };
+
+        // Logical start of an RTL run sits at the visual right edge; the old
+        // LTR scan left it off-screen. It must be shifted to width - 2.
+        let start = prepare(0, width);
+        let x = caret_x_for(&start, &text, 0).expect("start caret boundary");
+        assert!(x <= width && x >= width - 2.0 - 0.01, "start x={x}");
+        assert!(start.advance()[0] <= width - 2.0 + 0.01);
+        assert!(start.glyphs().iter().all(|glyph| glyph.origin[0] <= width));
+
+        // Logical end sits at the visual left edge; it must remain visible and
+        // must not be scrolled away by a right-edge assumption.
+        let end = prepare(text.len(), width);
+        let x = caret_x_for(&end, &text, text.len()).expect("end caret boundary");
+        assert!((0.0..=width).contains(&x), "end x={x}");
+        assert!(
+            end.advance()[0] > width,
+            "end RTL window should keep the full advance: {}",
+            end.advance()[0]
+        );
+        let wide = prepare(text.len(), 10_000.0);
+        assert!((end.advance()[0] - wide.advance()[0]).abs() < 0.01);
+
+        // Every logical caret boundary stays inside the field while scrolling.
+        for cursor in text
+            .char_indices()
+            .map(|(index, _)| index)
+            .chain([text.len()])
+        {
+            let run = prepare(cursor, width);
+            let x = caret_x_for(&run, &text, cursor).expect("caret boundary");
+            assert!((-0.01..=width + 0.01).contains(&x), "cursor={cursor} x={x}");
+        }
+    }
+
+    #[test]
+    fn editable_ltr_windows_preserve_legacy_shift_exactly() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping LTR scroll-window test: no Unicode system font");
+            return;
+        };
+        let options = rtl_options();
+        let baseline = [0.0, 20.0];
+        let text = "M".repeat(40);
+        let width = 80.0;
+        for cursor in [0, 1, 17, text.len()] {
+            let prepare = |width| {
+                font.prepare_editable(
+                    EditableLine {
+                        text: &text,
+                        cursor,
+                        width,
+                    },
+                    baseline,
+                    options,
+                    &[],
+                )
+                .unwrap()
+            };
+            let wide = prepare(10_000.0);
+            let narrow = prepare(width);
+            let cursor_x = wide
+                .glyphs()
+                .iter()
+                .find(|glyph| glyph.cluster as usize >= cursor)
+                .map_or(wide.advance()[0], |glyph| glyph.origin[0]);
+            let shift = (cursor_x - width + 2.0).max(0.0);
+            let expected_advance = (wide.advance()[0] - shift).max(0.0);
+            assert!(
+                (narrow.advance()[0] - expected_advance).abs() < 0.001,
+                "cursor={cursor} advance={} expected={expected_advance}",
+                narrow.advance()[0]
+            );
+            assert_eq!(narrow.glyphs().len(), wide.glyphs().len());
+            for (narrow, wide) in narrow.glyphs().iter().zip(wide.glyphs()) {
+                assert!((narrow.origin[0] - (wide.origin[0] - shift)).abs() < 0.001);
+            }
+        }
+    }
+
+    #[test]
+    fn editable_mixed_bidi_windows_keep_the_caret_visible() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping mixed bidi scroll-window test: no Unicode system font");
+            return;
+        };
+        let options = rtl_options();
+        let baseline = [0.0, 20.0];
+        let text = "abc אבג def אבג";
+        let width = 70.0;
+        for cursor in text
+            .char_indices()
+            .map(|(index, _)| index)
+            .chain([text.len()])
+        {
+            let run = font
+                .prepare_editable(
+                    EditableLine {
+                        text,
+                        cursor,
+                        width,
+                    },
+                    baseline,
+                    options,
+                    &[],
+                )
+                .unwrap();
+            let x = caret_x_for(&run, text, cursor).expect("mixed caret boundary");
+            assert!((-0.01..=width + 0.01).contains(&x), "cursor={cursor} x={x}");
+        }
+    }
+
+    #[test]
+    fn editable_spaced_rtl_spaces_scroll_the_caret_into_view() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping spaced RTL scroll test: no Unicode system font");
+            return;
+        };
+        let options = rtl_options();
+        let baseline = [0.0, 20.0];
+        let text = "אבג אבג אבג אבג אבג אבג";
+        let width = 80.0;
+        let wide = font
+            .prepare_editable(
+                EditableLine {
+                    text,
+                    cursor: 0,
+                    width: 10_000.0,
+                },
+                baseline,
+                options,
+                &[],
+            )
+            .unwrap();
+        let space_starts = [6, 13, 20];
+        for cursor in space_starts {
+            let wide_x = wide.caret_x(text, cursor).expect("wide space boundary");
+            assert!(
+                wide_x > width,
+                "cursor={cursor} wide x={wide_x} must need scrolling"
+            );
+        }
+        assert!(
+            wide.caret_x(text, 6).unwrap() > wide.caret_x(text, 13).unwrap()
+                && wide.caret_x(text, 13).unwrap() > wide.caret_x(text, 20).unwrap(),
+            "RTL logical cursors move left as text advances"
+        );
+        // Every UTF-8 boundary, including omitted-space cursors, stays visible
+        // inside a narrow field.
+        for cursor in text
+            .char_indices()
+            .map(|(index, _)| index)
+            .chain([text.len()])
+        {
+            let run = font
+                .prepare_editable(
+                    EditableLine {
+                        text,
+                        cursor,
+                        width,
+                    },
+                    baseline,
+                    options,
+                    &[],
+                )
+                .unwrap();
+            let x = run.caret_x(text, cursor).expect("spaced RTL boundary");
+            assert!((-0.01..=width + 0.01).contains(&x), "cursor={cursor} x={x}");
+            if space_starts.contains(&cursor) {
+                let shifted = run
+                    .glyphs()
+                    .iter()
+                    .map(|glyph| glyph.origin[0])
+                    .fold(f32::INFINITY, f32::min);
+                assert!(
+                    shifted < 0.0,
+                    "cursor={cursor} space cursor must scroll the window"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn caret_positions_cover_omitted_spaces_and_keep_ltr_legacy() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping caret positions test: no Unicode system font");
+            return;
+        };
+        let options = rtl_options();
+        let baseline = [0.0, 20.0];
+        let ltr = "ab cd  e";
+        let ltr_run = font
+            .prepare_editable(
+                EditableLine {
+                    text: ltr,
+                    cursor: ltr.len(),
+                    width: 10_000.0,
+                },
+                baseline,
+                options,
+                &[],
+            )
+            .unwrap();
+        let ltr_positions = ltr_run.caret_positions(ltr).unwrap();
+        assert_eq!(ltr_positions.len(), ltr.chars().count() + 1);
+        for byte in ltr
+            .char_indices()
+            .map(|(index, _)| index)
+            .chain([ltr.len()])
+        {
+            let legacy = ltr_run
+                .glyphs()
+                .iter()
+                .find(|glyph| glyph.cluster as usize >= byte)
+                .map_or(ltr_run.advance()[0], |glyph| glyph.origin[0]);
+            assert_eq!(
+                ltr_run.caret_x(ltr, byte),
+                Some(legacy),
+                "LTR byte {byte} must preserve legacy mapping"
+            );
+            assert!(
+                ltr_positions
+                    .iter()
+                    .any(|(at, x)| *at == byte && (*x - legacy).abs() < 0.001)
+            );
+        }
+        // Spaced RTL exposes both space starts and space ends; multiple spaces
+        // interpolate their interior boundary instead of falling back to LTR.
+        for text in ["אבג אבג", "אבג  אבג", "abc אבג def"] {
+            let run = font
+                .prepare_editable(
+                    EditableLine {
+                        text,
+                        cursor: text.len(),
+                        width: 10_000.0,
+                    },
+                    baseline,
+                    options,
+                    &[],
+                )
+                .unwrap();
+            let positions = run.caret_positions(text).unwrap();
+            assert_eq!(positions.len(), text.chars().count() + 1, "text={text:?}");
+            for byte in text
+                .char_indices()
+                .map(|(index, _)| index)
+                .chain([text.len()])
+            {
+                let x = run
+                    .caret_x(text, byte)
+                    .unwrap_or_else(|| panic!("missing bidi caret x for {text:?} byte {byte}"));
+                assert!(x.is_finite() && (-0.01..=run.advance()[0] + 0.01).contains(&x));
+            }
+        }
+        let spaced = "אבג אבג אבג";
+        let run = font
+            .prepare_editable(
+                EditableLine {
+                    text: spaced,
+                    cursor: 0,
+                    width: 10_000.0,
+                },
+                baseline,
+                options,
+                &[],
+            )
+            .unwrap();
+        // Space start at byte 6 is the trailing edge of the preceding RTL
+        // cluster; it must sit well inside the line rather than at the end.
+        let space_start = run.caret_x(spaced, 6).unwrap();
+        let space_end = run.caret_x(spaced, 7).unwrap();
+        assert!(space_start > 0.0 && space_start < run.advance()[0]);
+        assert!(space_end > 0.0 && space_end <= run.advance()[0]);
+    }
+
+    #[test]
+    fn caret_positions_resolve_omitted_space_ends_from_shaped_pen_positions() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping omitted-space precision test: no Unicode system font");
+            return;
+        };
+        let options = rtl_options();
+        let baseline = [0.0, 20.0];
+        let prepare = |text: &str| {
+            font.prepare_editable(
+                EditableLine {
+                    text,
+                    cursor: 0,
+                    width: 10_000.0,
+                },
+                baseline,
+                options,
+                &[],
+            )
+            .unwrap()
+        };
+        let word = prepare("אבג").advance()[0];
+        let two = prepare("אבג אבג");
+        let space = two.advance()[0] - 2.0 * word;
+        assert!(space > 0.5, "shaped space advance {space}");
+        // Logical cursor 6 is the space start (visual right edge of the space);
+        // cursor 7 is the space end (visual left edge) and must no longer share
+        // the right edge of the following RTL cluster.
+        let start = two.caret_x("אבג אבג", 6).unwrap();
+        let end = two.caret_x("אבג אבג", 7).unwrap();
+        assert!((start - (word + space)).abs() < 0.02, "start={start}");
+        assert!((end - word).abs() < 0.02, "end={end}");
+        assert!((start - end - space).abs() < 0.02, "space={space}");
+
+        // Two adjacent spaces use their own shaped intervals and agree on the
+        // shared middle boundary.
+        let double = prepare("אבג  אבג");
+        let each = (double.advance()[0] - 2.0 * word) * 0.5;
+        let before = double.caret_x("אבג  אבג", 6).unwrap();
+        let middle = double.caret_x("אבג  אבג", 7).unwrap();
+        let after = double.caret_x("אבג  אבג", 8).unwrap();
+        assert!(
+            (before - (word + 2.0 * each)).abs() < 0.05,
+            "before={before}"
+        );
+        assert!((middle - (word + each)).abs() < 0.05, "middle={middle}");
+        assert!((after - word).abs() < 0.05, "after={after}");
+
+        // The exact pen edge is preserved inside a scrolled window.
+        let long = "אבג אבג אבג אבג אבג אבג";
+        let scrolled = font
+            .prepare_editable(
+                EditableLine {
+                    text: long,
+                    cursor: 6,
+                    width: 80.0,
+                },
+                baseline,
+                options,
+                &[],
+            )
+            .unwrap();
+        let x = scrolled.caret_x(long, 6).unwrap();
+        assert!((-0.01..=80.01).contains(&x), "scrolled x={x}");
+        assert!((x - 78.0).abs() < 0.05, "scrolled x={x}");
+        // Scrolled click boundaries keep the exact space edges too: byte 6 is
+        // the caret's space start, byte 7 its space end.
+        let scrolled_exact = scrolled
+            .caret_positions(long)
+            .unwrap()
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
+        let scrolled_clicks = scrolled.caret_click_boundaries(long).unwrap();
+        for byte in [6, 7] {
+            assert!(
+                scrolled_clicks
+                    .iter()
+                    .any(|(at, value)| *at == byte && (*value - scrolled_exact[&byte]).abs() < 0.02),
+                "scrolled byte={byte} clicks={scrolled_clicks:?}"
+            );
+        }
+        assert!(
+            scrolled_clicks
+                .iter()
+                .all(|(at, value)| *at != 7 || (*value - scrolled_exact[&6]).abs() > 0.02),
+            "scrolled byte 7 kept a stale edge: {scrolled_clicks:?}"
+        );
+        let wide = prepare(long);
+        assert!(wide.caret_x(long, 7).unwrap() < wide.caret_x(long, 6).unwrap());
+    }
+
+    #[test]
+    fn click_boundaries_follow_exact_omitted_spaces() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping click-boundary test: no Unicode system font");
+            return;
+        };
+        let options = rtl_options();
+        let baseline = [0.0, 20.0];
+        let prepare = |text: &str| {
+            font.prepare_editable(
+                EditableLine {
+                    text,
+                    cursor: 0,
+                    width: 10_000.0,
+                },
+                baseline,
+                options,
+                &[],
+            )
+            .unwrap()
+        };
+        let x_at = |boundaries: &[(usize, f32)], byte: usize| -> Vec<f32> {
+            boundaries
+                .iter()
+                .filter(|(at, _)| *at == byte)
+                .map(|(_, x)| *x)
+                .collect()
+        };
+        let close = |a: f32, b: f32| (a - b).abs() < 0.02;
+
+        // Arial spaced RTL: byte 6 (space start) and byte 7 (space end/before
+        // the next RTL word) use the exact shaped pen edges.
+        let text = "אבג אבג";
+        let run = prepare(text);
+        let exact = run
+            .caret_positions(text)
+            .unwrap()
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
+        let clicks = run.caret_click_boundaries(text).unwrap();
+        let (x6, x7) = (exact[&6], exact[&7]);
+        assert!(x6 > x7);
+        let word = prepare("אבג").advance()[0];
+        assert!(close(x6, run.advance()[0] - word), "x6={x6}");
+        assert!(x_at(&clicks, 6).iter().any(|x| close(*x, x6)));
+        assert!(x_at(&clicks, 7).iter().any(|x| close(*x, x7)));
+        assert!(
+            x_at(&clicks, 7).iter().all(|x| !close(*x, x6)),
+            "stale neighbour edge must not remain on byte 7: {:?}",
+            x_at(&clicks, 7)
+        );
+
+        // Adjacent omitted spaces each expose their own exact pen edge.
+        let double = "אבג  אבג";
+        let run = prepare(double);
+        let exact = run
+            .caret_positions(double)
+            .unwrap()
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
+        let clicks = run.caret_click_boundaries(double).unwrap();
+        for byte in [6, 7, 8] {
+            assert!(
+                x_at(&clicks, byte).iter().any(|x| close(*x, exact[&byte])),
+                "byte={byte} clicks={:?} exact={}",
+                x_at(&clicks, byte),
+                exact[&byte]
+            );
+        }
+        assert!(
+            x_at(&clicks, 8).iter().all(|x| !close(*x, exact[&6])),
+            "byte 8 must not keep the stale edge of the two-space gap"
+        );
+
+        // Leading and trailing omitted spaces keep exact run edges too.
+        let check_spaces = |text: &str, bytes: &[usize]| {
+            let run = prepare(text);
+            let exact = run
+                .caret_positions(text)
+                .unwrap()
+                .into_iter()
+                .collect::<BTreeMap<_, _>>();
+            let clicks = run.caret_click_boundaries(text).unwrap();
+            for byte in bytes {
+                assert!(
+                    x_at(&clicks, *byte).iter().any(|x| close(*x, exact[byte])),
+                    "text={text:?} byte={byte} clicks={:?} exact={}",
+                    x_at(&clicks, *byte),
+                    exact[byte]
+                );
+            }
+            let last = *bytes.last().unwrap();
+            assert!(
+                x_at(&clicks, last)
+                    .iter()
+                    .all(|x| !close(*x, exact[&bytes[0]])),
+                "text={text:?} last byte kept the stale leading edge"
+            );
+        };
+        check_spaces(" אבג", &[0, 1]);
+        check_spaces("  אבג", &[0, 1, 2]);
+        check_spaces("אבג ", &[6, 7]);
+        check_spaces("אבג  ", &[6, 7, 8]);
+    }
+
+    #[test]
+    fn click_boundaries_preserve_mixed_run_edges() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping mixed click-boundary test: no Unicode system font");
+            return;
+        };
+        let options = rtl_options();
+        let baseline = [0.0, 20.0];
+        let prepare = |text: &str| {
+            font.prepare_editable(
+                EditableLine {
+                    text,
+                    cursor: 0,
+                    width: 10_000.0,
+                },
+                baseline,
+                options,
+                &[],
+            )
+            .unwrap()
+        };
+        let x_at = |boundaries: &[(usize, f32)], byte: usize| -> Vec<f32> {
+            boundaries
+                .iter()
+                .filter(|(at, _)| *at == byte)
+                .map(|(_, x)| *x)
+                .collect()
+        };
+        let close = |a: f32, b: f32| (a - b).abs() < 0.02;
+
+        // Mixed LTR-first: exact space start byte 3 is added while the
+        // direction-boundary byte 4 keeps both prior visual sides.
+        let mixed = "abc אבג";
+        let run = prepare(mixed);
+        let base = run.caret_boundaries(mixed).unwrap();
+        let exact = run
+            .caret_positions(mixed)
+            .unwrap()
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
+        let clicks = run.caret_click_boundaries(mixed).unwrap();
+        assert!(x_at(&clicks, 3).iter().any(|x| close(*x, exact[&3])));
+        let prior_four = x_at(&base, 4);
+        assert_eq!(prior_four.len(), 2);
+        for x in &prior_four {
+            assert!(x_at(&clicks, 4).iter().any(|v| close(*v, *x)));
+        }
+        assert!(x_at(&clicks, 4).iter().any(|x| close(*x, exact[&4])));
+
+        // Mixed RTL-first: the omitted space contributes exact byte 6/7 edges
+        // while byte 7 retains its prior run candidates.
+        let rtl_first = "אבג abc";
+        let run = prepare(rtl_first);
+        let base = run.caret_boundaries(rtl_first).unwrap();
+        let exact = run
+            .caret_positions(rtl_first)
+            .unwrap()
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
+        let clicks = run.caret_click_boundaries(rtl_first).unwrap();
+        assert!(x_at(&clicks, 6).iter().any(|x| close(*x, exact[&6])));
+        assert!(x_at(&clicks, 7).iter().any(|x| close(*x, exact[&7])));
+        // The prior LTR-start candidate (0) survives; the stale RTL-neighbour
+        // edge is now byte 6's exact space edge instead of byte 7.
+        assert!(x_at(&base, 7).iter().any(|x| close(*x, 0.0)));
+        assert!(x_at(&clicks, 7).iter().any(|x| close(*x, 0.0)));
+        assert!(
+            x_at(&clicks, 7).iter().all(|x| !close(*x, exact[&6])),
+            "byte 7 must not keep the stale neighbour edge {:?}",
+            x_at(&clicks, 7)
+        );
+
+        // Mixed LTR/RTL/LTR with spaces on both sides: both direction
+        // boundaries expose exactly their LTR-space and RTL-run edges; the
+        // stale next-glyph edge must not steal the space-end click.
+        let internal = "ab אב cd";
+        let run = prepare(internal);
+        let exact = run
+            .caret_positions(internal)
+            .unwrap()
+            .into_iter()
+            .collect::<BTreeMap<_, _>>();
+        let clicks = run.caret_click_boundaries(internal).unwrap();
+        assert!(x_at(&clicks, 2).iter().any(|x| close(*x, exact[&2])));
+        assert_eq!(x_at(&clicks, 3).len(), 2);
+        assert_eq!(x_at(&clicks, 7).len(), 2);
+        assert!(x_at(&clicks, 3).iter().any(|x| close(*x, exact[&3])));
+        assert!(x_at(&clicks, 7).iter().any(|x| close(*x, exact[&7])));
+        assert!(x_at(&clicks, 8).iter().any(|x| close(*x, exact[&8])));
+        assert!(
+            x_at(&clicks, 3).iter().all(|x| !close(*x, exact[&8])),
+            "byte 3 stale edge: {:?}",
+            x_at(&clicks, 3)
+        );
+        assert!(
+            x_at(&clicks, 7).iter().all(|x| !close(*x, exact[&8])),
+            "byte 7 stale edge: {:?}",
+            x_at(&clicks, 7)
+        );
+    }
+
+    #[test]
+    fn click_boundaries_keep_ltr_and_reject_fallback() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping LTR click-boundary test: no Unicode system font");
+            return;
+        };
+        let options = rtl_options();
+        let baseline = [0.0, 20.0];
+        let prepare = |text: &str| {
+            font.prepare_editable(
+                EditableLine {
+                    text,
+                    cursor: 0,
+                    width: 10_000.0,
+                },
+                baseline,
+                options,
+                &[],
+            )
+            .unwrap()
+        };
+
+        // LTR keeps the legacy boundary set and click semantics: no new space
+        // boundary is inserted at byte 2 for "ab cd".
+        let ltr = "ab cd";
+        let run = prepare(ltr);
+        assert_eq!(
+            run.caret_click_boundaries(ltr).unwrap(),
+            run.caret_boundaries(ltr).unwrap()
+        );
+        assert!(
+            run.caret_click_boundaries(ltr)
+                .unwrap()
+                .iter()
+                .all(|(byte, _)| *byte != 2)
+        );
+
+        // LTR fallback-replacement shaping of RTL source is rejected so
+        // callers keep the bidi-aware logical fallback.
+        let fallback = font
+            .prepare_fallback("אבג אבג", [0.0, 20.0], options, &[], 4)
+            .unwrap();
+        assert_eq!(fallback.caret_click_boundaries("אבג אבג"), None);
+    }
+
+    #[test]
+    fn checkpoint_restored_click_boundaries_keep_documented_approximation() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping checkpoint click-boundary test: no Unicode system font");
+            return;
+        };
+        let options = rtl_options();
+        let text = "אבג אבג";
+        let run = font
+            .prepare_editable(
+                EditableLine {
+                    text,
+                    cursor: 0,
+                    width: 10_000.0,
+                },
+                [0.0, 20.0],
+                options,
+                &[],
+            )
+            .unwrap();
+        let restored = run
+            .checkpoint()
+            .prepare(
+                options.atlas_size[0] * options.atlas_size[1],
+                options.max_glyphs,
+            )
+            .unwrap();
+        // Accepted-run checkpoints omit the pen intervals for spaces; byte 6
+        // is recovered from trailing cluster edges, while byte 7 keeps the
+        // documented neighbour-edge approximation until re-shaped.
+        let clicks = restored.caret_click_boundaries(text).unwrap();
+        let x_at = |byte: usize| {
+            clicks
+                .iter()
+                .find(|(at, _)| *at == byte)
+                .map(|(_, x)| *x)
+                .unwrap()
+        };
+        assert!((x_at(6) - x_at(7)).abs() < 0.02);
+        assert!(x_at(6) > 0.0);
+    }
+
     #[test]
     fn baseline_offsets_and_descender_follow_y_down_coordinates() {
         let origin = placement([10.0, 40.0], [20.0, 3.0], [2.0, 4.0], [-1, -5], 12).unwrap();
@@ -613,6 +2206,7 @@ impl TextRun {
             atlas,
             glyphs,
             advance,
+            spans: _,
         } = self;
         TextRunCheckpoint {
             version: 1,
@@ -688,6 +2282,10 @@ impl TextRunCheckpoint {
             atlas,
             glyphs,
             advance: self.advance.map(f32::from_bits),
+            // Accepted-run checkpoints restore glyph/atlas geometry only;
+            // shaped pen spans (including omitted spaces) fall back to the
+            // documented neighbouring-edge approximation.
+            spans: Vec::new(),
         })
     }
 }

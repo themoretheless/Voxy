@@ -12,7 +12,9 @@ use voxy_scene::{NodeId, ObjectId};
 pub(super) struct AudioPlaybackCheckpoint {
     version: u32,
     catalog: CatalogWire,
+    #[serde(with = "crate::checkpoint_bytes::list")]
     imported: Vec<Vec<u8>>,
+    #[serde(with = "crate::checkpoint_bytes::list")]
     pcm: Vec<Vec<u8>>,
     runtime: SceneAudioCheckpoint,
     clock: AudioClockCheckpoint,
@@ -207,11 +209,12 @@ impl AudioPlaybackCheckpoint {
             .transpose()
     }
     pub(super) fn to_json(&self, max_bytes: usize) -> Result<String, EditorError> {
-        let json = serde_json::to_string(self)?;
-        if json.len() > max_bytes {
-            return Err("audio playback checkpoint byte budget".into());
-        }
-        Ok(json)
+        voxy_assets::serialize_compact_json_bounded(self, max_bytes).map_err(|e| match e {
+            voxy_assets::JsonDocumentError::CapacityExceeded => {
+                "audio playback checkpoint byte budget".into()
+            }
+            _ => format!("audio playback checkpoint: {e}").into(),
+        })
     }
     pub(super) fn from_json(json: &str, max_bytes: usize) -> Result<Self, EditorError> {
         if json.len() > max_bytes {
@@ -464,6 +467,7 @@ mod tests {
                     spatial: false,
                     near: 1.,
                     far: 5.,
+                    reverb_send: 1.0,
                 },
             )
             .unwrap();

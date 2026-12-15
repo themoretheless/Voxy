@@ -19,3 +19,13 @@ artifacts/tissue-quality-remesh-2026-10-07/*.node -whitespace
 
 # Pinned upstream license evidence retains original Markdown whitespace.
 docs/engine-research/mechanisms/stride-animation/LICENSE.md -whitespace
+
+# These inputs carry binary checksums or contribute to the saved project identity.
+docs/engine-status-*/**/*.slot binary
+docs/engine-status-*/**/*.vpak binary
+examples/reference-*/**/*.obj text eol=lf
+examples/reference-*/**/*.json text eol=lf
+examples/reference-*/**/*.voxy text eol=lf
+examples/reference-*/**/*.prefab text eol=lf
+examples/host-game/** text=auto eol=lf
+rust-toolchain.toml text eol=lf

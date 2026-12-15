@@ -1,6 +1,7 @@
 //! Unicode run preparation reuses the existing shaper/rasterizer and input owner.
+mod tooltip;
 use crate::GameplayError;
-use crate::{SceneUiSnapshot, UiText};
+use crate::{SceneUiSnapshot, UiText, UiTextAlign};
 use std::{collections::BTreeMap, sync::Arc};
 use voxy_assets::{AssetId, ImportInputs};
 use voxy_scene::NodeId;
@@ -32,11 +33,48 @@ pub fn decode_ui_font_observed(
 pub struct PreparedUiText {
     pub owner: NodeId,
     pub origin: [f32; 2],
+    /// Horizontal alignment offset applied at preparation time.
+    pub align_offset: f32,
+    /// Vertical alignment offset applied at preparation time.
+    pub valign_offset: f32,
     pub clip: [f32; 4],
     pub source: UiText,
     /// Local baseline starts at (0,size). Equal font/content/size runs share it.
     pub run: Arc<TextRun>,
 }
+fn aligned_text_offset(element: &crate::UiElementSnapshot, run: &TextRun) -> f32 {
+    let (start, width) = element.label_span();
+    let free = (width - run.advance()[0]).max(0.);
+    start
+        + match element.text_align {
+            UiTextAlign::Start => 0.0,
+            UiTextAlign::Center => free * 0.5,
+            UiTextAlign::End => free,
+        }
+}
+
+fn valigned_text_offset(element: &crate::UiElementSnapshot, run: &TextRun) -> f32 {
+    let (top, bottom) = run.glyphs().iter().fold(
+        (f32::INFINITY, f32::NEG_INFINITY),
+        |(top, bottom), glyph| {
+            (
+                top.min(glyph.origin[1]),
+                bottom.max(glyph.origin[1] + glyph.region.size[1] as f32),
+            )
+        },
+    );
+    if !top.is_finite() || !bottom.is_finite() {
+        return 0.0;
+    }
+    let height = (bottom - top).max(0.0);
+    let free = (element.rect[3] - height).max(0.0);
+    match element.text_valign {
+        crate::UiTextVAlign::Top => 0.0,
+        crate::UiTextVAlign::Center => free * 0.5 - top,
+        crate::UiTextVAlign::Bottom => free - top,
+    }
+}
+
 /// Stages all visible text with bounded runs and common Unicode shaping. Missing
 /// fonts or invalid glyph/atlas admission return no partial publication. Run
 /// preparation is CPU importer work, not a renderer/device callback operation.
@@ -49,15 +87,30 @@ pub fn prepare_ui_text<'a>(
     prepare_ui_text_with_fallbacks(snapshot, &mut font, &[])
 }
 
-/// Prepares UI text with block-level fallback faces. The first face that covers
-/// every character of a block wins; per-glyph fallback is not attempted.
+/// Shapes labels while following the active field's UTF-8 cursor.
+/// # Errors
+/// Applies the same source, glyph and atlas budgets as ordinary UI text.
+pub fn prepare_ui_text_at_cursor<'a>(
+    snapshot: &SceneUiSnapshot,
+    font: impl FnMut(&str) -> Option<&'a TextFont>,
+    cursor: Option<(NodeId, usize)>,
+) -> Result<Vec<PreparedUiText>, GameplayError> {
+    prepare(snapshot, font, &[], cursor)
+}
+
+/// Prepares UI text with authored fallback faces. Only editable fields can
+/// substitute a missing character. Static labels still require full coverage.
 /// # Errors
 /// Rejects missing fonts, glyph/atlas/aggregate budgets and shaping errors.
 pub fn prepare_ui_text_with_fallbacks<'a>(
     snapshot: &SceneUiSnapshot,
-    mut font: impl FnMut(&str) -> Option<&'a TextFont>,
+    font: impl FnMut(&str) -> Option<&'a TextFont>,
     fallbacks: &[&'a TextFont],
 ) -> Result<Vec<PreparedUiText>, GameplayError> {
+    prepare(snapshot, font, fallbacks, None)
+}
+
+fn validate_text_source(snapshot: &SceneUiSnapshot) -> Result<(), GameplayError> {
     if snapshot.elements.len() > 128 {
         return Err("UI text element budget".into());
     }
@@ -80,56 +133,88 @@ pub fn prepare_ui_text_with_fallbacks<'a>(
     if text_bytes > 65536 {
         return Err("UI text source budget".into());
     }
-    let mut cache: BTreeMap<(&str, &str, u32, u32), Arc<TextRun>> = BTreeMap::new();
+    Ok(())
+}
+
+fn ui_run_options(size: f32, max_glyphs: usize) -> RunOptions {
+    RunOptions {
+        size,
+        direction: RunDirection::Guess,
+        max_text_bytes: 4096,
+        max_glyphs,
+        atlas_size: [512, 256],
+        max_atlas_pixels: 512 * 256,
+    }
+}
+
+fn prepare<'a>(
+    snapshot: &SceneUiSnapshot,
+    mut font: impl FnMut(&str) -> Option<&'a TextFont>,
+    fallbacks: &[&'a TextFont],
+    cursor: Option<(NodeId, usize)>,
+) -> Result<Vec<PreparedUiText>, GameplayError> {
+    validate_text_source(snapshot)?;
+    let mut cache = BTreeMap::new();
     let mut prepared = Vec::with_capacity(snapshot.elements.len());
     let mut total_glyphs = 0_usize;
     let mut atlas_pixels = 0_usize;
-    for element in &snapshot.elements {
-        let (Some(text), Some(clip)) = (&element.descriptor.text, element.clip) else {
-            continue;
-        };
+    // Reserve static labels first, then split the remaining glyph budget among
+    // editable fields. Return the results in their original painter order.
+    let mut fields = Vec::new();
+    let mut labels = Vec::new();
+    for (order, element) in snapshot.elements.iter().enumerate() {
+        if let (Some(text), Some(clip)) = (&element.descriptor.text, element.text_clip()) {
+            let target = if element.text_input.is_some() {
+                &mut fields
+            } else {
+                &mut labels
+            };
+            target.push((order, element, text, clip));
+        }
+    }
+    let mut remaining = fields.len();
+    for (order, element, text, clip) in labels.into_iter().chain(fields) {
         let primary = font(&text.font).ok_or_else(|| format!("missing UI font {}", text.font))?;
-        let block_font = if primary.supports_text(&text.content) {
-            primary
+        let caret = element.text_input.as_ref().map(|_| {
+            cursor
+                .filter(|(id, _)| *id == element.owner)
+                .map_or(text.content.len(), |(_, index)| index)
+        });
+        let max_glyphs = if caret.is_some() {
+            let limit = (8192 - total_glyphs) / remaining;
+            remaining -= 1;
+            limit.min(1024)
         } else {
-            fallbacks
-                .iter()
-                .find(|fallback| fallback.supports_text(&text.content))
-                .copied()
-                .unwrap_or(primary)
+            1024
         };
-        let options = RunOptions {
-            size: text.size,
-            direction: RunDirection::Guess,
-            max_text_bytes: 4096,
-            max_glyphs: 1024,
-            atlas_size: [512, 256],
-            max_atlas_pixels: 512 * 256,
-        };
+        let options = ui_run_options(text.size, max_glyphs);
         let max_width = clip[2].max(1.0);
         let key = (
             text.font.as_str(),
             text.content.as_str(),
             text.size.to_bits(),
             max_width.to_bits(),
+            caret,
+            max_glyphs,
         );
         let run = if let Some(run) = cache.get(&key) {
             Arc::clone(run)
         } else {
-            let single_line = if text.content.contains('\n') {
-                None
+            let run = if let Some(cursor) = caret {
+                primary
+                    .prepare_editable(
+                        voxy_text::EditableLine {
+                            text: &text.content,
+                            cursor,
+                            width: max_width,
+                        },
+                        [0., text.size],
+                        options,
+                        fallbacks,
+                    )
+                    .map_err(|error| format!("UI field: {error}"))?
             } else {
-                Some(
-                    primary
-                        .prepare_fallback(&text.content, [0.0, text.size], options, fallbacks, 64)
-                        .map_err(|error| format!("UI text: {error}"))?,
-                )
-            };
-            let run = match single_line {
-                Some(run) if run.advance()[0] <= max_width => run,
-                _ => block_font
-                    .prepare_paragraph(&text.content, [0.0, text.size], options, max_width, 16)
-                    .map_err(|error| format!("UI text: {error}"))?,
+                prepare_label(text, primary, options, fallbacks, max_width)?
             };
             atlas_pixels = atlas_pixels
                 .checked_add(run.atlas().alpha().len())
@@ -147,15 +232,60 @@ pub fn prepare_ui_text_with_fallbacks<'a>(
         if total_glyphs > 8192 {
             return Err("UI text aggregate budget".into());
         }
-        prepared.push(PreparedUiText {
-            owner: element.owner,
-            origin: [element.rect[0], element.rect[1]],
-            clip,
-            source: text.clone(),
-            run,
-        });
+        let align_offset = aligned_text_offset(element, &run);
+        let valign_offset = valigned_text_offset(element, &run);
+        prepared.push((
+            order,
+            PreparedUiText {
+                owner: element.owner,
+                origin: [
+                    element.rect[0] + align_offset,
+                    element.rect[1] + valign_offset,
+                ],
+                align_offset,
+                valign_offset,
+                clip,
+                source: text.clone(),
+                run,
+            },
+        ));
     }
-    Ok(prepared)
+    prepared.sort_by_key(|(index, _)| *index);
+    Ok(prepared.into_iter().map(|(_, label)| label).collect())
+}
+
+fn prepare_label(
+    text: &UiText,
+    primary: &TextFont,
+    options: RunOptions,
+    fallbacks: &[&TextFont],
+    max_width: f32,
+) -> Result<TextRun, GameplayError> {
+    let block_font = if primary.supports_text(&text.content) {
+        primary
+    } else {
+        fallbacks
+            .iter()
+            .find(|fallback| fallback.supports_text(&text.content))
+            .copied()
+            .unwrap_or(primary)
+    };
+    let single_line = if text.content.contains('\n') {
+        None
+    } else {
+        Some(
+            primary
+                .prepare_fallback(&text.content, [0.0, text.size], options, fallbacks, 64)
+                .map_err(|error| format!("UI text: {error}"))?,
+        )
+    };
+    let run = match single_line {
+        Some(run) if run.advance()[0] <= max_width => run,
+        _ => block_font
+            .prepare_paragraph(&text.content, [0.0, text.size], options, max_width, 16)
+            .map_err(|error| format!("UI text: {error}"))?,
+    };
+    Ok(run)
 }
 
 #[cfg(test)]
@@ -377,5 +507,121 @@ mod tests {
         assert_eq!(prepared.len(), 1);
         assert!(!prepared[0].run.glyphs().is_empty());
         assert!(prepared[0].run.advance()[0] > 0.0);
+    }
+    #[test]
+    fn prepared_text_honors_horizontal_alignment() {
+        let primary_bytes = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())
+        .expect("primary font fixture");
+        let primary = TextFont::parse(
+            &primary_bytes,
+            FontLimits {
+                max_font_bytes: 32 * 1024 * 1024,
+                max_glyph_pixels: 16384,
+                max_size: 128.0,
+            },
+        )
+        .unwrap();
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [0.2, 0.3, 0.4, 1.0],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "interface".into(),
+                        content: "AB".into(),
+                        size: 20.0,
+                        color: [1.0; 4],
+                    }),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiTextAlignment {
+                    align: crate::UiTextAlign::End,
+                    vertical: crate::UiTextVAlign::Top,
+                },
+            )
+            .unwrap();
+        let snapshot = crate::extract_scene_ui(&scene, [100.0, 50.0], 1).unwrap();
+        let prepared = prepare_ui_text(&snapshot, |_| Some(&primary)).unwrap();
+        assert!(prepared[0].origin[0] > 0.0);
+        assert!(prepared[0].origin[0] < snapshot.elements[0].rect[2]);
+    }
+    #[test]
+    fn prepared_text_honors_vertical_alignment() {
+        let primary_bytes = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())
+        .expect("primary font fixture");
+        let primary = TextFont::parse(
+            &primary_bytes,
+            FontLimits {
+                max_font_bytes: 32 * 1024 * 1024,
+                max_glyph_pixels: 16384,
+                max_size: 128.0,
+            },
+        )
+        .unwrap();
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [0.2, 0.3, 0.4, 1.0],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "interface".into(),
+                        content: "AB".into(),
+                        size: 20.0,
+                        color: [1.0; 4],
+                    }),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiTextAlignment {
+                    align: crate::UiTextAlign::Start,
+                    vertical: crate::UiTextVAlign::Bottom,
+                },
+            )
+            .unwrap();
+        let snapshot = crate::extract_scene_ui(&scene, [100.0, 100.0], 1).unwrap();
+        let prepared = prepare_ui_text(&snapshot, |_| Some(&primary)).unwrap();
+        assert!(
+            prepared[0].origin[1] > snapshot.elements[0].rect[1],
+            "origin={} rect={:?} advance={:?}",
+            prepared[0].origin[1],
+            snapshot.elements[0].rect,
+            prepared[0].run.advance()
+        );
+        assert!(
+            prepared[0].origin[1] <= snapshot.elements[0].rect[1] + snapshot.elements[0].rect[3]
+        );
     }
 }

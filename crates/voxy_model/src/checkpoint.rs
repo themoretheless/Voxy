@@ -686,10 +686,10 @@ impl ModelAssetCheckpoint {
         bytes[16..48].copy_from_slice(digest.as_bytes());
         Ok(bytes)
     }
-    pub fn from_bytes(
+    fn decode_encoded(
         bytes: &[u8],
         limits: ModelAssetCheckpointLimits,
-    ) -> Result<Self, ModelError> {
+    ) -> Result<(Manifest, Vec<Vec<u8>>), ModelError> {
         if bytes.len() > limits.max_bytes {
             return Err(capacity());
         }
@@ -739,9 +739,40 @@ impl ModelAssetCheckpoint {
         if r.offset != bytes.len() {
             return Err(invalid());
         }
-        let result = Self { manifest, chunks };
+        Ok((manifest, chunks))
+    }
+    pub fn from_bytes(
+        bytes: &[u8],
+        limits: ModelAssetCheckpointLimits,
+    ) -> Result<Self, ModelError> {
+        let (manifest, chunks) = Self::decode_encoded(bytes, limits)?;
+        let mut result = Self { manifest, chunks };
         result.admit(limits)?;
+        // Pre-material archives (`VOXYMRP1` chunks) are upgraded to the current
+        // material-keyed chunk format with the default material key, so the
+        // canonical recapture check below still holds for old archives.
+        result.upgrade_legacy_chunks(limits.morph)?;
         Ok(result)
+    }
+    /// Reports whether encoded archive bytes carry legacy material-less
+    /// (`VOXYMRP1`) primitive or morph chunks that decoding would upgrade.
+    ///
+    /// # Errors
+    /// Rejects malformed headers, metadata or chunk envelopes.
+    pub fn has_legacy_chunks(
+        bytes: &[u8],
+        limits: ModelAssetCheckpointLimits,
+    ) -> Result<bool, ModelError> {
+        let (_, chunks) = Self::decode_encoded(bytes, limits)?;
+        Ok(chunks.iter().any(|chunk| chunk.starts_with(b"VOXYMRP1")))
+    }
+    fn upgrade_legacy_chunks(&mut self, limits: MorphArchiveLimits) -> Result<(), ModelError> {
+        for chunk in &mut self.chunks {
+            if let Some(upgraded) = crate::morph::upgrade_legacy(chunk, limits)? {
+                *chunk = upgraded;
+            }
+        }
+        Ok(())
     }
     /// Pure preparation. Publishing this graph into the editor remains the caller's transaction.
     pub fn prepare(
@@ -947,7 +978,19 @@ impl ModelAssetCheckpoint {
             .ok_or_else(invalid)?;
         let clips = animation.clips[clip_start..].to_vec();
         let properties = property.clips[property_start..].to_vec();
-        if Self::capture_with_sources(&result, &clips, &properties, limits)? != *self {
+        let captured = Self::capture_with_sources(&result, &clips, &properties, limits)?;
+        let legacy_chunks = self
+            .chunks
+            .iter()
+            .any(|chunk| chunk.starts_with(b"VOXYMRP1"));
+        let matches = if legacy_chunks {
+            let mut expected = self.clone();
+            expected.upgrade_legacy_chunks(limits.morph)?;
+            captured == expected
+        } else {
+            captured == *self
+        };
+        if !matches {
             return Err(invalid());
         }
         Ok(PreparedModelSources {

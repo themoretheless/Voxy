@@ -352,7 +352,7 @@ fn recover(
     let mut checkpoint_through = None;
     while bytes.len().saturating_sub(offset) >= 12 {
         if bytes.get(offset..offset + 4) != Some(FRAME_MAGIC.as_slice()) {
-            break;
+            return Err(CodecError::BadMagic.into());
         }
         let payload_len = usize::try_from(u32::from_le_bytes(
             bytes[offset + 4..offset + 8]
@@ -379,7 +379,7 @@ fn recover(
                 .map_err(|_| RegionError::Truncated)?,
         );
         if checksum(&frame[..frame.len() - 4]) != expected {
-            break;
+            return Err(CodecError::ChecksumMismatch.into());
         }
         let (through, decoded) = decode_frame(&frame[8..8 + payload_len], region, registry)?;
         if checkpoint_through.is_some_and(|old: WalCursor| old > through) {
@@ -397,6 +397,7 @@ fn recover(
         checkpoint_through = Some(through);
         offset = end;
     }
+    crate::codec::validate_partial_tail(&bytes[offset..], FRAME_MAGIC)?;
     Ok((
         entries,
         RegionRecovery {
@@ -681,6 +682,25 @@ mod tests {
         assert_eq!(recovery.checkpoint_through, Some(WalCursor { offset: 900 }));
         assert!(!recovery.discarded_tail);
         assert_eq!(reopened.load(chunk.pos), Some(chunk));
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn corrupt_checkpoint_preserves_the_following_frame() {
+        let path = temp_path();
+        let (registry, chunk) = crate::codec::tests::sample_chunk();
+        let (region, _) = split_region(chunk.pos);
+        let (mut store, _) = RegionStore::open(&path, region, &registry).unwrap();
+        store
+            .checkpoint(&[(chunk, 2)], WalCursor { offset: 123 }, &registry)
+            .unwrap();
+        drop(store);
+        let mut bytes = fs::read(&path).unwrap();
+        bytes.extend_from_within(HEADER_LEN..);
+        bytes[HEADER_LEN + 8] ^= 1;
+        fs::write(&path, &bytes).unwrap();
+        assert!(RegionStore::open(&path, region, &registry).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
         fs::remove_file(path).unwrap();
     }
 

@@ -68,7 +68,10 @@ impl crate::SceneCheckpointView<'_> {
         let saved = SceneAllocationCheckpoint {
             version: 1,
             capacity: self.graph.capacity,
-            structure_revision: self.graph.structure_revision,
+            structure_revision: self
+                .graph
+                .structure_revision
+                .wrapping_sub(self.verified_mirror()?.map_or(0, |m| m.insertions)),
             slots,
             free: self.graph.free.clone(),
             retired_ids,

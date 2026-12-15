@@ -99,6 +99,7 @@ fn static_asset() -> EditorAsset {
         sampling: TextureSampling::default(),
         use_mips: true,
         geometry_key: Some((4, 2)),
+        material: "bark".into(),
     };
     EditorAsset {
         mesh,
@@ -437,4 +438,233 @@ fn partial_model_lod_vertex_and_index_sharing_is_preserved_without_content_dedup
             checkpoint
         );
     }
+}
+
+fn downgrade_mrp_chunk(bytes: &[u8]) -> Vec<u8> {
+    assert_eq!(&bytes[..8], b"VOXYMRP2");
+    let body = &bytes[48..];
+    let kind = body[0];
+    assert!(kind <= 1);
+    let mut p = 1usize;
+    let geometry_kind = body[p];
+    assert!(geometry_kind <= 1);
+    p += 1;
+    let geometry_len = u64::from_le_bytes(body[p..p + 8].try_into().unwrap()) as usize;
+    p += 8 + geometry_len + 16;
+    let texture = body[p];
+    assert!(texture <= 1);
+    p += 1;
+    if texture == 1 {
+        p += 8 + 5 + 2 + 1;
+    }
+    let material_start = p;
+    let material_len = u64::from_le_bytes(body[p..p + 8].try_into().unwrap()) as usize;
+    p += 8 + material_len;
+    let material_end = p;
+    let payload = &body[1..];
+    let mut legacy_body = Vec::with_capacity(body.len() - (material_end - material_start));
+    legacy_body.push(kind);
+    legacy_body.extend_from_slice(&payload[..material_start - 1]);
+    legacy_body.extend_from_slice(&payload[material_end - 1..]);
+    let mut out = Vec::with_capacity(48 + legacy_body.len());
+    out.extend_from_slice(b"VOXYMRP1");
+    out.extend_from_slice(&(legacy_body.len() as u64).to_le_bytes());
+    out.extend_from_slice(blake3::hash(&legacy_body).as_bytes());
+    out.extend_from_slice(&legacy_body);
+    out
+}
+
+fn downgrade_model_archive(bytes: &[u8]) -> Vec<u8> {
+    assert_eq!(&bytes[..8], b"VOXYMDL1");
+    let mut p = 48usize;
+    let metadata_len = u64::from_le_bytes(bytes[p..p + 8].try_into().unwrap()) as usize;
+    p += 8;
+    let metadata = bytes[p..p + metadata_len].to_vec();
+    p += metadata_len;
+    let chunk_count = u64::from_le_bytes(bytes[p..p + 8].try_into().unwrap()) as usize;
+    p += 8;
+    let mut chunks = Vec::with_capacity(chunk_count);
+    for _ in 0..chunk_count {
+        let len = u64::from_le_bytes(bytes[p..p + 8].try_into().unwrap()) as usize;
+        p += 8;
+        let mut chunk = bytes[p..p + len].to_vec();
+        p += len;
+        if chunk.starts_with(b"VOXYMRP2") {
+            chunk = downgrade_mrp_chunk(&chunk);
+        }
+        chunks.push(chunk);
+    }
+    assert_eq!(p, bytes.len());
+    let mut payload = Vec::new();
+    payload.extend_from_slice(&(metadata.len() as u64).to_le_bytes());
+    payload.extend_from_slice(&metadata);
+    payload.extend_from_slice(&(chunks.len() as u64).to_le_bytes());
+    for chunk in &chunks {
+        payload.extend_from_slice(&(chunk.len() as u64).to_le_bytes());
+        payload.extend_from_slice(chunk);
+    }
+    let mut out = Vec::with_capacity(48 + payload.len());
+    out.extend_from_slice(b"VOXYMDL1");
+    out.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    out.extend_from_slice(blake3::hash(&payload).as_bytes());
+    out.extend_from_slice(&payload);
+    out
+}
+
+/// Rewrites current chunks into the pre-material layout: node JSON without
+/// `material` and/or model archives with `VOXYMRP1` primitive/morph chunks.
+fn legacy_editor_record(
+    record: &EditorAssetCheckpoint,
+    downgrade_model: bool,
+    downgrade_nodes: bool,
+) -> EditorAssetCheckpoint {
+    let mut legacy = record.clone();
+    if downgrade_model {
+        let model = legacy.chunks[0].clone();
+        legacy.chunks[0] = downgrade_model_archive(&model);
+    }
+    if downgrade_nodes {
+        let node_chunks: Vec<usize> = legacy
+            .manifest
+            .assets
+            .iter()
+            .map(|asset| asset.nodes)
+            .collect();
+        for index in node_chunks {
+            let original = legacy.chunks[index].clone();
+            let mut value: serde_json::Value = serde_json::from_slice(&original).unwrap();
+            let nodes = value["nodes"].as_array_mut().unwrap();
+            // Empty node chunks are identical across revisions; every non-empty
+            // node list predates the `material` field in the legacy layout.
+            if nodes.is_empty() {
+                continue;
+            }
+            for node in nodes {
+                node.as_object_mut().unwrap().remove("material");
+            }
+            legacy.chunks[index] = serde_json::to_vec(&value).unwrap();
+        }
+    }
+    legacy
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "end-to-end legacy archive restore covers combined and partial old chunk layouts plus tamper rejection"
+)]
+fn pre_material_editor_archive_restores_default_material_and_keeps_current_canonicality() {
+    let limits = EditorAssetCheckpointLimits::default();
+    let mut animated = animated();
+    Arc::make_mut(animated.animated.as_mut().unwrap()).primitives[0].material = "bark".into();
+    let animated = Arc::new(animated);
+    let static_asset = Arc::new(static_asset());
+    let input = vec![animated.clone(), static_asset.clone()];
+    let record = EditorAssetCheckpoint::capture(&input, limits).unwrap();
+    let modern = EditorAssetCheckpoint::from_bytes(&record.to_bytes(limits).unwrap(), limits)
+        .unwrap()
+        .prepare(limits)
+        .unwrap();
+    assert_eq!(
+        modern[0].animated.as_ref().unwrap().primitives[0].material,
+        "bark"
+    );
+    assert_eq!(modern[1].nodes[0].material, "bark");
+
+    // Combined pre-round-4 layout: old node JSON and old model archive chunks.
+    let legacy = legacy_editor_record(&record, true, true);
+    let restored = EditorAssetCheckpoint::from_bytes(&legacy.to_bytes(limits).unwrap(), limits)
+        .unwrap()
+        .prepare(limits)
+        .unwrap();
+    assert_eq!(restored.len(), 2);
+    assert_eq!(
+        restored[0].animated.as_ref().unwrap().primitives[0].material,
+        voxy_model::DEFAULT_MATERIAL_KEY
+    );
+    assert_eq!(
+        restored[1].nodes[0].material,
+        voxy_model::DEFAULT_MATERIAL_KEY
+    );
+    // Geometry, animation pose and LOD ownership survive the legacy restore.
+    for phase in [0.0, 0.5, 1.0] {
+        let modern_pose = modern[0]
+            .animated
+            .as_ref()
+            .unwrap()
+            .sample_pose_phase(Some(0), phase)
+            .unwrap();
+        let restored_pose = restored[0]
+            .animated
+            .as_ref()
+            .unwrap()
+            .sample_pose_phase(Some(0), phase)
+            .unwrap();
+        assert_eq!(modern_pose.checkpoint(), restored_pose.checkpoint());
+    }
+    match (&modern[1].nodes[0].mesh, &restored[1].nodes[0].mesh) {
+        (Some(modern), Some(restored)) => {
+            assert_eq!(modern.vertices(), restored.vertices());
+            assert_eq!(modern.indices(), restored.indices());
+        }
+        _ => panic!("legacy restore lost node mesh"),
+    }
+    assert_eq!(
+        modern[0]
+            .skinned_lod
+            .as_ref()
+            .unwrap()
+            .checkpoint(limits.skinned)
+            .unwrap(),
+        restored[0]
+            .skinned_lod
+            .as_ref()
+            .unwrap()
+            .checkpoint(limits.skinned)
+            .unwrap()
+    );
+
+    // Each legacy part is accepted independently; the other part keeps its key.
+    let model_only = legacy_editor_record(&record, true, false);
+    let model_only =
+        EditorAssetCheckpoint::from_bytes(&model_only.to_bytes(limits).unwrap(), limits)
+            .unwrap()
+            .prepare(limits)
+            .unwrap();
+    assert_eq!(
+        model_only[0].animated.as_ref().unwrap().primitives[0].material,
+        voxy_model::DEFAULT_MATERIAL_KEY
+    );
+    assert_eq!(model_only[1].nodes[0].material, "bark");
+    let nodes_only = legacy_editor_record(&record, false, true);
+    let nodes_only =
+        EditorAssetCheckpoint::from_bytes(&nodes_only.to_bytes(limits).unwrap(), limits)
+            .unwrap()
+            .prepare(limits)
+            .unwrap();
+    assert_eq!(
+        nodes_only[0].animated.as_ref().unwrap().primitives[0].material,
+        "bark"
+    );
+    assert_eq!(
+        nodes_only[1].nodes[0].material,
+        voxy_model::DEFAULT_MATERIAL_KEY
+    );
+
+    // Current archives stay canonical: a re-sealed changed material key rejects.
+    let mut tampered = record.clone();
+    let node_chunk = tampered.manifest.assets[1].nodes;
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&tampered.chunks[node_chunk]).unwrap();
+    value["nodes"][0]["material"] = "other".into();
+    tampered.chunks[node_chunk] = serde_json::to_vec(&value).unwrap();
+    assert!(tampered.prepare(limits).is_err());
+    // A legacy model chunk with a modified geometry chunk still fails inner validation.
+    let mut bad_model = record.clone();
+    let model = bad_model.chunks[0].clone();
+    let mut downgraded = downgrade_model_archive(&model);
+    let last = downgraded.len() - 1;
+    downgraded[last] ^= 1;
+    bad_model.chunks[0] = downgraded;
+    assert!(bad_model.prepare(limits).is_err());
 }

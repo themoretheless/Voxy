@@ -3,7 +3,7 @@
 mod scroll;
 mod widgets;
 pub use scroll::{ScrollPanel, rubber_band_overscroll_offset};
-pub use widgets::{Button, Checkbox, Slider, TextInput, WidgetState};
+pub use widgets::{Button, Checkbox, ProgressBar, Slider, TextInput, WidgetState};
 mod layout;
 pub use layout::{Axis, LayoutItem, Length, layout_linear};
 mod focus;
@@ -174,14 +174,23 @@ impl PointerRouter {
         self.regions.extend_from_slice(regions);
         Ok(cancelled)
     }
+    /// Read-only hit testing in viewport-local units. The top region consumes
+    /// the press even when disabled. Does not disturb capture, hover or focus.
+    #[must_use]
+    pub fn hit_at(&self, point: [f32; 2]) -> Option<HitRegion> {
+        self.regions
+            .iter()
+            .rev()
+            .find(|r| r.contains(point))
+            .copied()
+    }
+    /// Clipped targets in actual input order (back to front).
+    #[must_use]
+    pub fn regions(&self) -> &[HitRegion] {
+        &self.regions
+    }
     fn hit(&self) -> Option<HitRegion> {
-        self.position.and_then(|point| {
-            self.regions
-                .iter()
-                .rev()
-                .find(|r| r.contains(point))
-                .copied()
-        })
+        self.hit_at(self.position?)
     }
     #[must_use]
     pub fn position(&self) -> Option<[f32; 2]> {

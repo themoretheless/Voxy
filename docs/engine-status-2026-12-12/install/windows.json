@@ -1,0 +1,50 @@
+{
+  "host": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "target": "windows",
+  "verified": true,
+  "executed": false,
+  "artifacts": {
+    "Voxy": {
+      "files": {
+        "Getting started.md": "7addcb25475c740f6379f547ce1af8df8d737363bcf08cb6e7cb80f6ac1406c8",
+        "Third party notices.txt": "a39363353c725f2dc91981a268c38a3824a047c0ede47e1d76fab5276e0737d0",
+        "reference-3d-action-LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "reference-interactive-scene-LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "reference-voxel-destruction-LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "voxy_editor.exe": "7088a2996f55e71e43c42cd7c33d3af5f68e6b294b76f9d93ce2d659de6f07e7",
+        "voxy_game.exe": "62934fc979c9feaefc935ae8658566b33c1804adee2fcb49c739b2bafcd1b7ef",
+        "voxy_player.exe": "7130af0f6eb958e1760d0cd6cfbb22806adc856553018dd80196846571c3cdf3",
+        "voxy_qualify.exe": "00fe6c166ee4300a49caf1e1d7daa7ec17d303f769e0211544e020929a65356e",
+        "voxy_server.exe": "a9cae94fac1318a09680252b528b3c4a622309c417dce83683cdb19794ff5e56"
+      },
+      "zip_sha256": "ee4a1bd5ced304c9d6351179df8db96ecfa6ea9a8f69d0b6b0eb590243ace471"
+    },
+    "Sky Relay": {
+      "files": {
+        "LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "Third party notices.txt": "a39363353c725f2dc91981a268c38a3824a047c0ede47e1d76fab5276e0737d0",
+        "game.vpak": "95f7f5bf80163525d87e1cdd9717194a1adf714551ee4951f3726b4315b79e89",
+        "voxy_player.exe": "7130af0f6eb958e1760d0cd6cfbb22806adc856553018dd80196846571c3cdf3"
+      },
+      "zip_sha256": "0372bfd775aa7a299150e72237fb5e4858069b6a69e23f3f76d68030af5a55ed"
+    },
+    "River Run": {
+      "files": {
+        "LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "Third party notices.txt": "a39363353c725f2dc91981a268c38a3824a047c0ede47e1d76fab5276e0737d0",
+        "game.vpak": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+        "voxy_player.exe": "7130af0f6eb958e1760d0cd6cfbb22806adc856553018dd80196846571c3cdf3"
+      },
+      "zip_sha256": "c71627d8614004ef0d027f3b80036eb5e4365738afe9cb1a52dc1e622f1afb8a"
+    },
+    "Atelier": {
+      "files": {
+        "LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "Third party notices.txt": "a39363353c725f2dc91981a268c38a3824a047c0ede47e1d76fab5276e0737d0",
+        "game.vpak": "c5fc6c6c6543b44bd80f61604be9046fdac4a3494d34cf0a714f7dd0c2f506e8",
+        "voxy_player.exe": "7130af0f6eb958e1760d0cd6cfbb22806adc856553018dd80196846571c3cdf3"
+      },
+      "zip_sha256": "49800b945d845b39bcadd463e0fb3a33bba62caa1041361fe3d6c7ab98917ecf"
+    }
+  }
+}

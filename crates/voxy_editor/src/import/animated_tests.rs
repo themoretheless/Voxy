@@ -672,3 +672,202 @@ fn fox_texture_import_observes_external_image_and_preserves_animation() {
     );
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn animated_import_uses_sidecar_sampling_without_rewriting_geometry() {
+    let temp = crate::project_prefab_tests::Temp::new();
+    std::fs::write(
+        temp.0.join("fox.glb"),
+        include_bytes!("../../../voxy_render/examples/assets/fox/Fox.glb"),
+    )
+    .unwrap();
+    let provider = FileInputs::new(&temp.0).unwrap();
+    let source = SourcePath::new("fox.glb").unwrap();
+    let import = || {
+        let mut inputs = ImportInputs::new(2, 4 * 1024 * 1024);
+        let asset = load(&source, &provider, &mut inputs).unwrap();
+        inputs
+            .finish(asset, |id, limit| provider.read(id, limit))
+            .unwrap()
+    };
+    let original = import();
+    let original_texture = original.value().animated.as_ref().unwrap().primitives[0]
+        .base_color_texture
+        .unwrap();
+    let cfg = ModelImportConfig {
+        texture_mips: !original_texture.use_mips,
+        texture_wrap: voxy_render::TextureWrap::Mirror,
+        texture_linear: false,
+        uniform_scale: 2.,
+        ..Default::default()
+    };
+    std::fs::write(
+        temp.0.join("fox.glb.import.json"),
+        serde_json::to_vec(&cfg).unwrap(),
+    )
+    .unwrap();
+    let updated = import();
+    assert_eq!(updated.inputs().observations().len(), 2);
+    let model = updated.value().animated.as_ref().unwrap();
+    let texture = model.primitives[0].base_color_texture.unwrap();
+    assert_eq!(texture.image, original_texture.image);
+    assert_eq!(texture.use_mips, cfg.texture_mips);
+    assert_eq!(texture.sampling, cfg.sampling());
+    assert_eq!(model.animations.len(), 3);
+    assert_eq!(
+        updated.value().mesh.vertices(),
+        original.value().mesh.vertices()
+    );
+}
+
+/// Editor Play side of the animated parity fixture; the native standalone loader
+/// asserts the same table in `parity_animated_loader_matches_editor_play_per_material_table`.
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "multi-material animated fixture checks keys, three resolved samplers and unchanged geometry together"
+)]
+fn animated_per_material_overrides_apply_to_matching_primitives_only() {
+    let temp = crate::project_prefab_tests::Temp::new();
+    let glb = include_bytes!("../../../voxy_render/examples/assets/fox/Fox.glb");
+    let gltf = gltf::Gltf::from_slice(glb).unwrap();
+    let json_len = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+    let mut document: serde_json::Value = serde_json::from_slice(&glb[20..20 + json_len]).unwrap();
+    let gltf::image::Source::View { view, .. } = gltf.images().next().unwrap().source() else {
+        panic!("embedded image required");
+    };
+    let buffer = gltf.blob.as_ref().unwrap();
+    let image = buffer[view.offset()..view.offset() + view.length()].to_vec();
+    let mut template = document["meshes"][0]["primitives"][0].clone();
+    template["material"] = 0.into();
+    let mut trunk = template.clone();
+    trunk["material"] = 1.into();
+    let mut unnamed = template.clone();
+    unnamed["material"] = 2.into();
+    document["meshes"][0]["primitives"] = serde_json::json!([template, trunk, unnamed]);
+    document["materials"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "name": "trunk", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}
+        }));
+    document["materials"]
+        .as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({
+            "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}
+        }));
+    document["buffers"][0]["uri"] = "fox.bin".into();
+    document["images"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("bufferView");
+    document["images"][0]["uri"] = "fox.png".into();
+    std::fs::write(
+        temp.0.join("fox.gltf"),
+        serde_json::to_vec(&document).unwrap(),
+    )
+    .unwrap();
+    std::fs::write(temp.0.join("fox.bin"), buffer).unwrap();
+    std::fs::write(temp.0.join("fox.png"), &image).unwrap();
+    let provider = FileInputs::new(&temp.0).unwrap();
+    let source = SourcePath::new("fox.gltf").unwrap();
+    let import = |provider: &FileInputs| {
+        let mut inputs = ImportInputs::new(4, 4 * 1024 * 1024);
+        let asset = load(&source, provider, &mut inputs).unwrap();
+        inputs
+            .finish(asset, |id, limit| provider.read(id, limit))
+            .unwrap()
+    };
+    let original = import(&provider);
+    let mut config = ModelImportConfig {
+        texture_linear: true,
+        texture_mips: false,
+        texture_wrap: voxy_render::TextureWrap::Repeat,
+        texture_anisotropy: 1,
+        ..Default::default()
+    };
+    config
+        .materials
+        .insert(
+            "fox_material",
+            voxy_model::MaterialTextureSettings {
+                texture_linear: Some(true),
+                texture_mips: Some(true),
+                texture_wrap: Some(voxy_render::TextureWrap::Mirror),
+                texture_anisotropy: Some(4),
+            },
+        )
+        .unwrap();
+    config
+        .materials
+        .insert(
+            "trunk",
+            voxy_model::MaterialTextureSettings {
+                texture_linear: Some(false),
+                texture_mips: Some(false),
+                texture_wrap: Some(voxy_render::TextureWrap::Clamp),
+                texture_anisotropy: Some(1),
+            },
+        )
+        .unwrap();
+    config.validate().unwrap();
+    std::fs::write(
+        temp.0.join("fox.gltf.import.json"),
+        serde_json::to_vec(&config).unwrap(),
+    )
+    .unwrap();
+    let updated = import(&provider);
+    let asset = updated.value();
+    assert_eq!(
+        asset.material_keys(),
+        ["fox_material", "material#2", "trunk"]
+    );
+    let model = asset.animated.as_ref().unwrap();
+    assert_eq!(model.animations.len(), 3);
+    let keys: Vec<_> = model
+        .primitives
+        .iter()
+        .map(|primitive| primitive.material.as_str())
+        .collect();
+    assert_eq!(keys, ["fox_material", "trunk", "material#2"]);
+    let textures: Vec<_> = model
+        .primitives
+        .iter()
+        .map(|primitive| primitive.base_color_texture.unwrap())
+        .collect();
+    assert_eq!(
+        (textures[0].sampling, textures[0].use_mips),
+        (
+            voxy_render::TextureSampling {
+                wrap_u: voxy_render::TextureWrap::Mirror,
+                wrap_v: voxy_render::TextureWrap::Mirror,
+                min_filter: voxy_render::TextureFilter::Linear,
+                mag_filter: voxy_render::TextureFilter::Linear,
+                mipmap_filter: Some(voxy_render::TextureFilter::Linear),
+                anisotropy: 4,
+            },
+            true
+        )
+    );
+    assert_eq!(
+        (textures[1].sampling, textures[1].use_mips),
+        (
+            voxy_render::TextureSampling {
+                wrap_u: voxy_render::TextureWrap::Clamp,
+                wrap_v: voxy_render::TextureWrap::Clamp,
+                min_filter: voxy_render::TextureFilter::Nearest,
+                mag_filter: voxy_render::TextureFilter::Nearest,
+                mipmap_filter: Some(voxy_render::TextureFilter::Nearest),
+                anisotropy: 1,
+            },
+            false
+        )
+    );
+    assert_eq!(
+        (textures[2].sampling, textures[2].use_mips),
+        (config.sampling(), config.texture_mips)
+    );
+    assert_eq!(asset.mesh.vertices(), original.value().mesh.vertices());
+    assert_eq!(asset.mesh.indices(), original.value().mesh.indices());
+}

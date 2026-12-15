@@ -8,7 +8,7 @@ mod protocols;
 use image_fixtures::exact_image_hit_fixture;
 use protocols::*;
 
-fn archive_source_scene(
+pub(super) fn archive_source_scene(
     device: &wgpu::Device,
     meshes: &[ArchiveMeshSource],
 ) -> Result<voxy_render::RayScene, voxy_render::RaySceneError> {

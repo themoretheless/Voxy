@@ -11,6 +11,9 @@ pub(crate) struct Queue {
     frames: ArrayQueue<[f32; 2]>,
     operations: AtomicUsize,
     connected: AtomicBool,
+    muted: AtomicBool,
+    suspended: AtomicBool,
+    replaced: AtomicBool,
 }
 struct Operation<'a>(&'a AtomicUsize);
 impl Drop for Operation<'_> {
@@ -86,23 +89,44 @@ impl Queue {
 #[derive(Debug)]
 pub(crate) struct OutputReceiver(Arc<Queue>);
 impl OutputReceiver {
+    #[cfg(test)]
     pub(crate) fn render(&self, output: &mut [f32]) -> (u64, u64) {
+        self.render_at_rate(output, &mut crate::rate::RateAdapter::new(1, 1).unwrap())
+    }
+
+    pub(crate) fn render_at_rate(
+        &self,
+        output: &mut [f32],
+        rate: &mut crate::rate::RateAdapter,
+    ) -> (u64, u64) {
         let Some(_operation) = self.0.enter() else {
             // Intentional checkpoint silence is not an underrun. Native owners
             // must also pause the stream before treating this as a device fence.
             output.fill(0.0);
             return (0, 0);
         };
+        if self.0.suspended.load(Ordering::Acquire) {
+            output.fill(0.);
+            return (0, 0);
+        }
+        if self.0.replaced.swap(false, Ordering::AcqRel) {
+            rate.reset();
+        }
+        let muted = self.0.muted.load(Ordering::Acquire);
         let mut supplied = 0;
         let mut missing = 0;
         for frame in output.chunks_exact_mut(2) {
-            if let Some(sample) = self.0.frames.pop() {
+            if let Some(sample) = rate.next(&self.0.frames) {
                 frame.copy_from_slice(&sample);
                 supplied += 1;
             } else {
                 frame.fill(0.0);
                 missing += 1;
             }
+        }
+        if muted {
+            output.fill(0.);
+            missing = 0; // Intentional silence is not starvation.
         }
         (supplied, missing)
     }
@@ -127,6 +151,9 @@ pub(crate) fn output_queue(
         frames: ArrayQueue::new(capacity),
         operations: AtomicUsize::new(0),
         connected: AtomicBool::new(true),
+        muted: AtomicBool::new(false),
+        suspended: AtomicBool::new(false),
+        replaced: AtomicBool::new(false),
     });
     Ok((OutputSender(queue.clone()), OutputReceiver(queue)))
 }
@@ -159,6 +186,25 @@ impl PreparedOutputQueue {
     pub(crate) fn capacity(&self) -> usize {
         self.capacity
     }
+
+    /// Applies a linear fade-out over the last `frames` queued frames. A zero
+    /// count is a no-op; the final faded frame reaches silence.
+    pub fn fade_out_tail(&mut self, frames: usize) {
+        let count = frames.min(self.frames.len());
+        if count == 0 {
+            return;
+        }
+        let start = self.frames.len() - count;
+        for (index, frame) in self.frames[start..].iter_mut().enumerate() {
+            let gain = if count > 1 {
+                (count - index - 1) as f32 / (count - 1) as f32
+            } else {
+                0.0
+            };
+            frame[0] *= gain;
+            frame[1] *= gain;
+        }
+    }
 }
 impl OutputQueueCheckpoint {
     /// # Errors
@@ -187,8 +233,48 @@ impl OutputQueueCheckpoint {
 }
 /// Unique queue freeze. Dropping it resumes the same queue, including on cancellation.
 #[derive(Debug)]
-pub struct FrozenOutputQueue(Arc<Queue>);
+pub struct FrozenOutputQueue {
+    queue: Arc<Queue>,
+    recovery_only: bool,
+}
 impl OutputSender {
+    #[must_use]
+    pub fn is_connected(&self) -> bool {
+        self.0.connected.load(Ordering::Acquire)
+    }
+
+    #[must_use]
+    pub fn is_frozen(&self) -> bool {
+        self.0.operations.load(Ordering::Acquire) & FROZEN != 0
+    }
+
+    /// Silence the device while continuing to drain the live PCM timeline.
+    pub fn set_muted(&self, muted: bool) {
+        self.0.muted.store(muted, Ordering::Release);
+    }
+
+    /// Hold the playback cursor during an application pause. Unlike a native
+    /// checkpoint fence this leaves callbacks running and needs no host ack.
+    pub fn set_suspended(&self, suspended: bool) {
+        self.0.suspended.store(suspended, Ordering::Release);
+    }
+
+    /// Attenuates already queued PCM with a linear fade-out over the last
+    /// `frames` frames. The queue is frozen for the rewrite; an in-flight
+    /// callback returns `Ok(false)` so the caller can retry later.
+    /// # Errors
+    /// Rejects disconnected queues, a concurrent freeze owner, capacity or PCM
+    /// validation failures.
+    pub fn fade_out(&self, frames: usize) -> Result<bool, QueueCheckpointError> {
+        let mut frozen = self.freeze_queue()?;
+        let Some(checkpoint) = frozen.checkpoint(self.capacity())? else {
+            return Ok(false);
+        };
+        let mut prepared = checkpoint.prepare(self.capacity())?;
+        prepared.fade_out_tail(frames);
+        Ok(frozen.replace(&prepared)?.is_some())
+    }
+
     /// Stops new submissions/callback consumption without waiting for in-flight operations.
     /// Keep the token and poll its checkpoint. This does not pause the hardware stream.
     /// # Errors
@@ -197,44 +283,63 @@ impl OutputSender {
         if !self.0.connected.load(Ordering::Acquire) {
             return Err(QueueCheckpointError::Closed);
         }
+        self.freeze(false)
+    }
+
+    /// Recover pending application PCM even after a failed callback has dropped
+    /// its receiver. A recovery token cannot be used for queue publication.
+    pub fn freeze_for_recovery(&self) -> Result<FrozenOutputQueue, QueueCheckpointError> {
+        self.freeze(true)
+    }
+
+    fn freeze(&self, recovery: bool) -> Result<FrozenOutputQueue, QueueCheckpointError> {
         if self.0.operations.fetch_or(FROZEN, Ordering::AcqRel) & FROZEN != 0 {
             return Err(QueueCheckpointError::AlreadyFrozen);
         }
-        Ok(FrozenOutputQueue(self.0.clone()))
+        Ok(FrozenOutputQueue {
+            queue: self.0.clone(),
+            recovery_only: recovery,
+        })
     }
 }
 impl FrozenOutputQueue {
     // The owned publication token retains this unique freeze after quiescence.
     pub(crate) fn install_ready(&mut self, candidate: &PreparedOutputQueue) {
-        while self.0.frames.pop().is_some() {}
+        self.queue.replaced.store(true, Ordering::Release);
+        while self.queue.frames.pop().is_some() {}
         for &frame in &candidate.frames {
-            self.0
+            self.queue
                 .frames
                 .push(frame)
                 .expect("validated frozen queue capacity");
         }
     }
+    pub(crate) fn recovery_only(&self) -> bool {
+        self.recovery_only
+    }
+
     pub(crate) fn belongs_to(&self, sender: &OutputSender) -> bool {
-        Arc::ptr_eq(&self.0, &sender.0)
+        Arc::ptr_eq(&self.queue, &sender.0)
     }
 
     fn ready(&self) -> Result<bool, QueueCheckpointError> {
-        if !self.0.connected.load(Ordering::Acquire) {
+        if !self.recovery_only && !self.queue.connected.load(Ordering::Acquire) {
             return Err(QueueCheckpointError::Closed);
         }
-        let state = self.0.operations.load(Ordering::Acquire);
+        let state = self.queue.operations.load(Ordering::Acquire);
         if state & FROZEN == 0 {
             return Err(QueueCheckpointError::NotFrozen);
         }
         Ok(state == FROZEN)
     }
     /// # Errors
-    /// Rejects closed queues and admission budgets. `None` leaves an in-flight operation running.
+    /// Rejects closed queues outside recovery and admission budgets.
+    /// `None` leaves an in-flight operation running.
     pub fn checkpoint(
         &mut self,
         max_frames: usize,
     ) -> Result<Option<OutputQueueCheckpoint>, QueueCheckpointError> {
-        if self.0.frames.capacity() > max_frames {
+        if self.queue.frames.capacity() > max_frames {
             return Err(QueueCheckpointError::Capacity);
         }
         if !self.ready()? {
@@ -242,15 +347,18 @@ impl FrozenOutputQueue {
         }
         // Only this token can access storage now. A complete rotation retains
         // original queue order without replacing its allocation or its owner.
-        let count = self.0.frames.len();
+        let count = self.queue.frames.len();
         let mut frames = Vec::with_capacity(count);
         for _ in 0..count {
-            let frame = self.0.frames.pop().expect("quiescent queue length");
+            let frame = self.queue.frames.pop().expect("quiescent queue length");
             frames.push(frame.map(f32::to_bits));
-            self.0.frames.push(frame).expect("quiescent queue capacity");
+            self.queue
+                .frames
+                .push(frame)
+                .expect("quiescent queue capacity");
         }
         Ok(Some(OutputQueueCheckpoint {
-            capacity: self.0.frames.capacity(),
+            capacity: self.queue.frames.capacity(),
             frames,
         }))
     }
@@ -262,22 +370,22 @@ impl FrozenOutputQueue {
         &mut self,
         candidate: &PreparedOutputQueue,
     ) -> Result<Option<OutputQueueCheckpoint>, QueueCheckpointError> {
-        if candidate.capacity != self.0.frames.capacity() {
+        if self.recovery_only {
+            return Err(QueueCheckpointError::Closed);
+        }
+        if candidate.capacity != self.queue.frames.capacity() {
             return Err(QueueCheckpointError::Capacity);
         }
         let Some(old) = self.checkpoint(candidate.capacity)? else {
             return Ok(None);
         };
-        while self.0.frames.pop().is_some() {}
-        for &frame in &candidate.frames {
-            self.0.frames.push(frame).expect("validated queue capacity");
-        }
+        self.install_ready(candidate);
         Ok(Some(old))
     }
 }
 impl Drop for FrozenOutputQueue {
     fn drop(&mut self) {
-        self.0.operations.fetch_and(!FROZEN, Ordering::Release);
+        self.queue.operations.fetch_and(!FROZEN, Ordering::Release);
     }
 }
 
@@ -326,6 +434,22 @@ mod tests {
         sender.submit([0.5; 2]).unwrap();
         assert_eq!(receiver.recv().unwrap(), [0.5; 2]);
     }
+    #[test]
+    fn fade_out_tail_attenuates_only_the_requested_suffix() {
+        let (sender, receiver) = output_queue(4).unwrap();
+        for _ in 0..4 {
+            sender.submit([1.0, 1.0]).unwrap();
+        }
+        assert!(sender.fade_out(2).unwrap());
+        assert_eq!(receiver.recv().unwrap(), [1.0, 1.0]);
+        assert_eq!(receiver.recv().unwrap(), [1.0, 1.0]);
+        let faded = receiver.recv().unwrap();
+        assert!((faded[0] - 1.0).abs() < f32::EPSILON);
+        assert!((faded[1] - 1.0).abs() < f32::EPSILON);
+        let silent = receiver.recv().unwrap();
+        assert_eq!(silent, [0.0, 0.0]);
+    }
+
     #[test]
     fn in_flight_operation_defers_capture_and_cancel_does_not_discard_its_frame() {
         let (sender, receiver) = output_queue(2).unwrap();

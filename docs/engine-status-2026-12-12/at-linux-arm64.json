@@ -1,0 +1,138 @@
+[
+  {
+    "host": "player",
+    "game": "fields",
+    "buttons": [
+      "PODIUM  >",
+      "<  PLAY AGAIN",
+      "PODIUM  >"
+    ],
+    "clicks": 2,
+    "stop_and_restart": false,
+    "field_checks": {
+      "before": [
+        25,
+        20
+      ],
+      "changed": [
+        249,
+        249
+      ],
+      "selection": [
+        1,
+        4
+      ],
+      "result": "Pmt",
+      "text_width": [
+        37,
+        27
+      ]
+    }
+  },
+  {
+    "host": "editor",
+    "game": "fields",
+    "buttons": [
+      "PODIUM  >",
+      "<  PLAY AGAIN",
+      "PODIUM  >",
+      "PODIUM  >"
+    ],
+    "clicks": 2,
+    "stop_and_restart": true,
+    "field_checks": {
+      "before": [
+        23,
+        18
+      ],
+      "changed": [
+        249,
+        249
+      ],
+      "selection": [
+        1,
+        4
+      ],
+      "result": "Pmt",
+      "text_width": [
+        48,
+        35
+      ]
+    }
+  },
+  {
+    "host": "player",
+    "game": "sky-relay",
+    "buttons": [
+      "PODIUM  >",
+      "<  PLAY AGAIN",
+      "PODIUM  >"
+    ],
+    "clicks": 2,
+    "stop_and_restart": false,
+    "field_checks": null
+  },
+  {
+    "host": "editor",
+    "game": "sky-relay",
+    "buttons": [
+      "PODIUM  >",
+      "<  PLAY AGAIN",
+      "PODIUM  >",
+      "PODIUM  >"
+    ],
+    "clicks": 2,
+    "stop_and_restart": true,
+    "field_checks": null
+  },
+  {
+    "host": "player",
+    "game": "river-run",
+    "buttons": [
+      "LOOKOUT  >",
+      "<   CROSSING",
+      "LOOKOUT  >"
+    ],
+    "clicks": 2,
+    "stop_and_restart": false,
+    "field_checks": null
+  },
+  {
+    "host": "editor",
+    "game": "river-run",
+    "buttons": [
+      "LOOKOUT  >",
+      "<   CROSSING",
+      "LOOKOUT  >",
+      "LOOKOUT  >"
+    ],
+    "clicks": 2,
+    "stop_and_restart": true,
+    "field_checks": null
+  },
+  {
+    "host": "player",
+    "game": "atelier",
+    "buttons": [
+      "DETAIL   >",
+      "<   GALLERY",
+      "DETAIL   >"
+    ],
+    "clicks": 2,
+    "stop_and_restart": false,
+    "field_checks": null
+  },
+  {
+    "host": "editor",
+    "game": "atelier",
+    "buttons": [
+      "DETAIL   >",
+      "<   GALLERY",
+      "DETAIL   >",
+      "DETAIL   >"
+    ],
+    "clicks": 2,
+    "stop_and_restart": true,
+    "field_checks": null
+  }
+]

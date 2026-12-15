@@ -198,7 +198,14 @@ impl<'a> RenderGraph<'a> {
                     });
                 }
                 RenderGraphNode::VoxelWorld { renderer, clear } => {
-                    renderer.encode_resident_voxels_to_targets(encoder, color, depth, *clear);
+                    renderer.encode_resident_voxels_to_targets(
+                        encoder,
+                        color,
+                        depth,
+                        *clear,
+                        renderer.resident_voxel_timestamps(),
+                        renderer.vegetation_timestamps(),
+                    );
                 }
                 RenderGraphNode::Scene {
                     scene,

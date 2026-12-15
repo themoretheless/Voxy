@@ -78,9 +78,8 @@ impl RootRigidFadePlan {
                 )
             })
             .transpose()?;
-        let fade = self
-            .wall_seconds
-            .min((transition.duration - transition.elapsed).max(0.));
+        let progress = transition.progress(self.wall_seconds);
+        let fade = progress.active;
         if fade == 0. {
             return RootRigidCertifiedFadeInterval::integrate_sources(
                 None,
@@ -94,7 +93,7 @@ impl RootRigidFadePlan {
         }
         let weights = [
             transition.elapsed / transition.duration,
-            (transition.elapsed + fade) / transition.duration,
+            progress.elapsed / transition.duration,
         ];
         RootRigidCertifiedFadeInterval::integrate_sources_with_completion(
             source,
@@ -241,6 +240,7 @@ impl RootRigidFadePlan {
                     && Arc::ptr_eq(&a.source_curve, &b.source_curve)
                     && a.source_time == b.source_time
                     && a.elapsed == b.elapsed
+                    && a.elapsed_residual == b.elapsed_residual
                     && a.duration == b.duration
                     && match (&a.source_pose, &b.source_pose) {
                         (None, None) => true,
@@ -449,7 +449,8 @@ impl Animator {
             return Err(AnimationError::RootRigidBudget);
         }
         let wall = dt;
-        let fade = wall.min((transition.duration - transition.elapsed).max(0.));
+        let progress = transition.progress(wall);
+        let fade = progress.active;
         let start = self.current.phase(self.time);
         let delta = fade * f64::from(self.speed);
         let fade_end = start + delta;
@@ -492,7 +493,7 @@ impl Animator {
             tail_factor,
             weights: [
                 transition.elapsed / transition.duration,
-                (transition.elapsed + fade) / transition.duration,
+                progress.elapsed / transition.duration,
             ],
             fade_wall_seconds: fade,
             tail_wall_seconds: wall - fade,

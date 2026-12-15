@@ -994,6 +994,7 @@ fn deferred_prefab_audio_and_import_settings_are_admitted_before_build()
             spatial: false,
             near: 0.,
             far: 10.,
+            reverb_send: 1.0,
         })?;
     std::fs::write(root.join("leaf.prefab"), serde_json::to_vec(&leaf)?)?;
     let settings =

@@ -1,9 +1,10 @@
 //! Offscreen SceneRenderer capture and live editor window capture bridge tools.
 
-use super::state::{EngineState, HeadlessGpu, RenderedFrame, ToolOutcome};
+use super::state::{EngineState, HeadlessGpu, RenderedFrame, ToolOutcome, read_bounded};
 use crate::live_bridge::{
-    CaptureReceipt, CaptureRequest, LiveCommandPayload, LiveCommandReply, LiveCommandRequest,
-    create_target_tex, encode_texture_to_png, live_dir_for_project, read_status,
+    CaptureReply, CaptureRequest, LiveCommandPayload, LiveCommandReply, LiveCommandRequest,
+    MAX_CAPTURE_BYTES, MAX_STATUS_BYTES, create_target_tex, encode_texture_to_png,
+    live_dir_for_project, read_status,
 };
 use crate::{App, EditorCamera, Graphics};
 use serde::Deserialize;
@@ -47,7 +48,7 @@ pub(crate) fn tool_defs() -> Vec<ToolDef> {
         .with_annotations(ro.clone()),
         ToolDef::new(
             "editor_window_capture",
-            "Capture a live PNG frame directly from a running voxy_editor interactive/game window.",
+            "Capture a PNG from the live editor. Omit both dimensions to fit the viewport within 2048 px. Give one dimension to scale proportionally or both to set the output aspect ratio.",
             json!({
                 "type": "object",
                 "properties": {
@@ -62,14 +63,14 @@ pub(crate) fn tool_defs() -> Vec<ToolDef> {
         .with_annotations(ro),
         ToolDef::new(
             "editor_window_command",
-            "Execute an interactive command inside a running live voxy_editor window (`select`, `focus_bounds`, `set_camera`, `set_gizmo`, `set_split_view`, `reload_scene`, `save_scene`, `apply_prefab`, `toggle_profiler`, `undo`, `redo`, `set_play`) and wait for frame acknowledgement.",
+            "Execute a command inside a running voxy_editor window. Use set_play_paused during Play and step_play to advance a paused scene by one fixed tick. Returns the current tick and selected local translation for Play commands.",
             json!({
                 "type": "object",
                 "properties": {
                     "live_dir": { "type": "string" },
                     "command": {
                         "type": "object",
-                        "description": "Tagged command object with `action` in [select, focus_bounds, set_camera, set_gizmo, set_split_view, reload_scene, save_scene, apply_prefab, toggle_profiler, undo, redo, set_play].",
+                        "description": "Pass paused to set_play_paused. Pass expected_tick to step_play to reject stale or duplicate steps.",
                         "properties": {
                             "action": {
                                 "type": "string",
@@ -85,7 +86,9 @@ pub(crate) fn tool_defs() -> Vec<ToolDef> {
                                     "toggle_profiler",
                                     "undo",
                                     "redo",
-                                    "set_play"
+                                    "set_play",
+                                    "set_play_paused",
+                                    "step_play"
                                 ]
                             },
                             "object_ids": { "type": "array", "items": { "type": "string" } },
@@ -97,7 +100,9 @@ pub(crate) fn tool_defs() -> Vec<ToolDef> {
                             "scale_step": { "type": "number" },
                             "enabled": { "type": "boolean" },
                             "scene_path": { "type": "string" },
-                            "playing": { "type": "boolean" }
+                            "playing": { "type": "boolean" },
+                            "paused": { "type": "boolean" },
+                            "expected_tick": { "type": "integer", "minimum": 0 }
                         },
                         "required": ["action"]
                     },
@@ -344,6 +349,11 @@ pub(crate) fn live_status_json(dir: &std::path::Path) -> Value {
     }
 }
 
+fn live_request_id(kind: &str) -> Result<String, String> {
+    let nonce = getrandom::u64().map_err(|e| e.to_string())?;
+    Ok(format!("{kind}-{}-{nonce:016x}", std::process::id()))
+}
+
 fn editor_window_capture(
     state: &mut EngineState,
     ctx: &RequestContext,
@@ -375,8 +385,7 @@ fn editor_window_capture(
             dir.display()
         ));
     }
-    state.capture_seq += 1;
-    let request_id = format!("mcp-{}-{}", std::process::id(), state.capture_seq);
+    let request_id = live_request_id("mcp")?;
     let req_dir = dir.join("requests");
     let cap_dir = dir.join("captures");
     fs::create_dir_all(&req_dir).map_err(|e| e.to_string())?;
@@ -397,15 +406,18 @@ fn editor_window_capture(
             let _ = fs::remove_file(&req_path);
             return Err("live window capture cancelled".to_owned());
         }
-        if meta_path.is_file() && png_path.is_file() {
-            let png = fs::read(&png_path).map_err(|e| e.to_string())?;
-            let meta_bytes = fs::read(&meta_path).map_err(|e| e.to_string())?;
-            // The capture files are consumed here and removed, so the receipt must not
-            // advertise a path that no longer exists; the PNG travels inline.
-            let _ = fs::remove_file(&png_path);
+        if meta_path.is_file() {
+            let bytes = read_bounded(&meta_path, MAX_STATUS_BYTES);
             let _ = fs::remove_file(&meta_path);
-            let receipt: CaptureReceipt =
-                serde_json::from_slice(&meta_bytes).map_err(|e| e.to_string())?;
+            let receipt = serde_json::from_slice::<CaptureReply>(&bytes?)
+                .map_err(|e| e.to_string())?
+                .into_frame(&request_id)?;
+            let png = read_bounded(&png_path, MAX_CAPTURE_BYTES);
+            let _ = fs::remove_file(&png_path);
+            let png = png?;
+            if blake3::hash(&png).to_hex().as_str() != receipt.blake3 {
+                return Err("live editor capture hash mismatch".into());
+            }
             let b64 = base64_encode(&png);
             state.latest_render = Some(RenderedFrame { png });
             return Ok(ToolOutcome::ok(json!({
@@ -449,7 +461,24 @@ fn editor_window_command(
         3000
     }
     let args: Args = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
-    let dir = resolve_live_dir(state, args.live_dir.as_deref())?;
+    send_live_command(
+        state,
+        ctx,
+        args.live_dir.as_deref(),
+        args.command,
+        args.timeout_ms,
+    )
+}
+
+pub(super) fn send_live_command(
+    state: &EngineState,
+    ctx: &RequestContext,
+    live_dir: Option<&str>,
+    command: LiveCommandPayload,
+    timeout_ms: u64,
+) -> Result<ToolOutcome, String> {
+    let inspect = matches!(command, LiveCommandPayload::UiInspect { .. });
+    let dir = resolve_live_dir(state, live_dir)?;
     let Some((_, fresh)) = read_status(&dir) else {
         return Err(format!(
             "no live voxy_editor window detected at {}",
@@ -462,35 +491,43 @@ fn editor_window_command(
             dir.display()
         ));
     }
-    state.capture_seq += 1;
-    let request_id = format!("cmd-{}-{}", std::process::id(), state.capture_seq);
+    let request_id = live_request_id("cmd")?;
     let cmd_dir = dir.join("commands");
     let rep_dir = dir.join("replies");
     fs::create_dir_all(&cmd_dir).map_err(|e| e.to_string())?;
     let cmd_path = cmd_dir.join(format!("{request_id}.cmd.json"));
     let body = serde_json::to_vec(&LiveCommandRequest {
         request_id: request_id.clone(),
-        command: args.command,
+        command,
     })
     .map_err(|e| e.to_string())?;
     voxy_assets::save_atomic_file(&cmd_path, &body, 64 * 1024).map_err(|e| e.to_string())?;
 
     let rep_path = rep_dir.join(format!("{request_id}.reply.json"));
-    let deadline = Instant::now() + Duration::from_millis(args.timeout_ms.clamp(100, 15000));
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms.clamp(100, 15000));
     loop {
         if ctx.is_cancelled() {
             let _ = fs::remove_file(&cmd_path);
             return Err("live window command cancelled".to_owned());
         }
         if rep_path.is_file() {
-            let rep_bytes = fs::read(&rep_path).map_err(|e| e.to_string())?;
+            let rep_bytes = read_bounded(&rep_path, MAX_STATUS_BYTES)?;
             let _ = fs::remove_file(&rep_path);
             let reply: LiveCommandReply =
                 serde_json::from_slice(&rep_bytes).map_err(|e| e.to_string())?;
+            if reply.request_id != request_id {
+                return Err("live command request ID mismatch".into());
+            }
             if !reply.ok {
                 return Err(reply
                     .error
                     .unwrap_or_else(|| "live editor command failed".to_owned()));
+            }
+            if inspect {
+                return reply
+                    .data
+                    .map(ToolOutcome::ok)
+                    .ok_or_else(|| "missing editor UI reply".to_owned());
             }
             return Ok(ToolOutcome::ok(json!({
                 "ok": true,

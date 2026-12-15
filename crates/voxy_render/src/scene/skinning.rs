@@ -507,8 +507,31 @@ impl SceneSkinner {
         encoder: &mut wgpu::CommandEncoder,
         poses: &[SceneSkinPose<'_>],
     ) -> Result<(), SceneSkinError> {
+        self.encode_prepared_poses_batch_timed(queue, encoder, poses, &mut None)
+    }
+
+    /// Start a frame measurement at the first nonempty skin batch. Later shadow
+    /// and scene passes complete the same pair, even across queue submissions.
+    /// # Errors
+    /// Rejects unsupported timestamps, duplicate instances or a foreign skinner
+    /// before changing the timer or any live palette.
+    pub fn encode_prepared_poses_batch_timed(
+        &self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        poses: &[SceneSkinPose<'_>],
+        timing: &mut Option<crate::FrameTimestamps<'_>>,
+    ) -> Result<(), SceneSkinError> {
         if poses.is_empty() {
             return Ok(());
+        }
+        if timing.is_some()
+            && !self
+                .device
+                .features()
+                .contains(wgpu::Features::TIMESTAMP_QUERY)
+        {
+            return Err(SceneSkinError::Unsupported);
         }
         for (index, pose) in poses.iter().enumerate() {
             if poses[..index]
@@ -529,8 +552,9 @@ impl SceneSkinner {
         }
         let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
             label: Some("scene skin pose batch"),
-            timestamp_writes: None,
+            timestamp_writes: timing.and_then(crate::FrameTimestamps::first_compute),
         });
+        *timing = timing.map(crate::FrameTimestamps::after_start);
         for pose in poses {
             let instance = pose.instance;
             pass.set_pipeline(self.pipeline_for(instance));

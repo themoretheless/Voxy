@@ -7,10 +7,13 @@ use serde_json::{Value, json};
 use voxy_render::SpriteBatch;
 use voxy_scene::{ComponentRegistry, ObjectId, SceneObject};
 
-pub(crate) fn seed_builtin_schema_defaults(registry: &mut ComponentRegistry) {
+pub(crate) fn seed_builtin_schema_defaults(
+    registry: &mut ComponentRegistry,
+) -> Result<(), voxy_scene::DocumentError> {
     for entry in crate::mcp::schemas::all_schemas() {
-        let _ = registry.set_schema_default(entry.schema, entry.sample);
+        registry.set_schema_default(entry.schema, entry.sample)?;
     }
+    Ok(())
 }
 
 pub(crate) fn schema_action_token(object_id: &ObjectId, schema: &str) -> [u8; 32] {
@@ -283,6 +286,12 @@ fn instantiate_schema_payload(
             .first()
             .ok_or("physics joint requires a second target object in the scene")?;
         val["target"] = json!(target.0);
+    } else if schema == "game.nav-mesh-link.v1" {
+        let target = other_ids
+            .first()
+            .ok_or("navigation mesh link requires a second object in the scene")?;
+        val["from"] = json!(target.0);
+        val["to"] = json!(owner_id.0);
     }
     Ok(val)
 }
@@ -409,6 +418,85 @@ mod tests {
             !app.authoring_document().unwrap().objects[app.selected]
                 .components
                 .contains_key("game.audio-listener.v1")
+        );
+        app.stop_workers().unwrap();
+        drop(app);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn registry_inspector_attaches_navmesh_link_with_existing_endpoints_and_removes() {
+        let dir = std::env::temp_dir().join(format!(
+            "voxy-univ-navmesh-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let project_file = crate::project::create(&dir.join("proj"), "Navmesh Inspector").unwrap();
+        let registry = crate::editor_component_registry().unwrap();
+        let mut app = App::from_project_with_registry(&project_file, registry.clone()).unwrap();
+        app.panel_action(Action::Duplicate).unwrap();
+        app.panel_action(Action::Duplicate).unwrap();
+        let document = app.authoring_document().unwrap();
+        assert_eq!(document.objects.len(), 2);
+        let owner_index = app.selected;
+        let other_index = 1 - owner_index;
+        let owner_id = document.objects[owner_index].id.clone();
+        let other_id = document.objects[other_index].id.clone();
+        let (owner_node, other_node) = (app.instances[owner_index], app.instances[other_index]);
+        for (node, x0) in [(owner_node, 0.0_f32), (other_node, 3.0_f32)] {
+            app.scene
+                .insert_component(
+                    node,
+                    voxy_gameplay::NavPolygonElement {
+                        vertices: vec![
+                            [x0, 0.0, 0.0],
+                            [x0 + 1.0, 0.0, 0.0],
+                            [x0 + 1.0, 0.0, 1.0],
+                            [x0, 0.0, 1.0],
+                        ],
+                    },
+                )
+                .unwrap();
+        }
+        app.commit_authoring().unwrap();
+        let error = instantiate_schema_payload(&registry, "game.nav-mesh-link.v1", &owner_id, &[])
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("requires a second object"),
+            "{error}"
+        );
+
+        let token = schema_action_token(&owner_id, "game.nav-mesh-link.v1");
+        let mut panels = Panels::with_registry(Arc::new(registry.clone())).unwrap();
+        let _page = find_registry_page(&mut app, &mut panels, token);
+        app.panel_action(Action::RegistryToggle(token)).unwrap();
+        let attached = app.authoring_document().unwrap();
+        let link = &attached.objects[owner_index].components["game.nav-mesh-link.v1"];
+        assert_eq!(link["from"], json!(other_id.0));
+        assert_eq!(link["to"], json!(owner_id.0));
+        assert_ne!(link["from"], link["to"]);
+        let loaded = attached.load(&registry, 8).unwrap();
+        let mesh =
+            voxy_gameplay::SceneNavMesh::build(&loaded.graph, |id| loaded.resolve(id)).unwrap();
+        assert_eq!(mesh.polygon_count(), 2);
+        assert_eq!(mesh.link_count(), 1);
+        assert_eq!(loaded.capture(&registry).unwrap(), attached);
+
+        app.panel_action(Action::RegistryToggle(token)).unwrap();
+        assert!(
+            !app.authoring_document().unwrap().objects[owner_index]
+                .components
+                .contains_key("game.nav-mesh-link.v1")
+        );
+        app.history_key(winit::keyboard::KeyCode::KeyZ).unwrap();
+        assert!(
+            app.authoring_document().unwrap().objects[owner_index]
+                .components
+                .contains_key("game.nav-mesh-link.v1")
         );
         app.stop_workers().unwrap();
         drop(app);

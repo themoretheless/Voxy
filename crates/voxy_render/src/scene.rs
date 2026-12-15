@@ -13,11 +13,22 @@ mod surface_light_transfer_tests;
 /// Default shader and the resource/vertex ABI for custom scene shaders.
 pub const DEFAULT_SCENE_SHADER: &str = include_str!("scene.wgsl");
 
+/// Authored tint and double-sided directional lighting shared across hosts.
+/// The shared 272-byte transform uniform carries authored RGB `light_color`
+/// at offset 256 for this Lambert/default material. PBR/point-light
+/// (`TEXTURED_POINT_LIGHT_SHADER`) and planar reflection shaders share the
+/// transform bind group layout but derive illumination from their own
+/// point-light, IBL or reflection terms, so they ignore `light_color`.
+pub const LAMBERT_SCENE_SHADER: &str = include_str!("scene/material.wgsl");
+
 use glam::Mat4;
 
 mod encode;
 mod geometry;
 mod instancing;
+mod lambert;
+#[cfg(test)]
+mod lambert_tests;
 mod resources;
 
 #[cfg(test)]
@@ -32,7 +43,10 @@ pub use resources::{
     SceneDepthMode, SceneGeometry, SceneShaderError, SceneTexture, SceneTransform, TextureFilter,
     TextureSampling, TextureWrap,
 };
-use resources::{UploadedGeometryBatch, geometry_sizes, managed_scene_indices, scene_memory_error};
+use resources::{
+    TRANSFORM_UNIFORM_BYTES, UploadedGeometryBatch, geometry_sizes, managed_scene_indices,
+    scene_memory_error,
+};
 
 #[derive(Debug)]
 struct PreparedScenePipelines {
@@ -63,6 +77,61 @@ pub struct PreparedSceneEnvironment {
     dfg: wgpu::Texture,
 }
 
+/// Bounded cache of converted UI label atlases. The conversion from a
+/// single-channel mask to RGBA is the expensive part of a label upload and
+/// the same entries repeat whenever only the label layout changes.
+#[derive(Debug, Default)]
+struct UiLabelRgbaCache {
+    entries: std::collections::HashMap<u64, std::sync::Arc<[u8]>>,
+    order: std::collections::VecDeque<u64>,
+}
+
+const UI_LABEL_RGBA_CACHE_LIMIT: usize = 32;
+
+/// Bounded cache of complete UI label draws (atlas texture and glyph mesh).
+/// Repeated labels with identical content reuse both GPU resources instead of
+/// allocating and uploading them again; the content key covers the mask,
+/// glyph placement and the label transform.
+#[derive(Debug, Default)]
+struct UiLabelDrawCache {
+    entries: std::collections::HashMap<u64, crate::UiTextDraw>,
+    order: std::collections::VecDeque<u64>,
+}
+
+const UI_LABEL_DRAW_CACHE_LIMIT: usize = 32;
+
+impl UiLabelDrawCache {
+    fn get(&self, key: u64) -> Option<crate::UiTextDraw> {
+        self.entries.get(&key).cloned()
+    }
+
+    fn insert(&mut self, key: u64, draw: crate::UiTextDraw) {
+        if self.entries.len() >= UI_LABEL_DRAW_CACHE_LIMIT
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.entries.remove(&oldest);
+        }
+        self.entries.insert(key, draw);
+        self.order.push_back(key);
+    }
+}
+
+impl UiLabelRgbaCache {
+    fn get(&self, key: u64) -> Option<std::sync::Arc<[u8]>> {
+        self.entries.get(&key).cloned()
+    }
+
+    fn insert(&mut self, key: u64, bytes: std::sync::Arc<[u8]>) {
+        if self.entries.len() >= UI_LABEL_RGBA_CACHE_LIMIT
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.entries.remove(&oldest);
+        }
+        self.entries.insert(key, bytes);
+        self.order.push_back(key);
+    }
+}
+
 #[derive(Debug)]
 pub struct SceneRenderer {
     identity: std::sync::Arc<()>,
@@ -87,6 +156,8 @@ pub struct SceneRenderer {
         wgpu::RenderPipeline,
         wgpu::RenderPipeline,
     )>,
+    ui_label_rgba: std::sync::Mutex<UiLabelRgbaCache>,
+    ui_label_draws: std::sync::Mutex<UiLabelDrawCache>,
 }
 
 impl SceneRenderer {
@@ -94,6 +165,12 @@ impl SceneRenderer {
     #[must_use]
     pub const fn color_format(&self) -> wgpu::TextureFormat {
         self.color_format
+    }
+
+    /// Whether this renderer has four-sample pipelines for the current shader.
+    #[must_use]
+    pub const fn supports_msaa4(&self) -> bool {
+        self.msaa_pipelines.is_some()
     }
 
     /// Whether depth comparisons use reversed-Z (`GreaterEqual`, clear `0.0`).
@@ -122,16 +199,30 @@ impl SceneRenderer {
 
     #[must_use]
     pub fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        Self::new_with_depth(device, format, false)
+        Self::new_builtin(device, format, false, DEFAULT_SCENE_SHADER, None)
     }
 
     /// Creates a scene renderer matching reversed-Z depth targets (`GreaterEqual`, clear `0.0`).
     #[must_use]
     pub fn new_reverse_z(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        Self::new_with_depth(device, format, true)
+        Self::new_builtin(device, format, true, DEFAULT_SCENE_SHADER, None)
     }
 
-    fn new_with_depth(device: &wgpu::Device, format: wgpu::TextureFormat, reverse_z: bool) -> Self {
+    /// Create a renderer with the same opaque material used by desktop Play.
+    /// The built-in pipeline can be created synchronously inside a browser
+    /// error scope, without first compiling and replacing the default shader.
+    #[must_use]
+    pub fn new_lambert(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
+        Self::new_builtin(device, format, false, LAMBERT_SCENE_SHADER, None)
+    }
+
+    fn new_builtin(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        reverse_z: bool,
+        source: &str,
+        shadow: Option<crate::shadow_visibility::ShadowBindings>,
+    ) -> Self {
         let transform_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene transform"),
             entries: &[wgpu::BindGroupLayoutEntry {
@@ -140,7 +231,7 @@ impl SceneRenderer {
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: false,
-                    min_binding_size: wgpu::BufferSize::new(256),
+                    min_binding_size: wgpu::BufferSize::new(TRANSFORM_UNIFORM_BYTES),
                 },
                 count: None,
             }],
@@ -168,19 +259,42 @@ impl SceneRenderer {
         });
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene shader"),
-            source: wgpu::ShaderSource::Wgsl(DEFAULT_SCENE_SHADER.into()),
+            source: wgpu::ShaderSource::Wgsl(source.into()),
         });
-        // Build initial pipelines before constructing the owner.
-        let mut renderer = Self::from_layouts(
-            device,
-            format,
+        let (solid_opaque_pipeline, world_pipeline, overlay_pipeline, transparent_pipeline) =
+            Self::create_shader_pipelines(
+                device,
+                format,
+                &transform_layout,
+                &texture_layout,
+                &shader,
+                1,
+                shadow.as_ref().map(|s| &s.layout),
+                None,
+                reverse_z,
+                source == DEFAULT_SCENE_SHADER,
+            );
+        Self {
+            identity: std::sync::Arc::new(()),
+            lighting_revision: 0,
+            device: device.clone(),
+            compute_memory_budget: crate::ComputeMemoryBudget::for_device(device),
+            reverse_z,
+            solid_opaque_pipeline,
+            world_pipeline,
+            overlay_pipeline,
+            transparent_pipeline,
             transform_layout,
             texture_layout,
-            &shader,
-            reverse_z,
-        );
-        DEFAULT_SCENE_SHADER.clone_into(&mut renderer.shader_source);
-        renderer
+            color_format: format,
+            shader_source: source.to_owned(),
+            shader_revision: 0,
+            shadow,
+            environment: None,
+            msaa_pipelines: None,
+            ui_label_rgba: std::sync::Mutex::new(UiLabelRgbaCache::default()),
+            ui_label_draws: std::sync::Mutex::new(UiLabelDrawCache::default()),
+        }
     }
 
     /// Creates both single-sample and four-sample presentation pipelines.
@@ -248,48 +362,6 @@ impl SceneRenderer {
         }
         self.msaa_pipelines = Some(pipelines);
         Ok(true)
-    }
-
-    fn from_layouts(
-        device: &wgpu::Device,
-        format: wgpu::TextureFormat,
-        transform_layout: wgpu::BindGroupLayout,
-        texture_layout: wgpu::BindGroupLayout,
-        shader: &wgpu::ShaderModule,
-        reverse_z: bool,
-    ) -> Self {
-        let (solid_opaque_pipeline, world_pipeline, overlay_pipeline, transparent_pipeline) =
-            Self::create_shader_pipelines(
-                device,
-                format,
-                &transform_layout,
-                &texture_layout,
-                shader,
-                1,
-                None,
-                None,
-                reverse_z,
-                true,
-            );
-        Self {
-            identity: std::sync::Arc::new(()),
-            lighting_revision: 0,
-            device: device.clone(),
-            compute_memory_budget: crate::ComputeMemoryBudget::for_device(device),
-            reverse_z,
-            solid_opaque_pipeline,
-            world_pipeline,
-            overlay_pipeline,
-            transparent_pipeline,
-            transform_layout,
-            texture_layout,
-            color_format: format,
-            shader_source: String::new(),
-            shader_revision: 0,
-            shadow: None,
-            environment: None,
-            msaa_pipelines: None,
-        }
     }
 
     /// Attach an opaque shadow map and atomically install textured GGX visibility shading.

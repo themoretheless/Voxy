@@ -86,6 +86,12 @@ impl ArchiveSceneRenderer {
             return Err(crate::ComputeError::Validation("invalid weather".into()));
         }
         if self.weather != weather {
+            if self.wind_casters
+                && (self.weather.wind != weather.wind
+                    || self.weather.wind_gust != weather.wind_gust)
+            {
+                self.shadow_ready = false;
+            }
             self.reset_temporal_history();
         }
         self.weather = weather;
@@ -127,7 +133,13 @@ impl ArchiveSceneRenderer {
 
     pub fn set_weather_time(&mut self, seconds: f32) {
         if seconds.is_finite() {
-            self.weather_time = seconds.rem_euclid(4096.);
+            let time = seconds.rem_euclid(4096.);
+            // A probe bake can leave the light depth at time zero. Invalidate
+            // it on the first live frame and on subsequent changes of pose.
+            if self.wind_casters && self.weather.wind != [0.; 2] && time != self.weather_time {
+                self.shadow_ready = false;
+            }
+            self.weather_time = time;
         }
     }
 

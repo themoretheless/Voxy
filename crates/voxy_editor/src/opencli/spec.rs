@@ -84,7 +84,7 @@ fn tools_cmd() -> OpenCliCommand {
         ),
         arguments: vec![pos_arg("query", 0, false, "Optional keyword filter")],
         options: vec![
-            str_opt("domain", &["d"], "Filter by domain (project, assets, scene, prefabs, play, package, render)", false),
+            str_opt("domain", &["d"], "Filter by domain (project, assets, scene, prefabs, play, ui, world, package, render)", false),
             flag_opt("dts", "Include compact TypeScript .d.ts SDK declarations"),
             flag_opt("rush", "Include embedded Rush host SDK reference"),
             flag_opt("schemas", "Include full JSON input/output schemas"),
@@ -93,7 +93,7 @@ fn tools_cmd() -> OpenCliCommand {
         ],
         examples: vec![
             "voxy tools scene --dts".to_owned(),
-            "voxy tools --domain render --schemas".to_owned(),
+            "voxy tools --domain ui --schemas".to_owned(),
         ],
         ..OpenCliCommand::default()
     }
@@ -113,7 +113,7 @@ fn call_cmd() -> OpenCliCommand {
         ],
         examples: vec![
             "voxy call project_validate --project examples_project".to_owned(),
-            "voxy call viewport_render_offscreen --project examples_project --set width=640 --set height=360 -o preview.png".to_owned(),
+            "voxy call scene_ui_inspect --project examples/reference-3d-action --set query.node_id=hud-advance-btn".to_owned(),
         ],
         ..OpenCliCommand::default()
     }
@@ -136,7 +136,7 @@ fn codemode_cmd() -> OpenCliCommand {
             str_opt("output", &["o"], "Write first forwarded image attachment to disk", false),
         ],
         examples: vec![
-            "voxy codemode --project p -e 'const s = await tools.scene_get(); return { count: s.objects.length };'".to_owned(),
+            "voxy codemode --project examples/reference-3d-action --read-only -e 'const ui = await tools.scene_ui_inspect(); return ui.nodes.map(node => node.id);'".to_owned(),
             "voxy codemode --project p --lang rush -e 'let info = mcp_call(\"project_info\", \"{}\"); { ok: true, info }'".to_owned(),
         ],
         ..OpenCliCommand::default()

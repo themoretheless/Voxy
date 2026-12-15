@@ -6,7 +6,10 @@ use crate::{
     ComputeDispatch, GraphicsOptions, SceneMesh, SceneRenderer, SceneVertex, SurfaceLightGeometry,
 };
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "CI Linux runners have no GPU adapter")]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "Linux adapter checks run via tools/test_linux_gpu.py"
+)]
 #[expect(
     clippy::too_many_lines,
     reason = "predates the function-size ratchet (docs/PLAN.md R1)"
@@ -173,7 +176,10 @@ fn gpu_material_transfer_preserves_geometry_and_rejected_light() {
 }
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "CI Linux runners have no GPU adapter")]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "Linux adapter checks run via tools/test_linux_gpu.py"
+)]
 #[expect(
     clippy::too_many_lines,
     reason = "predates the function-size ratchet (docs/PLAN.md R1)"

@@ -1,0 +1,288 @@
+{
+  "paused": {
+    "version": 1,
+    "pid": 31900,
+    "updatedAtUnixSeconds": 1797108092.4253864,
+    "frames": 21,
+    "playing": true,
+    "playPaused": true,
+    "selectedTranslation": [
+      0.11666667,
+      0.0,
+      0.0
+    ],
+    "simulationTicks": 14,
+    "viewportSize": [
+      1280,
+      800
+    ],
+    "colorFormat": "Bgra8UnormSrgb",
+    "projectPath": "/x11-test29w/Documents/My Rust Game/project.voxy",
+    "scenePath": "/x11-test29w/Documents/My Rust Game/main.scene.json",
+    "selectedObjectId": "triangle",
+    "selectedObjectIds": [
+      "triangle"
+    ],
+    "gizmoMode": "Translate",
+    "gizmoSnap": {
+      "enabled": false,
+      "space": "Displacement",
+      "translation_step": 0.25,
+      "angle_step_rad": 0.2617994,
+      "scale_step": 0.25
+    },
+    "splitView": false,
+    "panelsVisible": false,
+    "panelsReady": false,
+    "gridVisible": false,
+    "objectCount": 1,
+    "camera": {
+      "legacy": false,
+      "perspective": false,
+      "target": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "distance": 4.8,
+      "yaw": 0.0,
+      "pitch": 0.0
+    },
+    "frameAttribution": {
+      "framesRecorded": 21,
+      "dominantDomain": "render_submit",
+      "last": {
+        "assetIoPollUs": 22,
+        "physicsMotionUs": 0,
+        "animationUs": 1,
+        "triggersBehaviorsUs": 0,
+        "audioUs": 0,
+        "sceneExtractionUs": 10,
+        "uiLayoutUs": 26,
+        "renderSubmitUs": 49800,
+        "surfaceAcquireUs": 0,
+        "totalCpuUs": 49875
+      },
+      "mean": {
+        "assetIoPollUs": 90,
+        "physicsMotionUs": 5,
+        "animationUs": 2,
+        "triggersBehaviorsUs": 5,
+        "audioUs": 0,
+        "sceneExtractionUs": 9,
+        "uiLayoutUs": 306,
+        "renderSubmitUs": 27846,
+        "surfaceAcquireUs": 0,
+        "totalCpuUs": 28292
+      },
+      "p95": {
+        "assetIoPollUs": 250,
+        "physicsMotionUs": 12,
+        "animationUs": 4,
+        "triggersBehaviorsUs": 14,
+        "audioUs": 0,
+        "sceneExtractionUs": 13,
+        "uiLayoutUs": 1860,
+        "renderSubmitUs": 75630,
+        "surfaceAcquireUs": 0,
+        "totalCpuUs": 76019
+      },
+      "p99": {
+        "assetIoPollUs": 288,
+        "physicsMotionUs": 30,
+        "animationUs": 4,
+        "triggersBehaviorsUs": 17,
+        "audioUs": 0,
+        "sceneExtractionUs": 15,
+        "uiLayoutUs": 2920,
+        "renderSubmitUs": 161163,
+        "surfaceAcquireUs": 0,
+        "totalCpuUs": 161759
+      },
+      "max": {
+        "assetIoPollUs": 288,
+        "physicsMotionUs": 30,
+        "animationUs": 4,
+        "triggersBehaviorsUs": 17,
+        "audioUs": 0,
+        "sceneExtractionUs": 15,
+        "uiLayoutUs": 2920,
+        "renderSubmitUs": 161163,
+        "surfaceAcquireUs": 0,
+        "totalCpuUs": 161759
+      }
+    },
+    "profiler": {
+      "framesRecorded": 21,
+      "fpsX10": 353,
+      "dominantDomain": "render_submit",
+      "mean": {
+        "assetIoPollUs": 90,
+        "physicsMotionUs": 5,
+        "animationUs": 2,
+        "triggersBehaviorsUs": 5,
+        "audioUs": 0,
+        "sceneExtractionUs": 9,
+        "uiLayoutUs": 306,
+        "renderSubmitUs": 27846,
+        "surfaceAcquireUs": 0,
+        "totalCpuUs": 28292
+      },
+      "p95TotalUs": 76019,
+      "p99TotalUs": 161759,
+      "maxTotalUs": 161759,
+      "gpuGeometryLiveBytes": 153880,
+      "gpuGeometryBudgetBytes": 268435456,
+      "gpuImageLiveBytes": 0,
+      "gpuImageBudgetBytes": 268435456,
+      "gpuResidentModels": 1,
+      "sceneObjects": 1,
+      "renderInstances": 1,
+      "simulationTicks": 14,
+      "playPaused": true
+    }
+  },
+  "stepped": {
+    "version": 1,
+    "pid": 31900,
+    "updatedAtUnixSeconds": 1797108092.7270122,
+    "frames": 32,
+    "playing": true,
+    "playPaused": true,
+    "selectedTranslation": [
+      0.125,
+      0.0,
+      0.0
+    ],
+    "simulationTicks": 15,
+    "viewportSize": [
+      1280,
+      800
+    ],
+    "colorFormat": "Bgra8UnormSrgb",
+    "projectPath": "/x11-test29w/Documents/My Rust Game/project.voxy",
+    "scenePath": "/x11-test29w/Documents/My Rust Game/main.scene.json",
+    "selectedObjectId": "triangle",
+    "selectedObjectIds": [
+      "triangle"
+    ],
+    "gizmoMode": "Translate",
+    "gizmoSnap": {
+      "enabled": false,
+      "space": "Displacement",
+      "translation_step": 0.25,
+      "angle_step_rad": 0.2617994,
+      "scale_step": 0.25
+    },
+    "splitView": false,
+    "panelsVisible": false,
+    "panelsReady": false,
+    "gridVisible": false,
+    "objectCount": 1,
+    "camera": {
+      "legacy": false,
+      "perspective": false,
+      "target": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "distance": 4.8,
+      "yaw": 0.0,
+      "pitch": 0.0
+    },
+    "frameAttribution": {
+      "framesRecorded": 32,
+      "dominantDomain": "render_submit",
+      "last": {
+        "assetIoPollUs": 21,
+        "physicsMotionUs": 0,
+        "animationUs": 1,
+        "triggersBehaviorsUs": 0,
+        "audioUs": 0,
+        "sceneExtractionUs": 9,
+        "uiLayoutUs": 25,
+        "renderSubmitUs": 47628,
+        "surfaceAcquireUs": 0,
+        "totalCpuUs": 47756
+      },
+      "mean": {
+        "assetIoPollUs": 68,
+        "physicsMotionUs": 3,
+        "animationUs": 2,
+        "triggersBehaviorsUs": 4,
+        "audioUs": 0,
+        "sceneExtractionUs": 9,
+        "uiLayoutUs": 338,
+        "renderSubmitUs": 26834,
+        "surfaceAcquireUs": 0,
+        "totalCpuUs": 27285
+      },
+      "p95": {
+        "assetIoPollUs": 250,
+        "physicsMotionUs": 12,
+        "animationUs": 4,
+        "triggersBehaviorsUs": 14,
+        "audioUs": 0,
+        "sceneExtractionUs": 13,
+        "uiLayoutUs": 2746,
+        "renderSubmitUs": 75630,
+        "surfaceAcquireUs": 0,
+        "totalCpuUs": 76019
+      },
+      "p99": {
+        "assetIoPollUs": 288,
+        "physicsMotionUs": 30,
+        "animationUs": 20,
+        "triggersBehaviorsUs": 17,
+        "audioUs": 0,
+        "sceneExtractionUs": 15,
+        "uiLayoutUs": 2920,
+        "renderSubmitUs": 161163,
+        "surfaceAcquireUs": 0,
+        "totalCpuUs": 161759
+      },
+      "max": {
+        "assetIoPollUs": 288,
+        "physicsMotionUs": 30,
+        "animationUs": 20,
+        "triggersBehaviorsUs": 17,
+        "audioUs": 0,
+        "sceneExtractionUs": 15,
+        "uiLayoutUs": 2920,
+        "renderSubmitUs": 161163,
+        "surfaceAcquireUs": 0,
+        "totalCpuUs": 161759
+      }
+    },
+    "profiler": {
+      "framesRecorded": 32,
+      "fpsX10": 366,
+      "dominantDomain": "render_submit",
+      "mean": {
+        "assetIoPollUs": 68,
+        "physicsMotionUs": 3,
+        "animationUs": 2,
+        "triggersBehaviorsUs": 4,
+        "audioUs": 0,
+        "sceneExtractionUs": 9,
+        "uiLayoutUs": 338,
+        "renderSubmitUs": 26834,
+        "surfaceAcquireUs": 0,
+        "totalCpuUs": 27285
+      },
+      "p95TotalUs": 76019,
+      "p99TotalUs": 161759,
+      "maxTotalUs": 161759,
+      "gpuGeometryLiveBytes": 153880,
+      "gpuGeometryBudgetBytes": 268435456,
+      "gpuImageLiveBytes": 0,
+      "gpuImageBudgetBytes": 268435456,
+      "gpuResidentModels": 1,
+      "sceneObjects": 1,
+      "renderInstances": 1,
+      "simulationTicks": 15,
+      "playPaused": true
+    }
+  }
+}

@@ -147,6 +147,74 @@ class StdioClient:
         assert rc == 0, f"voxy_mcp exited {rc}: {self.proc.stderr.read()}"
 
 
+def test_prefab_save(client, project):
+    """The active non-startup scene, linked assets and crash journal form one transaction."""
+    host = project / "prefab_host.scene.json"
+    manifest = project / "assets.json"
+    prop = project / "prop.scene.json"
+    journal = host.with_name(host.name + ".voxy-autosave.json")
+    original_prop = prop.read_bytes()
+    original_manifest = manifest.read_bytes()
+    original_scene = host.read_bytes()
+    current = client.call("scene_get")["structuredContent"]
+    assert current["isPrefabComposed"] and current["scenePath"] == host.name
+    node = current["scene"]["objects"][0]["id"]
+    edit = {"expected_revision": current["revision"],
+            "edits": [{"op": "rename", "node_id": node, "name": "Custom prop"}]}
+    # A changed baseline cannot become an implicit local override.
+    prop.write_bytes(original_prop + b"\n")
+    client.call("scene_apply", edit, expect_error=True)
+    assert client.call("scene_get")["structuredContent"] == current
+    assert host.read_bytes() == original_scene and not journal.exists()
+    prop.write_bytes(original_prop)
+    # Removing a required dependency must roll back the manifest, also when
+    # only a non-startup scene references the asset.
+    client.call("asset_remove", {"asset": "prop"}, expect_error=True)
+    assert client.call("scene_get")["structuredContent"] == current
+    assert manifest.read_bytes() == original_manifest
+    manifest.write_bytes(original_manifest + b" ")
+    client.call("asset_register", {"asset": "second", "source": "arena.scene.json"}, expect_error=True)
+    assert manifest.read_bytes() == original_manifest + b" "
+    manifest.write_bytes(original_manifest)
+    edited = client.call("scene_apply", edit)["structuredContent"]
+    assert edited["dirty"] and journal.exists()
+    captured = journal.read_bytes()
+    for tool, args in [
+        ("asset_remove", {"asset": "arena"}),
+        ("project_update_descriptor", {"name": "Should not change"}),
+        ("prefab_instance_remove", {"id": "inst-1"}),
+        ("prefab_instance_apply", {"instance_id": "inst-2"}),
+    ]:
+        client.call(tool, args, expect_error=True)
+        assert client.call("scene_get")["structuredContent"] == edited
+    assert host.read_bytes() == original_scene and journal.read_bytes() == captured
+    assert manifest.read_bytes() == original_manifest and prop.read_bytes() == original_prop
+    prop.write_bytes(original_prop + b" ")
+    client.call("scene_save", {"expected_revision": edited["revision"]}, expect_error=True)
+    assert host.read_bytes() == original_scene and journal.read_bytes() == captured
+    prop.write_bytes(original_prop)
+    reopened = client.call("scene_open_file", {"scene_path": host.name})["structuredContent"]
+    assert reopened["hasAutosaveRecovery"]
+    recovered = client.call("scene_recover_autosave", {"action": "recover"})["structuredContent"]
+    assert recovered["scene"] == edited["scene"]
+    saved = client.call("scene_save", {"expected_revision": recovered["revision"]})["structuredContent"]
+    assert not saved["dirty"] and saved["isPrefabComposed"] and not journal.exists()
+    source = json.loads(host.read_bytes())
+    assert not source["objects"] and len(source["instances"]) == 2, source
+    assert prop.read_bytes() == original_prop
+    assert [o["name"] for o in saved["scene"]["objects"]] == ["Custom prop", "Prop Root"]
+    # The refreshed observation permits repeat saves, undo, redo and reopen.
+    for action in ("scene_undo", "scene_redo"):
+        rev = client.call(action, {"expected_revision": saved["revision"]})["structuredContent"]["revision"]
+        saved = client.call("scene_save", {"expected_revision": rev})["structuredContent"]
+        assert not saved["dirty"] and not journal.exists()
+    assert client.call("scene_open_file", {"scene_path": host.name})["structuredContent"]["scene"] == edited["scene"]
+    client.call("asset_remove", {"asset": "arena"})
+    assert client.call("scene_get")["structuredContent"]["scenePath"] == host.name
+    client.call("asset_register", {"asset": "arena", "source": "arena.scene.json"})
+    assert client.call("scene_get")["structuredContent"]["scene"] == edited["scene"]
+
+
 def test_stdio_full_suite(binary: Path, scratch: Path):
     client = StdioClient(binary, ["--page-size", "5"])
     try:
@@ -189,16 +257,16 @@ def test_stdio_full_suite(binary: Path, scratch: Path):
         client.call("asset_register", {"asset": "quad", "source": "quad.obj"})
         client.call("asset_register", {"asset": "prop", "source": "prop.scene.json"})
         listed = client.call("asset_list")["structuredContent"]["assets"]
-        assert {a["asset"] for a in listed} == {"quad", "prop"}
+        assert {a["asset"] for a in listed} == {"interface", "quad", "prop"}
         client.call("asset_register", {"asset": "arena", "source": "arena.scene.json"})
         inspected = client.call("asset_inspect", {"asset": "quad"})["structuredContent"]
         assert inspected["exists"] and inspected["model"]["vertices"] == 4 and inspected["model"]["indices"] == 6, inspected
         client.call("project_update_descriptor", {"name": "E2E Updated"})
         assert client.call("project_validate")["structuredContent"]["valid"] is True
 
-        # 4. Component schemas (all 30), resources, templates, completions, prompts
+        # 4. Component schemas (all built-ins), resources, templates, completions, prompts
         schemas = client.call("component_schemas")["structuredContent"]
-        assert schemas["count"] == 30, schemas
+        assert schemas["count"] == 74, schemas
         tpl_read = client.request("resources/read", {"uri": "voxy://schemas/component/game.character.v1"})["result"]
         assert "game.character.v1" in tpl_read["contents"][0]["text"]
         comp = client.request("completion/complete", {
@@ -250,6 +318,23 @@ def test_stdio_full_suite(binary: Path, scratch: Path):
         saved = client.call("scene_save", {"expected_revision": rev})["structuredContent"]
         assert saved["dirty"] is False
 
+        # A second editor won the race. Reject the transaction, including the
+        # in-memory history, without touching the other instance's bytes.
+        journal = proj_dir / "main.scene.json.voxy-autosave.json"
+        disk_scene = proj_dir / "main.scene.json"
+        before = client.call("scene_get")["structuredContent"]
+        disk_bytes = disk_scene.read_bytes()
+        assert not journal.exists()
+        journal.write_bytes(b"another editor")
+        client.call("scene_apply", {
+            "expected_revision": rev,
+            "edits": [{"op": "rename", "node_id": "hero", "name": "Cannot Publish"}],
+        }, expect_error=True)
+        client.call("scene_save", {"expected_revision": rev}, expect_error=True)
+        assert journal.read_bytes() == b"another editor" and disk_scene.read_bytes() == disk_bytes
+        assert client.call("scene_get")["structuredContent"] == before
+        journal.unlink()
+
         # Crash recovery via MCP autosave sidecar across project reopen
         client.call("scene_apply", {
             "expected_revision": rev,
@@ -258,6 +343,23 @@ def test_stdio_full_suite(binary: Path, scratch: Path):
         reopened = client.call("project_open", {"path": str(proj_dir / "project.voxy")})["structuredContent"]
         assert reopened["hasAutosaveRecovery"] is True, reopened
         assert client.call("scene_get")["structuredContent"]["hasAutosaveRecovery"] is True
+        before = client.call("scene_get")["structuredContent"]
+        original = journal.read_bytes()
+        client.call("scene_apply", {
+            "expected_revision": before["revision"],
+            "edits": [{"op": "rename", "node_id": "hero", "name": "Cannot Publish"}],
+        }, expect_error=True)
+        client.call("scene_save", {"expected_revision": before["revision"]}, expect_error=True)
+        journal.write_bytes(original + b" ")
+        client.call("scene_recover_autosave", {"action": "discard"}, expect_error=True)
+        client.call("scene_recover_autosave", {"action": "recover"}, expect_error=True)
+        assert journal.read_bytes() == original + b" "
+        journal.write_bytes(original)
+        disk_scene.write_bytes(disk_bytes + b" ")
+        client.call("scene_recover_autosave", {"action": "recover"}, expect_error=True)
+        assert client.call("scene_get")["structuredContent"] == before
+        assert journal.read_bytes() == original and disk_scene.read_bytes() == disk_bytes + b" "
+        disk_scene.write_bytes(disk_bytes)
         recovered = client.call("scene_recover_autosave", {"action": "recover"})["structuredContent"]
         assert any(o["name"] == "Unsaved Hero Crash" for o in recovered["scene"]["objects"]), recovered
         rev = client.call("scene_undo", {"expected_revision": recovered["revision"]})["structuredContent"]["revision"]
@@ -277,6 +379,7 @@ def test_stdio_full_suite(binary: Path, scratch: Path):
         assert all(o["translation"] == [3.0, 0.0, 0.0] for o in prefab_state["expanded"]["objects"]), prefab_state
         client.call("prefab_override_set", {"instance_id": "inst-2", "target_id": "prop-root", "override": {"translation": [5.0, 0.0, 0.0]}})
         client.call("prefab_override_clear", {"instance_id": "inst-2", "target_id": "prop-root"})
+        test_prefab_save(client, proj_dir)
         client.call("prefab_instance_remove", {"id": "inst-1"})
         client.call("prefab_instance_remove", {"id": "inst-2"})
         # Switch back to main.scene.json for Play / Export / Render
@@ -528,7 +631,7 @@ def test_codemode_and_opencli_suite(binary: Path, scratch: Path):
                 return { name: info.name, count: schemas.count };
             """,
         })["structuredContent"]
-        assert exec_ts["result"]["name"] == "CodeMode E2E" and exec_ts["result"]["count"] == 30, exec_ts
+        assert exec_ts["result"]["name"] == "CodeMode E2E" and exec_ts["result"]["count"] == 74, exec_ts
 
         exec_rush = client.call("voxy_code_execute", {
             "language": "rush",

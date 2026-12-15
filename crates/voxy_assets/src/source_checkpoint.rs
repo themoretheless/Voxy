@@ -1,10 +1,13 @@
-//! Exact source invalidation index, including failed-attempt dependencies.
+//! Exact source invalidation index, including failed attempts and absent optional watches.
 use super::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceReadsCheckpoint {
     pub output: AssetId,
     pub published: Vec<AssetId>,
     pub attempted: Vec<AssetId>,
+    /// Absent optional probes watched for creation. Version 1 checkpoints folded
+    /// these into `attempted`; version 2 persists them separately.
+    pub optional: Vec<AssetId>,
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SourceDependenciesCheckpoint {
@@ -17,7 +20,7 @@ impl SourceDependencies {
     #[must_use]
     pub fn checkpoint(&self) -> SourceDependenciesCheckpoint {
         SourceDependenciesCheckpoint {
-            version: 1,
+            version: 2,
             max_outputs: self.max_outputs,
             max_edges: self.max_edges,
             outputs: self
@@ -27,6 +30,7 @@ impl SourceDependencies {
                     output: output.clone(),
                     published: reads.published.iter().cloned().collect(),
                     attempted: reads.attempted.iter().cloned().collect(),
+                    optional: reads.optional.iter().cloned().collect(),
                 })
                 .collect(),
         }
@@ -34,6 +38,9 @@ impl SourceDependencies {
 }
 impl SourceDependenciesCheckpoint {
     /// Rebuilds a staged invalidation index without changing any live owner.
+    /// Version 1 predates explicit optional-watch storage: its absent optional
+    /// probes remain folded in `attempted` and are replaced by the next failed
+    /// record (legacy behavior). Version 2 preserves optional watches separately.
     /// # Errors
     /// Rejects versions, duplicate/empty IDs and aggregate policy limits.
     pub fn prepare(
@@ -47,7 +54,7 @@ impl SourceDependenciesCheckpoint {
         {
             return Err(DependencyError::Capacity);
         }
-        if self.version != 1 {
+        if !matches!(self.version, 1 | 2) {
             return Err(DependencyError::InvalidId);
         }
         let mut index = SourceDependencies::new(self.max_outputs, self.max_edges);
@@ -68,6 +75,7 @@ impl SourceDependenciesCheckpoint {
             let reads = Reads {
                 published: collect(&saved.published)?,
                 attempted: collect(&saved.attempted)?,
+                optional: collect(&saved.optional)?,
             };
             edges = edges
                 .checked_add(reads.count())
@@ -142,5 +150,117 @@ mod tests {
         let mut bad = saved;
         bad.max_edges = 1;
         assert!(bad.prepare(2, 4).is_err());
+    }
+    #[test]
+    fn optional_watches_survive_round_trip_failed_records_and_later_creation() {
+        let output = AssetId("mesh".into());
+        let model = AssetId("mesh.gltf".into());
+        let sidecar = AssetId("mesh.gltf.import.json".into());
+        let mut watched = ImportInputs::new(2, 4);
+        watched.read(model.clone(), |_, _| Ok(vec![1])).unwrap();
+        watched
+            .probe_optional(sidecar.clone(), |_, _| Ok(None))
+            .unwrap();
+        let mut original = SourceDependencies::new(1, 4);
+        original
+            .record(output.clone(), &watched, ImportOutcome::Published)
+            .unwrap();
+        let saved = original.checkpoint();
+        assert_eq!(saved.version, 2);
+        assert_eq!(saved.outputs[0].published, vec![model.clone()]);
+        assert!(saved.outputs[0].attempted.is_empty());
+        assert_eq!(saved.outputs[0].optional, vec![sidecar.clone()]);
+        let mut restored = saved.prepare(1, 4).unwrap();
+        assert_eq!(restored.source_ids(), original.source_ids());
+        assert_eq!(restored.affected([sidecar.clone()]), vec![output.clone()]);
+        // A failed attempt that never probes the sidecar must retain the optional watch.
+        let mut failed = ImportInputs::new(2, 4);
+        let _ = failed.read(model.clone(), |_, _| Err("unreadable".into()));
+        original
+            .record(output.clone(), &failed, ImportOutcome::Failed)
+            .unwrap();
+        restored
+            .record(output.clone(), &failed, ImportOutcome::Failed)
+            .unwrap();
+        for index in [&original, &restored] {
+            assert_eq!(index.source_ids(), vec![model.clone(), sidecar.clone()]);
+            assert_eq!(index.affected([sidecar.clone()]), vec![output.clone()]);
+            assert_eq!(index.affected([model.clone()]), vec![output.clone()]);
+        }
+        assert_eq!(original.checkpoint(), restored.checkpoint());
+        // Creating the sidecar later invalidates through the restored watch.
+        let mut created = ImportInputs::new(2, 4);
+        created.read(model.clone(), |_, _| Ok(vec![1])).unwrap();
+        created.read(sidecar.clone(), |_, _| Ok(vec![2])).unwrap();
+        original
+            .record(output.clone(), &created, ImportOutcome::Published)
+            .unwrap();
+        restored
+            .record(output.clone(), &created, ImportOutcome::Published)
+            .unwrap();
+        for index in [&original, &restored] {
+            assert_eq!(index.affected([sidecar.clone()]), vec![output.clone()]);
+            assert!(index.checkpoint().outputs[0].optional.is_empty());
+        }
+        assert_eq!(original.checkpoint(), restored.checkpoint());
+    }
+    #[test]
+    fn legacy_version_one_checkpoint_keeps_folded_attempted_watch_behavior() {
+        let output = AssetId("mesh".into());
+        let model = AssetId("mesh.gltf".into());
+        let sidecar = AssetId("mesh.gltf.import.json".into());
+        let legacy = SourceDependenciesCheckpoint {
+            version: 1,
+            max_outputs: 1,
+            max_edges: 4,
+            outputs: vec![SourceReadsCheckpoint {
+                output: output.clone(),
+                published: vec![model.clone()],
+                attempted: vec![sidecar.clone()],
+                optional: Vec::new(),
+            }],
+        };
+        let mut restored = legacy.prepare(1, 4).unwrap();
+        assert_eq!(restored.source_ids(), vec![model.clone(), sidecar.clone()]);
+        assert_eq!(restored.affected([sidecar.clone()]), vec![output.clone()]);
+        // Legacy version 1 folded watches are replaced by the next failed record.
+        let mut failed = ImportInputs::new(1, 4);
+        let _ = failed.read(model, |_, _| Err("missing".into()));
+        restored
+            .record(output, &failed, ImportOutcome::Failed)
+            .unwrap();
+        assert!(restored.affected([sidecar]).is_empty());
+    }
+    #[test]
+    fn checkpoint_optional_ids_obey_identity_and_edge_budgets() {
+        let output = AssetId("mesh".into());
+        let model = AssetId("mesh.gltf".into());
+        let sidecar = AssetId("mesh.gltf.import.json".into());
+        let mut watched = ImportInputs::new(2, 4);
+        watched.read(model, |_, _| Ok(vec![1])).unwrap();
+        watched
+            .probe_optional(sidecar.clone(), |_, _| Ok(None))
+            .unwrap();
+        let mut index = SourceDependencies::new(1, 4);
+        index
+            .record(output, &watched, ImportOutcome::Published)
+            .unwrap();
+        let saved = index.checkpoint();
+        assert!(saved.prepare(1, 1).is_err());
+        let mut tight = saved.clone();
+        tight.max_edges = 1;
+        assert!(matches!(
+            tight.prepare(1, 4),
+            Err(DependencyError::Capacity)
+        ));
+        let mut duplicate = saved.clone();
+        duplicate.outputs[0].optional.push(sidecar);
+        assert!(duplicate.prepare(1, 4).is_err());
+        let mut empty = saved.clone();
+        empty.outputs[0].optional.push(AssetId(String::new()));
+        assert!(empty.prepare(1, 4).is_err());
+        let mut wrong_version = saved;
+        wrong_version.version = 3;
+        assert!(wrong_version.prepare(1, 4).is_err());
     }
 }

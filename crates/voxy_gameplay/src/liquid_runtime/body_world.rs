@@ -1,3 +1,4 @@
+mod central;
 use super::*;
 
 impl SceneBodyWorld {
@@ -397,7 +398,7 @@ impl physics::liquid::LiquidBodyWorld for SceneBodyWorld {
                         },
                         spin: None,
                     };
-                    let contacts = contact_patch_points_with_error(
+                    let mut contacts = contact_patch_points_with_error(
                         &[*shape],
                         body,
                         &[wall.shape],
@@ -407,6 +408,9 @@ impl physics::liquid::LiquidBodyWorld for SceneBodyWorld {
                         budget,
                         error_m,
                     )?;
+                    if error_m > 0. {
+                        central::add_central_support(body, &mut contacts);
+                    }
                     let plane =
                         rigid_support::plane(*body, *shape, None, wall.shape, axis, normal)?;
                     let patch = rigid_support::attach(contacts, plane);
@@ -686,7 +690,7 @@ impl physics::liquid::LiquidBodyWorld for SceneBodyWorld {
             },
             spin: None,
         };
-        contact_patch_points(
+        let mut contacts = contact_patch_points(
             &[*shape],
             body,
             &[wall_shape],
@@ -694,7 +698,9 @@ impl physics::liquid::LiquidBodyWorld for SceneBodyWorld {
             witness,
             normal,
             budget,
-        )
+        )?;
+        central::add_central_contact(body, &mut contacts);
+        Ok(contacts)
     }
     fn rigid_pair_supports(
         &self,
@@ -1338,6 +1344,13 @@ fn support_point_motion(
             first, shape, second, obstacle, geometry, loads, rates,
         ) {
             Ok(motion) => Ok(Some(motion)),
+            Err(Error::CollisionBackend)
+                if second.is_none()
+                    && rigid_support::fixed_edge::branch(first, shape, obstacle, geometry)
+                        .is_some() =>
+            {
+                Ok(Some(rigid_support::fixed_edge::STATIONARY))
+            }
             // A clipped-vertex kink has no unique derivative. The existing
             // common-point model is still available, but must independently
             // prove whole-interval ownership; no arbitrary vertex is chosen.

@@ -1,0 +1,219 @@
+--- a/crates/voxy_scene/src/document.rs
++++ b/crates/voxy_scene/src/document.rs
+@@ -5,9 +5,8 @@
+ use serde_json::Value;
+ use std::{
+     any::TypeId,
+-    borrow::Cow,
+     collections::{BTreeMap, HashMap, HashSet},
+-    sync::{Arc, OnceLock},
++    sync::Arc,
+ };
+ 
+ #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq, Ord, PartialOrd, Hash)]
+@@ -808,7 +807,6 @@
+         SceneCheckpointView {
+             graph: &self.graph,
+             ids: std::borrow::Cow::Borrowed(&self.ids),
+-            reverse: OnceLock::new(),
+             mirror: None,
+         }
+     }
+@@ -819,9 +817,6 @@
+ pub struct SceneCheckpointView<'a> {
+     pub graph: &'a SceneGraph,
+     pub(crate) ids: std::borrow::Cow<'a, BTreeMap<ObjectId, NodeId>>,
+-    // Durable IDs include retired objects. Never key on a bare slot, which
+-    // can be reused by a later generation of the same scene.
+-    reverse: OnceLock<HashMap<NodeId, Cow<'a, ObjectId>>>,
+     mirror: Option<ComponentMirror<'a>>,
+ }
+ #[derive(Debug)]
+@@ -836,12 +831,12 @@
+         bindings: impl IntoIterator<Item = (ObjectId, NodeId)>,
+     ) -> Result<Self, DocumentError> {
+         let mut ids = BTreeMap::new();
+-        let mut nodes = HashMap::with_capacity(graph.len());
++        let mut nodes = std::collections::HashSet::new();
+         for (id, node) in bindings {
+             if id.0.is_empty()
+                 || !graph.owns_handle(node)
+                 || (!graph.is_history_handle(node) && node.slot >= graph.slots.len())
+-                || nodes.insert(node, Cow::Owned(id.clone())).is_some()
++                || !nodes.insert(node)
+                 || ids.insert(id, node).is_some()
+             {
+                 return Err(DocumentError::Invalid(
+@@ -852,11 +847,10 @@
+         let view = Self {
+             graph,
+             ids: std::borrow::Cow::Owned(ids),
+-            reverse: OnceLock::from(nodes),
+             mirror: None,
+         };
+         for (node, _, _) in graph.nodes() {
+-            if !view.reverse_index().contains_key(&node) {
++            if view.identity(node).is_none() {
+                 return Err(DocumentError::Invalid(
+                     "unmapped live checkpoint object".into(),
+                 ));
+@@ -896,19 +890,6 @@
+         });
+         Ok(self)
+     }
+-    fn reverse_index(&self) -> &HashMap<NodeId, Cow<'a, ObjectId>> {
+-        self.reverse.get_or_init(|| match &self.ids {
+-            Cow::Borrowed(ids) => ids
+-                .iter()
+-                .map(|(id, node)| (*node, Cow::Borrowed(id)))
+-                .collect(),
+-            Cow::Owned(ids) => ids
+-                .iter()
+-                .map(|(id, node)| (*node, Cow::Owned(id.clone())))
+-                .collect(),
+-        })
+-    }
+-
+     pub fn resolve(&self, id: &ObjectId) -> Option<NodeId> {
+         self.ids
+             .get(id)
+@@ -917,14 +898,18 @@
+     }
+     pub fn identity(&self, node: NodeId) -> Option<&ObjectId> {
+         self.graph.node(node).ok()?;
+-        self.reverse_index().get(&node).map(AsRef::as_ref)
++        self.ids
++            .iter()
++            .find_map(|(id, candidate)| (*candidate == node).then_some(id))
+     }
+     /// Reserved identities include non-live history tokens. Gameplay must use resolve.
+     pub fn reserved_node(&self, id: &ObjectId) -> Option<NodeId> {
+         self.ids.get(id).copied()
+     }
+     pub fn reserved_identity(&self, node: NodeId) -> Option<&ObjectId> {
+-        self.reverse_index().get(&node).map(AsRef::as_ref)
++        self.ids
++            .iter()
++            .find_map(|(id, candidate)| (*candidate == node).then_some(id))
+     }
+     fn verified_mirror(&self) -> Result<Option<&ComponentMirror<'a>>, DocumentError> {
+         // The public graph field may have been rebound since validation.
+@@ -939,15 +924,18 @@
+     }
+     pub fn capture(&self, registry: &ComponentRegistry) -> Result<SceneDocument, DocumentError> {
+         let mirror = self.verified_mirror()?.map(|m| m.ty);
+-        // The identity map already traverses objects in canonical order.
+-        // History can reserve non-live IDs. Only emit live nodes and require
+-        // exact coverage so an unmapped spawn cannot silently disappear.
+-        let mut objects = Vec::with_capacity(self.graph.len());
+-        for (id, &node_id) in self.ids.iter() {
+-            let Ok(node) = self.graph.node(node_id) else {
+-                continue;
+-            };
+-            let local = node.local;
++        let reverse: HashMap<_, _> = self
++            .ids
++            .iter()
++            .map(|(id, node)| (*node, id.clone()))
++            .collect();
++        let mut objects = Vec::new();
++        for (node_id, local, parent) in self.graph.nodes() {
++            let id = reverse
++                .get(&node_id)
++                .ok_or_else(|| DocumentError::Invalid("unmapped live object".into()))?
++                .clone();
++            let node = self.graph.node(node_id)?;
+             let mut components = BTreeMap::new();
+             for (type_id, component) in &node.components {
+                 if Some(*type_id) == mirror {
+@@ -971,11 +959,11 @@
+                 components.insert(name.clone(), (codec.encode)(component)?);
+             }
+             objects.push(SceneObject {
+-                id: id.clone(),
+-                parent: node
+-                    .parent
++                id,
++                parent: parent
+                     .map(|p| {
+-                        self.identity(p)
++                        reverse
++                            .get(&p)
+                             .cloned()
+                             .ok_or_else(|| DocumentError::Invalid("unmapped parent".into()))
+                     })
+@@ -991,9 +979,7 @@
+                 components,
+             });
+         }
+-        if objects.len() != self.graph.len() {
+-            return Err(DocumentError::Invalid("unmapped live object".into()));
+-        }
++        objects.sort_by(|a, b| a.id.cmp(&b.id));
+         Ok(SceneDocument {
+             version: SceneDocument::CURRENT_VERSION,
+             objects,
+--- a/crates/voxy_scene/src/scene_simulation_checkpoint.rs
++++ b/crates/voxy_scene/src/scene_simulation_checkpoint.rs
+@@ -64,7 +64,8 @@
+             version: 1,
+             scene: scene.capture(registry)?,
+             allocation: scene.allocation_checkpoint(max_bytes)?,
+-            presentation: self.presentation_checkpoint_view(scene)?,
++            presentation: self
++                .presentation_checkpoint(scene.graph, |node| scene.identity(node).cloned())?,
+             behaviors: self.behavior_checkpoint(
+                 scene.graph,
+                 |node| scene.identity(node).cloned(),
+--- a/crates/voxy_scene/src/simulation_checkpoint.rs
++++ b/crates/voxy_scene/src/simulation_checkpoint.rs
+@@ -35,9 +35,10 @@
+         scene: &SceneGraph,
+         identify: impl Fn(NodeId) -> Option<ObjectId>,
+     ) -> Result<SimulationPresentationCheckpoint, SimulationError> {
++        let clock = self.clock_checkpoint(scene)?;
+         let mut ids: HashMap<NodeId, ObjectId> = HashMap::new();
+         let mut owners: HashMap<ObjectId, NodeId> = HashMap::new();
+-        self.capture_presentation(scene, |node| {
++        let mut identify = |node| {
+             if let Some(id) = ids.get(&node) {
+                 return Ok(id.clone());
+             }
+@@ -48,35 +49,13 @@
+             ids.insert(node, id.clone());
+             owners.insert(id.clone(), node);
+             Ok(id)
+-        })
+-    }
+-
+-    /// A validated checkpoint view already supplies unique, stable IDs for
+-    /// the whole snapshot. Reuse it for both interpolation samples.
+-    pub(super) fn presentation_checkpoint_view(
+-        &self,
+-        scene: &crate::SceneCheckpointView<'_>,
+-    ) -> Result<SimulationPresentationCheckpoint, SimulationError> {
+-        self.capture_presentation(scene.graph, |node| {
+-            scene
+-                .identity(node)
+-                .cloned()
+-                .ok_or(SimulationError::InvalidConfiguration)
+-        })
+-    }
+-
+-    fn capture_presentation(
+-        &self,
+-        scene: &SceneGraph,
+-        mut identify: impl FnMut(NodeId) -> Result<ObjectId, SimulationError>,
+-    ) -> Result<SimulationPresentationCheckpoint, SimulationError> {
+-        let clock = self.clock_checkpoint(scene)?;
++        };
+         fn capture(
+             scene: &SceneGraph,
+             poses: &PoseMap,
+             identify: &mut impl FnMut(NodeId) -> Result<ObjectId, SimulationError>,
+         ) -> Result<Vec<PoseWire>, SimulationError> {
+-            let mut output = Vec::with_capacity(poses.len().min(scene.len()));
++            let mut output = Vec::new();
+             for (&owner, pose) in poses {
+                 if scene.local(owner).is_err()
+                     || pose.parent.is_some_and(|p| scene.local(p).is_err())

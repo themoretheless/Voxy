@@ -28,10 +28,36 @@ fn wi_add_endpoint(a:f32,b:f32)->WorldInterval {
  let v=projection_add_scalar(a,b);if !wi_finite(v)||!wi_normal_or_zero(v)||v==0. {return wi_bad();}
  let lo=wi_down(v);let hi=wi_up(v);return WorldInterval(lo,hi,select(0u,1u,wi_normal_or_zero(lo)&&wi_normal_or_zero(hi)));
 }
+// Check source bits before arithmetic, including inputs with a stale validity flag.
+fn wi_admit(v:vec2<f32>)->vec2<bool> {
+ let m=bitcast<vec2<u32>>(v)&vec2<u32>(0x7fffffffu);
+ return (m==vec2<u32>(0u))|((m>=vec2<u32>(0x01000000u))&(m<vec2<u32>(0x7f000000u)));
+}
+// Each lane uses the same rounded operation as wi_add_endpoint. Zero
+// operands preserve the other operand (including signed zero). Exact
+// cancellation is zero; a nonzero sum flushed to zero is inconclusive.
 fn wi_add(a:WorldInterval,b:WorldInterval)->WorldInterval {
  if a.valid==0u||b.valid==0u {return wi_bad();}
- let low=wi_add_endpoint(a.lo,b.lo);let high=wi_add_endpoint(a.hi,b.hi);
- return WorldInterval(low.lo,high.hi,low.valid&high.valid);
+ let left=vec2<f32>(a.lo,a.hi);
+ let right=vec2<f32>(b.lo,b.hi);
+ let valid=wi_admit(left)&wi_admit(right);
+ let zero=vec2<f32>(0.);
+ let x=select(zero,left,valid);
+ let y=select(zero,right,valid);
+ let bits=bitcast<vec2<u32>>(fma(x,vec2<f32>(1.),y));
+ let m=bits&vec2<u32>(0x7fffffffu);
+ let trivial=(x==zero)|(y==zero)|(x== -y);
+ // Both outward neighbours must also pass wi_normal_bits, even though
+ // only the low bound of lane 0 and the high bound of lane 1 are used.
+ let interior=(m>vec2<u32>(0x01000000u))&(m<vec2<u32>(0x7effffffu));
+ let normal=(m>=vec2<u32>(0x01000000u))&(m<vec2<u32>(0x7f000000u));
+ let negative=bits>=vec2<u32>(0x80000000u);
+ // Moving down increments the bits of a negative float. Lane 1 moves up.
+ let increment=negative!=vec2<bool>(false,true);
+ let rounded=bitcast<vec2<f32>>(select(bits-vec2<u32>(1u),bits+vec2<u32>(1u),increment));
+ let exact=select(select(zero,x,y==zero),y,x==zero);
+ let v=select(select(zero,rounded,normal),exact,trivial);
+ return WorldInterval(v.x,v.y,select(0u,1u,all(valid&(trivial|interior))));
 }
 fn wi_sub(a:WorldInterval,b:WorldInterval)->WorldInterval {return wi_add(a,wi_neg(b));}
 fn wi_mul_endpoint(a:f32,b:f32)->WorldInterval {
@@ -40,10 +66,26 @@ fn wi_mul_endpoint(a:f32,b:f32)->WorldInterval {
  let v=projection_mul_scalar(a,b);if !wi_finite(v)||!wi_normal_or_zero(v)||v==0. {return wi_bad();}
  let lo=wi_down(v);let hi=wi_up(v);return WorldInterval(lo,hi,select(0u,1u,wi_normal_or_zero(lo)&&wi_normal_or_zero(hi)));
 }
+// Form the four corner products together. Outward rounding is monotone
+// on the admitted domain, so round just the minimum and maximum. A bad
+// corner invalidates the whole interval even when it is not an extremum.
 fn wi_mul(a:WorldInterval,b:WorldInterval)->WorldInterval {
  if a.valid==0u||b.valid==0u {return wi_bad();}
- let p=wi_mul_endpoint(a.lo,b.lo);let q=wi_mul_endpoint(a.lo,b.hi);let r=wi_mul_endpoint(a.hi,b.lo);let s=wi_mul_endpoint(a.hi,b.hi);
- return WorldInterval(min(min(p.lo,q.lo),min(r.lo,s.lo)),max(max(p.hi,q.hi),max(r.hi,s.hi)),p.valid&q.valid&r.valid&s.valid);
+ let left=vec2<f32>(a.lo,a.hi);
+ let right=vec2<f32>(b.lo,b.hi);
+ let valid=wi_admit(left).xxyy&wi_admit(right).xyxy;
+ let x=select(vec4<f32>(0.),left.xxyy,valid);
+ let y=select(vec4<f32>(0.),right.xyxy,valid);
+ let p=fma(x,y,vec4<f32>(0.));
+ let m=bitcast<vec4<u32>>(p)&vec4<u32>(0x7fffffffu);
+ let zero=(x==vec4<f32>(0.))|(y==vec4<f32>(0.));
+ let interior=(m>vec4<u32>(0x01000000u))&(m<vec4<u32>(0x7effffffu));
+ let normal=(m>=vec4<u32>(0x01000000u))&(m<vec4<u32>(0x7f000000u));
+ let v=select(vec4<f32>(0.),p,normal);
+ let lo=min(min(v.x,v.y),min(v.z,v.w));
+ let hi=max(max(v.x,v.y),max(v.z,v.w));
+ return WorldInterval(select(wi_down(lo),0.,lo==0.),select(wi_up(hi),0.,hi==0.),
+                      select(0u,1u,all(valid&(zero|interior))));
 }
 fn wi_pair(p:vec2<f32>)->WorldInterval {return wi_add(wi_scalar(p.x),wi_scalar(p.y));}
 fn wi_vec(p:WorldPair3)->WorldInterval3 {return WorldInterval3(wi_pair(p.x),wi_pair(p.y),wi_pair(p.z));}

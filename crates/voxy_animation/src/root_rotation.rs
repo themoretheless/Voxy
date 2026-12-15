@@ -2,6 +2,8 @@
 use super::{AnimationError, Interpolation, Playback, QuatKey};
 use glam::{DQuat, DVec3, DVec4, Quat, Vec4};
 use std::sync::Arc;
+mod arc_math;
+pub(crate) use arc_math::ArcMath;
 mod checkpoint;
 mod path_extract;
 pub(crate) use checkpoint::RootRotationCheckpoint;
@@ -19,16 +21,24 @@ pub const MAX_ROOT_ROTATION_SPANS: usize = 4096;
 #[derive(Clone, Debug)]
 enum Shape {
     Hold(DQuat),
-    Arc { from: DQuat, axis: DVec3 },
+    Arc {
+        from: DQuat,
+        axis: DVec3,
+        math: ArcMath,
+    },
     Cubic([DVec4; 4]),
-    Step { from: DQuat, axis: DVec3 },
+    Step {
+        from: DQuat,
+        axis: DVec3,
+        math: ArcMath,
+    },
 }
 impl Shape {
     fn sample(&self, u: f64) -> Result<DQuat, AnimationError> {
         match self {
             Self::Hold(q) => Ok(*q),
-            Self::Arc { from, axis } | Self::Step { from, axis } => {
-                Ok((*from * DQuat::from_scaled_axis(*axis * u)).normalize())
+            Self::Arc { from, axis, math } | Self::Step { from, axis, math } => {
+                Ok((*from * math.rotation(*axis * u)).normalize())
             }
             Self::Cubic(control) => unit(bezier(*control, u)),
         }
@@ -60,7 +70,7 @@ struct Curve {
 /// Immutable compiled channel. Clones share coefficients; paths preserve key
 /// order, loop turns, STEP events and the actual normalized cubic polynomial.
 #[derive(Clone, Debug)]
-pub struct RootRotationCurve(Arc<Curve>);
+pub struct RootRotationCurve(Arc<Curve>, ArcMath);
 
 /// A continuous span or one right-continuous STEP event. Orientations are
 /// right-multiplied increments from the requested interval's starting orientation.
@@ -90,7 +100,7 @@ impl RootRotationSpan {
                 words.push(0);
                 words.extend(q.to_array().map(f64::to_bits));
             }
-            Shape::Arc { from, axis } | Shape::Step { from, axis } => {
+            Shape::Arc { from, axis, .. } | Shape::Step { from, axis, .. } => {
                 words.push(if matches!(self.shape, Shape::Step { .. }) {
                     3
                 } else {
@@ -138,7 +148,7 @@ impl RootRotationSpan {
     pub(super) fn arc_velocity_inputs(&self) -> Option<(DQuat, DVec3, DQuat, DQuat)> {
         match &self.shape {
             Shape::Hold(from) => Some((*from, DVec3::ZERO, self.left, self.right)),
-            Shape::Arc { from, axis } => Some((*from, *axis, self.left, self.right)),
+            Shape::Arc { from, axis, .. } => Some((*from, *axis, self.left, self.right)),
             _ => None,
         }
     }
@@ -216,7 +226,11 @@ impl RootRotationSpan {
         Ok(Self {
             start,
             end,
-            shape: Shape::Arc { from, axis },
+            shape: Shape::Arc {
+                from,
+                axis,
+                math: ArcMath::Native,
+            },
             left: DQuat::IDENTITY,
             right: DQuat::IDENTITY,
             speed_bound: Some(speed),
@@ -265,7 +279,7 @@ impl RootRotationSpan {
         let velocity = match &self.shape {
             Shape::Step { .. } => return Ok(None),
             Shape::Hold(_) => DVec3::ZERO,
-            Shape::Arc { from, axis } => *from * *axis / dt,
+            Shape::Arc { from, axis, .. } => *from * *axis / dt,
             Shape::Cubic(control) => {
                 let value = bezier(*control, fraction);
                 let derivative = bezier_derivative(*control, fraction) / dt;
@@ -409,7 +423,7 @@ impl RootRotationSpan {
                 let value = normal.dot(*q * vector);
                 [value, value]
             }
-            Shape::Arc { from, axis } | Shape::Step { from, axis } => {
+            Shape::Arc { from, axis, .. } | Shape::Step { from, axis, .. } => {
                 let angle = axis.length();
                 if angle == 0. {
                     let value = normal.dot(*from * vector);
@@ -585,6 +599,7 @@ impl RootRotationCurve {
                     Interpolation::Linear => Shape::Arc {
                         from: value,
                         axis: log(value.conjugate() * double(next.value)),
+                        math: ArcMath::Native,
                     },
                     Interpolation::CubicSpline => {
                         let dt = f64::from(next.time) - f64::from(key.time);
@@ -639,19 +654,22 @@ impl RootRotationCurve {
             }
             Shape::Step { .. } => false,
         });
-        Ok(Self(Arc::new(Curve {
-            knots,
-            fallback,
-            duration: f64::from(duration),
-            playback,
-            mode,
-            origin,
-            cycle: (end * origin.conjugate()).normalize(),
-            constant,
-            source_constant,
-            key_normalization_error,
-            cubic_control_error,
-        })))
+        Ok(Self(
+            Arc::new(Curve {
+                knots,
+                fallback,
+                duration: f64::from(duration),
+                playback,
+                mode,
+                origin,
+                cycle: (end * origin.conjugate()).normalize(),
+                constant,
+                source_constant,
+                key_normalization_error,
+                cubic_control_error,
+            }),
+            ArcMath::Native,
+        ))
     }
 
     /// Exact authored orientation constancy, independent of rounded cache logs.
@@ -1166,7 +1184,7 @@ impl RootRotationCurve {
         let Some(to) = data.knots.get(upper) else {
             return Ok(from.value);
         };
-        from.shape
+        self.interval(from, to)
             .sample((time - from.time) / (to.time - from.time))
     }
 

@@ -7,7 +7,9 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const MAX_STATUS_BYTES: usize = 512 * 1024;
+pub(crate) const MAX_STATUS_BYTES: usize = 512 * 1024;
+// Captures are clamped to 2048² RGBA. Include overhead for incompressible PNG.
+pub(crate) const MAX_CAPTURE_BYTES: usize = 17 * 1024 * 1024;
 const STATUS_INTERVAL: Duration = Duration::from_millis(250);
 const STALE_AFTER_SECS: f64 = 3.0;
 
@@ -15,6 +17,7 @@ const STALE_AFTER_SECS: f64 = 3.0;
 pub(crate) struct LiveBridge {
     last_status_at: Option<Instant>,
     status_path: Option<PathBuf>,
+    pub(crate) ui_serial: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -25,12 +28,30 @@ pub struct LiveEditorStatus {
     pub updated_at_unix_seconds: f64,
     pub frames: u64,
     pub playing: bool,
+    #[serde(default)]
+    pub play_paused: bool,
+    #[serde(default)]
+    pub selected_translation: Option<[f32; 3]>,
     pub simulation_ticks: u64,
     pub viewport_size: [u32; 2],
     pub color_format: String,
     pub project_path: Option<String>,
     pub scene_path: Option<String>,
     pub selected_object_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inspected_object_id: Option<String>,
+    #[serde(default)]
+    pub game_ui_ready: bool,
+    #[serde(default)]
+    pub editing_ui: bool,
+    #[serde(default)]
+    pub ui_dragging: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ui_selection_rect: Option<[f32; 4]>,
+    #[serde(default)]
+    pub game_tooltip_visible: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation_graph: Option<serde_json::Value>,
     #[serde(default)]
     pub selected_object_ids: Vec<String>,
     #[serde(default)]
@@ -39,6 +60,14 @@ pub struct LiveEditorStatus {
     pub gizmo_snap: crate::gizmo::GizmoSnapConfig,
     #[serde(default)]
     pub split_view: bool,
+    #[serde(default)]
+    pub panels_visible: bool,
+    #[serde(default)]
+    pub panels_ready: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fog_preview_issue: Option<String>,
+    #[serde(default)]
+    pub grid_visible: bool,
     #[serde(default)]
     pub object_count: usize,
     pub camera: crate::EditorCamera,
@@ -51,6 +80,14 @@ pub struct LiveEditorStatus {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LiveCommandPayload {
+    UiInspect {
+        surface: crate::ui_probe::Surface,
+        query: crate::ui_probe::Query,
+    },
+    UiAction {
+        expected_revision: String,
+        operation: crate::ui_probe::Operation,
+    },
     Select {
         object_ids: Vec<String>,
     },
@@ -85,6 +122,13 @@ pub enum LiveCommandPayload {
     SetPlay {
         playing: bool,
     },
+    SetPlayPaused {
+        paused: bool,
+    },
+    StepPlay {
+        #[serde(default)]
+        expected_tick: Option<u64>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -116,6 +160,49 @@ pub struct CaptureRequest {
     pub height: Option<u32>,
 }
 
+impl CaptureRequest {
+    /// Explicit pairs may change the composition. Otherwise fit the viewport
+    /// into the capture bounds with one scale for both axes, including Retina.
+    fn dimensions(&self, viewport: [u32; 2]) -> [u32; 2] {
+        let [w, h] = viewport.map(|n| f64::from(n.max(1)));
+        let requested = match (self.width, self.height) {
+            (Some(x), Some(y)) => return [x, y].map(|n| n.clamp(64, 2048)),
+            (Some(x), None) => f64::from(x) / w,
+            (None, Some(y)) => f64::from(y) / h,
+            (None, None) => 1.,
+        };
+        // Extreme aspect ratios cannot satisfy both limits at once.
+        let scale = requested.max(64. / w.min(h)).min(2048. / w.max(h));
+        [w, h].map(|n| (n * scale).round().clamp(64., 2048.) as u32)
+    }
+}
+
+#[test]
+fn capture_keeps_the_viewport_aspect_unless_explicitly_overridden() {
+    let mut request = CaptureRequest {
+        request_id: "test".into(),
+        width: None,
+        height: None,
+    };
+    for (viewport, expected) in [
+        ([2560, 1600], [2048, 1280]),
+        ([1600, 2560], [1280, 2048]),
+        ([1920, 1080], [1920, 1080]),
+        ([17, 34], [64, 128]),
+        ([0, 0], [64, 64]),
+        ([u32::MAX, 1], [2048, 64]),
+    ] {
+        assert_eq!(request.dimensions(viewport), expected);
+    }
+    request.width = Some(512);
+    assert_eq!(request.dimensions([2560, 1600]), [512, 320]);
+    request.height = Some(512);
+    assert_eq!(request.dimensions([2560, 1600]), [512, 512]);
+    request.width = None;
+    assert_eq!(request.dimensions([2560, 1600]), [819, 512]);
+    assert_eq!(request.dimensions([16, 1]), [2048, 128]);
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptureReceipt {
@@ -127,6 +214,27 @@ pub struct CaptureReceipt {
     pub frames: u64,
     pub simulation_ticks: u64,
     pub png_path: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(untagged)]
+pub(crate) enum CaptureReply {
+    Frame(CaptureReceipt),
+    Failure {
+        #[serde(rename = "requestId")]
+        request_id: String,
+        error: String,
+    },
+}
+
+impl CaptureReply {
+    pub(crate) fn into_frame(self, id: &str) -> Result<CaptureReceipt, String> {
+        match self {
+            Self::Frame(r) if r.request_id == id => Ok(r),
+            Self::Failure { request_id, error } if request_id == id => Err(error),
+            _ => Err("live editor returned the wrong request ID".into()),
+        }
+    }
 }
 
 #[must_use]
@@ -149,7 +257,7 @@ pub fn valid_request_id(id: &str) -> bool {
 }
 
 pub fn read_status(dir: &Path) -> Option<(LiveEditorStatus, bool)> {
-    let bytes = fs::read(dir.join("status.json")).ok()?;
+    let bytes = crate::mcp::state::read_bounded(&dir.join("status.json"), MAX_STATUS_BYTES).ok()?;
     let status: LiveEditorStatus = serde_json::from_slice(&bytes).ok()?;
     let now = unix_seconds();
     let fresh = now >= status.updated_at_unix_seconds
@@ -228,6 +336,24 @@ impl App {
             updated_at_unix_seconds: unix_seconds(),
             frames: self.frames,
             playing: self.play.playing.is_some(),
+            play_paused: self.play_paused,
+            selected_translation: self.selected_translation(),
+            inspected_object_id: self
+                .object_ids
+                .get(self.inspected_index())
+                .map(|id| id.0.clone()),
+            editing_ui: self.designing_ui(),
+            ui_dragging: self.ui_drag.is_some(),
+            ui_selection_rect: self
+                .panels
+                .as_ref()
+                .and_then(|panels| panels.ui_canvas.map(|canvas| canvas.rect)),
+            game_ui_ready: self.ui_live.ready()
+                && self
+                    .ui_live
+                    .focus_snapshot()
+                    .is_some_and(|view| view.viewport == self.window_hud_area().size.to_array()),
+            game_tooltip_visible: !graphics.ui_tooltip.is_empty(),
             simulation_ticks: self.play.simulation_ticks,
             viewport_size,
             color_format,
@@ -242,10 +368,18 @@ impl App {
                 .as_ref()
                 .map(|p| p.display().to_string()),
             selected_object_id,
+            animation_graph: self.animation_graph_status(),
             selected_object_ids,
             gizmo_mode: self.gizmo_mode,
             gizmo_snap: self.gizmo_snap,
             split_view: self.split_views(),
+            panels_visible: self.editor_panels_visible(),
+            panels_ready: self
+                .panels
+                .as_ref()
+                .is_some_and(crate::panels::Panels::input_ready),
+            fog_preview_issue: self.fog_issue().map(str::to_owned),
+            grid_visible: self.graphics.as_ref().is_some_and(|g| !g.grids.is_empty()),
             object_count: self.instances.len(),
             camera: self.camera.clone(),
             frame_attribution: Some(self.frame_attribution.snapshot()),
@@ -280,7 +414,10 @@ impl App {
                 let _ = fs::remove_file(&path);
                 continue;
             };
-            let _ = fs::remove_file(&path);
+            // Another project window may already have claimed this request.
+            if fs::remove_file(&path).is_err() {
+                continue;
+            }
             let Ok(req) = serde_json::from_slice::<LiveCommandRequest>(&raw) else {
                 continue;
             };
@@ -322,7 +459,28 @@ impl App {
         &mut self,
         cmd: LiveCommandPayload,
     ) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        if matches!(
+            &cmd,
+            LiveCommandPayload::Select { .. }
+                | LiveCommandPayload::ReloadScene { .. }
+                | LiveCommandPayload::Undo
+                | LiveCommandPayload::Redo
+                | LiveCommandPayload::ApplyPrefab
+                | LiveCommandPayload::ToggleProfiler
+        ) && (self.field.is_some()
+            || self.ui_drag.is_some()
+            || self.model_relink_draft.is_some())
+        {
+            return Err("Finish or cancel the inspector edit before changing context".into());
+        }
         match cmd {
+            LiveCommandPayload::UiInspect { surface, query } => {
+                self.inspect_editor_ui(surface, &query)
+            }
+            LiveCommandPayload::UiAction {
+                expected_revision,
+                operation,
+            } => self.act_editor_ui(&expected_revision, operation),
             LiveCommandPayload::Select { object_ids } => self.live_cmd_select(object_ids),
             LiveCommandPayload::FocusBounds => {
                 self.focus_selected_bounds()?;
@@ -356,6 +514,7 @@ impl App {
                 if self.play.playing.is_some() {
                     return Err("stop Play before saving authoring scene".into());
                 }
+                self.finish_live_draft()?;
                 self.save_authoring()?;
                 Ok(serde_json::json!({
                     "saved": true,
@@ -373,13 +532,7 @@ impl App {
                 }))
             }
             LiveCommandPayload::ToggleProfiler => {
-                self.inspector = if self.inspector == crate::InspectorMode::Profiler {
-                    crate::InspectorMode::Transform
-                } else {
-                    crate::InspectorMode::Profiler
-                };
-                self.field = None;
-                self.panel_cache = None;
+                self.toggle_profiler();
                 Ok(serde_json::json!({
                     "profilerActive": self.inspector == crate::InspectorMode::Profiler,
                     "profiler": self.capture_profiler_snapshot(),
@@ -389,14 +542,64 @@ impl App {
             LiveCommandPayload::Redo => self.live_cmd_history(false),
             LiveCommandPayload::SetPlay { playing } => {
                 if (self.play.playing.is_some()) != playing {
+                    self.finish_live_draft()?;
                     self.toggle_play()?;
                 }
-                Ok(serde_json::json!({
-                    "playing": self.play.playing.is_some(),
-                    "simulationTicks": self.play.simulation_ticks,
-                }))
+                Ok(self.debug_status())
+            }
+            LiveCommandPayload::SetPlayPaused { paused } => {
+                self.set_play_paused(paused)?;
+                Ok(self.debug_status())
+            }
+            LiveCommandPayload::StepPlay { expected_tick } => {
+                if expected_tick.is_some_and(|tick| tick != self.play.simulation_ticks) {
+                    return Err("Play tick changed. Read the current state before stepping.".into());
+                }
+                self.step_paused_play()?;
+                Ok(self.debug_status())
             }
         }
+    }
+
+    fn animation_graph_status(&self) -> Option<serde_json::Value> {
+        let node = *self.instances.get(self.selected)?;
+        let graph = self
+            .scene
+            .component::<crate::ModelAnimationGraph>(node)
+            .ok()??;
+        let status = graph.status();
+        Some(serde_json::json!({
+            "states": graph.document().states.len(),
+            "transitions": graph.document().transitions.len(),
+            "state": graph.state_name(),
+            "weight": status.map(|s|s.weight),
+            "target":graph.target(),
+        }))
+    }
+
+    fn debug_status(&self) -> serde_json::Value {
+        serde_json::json!({
+            "playing": self.play.playing.is_some(),
+            "playPaused": self.play_paused,
+            "simulationTicks": self.play.simulation_ticks,
+            "selectedObjectId": self.object_ids.get(self.selected).map(|id| &id.0),
+            "selectedTranslation": self.selected_translation(),
+            "animationGraph": self.animation_graph_status(),
+        })
+    }
+
+    fn finish_live_draft(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if self.model_relink_draft.is_some() || self.ui_drag.is_some() {
+            return Err("Finish or cancel the current edit first".into());
+        }
+        if self.field.is_some() {
+            if !self.designing_ui() {
+                return Err("Finish or cancel the inspector field first".into());
+            }
+            self.commit_ui_field()?;
+            self.panel_cache = None;
+        }
+        Ok(())
     }
 
     fn live_cmd_select(
@@ -493,12 +696,16 @@ impl App {
         if self.play.playing.is_some() {
             return Err("stop Play before reloading authoring scene".into());
         }
+        let previous = self.authoring.scene_path.clone();
         if let Some(rel) = scene_path {
             let root = self.authoring.authoring_project.root().to_path_buf();
             let resolved = crate::mcp::state::resolve_project_rel(&root, &rel, true)?;
             self.authoring.scene_path = Some(resolved);
         }
-        self.load_authoring()?;
+        if let Err(error) = self.load_authoring() {
+            self.authoring.scene_path = previous;
+            return Err(error);
+        }
         Ok(serde_json::json!({
             "reloaded": true,
             "scenePath": self.authoring.scene_path.as_ref().map(|p| p.display().to_string()),
@@ -541,7 +748,10 @@ impl App {
                 let _ = fs::remove_file(&path);
                 continue;
             };
-            let _ = fs::remove_file(&path);
+            // Another project window may already have claimed this request.
+            if fs::remove_file(&path).is_err() {
+                continue;
+            }
             let Ok(req) = serde_json::from_slice::<CaptureRequest>(&raw) else {
                 continue;
             };
@@ -549,14 +759,23 @@ impl App {
                 continue;
             }
             fs::create_dir_all(&cap_dir)?;
-            if let Ok((png, receipt)) = self.capture_live_png(&req, &cap_dir) {
-                let png_path = cap_dir.join(format!("{}.png", req.request_id));
-                let meta_path = cap_dir.join(format!("{}.meta.json", req.request_id));
-                let _ = voxy_assets::save_atomic_file(&png_path, &png, 16 * 1024 * 1024);
-                if let Ok(meta_bytes) = serde_json::to_vec(&receipt) {
-                    let _ =
-                        voxy_assets::save_atomic_file(&meta_path, &meta_bytes, MAX_STATUS_BYTES);
-                }
+            let png_path = cap_dir.join(format!("{}.png", req.request_id));
+            let meta_path = cap_dir.join(format!("{}.meta.json", req.request_id));
+            let capture = self
+                .capture_live_png(&req, &cap_dir)
+                .and_then(|(png, receipt)| {
+                    voxy_assets::save_atomic_file(&png_path, &png, MAX_CAPTURE_BYTES)?;
+                    Ok(receipt)
+                });
+            let reply = match capture {
+                Ok(receipt) => CaptureReply::Frame(receipt),
+                Err(error) => CaptureReply::Failure {
+                    request_id: req.request_id,
+                    error: error.to_string(),
+                },
+            };
+            if let Ok(meta) = serde_json::to_vec(&reply) {
+                let _ = voxy_assets::save_atomic_file(&meta_path, &meta, MAX_STATUS_BYTES);
             }
         }
         Ok(())
@@ -580,8 +799,7 @@ impl App {
                 self.msaa4,
             )
         };
-        let width = req.width.unwrap_or(default_w).clamp(64, 2048);
-        let height = req.height.unwrap_or(default_h).clamp(64, 2048);
+        let [width, height] = req.dimensions([default_w, default_h]);
         let samples = if msaa4 { 4 } else { 1 };
         let color = create_target_tex(
             &device,

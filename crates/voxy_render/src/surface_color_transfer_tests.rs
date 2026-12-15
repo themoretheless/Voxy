@@ -3,7 +3,10 @@ use crate::{
     SurfaceColorTransfer,
 };
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "CI Linux runners have no GPU adapter")]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "Linux adapter checks run via tools/test_linux_gpu.py"
+)]
 #[expect(
     clippy::too_many_lines,
     reason = "predates the function-size ratchet (docs/PLAN.md R1)"

@@ -220,9 +220,7 @@ fn render_controls(scenario: Controls) {
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let renderer = voxy_render::SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
     let geometry = renderer.upload_mesh(&device, &mesh).unwrap();
-    let texture = renderer
-        .upload_texture(&device, &queue, 512, 128, &panels.rgba)
-        .unwrap();
+    let texture = panels.upload(&renderer, &device, &queue).unwrap();
     let transform = renderer
         .create_transform(&device, glam::Mat4::IDENTITY)
         .unwrap();

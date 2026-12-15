@@ -2,7 +2,8 @@ use crate::{SceneError, ShadowMap};
 use glam::Mat4;
 use wgpu::util::DeviceExt;
 /// Fixed square percentage-closer kernels, measured in shadow-map texels.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ShadowFilter {
     #[default]
     Hard,
@@ -42,6 +43,7 @@ pub(crate) struct ShadowBindings {
     pub(crate) layout: wgpu::BindGroupLayout,
     pub(crate) group: wgpu::BindGroup,
     uniform: wgpu::Buffer,
+    pub(crate) extra_views: Vec<wgpu::BindGroup>,
 }
 impl ShadowBindings {
     pub(crate) fn new(
@@ -60,30 +62,42 @@ impl ShadowBindings {
         if !map.belongs_to(device) {
             return Err(SceneError::DeviceMismatch);
         }
+        let bindings = [
+            wgpu::BindGroupLayoutEntry {
+                binding: 0,
+                visibility,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 1,
+                visibility,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(80),
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 2,
+                visibility,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                count: None,
+            },
+        ];
+        let count = if device.adapter_info().backend == wgpu::Backend::Gl {
+            3
+        } else {
+            2
+        };
         let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("scene shadow visibility"),
-            entries: &[
-                wgpu::BindGroupLayoutEntry {
-                    binding: 0,
-                    visibility,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 1,
-                    visibility,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(80),
-                    },
-                    count: None,
-                },
-            ],
+            entries: &bindings[..count],
         });
         Self::with_layout(device, map, settings, layout)
     }
@@ -111,24 +125,67 @@ impl ShadowBindings {
             contents: bytemuck::cast_slice(&values),
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
         });
-        let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("scene shadow inputs"),
-            layout: &layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(map.view()),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: uniform.as_entire_binding(),
-                },
-            ],
-        });
+        let group = Self::group(device, map, &uniform, &layout);
         Ok(Self {
             layout,
             group,
             uniform,
+            extra_views: Vec::new(),
+        })
+    }
+    pub(crate) fn add_view(
+        &mut self,
+        device: &wgpu::Device,
+        map: &ShadowMap,
+    ) -> Result<(), SceneError> {
+        if !map.belongs_to(device) {
+            return Err(SceneError::DeviceMismatch);
+        }
+        self.extra_views
+            .push(Self::group(device, map, &self.uniform, &self.layout));
+        Ok(())
+    }
+    fn group(
+        device: &wgpu::Device,
+        map: &ShadowMap,
+        uniform: &wgpu::Buffer,
+        layout: &wgpu::BindGroupLayout,
+    ) -> wgpu::BindGroup {
+        let bindings = [
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(map.view()),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: uniform.as_entire_binding(),
+            },
+        ];
+        let extended;
+        let sampler;
+        let entries: &[_] = if device.adapter_info().backend == wgpu::Backend::Gl {
+            sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("nearest directional shadow compare"),
+                compare: Some(wgpu::CompareFunction::LessEqual),
+                ..Default::default()
+            });
+            let [depth, settings] = bindings;
+            extended = [
+                depth,
+                settings,
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                },
+            ];
+            &extended
+        } else {
+            &bindings
+        };
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("scene shadow inputs"),
+            layout,
+            entries,
         })
     }
     pub(crate) fn update(
@@ -147,6 +204,21 @@ pub(crate) fn shader() -> String {
     );
     format!("{lit}\n{SHADOW}")
 }
+/// Naga cannot lower textureLoad on a depth image to GLSL ES. A nearest
+/// LessEqual comparison at the center of each explicit PCF tap evaluates
+/// the same predicate. Border taps retain the source material's lit value.
+pub(crate) fn directional_shader(backend: wgpu::Backend) -> std::borrow::Cow<'static, str> {
+    if backend != wgpu::Backend::Gl {
+        return SHADOW.into();
+    }
+    let declarations = "@group(2) @binding(2) var shadow_compare: sampler_comparison;\n";
+    let source = SHADOW.replace(
+        "let stored = textureLoad(shadow_depth,tap,0);\n                visibility += select(0.0,1.0,p.z-shadow.options.x <= stored);",
+        "let center = (vec2<f32>(tap) + vec2(0.5)) / vec2<f32>(size);\n                visibility += textureSampleCompareLevel(shadow_depth,shadow_compare,center,p.z-shadow.options.x);",
+    );
+    format!("{declarations}{source}").into()
+}
+
 pub(crate) const SHADOW: &str = r"
 struct ShadowSettings { light_from_world: mat4x4<f32>, options: vec4<f32> }
 @group(2) @binding(0) var shadow_depth: texture_depth_2d;

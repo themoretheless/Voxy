@@ -98,6 +98,40 @@ pub(crate) struct FollowRuntimeCheckpoint {
 }
 #[allow(dead_code)]
 impl FollowRuntime {
+    pub(super) fn portable(
+        &self,
+        camera: &EditorCamera,
+    ) -> voxy_player::desktop::save::SavedFollow<EditorCamera> {
+        voxy_player::desktop::save::SavedFollow {
+            descriptor: self.descriptor.clone(),
+            smoother: self.smoother.checkpoint(),
+            view: camera.clone(),
+        }
+    }
+
+    pub(super) fn restore_portable(
+        scene: &voxy_scene::LoadedScene,
+        saved: voxy_player::desktop::save::SavedFollow<EditorCamera>,
+    ) -> Result<(Self, EditorCamera), EditorError> {
+        let (owner, _) = scene
+            .graph
+            .active_components::<FollowCamera>()
+            .next()
+            .ok_or("missing follow camera")?;
+        FollowRuntimeCheckpoint {
+            version: 1,
+            owner: scene
+                .identity(owner)
+                .ok_or("missing follow camera identity")?
+                .clone(),
+            target: saved.descriptor.target.clone(),
+            descriptor: saved.descriptor,
+            smoother: saved.smoother,
+            view: saved.view,
+        }
+        .prepare(&scene.graph, |id| scene.resolve(id))
+    }
+
     pub(crate) fn checkpoint(
         &self,
         view: &crate::camera::ViewportCamera,

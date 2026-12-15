@@ -1,13 +1,16 @@
 //! One bounded, two-phase relink worker. Candidate compatibility is checked on
 //! the native App owner before the worker may write the manifest.
+use crate::prefab_authoring::model_insertion::ModelInput;
 use crate::prefab_authoring::model_relink::PreparedModelRelink;
 use crate::*;
 use std::sync::mpsc::{self, Receiver, SyncSender, TryRecvError};
 #[derive(Debug)]
 pub(crate) struct Pending {
     pub(super) asset: AssetId,
+    pub(super) insert: Option<String>,
     project: Arc<()>,
-    prepared: Option<Receiver<PreparedModelRelink>>,
+    prepared: Option<Receiver<(PreparedModelRelink, Option<EditorCamera>)>>,
+    model_view: Option<EditorCamera>,
     decision: Option<SyncSender<Option<PreparedModelRelink>>>,
     done: Receiver<Result<Option<ImportedAsset<prefab_authoring::AuthoredScene>>, String>>,
     authoring_origin: Option<AuthoringOrigin>,
@@ -34,7 +37,7 @@ impl Pending {
     fn spawn(
         project: prefab_authoring::AuthoringProject,
         asset: AssetId,
-        source: SourcePath,
+        source: ModelInput,
         authoring: Option<ImportedAsset<prefab_authoring::AuthoredScene>>,
         authoring_origin: Option<AuthoringOrigin>,
     ) -> std::io::Result<Self> {
@@ -42,18 +45,22 @@ impl Pending {
         let (decision_tx, decision_rx) = mpsc::sync_channel::<Option<PreparedModelRelink>>(1);
         let (done_tx, done_rx) = mpsc::sync_channel(1);
         let target = asset.clone();
+        let insert = source.label();
+        let derive_view = insert.is_some();
         let origin = project.observation_token();
         let thread = std::thread::Builder::new()
             .name("voxy-model-relink".into())
             .spawn(move || {
                 let result = (|| -> Result<Option<ImportedAsset<prefab_authoring::AuthoredScene>>, String> {
                     let mut prepared = project
-                        .prepare_model_relink(&target, &source)
+                        .prepare_model(&target, source)
                         .map_err(|e| e.to_string())?;
-                    project.attach_relink_authoring(&mut prepared, &target, authoring)
+                    let model = prepared.asset.clone();
+                    project.attach_relink_authoring(&mut prepared, &model, authoring)
                         .map_err(|e| e.to_string())?;
+                    let view = derive_view.then(|| super::add_model::initial_view(prepared.candidate())).flatten();
                     prepared_tx
-                        .send(prepared)
+                        .send((prepared, view))
                         .map_err(|_| "model relink cancelled".to_owned())?;
                     let prepared = decision_rx
                         .recv()
@@ -69,8 +76,10 @@ impl Pending {
             })?;
         Ok(Self {
             asset,
+            insert,
             project: origin,
             prepared: Some(prepared_rx),
+            model_view: None,
             decision: Some(decision_tx),
             done: done_rx,
             authoring_origin,
@@ -203,6 +212,14 @@ impl App {
         asset: AssetId,
         source: SourcePath,
     ) -> Result<(), EditorError> {
+        self.schedule_model(asset, ModelInput::Relink(source))
+    }
+
+    pub(super) fn schedule_model(
+        &mut self,
+        asset: AssetId,
+        source: ModelInput,
+    ) -> Result<(), EditorError> {
         self.reap_model_relink();
         if self.model_relink.is_some()
             || self.model_relink_draft.is_some()
@@ -215,7 +232,8 @@ impl App {
             return Err("model relink is busy or authoring is fenced".into());
         }
         if !matches!(self.import_recipe, InputRecipe::Manifest(_))
-            || !self.required_cpu_model_assets().contains(&asset)
+            || (matches!(source, ModelInput::Relink(_))
+                && !self.required_cpu_model_assets().contains(&asset))
         {
             return Err("model relink requires a referenced manifest model".into());
         }
@@ -246,6 +264,7 @@ impl App {
             authoring_origin,
         )?);
         self.model_relink_error = None;
+        self.model_import_error = None;
         Ok(())
     }
     pub(crate) fn poll_model_relink(&mut self) {
@@ -260,15 +279,17 @@ impl App {
         let Some(mut pending) = self.model_relink.take() else {
             return;
         };
-        if let Some(prepared) = pending.prepared.as_ref().and_then(|rx| rx.try_recv().ok()) {
+        if let Some((prepared, view)) = pending.prepared.as_ref().and_then(|rx| rx.try_recv().ok())
+        {
+            pending.model_view = view;
             pending.prepared = None;
+            pending.asset.clone_from(&prepared.asset);
             let compatible = if Arc::ptr_eq(
                 &pending.project,
                 &self.authoring.authoring_project.observation_token(),
             ) {
                 if pending.authoring_unchanged(self) {
-                    self.validate_reload_candidate(&pending.asset, prepared.candidate())
-                        .map_err(|e| e.to_string())
+                    self.validate_pending_model(&pending, prepared.candidate())
                 } else {
                     Err("authoring source changed during model relink".into())
                 }
@@ -296,36 +317,57 @@ impl App {
             Err(TryRecvError::Disconnected) => Some(Err("model relink worker disconnected".into())),
         };
         if let Some(result) = result {
-            match result {
-                Err(error) => {
-                    self.model_relink_error = Some((
-                        pending.asset.clone(),
-                        pending.rejected.take().unwrap_or(error),
-                    ));
+            if let Err(error) = self.finish_model_publication(&pending, result) {
+                let error = pending.rejected.take().unwrap_or(error);
+                if pending.insert.is_some() {
+                    self.model_import_error = Some(error);
+                } else {
+                    self.model_relink_error = Some((pending.asset.clone(), error));
                 }
-                Ok(Some(authoring)) => {
-                    let unchanged = pending.authoring_origin.is_some()
-                        && Arc::ptr_eq(
-                            &pending.project,
-                            &self.authoring.authoring_project.observation_token(),
-                        )
-                        && pending.authoring_unchanged(self);
-                    if unchanged {
-                        self.authoring.authoring_source = Some(authoring);
-                    } else {
-                        self.model_relink_error = Some((
-                            pending.asset.clone(),
-                            "Model source updated; authoring source changed, reload before saving"
-                                .into(),
-                        ));
-                    }
-                }
-                Ok(None) => {}
             }
             self.retired_model_relink = Some(pending.close());
         } else {
             self.model_relink = Some(pending);
         }
+    }
+    fn validate_pending_model(
+        &self,
+        pending: &Pending,
+        candidate: &import::EditorAsset,
+    ) -> Result<(), String> {
+        if pending.insert.is_some() {
+            self.check_model_insertion().map_err(|e| e.to_string())?;
+            if self.instances.is_empty() && pending.model_view.is_none() {
+                return Err("model is outside the supported camera range".into());
+            }
+        }
+        self.validate_reload_candidate(&pending.asset, candidate)
+            .map_err(|e| e.to_string())
+    }
+
+    fn finish_model_publication(
+        &mut self,
+        pending: &Pending,
+        result: Result<Option<ImportedAsset<prefab_authoring::AuthoredScene>>, String>,
+    ) -> Result<(), String> {
+        let authoring = result?;
+        if !Arc::ptr_eq(
+            &pending.project,
+            &self.authoring.authoring_project.observation_token(),
+        ) || !pending.authoring_unchanged(self)
+        {
+            return Err(
+                "Model source updated, authoring source changed. Reload before saving".into(),
+            );
+        }
+        if let Some(authoring) = authoring {
+            self.authoring.authoring_source = Some(authoring);
+        }
+        if let Some(label) = &pending.insert {
+            self.place_imported_model(&pending.asset, label, pending.model_view.as_ref())
+                .map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 }
 
@@ -760,13 +802,14 @@ mod tests {
             .unwrap();
         let mut pending = app.model_relink.take().unwrap();
         let until = Instant::now() + Duration::from_secs(10);
-        let prepared = loop {
+        let (prepared, view) = loop {
             if let Ok(prepared) = pending.prepared.as_ref().unwrap().try_recv() {
                 break prepared;
             }
             assert!(Instant::now() < until);
             std::thread::yield_now();
         };
+        assert!(view.is_none());
         assert!(pending.authoring_unchanged(&app));
         app.validate_reload_candidate(&asset, prepared.candidate())
             .unwrap();

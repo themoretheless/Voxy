@@ -9,6 +9,35 @@ use crate::{
     usable_linear,
 };
 
+/// Interpolated rotations can become the frozen source of an interrupted
+/// fade. Keep them identical across the scalar, NEON and SSE pose layouts.
+/// Work on the short arc in f64 and round only the final unit quaternion.
+pub(crate) fn interpolate_rotation(a: Quat, b: Quat, weight: f32) -> Quat {
+    let start = a.as_dquat().normalize();
+    if a == b || weight == 0.0 {
+        return start.as_quat();
+    }
+    let mut end = b.as_dquat().normalize();
+    let mut dot = start.dot(end);
+    if dot < 0.0 {
+        end = -end;
+        dot = -dot;
+    }
+    if weight == 1.0 {
+        return end.as_quat();
+    }
+    let t = f64::from(weight);
+    // At tiny angles the linear blend is indistinguishable at f32
+    // precision. For other angles the final normalization cancels sin(theta).
+    let (left, right) = if dot > 1.0 - f64::EPSILON {
+        (1.0 - t, t)
+    } else {
+        let theta = libm::acos(dot);
+        (libm::sin((1.0 - t) * theta), libm::sin(t * theta))
+    };
+    (start * left + end * right).normalize().as_quat()
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Pose {
     pub(crate) rig: Arc<[Joint]>,
@@ -213,7 +242,7 @@ impl Pose {
             }
             let value = Transform {
                 translation: lerp_vec3(a.translation, b.translation, weight),
-                rotation: a.rotation.slerp(b.rotation, weight).normalize(),
+                rotation: interpolate_rotation(a.rotation, b.rotation, weight),
                 scale: lerp_vec3(a.scale, b.scale, weight),
             };
             if !value.is_valid() {

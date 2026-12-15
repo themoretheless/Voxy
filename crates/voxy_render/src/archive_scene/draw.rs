@@ -257,7 +257,7 @@ impl ArchiveSceneRenderer {
         }
         if !self.shadow_ready {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("static authored sun shadows"),
+                label: Some("authored sun shadows"),
                 color_attachments: &[],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                     view: &self.shadow_view,

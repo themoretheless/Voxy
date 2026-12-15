@@ -9,6 +9,8 @@ mod line_certificate;
 mod swept_constraints;
 struct StrandLimitCache {
     pairs: SweptPairCache,
+    motions: Vec<CapsuleMotion>,
+    ids: Vec<(usize, usize)>,
     fractions: Option<fraction_cache::FractionCache>,
 }
 impl Default for StrandLimitCache {
@@ -19,6 +21,8 @@ impl Default for StrandLimitCache {
         let reuse = false;
         Self {
             pairs: Default::default(),
+            motions: Vec::new(),
+            ids: Vec::new(),
             fractions: reuse.then(fraction_cache::FractionCache::default),
         }
     }
@@ -392,20 +396,17 @@ fn strand_limits_cached(
     radius: f64,
     cache: Option<&mut StrandLimitCache>,
 ) -> Result<Vec<(usize, usize, f64)>, &'static str> {
-    strand_limits_with_workers(rods, end, radius, cache, None)
+    strand_limits_with_workers(rods, end, radius, cache, None, None)
 }
-fn strand_limits_with_workers(
+fn fill_strand_motions(
     rods: &[HairRod],
     end: &[Vec<V>],
     radius: f64,
-    cache: Option<&mut StrandLimitCache>,
-    workers: Option<usize>,
-) -> Result<Vec<(usize, usize, f64)>, &'static str> {
-    if rods.len() != end.len() || !radius.is_finite() || radius <= 0. {
-        return Err("invalid swept strand motion");
-    }
-    let mut motions = Vec::new();
-    let mut ids = Vec::new();
+    motions: &mut Vec<CapsuleMotion>,
+    ids: &mut Vec<(usize, usize)>,
+) -> Result<(), &'static str> {
+    motions.clear();
+    ids.clear();
     for (r, (rod, points)) in rods.iter().zip(end).enumerate() {
         if rod.x.len() != points.len() {
             return Err("swept strand shape mismatch");
@@ -419,6 +420,34 @@ fn strand_limits_with_workers(
             });
         }
     }
+    Ok(())
+}
+
+fn strand_limits_with_workers(
+    rods: &[HairRod],
+    end: &[Vec<V>],
+    radius: f64,
+    cache: Option<&mut StrandLimitCache>,
+    workers: Option<usize>,
+    // Only the fixed-pose backtrack has a complete prior query at the
+    // reference scales. All other callers must check every candidate.
+    changed: Option<&[bool]>,
+) -> Result<Vec<(usize, usize, f64)>, &'static str> {
+    if rods.len() != end.len() || !radius.is_finite() || radius <= 0. {
+        return Err("invalid swept strand motion");
+    }
+    let mut local_motions = Vec::new();
+    let mut local_ids = Vec::new();
+    let (motions, ids, broad, fractions) = match cache {
+        Some(c) => (
+            &mut c.motions,
+            &mut c.ids,
+            Some(&mut c.pairs),
+            c.fractions.as_ref(),
+        ),
+        None => (&mut local_motions, &mut local_ids, None, None),
+    };
+    fill_strand_motions(rods, end, radius, motions, ids)?;
     // Stop inside the static activation band (1e-10 m), so the next
     // Newton solve owns a newly reached contact instead of stopping forever
     // just outside the band's boundary.
@@ -427,19 +456,10 @@ fn strand_limits_with_workers(
         ..Default::default()
     };
     let trace_limits = std::env::var_os("VOXY_HAIR_SWEEP_LIMIT_TRACE").is_some();
-    let (pairs, fractions) = match cache {
-        Some(cache) => (
-            std::borrow::Cow::Borrowed(cache.pairs.query(&motions, options.tolerance_m)?),
-            if trace_limits {
-                None
-            } else {
-                cache.fractions.as_ref()
-            },
-        ),
-        None => (
-            std::borrow::Cow::Owned(swept_capsule_pairs(&motions, options.tolerance_m)?),
-            None,
-        ),
+    let fractions = if trace_limits { None } else { fractions };
+    let pairs = match broad {
+        Some(c) => std::borrow::Cow::Borrowed(c.query(motions, options.tolerance_m)?),
+        None => std::borrow::Cow::Owned(swept_capsule_pairs(motions, options.tolerance_m)?),
     };
     let workers = workers.unwrap_or_else(|| {
         if pairs.len() >= 1024 && !trace_limits {
@@ -455,6 +475,12 @@ fn strand_limits_with_workers(
         let (ra, ia) = ids[a];
         let (rb, ib) = ids[b];
         if ra == rb && ia.abs_diff(ib) <= 2 {
+            return Ok(None);
+        }
+        if let Some(changed) = changed
+            && !changed[ra]
+            && !changed[rb]
+        {
             return Ok(None);
         }
         let ma = motions[a];
@@ -612,6 +638,7 @@ fn checked_component_backtrack(
     // coordinates before the unchanged whole-trajectory query consumes them.
     let mut end: Vec<Vec<V>> = rods.iter().map(|rod| rod.x.clone()).collect();
     let mut groups = vec![false; rods.len()];
+    let mut changed = vec![false; rods.len()];
     let mut candidate = scales.to_vec();
     let mut minimum = vec![1.; rods.len()];
     for _ in 0..32 {
@@ -633,7 +660,16 @@ fn checked_component_backtrack(
                 *point = add(x, mul(increment.linear[r][p], candidate[r]));
             }
         }
-        let limits = strand_limits_cached(start, &end, radius, Some(cache))?;
+        // The complete query at `scales` returned every non-clear pair
+        // in initial_limits. Both of its owners remain restricted throughout
+        // this search. Two unchanged rods therefore have the same certified
+        // path. A merge can change either endpoint, so recompute this mask
+        // against the original query (never the preceding candidate).
+        for (r, s) in scales.iter().enumerate() {
+            changed[r] = candidate[r] != *s;
+        }
+        let limits =
+            strand_limits_with_workers(start, &end, radius, Some(cache), None, Some(&changed))?;
         if limits.is_empty() {
             return Ok(Some(candidate));
         }
@@ -668,8 +704,9 @@ fn component_scales_from(
     }
     let (mut parent, mut scales) = trust_components(rods, increment, responses)?;
     let mut candidates = StrandLimitCache::default();
-    let mut zero = Vec::new();
-    let mut full = Vec::new();
+    let capacity = rods.iter().map(|r| r.x.len() - 1).sum();
+    let mut zero = Vec::with_capacity(capacity);
+    let mut full = Vec::with_capacity(capacity);
     for (r, (rod, old)) in rods.iter().zip(start).enumerate() {
         if rod.x.len() != old.x.len() {
             return Err("swept strand shape mismatch");
@@ -690,6 +727,10 @@ fn component_scales_from(
         }
     }
     candidates.seed(&zero, &full, 5e-11)?;
+    drop(zero);
+    candidates.motions = full;
+    candidates.ids.reserve(capacity);
+    let mut unchanged_limits = None;
 
     let mut tried_scale_search = false;
     let trace_components = std::env::var_os("VOXY_HAIR_SWEEP_COMPONENT_TRACE").is_some();
@@ -703,7 +744,11 @@ fn component_scales_from(
                 *end_position = add(*position, mul(increment.linear[r][p], scales[r]));
             }
         }
-        let limits = strand_limits_cached(start, &end, radius, Some(&mut candidates))?;
+        let limits = if let Some(same) = unchanged_limits.take() {
+            same
+        } else {
+            strand_limits_cached(start, &end, radius, Some(&mut candidates))?
+        };
         if trace_components {
             let limiting = limits.iter().min_by(|a, b| a.2.total_cmp(&b.2));
             eprintln!(
@@ -720,9 +765,13 @@ fn component_scales_from(
             merged |= join(&mut parent, a, b);
         }
         if merged {
-            // Previously independent motions changed their time scale. Their
-            // old CCD fractions no longer describe the new common path.
+            // Connectivity alone does not enter CCD. If unifying the
+            // clocks changes even one scale, query the whole path again.
+            next.copy_from_slice(&scales);
             group_minimum(&parent, &mut scales, &mut minimum);
+            if next == scales {
+                unchanged_limits = Some(limits);
+            }
             continue;
         }
         // A rejected component whose rounded endpoint already equals its
@@ -838,6 +887,15 @@ fn motion_failure_bytes(
     }
     bytes
 }
+// Keep the actual input separate from the terminal constraint groups. Feeding
+// generated cuts back as initial contacts changes both the solve and its clock.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SweepInput {
+    contact_only: bool,
+    external_solver: bool,
+    approaching: Vec<StrandResponse>,
+}
+
 // VJR1 alone reconstructs rest lengths from current geometry. Preserve native
 // rod state alongside it so elastic and angular admission can be replayed.
 #[expect(
@@ -855,7 +913,7 @@ fn save_swept_failure_state(
     refinement_count: usize,
     constraints: usize,
     cuts: usize,
-    contact_only: bool,
+    input: &SweepInput,
     admission: &Result<Vec<f64>, &'static str>,
 ) -> std::io::Result<()> {
     std::fs::create_dir(directory)?;
@@ -893,6 +951,11 @@ fn save_swept_failure_state(
     )?);
     serde_json::to_writer(&mut writer, groups)?;
     std::io::Write::flush(&mut writer)?;
+    std::fs::write(
+        directory.join("sweep-input.json"),
+        serde_json::to_vec(input)?,
+    )?;
+    let contact_only = input.contact_only;
     let elastic = admission
         .as_ref()
         .map(|scales| elastic_motion_limited(rods, increment, scales));
@@ -921,6 +984,8 @@ fn export_swept_failure_state(
     constraints: usize,
     cuts: usize,
     contact_only: bool,
+    external_solver: bool,
+    approaching: &[StrandResponse],
     admission: &Result<Vec<f64>, &'static str>,
 ) {
     let root = std::env::var_os("VOXY_HAIR_SWEEP_FAILURE_STATE_DIR")
@@ -950,7 +1015,11 @@ fn export_swept_failure_state(
             refinement_count,
             constraints,
             cuts,
-            contact_only,
+            &SweepInput {
+                contact_only,
+                external_solver,
+                approaching: approaching.to_vec(),
+            },
             admission,
         )
     });
@@ -1274,6 +1343,9 @@ fn advance_mode(
     let trace_refinement = std::env::var_os("VOXY_HAIR_SWEEP_REFINEMENT_TRACE").is_some();
     let profile_started = trace_refinement.then(std::time::Instant::now);
     let mut responses = super::super::refresh_strand_responses(rods, radius, &[]);
+    if !contact_only && let Some(previous) = start {
+        swept_constraints::orient_staged_root_contacts(rods, previous, &mut responses, radius);
+    }
     for pair in approaching {
         if !responses
             .iter()
@@ -1455,12 +1527,38 @@ fn advance_mode(
             }
         }
     }
-    if refinement_count == 32
+    let exhausted = refinement_count == 32
         && match &admission {
             Ok(scales) => contact_motion_limited(rods, &increment, scales, &groups)?,
             Err(_) => true,
-        }
-    {
+        };
+    if let Some(started) = profile_started {
+        let minimum_scale = admission.as_ref().map_or_else(
+            |_| "none".to_owned(),
+            |v| v.iter().copied().fold(1., f64::min).to_string(),
+        );
+        let status = if exhausted {
+            "exhausted"
+        } else if admission.is_err() {
+            "rejected"
+        } else {
+            "completed"
+        };
+        eprintln!(
+            "HAIR SWEPT SOLVE PROFILE elapsed_ms={} initial_setup_ms={} initial_projection_ms={} initial_admission_ms={} refinements={refinement_count} cuts={} constraints={} groups={} minimum_scale={minimum_scale} dt={dt} contact_only={contact_only} status={status}",
+            started.elapsed().as_secs_f64() * 1000.,
+            initial_setup_ms.unwrap(),
+            initial_projection_ms.unwrap(),
+            initial_admission_ms.unwrap(),
+            cuts.len(),
+            constraints.len(),
+            groups.len(),
+        );
+        eprintln!(
+            "HAIR SWEPT REFINEMENT PROFILE witness_ms={refinement_witness_ms} projection_ms={refinement_projection_ms} admission_ms={refinement_admission_ms}"
+        );
+    }
+    if exhausted {
         if let Some(frame) = crate::hair::phase_diagnostics::observation_frame() {
             let minimum_fraction = admission
                 .as_ref()
@@ -1485,6 +1583,8 @@ fn advance_mode(
             constraints.len(),
             cuts.len(),
             contact_only,
+            solver.is_some(),
+            approaching,
             &admission,
         );
         return Err("swept contact refinement budget exhausted");
@@ -1498,7 +1598,7 @@ fn advance_mode(
         Some(&scales),
     );
     drop(native_step);
-    if let Some(started) = profile_started {
+    if profile_started.is_some() {
         let (_, trust) = trust_components(rods, &increment, &groups)?;
         let collision_limited = scales
             .iter()
@@ -1520,20 +1620,6 @@ fn advance_mode(
         eprintln!(
             "HAIR SWEPT COMPLETION collision_limited={collision_limited} elastic_limited={elastic_limited} minimum_trust={} maximum_free_translation_m={maximum_free_translation} maximum_accepted_translation_m={maximum_accepted_translation}",
             trust.iter().copied().fold(1., f64::min)
-        );
-        eprintln!(
-            "HAIR SWEPT SOLVE PROFILE elapsed_ms={} initial_setup_ms={} initial_projection_ms={} initial_admission_ms={} refinements={refinement_count} cuts={} constraints={} groups={} minimum_scale={}",
-            started.elapsed().as_secs_f64() * 1000.,
-            initial_setup_ms.unwrap(),
-            initial_projection_ms.unwrap(),
-            initial_admission_ms.unwrap(),
-            cuts.len(),
-            constraints.len(),
-            groups.len(),
-            scales.iter().copied().fold(1., f64::min)
-        );
-        eprintln!(
-            "HAIR SWEPT REFINEMENT PROFILE witness_ms={refinement_witness_ms} projection_ms={refinement_projection_ms} admission_ms={refinement_admission_ms}"
         );
     }
     // Everything has been checked before publishing any pose. The enclosing
@@ -1586,6 +1672,19 @@ mod tests {
         Ok(true)
     }
 
+    fn assert_sweep_companions(root: &std::path::Path) {
+        let input: SweepInput =
+            serde_json::from_slice(&std::fs::read(root.join("sweep-input.json")).unwrap()).unwrap();
+        assert!(!input.contact_only && !input.external_solver);
+        assert_eq!(input.approaching.len(), 1);
+        assert_eq!(input.approaching[0].a, (0, 0, 0.375));
+        assert_eq!(
+            std::fs::read(root.join("strand-responses.json")).unwrap(),
+            b"[]"
+        );
+        assert!(root.join("summary.txt").exists());
+    }
+
     #[test]
     fn swept_failure_state_preserves_original_rest_and_elastic_admission() {
         let previous = HairRod::new(
@@ -1634,7 +1733,16 @@ mod tests {
             32,
             7,
             4,
-            true,
+            &SweepInput {
+                contact_only: false,
+                external_solver: false,
+                approaching: vec![StrandResponse {
+                    a: (0, 0, 0.375),
+                    b: (0, 2, 0.25),
+                    normal: [1., 0., 0.],
+                    impulse: 0.,
+                }],
+            },
             &Ok(vec![0.5]),
         )
         .unwrap();
@@ -1669,7 +1777,7 @@ mod tests {
             &std::fs::read(root.join("motion.vjr")).unwrap()[..4],
             b"VJR1"
         );
-        assert!(root.join("summary.txt").exists());
+        assert_sweep_companions(&root);
         std::fs::remove_dir_all(root).unwrap();
     }
     #[test]
@@ -1776,6 +1884,41 @@ mod tests {
         )
         .unwrap()
     }
+    #[test]
+    fn backtrack_checks_new_neighbors_and_matches_fresh_ordered_limits() {
+        let rods = vec![rod(0.), rod(0.001), rod(-0.001), rod(1.), rod(1.001)];
+        let mut increment = increment_for(&rods);
+        for (r, dx) in [0.01, 0.006, 0.006, 0.01, 0.01].into_iter().enumerate() {
+            for p in 1..3 {
+                increment.linear[r][p][0] = dx;
+            }
+        }
+        let radius = 40e-6;
+        let reference = scaled_end(&rods, &increment, &[1.; 5]);
+        let mut cache = StrandLimitCache::default();
+        let initial = strand_limits_cached(&rods, &reference, radius, Some(&mut cache)).unwrap();
+        assert!(!initial.is_empty() && initial.iter().all(|&(a, b, _)| a < 2 && b < 2));
+        let mut new_neighbor = false;
+        for scale in [0.5, 0.25, 0.125, 0.0625] {
+            let end = scaled_end(&rods, &increment, &[scale, scale, 1., 1., 1.]);
+            let all = strand_limits(&rods, &end, radius).unwrap();
+            new_neighbor |= all.iter().any(|&(a, b, _)| a == 2 || b == 2);
+            for workers in [1, 4] {
+                let limited = strand_limits_with_workers(
+                    &rods,
+                    &end,
+                    radius,
+                    Some(&mut cache),
+                    Some(workers),
+                    Some(&[true, true, false, false, false]),
+                )
+                .unwrap();
+                assert_eq!(limited, all);
+            }
+        }
+        assert!(new_neighbor);
+    }
+
     #[test]
     fn checked_scale_search_merges_new_neighbors_and_preserves_independent_motion() {
         let rods = vec![rod(0.), rod(0.001), rod(-0.001), rod(1.)];
@@ -2117,12 +2260,24 @@ mod tests {
             });
         }
         assert_eq!(reader.position() as usize, reader.get_ref().len());
-        if std::env::var_os("VOXY_HAIR_REPLAY_SWEPT_FAILURE").is_some() {
+        let require_full =
+            std::env::var("VOXY_HAIR_REPLAY_PROJECTION_TRACE").as_deref() == Ok("verify");
+        if require_full || std::env::var_os("VOXY_HAIR_REPLAY_SWEPT_FAILURE").is_some() {
             let directory = std::path::Path::new(&path).parent().unwrap();
-            let (dt, _, _, _, mut current, _, _) =
+            let (dt, captured_radius, _, _, mut current, _, _) =
                 crate::hair::contact_replay::tests::read_replay(directory.join("current.vhr"));
-            let (_, _, _, _, previous, _, _) =
+            let (old_dt, old_radius, _, _, previous, _, _) =
                 crate::hair::contact_replay::tests::read_replay(directory.join("previous.vhr"));
+            assert_eq!((dt, captured_radius), (old_dt, radius));
+            assert_eq!(old_radius, radius);
+            if require_full {
+                for file in ["summary.txt", "strand-responses.json", "sweep-input.json"] {
+                    assert!(
+                        directory.join(file).is_file(),
+                        "missing sweep companion {file}"
+                    );
+                }
+            }
             assert_eq!(current.len(), rods.len());
             assert_eq!(previous.len(), start.len());
             assert!(current.iter().zip(&rods).all(|(a, b)| a.x == b.x));
@@ -2137,13 +2292,33 @@ mod tests {
             let contacts_restored = restore_captured_contacts(directory, &mut current).unwrap();
             eprintln!("CAPTURED SWEPT CONTACTS restored={contacts_restored}");
             if std::env::var_os("VOXY_HAIR_REPLAY_PROJECTION_TRACE").is_some() {
-                let (mut rows, _) = position_constraints(&current, &responses, radius).unwrap();
-                let step = NativeNewtonStep::new(&current, dt, 1e-14).unwrap();
-                trace_increment("replay_free", 0, &current, &step.free, None);
-                let projected = step
-                    .project_contacts_with_solver(&mut rows, 1e-14, None)
-                    .unwrap();
-                trace_increment("replay_projected", 0, &current, &projected, None);
+                let input: SweepInput = match std::fs::read(directory.join("sweep-input.json")) {
+                    Ok(bytes) => {
+                        assert!(
+                            contacts_restored,
+                            "sweep input missing captured mesh contacts"
+                        );
+                        serde_json::from_slice(&bytes).unwrap()
+                    }
+                    Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                        eprintln!("CAPTURED LEGACY approximate replay using terminal groups");
+                        SweepInput {
+                            contact_only: true,
+                            external_solver: false,
+                            approaching: responses.clone(),
+                        }
+                    }
+                    Err(err) => panic!("cannot read sweep input: {err}"),
+                };
+                if input.external_solver {
+                    assert!(
+                        !require_full,
+                        "native replay cannot validate an external solver"
+                    );
+                    eprintln!("CAPTURED EXTERNAL approximate replay using native solver");
+                }
+                // advance_mode logs its own free and projected increments. A
+                // separate pre-projection would duplicate the expensive solve.
                 trace_increment("replay_captured", 0, &current, &increment, None);
                 let mut replay = current.clone();
                 let result = advance_mode(
@@ -2153,10 +2328,18 @@ mod tests {
                     None,
                     &mut Vec::new(),
                     Some(&previous),
-                    true,
-                    &responses,
+                    input.contact_only,
+                    &input.approaching,
                 );
                 eprintln!("CAPTURED REFINEMENT REPLAY result={result:?}");
+                if require_full {
+                    // This is one frozen projection only. Mesh geometry and
+                    // subsequent nonlinear iterations belong to the cycle.
+                    assert_eq!(result, Ok(1.));
+                    assert!(replay.iter().zip(&current).all(|(r, c)| r.x[0] == c.x[0]));
+                    let end = replay.iter().map(|r| r.x.clone()).collect::<Vec<_>>();
+                    assert_eq!(strand_fraction(&previous, &end, radius).unwrap(), 1.);
+                }
             }
             let scales = component_scales_from(&current, &previous, &increment, &responses, radius);
             let minimum = scales
@@ -2240,7 +2423,7 @@ mod tests {
         for fraction in [1., 0.5, 0.25, 0.125, 0.0625, 0.03125, 0.00001, 0.] {
             let end = scaled_end(&rods, &increment, &vec![fraction; rods.len()]);
             let began = std::time::Instant::now();
-            let serial = strand_limits_with_workers(&start, &end, radius, None, Some(1));
+            let serial = strand_limits_with_workers(&start, &end, radius, None, Some(1), None);
             let serial_seconds = began.elapsed().as_secs_f64();
             for workers in [2, 4, 8] {
                 let began = std::time::Instant::now();
@@ -2250,6 +2433,7 @@ mod tests {
                     radius,
                     Some(&mut cache),
                     Some(workers),
+                    None,
                 );
                 assert_eq!(
                     parallel, serial,
@@ -2257,8 +2441,14 @@ mod tests {
                 );
                 let parallel_seconds = began.elapsed().as_secs_f64();
                 let began = std::time::Instant::now();
-                let cached_serial =
-                    strand_limits_with_workers(&start, &end, radius, Some(&mut cache), Some(1));
+                let cached_serial = strand_limits_with_workers(
+                    &start,
+                    &end,
+                    radius,
+                    Some(&mut cache),
+                    Some(1),
+                    None,
+                );
                 let cached_serial_seconds = began.elapsed().as_secs_f64();
                 assert_eq!(cached_serial, serial);
                 eprintln!(
@@ -2301,6 +2491,95 @@ mod tests {
             assert_eq!(points[0], rods[r].x[0]);
         }
     }
+    fn root_crossing_fixture() -> (Vec<HairRod>, Vec<HairRod>) {
+        let start = vec![
+            HairRod::new(
+                vec![
+                    [-0.01, 0., 0.],
+                    [0., 0., 0.],
+                    [0.01, 0., 0.],
+                    [0.02, 0., 0.],
+                ],
+                HairMaterial::default(),
+            )
+            .unwrap(),
+            HairRod::new(
+                vec![
+                    [0.005, 100e-6, 0.],
+                    [0.005, 100e-6, 0.01],
+                    [0.005, 100e-6, 0.02],
+                ],
+                HairMaterial::default(),
+            )
+            .unwrap(),
+        ];
+        let mut staged = start.clone();
+        staged[1].x[0][1] = -20e-6;
+        (start, staged)
+    }
+
+    #[test]
+    fn prescribed_root_crossing_preserves_the_original_side_and_entire_path() {
+        let (start, mut staged) = root_crossing_fixture();
+        let radius = 40e-6;
+        let end = |rods: &[HairRod]| rods.iter().map(|r| r.x.clone()).collect::<Vec<_>>();
+        assert_eq!(strand_fraction(&start, &end(&start), radius).unwrap(), 1.);
+        assert!(strand_fraction(&start, &end(&staged), radius).unwrap() < 1.);
+        let root = staged[1].x[0];
+        let mut pairs = super::super::super::refresh_strand_responses(&mut staged, radius, &[]);
+        assert!(!pairs.is_empty());
+        let original = pairs.clone();
+        swept_constraints::orient_staged_root_contacts(&staged, &start, &mut pairs, radius);
+        assert!(
+            pairs
+                .iter()
+                .zip(&original)
+                .all(|(p, q)| p.normal == mul(q.normal, -1.))
+        );
+        let fraction = advance(
+            &mut staged,
+            1. / 3840.,
+            radius,
+            None,
+            &mut Vec::new(),
+            Some(&start),
+        )
+        .unwrap();
+        assert_eq!(fraction, 1.);
+        assert_eq!(staged[1].x[0], root);
+        assert_eq!(strand_fraction(&start, &end(&staged), radius).unwrap(), 1.);
+    }
+
+    #[test]
+    fn root_orientation_requires_penetration_and_a_separating_previous_plane() {
+        let (start, mut staged) = root_crossing_fixture();
+        let radius = 40e-6;
+        let original = super::super::super::refresh_strand_responses(&mut staged, radius, &[]);
+        assert!(!original.is_empty());
+        let unchanged = |old: &[HairRod], current: &[HairRod]| {
+            let mut pairs = original.clone();
+            swept_constraints::orient_staged_root_contacts(current, old, &mut pairs, radius);
+            assert!(
+                pairs
+                    .iter()
+                    .zip(&original)
+                    .all(|(p, q)| p.normal == q.normal)
+            );
+        };
+        let mut clear = staged.clone();
+        clear[1].x[0][1] = -120e-6;
+        unchanged(&start, &clear);
+        let mut oblique = start.clone();
+        oblique[1].x[0] = [0.005, 30e-6, 120e-6];
+        unchanged(&oblique, &staged);
+        let mut same_side = start.clone();
+        same_side[1].x[0][1] = -100e-6;
+        unchanged(&same_side, &staged);
+        let mut sliding = staged.clone();
+        sliding[0].x[1][0] += 1e-6;
+        unchanged(&start, &sliding);
+    }
+
     #[test]
     fn moving_root_contact_can_redirect_free_segment() {
         let a = [

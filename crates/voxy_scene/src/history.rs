@@ -551,7 +551,13 @@ impl SceneHistory {
         metadata: serde_json::Value,
         registry: &ComponentRegistry,
     ) -> Result<bool, DocumentError> {
-        self.commit_state(document, metadata, self.current.auxiliary.clone(), registry)
+        self.commit_state(
+            document,
+            metadata,
+            self.current.auxiliary.clone(),
+            registry,
+            || Ok(()),
+        )
     }
     /// Additional application-owned resource drafts from the same undo version.
     #[must_use]
@@ -571,14 +577,36 @@ impl SceneHistory {
             self.current.metadata.clone(),
             auxiliary,
             registry,
+            || Ok(()),
         )
     }
+
+    /// Commit a document after its journal has been published. The callback
+    /// runs once after validation and diff construction, only for real changes.
+    /// # Errors
+    /// Validation and publication failures preserve current, undo and redo.
+    pub fn commit_with_journal(
+        &mut self,
+        document: SceneDocument,
+        registry: &ComponentRegistry,
+        publish: impl FnOnce() -> Result<(), DocumentError>,
+    ) -> Result<bool, DocumentError> {
+        self.commit_state(
+            document,
+            self.current.metadata.clone(),
+            self.current.auxiliary.clone(),
+            registry,
+            publish,
+        )
+    }
+
     fn commit_state(
         &mut self,
         document: SceneDocument,
         metadata: serde_json::Value,
         auxiliary: serde_json::Value,
         registry: &ComponentRegistry,
+        publish: impl FnOnce() -> Result<(), DocumentError>,
     ) -> Result<bool, DocumentError> {
         if document == self.current.document
             && metadata == self.current.metadata
@@ -595,6 +623,7 @@ impl SceneHistory {
             self.max_bytes,
         )?;
         let reverse_step = CompactStep::between(&next, &self.current)?;
+        publish()?;
         self.current = next;
         self.epoch = Arc::new(());
         self.undo.push_back(reverse_step);
@@ -793,6 +822,31 @@ mod tests {
             .unwrap();
         assert_eq!(history.auxiliary(), &draft);
     }
+    #[test]
+    fn failed_journal_preserves_redo_and_change_token() {
+        let registry = registry();
+        let original = document();
+        let mut history = SceneHistory::new(original.clone(), &registry, 8, 8, 100_000).unwrap();
+        let mut next = original.clone();
+        next.objects[0].name = "moved".into();
+        assert!(history.commit(next.clone(), &registry).unwrap());
+        assert!(history.undo());
+        let token = history.change_token();
+        assert!(
+            !history
+                .commit_with_journal(original.clone(), &registry, || panic!("no changes"))
+                .unwrap()
+        );
+        let result = history.commit_with_journal(next.clone(), &registry, || {
+            Err(DocumentError::Invalid("disk full".into()))
+        });
+        assert!(result.is_err());
+        assert_eq!(history.change_token(), token);
+        assert_eq!(history.current(), &original);
+        assert!(history.redo());
+        assert_eq!(history.current(), &next);
+    }
+
     #[test]
     fn undo_redo_branching_and_invalid_edits_preserve_state() {
         let registry = registry();

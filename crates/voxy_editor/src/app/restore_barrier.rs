@@ -36,6 +36,8 @@ impl App {
         self.restore_barrier.as_ref().is_some_and(|b| b.frozen)
     }
     pub(crate) fn set_game_focus(&mut self, focused: bool) {
+        // Host audibility is independent of the serialized input/scene barrier.
+        self.audio.set_focus(focused && !self.play_paused);
         if let Some(barrier) = self
             .restore_barrier
             .as_mut()
@@ -47,6 +49,7 @@ impl App {
         }
         self.play.player_input.set_focused(focused);
         if !focused {
+            self.play.key_map.clear_held();
             self.game_ui_input.cancel();
         }
     }
@@ -262,6 +265,8 @@ pub(crate) struct CoordinatedPrepare<'a> {
 /// Candidate owners remain detached. Options allow the eventual infallible host
 /// publication to transfer each owner without bypassing cleanup of the others.
 pub(crate) struct PreparedCoordinatedPlay {
+    active_scene: Option<SourcePath>,
+    pending_scene: Option<SourcePath>,
     origin: Option<CoordinatedOrigin>,
     pub game: Option<crate::app::resource_checkpoint::play::PreparedPlayResources>,
     pub project: Option<prefab_authoring::AuthoringProject>,
@@ -329,6 +334,7 @@ impl CoordinatedPlayCheckpoint {
         self.audio.to_json(options.max_audio_bytes)?;
         self.ui_input
             .to_json(options.ui.publications.max_layout_bytes)?;
+        let (active_scene, pending_scene) = self.game.scenes()?;
         let game = self.game.prepare(
             options.compatibility,
             options.registry,
@@ -339,6 +345,8 @@ impl CoordinatedPlayCheckpoint {
             options.play,
         )?;
         let mut candidate = PreparedCoordinatedPlay {
+            active_scene,
+            pending_scene,
             origin: None,
             game: Some(game),
             project: None,
@@ -347,6 +355,11 @@ impl CoordinatedPlayCheckpoint {
             ui_input: None,
         };
         let game = candidate.game.as_ref().unwrap();
+        if game.game.play.playing.is_none()
+            && (candidate.active_scene.is_some() || candidate.pending_scene.is_some())
+        {
+            return Err("idle checkpoint cannot contain a Play scene transition".into());
+        }
         candidate.project = Some(
             prefab_authoring::AuthoringProject::with_package(
                 options.root,
@@ -414,6 +427,8 @@ impl App {
         ui_limits: crate::ui_live::checkpoint::UiLiveCheckpointLimits,
     ) -> Result<(blake3::Hash, blake3::Hash), EditorError> {
         self.restore_barrier_snapshots()?;
+        let bindings =
+            voxy_gameplay::extend_checkpoint_bindings(&self.scene, bindings.iter().cloned())?;
         let max = self.restore_barrier.as_ref().unwrap().max_audio_bytes;
         // Observe the current native owner, not the cached snapshot captured
         // when the barrier first became ready. Pending edits must invalidate.
@@ -438,7 +453,7 @@ impl App {
             audio_session::AudioOutputMode::Native => 1,
         }]);
         let audio = audio_hash.finalize();
-        let view = voxy_scene::SceneCheckpointView::new(&self.scene, bindings.iter().cloned())?;
+        let view = voxy_scene::SceneCheckpointView::new(&self.scene, bindings)?;
         let ui = blake3::hash(
             &self
                 .ui_live
@@ -467,8 +482,10 @@ impl App {
         play: crate::play_session::checkpoint::PlayCheckpointLimits,
         ui_limits: crate::ui_live::checkpoint::UiLiveCheckpointLimits,
     ) -> Result<CoordinatedOrigin, EditorError> {
-        let (ui, audio) = self.coordinated_outer_fingerprint(bindings, ui_limits)?;
-        let view = voxy_scene::SceneCheckpointView::new(&self.scene, bindings.iter().cloned())?;
+        let bindings =
+            voxy_gameplay::extend_checkpoint_bindings(&self.scene, bindings.iter().cloned())?;
+        let (ui, audio) = self.coordinated_outer_fingerprint(&bindings, ui_limits)?;
+        let view = voxy_scene::SceneCheckpointView::new(&self.scene, bindings)?;
         let game =
             self.observe_play_restore_origin(&view, registry, compatibility, resources, play)?;
         let authoring_source = self.authoring_source_fingerprint(resources.max_bytes)?;
@@ -501,11 +518,13 @@ impl CoordinatedOrigin {
         if app.authoring_source_fingerprint(self.authoring_source_bytes)? != self.authoring_source {
             return Err("imported authoring source changed during restore preparation".into());
         }
-        let (ui, audio) = app.coordinated_outer_fingerprint(bindings, self.ui_limits)?;
+        let bindings =
+            voxy_gameplay::extend_checkpoint_bindings(&app.scene, bindings.iter().cloned())?;
+        let (ui, audio) = app.coordinated_outer_fingerprint(&bindings, self.ui_limits)?;
         if ui != self.ui || audio != self.audio {
             return Err("UI or audio source changed during restore preparation".into());
         }
-        let view = voxy_scene::SceneCheckpointView::new(&app.scene, bindings.iter().cloned())?;
+        let view = voxy_scene::SceneCheckpointView::new(&app.scene, bindings)?;
         self.game.validate(app, &view, registry, compatibility)
     }
 }

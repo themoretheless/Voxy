@@ -1,11 +1,14 @@
 //! Blocking preparation/publication for a model-source relink. Run on an IO
 //! worker, never from frame-critical input or drawing. Scene references stay IDs.
+use super::model_insertion::{CopyPlan, ModelInput};
 use super::*;
 use std::sync::Arc;
 
 pub(crate) struct PreparedModelRelink {
     project: Arc<()>,
+    pub(crate) asset: AssetId,
     manifest: AssetId,
+    copy: Option<CopyPlan>,
     locations: AssetLocations,
     candidate: ImportedAsset<crate::import::EditorAsset>,
     authoring_before: Option<ImportInputs>,
@@ -23,11 +26,22 @@ impl PreparedModelRelink {
 impl AuthoringProject {
     /// Stage a native manifest binding plus the fully decoded candidate. No file
     /// or live owner is modified. Existing IDs relocate; removed IDs are rebound.
+    #[cfg(test)]
     pub(crate) fn prepare_model_relink(
         &self,
         asset: &AssetId,
         source: &SourcePath,
     ) -> Result<PreparedModelRelink, EditorError> {
+        self.prepare_model(asset, ModelInput::Relink(source.clone()))
+    }
+
+    pub(crate) fn prepare_model(
+        &self,
+        previous: &AssetId,
+        request: ModelInput,
+    ) -> Result<PreparedModelRelink, EditorError> {
+        let addition = !matches!(request, ModelInput::Relink(_));
+        let (source, copy) = request.resolve(self)?;
         let manifest = self
             .manifest
             .as_ref()
@@ -40,24 +54,51 @@ impl AuthoringProject {
             .map_err(|e| format!("relink manifest: {e:?}"))?;
         let mut locations =
             AssetLocations::from_json(std::str::from_utf8(&bytes.bytes)?, 128, 65536, 65536)?;
-        if locations.source(asset).is_some() {
-            locations.relocate(asset, source.clone())?;
+        let asset = if addition {
+            let id = locations.asset_at(&source).cloned().unwrap_or_else(|| {
+                let key = blake3::hash(source.as_str().as_bytes()).to_hex();
+                AssetId(format!("mesh-{}", &key[..24]))
+            });
+            locations.bind(id.clone(), source.clone())?;
+            id
         } else {
-            locations.bind(asset.clone(), source.clone())?;
-        }
+            if locations.source(previous).is_some() {
+                locations.relocate(previous, source.clone())?;
+            } else {
+                locations.bind(previous.clone(), source.clone())?;
+            }
+            previous.clone()
+        };
         // Admit serialized limits before decoding, so a candidate can be published
         // with the original manifest encoder without dropping unrelated entries.
         locations.to_json(65536)?;
-        let model = crate::import::load_from(
-            source,
-            &|id, limit| self.provider.read(id, limit),
-            &mut inputs,
-        )?;
+        let read = |id: &AssetId, limit| {
+            copy.as_ref()
+                .and_then(|file| file.read(id, limit))
+                .map_or_else(
+                    || self.provider.read_optional(id, limit),
+                    |result| result.map(Some),
+                )
+        };
+        let model = crate::import::load_from(&source, &read, &mut inputs)?;
+        // External GLBs are imported as one file. Do not silently bind a URI
+        // inside the GLB to an unrelated texture already in the destination.
+        if copy.is_some()
+            && inputs.observations().iter().any(|(id, value)| {
+                id != manifest && *id != source.observation_id() && value.is_ok()
+            })
+        {
+            return Err("external models must be self-contained, put all referenced files inside the project".into());
+        }
         let candidate = inputs
-            .finish(model, |id, limit| self.provider.read(id, limit))
+            .finish(model, |id, limit| {
+                read(id, limit)?.ok_or_else(|| format!("missing source {}", id.0))
+            })
             .map_err(|e| format!("relink source changed: {e:?}"))?;
         Ok(PreparedModelRelink {
             project: self.observation_token(),
+            asset,
+            copy,
             manifest: manifest.clone(),
             locations,
             candidate,
@@ -113,19 +154,37 @@ impl AuthoringProject {
         {
             return Err("relink belongs to another project".into());
         }
+        let manifest = self.root.join(&prepared.manifest.0);
+        let _lock = crate::autosave::lock_authoring_file(&manifest)?;
         prepared
             .candidate
             .inputs()
-            .validate(|id, limit| self.provider.read(id, limit))
+            .validate(|id, limit| {
+                prepared
+                    .copy
+                    .as_ref()
+                    .and_then(|file| file.read(id, limit))
+                    .unwrap_or_else(|| self.provider.read(id, limit))
+            })
             .map_err(|e| format!("relink inputs changed before publication: {e:?}"))?;
         if let Some(inputs) = &prepared.authoring_before {
             inputs
                 .validate(|id, limit| self.provider.read(id, limit))
                 .map_err(|e| format!("relink authoring changed before publication: {e:?}"))?;
         }
+        if let Some(copy) = &prepared.copy {
+            // Publish the validated, content-addressed bytes before the binding.
+            // A retry can reuse the identical copy if manifest publication fails.
+            copy.publish(self)?;
+            prepared
+                .candidate
+                .inputs()
+                .validate(|id, limit| self.provider.read(id, limit))
+                .map_err(|e| format!("copied model changed before publication: {e:?}"))?;
+        }
         prepared
             .locations
-            .save_manifest(&self.root.join(&prepared.manifest.0), 65536)
+            .save_manifest(&manifest, 65536)
             .map_err(|e| format!("relink manifest publication: {e}"))?;
         Ok(RelinkPublication {
             authoring: prepared.authoring_after,

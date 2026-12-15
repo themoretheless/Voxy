@@ -1,0 +1,195 @@
+use super::{SchemaEntry, entry};
+use crate::ModelAnimationGraph;
+use voxy_animation::{StateDocument, StateMachineDocument};
+use voxy_gameplay::{
+    ActiveCamera, Decal3D, NavLinkElement, ParticleEmitter3D, SceneGroup, SceneSwitch,
+    SecondaryCamera, Sprite2D, SpriteAnimation2D, SpriteFrame2D, Tile2D, TileMap2D, TriggerDecal3D,
+    VoxelCell, VoxelEdit,
+};
+
+pub(super) fn entries() -> Vec<SchemaEntry> {
+    let graph = ModelAnimationGraph::new(StateMachineDocument {
+        entry: Some(0),
+        states: vec![StateDocument {
+            name: "Idle".into(),
+            node: 0,
+            position: None,
+        }],
+        transitions: vec![],
+    })
+    .expect("single state graph");
+    let mut output = vec![
+        entry(
+            ModelAnimationGraph::CODEC,
+            "editor",
+            "Clip graph with an entry state and named live parameters. Requires an animated model.",
+            &graph,
+        ),
+        entry(
+            "game.active-camera.v1",
+            "gameplay",
+            "Primary follow-camera marker. Serialized as null.",
+            &ActiveCamera,
+        ),
+        entry(
+            "game.secondary-camera.v1",
+            "gameplay",
+            "Secondary split-screen follow-camera marker. Serialized as null.",
+            &SecondaryCamera,
+        ),
+        entry(
+            "game.group.v1",
+            "gameplay",
+            "Named scene group for activation switches.",
+            &SceneGroup("detail".into()),
+        ),
+        entry(
+            "game.switch.v1",
+            "gameplay",
+            "Group activation from a trigger or voxy.scene.switch button.",
+            &SceneSwitch {
+                actor: None,
+                enable: vec!["detail".into()],
+                disable: Vec::new(),
+            },
+        ),
+        entry(
+            "game.voxel-cell.v1",
+            "voxel",
+            "Editable cell marker on a world-aligned block.",
+            &VoxelCell {},
+        ),
+        entry(
+            "game.voxel-edit.v1",
+            "voxel",
+            "Toggle authored cells in an inclusive region through voxy.voxel.edit.",
+            &VoxelEdit {
+                min: [0; 3],
+                max: [0; 3],
+                filled: false,
+            },
+        ),
+        entry(
+            "game.nav-link.v1",
+            "navigation",
+            "Navigation link between two world-space positions.",
+            &NavLinkElement {
+                from: [0.; 3],
+                to: [1., 0., 0.],
+                cost: 1.,
+                bidirectional: true,
+            },
+        ),
+    ];
+    output.extend(effects());
+    output.extend(sprites());
+    output
+}
+
+fn effects() -> Vec<SchemaEntry> {
+    let decal = Decal3D {
+        size: [1.; 2],
+        color: [1.; 4],
+        lifetime: Some(2.),
+        fade: true,
+    };
+    vec![
+        entry(
+            "game.particle-emitter-3d.v1",
+            "effects",
+            "Particle source with rate, lifetime, shape and color.",
+            &ParticleEmitter3D {
+                rate: 8.,
+                lifetime: 1.,
+                speed: 1.,
+                spread: 0.1,
+                gravity: 0.,
+                color: [1.; 4],
+                size: 0.1,
+                color_end: None,
+                size_end: None,
+                shape: Default::default(),
+                direction: None,
+                cone_angle: None,
+                enabled: true,
+                initial_burst: 0,
+                damping: 0.,
+                color_jitter: 0.,
+                size_jitter: 0.,
+            },
+        ),
+        entry(
+            "game.decal-3d.v1",
+            "effects",
+            "Surface decal with timed fading.",
+            &decal,
+        ),
+        entry(
+            "game.trigger-decal-3d.v1",
+            "effects",
+            "Spawn a decal on trigger entry.",
+            &TriggerDecal3D {
+                decal,
+                despawn_on_exit: true,
+            },
+        ),
+    ]
+}
+
+fn sprites() -> Vec<SchemaEntry> {
+    let texture = String::from("sprites");
+    let uv_min = [0.; 2];
+    let uv_max = [1.; 2];
+    let color = [1.; 4];
+    vec![
+        entry(
+            "game.sprite-2d.v1",
+            "2d",
+            "World-space textured sprite. Use a registered texture ID.",
+            &Sprite2D {
+                texture: texture.clone(),
+                size: [1.; 2],
+                pivot: [0.5; 2],
+                uv_min,
+                uv_max,
+                color,
+                layer: 0,
+                order: 0,
+                flip_x: false,
+                flip_y: false,
+            },
+        ),
+        entry(
+            "game.sprite-animation-2d.v1",
+            "2d",
+            "Frame-based playback on an existing sprite.",
+            &SpriteAnimation2D {
+                frames: vec![SpriteFrame2D { uv_min, uv_max }],
+                fps: 12.,
+                speed: 1.,
+                looping: true,
+                playing: true,
+                events: vec![],
+            },
+        ),
+        entry(
+            "game.tilemap-2d.v1",
+            "2d",
+            "Row-major tile map with a shared texture ID.",
+            &TileMap2D {
+                texture,
+                width: 1,
+                height: 1,
+                tile_size: [1.; 2],
+                origin: [0.; 2],
+                layer: 0,
+                order: 0,
+                tiles: vec![Some(Tile2D {
+                    uv_min,
+                    uv_max,
+                    color,
+                })],
+            },
+        ),
+    ]
+}

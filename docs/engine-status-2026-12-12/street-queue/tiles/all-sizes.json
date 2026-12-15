@@ -1,0 +1,156 @@
+{
+  "builds": [
+    {
+      "sha256": "480eaaa1411b019b145cbe7e8990cdfc1c350523a62b4b3d8d7946e7e1563914",
+      "adapter": "Apple M4 Max",
+      "backend": "Metal",
+      "capacity": 1024,
+      "exact_workers": 256,
+      "node_reciprocal": true,
+      "seed": 1448040537,
+      "trees": [
+        16,
+        16
+      ],
+      "workgroup": 1
+    },
+    {
+      "sha256": "480eaaa1411b019b145cbe7e8990cdfc1c350523a62b4b3d8d7946e7e1563914",
+      "adapter": "Apple M4 Max",
+      "backend": "Metal",
+      "capacity": 1024,
+      "exact_workers": 256,
+      "node_reciprocal": true,
+      "seed": 1448040537,
+      "trees": [
+        16,
+        16
+      ],
+      "workgroup": 1
+    }
+  ],
+  "pairs": 40,
+  "warmup_pairs": 1,
+  "settings": [
+    {
+      "VOXY_STREET_WORLD_RAY_FRAME": "1",
+      "VOXY_STREET_COMPUTE_GI": "1",
+      "VOXY_STREET_COMPUTE_SSR": "1",
+      "VOXY_STREET_PAIRED_DDA": "1",
+      "VOXY_STREET_AA": "temporal",
+      "VOXY_STREET_RENDER_SCALE": "1",
+      "VOXY_STREET_FAST_SHADING": "0",
+      "VOXY_STREET_WORLD_RAY_TILE_WIDTH": "64",
+      "VOXY_STREET_WORLD_RAY_TILE_HEIGHT": "16",
+      "VOXY_STREET_MATERIALS": "assets/environments/original-street/materials"
+    },
+    {
+      "VOXY_STREET_WORLD_RAY_FRAME": "1",
+      "VOXY_STREET_COMPUTE_GI": "1",
+      "VOXY_STREET_COMPUTE_SSR": "1",
+      "VOXY_STREET_PAIRED_DDA": "1",
+      "VOXY_STREET_AA": "temporal",
+      "VOXY_STREET_RENDER_SCALE": "1",
+      "VOXY_STREET_FAST_SHADING": "0",
+      "VOXY_STREET_WORLD_RAY_TILE_WIDTH": "64",
+      "VOXY_STREET_WORLD_RAY_TILE_HEIGHT": "16",
+      "VOXY_STREET_MATERIALS": "assets/environments/original-street/materials",
+      "VOXY_STREET_WORLD_RAY_CERTIFIED_RATIO_SEED": "1"
+    }
+  ],
+  "results": {
+    "open.bin": {
+      "sha256": "a3bb8377b9fb6420ce5cf50a9c112515cfbdad1e21aef0dbc120727c64b981ac",
+      "input": "960a028e649bc93a0e2c42d7a8bb5559ef43f02c9fdc16722bf455c62069ba43",
+      "output": "0c98a84d553aa700c1e9ba6ca9ebdab97083ed297e62b94997d9e4335c201cb7",
+      "rays": 230,
+      "states": [
+        0,
+        230,
+        0,
+        0
+      ],
+      "median_ms": [
+        25.011583499999997,
+        24.644667
+      ],
+      "p99_ms": [
+        36.831916,
+        28.614167
+      ],
+      "median_percent": -1.466986286573968,
+      "p99_percent": -22.311489307262754,
+      "candidate_wins": 28
+    },
+    "real-rays.bin": {
+      "sha256": "3490b22ccd2b374afdb9348d03e904a065de4cc284d32ce0c2407fee631eca10",
+      "input": "760762b043d09309fae1ae302b3630da43be2a7c1eb47a2d10e11d969294c270",
+      "output": "10146801deb3b8b8d3a3616457dd046591f2f73d4b560127d57b2b06977ce47e",
+      "rays": 1024,
+      "states": [
+        174,
+        804,
+        46,
+        0
+      ],
+      "median_ms": [
+        27.412,
+        26.705208
+      ],
+      "p99_ms": [
+        36.154625,
+        40.197584
+      ],
+      "median_percent": -2.5784036188530535,
+      "p99_percent": 11.182411655493585,
+      "candidate_wins": 24
+    },
+    "trees.bin": {
+      "sha256": "4e72e353d0c2c220a311d798888efeb63d1a5c215efac27718b9bd01335c81f7",
+      "input": "0e8d3d23bbde939d46fa4b2442d36b1dfedbb4be2b86e5748375be2f028b18a0",
+      "output": "3ae03fc927556ae162422b05bfee1e08e95fd843c322972e4362c84708e80851",
+      "rays": 32,
+      "states": [
+        0,
+        6,
+        26,
+        0
+      ],
+      "median_ms": [
+        41.496667,
+        41.8417295
+      ],
+      "p99_ms": [
+        54.98741699999999,
+        46.523375
+      ],
+      "median_percent": 0.8315426875127097,
+      "p99_percent": -15.392688840066793,
+      "candidate_wins": 16
+    },
+    "win-groups-auto.bin": {
+      "sha256": "3ae190c0327892a223adb632a3f6c3dc367ad0b0a846cbef198ff53ca76193a9",
+      "input": "3a62bbb2b64879fdccd198019b6cf44f54131de20d899e95f3bb13b0d4779f5c",
+      "output": "6fa1f04a69cc85ab0a6831738975ab0b10b867ae538c7c972253007bd547c75b",
+      "rays": 1024,
+      "states": [
+        273,
+        693,
+        58,
+        0
+      ],
+      "median_ms": [
+        29.0136875,
+        27.213437
+      ],
+      "p99_ms": [
+        45.095792,
+        53.243041
+      ],
+      "median_percent": -6.204831771211438,
+      "p99_percent": 18.06653933475655,
+      "candidate_wins": 33
+    }
+  },
+  "fps_qualified": false
+}

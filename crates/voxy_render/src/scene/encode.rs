@@ -32,6 +32,44 @@ pub struct SceneViewTargets<'a> {
     pub overlay_depth: &'a wgpu::TextureView,
 }
 
+impl SceneViewTargets<'_> {
+    fn validate(
+        &self,
+        views: &[SceneView<'_>],
+        overlays: &[SceneDraw<'_>],
+    ) -> Result<bool, SceneError> {
+        let size = self.color.texture().size();
+        let samples = if self.resolve.is_some() { 4 } else { 1 };
+        let output = self.resolve.unwrap_or(self.color);
+        let has_xray = views
+            .iter()
+            .flat_map(|view| view.draws)
+            .any(|draw| !draw.overlay && draw.geometry.depth_mode == SceneDepthMode::Xray);
+        if overlays.iter().any(|draw| !draw.overlay)
+            || self.color.texture().sample_count() != samples
+            || self.depth.texture().size() != size
+            || self.depth.texture().sample_count() != samples
+            || self.depth.texture().format() != wgpu::TextureFormat::Depth32Float
+            || output.texture().size() != size
+            || output.texture().sample_count() != 1
+            || self.overlay_depth.texture().size() != size
+            || self.overlay_depth.texture().sample_count() != 1
+            || self.overlay_depth.texture().format() != wgpu::TextureFormat::Depth32Float
+            || (has_xray && self.xray_depth.is_none())
+            || self.xray_depth.is_some_and(|depth| {
+                depth.texture() == self.depth.texture()
+                    || depth.texture().size() != size
+                    || depth.texture().sample_count() != samples
+                    || depth.texture().format() != wgpu::TextureFormat::Depth32Float
+            })
+        {
+            return Err(SceneError::InvalidGeometry);
+        }
+        validate_view_regions([size.width, size.height], views)?;
+        Ok(has_xray)
+    }
+}
+
 type ScenePipelines<'a> = (
     &'a wgpu::RenderPipeline,
     &'a wgpu::RenderPipeline,
@@ -40,6 +78,7 @@ type ScenePipelines<'a> = (
 );
 
 struct ViewPass<'a> {
+    timestamps: Option<wgpu::RenderPassTimestampWrites<'a>>,
     resolve: Option<&'a wgpu::TextureView>,
     color_load: wgpu::LoadOp<wgpu::Color>,
     depth_load: wgpu::LoadOp<f32>,
@@ -50,6 +89,7 @@ struct ViewPass<'a> {
 
 #[derive(Default)]
 struct BoundSceneState {
+    view_index: usize,
     lighting_bound: bool,
     geometry_key: Option<(u64, u64)>,
     texture_ptr: usize,
@@ -58,9 +98,13 @@ struct BoundSceneState {
 
 impl SceneRenderer {
     #[inline]
-    pub(crate) fn bind_lighting_groups(&self, pass: &mut wgpu::RenderPass<'_>) {
+    fn bind_lighting_groups(&self, pass: &mut wgpu::RenderPass<'_>, view_index: usize) {
         if let Some(shadow) = &self.shadow {
-            pass.set_bind_group(2, &shadow.group, &[]);
+            let group = view_index
+                .checked_sub(1)
+                .and_then(|i| shadow.extra_views.get(i))
+                .unwrap_or(&shadow.group);
+            pass.set_bind_group(2, group, &[]);
         }
         if let Some(environment) = &self.environment {
             pass.set_bind_group(3, &environment.group, &[]);
@@ -75,7 +119,7 @@ impl SceneRenderer {
         state: &mut BoundSceneState,
     ) {
         if !state.lighting_bound {
-            self.bind_lighting_groups(pass);
+            self.bind_lighting_groups(pass, state.view_index);
             state.lighting_bound = true;
         }
         pass.set_bind_group(0, &draw.transform.bind_group, &[]);
@@ -157,6 +201,7 @@ impl SceneRenderer {
                 ),
                 if overlay { 3..4 } else { 2..3 },
                 !overlay,
+                0,
             );
         }
     }
@@ -170,7 +215,7 @@ impl SceneRenderer {
         depth: &wgpu::TextureView,
         draws: &[SceneDraw<'_>],
     ) {
-        self.encode_overlays_region(encoder, target, depth, draws, None);
+        self.encode_overlays_region(encoder, target, depth, draws, None, None);
     }
 
     /// Draw per-view overlays after composition into a full-sized depth/color target.
@@ -182,7 +227,20 @@ impl SceneRenderer {
         draws: &[SceneDraw<'_>],
         viewport: [u32; 4],
     ) {
-        self.encode_overlays_region(encoder, target, depth, draws, Some(viewport));
+        self.encode_overlays_region(encoder, target, depth, draws, Some(viewport), None);
+    }
+
+    /// Complete a timed composed frame. The first pass must have written
+    /// the start timestamp in this same encoder.
+    pub fn encode_final_overlays(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        draws: &[SceneDraw<'_>],
+        timing: Option<crate::FrameTimestamps<'_>>,
+    ) {
+        self.encode_overlays_region(encoder, target, depth, draws, None, timing);
     }
 
     fn encode_overlays_region(
@@ -192,9 +250,11 @@ impl SceneRenderer {
         depth: &wgpu::TextureView,
         draws: &[SceneDraw<'_>],
         viewport: Option<[u32; 4]>,
+        timing: Option<crate::FrameTimestamps<'_>>,
     ) {
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("scene overlays after composition"),
+            timestamp_writes: timing.and_then(|t| t.writes(false, true)),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,
                 resolve_target: None,
@@ -233,13 +293,26 @@ impl SceneRenderer {
         depth: &wgpu::TextureView,
         draws: &[SceneDraw<'_>],
     ) {
+        self.encode_transparent_pass(encoder, target, depth, None, draws, None);
+    }
+
+    /// Finish a frame timestamp pair at the end of the transparent layer.
+    /// The first pass must have started the pair from the same frame index.
+    pub fn encode_transparent_over_timed(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        target: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        draws: &[SceneDraw<'_>],
+        timing: crate::FrameTimestamps<'_>,
+    ) {
         self.encode_transparent_pass(
             encoder,
             target,
             depth,
             None,
             draws,
-            &self.transparent_pipeline,
+            timing.writes(false, true),
         );
     }
 
@@ -258,7 +331,14 @@ impl SceneRenderer {
             .msaa_pipelines
             .as_ref()
             .ok_or(SceneError::MultisamplingNotEnabled)?;
-        self.encode_transparent_pass(encoder, target, depth, Some(resolve), draws, &pipelines.3);
+        self.encode_transparent_pass(
+            encoder,
+            target,
+            depth,
+            Some((resolve, &pipelines.3)),
+            draws,
+            None,
+        );
         Ok(())
     }
 
@@ -267,12 +347,17 @@ impl SceneRenderer {
         encoder: &mut wgpu::CommandEncoder,
         target: &wgpu::TextureView,
         depth: &wgpu::TextureView,
-        resolve: Option<&wgpu::TextureView>,
+        msaa: Option<(&wgpu::TextureView, &wgpu::RenderPipeline)>,
         draws: &[SceneDraw<'_>],
-        pipeline: &wgpu::RenderPipeline,
+        timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
     ) {
+        let (resolve, pipeline) = msaa
+            .map_or((None, &self.transparent_pipeline), |(target, pipeline)| {
+                (Some(target), pipeline)
+            });
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("transparent scene colour composition"),
+            timestamp_writes,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: target,
                 resolve_target: resolve,
@@ -428,6 +513,7 @@ impl SceneRenderer {
             depth,
             views,
             ViewPass {
+                timestamps: None,
                 resolve: None,
                 color_load: wgpu::LoadOp::Clear(clear),
                 depth_load: wgpu::LoadOp::Clear(self.depth_clear_value()),
@@ -466,6 +552,7 @@ impl SceneRenderer {
             depth,
             views,
             ViewPass {
+                timestamps: None,
                 resolve: Some(resolve),
                 color_load: wgpu::LoadOp::Clear(clear),
                 depth_load: wgpu::LoadOp::Clear(self.depth_clear_value()),
@@ -499,6 +586,7 @@ impl SceneRenderer {
         validate_view_regions([size.width, size.height], views)?;
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("disjoint scene views"),
+            timestamp_writes: setup.timestamps,
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                 view: color,
                 depth_slice: None,
@@ -518,7 +606,7 @@ impl SceneRenderer {
             }),
             ..Default::default()
         });
-        for view in views {
+        for (index, view) in views.iter().enumerate() {
             let [x, y, width, height] = view.viewport;
             pass.set_viewport(x as f32, y as f32, width as f32, height as f32, 0., 1.);
             pass.set_scissor_rect(x, y, width, height);
@@ -528,6 +616,7 @@ impl SceneRenderer {
                 setup.pipelines,
                 setup.stages.clone(),
                 setup.isolated_xray,
+                index,
             );
         }
         Ok(())
@@ -656,35 +745,32 @@ impl SceneRenderer {
         views: &[SceneView<'_>],
         overlays: &[SceneDraw<'_>],
     ) -> Result<(), SceneError> {
-        let size = targets.color.texture().size();
-        let samples = if targets.resolve.is_some() { 4 } else { 1 };
-        let output = targets.resolve.unwrap_or(targets.color);
-        let has_xray = views
-            .iter()
-            .flat_map(|view| view.draws)
-            .any(|draw| !draw.overlay && draw.geometry.depth_mode == SceneDepthMode::Xray);
-        if overlays.iter().any(|draw| !draw.overlay)
-            || targets.color.texture().sample_count() != samples
-            || targets.depth.texture().size() != size
-            || targets.depth.texture().sample_count() != samples
-            || targets.depth.texture().format() != wgpu::TextureFormat::Depth32Float
-            || output.texture().size() != size
-            || output.texture().sample_count() != 1
-            || targets.overlay_depth.texture().size() != size
-            || targets.overlay_depth.texture().sample_count() != 1
-            || targets.overlay_depth.texture().format() != wgpu::TextureFormat::Depth32Float
-            || (has_xray && targets.xray_depth.is_none())
-            || targets.xray_depth.is_some_and(|depth| {
-                depth.texture() == targets.depth.texture()
-                    || depth.texture().size() != size
-                    || depth.texture().sample_count() != samples
-                    || depth.texture().format() != wgpu::TextureFormat::Depth32Float
-            })
+        self.encode_view_frame_timed(encoder, targets, clear, views, overlays, None)
+    }
+
+    /// Encode the scene into existing attachments, continuing optional timestamps
+    /// from skinning and shadow passes through the last visible overlay.
+    /// # Errors
+    /// Rejects mismatched views, invalid attachments or unsupported multisampling.
+    pub fn encode_view_frame_timed(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        targets: SceneViewTargets<'_>,
+        clear: wgpu::Color,
+        views: &[SceneView<'_>],
+        overlays: &[SceneDraw<'_>],
+        timing: Option<crate::FrameTimestamps<'_>>,
+    ) -> Result<(), SceneError> {
+        if self
+            .shadow
+            .as_ref()
+            .is_some_and(|s| !s.extra_views.is_empty() && s.extra_views.len() + 1 != views.len())
         {
             return Err(SceneError::InvalidGeometry);
         }
-        validate_view_regions([size.width, size.height], views)?;
-        let pipelines = if samples == 4 {
+        let has_xray = targets.validate(views, overlays)?;
+        let output = targets.resolve.unwrap_or(targets.color);
+        let pipelines = if targets.resolve.is_some() {
             let (solid, world, overlay, transparent) = self
                 .msaa_pipelines
                 .as_ref()
@@ -699,12 +785,18 @@ impl SceneRenderer {
             )
         };
         let depth_clear = self.depth_clear_value();
+        let has_view_overlays = has_xray
+            && views
+                .iter()
+                .flat_map(|view| view.draws)
+                .any(|draw| draw.overlay);
         self.encode_view_pass(
             encoder,
             targets.color,
             targets.depth,
             views,
             ViewPass {
+                timestamps: timing.and_then(|t| t.writes(true, !has_xray && overlays.is_empty())),
                 resolve: targets.resolve,
                 color_load: wgpu::LoadOp::Clear(clear),
                 depth_load: wgpu::LoadOp::Clear(depth_clear),
@@ -720,6 +812,8 @@ impl SceneRenderer {
                 targets.xray_depth.unwrap(),
                 views,
                 ViewPass {
+                    timestamps: timing
+                        .and_then(|t| t.writes(false, !has_view_overlays && overlays.is_empty())),
                     resolve: targets.resolve,
                     color_load: wgpu::LoadOp::Load,
                     depth_load: wgpu::LoadOp::Clear(depth_clear),
@@ -728,17 +822,14 @@ impl SceneRenderer {
                     isolated_xray: true,
                 },
             )?;
-            if views
-                .iter()
-                .flat_map(|view| view.draws)
-                .any(|draw| draw.overlay)
-            {
+            if has_view_overlays {
                 self.encode_view_pass(
                     encoder,
                     targets.color,
                     targets.depth,
                     views,
                     ViewPass {
+                        timestamps: timing.and_then(|t| t.writes(false, overlays.is_empty())),
                         resolve: targets.resolve,
                         color_load: wgpu::LoadOp::Load,
                         depth_load: wgpu::LoadOp::Load,
@@ -750,7 +841,7 @@ impl SceneRenderer {
             }
         }
         if !overlays.is_empty() {
-            self.encode_overlays(encoder, output, targets.overlay_depth, overlays);
+            self.encode_final_overlays(encoder, output, targets.overlay_depth, overlays, timing);
         }
         Ok(())
     }
@@ -897,7 +988,7 @@ impl SceneRenderer {
         draws: &[SceneDraw<'_>],
         pipelines: ScenePipelines<'_>,
     ) {
-        self.encode_draw_stages(pass, draws, pipelines, 0..4, false);
+        self.encode_draw_stages(pass, draws, pipelines, 0..4, false, 0);
     }
 
     fn encode_draw_stages(
@@ -907,8 +998,12 @@ impl SceneRenderer {
         pipelines: ScenePipelines<'_>,
         stages: std::ops::Range<u8>,
         isolated_xray: bool,
+        view_index: usize,
     ) {
-        let mut state = BoundSceneState::default();
+        let mut state = BoundSceneState {
+            view_index,
+            ..Default::default()
+        };
         // Opaque depth first, then ghost shells, revealed internals, finally UI.
         for stage in stages {
             let stage_pipeline = match stage {

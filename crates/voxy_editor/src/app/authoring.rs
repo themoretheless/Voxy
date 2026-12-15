@@ -38,6 +38,13 @@ impl App {
         {
             return Err(voxy_scene::SceneGraphError::InvalidTransform);
         }
+        authoring_validate::validate_navmesh_with(&self.scene, |id| {
+            self.object_ids
+                .iter()
+                .position(|known| known == id)
+                .and_then(|index| self.instances.get(index).copied())
+        })
+        .map_err(|_| voxy_scene::SceneGraphError::InvalidTransform)?;
         shadow_authoring::validate_scene(&self.scene)
             .map_err(|_| voxy_scene::SceneGraphError::InvalidTransform)?;
         let registry = &self.authoring.authoring_project.registry;
@@ -166,13 +173,59 @@ impl App {
         Ok(())
     }
 
+    fn validate_flat_scene_revision(
+        &self,
+        path: &std::path::Path,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(imported) = &self.authoring.authoring_source {
+            self.authoring.authoring_project.validate(imported)?;
+        }
+        if let Some(revision) = &self.authoring.scene_revision {
+            revision.validate(path)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn save_authoring(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if self.inserting_model() {
+            return Err("finish model import before saving".into());
+        }
+        if self.authoring.autosave.pending_recovery.is_some()
+            || self.authoring.autosave.recovery_error.is_some()
+        {
+            return Err("recover or discard the pending autosave before saving".into());
+        }
         self.finish_drag(false)?;
         let path = self
             .authoring
             .scene_path
             .as_ref()
             .ok_or("start editor with --scene PATH to save")?;
+        let guard = self
+            .authoring
+            .autosave
+            .revision
+            .lock(path)
+            .map_err(EditorError::from)?;
+        self.write_authoring_document()?;
+        self.authoring.autosave.pending_recovery = None;
+        self.authoring.autosave.recovery_error = None;
+        let cleanup = guard.remove(&mut self.authoring.autosave.revision);
+        self.sync_saved_autosave_baseline();
+        self.panel_cache = None;
+        cleanup.map_err(EditorError::from)?;
+        if let Some(window) = &self.window {
+            window.set_title("Voxy — scene saved");
+        }
+        Ok(())
+    }
+
+    fn write_authoring_document(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        let path = self
+            .authoring
+            .scene_path
+            .as_ref()
+            .ok_or("missing scene path")?;
         let edited = self.authoring_document()?;
         let metadata = self
             .authoring
@@ -181,12 +234,7 @@ impl App {
             .ok_or("missing history")?
             .metadata();
         if metadata.is_null() {
-            if let Some(imported) = &self.authoring.authoring_source {
-                self.authoring.authoring_project.validate(imported)?;
-            }
-            if let Some(revision) = &self.authoring.scene_revision {
-                revision.validate(path)?;
-            }
+            self.validate_flat_scene_revision(path)?;
             save_scene_file(
                 path,
                 &edited,
@@ -259,14 +307,9 @@ impl App {
                     &self.authoring.authoring_project.registry,
                 )?;
             self.authoring.authoring_source = Some(imported);
-        }
-        self.authoring.autosave.pending_recovery = None;
-        self.authoring.autosave.recovery_error = None;
-        let _ = crate::autosave::remove_journal(path);
-        self.sync_saved_autosave_baseline();
-        self.panel_cache = None;
-        if let Some(window) = &self.window {
-            window.set_title("Voxy — scene saved");
+            // A project scene may have been saved as flat before its first prefab.
+            // Only the refreshed project observation describes the composed file.
+            self.authoring.scene_revision = None;
         }
         Ok(())
     }
@@ -344,12 +387,10 @@ impl App {
         } else {
             voxy_gameplay::validate_game_descriptors(&loaded.graph, 128)?;
         }
-        voxy_gameplay::validate_physics_joints(&loaded.graph, |id| loaded.resolve(id))?;
-        for object in &document.objects {
-            loaded
-                .graph
-                .world_matrix(loaded.resolve(&object.id).ok_or("missing loaded node")?)?;
-        }
+        authoring_validate::validate_navmesh(&loaded)
+            .map_err(|error| format!("scene navmesh validation failed: {error}"))?;
+        authoring_validate::validate_physics_joints(&loaded)?;
+        authoring_validate::validate_world_matrices(&loaded)?;
         let mut next = self.authoring.next_object_id;
         for object in &document.objects {
             if object
@@ -384,32 +425,12 @@ impl App {
                 );
             }
         }
-        CharacterPhysics::new(&loaded.graph, 128, 128).validate(&loaded.graph)?;
-        shadow_authoring::validate_scene(&loaded.graph)?;
-        if loaded
-            .graph
-            .components::<voxy_scene::FogVolume>()
-            .any(|(_, fog)| fog.validate().is_err())
-        {
-            return Err("invalid authored fog calibration".into());
-        }
-        if loaded
-            .graph
-            .components::<SceneMaterial>()
-            .any(|(_, value)| !value.valid())
-            || loaded
-                .graph
-                .components::<DirectionalLight>()
-                .any(|(_, value)| !value.valid())
-            || loaded
-                .graph
-                .components::<EditorCamera>()
-                .any(|(_, value)| !value.valid())
-        {
-            return Err("invalid editor camera/material/light".into());
-        }
+        authoring_validate::validate_character_physics(&loaded.graph)?;
+        authoring_validate::validate_shadow_authoring(&loaded.graph)?;
+        authoring_validate::validate_fog(&loaded.graph)?;
+        authoring_validate::validate_editor_components(&loaded.graph)?;
+        authoring_validate::validate_retargets(&loaded.graph, None)?;
         for (node, profile) in loaded.graph.components::<ModelRetarget>() {
-            profile.validate()?;
             let target_asset = loaded
                 .graph
                 .component::<String>(node)?
@@ -440,6 +461,8 @@ impl App {
                 profile.compile_models(source, target)?;
             }
         }
+        self.validate_graphs(&loaded.graph)?;
+        authoring_validate::validate_animation_bindings(&loaded.graph)?;
         for (node, animation) in loaded.graph.components::<ModelAnimation>() {
             let model = loaded
                 .graph
@@ -564,7 +587,11 @@ impl App {
     }
 
     pub(crate) fn load_authoring(&mut self) -> Result<(), Box<dyn std::error::Error>> {
-        self.load_authoring_policy(false)
+        self.load_authoring_policy(false)?;
+        // A reload can observe an external edit. Undo should now compare
+        // against what was just read from disk, even when the scene changed.
+        self.sync_saved_autosave_baseline();
+        Ok(())
     }
     fn load_authoring_policy(
         &mut self,
@@ -682,9 +709,10 @@ impl App {
         if self.model_package.is_some() || path.try_exists()? {
             self.load_authoring_policy(allow_unresolved_models)?;
             self.reset_authoring_history()?;
-            self.sync_saved_autosave_baseline();
-            self.detect_crash_recovery_on_open();
         }
+        // A new --scene destination can also have a journal before its first F5.
+        self.sync_saved_autosave_baseline();
+        self.detect_crash_recovery_on_open();
         Ok(())
     }
 

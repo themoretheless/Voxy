@@ -193,6 +193,18 @@ impl InputMap {
             action.state.held = held;
         }
     }
+    /// Whether new physical events are currently accepted.
+    #[must_use]
+    pub fn focused(&self) -> bool {
+        self.focused
+    }
+
+    /// Last admitted physical value, before applying a binding scale.
+    #[must_use]
+    pub fn control_value(&self, control: Control) -> f32 {
+        self.controls.get(&control).copied().unwrap_or(0.)
+    }
+
     /// Clears held physical controls and pending presses on focus loss.
     /// Releases remain observable; focus gain requires fresh events.
     pub fn set_focused(&mut self, focused: bool) {

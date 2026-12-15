@@ -19,7 +19,7 @@ pub(crate) fn list_resources(state: &EngineState) -> Vec<ResourceDef> {
         res(
             "voxy://engine/schemas",
             "schemas",
-            "All 30 built-in component schemas.",
+            "All built-in component schemas.",
             "application/json",
         ),
         res(
@@ -158,11 +158,12 @@ fn read_static_resource(
         "voxy://engine/capabilities" => Ok(Some(vec![ResourceContents::json(
             uri,
             &json!({
-                "protocol": "2025-06-18",
+                "protocol": voxy_mcp::LATEST_PROTOCOL_VERSION,
+                "supportedProtocols": voxy_mcp::SUPPORTED_PROTOCOL_VERSIONS,
                 "transports": ["stdio", "streamable-http"],
                 "componentSchemaCount": all_schemas().len(),
                 "sceneCapacity": super::state::SCENE_CAPACITY,
-                "subsystems": ["projects", "assets", "scenes", "components", "prefabs", "play", "packages", "offscreen_render", "live_window_capture"],
+                "subsystems": ["projects", "assets", "scenes", "components", "prefabs", "play", "packages", "semantic_ui", "streaming_terrain", "offscreen_render", "live_window_capture"],
             }),
         )])),
         "voxy://project/descriptor" => {
@@ -441,10 +442,10 @@ pub(crate) fn complete(state: &EngineState, params: &CompleteParams) -> Completi
             prefix,
         ),
         (CompletionRef::Prompt { .. }, "category") => CompletionValues::from_candidates(
-            [
-                "editor", "render", "scene", "physics", "gameplay", "audio", "ui",
-            ]
-            .map(str::to_owned),
+            all_schemas()
+                .into_iter()
+                .map(|entry| entry.category.to_owned())
+                .collect::<std::collections::BTreeSet<_>>(),
             prefix,
         ),
         _ => CompletionValues::default(),

@@ -1,0 +1,58 @@
+{
+  "binary": "d520ba7d83f331438344fdb1d11137bc39b7e13cd90ad96adfe75df3ae8aa422",
+  "probes_sha256": "c605eb7f6be0f349eae395ecfdc836d35c7ed54f0eb3d7c3332588c5f9f0c80a",
+  "adapter": "Apple M4 Max",
+  "backend": "Metal",
+  "pairs": 7,
+  "warmup_pairs": 1,
+  "settings": {
+    "VOXY_STREET_WORLD_RAY_FRAME": "1",
+    "VOXY_STREET_COMPUTE_GI": "1",
+    "VOXY_STREET_COMPUTE_SSR": "1",
+    "VOXY_STREET_PAIRED_DDA": "1",
+    "VOXY_STREET_AA": "temporal",
+    "VOXY_STREET_RENDER_SCALE": "1",
+    "VOXY_STREET_FAST_SHADING": "0",
+    "VOXY_STREET_MATERIALS": "assets/environments/original-street/materials",
+    "VOXY_STREET_WORLD_RAY_GPU_TIMEOUT_MS": "600000",
+    "VOXY_STREET_HDR_SOURCE_CAPTURE": "1",
+    "VOXY_STREET_HDR_STAGE_RAW_ALL": "1"
+  },
+  "full_policy": false,
+  "per_run": {
+    "median_ms": [
+      8067.180332999999,
+      8049.948792
+    ],
+    "p99_ms": [
+      10063.536834,
+      10352.69325
+    ],
+    "median_percent": -0.21360054304861986,
+    "p99_percent": 2.8733080702112,
+    "candidate_wins": 4
+  },
+  "frames": {
+    "median_ms": [
+      8171.309334,
+      8010.801624999999
+    ],
+    "p99_ms": [
+      10124.894,
+      10820.785666000002
+    ],
+    "median_percent": -1.9642838428860387,
+    "p99_percent": 6.873076063808692,
+    "candidate_wins": 12
+  },
+  "identical": true,
+  "fps_qualified": false,
+  "candidate": "519a892dc5ce1275334ed0a4ff927ad5209025639f2e3dc385dba0f58e183f49",
+  "fixed_automatic_policy": true,
+  "cold_identical": false,
+  "cold_probes_sha256": [
+    "c605eb7f6be0f349eae395ecfdc836d35c7ed54f0eb3d7c3332588c5f9f0c80a",
+    "b9b9dd8f67f69bfe66497acca0969159740df7a502b103b3d69f21337b0b6bcd"
+  ],
+  "fixed_probes": "reference"
+}

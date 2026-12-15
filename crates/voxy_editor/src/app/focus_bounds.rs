@@ -189,8 +189,14 @@ impl App {
                     .window
                     .as_ref()
                     .map_or(1., |window| window.scale_factor() as f32);
-                let safe = panels::safe_view_rect(viewport, *region, scale)
-                    .ok_or("focus viewport is obscured by panels")?;
+                let logical = Vec2::new(viewport[0] as f32, viewport[1] as f32) / scale;
+                let safe = panels::safe_view_rect(
+                    viewport,
+                    *region,
+                    scale,
+                    self.editor_toolbar_height(logical),
+                )
+                .ok_or("focus viewport is obscured by panels")?;
                 camera.fit_bounds_in_rect(min, max, size, safe)?;
             } else {
                 camera.fit_bounds(min, max, size)?;

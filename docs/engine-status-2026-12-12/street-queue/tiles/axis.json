@@ -1,0 +1,21 @@
+{
+  "cases": 3292,
+  "groups": {
+    "edge": 504,
+    "cancellation": 242,
+    "subnormal": 242,
+    "exponent": 255,
+    "random": 2048,
+    "capacity": 1
+  },
+  "zero": 387,
+  "invalid": 109,
+  "peak_temporary_slots": 14,
+  "all_digits_exact": true,
+  "seed": 1448040537,
+  "sha256": {
+    "axis-probe72": "38903c003ea99eddfe594209cc405d357273fff7843a514b6155742af73ca51c",
+    "operands.bin": "46aef9e8fbcbd814e7be0a8ac3449941e7ef93d743eeacc0752a154d2b6cec6c",
+    "results.bin": "923cfc75ad00cbca4c2720413cc302427987e4212b3473524055f4fb924772d7"
+  }
+}

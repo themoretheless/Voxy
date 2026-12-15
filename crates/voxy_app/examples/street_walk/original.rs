@@ -1105,6 +1105,24 @@ pub fn generate(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::e
     super::materials::apply(&mut scene)?;
     Ok(scene)
 }
+
+/// Count submitted geometry, not environment flags. Each grown tree contributes
+/// one wood instance and one leaf instance in plant_street_trees.
+pub(super) fn tree_instances(scene: &StreetScene) -> [usize; 2] {
+    let mut counts = [0; 2];
+    for mesh in &scene.geometry {
+        if mesh.indices.is_empty() {
+            continue;
+        }
+        match scene.materials[mesh.material].parameters.workflow[2] {
+            -1. => counts[0] += mesh.instances.len(),
+            -2. => counts[1] += mesh.instances.len(),
+            _ => {}
+        }
+    }
+    counts
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "predates the function-size ratchet (docs/PLAN.md R1)"
@@ -2415,13 +2433,7 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
     let images = plant_street_trees(&mut b, &street_trees, seed)?;
     let count = b.triangles.len();
     let collision = StaticTriangleWorld::new(b.triangles)?;
-    eprintln!(
-        "ORIGINAL STREET seed={seed} source_geometry_assets=0 materials={} mesh_batches={} triangles={count} instances={}",
-        b.materials.len(),
-        b.meshes.len(),
-        b.meshes.iter().map(|m| m.instances.len()).sum::<usize>()
-    );
-    Ok(StreetScene {
+    let scene = StreetScene {
         archive: None,
         images,
         materials: b.materials,
@@ -2435,7 +2447,19 @@ fn geometry(seed: u64, ageing: Ageing) -> Result<StreetScene, Box<dyn std::error
         direction: Vec3::new(-0.10, 0.025, 1.).normalize(),
         water: villa.water,
         pool_view: Some(villa.view),
-    })
+    };
+    eprintln!(
+        "ORIGINAL STREET seed={seed} source_geometry_assets=0 materials={} mesh_batches={} triangles={count} instances={} tree_instances_wood_leaves={:?}",
+        scene.materials.len(),
+        scene.geometry.len(),
+        scene
+            .geometry
+            .iter()
+            .map(|m| m.instances.len())
+            .sum::<usize>(),
+        tree_instances(&scene),
+    );
+    Ok(scene)
 }
 
 /// Distinct self-organised crowns shared by every street tree.
@@ -2692,6 +2716,8 @@ mod tests {
     #[test]
     fn original_street_is_independent_and_walkable() {
         let scene = geometry(0x564f5859, Ageing::default()).unwrap();
+        let [wood, leaves] = tree_instances(&scene);
+        assert_eq!([wood, leaves], [16, 16]);
         assert!(
             scene.archive.is_none()
                 && scene.images.len() == STREET_TREE_VARIANTS * 6

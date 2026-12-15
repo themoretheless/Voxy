@@ -216,10 +216,9 @@ impl<H: McpHandler + 'static> McpHandler for CodeModeHandler<H> {
         arguments: Value,
     ) -> Result<GetPromptResult, RpcError> {
         if name == CODEMODE_PROMPT_NAME {
-            let goal = arguments
-                .get("goal")
-                .and_then(Value::as_str)
-                .unwrap_or("inspect, edit, verify, and capture the active Voxy scene");
+            let goal = arguments.get("goal").and_then(Value::as_str).unwrap_or(
+                "inspect scene state, edit it, and verify changes using structured tool results",
+            );
             let text = format!(
                 "Goal: {goal}\n\n1. Call `voxy_code_search` with focused keywords or domain filters (`include_typescript: true`) to load only the signatures you need.\n2. Call `voxy_code_execute` once with an async TypeScript script (or `language: \"rush\"` for zero-subprocess embedded Rush) chaining `await tools.<tool>(...)`, keeping heavy intermediates in `await voxy.stash.put(key, data)` and returning a concise summary."
             );
@@ -448,29 +447,53 @@ fn render_guide_markdown(tools: &[ToolDef]) -> String {
         domains.insert(infer_tool_domain(&t.name));
     }
     let dom_list = domains.into_iter().collect::<Vec<_>>().join(", ");
+    let (search, context, ts, rush) = if tools.iter().any(|tool| tool.name == "scene_ui_inspect") {
+        (
+            r#"{ "domain": "ui", "include_typescript": true, "include_schemas": true }"#,
+            "Open a project first. These read-only examples inspect the first page of the active scene.",
+            r"const ui = await tools.scene_ui_inspect();
+const buttons = ui.nodes.filter(node => node.acceptsPress).map(node => node.id);
+return { revision: ui.revision, total: ui.total, buttons, nextOffset: ui.nextOffset };",
+            r#"let ui = mcp_call("scene_ui_inspect", "{}")
+{ revision: json_get(ui, "/revision"), total: json_get(ui, "/total") }"#,
+        )
+    } else {
+        (
+            r#"{ "include_typescript": true, "limit": 10 }"#,
+            "Use the names and argument types returned by search for this backend.",
+            "return await voxy.search({ limit: 10 });",
+            r#"let catalog = mcp_search("")
+{ catalog_json: catalog }"#,
+        )
+    };
     format!(
-        "# Voxy MCP Code Mode\n\n\
-        Backend tools wrapped: **{}** across domains: `{dom_list}`.\n\n\
-        ## 1. Progressive Discovery (`voxy_code_search`)\n\
-        Query only the tools needed for the current task:\n\
-        ```json\n\
-        {{ \"query\": \"scene viewport\", \"include_typescript\": true, \"limit\": 10 }}\n\
-        ```\n\n\
-        ## 2. Multi-Step Execution (`voxy_code_execute`)\n\
-        ### Async TypeScript / JavaScript (`language: \"typescript\"`, default)\n\
-        ```ts\n\
-        const status = await tools.project_status();\n\
-        const scene = await tools.scene_get();\n\
-        await voxy.stash.put(\"scene.snapshot\", scene);\n\
-        return {{ project: status, objectCount: Array.isArray(scene.objects) ? scene.objects.length : 0 }};\n\
-        ```\n\n\
-        ### In-Process Embedded Rush (`language: \"rush\"`)\n\
-        ```rush\n\
-        // @rush\n\
-        let status = mcp_call(\"project_status\", \"{{}}\")\n\
-        stash_put(\"last_status\", status)\n\
-        {{ ok: true, status_json: status }}\n\
-        ```\n",
+        r#"# Voxy MCP Code Mode
+
+Backend tools wrapped: **{}** across domains: `{dom_list}`.
+
+## 1. Progressive Discovery (`voxy_code_search`)
+
+```json
+{search}
+```
+
+## 2. Multi-Step Execution (`voxy_code_execute`)
+
+{context}
+
+### Async TypeScript / JavaScript (`language: "typescript"`, default)
+
+```ts
+{ts}
+```
+
+### In-Process Embedded Rush (`language: "rush"`)
+
+```rush
+// @rush
+{rush}
+```
+"#,
         tools.len()
     )
 }
@@ -585,7 +608,7 @@ fn build_codemode_tools(backend_tools: &[ToolDef]) -> Vec<ToolDef> {
                 "additionalProperties": false,
                 "properties": {
                     "query": { "type": "string", "maxLength": CODE_MODE_MAX_QUERY_CHARS, "description": "Space-separated keywords matched against tool names, domains, and descriptions." },
-                    "domain": { "type": "string", "description": "Optional domain filter (e.g. project, assets, scene, prefabs, play, package, render, model, street)." },
+                    "domain": { "type": "string", "description": "Optional domain filter (e.g. project, assets, scene, prefabs, play, ui, world, package, render, model, street)." },
                     "read_only_only": { "type": "boolean", "default": false },
                     "include_schemas": { "type": "boolean", "default": false },
                     "include_typescript": { "type": "boolean", "default": true },

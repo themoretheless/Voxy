@@ -1,0 +1,78 @@
+--- a/crates/voxy_render/src/scene_fog/optics.wgsl
++++ b/crates/voxy_render/src/scene_fog/optics.wgsl
+@@ -21,29 +21,6 @@
+     return FogRay(start,endpoint);
+ }
+ 
+-// When both interior extremes are inside one cell, their interpolated
+-// samples lie inside too. Require that their offset endpoints clear a
+-// common face, so each interior shadow ray only needs an exit distance.
+-fn interior_shadow_ray(first: vec3f, last: vec3f, offset: vec3f, origin: vec3f, upper: vec3f) -> bool {
+-    let lo = min(first, last);
+-    let hi = max(first, last);
+-    let inside = all((lo >= origin) & (hi < upper));
+-    let outside = any(((lo + offset) >= upper) | ((hi + offset) < origin));
+-    return inside && outside;
+-}
+-
+-// Keep the round trip through the actual endpoint. Replacing delta
+-// with the light offset changes the rounded extinction near a face.
+-fn cell_exit_tau(start: vec3f, end: vec3f, plane: vec3f) -> f32 {
+-    let delta = end - start;
+-    let parallel = delta == vec3f(0.0);
+-    let divisor = select(delta, vec3f(1.0), parallel);
+-    let far = select((plane - start) / divisor, vec3f(1.0), parallel);
+-    let hi = min(1.0, min(far.x, min(far.y, far.z)));
+-    if hi <= 0.0 { return 0.0; }
+-    return value(12u) * length(delta) * hi;
+-}
+-
+ // A one-cell volume has no internal grid planes. The first and only cell
+ // visit ends at the same clipped exit as the full traversal. Keep the
+ // half-open convention for parallel rays resting on the upper face.
+@@ -56,7 +33,11 @@
+     if all(inside) {
+         if all((end >= origin) & (end < upper)) { return value(12u) * length(delta); }
+         let plane = select(origin, upper, delta > vec3f(0.0));
+-        return cell_exit_tau(start, end, plane);
++        let divisor = select(delta, vec3f(1.0), parallel);
++        let far = select((plane - start) / divisor, vec3f(1.0), parallel);
++        let hi = min(1.0, min(far.x, min(far.y, far.z)));
++        if hi <= 0.0 { return 0.0; }
++        return value(12u) * length(delta) * hi;
+     }
+     if any(parallel & !inside) { return 0.0; }
+     let divisor = select(delta, vec3f(1.0), parallel);
+@@ -113,29 +94,14 @@
+     }
+     let span=exit-entry;
+     let shadow_distance=2.0*length(extent);
+-    let offset = toward_light * shadow_distance;
+-    var interior = false;
+-    if samples > 2u && all(shape == vec3u(1u)) {
+-        let first = entry + span * (1.0 / f32(samples));
+-        let last = entry + span * (f32(samples - 1u) / f32(samples));
+-        interior = interior_shadow_ray(first, last, offset, origin, upper);
+-    }
+-    let plane = select(origin, upper, offset > vec3f(0.0));
+     var prefix_tau=0.0;var scattered=0.0;
+     // Two adjacent intervals share their endpoint and the entire light ray.
+     var begin = entry;
+-    var shadow_a = scene_segment_tau(begin, begin + offset);
++    var shadow_a = scene_segment_tau(begin, begin + toward_light * shadow_distance);
+     for (var i=0u;i<samples;i+=1u) {
+         let finish=entry+span*(f32(i+1u)/f32(samples));
+-        var tau: f32;
+-        var shadow_b: f32;
+-        if interior && i > 0u && i + 1u < samples {
+-            tau = value(12u) * length(finish - begin);
+-            shadow_b = cell_exit_tau(finish, finish + offset, plane);
+-        } else {
+-            tau = scene_segment_tau(begin, finish);
+-            shadow_b = scene_segment_tau(finish, finish + offset);
+-        }
++        let tau = scene_segment_tau(begin, finish);
++        let shadow_b = scene_segment_tau(finish, finish + toward_light * shadow_distance);
+         let rate=abs(tau+shadow_b-shadow_a);
+         var ratio=1.0;
+         if rate>0.0 {ratio=extinction_weight(rate)/rate;}

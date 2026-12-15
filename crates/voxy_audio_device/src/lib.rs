@@ -1,9 +1,15 @@
 //! Platform output adapter. Bounded lock-free PCM queue; no hard realtime guarantee.
+/// Shared game mixer clock. Native device rates are negotiated independently.
+pub const DEFAULT_MIXER_RATE: u32 = 48_000;
+
 mod queue;
+mod rate;
+mod watchdog;
 pub use queue::{
     FrozenOutputQueue, OutputQueueCheckpoint, PreparedOutputQueue, QueueCheckpointError,
 };
 mod worker;
+pub use watchdog::CallbackWatchdog;
 pub use worker::{OutputConnection, OutputDeviceWorker};
 mod pump;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
@@ -18,6 +24,42 @@ struct Counters {
     missing: AtomicU64,
     errors: AtomicU64,
 }
+#[derive(Debug, Default)]
+pub(crate) struct CallbackTiming {
+    callbacks: AtomicU64,
+    last_millis: AtomicU64,
+    max_gap_millis: AtomicU64,
+}
+
+impl CallbackTiming {
+    pub(crate) fn record(&self, now_millis: u64) {
+        self.callbacks.fetch_add(1, Ordering::Relaxed);
+        let previous = self.last_millis.swap(now_millis, Ordering::AcqRel);
+        if previous != 0 && now_millis > previous {
+            let gap = now_millis - previous;
+            let mut current = self.max_gap_millis.load(Ordering::Relaxed);
+            while gap > current {
+                match self.max_gap_millis.compare_exchange_weak(
+                    current,
+                    gap,
+                    Ordering::AcqRel,
+                    Ordering::Relaxed,
+                ) {
+                    Ok(_) => break,
+                    Err(observed) => current = observed,
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CallbackStats {
+    pub callbacks: u64,
+    pub last_callback_age_millis: u64,
+    pub max_gap_millis: u64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OutputStats {
     pub supplied: u64,
@@ -67,6 +109,7 @@ pub struct OutputDevice {
     stream: cpal::Stream,
     rate: u32,
     counters: Arc<Counters>,
+    timing: Arc<CallbackTiming>,
 }
 impl std::fmt::Debug for OutputDevice {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -107,6 +150,13 @@ impl OutputDevice {
     /// # Errors
     /// Rejects zero capacity, absent device, unsupported default format, and host errors.
     pub fn open(capacity: usize) -> Result<(Self, OutputSender), Box<dyn std::error::Error>> {
+        Self::open_with_rate(capacity, None)
+    }
+
+    fn open_with_rate(
+        capacity: usize,
+        mixer_rate: Option<u32>,
+    ) -> Result<(Self, OutputSender), Box<dyn std::error::Error>> {
         if capacity == 0 {
             return Err("zero output capacity".into());
         }
@@ -118,20 +168,29 @@ impl OutputDevice {
             return Err("default output must be stereo f32".into());
         }
         let rate = config.sample_rate().0;
+        let mut adapter = rate::RateAdapter::new(mixer_rate.unwrap_or(rate), rate)?;
         let (sender, receiver) = queue::output_queue(capacity)?;
         let counters = Arc::new(Counters::default());
+        let timing = Arc::new(CallbackTiming::default());
         let render_counters = Arc::clone(&counters);
+        let render_timing = Arc::clone(&timing);
         let error_counters = Arc::clone(&counters);
         let stream = device.build_output_stream(
             &config.into(),
             move |output: &mut [f32], _| {
-                let (supplied, missing) = receiver.render(output);
+                let (supplied, missing) = receiver.render_at_rate(output, &mut adapter);
                 render_counters
                     .supplied
                     .fetch_add(supplied, Ordering::Relaxed);
                 render_counters
                     .missing
                     .fetch_add(missing, Ordering::Relaxed);
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |elapsed| {
+                        u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+                    });
+                render_timing.record(now);
             },
             move |_| {
                 error_counters.errors.fetch_add(1, Ordering::Relaxed);
@@ -143,6 +202,7 @@ impl OutputDevice {
                 stream,
                 rate,
                 counters,
+                timing,
             },
             sender,
         ))
@@ -157,6 +217,21 @@ impl OutputDevice {
             supplied: self.counters.supplied.load(Ordering::Relaxed),
             missing: self.counters.missing.load(Ordering::Relaxed),
             errors: self.counters.errors.load(Ordering::Relaxed),
+        }
+    }
+
+    #[must_use]
+    pub fn callback_stats(&self) -> CallbackStats {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| {
+                u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+            });
+        let last = self.timing.last_millis.load(Ordering::Acquire);
+        CallbackStats {
+            callbacks: self.timing.callbacks.load(Ordering::Relaxed),
+            last_callback_age_millis: now.saturating_sub(last),
+            max_gap_millis: self.timing.max_gap_millis.load(Ordering::Acquire),
         }
     }
     /// # Errors
@@ -298,5 +373,19 @@ mod limiter_tests {
         let risen = env.step_sample(0.8);
         let decayed = env.step_sample(0.0);
         assert!(risen > 0.0 && decayed < risen);
+    }
+    #[test]
+    fn callback_timing_tracks_callbacks_and_max_gap() {
+        let timing = CallbackTiming::default();
+        let stats = |timing: &CallbackTiming| CallbackStats {
+            callbacks: timing.callbacks.load(Ordering::Relaxed),
+            last_callback_age_millis: 0,
+            max_gap_millis: timing.max_gap_millis.load(Ordering::Acquire),
+        };
+        timing.record(100);
+        timing.record(150);
+        timing.record(200);
+        assert_eq!(stats(&timing).callbacks, 3);
+        assert_eq!(stats(&timing).max_gap_millis, 50);
     }
 }

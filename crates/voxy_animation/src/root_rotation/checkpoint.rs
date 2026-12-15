@@ -58,14 +58,14 @@ impl RootRotationCurve {
                     } = k;
                     let shape = match shape {
                         Shape::Hold(q) => SavedShape::Hold(q.to_array().map(f64::to_bits)),
-                        Shape::Arc { from, axis } => SavedShape::Arc {
+                        Shape::Arc { from, axis, .. } => SavedShape::Arc {
                             from: from.to_array().map(f64::to_bits),
                             axis: axis.to_array().map(f64::to_bits),
                         },
                         Shape::Cubic(control) => {
                             SavedShape::Cubic(control.map(|v| v.to_array().map(f64::to_bits)))
                         }
-                        Shape::Step { from, axis } => SavedShape::Step {
+                        Shape::Step { from, axis, .. } => SavedShape::Step {
                             from: from.to_array().map(f64::to_bits),
                             axis: axis.to_array().map(f64::to_bits),
                         },

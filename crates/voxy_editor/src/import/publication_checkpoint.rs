@@ -10,7 +10,9 @@ use voxy_assets::{ImportedArchiveLimits, ImportedAsset, InputError};
 struct Publications {
     version: u32,
     references: Vec<usize>,
+    #[serde(with = "crate::checkpoint_bytes")]
     resources: Vec<u8>,
+    #[serde(with = "crate::checkpoint_bytes::list")]
     originals: Vec<Vec<u8>>,
 }
 pub(crate) struct PreparedPublications {
@@ -83,20 +85,16 @@ pub(crate) fn capture_with_sources(
     let resources =
         EditorAssetCheckpoint::capture_with_sources(&resources, models, clips, properties, assets)?
             .to_bytes(assets)?;
-    let body = serde_json::to_vec(&Publications {
-        version: 1,
-        references,
-        resources,
-        originals,
-    })?;
-    if body.len().checked_add(40).is_none_or(|n| n > max_bytes) {
-        return Err(invalid());
-    }
-    let mut bytes = Vec::with_capacity(40 + body.len());
-    bytes.extend_from_slice(b"VOXYEIP1");
-    bytes.extend_from_slice(blake3::hash(&body).as_bytes());
-    bytes.extend_from_slice(&body);
-    Ok(bytes)
+    crate::asset_checkpoint_wire::envelope(
+        &Publications {
+            version: 1,
+            references,
+            resources,
+            originals,
+        },
+        *b"VOXYEIP1",
+        max_bytes,
+    )
 }
 #[cfg(test)]
 pub(crate) fn prepare(

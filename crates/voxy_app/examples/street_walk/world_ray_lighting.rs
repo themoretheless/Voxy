@@ -67,6 +67,7 @@ pub fn prepare(
     geometry: &[ArchiveMeshSource],
     materials: &[ArchiveMaterialSource],
     images: usize,
+    tree_instances: [usize; 2],
     gpu_timeout: Option<std::time::Duration>,
 ) -> Result<Option<Arc<ExactWorldNearest>>, Box<dyn std::error::Error>> {
     if !enabled() {
@@ -75,114 +76,135 @@ pub fn prepare(
     let tile = tile_size()?;
     let hit_position =
         std::env::var("VOXY_STREET_WORLD_RAY_POSITION_CONSUMER").as_deref() == Ok("1");
-    let exact_workers = std::env::var("VOXY_STREET_WORLD_RAY_EXACT_WORKERS")
-        .ok()
-        .map(|s| s.parse::<NonZeroU32>())
-        .transpose()?
-        .unwrap_or(NonZeroU32::new(128).unwrap());
+    let query_kind = if hit_position {
+        voxy_render::WorldRayQueryKind::MaterialSurface
+    } else if std::env::var("VOXY_STREET_WORLD_RAY_HISTORY_ADMISSION").as_deref() == Ok("1") {
+        voxy_render::WorldRayQueryKind::HistoryAdmission
+    } else {
+        voxy_render::WorldRayQueryKind::Nearest
+    };
+    let started = std::time::Instant::now();
+    let preferred = grouped_source(
+        tree_instances,
+        std::env::var_os("VOXY_STREET_WORLD_RAY_PRIMITIVE_GROUPS").as_deref(),
+    );
+    let (scene, width) = if let Some(preferred) = preferred {
+        let wide = [
+            "VOXY_STREET_WORLD_RAY_WIDE_NODES",
+            "VOXY_STREET_WORLD_RAY_COMPARE_WIDE",
+        ]
+        .iter()
+        .any(|name| std::env::var(name).as_deref() == Ok("1"));
+        RayScene::from_archive_candidates_with_bounded_primitive_groups(
+            device,
+            geometry,
+            0.,
+            materials.len(),
+            if wide { 8 } else { preferred },
+        )?
+    } else {
+        (RayScene::from_archive_candidates(device, geometry, 0.)?, 0)
+    };
+    let adapter = device.adapter_info();
+    let measured = adapter.backend == wgpu::Backend::Metal
+        && adapter.name == "Apple M4 Max"
+        && !software_requested()
+        && query_kind == voxy_render::WorldRayQueryKind::Nearest
+        && width == 2
+        && tree_instances == [16, 16];
     let exact_group = std::env::var("VOXY_STREET_WORLD_RAY_EXACT_GROUP")
         .ok()
         .map(|s| s.parse::<NonZeroU32>())
         .transpose()?;
-    let single_ray_queue_claim =
-        std::env::var("VOXY_STREET_WORLD_RAY_SINGLE_CLAIM").as_deref() == Ok("1");
-    let started = std::time::Instant::now();
-    let scene = Arc::new(
-        if std::env::var("VOXY_STREET_WORLD_RAY_PRIMITIVE_GROUPS").as_deref() == Ok("1") {
-            RayScene::from_archive_candidates_with_primitive_groups(device, geometry, 0.)?
-        } else {
-            RayScene::from_archive_candidates(device, geometry, 0.)?
-        },
+    let (exact_workers, single_ray_queue_claim) = queue_policy(
+        measured,
+        exact_group,
+        std::env::var("VOXY_STREET_WORLD_RAY_EXACT_WORKERS")
+            .ok()
+            .map(|s| s.parse::<NonZeroU32>())
+            .transpose()?,
+        std::env::var_os("VOXY_STREET_WORLD_RAY_SINGLE_CLAIM").as_deref(),
     );
+    let mut options = ExactWorldOptions {
+        hit_position,
+        certified_ratio_seed: std::env::var("VOXY_STREET_WORLD_RAY_CERTIFIED_RATIO_SEED")
+            .as_deref()
+            == Ok("1"),
+        exact_vertex_cache: std::env::var("VOXY_STREET_WORLD_RAY_EXACT_VERTEX_CACHE").as_deref()
+            == Ok("1"),
+        wide_source_nodes: std::env::var("VOXY_STREET_WORLD_RAY_WIDE_NODES").as_deref() == Ok("1"),
+        wide_source_near_first: std::env::var("VOXY_STREET_WORLD_RAY_WIDE_NEAR_FIRST").as_deref()
+            == Ok("1"),
+        compare_wide_same_producer: std::env::var("VOXY_STREET_WORLD_RAY_COMPARE_WIDE").as_deref()
+            == Ok("1"),
+        skip_zero_prefix_multiply: std::env::var("VOXY_STREET_WORLD_RAY_SKIP_ZERO_PREFIX_MULTIPLY")
+            .as_deref()
+            == Ok("1"),
+        cached_relative_interval: std::env::var("VOXY_STREET_WORLD_RAY_CACHED_RELATIVE_INTERVAL")
+            .as_deref()
+            == Ok("1"),
+        fused_source_affine: std::env::var("VOXY_STREET_WORLD_RAY_FUSED_SOURCE_AFFINE").as_deref()
+            == Ok("1"),
+        exact_winner_arena_slots: std::env::var("VOXY_STREET_WORLD_RAY_WINNER_SLOTS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .and_then(std::num::NonZeroU32::new),
+        exact_winner_worker_limit: std::env::var("VOXY_STREET_WORLD_RAY_WINNER_WORKERS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .and_then(std::num::NonZeroU32::new),
+        geometry_bounds_cache: std::env::var("VOXY_STREET_WORLD_RAY_GEOMETRY_BOUNDS_CACHE")
+            .as_deref()
+            == Ok("1"),
+        geometry_bounds_check: std::env::var("VOXY_STREET_WORLD_RAY_GEOMETRY_BOUNDS_CHECK")
+            .as_deref()
+            == Ok("1"),
+        history_position_admission: std::env::var(
+            "VOXY_STREET_WORLD_RAY_HISTORY_POSITION_ADMISSION",
+        )
+        .as_deref()
+            == Ok("1"),
+        certify_order: hit_position,
+        query_kind,
+        history_any_hit: !hit_position
+            && std::env::var("VOXY_STREET_WORLD_RAY_ANY_HIT_ADMISSION").as_deref() == Ok("1"),
+        native_seed: std::env::var("VOXY_STREET_WORLD_RAY_SEPARATE_NATIVE_SEED").as_deref()
+            == Ok("1"),
+        traversal_work_stats: std::env::var("VOXY_STREET_WORLD_RAY_WORK_STATS").as_deref()
+            == Ok("1"),
+        node_reciprocal: use_node_reciprocal(
+            tree_instances,
+            width,
+            cfg!(all(target_os = "macos", target_arch = "aarch64")) && !software_requested(),
+            std::env::var_os("VOXY_STREET_WORLD_RAY_NODE_RECIPROCAL").as_deref(),
+        ),
+        native_source_witness: !hit_position
+            && std::env::var("VOXY_STREET_WORLD_RAY_NATIVE_SOURCE_WITNESS").as_deref() == Ok("1"),
+        native_triangle_hint: std::env::var("VOXY_STREET_WORLD_RAY_NATIVE_TRIANGLE_HINT")
+            .as_deref()
+            == Ok("1"),
+        separate_native_seed: std::env::var("VOXY_STREET_WORLD_RAY_SEPARATE_NATIVE_SEED")
+            .as_deref()
+            == Ok("1"),
+        guarded_input: true,
+        certify_visibility: true,
+        defer_nearest: true,
+        software_nearest: software_requested(),
+        exact_worker_limit: Some(exact_workers),
+        exact_group_size: exact_group,
+        single_ray_queue_claim,
+        ..Default::default()
+    };
+    let automatic = measured && !manual_profile(|key| std::env::var_os(key).is_some());
+    select_full_tile(&mut options, tile, &device.limits(), automatic);
+    let scene = Arc::new(scene);
     let job = Arc::new(ExactWorldNearest::with_options(
         device,
         scene.clone(),
         materials,
         images,
         tile[0] * tile[1],
-        ExactWorldOptions {
-            hit_position,
-            certified_ratio_seed: std::env::var("VOXY_STREET_WORLD_RAY_CERTIFIED_RATIO_SEED")
-                .as_deref()
-                == Ok("1"),
-            exact_vertex_cache: std::env::var("VOXY_STREET_WORLD_RAY_EXACT_VERTEX_CACHE")
-                .as_deref()
-                == Ok("1"),
-            wide_source_nodes: std::env::var("VOXY_STREET_WORLD_RAY_WIDE_NODES").as_deref()
-                == Ok("1"),
-            wide_source_near_first: std::env::var("VOXY_STREET_WORLD_RAY_WIDE_NEAR_FIRST")
-                .as_deref()
-                == Ok("1"),
-            compare_wide_same_producer: std::env::var("VOXY_STREET_WORLD_RAY_COMPARE_WIDE")
-                .as_deref()
-                == Ok("1"),
-            skip_zero_prefix_multiply: std::env::var(
-                "VOXY_STREET_WORLD_RAY_SKIP_ZERO_PREFIX_MULTIPLY",
-            )
-            .as_deref()
-                == Ok("1"),
-            cached_relative_interval: std::env::var(
-                "VOXY_STREET_WORLD_RAY_CACHED_RELATIVE_INTERVAL",
-            )
-            .as_deref()
-                == Ok("1"),
-            fused_source_affine: std::env::var("VOXY_STREET_WORLD_RAY_FUSED_SOURCE_AFFINE")
-                .as_deref()
-                == Ok("1"),
-            exact_winner_arena_slots: std::env::var("VOXY_STREET_WORLD_RAY_WINNER_SLOTS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .and_then(std::num::NonZeroU32::new),
-            exact_winner_worker_limit: std::env::var("VOXY_STREET_WORLD_RAY_WINNER_WORKERS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .and_then(std::num::NonZeroU32::new),
-            geometry_bounds_cache: std::env::var("VOXY_STREET_WORLD_RAY_GEOMETRY_BOUNDS_CACHE")
-                .as_deref()
-                == Ok("1"),
-            geometry_bounds_check: std::env::var("VOXY_STREET_WORLD_RAY_GEOMETRY_BOUNDS_CHECK")
-                .as_deref()
-                == Ok("1"),
-            history_position_admission: std::env::var(
-                "VOXY_STREET_WORLD_RAY_HISTORY_POSITION_ADMISSION",
-            )
-            .as_deref()
-                == Ok("1"),
-            certify_order: hit_position,
-            query_kind: if hit_position {
-                voxy_render::WorldRayQueryKind::MaterialSurface
-            } else if std::env::var("VOXY_STREET_WORLD_RAY_HISTORY_ADMISSION").as_deref() == Ok("1")
-            {
-                voxy_render::WorldRayQueryKind::HistoryAdmission
-            } else {
-                voxy_render::WorldRayQueryKind::Nearest
-            },
-            history_any_hit: !hit_position
-                && std::env::var("VOXY_STREET_WORLD_RAY_ANY_HIT_ADMISSION").as_deref() == Ok("1"),
-            native_seed: std::env::var("VOXY_STREET_WORLD_RAY_SEPARATE_NATIVE_SEED").as_deref()
-                == Ok("1"),
-            traversal_work_stats: std::env::var("VOXY_STREET_WORLD_RAY_WORK_STATS").as_deref()
-                == Ok("1"),
-            node_reciprocal: std::env::var("VOXY_STREET_WORLD_RAY_NODE_RECIPROCAL").as_deref()
-                == Ok("1"),
-            native_source_witness: !hit_position
-                && std::env::var("VOXY_STREET_WORLD_RAY_NATIVE_SOURCE_WITNESS").as_deref()
-                    == Ok("1"),
-            native_triangle_hint: std::env::var("VOXY_STREET_WORLD_RAY_NATIVE_TRIANGLE_HINT")
-                .as_deref()
-                == Ok("1"),
-            separate_native_seed: std::env::var("VOXY_STREET_WORLD_RAY_SEPARATE_NATIVE_SEED")
-                .as_deref()
-                == Ok("1"),
-            guarded_input: true,
-            certify_visibility: true,
-            defer_nearest: true,
-            software_nearest: software_requested(),
-            exact_worker_limit: Some(exact_workers),
-            exact_group_size: exact_group,
-            single_ray_queue_claim,
-            ..Default::default()
-        },
+        options,
     )?);
     if job.needs_scene_build() {
         let mut encoder = device.create_command_encoder(&Default::default());
@@ -228,6 +250,11 @@ pub fn prepare(
         "STREET WORLD SCHEDULING {}",
         serde_json::json!({
             "kind": format!("{:?}",job.query_kind()),
+            "certified_ratio_seed": options.certified_ratio_seed,
+            "winner_workspace": job.exact_winner_workspace(),
+            "primitive_groups": width!=0,
+            "primitive_group_width": width,
+            "source_table_bytes": job.source_table_bytes(),
             "software_nearest": job.software_nearest_enabled(),
             "nearest_queue_claim_width": if single_ray_queue_claim { 1 } else { 4 },
             "wide_source_nodes": job.wide_source_nodes_enabled(),
@@ -307,4 +334,213 @@ pub fn connect(
         );
     }
     Ok(())
+}
+
+// The full tile uses a different bound for the intermediate winner pass.
+// Explicit arithmetic experiments and queue settings retain their own budgets.
+fn manual_profile(configured: impl Fn(&str) -> bool) -> bool {
+    [
+        "EXACT_GROUP",
+        "EXACT_WORKERS",
+        "SINGLE_CLAIM",
+        "WINNER_WORKERS",
+        "WINNER_SLOTS",
+        "CERTIFIED_RATIO_SEED",
+        "EXACT_VERTEX_CACHE",
+        "GEOMETRY_BOUNDS_CACHE",
+        "GEOMETRY_BOUNDS_CHECK",
+        "SKIP_ZERO_PREFIX_MULTIPLY",
+        "CACHED_RELATIVE_INTERVAL",
+        "FUSED_SOURCE_AFFINE",
+        "SEPARATE_NATIVE_SEED",
+        "NATIVE_SOURCE_WITNESS",
+        "NATIVE_TRIANGLE_HINT",
+        "ANY_HIT_ADMISSION",
+        "NODE_RECIPROCAL",
+    ]
+    .iter()
+    .any(|name| configured(&format!("VOXY_STREET_WORLD_RAY_{name}")))
+}
+
+fn select_full_tile(
+    options: &mut ExactWorldOptions,
+    tile: [u32; 2],
+    limits: &wgpu::Limits,
+    automatic: bool,
+) {
+    // 512 workers × 512 integers × 128 radix words. The winner phase
+    // reuses this buffer with twice as many workers, half as many slots
+    // and the same precision. Inconclusive winners retry the full path.
+    const SCRATCH: u64 = 128 * 1024 * 1024;
+    if !automatic
+        || tile != [512, 256]
+        || limits.max_storage_buffer_binding_size < SCRATCH
+        || limits.max_buffer_size < SCRATCH
+        || limits.max_compute_workgroups_per_dimension < 1024
+    {
+        return;
+    }
+    options.exact_worker_limit = NonZeroU32::new(512);
+    options.exact_winner_arena_slots = NonZeroU32::new(256);
+    options.exact_winner_worker_limit = NonZeroU32::new(1024);
+    options.certified_ratio_seed = true;
+}
+
+// The 256-worker queue was measured on a native M4 Max using the original
+// two-primitive tree bins. Any explicit scheduling override opts out of
+// automatic tuning, so old profiling commands retain their original meaning.
+fn queue_policy(
+    measured: bool,
+    group: Option<NonZeroU32>,
+    workers: Option<NonZeroU32>,
+    claim: Option<&std::ffi::OsStr>,
+) -> (NonZeroU32, bool) {
+    let auto = measured && group.is_none() && workers.is_none() && claim.is_none();
+    let default = if auto { 256 } else { 128 };
+    (
+        workers.unwrap_or(NonZeroU32::new(default).unwrap()),
+        claim.map_or(auto, |v| v == "1"),
+    )
+}
+
+// The cached reciprocal retains the outward proof and falls back on
+// uncertain axes. Limit automatic selection to the measured tree layout.
+fn use_node_reciprocal(
+    [wood, leaves]: [usize; 2],
+    width: usize,
+    apple_native: bool,
+    configured: Option<&std::ffi::OsStr>,
+) -> bool {
+    configured.map_or(apple_native && width == 2 && wood > 0 && leaves > 0, |v| {
+        v == "1"
+    })
+}
+
+// A whole-crown leaf would test every source triangle for a ray touching
+// that tree's box. Groups retain source IDs and bound the leaf to eight.
+fn grouped_source(
+    [wood, leaves]: [usize; 2],
+    configured: Option<&std::ffi::OsStr>,
+) -> Option<usize> {
+    match configured {
+        None => (wood != 0 && leaves != 0).then_some(2),
+        Some(v) if v == "1" || v == "8" => Some(8),
+        Some(v) if v == "2" => Some(2),
+        Some(v) if v == "4" => Some(4),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        grouped_source, manual_profile, queue_policy, select_full_tile, use_node_reciprocal,
+    };
+    use std::num::NonZeroU32;
+    use voxy_render::ExactWorldOptions;
+
+    #[test]
+    fn queue_defaults_honor_manual_policy_and_unmeasured_adapters() {
+        let nz = |n| NonZeroU32::new(n).unwrap();
+        assert_eq!(queue_policy(true, None, None, None), (nz(256), true));
+        assert_eq!(queue_policy(false, None, None, None), (nz(128), false));
+        assert_eq!(
+            queue_policy(true, None, None, Some("0".as_ref())),
+            (nz(128), false)
+        );
+        assert_eq!(
+            queue_policy(true, Some(nz(2)), None, None),
+            (nz(128), false)
+        );
+        assert_eq!(
+            queue_policy(true, None, Some(nz(64)), None),
+            (nz(64), false)
+        );
+        assert_eq!(
+            queue_policy(false, None, Some(nz(4)), Some("1".as_ref())),
+            (nz(4), true)
+        );
+    }
+
+    #[test]
+    fn large_queue_requires_the_measured_tile_and_allocation_limits() {
+        let default = wgpu::Limits::default();
+        let make = |size, automatic, limits: &wgpu::Limits| {
+            let mut options = ExactWorldOptions {
+                exact_worker_limit: NonZeroU32::new(256),
+                single_ray_queue_claim: true,
+                ..Default::default()
+            };
+            select_full_tile(&mut options, size, limits, automatic);
+            (
+                options.exact_worker_limit,
+                options.exact_winner_arena_slots,
+                options.exact_winner_worker_limit,
+                options.certified_ratio_seed,
+            )
+        };
+        let n = NonZeroU32::new;
+        let old = (n(256), None, None, false);
+        assert_eq!(
+            make([512, 256], true, &default),
+            (n(512), n(256), n(1024), true)
+        );
+        assert_eq!(make([512, 256], false, &default), old);
+        for tile in [[64, 16], [256, 512], [512, 255]] {
+            assert_eq!(make(tile, true, &default), old);
+        }
+        for limits in [
+            wgpu::Limits {
+                max_buffer_size: 128 * 1024 * 1024 - 1,
+                ..default.clone()
+            },
+            wgpu::Limits {
+                max_storage_buffer_binding_size: 128 * 1024 * 1024 - 1,
+                ..default.clone()
+            },
+            wgpu::Limits {
+                max_compute_workgroups_per_dimension: 1023,
+                ..default.clone()
+            },
+        ] {
+            assert_eq!(make([512, 256], true, &limits), old);
+        }
+        for suffix in [
+            "CERTIFIED_RATIO_SEED",
+            "EXACT_GROUP",
+            "SINGLE_CLAIM",
+            "WINNER_SLOTS",
+            "WINNER_WORKERS",
+            "EXACT_WORKERS",
+            "NATIVE_SOURCE_WITNESS",
+            "GEOMETRY_BOUNDS_CACHE",
+        ] {
+            assert!(manual_profile(
+                |key| key == format!("VOXY_STREET_WORLD_RAY_{suffix}")
+            ));
+        }
+        assert!(!manual_profile(
+            |key| key == "VOXY_STREET_WORLD_RAY_INPUT_REPLAY"
+        ));
+    }
+
+    #[test]
+    fn automatic_reciprocal_is_scoped_and_can_be_disabled() {
+        assert!(use_node_reciprocal([16, 16], 2, true, None));
+        assert!(!use_node_reciprocal([16, 16], 2, false, None));
+        assert!(!use_node_reciprocal([16, 0], 2, true, None));
+        assert!(!use_node_reciprocal([16, 16], 8, true, None));
+        assert!(!use_node_reciprocal([16, 16], 2, true, Some("0".as_ref())));
+        assert!(use_node_reciprocal([0, 0], 0, false, Some("1".as_ref())));
+    }
+
+    #[test]
+    fn tree_geometry_selects_groups_unless_explicitly_overridden() {
+        assert_eq!(grouped_source([16, 16], None), Some(2));
+        assert_eq!(grouped_source([0, 0], None), None);
+        assert_eq!(grouped_source([16, 16], Some("0".as_ref())), None);
+        for (value, width) in [("1", 8), ("8", 8), ("2", 2), ("4", 4)] {
+            assert_eq!(grouped_source([0, 0], Some(value.as_ref())), Some(width));
+        }
+    }
 }

@@ -4,7 +4,7 @@
     {
       "id": "outpost-env",
       "parent": null,
-      "name": "OutpostAtmosphere",
+      "name": "Valley Sky",
       "active": true,
       "translation": [
         -6.0,
@@ -25,11 +25,11 @@
       "components": {
         "editor.light.v1": {
           "direction": [
-            -0.35,
-            0.85,
-            0.45
+            -0.45,
+            0.84,
+            0.6
           ],
-          "intensity": 1.0
+          "intensity": 1.11
         },
         "scene.fog.v1": {
           "enabled": true,
@@ -50,14 +50,14 @@
       }
     },
     {
-      "id": "bedrock",
+      "id": "valley",
       "parent": null,
-      "name": "VoxelBedrock",
+      "name": "Valley",
       "active": true,
       "translation": [
-        0.0,
-        -0.25,
-        0.0
+        0,
+        0,
+        0
       ],
       "rotation": [
         0.0,
@@ -71,21 +71,45 @@
         1.0
       ],
       "components": {
-        "editor.model.v1": "outpost-slab",
+        "editor.model.v1": "valley",
         "editor.material.v1": {
           "tint": [
-            0.3,
-            0.33,
-            0.28,
-            1.0
+            1.0,
+            1.0,
+            1.0,
+            1
           ],
-          "lit": true
-        },
+          "lit": false
+        }
+      }
+    },
+    {
+      "id": "bedrock",
+      "parent": null,
+      "name": "VoxelBedrock",
+      "active": true,
+      "translation": [
+        0,
+        -0.25,
+        3.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
         "game.box.v1": {
           "half_extents": [
-            6.0,
+            6,
             0.25,
-            6.0
+            4.5
           ]
         },
         "game.collision-layers.v1": {
@@ -95,14 +119,14 @@
       }
     },
     {
-      "id": "sapper",
+      "id": "far-bank",
       "parent": null,
-      "name": "Sapper",
+      "name": "Far Bank",
       "active": true,
       "translation": [
-        -1.8,
-        0.55,
-        2.5
+        0,
+        -0.25,
+        -6
       ],
       "rotation": [
         0.0,
@@ -116,15 +140,201 @@
         1.0
       ],
       "components": {
-        "editor.model.v1": "sapper-mesh",
+        "game.box.v1": {
+          "half_extents": [
+            6,
+            0.25,
+            3
+          ]
+        }
+      }
+    },
+    {
+      "id": "stream-bed",
+      "parent": null,
+      "name": "Stream Bed",
+      "active": true,
+      "translation": [
+        0,
+        -1.25,
+        -2
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            6,
+            0.25,
+            1
+          ]
+        }
+      }
+    },
+    {
+      "id": "edge-0",
+      "parent": null,
+      "name": "Edge 0",
+      "active": true,
+      "translation": [
+        -2.95,
+        1.275,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            0.12,
+            1.275,
+            6.68
+          ]
+        }
+      }
+    },
+    {
+      "id": "end-0",
+      "parent": null,
+      "name": "End 0",
+      "active": true,
+      "translation": [
+        0,
+        1.275,
+        -6.68
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            2.95,
+            1.275,
+            0.12
+          ]
+        }
+      }
+    },
+    {
+      "id": "edge-1",
+      "parent": null,
+      "name": "Edge 1",
+      "active": true,
+      "translation": [
+        2.95,
+        1.275,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            0.12,
+            1.275,
+            6.68
+          ]
+        }
+      }
+    },
+    {
+      "id": "end-1",
+      "parent": null,
+      "name": "End 1",
+      "active": true,
+      "translation": [
+        0,
+        1.275,
+        6.68
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            2.95,
+            1.275,
+            0.12
+          ]
+        }
+      }
+    },
+    {
+      "id": "sapper",
+      "parent": null,
+      "name": "Trail Keeper",
+      "active": true,
+      "translation": [
+        0,
+        0.525,
+        3.45
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "keeper",
         "editor.material.v1": {
           "tint": [
-            0.28,
-            0.66,
-            0.92,
-            1.0
+            1.0,
+            1.0,
+            1.0,
+            1
           ],
-          "lit": true
+          "lit": false
         },
         "game.character.v1": {
           "half_extents": [
@@ -136,13 +346,48 @@
           "gravity": -12.0,
           "jump_speed": 5.0
         },
-        "game.audio-listener.v1": {}
+        "game.audio-listener.v1": {},
+        "game.group.v1": "keeper"
+      }
+    },
+    {
+      "id": "keeper-contact",
+      "parent": "sapper",
+      "name": "Keeper Contact",
+      "active": true,
+      "translation": [
+        0,
+        -0.475,
+        0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "keeper-pad",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        }
       }
     },
     {
       "id": "outpost-cam",
       "parent": null,
-      "name": "OutpostCamera",
+      "name": "Crossing View",
       "active": true,
       "translation": [
         0.0,
@@ -165,25 +410,25 @@
           "legacy": false,
           "perspective": true,
           "target": [
-            0.0,
-            1.0,
-            -0.5
+            0,
+            0.65,
+            -0.55
           ],
-          "distance": 7.5,
-          "yaw": 0.32,
-          "pitch": 0.4
+          "distance": 11.65,
+          "yaw": 0.31,
+          "pitch": 0.74
         }
       }
     },
     {
       "id": "breach-projectile",
       "parent": null,
-      "name": "BreachCharge",
+      "name": "Supply Parcel",
       "active": true,
       "translation": [
-        0.0,
-        1.1,
-        1.8
+        -2.1,
+        1.05,
+        2.25
       ],
       "rotation": [
         0.0,
@@ -197,15 +442,15 @@
         1.0
       ],
       "components": {
-        "editor.model.v1": "breach-charge",
+        "editor.model.v1": "parcel",
         "editor.material.v1": {
           "tint": [
             1.0,
-            0.42,
-            0.15,
-            1.0
+            1.0,
+            1.0,
+            1
           ],
-          "lit": true
+          "lit": false
         },
         "game.box.v1": {
           "half_extents": [
@@ -221,9 +466,9 @@
         "game.liquid-body.v1": {
           "mass_kg": 4.0,
           "initial_velocity_m_s": [
-            0.0,
-            1.2,
-            -6.5
+            0.2,
+            0.32,
+            -0.25
           ]
         },
         "game.liquid-mass.v1": {
@@ -258,14 +503,47 @@
       }
     },
     {
-      "id": "blast-sensor",
+      "id": "water-sound",
       "parent": null,
-      "name": "BlastZoneTrigger",
+      "name": "Water Sound",
       "active": true,
       "translation": [
+        0,
+        0.7,
+        -2
+      ],
+      "rotation": [
         0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
         1.0,
-        -1.6
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.audio-source.v1": {
+          "asset": "rumble-sfx",
+          "bus": 0,
+          "gain": 0.13,
+          "looping": true,
+          "spatial": true,
+          "near": 1.0,
+          "far": 17.0
+        }
+      }
+    },
+    {
+      "id": "blast-sensor",
+      "parent": null,
+      "name": "Valley Crossing",
+      "active": true,
+      "translation": [
+        0,
+        0.75,
+        -4.8
       ],
       "rotation": [
         0.0,
@@ -281,20 +559,727 @@
       "components": {
         "game.box-trigger.v1": {
           "half_extents": [
-            1.5,
-            1.2,
-            1.0
+            1.02,
+            0.92,
+            0.64
           ]
         },
-        "game.audio-source.v1": {
-          "asset": "rumble-sfx",
-          "bus": 0,
-          "gain": 0.7,
-          "looping": true,
-          "spatial": true,
-          "near": 1.0,
-          "far": 15.0
+        "game.switch.v1": {
+          "enable": [
+            "arrived"
+          ],
+          "disable": [
+            "journey"
+          ],
+          "actor": "keeper"
+        },
+        "game.group.v1": "journey"
+      }
+    },
+    {
+      "id": "shrine",
+      "parent": null,
+      "name": "Shrine",
+      "active": true,
+      "translation": [
+        0,
+        0.01,
+        -4.8
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "finish",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
         }
+      }
+    },
+    {
+      "id": "wall-0-0",
+      "parent": null,
+      "name": "Sandstone / -3 0",
+      "active": true,
+      "translation": [
+        -2.5,
+        0.5,
+        0.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "sandstone",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "game.voxel-cell.v1": {}
+      }
+    },
+    {
+      "id": "wall-0-1",
+      "parent": null,
+      "name": "Sandstone / -3 1",
+      "active": true,
+      "translation": [
+        -2.5,
+        1.5,
+        0.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "sandstone",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "game.voxel-cell.v1": {}
+      }
+    },
+    {
+      "id": "wall-1-0",
+      "parent": null,
+      "name": "Sandstone / -2 0",
+      "active": true,
+      "translation": [
+        -1.5,
+        0.5,
+        0.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "sandstone",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "game.voxel-cell.v1": {}
+      }
+    },
+    {
+      "id": "wall-1-1",
+      "parent": null,
+      "name": "Sandstone / -2 1",
+      "active": true,
+      "translation": [
+        -1.5,
+        1.5,
+        0.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "sandstone",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "game.voxel-cell.v1": {}
+      }
+    },
+    {
+      "id": "wall-2-0",
+      "parent": null,
+      "name": "Sandstone / -1 0",
+      "active": true,
+      "translation": [
+        -0.5,
+        0.5,
+        0.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "sandstone",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "game.voxel-cell.v1": {}
+      }
+    },
+    {
+      "id": "wall-2-1",
+      "parent": null,
+      "name": "Sandstone / -1 1",
+      "active": true,
+      "translation": [
+        -0.5,
+        1.5,
+        0.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "sandstone",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "game.voxel-cell.v1": {}
+      }
+    },
+    {
+      "id": "wall-3-0",
+      "parent": null,
+      "name": "Sandstone / 0 0",
+      "active": true,
+      "translation": [
+        0.5,
+        0.5,
+        0.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "sandstone",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "game.voxel-cell.v1": {}
+      }
+    },
+    {
+      "id": "wall-3-1",
+      "parent": null,
+      "name": "Sandstone / 0 1",
+      "active": true,
+      "translation": [
+        0.5,
+        1.5,
+        0.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "sandstone",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "game.voxel-cell.v1": {}
+      }
+    },
+    {
+      "id": "wall-4-0",
+      "parent": null,
+      "name": "Sandstone / 1 0",
+      "active": true,
+      "translation": [
+        1.5,
+        0.5,
+        0.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "sandstone",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "game.voxel-cell.v1": {}
+      }
+    },
+    {
+      "id": "wall-4-1",
+      "parent": null,
+      "name": "Sandstone / 1 1",
+      "active": true,
+      "translation": [
+        1.5,
+        1.5,
+        0.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "sandstone",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "game.voxel-cell.v1": {}
+      }
+    },
+    {
+      "id": "wall-5-0",
+      "parent": null,
+      "name": "Sandstone / 2 0",
+      "active": true,
+      "translation": [
+        2.5,
+        0.5,
+        0.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "sandstone",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "game.voxel-cell.v1": {}
+      }
+    },
+    {
+      "id": "wall-5-1",
+      "parent": null,
+      "name": "Sandstone / 2 1",
+      "active": true,
+      "translation": [
+        2.5,
+        1.5,
+        0.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "sandstone",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "game.voxel-cell.v1": {}
+      }
+    },
+    {
+      "id": "bridge-0-0",
+      "parent": null,
+      "name": "Bridge 0 0",
+      "active": false,
+      "translation": [
+        -0.5,
+        -0.5,
+        -2.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "planks",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "game.voxel-cell.v1": {}
+      }
+    },
+    {
+      "id": "bridge-0-1",
+      "parent": null,
+      "name": "Bridge 0 1",
+      "active": false,
+      "translation": [
+        -0.5,
+        -0.5,
+        -1.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "planks",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "game.voxel-cell.v1": {}
+      }
+    },
+    {
+      "id": "bridge-1-0",
+      "parent": null,
+      "name": "Bridge 1 0",
+      "active": false,
+      "translation": [
+        0.5,
+        -0.5,
+        -2.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "planks",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "game.voxel-cell.v1": {}
+      }
+    },
+    {
+      "id": "bridge-1-1",
+      "parent": null,
+      "name": "Bridge 1 1",
+      "active": false,
+      "translation": [
+        0.5,
+        -0.5,
+        -1.5
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.model.v1": "planks",
+        "editor.material.v1": {
+          "tint": [
+            1.0,
+            1.0,
+            1.0,
+            1
+          ],
+          "lit": false
+        },
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            0.5,
+            0.5
+          ]
+        },
+        "game.voxel-cell.v1": {}
       }
     },
     {
@@ -321,43 +1306,563 @@
       "components": {
         "game.ui-element.v1": {
           "origin": [
-            0.03,
-            0.03
+            0.0208333,
+            0.0333333
           ],
           "size": [
-            0.24,
-            0.08
+            0.146875,
+            0.0666667
           ],
           "color": [
-            0.88,
-            0.34,
-            0.16,
-            0.92
+            0.0091315,
+            0.0409048,
+            0.0409048,
+            0.95
           ],
-          "layer": 1,
+          "layer": 3,
           "enabled": true,
-          "action": "voxy.scene.load:aftermath.scene.json"
+          "action": "voxy.scene.load:aftermath.scene.json",
+          "text": {
+            "font": "interface",
+            "content": "LOOKOUT  >",
+            "size": 15,
+            "color": [
+              1.0,
+              0.8147951,
+              0.4341591,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        }
+      }
+    },
+    {
+      "id": "restart",
+      "parent": null,
+      "name": "Restart",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.871875,
+            0.0333333
+          ],
+          "size": [
+            0.1072917,
+            0.0666667
+          ],
+          "color": [
+            0.0097152,
+            0.0355873,
+            0.0355873,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "action": "voxy.scene.load:main.scene.json",
+          "text": {
+            "font": "interface",
+            "content": "RESET",
+            "size": 14,
+            "color": [
+              1.0,
+              0.9473714,
+              0.7453441,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        }
+      }
+    },
+    {
+      "id": "quest",
+      "parent": null,
+      "name": "Quest",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.3197917,
+            0.0333333
+          ],
+          "size": [
+            0.3604167,
+            0.0666667
+          ],
+          "color": [
+            0.0085687,
+            0.0409048,
+            0.0355873,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "text": {
+            "font": "interface",
+            "content": "RIVER RUN   /   REACH THE LANTERNS",
+            "size": 15,
+            "color": [
+              1.0,
+              0.9131325,
+              0.6171325,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        },
+        "game.group.v1": "journey"
+      }
+    },
+    {
+      "id": "complete",
+      "parent": null,
+      "name": "Complete",
+      "active": false,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.3197917,
+            0.0333333
+          ],
+          "size": [
+            0.3604167,
+            0.087037
+          ],
+          "color": [
+            1.0,
+            0.7156091,
+            0.1441386,
+            1
+          ],
+          "layer": 5,
+          "enabled": true,
+          "action": "voxy.scene.load:aftermath.scene.json",
+          "text": {
+            "font": "interface",
+            "content": "TRAIL COMPLETE    /    LOOKOUT  >",
+            "size": 16,
+            "color": [
+              0.0091315,
+              0.0355873,
+              0.0331048,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        },
+        "game.group.v1": "arrived"
+      }
+    },
+    {
+      "id": "controls",
+      "parent": null,
+      "name": "Controls",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.0208333,
+            0.8962963
+          ],
+          "size": [
+            0.19375,
+            0.0666667
+          ],
+          "color": [
+            0.0069915,
+            0.0369012,
+            0.0307263,
+            0.95
+          ],
+          "layer": 3,
+          "enabled": true,
+          "text": {
+            "font": "interface",
+            "content": "WASD  /  SPACE",
+            "size": 15,
+            "color": [
+              0.9385783,
+              1.0,
+              0.7378917,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-input-hints.v1": {
+          "gestures": "DRAG L  /  TAP R",
+          "touch_buttons": "ARROWS  /  JUMP"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        }
+      }
+    },
+    {
+      "id": "edit-0",
+      "parent": null,
+      "name": "Edit 0",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.2354167,
+            0.8851852
+          ],
+          "size": [
+            0.18125,
+            0.0851852
+          ],
+          "color": [
+            1.0,
+            0.6794748,
+            0.109458,
+            1
+          ],
+          "layer": 4,
+          "enabled": true,
+          "action": "voxy.voxel.edit",
+          "text": {
+            "font": "interface",
+            "content": "1   CLEAR WALL",
+            "size": 15,
+            "color": [
+              0.0231519,
+              0.0202789,
+              0.0152062,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        },
+        "game.voxel-edit.v1": {
+          "min": [
+            -1,
+            0,
+            0
+          ],
+          "max": [
+            0,
+            1,
+            0
+          ],
+          "filled": false
+        }
+      }
+    },
+    {
+      "id": "edit-1",
+      "parent": null,
+      "name": "Edit 1",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.4260417,
+            0.8851852
+          ],
+          "size": [
+            0.18125,
+            0.0851852
+          ],
+          "color": [
+            0.1412889,
+            0.8796265,
+            0.7010983,
+            1
+          ],
+          "layer": 4,
+          "enabled": true,
+          "action": "voxy.voxel.edit",
+          "text": {
+            "font": "interface",
+            "content": "2   LAY BRIDGE",
+            "size": 15,
+            "color": [
+              0.0080267,
+              0.0273231,
+              0.0295465,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        },
+        "game.voxel-edit.v1": {
+          "min": [
+            -1,
+            -1,
+            -3
+          ],
+          "max": [
+            0,
+            -1,
+            -2
+          ],
+          "filled": true
+        }
+      }
+    },
+    {
+      "id": "edit-2",
+      "parent": null,
+      "name": "Edit 2",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.ui-element.v1": {
+          "origin": [
+            0.6166667,
+            0.8851852
+          ],
+          "size": [
+            0.18125,
+            0.0851852
+          ],
+          "color": [
+            0.0152062,
+            0.0409048,
+            0.0369012,
+            1
+          ],
+          "layer": 4,
+          "enabled": true,
+          "action": "voxy.voxel.edit",
+          "text": {
+            "font": "interface",
+            "content": "REPAIR WALL",
+            "size": 15,
+            "color": [
+              1.0,
+              0.8796265,
+              0.5209651,
+              1
+            ]
+          }
+        },
+        "game.ui-text-alignment.v1": {
+          "align": "center",
+          "vertical": "center"
+        },
+        "game.ui-text-scale.v1": {
+          "reference": [
+            960,
+            540
+          ]
+        },
+        "game.voxel-edit.v1": {
+          "min": [
+            -1,
+            0,
+            0
+          ],
+          "max": [
+            0,
+            1,
+            0
+          ],
+          "filled": true
         }
       }
     }
   ],
   "instances": [
     {
-      "id": "wall-center",
-      "asset": "voxel-column",
-      "parent": null,
-      "overrides": {}
-    },
-    {
-      "id": "wall-east",
+      "id": "marker-0",
       "asset": "voxel-column",
       "parent": null,
       "overrides": {
         "base-voxel": {
           "translation": [
-            1.05,
+            -3.6,
             0.55,
-            -2.0
+            -3.91
+          ]
+        }
+      }
+    },
+    {
+      "id": "marker-1",
+      "asset": "voxel-column",
+      "parent": null,
+      "overrides": {
+        "base-voxel": {
+          "translation": [
+            3.6,
+            0.55,
+            -3.91
           ]
         }
       }

@@ -1,0 +1,110 @@
+{
+  "package": "browser-skinned-vmodel.vpak",
+  "status": "browser-skinned-vmodel.vpak",
+  "backend": "BrowserWebGpu",
+  "ticks": 35,
+  "firstTicks": 11,
+  "cameraTarget": [
+    0,
+    0,
+    0
+  ],
+  "models": [
+    {
+      "id": "vmodel-far",
+      "model": "mesh"
+    },
+    {
+      "id": "vmodel-near",
+      "model": "mesh"
+    }
+  ],
+  "objectIds": [
+    "camera",
+    "sun",
+    "vmodel-far",
+    "vmodel-near"
+  ],
+  "lod": {
+    "instances": [
+      {
+        "asset": "mesh",
+        "desired": 1,
+        "level_errors_px": [
+          0,
+          0.7929928293915243
+        ],
+        "object": "vmodel-far",
+        "resident": [
+          true,
+          true
+        ],
+        "selected": 1
+      },
+      {
+        "asset": "mesh",
+        "desired": 0,
+        "level_errors_px": [
+          0,
+          6.218769038591615
+        ],
+        "object": "vmodel-near",
+        "resident": [
+          true,
+          false
+        ],
+        "selected": 0
+      }
+    ],
+    "policy": {
+      "hysteresis": 0.15,
+      "target_pixels": 1
+    }
+  },
+  "lodFirst": {
+    "instances": [
+      {
+        "asset": "mesh",
+        "desired": 1,
+        "level_errors_px": [
+          0,
+          0.7929928293915243
+        ],
+        "object": "vmodel-far",
+        "resident": [
+          true,
+          true
+        ],
+        "selected": 1
+      },
+      {
+        "asset": "mesh",
+        "desired": 0,
+        "level_errors_px": [
+          0,
+          6.218769038591615
+        ],
+        "object": "vmodel-near",
+        "resident": [
+          true,
+          false
+        ],
+        "selected": 0
+      }
+    ],
+    "policy": {
+      "hysteresis": 0.15,
+      "target_pixels": 1
+    }
+  },
+  "posedCapture": "capture-posed.png",
+  "poseMoved": true,
+  "canvas": {
+    "backingWidth": 1272,
+    "backingHeight": 711,
+    "cssWidth": 1272,
+    "cssHeight": 711,
+    "devicePixelRatio": 1
+  },
+  "capture": "capture.png"
+}

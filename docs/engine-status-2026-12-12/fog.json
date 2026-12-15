@@ -1,0 +1,259 @@
+{
+  "date": "2026-12-12",
+  "task": [
+    "ENG-02",
+    "ENG-05"
+  ],
+  "qualified_120fps": false,
+  "device": "Apple M4 Max, Metal",
+  "toolchain": "nightly-2026-05-27",
+  "profile": "cargo release, rustc -O",
+  "scope": "offscreen submit + wait, separate CPU input packing; no window, UI or readback inside timer",
+  "load": "concurrent compilation, load averages above 290. Absolute timings are not an isolated FPS qualification.",
+  "pairs": [
+    "AB",
+    "BA",
+    "AB",
+    "BA",
+    "AB"
+  ],
+  "warmup_per_case": 5,
+  "scattering_samples": 24,
+  "scenes": {
+    "1920-true": "1920 x 1080 MSAA4",
+    "640-true": "640 x 360 MSAA4",
+    "640-false": "640 x 360 single sample"
+  },
+  "gpu_frame_bytes": {
+    "1920-true": [
+      116121776,
+      16588976
+    ],
+    "640-true": [
+      12902576,
+      1843376
+    ],
+    "640-false": [
+      12902576,
+      1843376
+    ]
+  },
+  "gpu_last_rgba_exact_comparisons": 15,
+  "gpu_last_rgba_exact_matches": 15,
+  "single_cell_lit_parameters_bytes": [
+    99532976,
+    176
+  ],
+  "public_abi_1080p_bytes": 99532976,
+  "public_abi_fingerprint_1080p": "c55804e32960008c",
+  "cpu_batch": {
+    "1920": 1,
+    "640": 1,
+    "16": 50
+  },
+  "summary": {
+    "gpu-before": {
+      "1920-true": {
+        "n": 155,
+        "p50_us": 479369.54199999996,
+        "p95_us": 900812.125,
+        "p99_us": 1201221.667,
+        "iqr_us": 257001.707,
+        "medians_us": [
+          316623.08300000004,
+          550262.75,
+          510938.834,
+          542675.5410000001,
+          474961.791
+        ]
+      },
+      "640-true": {
+        "n": 505,
+        "p50_us": 35540.75,
+        "p95_us": 217180.0,
+        "p99_us": 677237.167,
+        "iqr_us": 67175.5,
+        "medians_us": [
+          28416.625,
+          45637.166,
+          42267.125,
+          28093.583,
+          37443.708
+        ]
+      },
+      "640-false": {
+        "n": 505,
+        "p50_us": 41001.458,
+        "p95_us": 173413.45799999998,
+        "p99_us": 265019.917,
+        "iqr_us": 66218.167,
+        "medians_us": [
+          40280.25,
+          64115.00000000001,
+          22188.5,
+          44761.5,
+          54688.875
+        ]
+      }
+    },
+    "gpu-after": {
+      "1920-true": {
+        "n": 155,
+        "p50_us": 68330.792,
+        "p95_us": 149859.791,
+        "p99_us": 184683.417,
+        "iqr_us": 74055.5,
+        "medians_us": [
+          86254.125,
+          25757.25,
+          134205.0,
+          91575.708,
+          61163.083
+        ]
+      },
+      "640-true": {
+        "n": 505,
+        "p50_us": 7940.542,
+        "p95_us": 25130.209,
+        "p99_us": 34907.333,
+        "iqr_us": 9098.124,
+        "medians_us": [
+          5775.0830000000005,
+          6875.083,
+          13392.25,
+          7940.542,
+          6698.917
+        ]
+      },
+      "640-false": {
+        "n": 505,
+        "p50_us": 7397.5,
+        "p95_us": 21277.875,
+        "p99_us": 27226.666,
+        "iqr_us": 7024.166,
+        "medians_us": [
+          6494.208,
+          9188.042000000001,
+          12834.625,
+          4018.542,
+          6905.625
+        ]
+      }
+    },
+    "before": {
+      "1920": {
+        "n": 155,
+        "p50_us": 593108.458,
+        "p95_us": 1025302.667,
+        "p99_us": 1181440.333,
+        "iqr_us": 331262.125,
+        "medians_us": [
+          450123.91699999996,
+          413199.333,
+          748902.25,
+          723002.417,
+          563255.958
+        ]
+      },
+      "640": {
+        "n": 505,
+        "p50_us": 52323.125,
+        "p95_us": 178710.125,
+        "p99_us": 223215.29200000002,
+        "iqr_us": 73017.83399999999,
+        "medians_us": [
+          36172.458,
+          44371.5,
+          115054.584,
+          59292.416,
+          39622.167
+        ]
+      },
+      "16": {
+        "n": 2505,
+        "p50_us": 8.11168,
+        "p95_us": 459.4391600000001,
+        "p99_us": 1098.4258399999999,
+        "iqr_us": 3.210820000000001,
+        "medians_us": [
+          8.30168,
+          7.96,
+          8.05584,
+          8.366660000000001,
+          8.235
+        ]
+      }
+    },
+    "after": {
+      "1920": {
+        "n": 155,
+        "p50_us": 964.667,
+        "p95_us": 46455.917,
+        "p99_us": 87678.375,
+        "iqr_us": 7559.1669999999995,
+        "medians_us": [
+          1025.958,
+          921.625,
+          919.5419999999999,
+          8462.292,
+          912.792
+        ]
+      },
+      "640": {
+        "n": 505,
+        "p50_us": 98.125,
+        "p95_us": 8840.083,
+        "p99_us": 31043.25,
+        "iqr_us": 13.040999999999997,
+        "medians_us": [
+          97.916,
+          97.209,
+          97.334,
+          104.584,
+          109.25
+        ]
+      },
+      "16": {
+        "n": 2505,
+        "p50_us": 0.595,
+        "p95_us": 0.78668,
+        "p99_us": 95.7225,
+        "iqr_us": 0.11747999999999992,
+        "medians_us": [
+          0.59582,
+          0.5783400000000001,
+          0.5925,
+          0.5875,
+          0.6975
+        ]
+      }
+    },
+    "rgba_sha256": {
+      "1920-true": "36d9fd4a55a01c6914cd6cd0f0b0dccfd1c96fd4f786eaa13d2339e7ea5d98a8",
+      "640-true": "79356527543153f530869088f3ee1c3f5aec3c981c35affdf3bf74954e4ddd37",
+      "640-false": "e841f41888dbc6202216ed539a82054f188f36740a686c78f24f1bb926843642"
+    }
+  },
+  "capture": {
+    "device": "Apple M4 Max, Metal",
+    "profile": "debug and release (release before final memory admission and glTF adjustments)",
+    "size": [
+      960,
+      540
+    ],
+    "world_samples": 4,
+    "ticks": 2,
+    "sources": [
+      "editor Play project",
+      "editor package",
+      "player window",
+      "player offscreen"
+    ],
+    "png_sha256": {
+      "dense": "d866ec9adc885d7f89a87cd5982e0a80bb30296103d979e68179c5c2854865fc",
+      "clear": "2b36c4d346626d492617fb41b0701472b002ccc2a2c92b41e0b60cf0332a547e"
+    },
+    "changed_pixels": 472963,
+    "max_channel_delta": 40
+  }
+}

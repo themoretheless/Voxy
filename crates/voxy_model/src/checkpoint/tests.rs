@@ -518,3 +518,132 @@ fn explicit_outer_skin_collection_keeps_model_and_morph_links_and_rejects_alias_
         record
     );
 }
+
+fn imported_with_material(material: &str) -> ModelAsset {
+    let (mut document, buffer) = crate::tests::morph_import_fixture();
+    document["materials"] = serde_json::json!([{"name": material}]);
+    for primitive in document["meshes"][0]["primitives"].as_array_mut().unwrap() {
+        primitive["material"] = 0.into();
+    }
+    ModelAsset::parse_animated(
+        &serde_json::to_vec(&document).unwrap(),
+        &[&buffer],
+        ModelLimits::default(),
+    )
+    .unwrap()
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "legacy archive fixture checks material keys, normalization, legacy prepare and tamper rejection"
+)]
+fn legacy_model_archive_chunks_restore_default_material_and_keep_geometry() {
+    let limits = ModelAssetCheckpointLimits::default();
+    let model = Arc::new(imported_with_material("bark"));
+    assert_eq!(model.primitives[0].material, "bark");
+    let record = ModelAssetCheckpoint::capture(std::slice::from_ref(&model), limits).unwrap();
+    let new_bytes = record.to_bytes(limits).unwrap();
+    assert!(!ModelAssetCheckpoint::has_legacy_chunks(&new_bytes, limits).unwrap());
+    assert_eq!(
+        ModelAssetCheckpoint::from_bytes(&new_bytes, limits)
+            .unwrap()
+            .to_bytes(limits)
+            .unwrap(),
+        new_bytes
+    );
+    let restored_new = ModelAssetCheckpoint::from_bytes(&new_bytes, limits)
+        .unwrap()
+        .prepare(limits)
+        .unwrap();
+    assert_eq!(restored_new[0].primitives[0].material, "bark");
+    assert_eq!(
+        restored_new[0].morph.primitives[0]
+            .as_ref()
+            .unwrap()
+            .geometry
+            .source
+            .material,
+        "bark"
+    );
+    // Rewrite primitive and morph chunks to the legacy pre-material layout and rebuild.
+    let mut legacy = record.clone();
+    let mut converted = 0usize;
+    for chunk in &mut legacy.chunks {
+        if chunk.starts_with(b"VOXYMRP2") {
+            *chunk = crate::morph::legacy_archive(chunk).unwrap();
+            assert!(chunk.starts_with(b"VOXYMRP1"));
+            converted += 1;
+        }
+    }
+    assert_eq!(converted, 2, "main primitive and morph source chunks");
+    let legacy_bytes = legacy.to_bytes(limits).unwrap();
+    assert!(ModelAssetCheckpoint::has_legacy_chunks(&legacy_bytes, limits).unwrap());
+    // Direct in-memory legacy records prepare through the same compatibility path.
+    let direct = legacy.prepare(limits).unwrap();
+    assert_eq!(
+        direct[0].primitives[0].material,
+        crate::DEFAULT_MATERIAL_KEY
+    );
+    // Round-tripping the old bytes upgrades chunks to the material-keyed format.
+    let upgraded = ModelAssetCheckpoint::from_bytes(&legacy_bytes, limits).unwrap();
+    assert!(
+        upgraded
+            .chunks
+            .iter()
+            .all(|chunk| !chunk.starts_with(b"VOXYMRP1"))
+    );
+    let prepared = upgraded.prepare(limits).unwrap();
+    assert_eq!(
+        ModelAssetCheckpoint::capture(&prepared, limits).unwrap(),
+        upgraded
+    );
+    assert_eq!(prepared.len(), 1);
+    assert_eq!(prepared[0].primitives.len(), 1);
+    assert_eq!(
+        prepared[0].primitives[0].material,
+        crate::DEFAULT_MATERIAL_KEY
+    );
+    assert_eq!(prepared[0].primitives[0].color, model.primitives[0].color);
+    assert!(prepared[0].primitives[0].base_color_texture.is_none());
+    let restored_binding = prepared[0].morph.primitives[0].as_ref().unwrap();
+    assert_eq!(
+        restored_binding.geometry.source.material,
+        crate::DEFAULT_MATERIAL_KEY
+    );
+    let source_binding = model.morph.primitives[0].as_ref().unwrap();
+    assert_eq!(
+        restored_binding.geometry.targets().len(),
+        source_binding.geometry.targets().len()
+    );
+    match (
+        &prepared[0].primitives[0].geometry,
+        &model.primitives[0].geometry,
+    ) {
+        (ModelGeometry::Skinned(restored), ModelGeometry::Skinned(source)) => {
+            assert_eq!(restored.checkpoint(), source.checkpoint());
+        }
+        _ => panic!("morph fixture must stay skinned"),
+    }
+    match (
+        &restored_binding.geometry.source.geometry,
+        &source_binding.geometry.source.geometry,
+    ) {
+        (ModelGeometry::Skinned(restored), ModelGeometry::Skinned(source)) => {
+            assert_eq!(restored.checkpoint(), source.checkpoint());
+        }
+        _ => panic!("morph source fixture must stay skinned"),
+    }
+    for phase in 0..120 {
+        let phase = f64::from(phase) / 119.;
+        let weights = model.sample_weights(Some(0), phase as f32).unwrap();
+        let source = source_binding.geometry.evaluate(&weights[0]).unwrap();
+        let restored = restored_binding.geometry.evaluate(&weights[0]).unwrap();
+        match (&source.geometry, &restored.geometry) {
+            (ModelGeometry::Skinned(source), ModelGeometry::Skinned(restored)) => {
+                assert_eq!(source.checkpoint(), restored.checkpoint());
+            }
+            _ => panic!("morph evaluation must stay skinned"),
+        }
+    }
+}

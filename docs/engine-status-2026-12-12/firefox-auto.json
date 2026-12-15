@@ -1,0 +1,71 @@
+{
+  "engine": "firefox",
+  "requested": "auto",
+  "headed": false,
+  "selected": [
+    "character-walk",
+    "character-follow",
+    "character-follow-gamepad"
+  ],
+  "results": {
+    "character-walk": {
+      "fixture": "walk.vpak",
+      "sha256": "0dd0965229e3454ee78c4fa8464760e94c929adee5571c1115453ab4d4bfd7c4",
+      "state_sha256": "09304bebdbcee2c16f941f87d639b8739c62e24c6da3c4dddb2bb27333c0d63d",
+      "captures": {
+        "frame.png": "ac8f120884a55229a7775f08e263c874f529eb9ca15aec6414d1a8782ebf0700"
+      },
+      "passed": true,
+      "browser": "firefox",
+      "headless": true,
+      "version": "151.0",
+      "webgpu": true,
+      "backend": "Gl",
+      "reference": "webgl-character-walk",
+      "same_fixture": true,
+      "same_png": false,
+      "same_state": true
+    },
+    "character-follow": {
+      "fixture": "follow.vpak",
+      "sha256": "2f8b7c7a86b1e478e04243f2a5e2d289fe3129e10c8cdc3db48b5d4271582a72",
+      "state_sha256": "818251d78313ba7e5985511906352d5c7f4799f100c4352780f2ae032aba789f",
+      "captures": {
+        "frame.png": "0be8d8797790ab41950f7db534ebbcd3a55f05f4a1dfb13b0971aef8b6895de8"
+      },
+      "passed": true,
+      "browser": "firefox",
+      "headless": true,
+      "version": "151.0",
+      "webgpu": true,
+      "backend": "Gl",
+      "reference": "webgl-character-follow",
+      "same_fixture": true,
+      "same_png": false,
+      "same_state": true
+    },
+    "character-follow-gamepad": {
+      "fixture": "follow.vpak",
+      "sha256": "2f8b7c7a86b1e478e04243f2a5e2d289fe3129e10c8cdc3db48b5d4271582a72",
+      "state_sha256": "a7f26bfec3c16fe0a568dfb8c50d471d5c43d074e6cd55f4c334ddedaadcf063",
+      "captures": {
+        "frame.png": "7049d0907f9b2df9b7e50e0f81e60ca989b7f7619bfd3afedf28695039a74b1d"
+      },
+      "passed": true,
+      "browser": "firefox",
+      "headless": true,
+      "version": "151.0",
+      "webgpu": true,
+      "backend": "Gl",
+      "reference": "webgl-character-follow-gamepad",
+      "same_fixture": true,
+      "same_png": false,
+      "same_state": true
+    }
+  },
+  "passed": true,
+  "wasm_sha256": "bb1dde09246b77188d0f419642f8fd147ef1a1ecb8195dea9b6e17b47042442e",
+  "bindings_sha256": "ffb3a3e820114c2ca41dca12ea1b81cddb1e33484598aeaa4ef0942a7e1d3440",
+  "page_sha256": "f1ff876ebe30de09e244cfb8f9a691e3f32bea0614ae54a7d39bbfb57b0889b5",
+  "clock_sha256": "b9d29b722233604663b928bdc204c87b7b54185fc3bd14a524e2cec8ec1d10a8"
+}

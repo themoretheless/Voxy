@@ -5,8 +5,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
     any::TypeId,
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 #[derive(Clone, Debug, Deserialize, Serialize, Eq, PartialEq, Ord, PartialOrd, Hash)]
@@ -807,6 +808,8 @@ impl LoadedScene {
         SceneCheckpointView {
             graph: &self.graph,
             ids: std::borrow::Cow::Borrowed(&self.ids),
+            reverse: OnceLock::new(),
+            mirror: None,
         }
     }
 }
@@ -816,6 +819,16 @@ impl LoadedScene {
 pub struct SceneCheckpointView<'a> {
     pub graph: &'a SceneGraph,
     pub(crate) ids: std::borrow::Cow<'a, BTreeMap<ObjectId, NodeId>>,
+    // Durable IDs include retired objects. Never key on a bare slot, which
+    // can be reused by a later generation of the same scene.
+    reverse: OnceLock<HashMap<NodeId, Cow<'a, ObjectId>>>,
+    mirror: Option<ComponentMirror<'a>>,
+}
+#[derive(Debug)]
+struct ComponentMirror<'a> {
+    graph: &'a SceneGraph,
+    ty: TypeId,
+    insertions: u64,
 }
 impl<'a> SceneCheckpointView<'a> {
     pub fn new(
@@ -823,12 +836,12 @@ impl<'a> SceneCheckpointView<'a> {
         bindings: impl IntoIterator<Item = (ObjectId, NodeId)>,
     ) -> Result<Self, DocumentError> {
         let mut ids = BTreeMap::new();
-        let mut nodes = std::collections::HashSet::new();
+        let mut nodes = HashMap::with_capacity(graph.len());
         for (id, node) in bindings {
             if id.0.is_empty()
                 || !graph.owns_handle(node)
                 || (!graph.is_history_handle(node) && node.slot >= graph.slots.len())
-                || !nodes.insert(node)
+                || nodes.insert(node, Cow::Owned(id.clone())).is_some()
                 || ids.insert(id, node).is_some()
             {
                 return Err(DocumentError::Invalid(
@@ -839,9 +852,11 @@ impl<'a> SceneCheckpointView<'a> {
         let view = Self {
             graph,
             ids: std::borrow::Cow::Owned(ids),
+            reverse: OnceLock::from(nodes),
+            mirror: None,
         };
         for (node, _, _) in graph.nodes() {
-            if view.identity(node).is_none() {
+            if !view.reverse_index().contains_key(&node) {
                 return Err(DocumentError::Invalid(
                     "unmapped live checkpoint object".into(),
                 ));
@@ -849,6 +864,51 @@ impl<'a> SceneCheckpointView<'a> {
         }
         Ok(view)
     }
+    /// Omit a host cache that can be rebuilt exactly from a durable component.
+    /// Each owner must receive one cache insertion at load. Omit this local
+    /// increment from the saved structure revision so restore is idempotent.
+    /// The graph is borrowed immutably from validation through capture. Other
+    /// components and pending commands still require their usual codecs.
+    /// # Errors
+    /// Rejects incomplete or inconsistent pairs and repeated projections.
+    pub fn with_component_mirror<Cache: Send + Sync + 'static, Data: Send + Sync + 'static>(
+        mut self,
+        matches: impl Fn(&Cache, &Data) -> bool,
+    ) -> Result<Self, DocumentError> {
+        if self.mirror.is_some() || TypeId::of::<Cache>() == TypeId::of::<Data>() {
+            return Err(DocumentError::Invalid("ambiguous checkpoint mirror".into()));
+        }
+        let mut insertions = 0;
+        for (node, _, _) in self.graph.nodes() {
+            match (
+                self.graph.component::<Cache>(node)?,
+                self.graph.component::<Data>(node)?,
+            ) {
+                (None, None) => {}
+                (Some(cache), Some(value)) if matches(cache, value) => insertions += 1,
+                _ => return Err(DocumentError::Invalid("checkpoint mirror mismatch".into())),
+            }
+        }
+        self.mirror = Some(ComponentMirror {
+            ty: TypeId::of::<Cache>(),
+            graph: self.graph,
+            insertions,
+        });
+        Ok(self)
+    }
+    fn reverse_index(&self) -> &HashMap<NodeId, Cow<'a, ObjectId>> {
+        self.reverse.get_or_init(|| match &self.ids {
+            Cow::Borrowed(ids) => ids
+                .iter()
+                .map(|(id, node)| (*node, Cow::Borrowed(id)))
+                .collect(),
+            Cow::Owned(ids) => ids
+                .iter()
+                .map(|(id, node)| (*node, Cow::Owned(id.clone())))
+                .collect(),
+        })
+    }
+
     pub fn resolve(&self, id: &ObjectId) -> Option<NodeId> {
         self.ids
             .get(id)
@@ -857,34 +917,46 @@ impl<'a> SceneCheckpointView<'a> {
     }
     pub fn identity(&self, node: NodeId) -> Option<&ObjectId> {
         self.graph.node(node).ok()?;
-        self.ids
-            .iter()
-            .find_map(|(id, candidate)| (*candidate == node).then_some(id))
+        self.reverse_index().get(&node).map(AsRef::as_ref)
     }
     /// Reserved identities include non-live history tokens. Gameplay must use resolve.
     pub fn reserved_node(&self, id: &ObjectId) -> Option<NodeId> {
         self.ids.get(id).copied()
     }
     pub fn reserved_identity(&self, node: NodeId) -> Option<&ObjectId> {
-        self.ids
-            .iter()
-            .find_map(|(id, candidate)| (*candidate == node).then_some(id))
+        self.reverse_index().get(&node).map(AsRef::as_ref)
+    }
+    /// Durable identity bindings in this view, including retired history tokens.
+    pub fn bindings(&self) -> impl Iterator<Item = (&ObjectId, &NodeId)> + '_ {
+        self.ids.iter()
+    }
+    fn verified_mirror(&self) -> Result<Option<&ComponentMirror<'a>>, DocumentError> {
+        // The public graph field may have been rebound since validation.
+        if let Some(mirror) = &self.mirror
+            && !std::ptr::eq(mirror.graph, self.graph)
+        {
+            return Err(DocumentError::Invalid(
+                "checkpoint mirror graph changed".into(),
+            ));
+        }
+        Ok(self.mirror.as_ref())
     }
     pub fn capture(&self, registry: &ComponentRegistry) -> Result<SceneDocument, DocumentError> {
-        let reverse: HashMap<_, _> = self
-            .ids
-            .iter()
-            .map(|(id, node)| (*node, id.clone()))
-            .collect();
-        let mut objects = Vec::new();
-        for (node_id, local, parent) in self.graph.nodes() {
-            let id = reverse
-                .get(&node_id)
-                .ok_or_else(|| DocumentError::Invalid("unmapped live object".into()))?
-                .clone();
-            let node = self.graph.node(node_id)?;
+        let mirror = self.verified_mirror()?.map(|m| m.ty);
+        // The identity map already traverses objects in canonical order.
+        // History can reserve non-live IDs. Only emit live nodes and require
+        // exact coverage so an unmapped spawn cannot silently disappear.
+        let mut objects = Vec::with_capacity(self.graph.len());
+        for (id, &node_id) in self.ids.iter() {
+            let Ok(node) = self.graph.node(node_id) else {
+                continue;
+            };
+            let local = node.local;
             let mut components = BTreeMap::new();
             for (type_id, component) in &node.components {
+                if Some(*type_id) == mirror {
+                    continue;
+                }
                 let (name, codec) = registry
                     .codecs
                     .iter()
@@ -903,11 +975,11 @@ impl<'a> SceneCheckpointView<'a> {
                 components.insert(name.clone(), (codec.encode)(component)?);
             }
             objects.push(SceneObject {
-                id,
-                parent: parent
+                id: id.clone(),
+                parent: node
+                    .parent
                     .map(|p| {
-                        reverse
-                            .get(&p)
+                        self.identity(p)
                             .cloned()
                             .ok_or_else(|| DocumentError::Invalid("unmapped parent".into()))
                     })
@@ -923,7 +995,9 @@ impl<'a> SceneCheckpointView<'a> {
                 components,
             });
         }
-        objects.sort_by(|a, b| a.id.cmp(&b.id));
+        if objects.len() != self.graph.len() {
+            return Err(DocumentError::Invalid("unmapped live object".into()));
+        }
         Ok(SceneDocument {
             version: SceneDocument::CURRENT_VERSION,
             objects,
@@ -1153,6 +1227,83 @@ mod tests {
             scale: [1.0; 3],
             components: BTreeMap::new(),
         }
+    }
+    #[test]
+    fn checkpoint_mirror_only_omits_validated_pairs_on_the_borrowed_graph() {
+        #[derive(Debug)]
+        struct Cache(String);
+        let mut registry = ComponentRegistry::default();
+        registry.register::<String>("model.v1").unwrap();
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object("root", None)],
+        };
+        let mut scene = doc.load(&registry, 1).unwrap();
+        let node = scene.resolve(&ObjectId("root".into())).unwrap();
+        let project = |cache: &Cache, data: &String| cache.0 == *data;
+        let mut source = doc.load(&registry, 1).unwrap();
+        let source_node = source.resolve(&ObjectId("root".into())).unwrap();
+        for id in ["planet", "ship"] {
+            source
+                .graph
+                .insert_component(source_node, id.to_owned())
+                .unwrap();
+        }
+        scene
+            .graph
+            .insert_component(node, Cache("ship".into()))
+            .unwrap();
+        assert!(
+            scene
+                .checkpoint_view()
+                .with_component_mirror(project)
+                .is_err()
+        );
+        scene
+            .graph
+            .insert_component(node, "planet".to_owned())
+            .unwrap();
+        assert!(
+            scene
+                .checkpoint_view()
+                .with_component_mirror(project)
+                .is_err()
+        );
+        scene
+            .graph
+            .insert_component(node, "ship".to_owned())
+            .unwrap();
+        assert!(scene.capture(&registry).is_err());
+        let mut view = scene
+            .checkpoint_view()
+            .with_component_mirror(project)
+            .unwrap();
+        let projected = view.capture(&registry).unwrap();
+        assert_eq!(
+            view.allocation_checkpoint(4096).unwrap(),
+            source.allocation_checkpoint(4096).unwrap()
+        );
+        assert_eq!(
+            scene.graph.structure_revision(),
+            source.graph.structure_revision() + 1
+        );
+        assert_eq!(projected.objects[0].components["model.v1"], "ship");
+        assert_eq!(projected.objects[0].components.len(), 1);
+        assert!(view.capture(&ComponentRegistry::default()).is_err());
+        let other = doc.load(&registry, 1).unwrap();
+        view.graph = &other.graph;
+        assert!(view.capture(&registry).is_err());
+        assert!(view.allocation_checkpoint(4096).is_err());
+        scene.graph.insert_component(node, 7_u32).unwrap();
+        let view = scene
+            .checkpoint_view()
+            .with_component_mirror(project)
+            .unwrap();
+        assert!(view.capture(&registry).is_err());
+        assert_eq!(
+            scene.graph.component::<Cache>(node).unwrap().unwrap().0,
+            "ship"
+        );
     }
     #[test]
     fn precise_translation_survives_document_capture_and_reload() {

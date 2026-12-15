@@ -2,26 +2,31 @@
 use crate::DirectionalLight;
 use std::sync::{Arc, mpsc};
 use voxy_render::{
-    DropletExtinctionFrame, DropletExtinctionPass, ProcessedColorTarget, SceneCamera, SceneDraw,
-    SceneRenderer, TextureBlit,
+    SceneCamera, SceneDraw, SceneRenderer,
+    scene_fog::{
+        FogFrame, FogSampling, FogTargets as Targets, FogTransport, FogView, SceneFogPass,
+    },
 };
+
+#[derive(Debug, thiserror::Error)]
+#[error("fog presentation pending submissions exceed memory budget")]
+pub(super) struct FogBudget;
 
 #[derive(Debug)]
 pub(super) struct FogDraw {
-    renderer: SceneRenderer,
-    transport: DropletExtinctionPass,
-    display: TextureBlit,
+    pass: SceneFogPass,
+    pub sampling: FogSampling,
     targets: std::collections::BTreeMap<u8, Arc<Targets>>,
     overlay_depth: Option<Arc<(wgpu::Texture, wgpu::TextureView)>>,
-    frames: Vec<DropletExtinctionFrame>,
+    frames: Vec<FogFrame>,
     submitted: Vec<SubmittedFog>,
     shadow: Option<Arc<voxy_render::ShadowMap>>,
-    shadow_transport: Option<DropletExtinctionPass>,
+    shadow_transport: Option<FogTransport>,
     shadow_draw_bytes: u64,
 }
 #[derive(Debug)]
 struct SubmittedFog {
-    frames: Vec<DropletExtinctionFrame>,
+    frames: Vec<FogFrame>,
     targets: std::collections::BTreeMap<u8, Arc<Targets>>,
     overlay_depth: Option<Arc<(wgpu::Texture, wgpu::TextureView)>>,
     completed: mpsc::Receiver<()>,
@@ -33,27 +38,17 @@ pub(super) struct OpaqueCaster<'a> {
     pub geometry: &'a voxy_render::SceneGeometry,
     pub world: glam::Mat4,
 }
-#[derive(Debug)]
-struct Targets {
-    color: ProcessedColorTarget,
-    depth: wgpu::Texture,
-    depth_view: wgpu::TextureView,
-    xray: wgpu::TextureView,
-}
 impl FogDraw {
     pub async fn new(
         device: &wgpu::Device,
         format: wgpu::TextureFormat,
     ) -> Result<Self, Box<dyn std::error::Error>> {
-        let mut renderer = SceneRenderer::new(device, wgpu::TextureFormat::Rgba16Float);
-        renderer
-            .reload_shader(device, include_str!("material.wgsl"))
-            .await?;
         Ok(Self {
-            renderer,
-            transport: DropletExtinctionPass::new(device).await?,
-            display: TextureBlit::tone_mapped(device, format, 1.)
-                .ok_or("invalid fog display exposure")?,
+            pass: SceneFogPass::new(device, format, voxy_render::LAMBERT_SCENE_SHADER).await?,
+            sampling: FogSampling {
+                msaa4: false,
+                xray: true,
+            },
             targets: Default::default(),
             overlay_depth: None,
             frames: Vec::new(),
@@ -74,7 +69,7 @@ impl FogDraw {
         {
             for t in targets.values() {
                 if sources.insert(Arc::as_ptr(t)) {
-                    bytes += u64::from(t.depth.width()) * u64::from(t.depth.height()) * 16;
+                    bytes += t.allocation_bytes();
                 }
             }
         }
@@ -102,14 +97,15 @@ impl FogDraw {
                 .map(|s| s.shadow_draw_bytes)
                 .sum::<u64>();
         if self.shadow_transport.is_some() {
-            bytes += 80;
+            // Transport and opaque HDR material each retain a projection.
+            bytes += 2 * 80;
         }
         bytes
             + self
                 .frames
                 .iter()
                 .chain(self.submitted.iter().flat_map(|s| &s.frames))
-                .map(DropletExtinctionFrame::allocation_bytes)
+                .map(FogFrame::allocation_bytes)
                 .sum::<u64>()
     }
     pub fn retire(&mut self, device: &wgpu::Device) -> Result<(), wgpu::PollError> {
@@ -121,6 +117,35 @@ impl FogDraw {
         // Disconnected notification is not evidence of GPU completion.
         self.submitted.retain(|s| s.completed.try_recv().is_err());
     }
+    /// A resized view may fit by itself but not alongside a previous frame.
+    /// Keep submitted resources charged until the GPU signals completion.
+    /// No failed allocation can discard an in-use attachment.
+    pub fn release_for_retry(
+        &mut self,
+        device: &wgpu::Device,
+        window: [u32; 2],
+        views: &[(u8, [u32; 4], glam::Mat4, Option<SceneCamera>)],
+        resolution: Option<u32>,
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        let different = self
+            .overlay_depth
+            .as_ref()
+            .is_some_and(|t| [t.0.width(), t.0.height()] != window)
+            || self.targets.iter().any(|(id, target)| {
+                !views.iter().any(|(key, region, _, _)| {
+                    key == id && target.size() == region[2..] && target.sampling() == self.sampling
+                })
+            })
+            || self
+                .shadow
+                .as_ref()
+                .is_some_and(|map| Some(map.texture().width()) != resolution);
+        if different {
+            self.deactivate(device)?;
+        }
+        Ok(different || !self.submitted.is_empty())
+    }
+
     /// Call only after submission of the encoder containing `encode` succeeded.
     pub fn submitted(&mut self, queue: &wgpu::Queue) {
         if self.frames.is_empty() {
@@ -144,7 +169,14 @@ impl FogDraw {
         self.frames.clear();
         self.shadow_draw_bytes = 0;
     }
-    pub fn deactivate(&mut self, device: &wgpu::Device) -> Result<bool, wgpu::PollError> {
+    pub fn deactivate(
+        &mut self,
+        device: &wgpu::Device,
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        pollster::block_on(
+            self.pass
+                .set_lambert_shadow(voxy_render::LAMBERT_SCENE_SHADER, None),
+        )?;
         self.discard_unsubmitted();
         self.targets.clear();
         self.overlay_depth = None;
@@ -198,22 +230,26 @@ impl FogDraw {
                 return Err("duplicate fog view identity".into());
             }
             let pixels = u64::from(region[2]) * u64::from(region[3]);
-            let storage = pixels
-                .checked_mul(48)
-                .and_then(|n| n.checked_add(176))
-                .ok_or("fog byte count overflow")?;
-            if storage > device.limits().max_storage_buffer_binding_size {
-                return Err("fog view exceeds GPU storage binding capacity".into());
-            }
+            voxy_render::scene_fog::validate_volume_view(
+                [region[2], region[3]],
+                device.limits().max_storage_buffer_binding_size,
+                None,
+            )?;
             if camera.is_none() {
                 return Err("fog requires a three-dimensional camera".into());
             }
             let replaced = self
                 .targets
                 .get(id)
-                .is_none_or(|t| [t.depth.width(), t.depth.height()] != region[2..]);
+                .is_none_or(|t| t.size() != region[2..] || t.sampling() != self.sampling);
             let new_bytes = pixels
-                .checked_mul(if replaced { 72 } else { 56 })
+                .checked_mul(
+                    8 + if replaced {
+                        self.sampling.bytes_per_pixel()
+                    } else {
+                        0
+                    },
+                )
                 .and_then(|n| n.checked_add(176))
                 .ok_or("fog byte count overflow")?;
             required = required
@@ -241,9 +277,12 @@ impl FogDraw {
                 .checked_add(map_bytes)
                 .and_then(|n| n.checked_add(draws))
                 .and_then(|n| n.checked_add(80 * views.len() as u64))
+                // Reserve the material snapshot even while a previous submission
+                // may retain the current one until its completion callback.
+                .and_then(|n| n.checked_add(80))
                 .and_then(|n| {
                     n.checked_add(if self.shadow_transport.is_none() {
-                        80
+                        160
                     } else {
                         0
                     })
@@ -251,7 +290,7 @@ impl FogDraw {
                 .ok_or("shadow byte count overflow")?;
         }
         if required > max_bytes {
-            return Err("fog presentation pending submissions exceed memory budget".into());
+            return Err(FogBudget.into());
         }
         if let Some((config, settings)) = shadow {
             let map = if let Some(map) = &self.shadow
@@ -269,11 +308,19 @@ impl FogDraw {
                 transport.update_directional_shadow(&map, settings)?;
             } else {
                 self.shadow_transport = Some(pollster::block_on(
-                    DropletExtinctionPass::with_directional_shadow(device, &map, settings),
+                    FogTransport::with_directional_shadow(device, &map, settings),
                 )?);
             }
+            pollster::block_on(
+                self.pass
+                    .set_lambert_shadow(voxy_render::LAMBERT_SCENE_SHADER, Some((&map, settings))),
+            )?;
             self.shadow = Some(map);
         } else {
+            pollster::block_on(
+                self.pass
+                    .set_lambert_shadow(voxy_render::LAMBERT_SCENE_SHADER, None),
+            )?;
             self.shadow_transport = None;
             self.shadow = None;
         }
@@ -300,21 +347,14 @@ impl FogDraw {
             if self
                 .targets
                 .get(id)
-                .is_none_or(|t| [t.depth.width(), t.depth.height()] != region[2..])
+                .is_none_or(|t| t.size() != region[2..] || t.sampling() != self.sampling)
             {
-                let d = depth(region[2], region[3]);
-                let depth_view = d.create_view(&Default::default());
-                let xray = depth(region[2], region[3]).create_view(&Default::default());
-                let color = ProcessedColorTarget::new(device, region[2], region[3], true)?;
-                self.targets.insert(
-                    *id,
-                    Arc::new(Targets {
-                        color,
-                        depth: d,
-                        depth_view,
-                        xray,
-                    }),
-                );
+                let target = pollster::block_on(self.pass.targets(
+                    device,
+                    [region[2], region[3]],
+                    self.sampling,
+                ))?;
+                self.targets.insert(*id, Arc::new(target));
             }
         }
         if self
@@ -329,7 +369,6 @@ impl FogDraw {
         Ok(())
     }
     #[expect(
-        clippy::too_many_lines,
         clippy::too_many_arguments,
         reason = "predates the function-size ratchet (docs/PLAN.md R1)"
     )]
@@ -354,29 +393,11 @@ impl FogDraw {
             .as_ref()
             .ok_or_else(|| err("missing fog UI target".into()))?
             .1;
-        {
-            let _clear = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("editor fog window clear"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: output,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: depth,
-                    depth_ops: Some(wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(1.),
-                        store: wgpu::StoreOp::Store,
-                    }),
-                    stencil_ops: None,
-                }),
-                ..Default::default()
-            });
+        // Pending frames may outlive a replacement binding or a disabled light.
+        if self.shadow.is_some() {
+            self.shadow_draw_bytes += 80;
         }
+        voxy_render::scene_fog::clear_output(encoder, output, depth);
         for (view_index, ((id, region, _, camera), draws)) in views.iter().zip(draws).enumerate() {
             if let Some(map) = &self.shadow {
                 let settings =
@@ -406,60 +427,31 @@ impl FogDraw {
                     overlay: false,
                 })
                 .collect();
-            self.renderer.encode_with_xray_depth(
+            let frame = pollster::block_on(self.pass.encode(
+                device,
                 encoder,
-                targets.color.view(),
-                &targets.depth_view,
-                &targets.xray,
-                wgpu::Color::BLACK,
-                &world,
-            );
-            let mut input = voxy_render::DropletExtinctionSceneInput::new(
-                voxy_render::ExtinctionGridView {
-                    origin: bounds.origin,
-                    spacing: bounds.extent,
-                    shape: [1; 3],
-                    extinction_m_inverse: &[volume.extinction_m_inverse],
+                output,
+                targets,
+                FogView {
+                    region: *region,
+                    camera: camera.ok_or_else(|| err("fog camera unavailable".into()))?,
+                    draws: &world,
+                    grid: voxy_render::ExtinctionGridView {
+                        origin: bounds.origin,
+                        spacing: bounds.extent,
+                        shape: [1; 3],
+                        extinction_m_inverse: &[volume.extinction_m_inverse],
+                    },
+                    scattering: light.map(|light| voxy_render::DirectionalScatteringOptions {
+                        direction_to_light: light.direction,
+                        irradiance_rgb: light.irradiance(),
+                        albedo: volume.single_scattering_albedo,
+                        asymmetry: volume.asymmetry,
+                        samples: volume.samples,
+                    }),
+                    shadow_transport: self.shadow_transport.as_ref(),
                 },
-                camera.ok_or_else(|| err("fog camera unavailable".into()))?,
-                region[2],
-                region[3],
-                device.limits().max_storage_buffer_binding_size as usize,
-            )
-            .map_err(|e| err(format!("fog scene input: {e}")))?;
-            if let Some(light) = light {
-                input = input
-                    .with_directional_scattering(
-                        voxy_render::DirectionalScatteringOptions {
-                            direction_to_light: light.direction,
-                            irradiance_rgb: [light.intensity; 3],
-                            albedo: volume.single_scattering_albedo,
-                            asymmetry: volume.asymmetry,
-                            samples: volume.samples,
-                        },
-                        device.limits().max_storage_buffer_binding_size as usize,
-                        1_000_000_000,
-                    )
-                    .map_err(|e| err(e.to_string()))?;
-            }
-            let transport = self.shadow_transport.as_ref().unwrap_or(&self.transport);
-            let frame = pollster::block_on(transport.prepare(
-                &input,
-                targets.color.texture(),
-                &targets.depth,
-                64 * 1024 * 1024,
-            ))
-            .map_err(|e| err(e.to_string()))?;
-            pollster::block_on(frame.encode(encoder)).map_err(|e| err(e.to_string()))?;
-            self.display
-                .encode_viewport(
-                    device,
-                    encoder,
-                    &frame.output().create_view(&Default::default()),
-                    output,
-                    *region,
-                )
-                .map_err(voxy_render::RendererError::Scene)?;
+            ))?;
             ordinary.encode_overlays_viewport(encoder, output, depth, draws, *region);
             self.frames.push(frame);
         }
@@ -473,11 +465,28 @@ mod tests {
     use super::*;
     #[test]
     #[ignore = "requires a physical GPU adapter"]
+    fn hdr_fog_views_preserve_local_and_global_editor_overlays() {
+        verify_hdr_fog(false);
+    }
+
+    #[test]
+    #[ignore = "requires a physical GPU adapter"]
+    fn msaa4_fog_resolves_hdr_color_and_nearest_opaque_depth_before_srgb() {
+        verify_hdr_fog(true);
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "predates the function-size ratchet (docs/PLAN.md R1)"
     )]
-    fn hdr_fog_views_preserve_local_and_global_editor_overlays() {
+    fn verify_hdr_fog(msaa4: bool) {
+        // A half-covered top row at z=0.25 must resolve to half intensity
+        // but stop the ray at the opaque sample, even with clear samples.
+        let (top, z, format, stride) = if msaa4 {
+            (1. - 1. / 64., 0.25, wgpu::TextureFormat::Rgba8UnormSrgb, 76)
+        } else {
+            (1., 2., wgpu::TextureFormat::Rgba8Unorm, 16)
+        };
         let instance = voxy_render::GraphicsOptions::default().create_instance();
         let adapter =
             pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
@@ -486,8 +495,9 @@ mod tests {
         let (device, queue) =
             pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let mut ordinary = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-        pollster::block_on(ordinary.reload_shader(&device, include_str!("material.wgsl"))).unwrap();
+        let mut ordinary = SceneRenderer::new(&device, format);
+        pollster::block_on(ordinary.reload_shader(&device, voxy_render::LAMBERT_SCENE_SHADER))
+            .unwrap();
         let mesh = |points: [[f32; 3]; 4], color| {
             voxy_render::SceneMesh::new(
                 points
@@ -506,7 +516,7 @@ mod tests {
             .upload_mesh(
                 &device,
                 &mesh(
-                    [[0., 0., 2.], [2., 0., 2.], [2., 1., 2.], [0., 1., 2.]],
+                    [[0., 0., z], [2., 0., z], [2., top, z], [0., top, z]],
                     [1.; 4],
                 ),
             )
@@ -619,8 +629,8 @@ mod tests {
             transform: &ui,
             overlay: true,
         }];
-        let mut fog =
-            pollster::block_on(FogDraw::new(&device, wgpu::TextureFormat::Rgba8Unorm)).unwrap();
+        let mut fog = pollster::block_on(FogDraw::new(&device, format)).unwrap();
+        fog.sampling.msaa4 = msaa4;
         fog.prepare_targets(&device, [64, 40], &views, 1_000_000)
             .unwrap();
         assert!(fog.prepare_targets(&device, [64, 40], &views, 0).is_err());
@@ -634,7 +644,7 @@ mod tests {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
+            format,
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
@@ -682,8 +692,11 @@ mod tests {
         let frame_bytes = fog
             .frames
             .iter()
-            .map(DropletExtinctionFrame::allocation_bytes)
+            .map(FogFrame::allocation_bytes)
             .sum::<u64>();
+        // Only the HDR output scales with viewport area; the unlit grid,
+        // camera and dimensions occupy 140 bytes per view.
+        assert_eq!(frame_bytes, 2 * (32 * 32 * 8 + 140));
         let old_source = Arc::downgrade(&fog.targets[&views[0].0]);
         fog.submitted(&queue);
         // Delay observation deterministically: fast GPUs may finish immediately,
@@ -706,7 +719,16 @@ mod tests {
                 } else if y >= 24 && x % 32 < 8 {
                     [0, 0, 255, 255]
                 } else {
-                    let value = if x < 32 { fogged } else { 128 };
+                    let value = if msaa4 {
+                        let transmittance = if x < 32 { (-0.125_f32).exp() } else { 1. };
+                        let hdr = transmittance * if y == 0 { 0.5 } else { 1. };
+                        let linear = hdr / (1. + hdr);
+                        (255. * (1.055 * linear.powf(1. / 2.4) - 0.055)).round() as u8
+                    } else if x < 32 {
+                        fogged
+                    } else {
+                        128
+                    };
                     [value, value, value, 255]
                 };
                 let offset = y * 256 + x * 4;
@@ -749,7 +771,7 @@ mod tests {
         fog.discard_unsubmitted();
         assert_eq!(fog.allocation_bytes(), retained);
         assert_eq!(fog.submitted.len(), 1);
-        assert_eq!(retained, 64 * 32 * 16 + 64 * 40 * 4 + frame_bytes);
+        assert_eq!(retained, 64 * 32 * stride + 64 * 40 * 4 + frame_bytes);
         let mut resized = [views[0]];
         resized[0].1[2] = 31;
         let before_targets = Arc::as_ptr(&fog.targets[&views[0].0]);
@@ -764,7 +786,7 @@ mod tests {
         // Both replaced and removed sources remain alive with the old UI depth.
         assert_eq!(
             fog.allocation_bytes(),
-            retained + 65 * 40 * 4 + 31 * 32 * 16
+            retained + 65 * 40 * 4 + 31 * 32 * stride
         );
         assert!(!fog.deactivate(&device).unwrap());
         assert_eq!(fog.allocation_bytes(), retained);
@@ -819,7 +841,8 @@ mod shadow_tests {
             pollster::block_on(adapter.request_device(&Default::default())).unwrap();
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut ordinary = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-        pollster::block_on(ordinary.reload_shader(&device, include_str!("material.wgsl"))).unwrap();
+        pollster::block_on(ordinary.reload_shader(&device, voxy_render::LAMBERT_SCENE_SHADER))
+            .unwrap();
         let mesh = |z, xmax| {
             voxy_render::SceneMesh::new(
                 [[0., 0., z], [xmax, 0., z], [xmax, 1., z], [0., 1., z]]
@@ -958,6 +981,7 @@ mod shadow_tests {
         let volume = voxy_scene::FogVolume::default();
         let light = DirectionalLight {
             direction: [0., 0., 1.],
+            color: [1.; 3],
             intensity: 4.,
         };
         let config = crate::DirectionalShadow {
@@ -1029,8 +1053,9 @@ mod shadow_tests {
         let frame_bytes = fog
             .frames
             .iter()
-            .map(DropletExtinctionFrame::allocation_bytes)
+            .map(FogFrame::allocation_bytes)
             .sum::<u64>();
+        assert_eq!(frame_bytes, 2 * (16 * 16 * 8 + 176 + 80));
         let staging = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("editor shadow pixels"),
             size: 256 * 16,
@@ -1110,7 +1135,7 @@ mod shadow_tests {
         let retained = fog.allocation_bytes();
         assert_eq!(
             retained,
-            2 * 16 * 16 * 16 + 32 * 16 * 4 + 64 * 64 * 4 + 80 + 2 * 64 + frame_bytes
+            2 * 16 * 16 * 16 + 32 * 16 * 4 + 64 * 64 * 4 + 3 * 80 + 2 * 64 + frame_bytes
         );
         let old_map = Arc::downgrade(fog.shadow.as_ref().unwrap());
         let resized = crate::DirectionalShadow {

@@ -772,17 +772,39 @@ fn sweep_rigid_motions_impl(
                 .next_down()
                 .clamp(fraction, 1.)
         };
-        let projected = (nominal_contact && a.spin.is_none() && reserve < nominal_tolerance)
-            .then_some(super::ProjectedAdvance {
+        // A fixed obstacle frame allows a projected polynomial translation
+        // bound plus the first shape's angular travel on this arc. A small
+        // spin is still charged even when the linear motion is transverse.
+        let first_rotates = a.spin.is_some() && b.spin.is_none();
+        let spin_travel = if first_rotates && omega_a != DVec3::ZERO {
+            ((omega_a.abs().element_sum() * dt).next_up() * ra * (1. + 512. * f64::EPSILON))
+                .next_up()
+        } else {
+            0.
+        };
+        let mut reserve = reserve;
+        let mut project = a.spin.is_none();
+        if first_rotates && let Some(spin) = a.spin {
+            let q = DQuat::from_array(spin.orientation);
+            let drift = (q.length_squared() - 1.).abs();
+            project = drift <= 64. * f64::EPSILON;
+            if omega_a != DVec3::ZERO || q != DQuat::IDENTITY {
+                reserve = (reserve + vertex_guard + 2. * drift * ra).next_up();
+            }
+        }
+        let projected = (nominal_contact && project && reserve < nominal_tolerance).then_some(
+            super::ProjectedAdvance {
                 first,
                 second,
                 duration: dt,
                 reserve,
+                spin_travel,
                 rotating_step: b
                     .spin
                     .is_some()
                     .then_some(&rotating_step as &dyn Fn(f64, DVec3, f64) -> f64),
-            });
+            },
+        );
         let hit = advance_with_enclosures(
             &[&second_shape],
             |fraction| {
@@ -1114,6 +1136,22 @@ fn separating_prefix(
             .map(|e| normal.dot((wa - wb).cross(*e)).abs())
             .sum::<f64>();
     let radius = shape.center.length() + shape.edges.iter().map(|e| e.length()).sum::<f64>();
+    if b.spin.is_none()
+        && wa != DVec3::ZERO
+        && wb == DVec3::ZERO
+        && super::gap::opening_arc(
+            first,
+            second,
+            normal,
+            wa,
+            AffineBox { center, edges },
+            time,
+            end,
+        )
+        .unwrap_or(false)
+    {
+        return Ok(end);
+    }
     let velocity_max = relative_controls
         .iter()
         .map(|v| v.length())
@@ -1278,6 +1316,97 @@ mod spin_bridge_tests {
         assert!(hit.tolerance_m < 8.56e-12);
         assert!(hit.normal.x < -0.99);
     }
+    #[test]
+    fn near_tangent_opening_checks_every_corner_and_the_whole_arc() {
+        let config = Config {
+            max_angular_error_rad: 1e-5,
+            min_step_s: 1e-9,
+            max_arcs: 100,
+            max_trials: 300,
+        };
+        let shape = AffineBox {
+            center: DVec3::ZERO,
+            edges: [DVec3::X * 0.25, DVec3::Y * 0.25, DVec3::Z * 0.25],
+        };
+        let mut body = physics::contact::ContactBody {
+            motion: physics::gravity::Body {
+                mass: 1.,
+                position: [0.; 3],
+                velocity: [0.; 3],
+            },
+            spin: None,
+        };
+        let dt = 0.01;
+        let fixed = body.prepare_motion([0.; 3], [0.; 3], dt, config).unwrap();
+        body.motion.position = [0., 0., 0.5];
+        body.motion.velocity = [0.2, 0., 2.1e-15];
+        body.spin = Some(Spin {
+            orientation: DQuat::IDENTITY.to_array(),
+            angular_momentum: [-8e-15, 0., 0.],
+            inertia: [1.; 3],
+        });
+        let check = |body: physics::contact::ContactBody, az| {
+            let path = body
+                .prepare_motion([0., 0., az], [0.; 3], dt, config)
+                .unwrap();
+            super::super::gap::opening_arc(
+                &path,
+                &fixed,
+                DVec3::Z,
+                DVec3::new(-8e-15, 0., 0.),
+                shape,
+                0.,
+                dt,
+            )
+            .unwrap()
+        };
+        assert!(check(body, 0.));
+        assert!(!check(body, -1e-12));
+        body.motion.velocity[2] = 1.9e-15;
+        assert!(!check(body, 0.));
+        body.motion.velocity[2] = 0.;
+        let path = body.prepare_motion([0.; 3], [0.; 3], dt, config).unwrap();
+        assert!(separating_prefix(&path, shape, &fixed, DVec3::Z, 0.).is_err());
+    }
+
+    #[test]
+    fn zero_spin_with_inertia_skims_a_gap_but_still_finds_return_under_load() {
+        let config = Config {
+            max_angular_error_rad: 1e-5,
+            min_step_s: 1e-9,
+            max_arcs: 10000,
+            max_trials: 30000,
+        };
+        let shape = AffineBox {
+            center: DVec3::ZERO,
+            edges: [DVec3::X * 0.25, DVec3::Y * 0.25, DVec3::Z * 0.25],
+        };
+        let mut body = physics::contact::ContactBody {
+            motion: physics::gravity::Body {
+                mass: 1.,
+                position: [0.; 3],
+                velocity: [0.; 3],
+            },
+            spin: None,
+        };
+        let wall = body.prepare_motion([0.; 3], [0.; 3], 0.01, config).unwrap();
+        body.motion.position = [-0.500001, 0., 0.5 + 6e-14];
+        body.motion.velocity = [0.2, 0., 0.];
+        body.spin = Some(physics::rotation::Spin {
+            orientation: DQuat::IDENTITY.to_array(),
+            angular_momentum: [0.; 3],
+            inertia: [1.; 3],
+        });
+        let fly = |body: physics::contact::ContactBody, force| {
+            let path = body.prepare_motion(force, [0.; 3], 0.01, config).unwrap();
+            sweep_nominal_rigid_contact(&path, shape, &wall, shape, &mut 128, &mut 512).unwrap()
+        };
+        assert!(fly(body, [0.; 3]).is_none());
+        body.motion.position[2] = 0.500005;
+        let hit = fly(body, [0., 0., -0.4]).expect("the downward parabola crosses the wall");
+        assert!((hit.time_s - 0.005).abs() < 1e-8);
+    }
+
     #[test]
     fn nominal_fixed_axis_gap_covers_small_motion_but_not_a_closing_interval() {
         let config = Config {

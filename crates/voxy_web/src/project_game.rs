@@ -1,28 +1,35 @@
 //! In-memory project package playback for the browser.
 use crate::browser::error;
 use glam::{Mat4, Vec2, Vec3};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 use voxy_assets::{AssetId, AssetLocations, PROJECT_PACKAGE_LIMITS, ResourcePackage};
 use voxy_gameplay::{
-    AngularMotionBatch, BACK, BoxCollider, CharacterBody, CharacterPhysics, CollisionLayers,
-    FORWARD, FollowCamera, FollowSmoother, GAMEPAD_JUMP, GAMEPAD_X, GAMEPAD_Z, JUMP, LEFT, RIGHT,
+    BACK, BoxCollider, CharacterBody, CollisionLayers, FORWARD, FollowCamera, FollowSmoother,
+    GAMEPAD_JUMP, GAMEPAD_X, GAMEPAD_Z, JUMP, LEFT, RIGHT,
 };
 use voxy_input::InputMap;
 use voxy_model::{ModelAnimation, ModelAsset, ModelRetarget};
 use voxy_render::{
-    OrbitView, SceneCamera, SceneDraw, SceneGeometry, SceneProjection, SceneRenderer,
-    SceneSkinInstance, SceneSkinSource, SceneSkinner, SceneTexture, SceneTransform,
+    OrbitView, PreparedSkinnedLod, SceneCamera, SceneGeometry, SceneLodHistory, SceneProjection,
+    SceneRenderer, SceneSkinInstance, SceneSkinLodLevel, SceneSkinSource, SceneSkinner,
+    SceneTexture, SceneTransform, SkinnedMesh,
 };
 use voxy_scene::{
     ComponentRegistry, DocumentError, LoadedScene, NodeId, RenderWorldCache, SceneSimulation,
     SimulationLimits,
 };
 use wasm_bindgen::JsValue;
+mod bindings;
 mod clip_transition;
+mod frame;
+mod game_ui;
 mod model_upload;
 mod retarget;
 mod root_motion;
-use model_upload::load_model;
+mod shadows;
+mod simulation;
+mod sound;
+use model_upload::{ProjectLod, load_model, prepare_skinned_lod, select_lod};
 use retarget::RetargetPlayback;
 
 const DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
@@ -35,7 +42,26 @@ const STEP: f64 = 1. / 60.;
 const PAD_DEAD_ZONE: f32 = 0.15;
 
 #[derive(Debug)]
+struct ProjectData {
+    package: ResourcePackage,
+    assets: AssetLocations,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct Gpu<'a> {
+    pub(crate) renderer: &'a SceneRenderer,
+    pub(crate) device: &'a wgpu::Device,
+    pub(crate) queue: &'a wgpu::Queue,
+}
+
+#[derive(Debug)]
 pub(crate) struct ProjectGame {
+    data: Rc<ProjectData>,
+    scene: String,
+    ticks: u64,
+    pub(crate) transitions: u32,
+    interface: game_ui::Interface,
+    sound: sound::Sound,
     loaded: LoadedScene,
     simulation: SceneSimulation,
     animation_ticks: u64,
@@ -46,13 +72,8 @@ pub(crate) struct ProjectGame {
     authored_view: Option<OrbitView>,
     render_worlds: RenderWorldCache,
     registry: ComponentRegistry,
-    angular: AngularMotionBatch,
-    /// Durable joint targets resolved once at load; the scene graph is borrowed during the tick.
-    joint_targets: Vec<(voxy_scene::ObjectId, NodeId)>,
-    physics: Option<CharacterPhysics>,
+    dynamics: simulation::Dynamics,
     input: InputMap,
-    package: ResourcePackage,
-    assets: AssetLocations,
     graphics: ProjectGraphics,
 }
 
@@ -109,9 +130,14 @@ impl FollowView {
 
 #[derive(Debug)]
 pub(crate) struct ProjectGraphics {
+    display: game_ui::Display,
+    lighting: shadows::Lighting,
     texture: SceneTexture,
     models: BTreeMap<AssetId, ProjectModel>,
     instances: Vec<ProjectInstance>,
+    lod_histories: BTreeMap<NodeId, SceneLodHistory>,
+    lod_observations: BTreeMap<NodeId, LodObservation>,
+    remaining_geometry: u64,
     skinner: Option<SceneSkinner>,
     last_skin_tick: Option<u64>,
     event_sources: Vec<ProjectEventSource>,
@@ -121,22 +147,48 @@ pub(crate) struct ProjectGraphics {
 struct ModelPart {
     matrix: Mat4,
     geometry: PartGeometry,
-    texture: Option<Arc<SceneTexture>>,
+    texture: Option<Rc<SceneTexture>>,
+}
+
+#[derive(Debug)]
+struct StaticPart {
+    geometry: SceneGeometry,
+    bounds: Option<voxy_render::SceneDepthBounds>,
 }
 
 #[derive(Debug)]
 enum PartGeometry {
-    Static(Arc<SceneGeometry>),
+    Static(Rc<StaticPart>),
     Skin {
         source: Arc<SceneSkinSource>,
         color: [f32; 4],
     },
+    CpuSkin {
+        mesh: Arc<SkinnedMesh>,
+        color: [f32; 4],
+    },
+    Lod,
 }
 
 #[derive(Debug)]
 struct ProjectModel {
     parts: Vec<ModelPart>,
     animation: Option<Arc<ModelAsset>>,
+    lod: Option<ProjectLod>,
+}
+
+#[derive(Debug)]
+struct LodObservation {
+    desired: usize,
+    level_errors_px: Vec<f64>,
+}
+
+#[derive(Debug, Default)]
+struct SkinnedLodInstance {
+    prepared: Option<PreparedSkinnedLod>,
+    selected: Option<usize>,
+    gpu_levels: BTreeMap<usize, SceneSkinLodLevel>,
+    cpu_levels: BTreeMap<usize, (SceneGeometry, u64)>,
 }
 
 #[derive(Debug)]
@@ -145,6 +197,9 @@ struct ProjectInstance {
     asset: AssetId,
     transforms: Vec<SceneTransform>,
     playback: Option<ProjectPlayback>,
+    cpu_geometry: Vec<Option<SceneGeometry>>,
+    cpu_geometry_bytes: Vec<u64>,
+    skinned_lod: Option<SkinnedLodInstance>,
 }
 
 #[derive(Debug)]
@@ -366,6 +421,57 @@ impl ProjectPlayback {
     }
 }
 
+fn project_registry() -> Result<ComponentRegistry, JsValue> {
+    // Only register codecs with a corresponding browser runtime owner.
+    let mut registry = ComponentRegistry::default();
+    registry
+        .register::<String>("editor.model.v1")
+        .map_err(error)?;
+    registry
+        .register::<voxy_gameplay::AngularMotion>("game.angular-motion.v1")
+        .map_err(document_error)?;
+    registry
+        .register::<CharacterBody>("game.character.v1")
+        .map_err(document_error)?;
+    registry
+        .register::<BoxCollider>("game.box.v1")
+        .map_err(document_error)?;
+    registry
+        .register::<CollisionLayers>("game.collision-layers.v1")
+        .map_err(document_error)?;
+    registry
+        .register::<OrbitView>("editor.camera.v1")
+        .map_err(document_error)?;
+    registry
+        .register::<voxy_scene::SceneMaterial>("editor.material.v1")
+        .map_err(document_error)?;
+    registry
+        .register::<voxy_scene::FogVolume>("scene.fog.v1")
+        .map_err(document_error)?;
+    registry
+        .register::<voxy_scene::DirectionalLight>("editor.light.v1")
+        .map_err(document_error)?;
+    registry
+        .register::<voxy_render::DirectionalShadowCamera>("editor.directional-shadow.v1")
+        .map_err(document_error)?;
+    registry
+        .register::<voxy_render::OpaqueShadowCaster>("editor.opaque-shadow-caster.v1")
+        .map_err(document_error)?;
+    voxy_gameplay::register_liquid_and_voxels(&mut registry).map_err(document_error)?;
+    voxy_gameplay::register_routes_and_triggers(&mut registry).map_err(document_error)?;
+    voxy_gameplay::register_scene_presentation(&mut registry).map_err(document_error)?;
+    voxy_gameplay::register_follow_camera(&mut registry).map_err(document_error)?;
+    voxy_gameplay::register_physics_joint(&mut registry).map_err(document_error)?;
+    voxy_gameplay::register_rigid_bodies(&mut registry).map_err(document_error)?;
+    registry
+        .register::<ModelAnimation>("editor.model-animation.v1")
+        .map_err(document_error)?;
+    registry
+        .register::<ModelRetarget>("editor.model-retarget.v1")
+        .map_err(document_error)?;
+    Ok(registry)
+}
+
 impl ProjectGame {
     pub(crate) fn load(
         bytes: &[u8],
@@ -381,55 +487,42 @@ impl ProjectGame {
             PROJECT_PACKAGE_LIMITS.max_payload_bytes,
         )
         .map_err(error)?;
-        // Only register codecs with a corresponding browser runtime owner.
-        let mut registry = ComponentRegistry::default();
-        registry
-            .register::<String>("editor.model.v1")
+        let path = descriptor
+            .startup_scene
+            .to_str()
+            .ok_or_else(|| error("invalid startup scene"))?;
+        Self::open_scene(
+            Rc::new(ProjectData { package, assets }),
+            path.to_owned(),
+            Gpu {
+                renderer,
+                device,
+                queue,
+            },
+        )
+    }
+
+    fn open_scene(data: Rc<ProjectData>, scene: String, gpu: Gpu<'_>) -> Result<Self, JsValue> {
+        let registry = project_registry()?;
+        let source = voxy_assets::SourcePath::new(scene.clone()).map_err(error)?;
+        let ProjectData { package, assets } = data.as_ref();
+        let mut loaded = voxy_player::read_packaged_scene_at(package, &source, assets, &registry)
             .map_err(error)?;
-        registry
-            .register::<voxy_gameplay::AngularMotion>("game.angular-motion.v1")
-            .map_err(document_error)?;
-        registry
-            .register::<CharacterBody>("game.character.v1")
-            .map_err(document_error)?;
-        registry
-            .register::<BoxCollider>("game.box.v1")
-            .map_err(document_error)?;
-        registry
-            .register::<CollisionLayers>("game.collision-layers.v1")
-            .map_err(document_error)?;
-        registry
-            .register::<OrbitView>("editor.camera.v1")
-            .map_err(document_error)?;
-        voxy_gameplay::register_follow_camera(&mut registry).map_err(document_error)?;
-        voxy_gameplay::register_physics_joint(&mut registry).map_err(document_error)?;
-        registry
-            .register::<ModelAnimation>("editor.model-animation.v1")
-            .map_err(document_error)?;
-        registry
-            .register::<ModelRetarget>("editor.model-retarget.v1")
-            .map_err(document_error)?;
-        let loaded =
-            voxy_player::read_packaged_project_scene(&package, &descriptor, &assets, &registry)
-                .map_err(error)?;
-        let angular = AngularMotionBatch::new(&loaded.graph, OBJECTS).map_err(error)?;
-        voxy_gameplay::validate_physics_joints(&loaded.graph, |id| loaded.resolve(id))
-            .map_err(error)?;
-        let joint_targets = loaded
+        voxy_gameplay::validate_and_prepare_routes(&mut loaded).map_err(error)?;
+        shadows::validate(&loaded.graph)?;
+        let dynamics = simulation::Dynamics::build(&data, &loaded)?;
+        if loaded
             .graph
-            .components::<voxy_gameplay::PhysicsJoint>()
-            .filter_map(|(_, joint)| Some((joint.target.clone(), loaded.resolve(&joint.target)?)))
-            .collect();
-        let graph = &loaded.graph;
-        let physics = if graph.components::<CharacterBody>().next().is_some()
-            || graph.components::<BoxCollider>().next().is_some()
+            .components::<voxy_scene::DirectionalLight>()
+            .any(|(_, light)| !light.valid())
+            || loaded
+                .graph
+                .components::<voxy_scene::SceneMaterial>()
+                .any(|(_, material)| !material.valid())
         {
-            let physics = CharacterPhysics::new(graph, 128, 128).with_depenetration(true);
-            physics.validate_start(graph).map_err(error)?;
-            Some(physics)
-        } else {
-            None
-        };
+            return Err(error("invalid authored material or directional light"));
+        }
+        let graph = &loaded.graph;
         let authored_view = graph
             .active_components::<OrbitView>()
             .next()
@@ -444,11 +537,20 @@ impl ProjectGame {
                 fixed_step: STEP,
                 max_steps: 8,
                 max_behaviors: 0,
-                max_commands: 0,
+                max_commands: 4096,
             },
         )
         .map_err(error)?;
-        let graphics = ProjectGraphics::build(&package, &assets, &loaded, renderer, device, queue)?;
+        let interface = game_ui::Interface::new(package, assets, graph)?;
+        let sound = sound::Sound::new(package, assets, graph)?;
+        let graphics = ProjectGraphics::build(
+            package,
+            assets,
+            &loaded,
+            gpu.renderer,
+            gpu.device,
+            gpu.queue,
+        )?;
         let clip_overrides = Self::authored_root_playbacks(&loaded, &graphics)?;
         Ok(Self {
             loaded,
@@ -461,12 +563,14 @@ impl ProjectGame {
             authored_view,
             render_worlds: RenderWorldCache::default(),
             registry,
-            angular,
-            joint_targets,
-            physics,
+            dynamics,
             input: voxy_gameplay::player_input_with_gamepad().map_err(error)?,
-            package,
-            assets,
+            data,
+            scene,
+            ticks: 0,
+            transitions: 0,
+            interface,
+            sound,
             graphics,
         })
     }
@@ -478,8 +582,8 @@ impl ProjectGame {
         queue: &wgpu::Queue,
     ) -> Result<ProjectGraphics, JsValue> {
         ProjectGraphics::build(
-            &self.package,
-            &self.assets,
+            &self.data.package,
+            &self.data.assets,
             &self.loaded,
             renderer,
             device,
@@ -491,14 +595,49 @@ impl ProjectGame {
         self.graphics = graphics;
     }
 
-    pub(crate) fn key(&mut self, code: &str, pressed: bool) -> Result<bool, JsValue> {
+    pub(crate) fn touch_buttons(&mut self, visible: bool) {
+        self.interface.touch_buttons = visible;
+    }
+
+    pub(crate) fn click(&mut self, pos: [f32; 2]) -> Result<bool, JsValue> {
+        self.interface.click(&mut self.loaded.graph, pos)
+    }
+
+    pub(crate) fn take_audio(&mut self) -> Option<js_sys::Float32Array> {
+        self.sound.take()
+    }
+
+    pub(crate) fn observe(&self, tape: &[u8], step: u32) -> Result<String, JsValue> {
+        let replay = voxy_player::replay::Replay::parse(tape).map_err(error)?;
+        let doc = self
+            .loaded
+            .capture(&self.registry)
+            .map_err(document_error)?;
+        let row = replay
+            .sample_document(step, self.ticks, self.scene.clone(), doc)
+            .map_err(error)?;
+        serde_json::to_string(&serde_json::to_value(&row).map_err(error)?).map_err(error)
+    }
+
+    pub(crate) fn key(
+        &mut self,
+        code: &str,
+        pressed: bool,
+        reverse: bool,
+    ) -> Result<bool, JsValue> {
+        let consumed = self
+            .interface
+            .key(&self.loaded.graph, code, pressed, reverse)?;
+        if consumed && pressed {
+            return Ok(true);
+        }
         let control = match code {
             "KeyA" => LEFT,
             "KeyD" => RIGHT,
             "KeyW" => FORWARD,
             "KeyS" => BACK,
             "Space" => JUMP,
-            _ => return Ok(false),
+            _ => return Ok(consumed),
         };
         self.input
             .event(control, f32::from(pressed))
@@ -525,23 +664,50 @@ impl ProjectGame {
     }
 
     pub(crate) fn focus(&mut self, focused: bool) {
+        if !focused {
+            self.interface.blur();
+        }
         self.input.set_focused(focused);
     }
 
-    pub(crate) fn step(&mut self, ticks: u32) -> Result<(), JsValue> {
+    pub(crate) fn step(&mut self, ticks: u32, gpu: Gpu<'_>) -> Result<(), JsValue> {
         if ticks > 120 {
             return Err(error("project step exceeds 120 ticks"));
         }
         for _ in 0..ticks {
-            self.advance(STEP)?;
+            self.advance(STEP, gpu)?;
         }
         Ok(())
     }
 
-    pub(crate) fn advance(&mut self, elapsed: f64) -> Result<u32, JsValue> {
+    pub(crate) fn advance(&mut self, elapsed: f64, gpu: Gpu<'_>) -> Result<u32, JsValue> {
+        self.interface
+            .dispatch(&self.loaded.graph, &mut self.simulation)?;
+        self.dynamics.sync_character(&self.loaded.graph)?;
+        let steps = self.step_simulation(elapsed)?;
+        self.ticks = self.ticks.saturating_add(u64::from(steps));
+        if steps > 0 {
+            self.sound.mix(&self.loaded.graph, steps)?;
+        }
+        if let Some(path) = self.interface.pending.take() {
+            // Stage all CPU and device resources before moving held input and
+            // publishing. The archive remains shared through device recovery.
+            let mut next = Self::open_scene(Rc::clone(&self.data), path, gpu)?;
+            std::mem::swap(&mut next.input, &mut self.input);
+            next.ticks = self.ticks;
+            next.transitions = self.transitions.saturating_add(1);
+            next.sound.continue_from(&mut self.sound);
+            next.interface.viewport = self.interface.viewport;
+            next.interface.touch_buttons = self.interface.touch_buttons;
+            *self = next;
+        }
+        Ok(steps)
+    }
+
+    fn step_simulation(&mut self, elapsed: f64) -> Result<u32, JsValue> {
         let frame = self
             .simulation
-            .advance_with(&mut self.loaded.graph, elapsed, |scene, dt| {
+            .advance_with_delivery(&mut self.loaded.graph, elapsed, |scene, behaviors, dt| {
                 let mut batch = EventBatch {
                     events: Vec::new(),
                     bytes: 0,
@@ -565,34 +731,18 @@ impl ProjectGame {
                         overrides.push((owner, state.stage_tick(&mut batch, next_tick, dt)?));
                     }
                 }
-                self.angular
-                    .fixed_step(scene, dt)
-                    .map_err(|failure| failure.to_string())?;
-                // Same order as the native `joint.step`: after kinematic motion, before characters.
-                let joints = voxy_gameplay::collect_physics_joints(scene, |id| {
-                    self.joint_targets
-                        .iter()
-                        .find_map(|(target, node)| (target == id).then_some(*node))
-                })?;
-                if !joints.is_empty() {
-                    voxy_gameplay::step_physics_joints(scene, &joints, dt as f32)?;
-                }
-                if let Some(physics) = &mut self.physics {
-                    root_motion::apply_character_motion(
-                        physics,
-                        scene,
-                        &mut self.input,
-                        dt,
-                        root_motion::TickAnimations {
-                            staged: &mut overrides,
-                            owners: &self.clip_overrides,
-                            batch: &mut batch,
-                            tick: next_tick,
-                        },
-                    )?;
-                } else {
-                    self.input.finish_frame();
-                }
+                self.dynamics.tick(
+                    scene,
+                    behaviors,
+                    &mut self.input,
+                    dt,
+                    root_motion::TickAnimations {
+                        staged: &mut overrides,
+                        owners: &self.clip_overrides,
+                        batch: &mut batch,
+                        tick: next_tick,
+                    },
+                )?;
                 batch.sort();
                 for (owner, staged) in overrides {
                     let state = self
@@ -609,7 +759,11 @@ impl ProjectGame {
                 Ok::<(), String>(())
             })
             .map_err(error)?;
+        for cmd in frame.commands {
+            cmd.map_err(error)?;
+        }
         self.render_worlds.clear();
+        self.dynamics.sync(&self.loaded.graph)?;
         if let Some(follow) = &mut self.follow {
             let desired = self
                 .simulation
@@ -660,30 +814,105 @@ impl ProjectGame {
     }
 
     pub(crate) fn state(&self) -> Result<String, JsValue> {
-        self.loaded
+        let document = self
+            .loaded
             .capture(&self.registry)
             .map_err(document_error)?
             .to_json()
-            .map_err(document_error)
+            .map_err(document_error)?;
+        // Preserve the exact state bytes for all non-LOD projects. Static
+        // certified LOD scenes additionally expose their last selection pass
+        // so browser qualification can assert candidate levels and errors.
+        let has_lod = self.graphics.instances.iter().any(|instance| {
+            self.graphics
+                .models
+                .get(&instance.asset)
+                .is_some_and(|model| model.lod.is_some())
+        });
+        if !has_lod {
+            return Ok(document);
+        }
+        let mut value: serde_json::Value = serde_json::from_str(&document).map_err(error)?;
+        let (target_pixels, hysteresis) = ProjectLod::policy();
+        let mut instances = Vec::new();
+        for instance in &self.graphics.instances {
+            let Some(model) = self.graphics.models.get(&instance.asset) else {
+                continue;
+            };
+            let Some(lod) = model.lod.as_ref() else {
+                continue;
+            };
+            let observation = self.graphics.lod_observations.get(&instance.owner);
+            let (selected, resident): (Option<usize>, Vec<bool>) = match lod {
+                ProjectLod::Static { bundle, .. } => (
+                    self.graphics
+                        .lod_histories
+                        .get(&instance.owner)
+                        .and_then(SceneLodHistory::previous),
+                    (0..bundle.level_count())
+                        .map(|index| bundle.level(index).is_some())
+                        .collect(),
+                ),
+                ProjectLod::Skinned { source, .. } => {
+                    let state = instance.skinned_lod.as_ref();
+                    let level_count = (0..8_usize)
+                        .take_while(|index| source.indices(*index).is_some())
+                        .count();
+                    (
+                        state.and_then(|state| state.selected),
+                        (0..level_count)
+                            .map(|index| {
+                                index == 0
+                                    || state.is_some_and(|state| {
+                                        state.gpu_levels.contains_key(&index)
+                                            || state.cpu_levels.contains_key(&index)
+                                    })
+                            })
+                            .collect(),
+                    )
+                }
+            };
+            instances.push(serde_json::json!({
+                "object": self.loaded.identity(instance.owner).map(|id| id.0.clone()),
+                "asset": instance.asset.0,
+                "desired": observation.map(|observation| observation.desired),
+                "selected": selected,
+                "level_errors_px": observation
+                    .map(|observation| observation.level_errors_px.clone())
+                    .unwrap_or_default(),
+                "resident": resident,
+            }));
+        }
+        instances.sort_by(|left, right| left["object"].as_str().cmp(&right["object"].as_str()));
+        value
+            .as_object_mut()
+            .ok_or_else(|| error("scene document is not an object"))?
+            .insert(
+                "lod".into(),
+                serde_json::json!({
+                    "policy": {
+                        "target_pixels": target_pixels,
+                        "hysteresis": hysteresis,
+                    },
+                    "instances": instances,
+                }),
+            );
+        serde_json::to_string(&value).map_err(error)
     }
 
     pub(crate) fn commit_draws(&mut self) {
         self.graphics.last_skin_tick = Some(self.animation_ticks);
     }
 
-    pub(crate) fn draws<'a>(
-        &'a mut self,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        size: Vec2,
-    ) -> Result<Vec<SceneDraw<'a>>, JsValue> {
-        let vp = if let Some(view) = self.current_view() {
-            view.scene_camera(size)
-                .map_err(error)?
-                .map_or(Ok(Mat4::IDENTITY), SceneCamera::view_projection)
-                .map_err(error)?
+    fn scene_camera(&self, size: Vec2, fog: bool) -> Result<Option<SceneCamera>, JsValue> {
+        Ok(if fog {
+            let mut spatial = self.current_view().cloned().unwrap_or_default();
+            spatial.legacy = false;
+            spatial.scene_camera(size).map_err(error)?
+        } else if let Some(view) = self.current_view() {
+            view.scene_camera(size).map_err(error)?
         } else {
-            SceneCamera {
+            Some(SceneCamera {
                 eye: Vec3::new(1.8, 1.4, 3.),
                 target: Vec3::ZERO,
                 up: Vec3::Y,
@@ -693,92 +922,164 @@ impl ProjectGame {
                     near: 0.1,
                     far: 1000.,
                 },
-            }
-            .view_projection()
-            .map_err(error)?
-        };
-        let mut draws = Vec::with_capacity(self.graphics.instances.len());
-        let update_skins = self.graphics.last_skin_tick != Some(self.animation_ticks);
-        for instance in &mut self.graphics.instances {
+            })
+        })
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one frame encodes world prepass, LOD admission, shadows, fog and overlays"
+    )]
+    pub(crate) fn encode(
+        &mut self,
+        gpu: Gpu<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        depth: &wgpu::TextureView,
+        size: Vec2,
+    ) -> Result<(), JsValue> {
+        let graph = &self.loaded.graph;
+        let fog = voxy_scene::FogVolume::active_single(graph).map_err(error)?;
+        self.graphics.lighting.refresh(gpu, graph, fog.is_some())?;
+        let shadow = self.graphics.lighting.shadow.as_ref();
+        self.graphics
+            .display
+            .update(gpu, &mut self.interface, &self.loaded.graph, size)?;
+        let queue = gpu.queue;
+        let camera = self.scene_camera(size, fog.is_some())?;
+        let viewport = [size.x.max(1.0) as u32, size.y.max(1.0) as u32];
+        let mut worlds = Vec::with_capacity(self.graphics.instances.len());
+        for instance in &self.graphics.instances {
             if !self
                 .loaded
                 .graph
                 .active_in_hierarchy(instance.owner)
                 .map_err(error)?
             {
+                worlds.push(None);
                 continue;
             }
-            let world = vp
-                * self
-                    .simulation
+            worlds.push(Some(
+                self.simulation
                     .render_world_cached(
                         &self.loaded.graph,
                         &mut self.render_worlds,
                         instance.owner,
                     )
-                    .map_err(error)?;
-            let model = &self.graphics.models[&instance.asset];
-            let sampled = match (model.animation.as_ref(), instance.playback.as_mut()) {
-                (Some(model), Some(playback)) => {
-                    if let Some(state) = self.clip_overrides.get(&instance.owner) {
-                        Some((&state.pose, &playback.skins))
-                    } else {
-                        playback.update_pose(model, self.animation_ticks)?;
-                        playback
-                            .sampled
-                            .as_ref()
-                            .map(|pose| (pose, &playback.skins))
-                    }
-                }
-                _ => None,
-            };
-            let mesh_matrix = sampled.map_or(Mat4::IDENTITY, |(pose, _)| pose.mesh_matrix);
-            for (index, (part, transform)) in
-                model.parts.iter().zip(&instance.transforms).enumerate()
-            {
-                let (geometry, matrix) = match &part.geometry {
-                    PartGeometry::Static(geometry) => {
-                        (geometry.as_ref(), mesh_matrix * part.matrix)
-                    }
-                    PartGeometry::Skin { .. } => {
-                        let (pose, skins) =
-                            sampled.ok_or_else(|| error("missing project skin pose"))?;
-                        let skin = skins[index]
-                            .as_ref()
-                            .ok_or_else(|| error("missing project skin instance"))?;
-                        if update_skins {
-                            let skinner = self
-                                .graphics
-                                .skinner
-                                .as_ref()
-                                .ok_or_else(|| error("missing project skinner"))?;
-                            let prepared = if pose.weights[index].is_empty() {
-                                skinner.prepare_pose(skin, &pose.joints)
-                            } else {
-                                skinner.prepare_morph_pose(skin, &pose.joints, &pose.weights[index])
-                            }
-                            .map_err(error)?;
-                            skinner
-                                .encode_prepared_pose(queue, encoder, &prepared)
-                                .map_err(error)?;
-                        }
-                        (skin.geometry(), part.matrix)
-                    }
-                };
-                transform.update(queue, world * matrix).map_err(error)?;
-                draws.push(SceneDraw {
-                    geometry,
-                    texture: part.texture.as_deref().unwrap_or(&self.graphics.texture),
-                    transform,
-                    overlay: false,
-                });
-            }
+                    .map_err(error)?,
+            ));
         }
-        Ok(draws)
+        select_lod(
+            gpu.renderer,
+            gpu.device,
+            &mut self.graphics.models,
+            &self.graphics.instances,
+            &worlds,
+            &mut self.graphics.lod_histories,
+            &mut self.graphics.lod_observations,
+            &mut self.graphics.remaining_geometry,
+            camera,
+            viewport,
+        )?;
+        let update_skins = self.graphics.last_skin_tick != Some(self.animation_ticks);
+        prepare_skinned_lod(
+            gpu.renderer,
+            gpu.device,
+            &self.graphics.models,
+            &mut self.graphics.instances,
+            &worlds,
+            &self.clip_overrides,
+            self.animation_ticks,
+            update_skins,
+            self.graphics.skinner.as_ref(),
+            &mut self.graphics.lod_observations,
+            &mut self.graphics.remaining_geometry,
+            camera,
+            viewport,
+        )?;
+        let light = voxy_scene::DirectionalLight::active(&self.loaded.graph).map(|(_, l)| l);
+        let mut batch = frame::Batch::default();
+        let mut frame = frame::World {
+            graph,
+            light,
+            shadow,
+            fallback: &self.graphics.texture,
+            tick: self.animation_ticks,
+            overrides: &self.clip_overrides,
+            skinner: self.graphics.skinner.as_ref(),
+            update_skins,
+            camera,
+            viewport,
+            lod_histories: &mut self.graphics.lod_histories,
+        };
+        for (index, instance) in self.graphics.instances.iter_mut().enumerate() {
+            let Some(world) = worlds[index] else {
+                continue;
+            };
+            let model = &self.graphics.models[&instance.asset];
+            frame.add(&mut batch, instance, model, world, queue, encoder)?;
+        }
+        let (camera, mut draws) = batch.prepare(camera, shadow, queue, encoder)?;
+        let world_count = draws.len();
+        self.graphics
+            .display
+            .append(&self.graphics.texture, &mut draws);
+        if let Some((owner, volume)) = fog {
+            let world = self
+                .simulation
+                .render_world_cached(graph, &mut self.render_worlds, owner)
+                .map_err(error)?;
+            let bounds = volume.world_bounds(world).map_err(error)?;
+            let (objects, overlays) = draws.split_at(world_count);
+            let pass = self
+                .graphics
+                .lighting
+                .fog
+                .as_mut()
+                .ok_or_else(|| error("missing fog pipeline"))?;
+            pass.encode(
+                encoder,
+                view,
+                depth,
+                voxy_render::scene_fog::RasterFogView {
+                    camera: camera.ok_or_else(|| error("missing fog camera"))?,
+                    draws: objects,
+                    grid: voxy_render::ExtinctionGridView {
+                        origin: bounds.origin,
+                        spacing: bounds.extent,
+                        shape: [1; 3],
+                        extinction_m_inverse: &[volume.extinction_m_inverse],
+                    },
+                    scattering: light.map(|sun| voxy_render::DirectionalScatteringOptions {
+                        direction_to_light: sun.direction,
+                        irradiance_rgb: sun.irradiance(),
+                        albedo: volume.single_scattering_albedo,
+                        asymmetry: volume.asymmetry,
+                        samples: volume.samples,
+                    }),
+                },
+            )
+            .map_err(error)?;
+            if !overlays.is_empty() {
+                gpu.renderer.encode_overlays(encoder, view, depth, overlays);
+            }
+        } else {
+            self.graphics
+                .lighting
+                .direct
+                .as_deref()
+                .unwrap_or(gpu.renderer)
+                .encode(encoder, view, depth, wgpu::Color::BLACK, &draws);
+        }
+        Ok(())
     }
 }
 
 impl ProjectGraphics {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one build pass imports models, binds owners, allocates GPU resources and budgets"
+    )]
     fn build(
         package: &ResourcePackage,
         assets: &AssetLocations,
@@ -788,9 +1089,15 @@ impl ProjectGraphics {
         queue: &wgpu::Queue,
     ) -> Result<Self, JsValue> {
         let graph = &loaded.graph;
-        let mut event_sources = Vec::new();
-        let mut animation_sources = BTreeMap::<AssetId, Arc<ModelAsset>>::new();
-        let mut remaining_geometry = GEOMETRY_BYTES;
+        let lighting = shadows::Lighting::new(
+            Gpu {
+                renderer,
+                device,
+                queue,
+            },
+            graph,
+        )?;
+        let mut budget = model_upload::UploadBudget::new();
         let mut skinner = None;
         let mut remaining_draws = DRAW_LIMIT;
         let mut models = BTreeMap::new();
@@ -817,115 +1124,27 @@ impl ProjectGraphics {
                     renderer,
                     device,
                     queue,
-                    &mut remaining_geometry,
+                    &mut budget,
                     &mut skinner,
                 )?;
                 models.insert(asset.clone(), parts);
             }
         }
+        let mut bindings = bindings::Bindings {
+            loaded,
+            package,
+            assets,
+            models: &models,
+            renderer,
+            skinner: skinner.as_ref(),
+            remaining_geometry: budget.geometry,
+            animation_sources: BTreeMap::new(),
+            event_sources: Vec::new(),
+        };
         for (owner, model) in graph.components::<String>() {
             let asset = AssetId(model.clone());
             let model = &models[&asset];
-            let settings = graph.component::<ModelAnimation>(owner).map_err(error)?;
-            let profile = graph.component::<ModelRetarget>(owner).map_err(error)?;
-            let playback = if let Some(animation) = &model.animation {
-                let retarget = profile
-                    .map(|profile| {
-                        RetargetPlayback::load(
-                            package,
-                            assets,
-                            &models,
-                            &mut animation_sources,
-                            profile,
-                            animation,
-                        )
-                    })
-                    .transpose()?;
-                let source = retarget
-                    .as_ref()
-                    .map_or(animation.as_ref(), |retarget| retarget.source.as_ref());
-                let mut settings = settings.cloned().unwrap_or_else(|| ModelAnimation {
-                    clip: (!source.animations.is_empty()).then_some(0),
-                    ..Default::default()
-                });
-                settings
-                    .validate(
-                        Some(source.animations.len()),
-                        Some(source.skeleton.joints().len()),
-                    )
-                    .map_err(error)?;
-                settings.clip = settings.resolve_clip(source).map_err(error)?;
-                let root_basis =
-                    root_motion::root_basis(graph, owner, source, &settings, retarget.as_ref())?;
-                if !settings.events.is_empty()
-                    && settings.speed > 0.0
-                    && let Some(index) = settings.clip
-                {
-                    let track =
-                        clip_event_track(&settings, &source.animations[index]).map_err(error)?;
-                    let identity = loaded
-                        .identity(owner)
-                        .ok_or_else(|| error("unidentified animation event owner"))?;
-                    event_sources.push(ProjectEventSource {
-                        owner,
-                        identity: identity.0.clone(),
-                        track,
-                        speed: f64::from(settings.speed),
-                    });
-                }
-                let initial = ProjectPlayback::sample(animation, &settings, 0, retarget.as_ref())?;
-                let weights = animation.frame_weights(&initial).map_err(error)?;
-                let mut skins = Vec::with_capacity(model.parts.len());
-                for (part, weights) in model.parts.iter().zip(weights) {
-                    let skin = if let PartGeometry::Skin { source, color } = &part.geometry {
-                        let skinner = skinner
-                            .as_ref()
-                            .ok_or_else(|| error("missing project skinner"))?;
-                        let live = GEOMETRY_BYTES - remaining_geometry;
-                        let instance = if weights.is_empty() {
-                            skinner.create_instance(
-                                renderer,
-                                source.clone(),
-                                &initial.skin_matrices,
-                                *color,
-                                live,
-                                GEOMETRY_BYTES,
-                            )
-                        } else {
-                            skinner.create_morph_instance(
-                                renderer,
-                                source.clone(),
-                                &initial.skin_matrices,
-                                &weights,
-                                *color,
-                                live,
-                                GEOMETRY_BYTES,
-                            )
-                        }
-                        .map_err(error)?;
-                        remaining_geometry -= instance.allocation_bytes();
-                        Some(instance)
-                    } else {
-                        None
-                    };
-                    skins.push(skin);
-                }
-                Some(ProjectPlayback {
-                    settings,
-                    retarget,
-                    skins,
-                    root_basis,
-                    sampled: None,
-                })
-            } else {
-                if profile.is_some() {
-                    return Err(error("retarget target must contain an animation rig"));
-                }
-                if settings.is_some() {
-                    return Err(error("model animation requires an animated model"));
-                }
-                None
-            };
+            let playback = bindings.attach(owner, model)?;
             let count = model.parts.len();
             remaining_draws = remaining_draws
                 .checked_sub(count)
@@ -942,16 +1161,34 @@ impl ProjectGraphics {
                 asset,
                 transforms,
                 playback,
+                cpu_geometry: vec![None; count],
+                cpu_geometry_bytes: vec![0; count],
+                skinned_lod: model
+                    .lod
+                    .as_ref()
+                    .is_some_and(ProjectLod::is_skinned)
+                    .then(SkinnedLodInstance::default),
             });
         }
+        let remaining_geometry = bindings.remaining_geometry;
+        let event_sources = bindings.event_sources;
         Ok(Self {
+            display: game_ui::Display::new(Gpu {
+                renderer,
+                device,
+                queue,
+            })?,
             texture: renderer
                 .upload_texture(device, queue, 1, 1, &[255; 4])
                 .map_err(error)?,
             models,
             instances,
+            lod_histories: BTreeMap::new(),
+            lod_observations: BTreeMap::new(),
+            remaining_geometry,
             skinner,
             last_skin_tick: None,
+            lighting,
             event_sources,
         })
     }

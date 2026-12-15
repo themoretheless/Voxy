@@ -5,6 +5,11 @@
 //! standalone desktop, browser (`voxy_web`), mobile (`voxy_mobile`), and XR (`voxy_xr`) targets
 //! to load and validate packaged projects directly from memory without temporary filesystem extraction.
 
+#[cfg(feature = "desktop-input")]
+pub mod desktop;
+pub mod replay;
+pub mod scene_input;
+
 use std::sync::Arc;
 use voxy_assets::{
     AssetId, AssetLocations, AssetSourceProvider, ImportInputs, ImportedAsset,
@@ -89,17 +94,82 @@ impl UiActionHandler for HideAction {
     }
 }
 
-/// Registers builtin engine UI callbacks (`voxy.ui.hide`) into `actions`.
+struct VoxelEditAction;
+
+impl UiActionHandler for VoxelEditAction {
+    fn dispatch(
+        &mut self,
+        scene: &SceneGraph,
+        event: &UiActionEvent,
+        commands: &mut SceneCommands,
+    ) -> Result<(), GameplayError> {
+        let edit = scene
+            .component::<voxy_gameplay::VoxelEdit>(event.owner)?
+            .ok_or("missing voxel edit descriptor")?;
+        voxy_gameplay::SceneVoxels::edit(scene, *edit, commands)?;
+        Ok(())
+    }
+
+    fn checkpoint(
+        &self,
+        _: &dyn Fn(NodeId) -> Option<ObjectId>,
+    ) -> Result<UiActionState, GameplayError> {
+        UiActionState::new("voxy.voxel.edit.v1".into(), Vec::new())
+    }
+}
+
+struct SwitchAction;
+
+impl UiActionHandler for SwitchAction {
+    fn dispatch(
+        &mut self,
+        scene: &SceneGraph,
+        event: &UiActionEvent,
+        commands: &mut SceneCommands,
+    ) -> Result<(), GameplayError> {
+        scene
+            .component::<voxy_gameplay::SceneSwitch>(event.owner)?
+            .ok_or("missing switch descriptor")?
+            .enqueue(scene, commands)
+    }
+
+    fn checkpoint(
+        &self,
+        _: &dyn Fn(NodeId) -> Option<ObjectId>,
+    ) -> Result<UiActionState, GameplayError> {
+        UiActionState::new("voxy.scene.switch.v1".into(), Vec::new())
+    }
+}
+
+/// Registers builtin engine UI callbacks into `actions`.
 /// # Errors
 /// Returns [`GameplayError`] if registration fails.
 pub fn register_builtin_ui_handlers(actions: &mut UiActionHandlers) -> Result<(), GameplayError> {
-    actions.register_checkpointable("voxy.ui.hide".into(), HideAction)
+    actions.register_checkpointable("voxy.ui.hide".into(), HideAction)?;
+    actions.register_checkpointable(voxy_gameplay::SCENE_SWITCH_ACTION.into(), SwitchAction)?;
+    actions.register_checkpointable(voxy_gameplay::VOXEL_EDIT_ACTION.into(), VoxelEditAction)
 }
 
 /// Returns a [`UiActionCheckpointRegistry`] pre-populated with builtin engine UI action codecs.
 #[must_use]
 pub fn builtin_ui_action_checkpoint_registry() -> UiActionCheckpointRegistry {
     let mut registry = UiActionCheckpointRegistry::default();
+    registry
+        .register("voxy.scene.switch.v1", |payload, _| {
+            if !payload.is_empty() {
+                return Err("invalid group switch payload".into());
+            }
+            Ok(Box::new(SwitchAction))
+        })
+        .expect("static builtin UI codec is valid and unique");
+    registry
+        .register("voxy.voxel.edit.v1", |payload, _| {
+            if !payload.is_empty() {
+                return Err("invalid voxel edit callback payload".into());
+            }
+            Ok(Box::new(VoxelEditAction))
+        })
+        .expect("static builtin UI codec is valid and unique");
     registry
         .register("voxy.ui.hide.v1", |payload, _| {
             if !payload.is_empty() {
@@ -205,7 +275,19 @@ pub fn read_packaged_project_scene(
     registry: &ComponentRegistry,
 ) -> Result<LoadedScene, String> {
     let source = packaged_source_path(&descriptor.startup_scene)?;
-    expand_packaged_scene(&source, assets, registry, |id| {
+    read_packaged_scene_at(package, &source, assets, registry)
+}
+
+/// Load another scene from the same verified package without copying assets.
+/// # Errors
+/// Rejects missing documents, unknown components, invalid prefabs and excess data.
+pub fn read_packaged_scene_at(
+    package: &ResourcePackage,
+    source: &SourcePath,
+    assets: &AssetLocations,
+    registry: &ComponentRegistry,
+) -> Result<LoadedScene, String> {
+    expand_packaged_scene(source, assets, registry, |id| {
         package.read(id, DEFAULT_DOCUMENT_BYTES)
     })?
     .expanded

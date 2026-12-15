@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use glam::{Quat, Vec3};
+use glam::Vec3;
 use physics::{CharacterConfig, CharacterInput, CharacterState};
 use voxy_input::{ActionId, InputMap};
 use voxy_scene::{NodeId, SceneChangeToken, SceneGraph, SceneGraphError, SceneId};
@@ -1294,10 +1294,9 @@ impl CharacterPhysics {
                         runtime.edges = runtime
                             .rest_edges
                             .map(|edge| convex::rotate_vector(runtime.orientation, edge));
-                        runtime.published_rotation = Quat::from_array(
-                            runtime.orientation.to_array().map(|value| value as f32),
-                        )
-                        .normalize();
+                        // The solver already normalized this orientation. A second
+                        // normalization in f32 rounds differently on SSE and NEON.
+                        runtime.published_rotation = runtime.orientation.as_quat();
                         if let Some(normal) = normal {
                             let into = carried_velocity.dot(normal);
                             if into < 0. {
@@ -1711,7 +1710,12 @@ mod post_snap_relocation_error_tests {
             for snap_fraction in [0., 0.1, 0.5, 1.] {
                 let after = before + snap * snap_fraction;
                 let descriptor = CharacterBody::default();
-                let mut runtime = fresh(before.as_vec3(), descriptor, actual_edges, Quat::IDENTITY);
+                let mut runtime = fresh(
+                    before.as_vec3(),
+                    descriptor,
+                    actual_edges,
+                    glam::Quat::IDENTITY,
+                );
                 relocate(&mut runtime, after, descriptor);
                 let reconstructed = precise_center(runtime.state.body);
                 assert_eq!(runtime.state.body.anchor, Origin::default());

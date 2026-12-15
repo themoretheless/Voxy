@@ -4,10 +4,92 @@ use wgpu::util::DeviceExt;
 
 #[path = "../../voxy_render/src/world_exact_zero_prefix.rs"]
 mod zero_prefix;
-#[expect(
-    clippy::too_many_lines,
-    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
-)]
+struct Audit {
+    entry: &'static str,
+    sources: Vec<&'static str>,
+}
+
+fn selected_mode() -> Result<Audit, &'static str> {
+    let mut selected = None;
+    for mode in [
+        "RATIO_SEED",
+        "RATIO",
+        "FLOAT_PRODUCT",
+        "POSITION_ADMISSION",
+        "AXIS",
+    ] {
+        if std::env::var(format!("VOXY_RAY_INTEGER_{mode}")).as_deref() == Ok("1")
+            && selected.replace(mode).is_some()
+        {
+            return Err("select one arithmetic audit mode");
+        }
+    }
+    let ratio = include_str!("../../voxy_render/src/world_exact_ratio.wgsl");
+    let (entry, sources) = match selected {
+        Some("RATIO_SEED") => (
+            "main_ratio_seed_audit",
+            vec![
+                ratio,
+                include_str!("../../voxy_render/src/world_exact_ratio_seed.wgsl"),
+                include_str!("ratio_seed_audit.wgsl"),
+            ],
+        ),
+        Some("RATIO") => (
+            "main_ratio_audit",
+            vec![ratio, include_str!("ratio_rounding_audit.wgsl")],
+        ),
+        Some("FLOAT_PRODUCT") => (
+            "main_float_product_audit",
+            vec![include_str!("float_product_audit.wgsl")],
+        ),
+        Some("POSITION_ADMISSION") => (
+            "main_position_admission_audit",
+            vec![
+                include_str!("../../voxy_render/src/world_exact_history_position.wgsl"),
+                include_str!("position_admission_audit.wgsl"),
+            ],
+        ),
+        Some("AXIS") => {
+            let (axis, _) = include_str!("../../voxy_render/src/world_exact.wgsl")
+                .split_once("fn exact_vertex(")
+                .ok_or("missing production exact axis")?;
+            (
+                "main_axis_audit",
+                vec![include_str!("axis_audit.wgsl"), axis],
+            )
+        }
+        _ => ("main_integer_audit", vec![]),
+    };
+    Ok(Audit { entry, sources })
+}
+
+fn pipeline(device: &wgpu::Device, audit: &Audit) -> wgpu::ComputePipeline {
+    let original = include_str!("../../voxy_render/src/world_exact_integer.wgsl");
+    let integer_source = if std::env::var("VOXY_RAY_INTEGER_SKIP_ZERO_PREFIX").as_deref() == Ok("1")
+    {
+        Cow::Owned(zero_prefix::source(original))
+    } else {
+        Cow::Borrowed(original)
+    };
+    let mut parts = vec![
+        integer_source.as_ref(),
+        include_str!("integer_product_audit.wgsl"),
+    ];
+    parts.extend_from_slice(&audit.sources);
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some(audit.entry),
+        source: wgpu::ShaderSource::Wgsl(parts.join("\n").into()),
+    });
+    device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: None,
+        layout: None,
+        module: &module,
+        entry_point: Some(audit.entry),
+        compilation_options: Default::default(),
+        cache: None,
+    })
+}
+
 pub(super) fn run(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -25,90 +107,7 @@ pub(super) fn run(
     if words.iter().any(|&v| v > 65535) {
         return Err("non-radix16 digit".into());
     }
-    let ratio_seed = std::env::var("VOXY_RAY_INTEGER_RATIO_SEED").as_deref() == Ok("1");
-    let ratio_audit = std::env::var("VOXY_RAY_INTEGER_RATIO").as_deref() == Ok("1");
-    let float_product = std::env::var("VOXY_RAY_INTEGER_FLOAT_PRODUCT").as_deref() == Ok("1");
-    let position_admission =
-        std::env::var("VOXY_RAY_INTEGER_POSITION_ADMISSION").as_deref() == Ok("1");
-    if u32::from(ratio_seed)
-        + u32::from(ratio_audit)
-        + u32::from(float_product)
-        + u32::from(position_admission)
-        > 1
-    {
-        return Err("select one arithmetic audit mode".into());
-    }
-    let original = include_str!("../../voxy_render/src/world_exact_integer.wgsl");
-    let integer_source = if std::env::var("VOXY_RAY_INTEGER_SKIP_ZERO_PREFIX").as_deref() == Ok("1")
-    {
-        Cow::Owned(zero_prefix::source(original))
-    } else {
-        Cow::Borrowed(original)
-    };
-    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-        label: Some("full width integer product audit"),
-        source: wgpu::ShaderSource::Wgsl(
-            format!(
-                "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
-                integer_source,
-                if ratio_audit || ratio_seed {
-                    include_str!("../../voxy_render/src/world_exact_ratio.wgsl")
-                } else {
-                    ""
-                },
-                include_str!("integer_product_audit.wgsl"),
-                if ratio_audit {
-                    include_str!("ratio_rounding_audit.wgsl")
-                } else {
-                    ""
-                },
-                if float_product {
-                    include_str!("float_product_audit.wgsl")
-                } else {
-                    ""
-                },
-                if position_admission {
-                    include_str!("../../voxy_render/src/world_exact_history_position.wgsl")
-                } else {
-                    ""
-                },
-                if position_admission {
-                    include_str!("position_admission_audit.wgsl")
-                } else {
-                    ""
-                },
-                if ratio_seed {
-                    include_str!("../../voxy_render/src/world_exact_ratio_seed.wgsl")
-                } else {
-                    ""
-                },
-                if ratio_seed {
-                    include_str!("ratio_seed_audit.wgsl")
-                } else {
-                    ""
-                }
-            )
-            .into(),
-        ),
-    });
-    let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-        label: None,
-        layout: None,
-        module: &module,
-        entry_point: Some(if ratio_seed {
-            "main_ratio_seed_audit"
-        } else if ratio_audit {
-            "main_ratio_audit"
-        } else if float_product {
-            "main_float_product_audit"
-        } else if position_admission {
-            "main_position_admission_audit"
-        } else {
-            "main_integer_audit"
-        }),
-        compilation_options: Default::default(),
-        cache: None,
-    });
+    let pipeline = pipeline(device, &selected_mode()?);
     let scratch = device.create_buffer(&wgpu::BufferDescriptor {
         label: None,
         size: 16 * 512 * 128 * 4,

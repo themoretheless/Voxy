@@ -1,0 +1,56 @@
+{
+  "start": {
+    "playing": false,
+    "simulationTicks": 0,
+    "animationGraph": {
+      "state": null,
+      "states": 2,
+      "target": null,
+      "transitions": 1,
+      "weight": null
+    },
+    "selectedObjectId": "fox",
+    "viewportSize": [
+      1280,
+      800
+    ],
+    "colorFormat": "Bgra8UnormSrgb"
+  },
+  "loaded": {
+    "playing": true,
+    "simulationTicks": 32,
+    "animationGraph": {
+      "state": "Run",
+      "states": 2,
+      "target": [
+        2,
+        0.46043166731228363
+      ],
+      "transitions": 1,
+      "weight": 1.0
+    },
+    "selectedObjectId": "fox",
+    "viewportSize": [
+      1280,
+      800
+    ],
+    "colorFormat": "Bgra8UnormSrgb"
+  },
+  "stop": {
+    "playing": false,
+    "simulationTicks": 0,
+    "animationGraph": {
+      "state": null,
+      "states": 2,
+      "target": null,
+      "transitions": 1,
+      "weight": null
+    },
+    "selectedObjectId": "fox",
+    "viewportSize": [
+      1280,
+      800
+    ],
+    "colorFormat": "Bgra8UnormSrgb"
+  }
+}

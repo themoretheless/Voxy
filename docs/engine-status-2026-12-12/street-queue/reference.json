@@ -1,0 +1,618 @@
+[
+  {
+    "index": 1,
+    "probes": {
+      "channels": 65536,
+      "changed": 0,
+      "max_abs": 0.0
+    },
+    "probe_blake3": [
+      "259959c480c2f6a3bdd252d394f6d9a69122a05ae29711f26480caeb2550d873",
+      "259959c480c2f6a3bdd252d394f6d9a69122a05ae29711f26480caeb2550d873"
+    ],
+    "stages": {
+      "actual-gi": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "e920b25bca7c23debd98446332da23b0a30d88bcc2f99aa02440121f19e95bb9",
+          "e920b25bca7c23debd98446332da23b0a30d88bcc2f99aa02440121f19e95bb9"
+        ],
+        "same_metadata": true
+      },
+      "actual-normal-guide": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "5854e37175d7b1ed6d60db56cab78fabdb8324e48f252d185acb34e5601357b3",
+          "5854e37175d7b1ed6d60db56cab78fabdb8324e48f252d185acb34e5601357b3"
+        ],
+        "same_metadata": true
+      },
+      "actual-ssr": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "e920b25bca7c23debd98446332da23b0a30d88bcc2f99aa02440121f19e95bb9",
+          "e920b25bca7c23debd98446332da23b0a30d88bcc2f99aa02440121f19e95bb9"
+        ],
+        "same_metadata": true
+      },
+      "actual-world-guide": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "acbe2de495f95b46457a0ec64e5fc7dd1021e56f12c66a9d7fb2d2589f754d3b",
+          "acbe2de495f95b46457a0ec64e5fc7dd1021e56f12c66a9d7fb2d2589f754d3b"
+        ],
+        "same_metadata": true
+      },
+      "display-before-downsample": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "d829fc00fa53acf06105f2bf83b8f9aeb0093770ef8d5480831453a493d53ae5",
+          "d829fc00fa53acf06105f2bf83b8f9aeb0093770ef8d5480831453a493d53ae5"
+        ],
+        "same_metadata": true
+      },
+      "expected-depth": {
+        "channels": 2073600,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 8294400,
+        "blake3": [
+          "100e288435ad8eab2dfa1657d4191b28898707b35bf513dac79147ec35f9f8bb",
+          "100e288435ad8eab2dfa1657d4191b28898707b35bf513dac79147ec35f9f8bb"
+        ],
+        "same_metadata": true
+      },
+      "final-output": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 16588800,
+        "blake3": [
+          "2813f9554ff9babf46b909644b1d0752eeb8cec40d9a6af21f97cceb380bc0be",
+          "2813f9554ff9babf46b909644b1d0752eeb8cec40d9a6af21f97cceb380bc0be"
+        ],
+        "same_metadata": true
+      },
+      "motion": {
+        "channels": 4147200,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 8294400,
+        "blake3": [
+          "3850d97c106a88d394b240806f0fc5a73a6314a9cb5c0d8bb4c5433e051a9c93",
+          "3850d97c106a88d394b240806f0fc5a73a6314a9cb5c0d8bb4c5433e051a9c93"
+        ],
+        "same_metadata": true
+      },
+      "scene-before-taa": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 16588800,
+        "blake3": [
+          "7dd359c634bbb58b6276eeaffa54f024945093d8e41219d70c265f77e973b618",
+          "7dd359c634bbb58b6276eeaffa54f024945093d8e41219d70c265f77e973b618"
+        ],
+        "same_metadata": true
+      },
+      "taa-current": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 16588800,
+        "blake3": [
+          "3ebc685112d4e0040628ca829bcf6ddbfeb3db80df00d55a90e80f86ddf63f5c",
+          "3ebc685112d4e0040628ca829bcf6ddbfeb3db80df00d55a90e80f86ddf63f5c"
+        ],
+        "same_metadata": true
+      },
+      "taa-previous": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 16588800,
+        "blake3": [
+          "2b39351a252d7ef93dd6c7dede648258186bb9ac335e8963eb6549ad44876d5e",
+          "2b39351a252d7ef93dd6c7dede648258186bb9ac335e8963eb6549ad44876d5e"
+        ],
+        "same_metadata": true
+      },
+      "temporal-bloom": {
+        "channels": 2073600,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 8294400,
+        "blake3": [
+          "8b075f0c92666e0ba199879167b68ed9927f6eb720cb0cf57febf77fe3fe5b41",
+          "8b075f0c92666e0ba199879167b68ed9927f6eb720cb0cf57febf77fe3fe5b41"
+        ],
+        "same_metadata": true
+      }
+    },
+    "metadata_diff": [],
+    "uniforms": 163,
+    "uniform_bytes_equal": true,
+    "uniforms_sha256": [
+      "9114053f7ad38c39f9fbe01bff34287fce772cf3aa20f85abce8ca8b1a6efb96",
+      "9114053f7ad38c39f9fbe01bff34287fce772cf3aa20f85abce8ca8b1a6efb96"
+    ],
+    "identical": true
+  },
+  {
+    "index": 2,
+    "probes": {
+      "channels": 65536,
+      "changed": 0,
+      "max_abs": 0.0
+    },
+    "probe_blake3": [
+      "259959c480c2f6a3bdd252d394f6d9a69122a05ae29711f26480caeb2550d873",
+      "259959c480c2f6a3bdd252d394f6d9a69122a05ae29711f26480caeb2550d873"
+    ],
+    "stages": {
+      "actual-gi": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "c84d77893cec29dca5a860ab7bc0b3590faeda35841ea80351e7a2056480266c",
+          "c84d77893cec29dca5a860ab7bc0b3590faeda35841ea80351e7a2056480266c"
+        ],
+        "same_metadata": true
+      },
+      "actual-normal-guide": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "a28eeb0a4be27ff7a72972e967cc02ec14a31ab4fb40a6373902f810da5db4d1",
+          "a28eeb0a4be27ff7a72972e967cc02ec14a31ab4fb40a6373902f810da5db4d1"
+        ],
+        "same_metadata": true
+      },
+      "actual-ssr": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "c19a9f910dfa10676472bad48e062114828fc8790e97ae9f09b3ec11daac306e",
+          "c19a9f910dfa10676472bad48e062114828fc8790e97ae9f09b3ec11daac306e"
+        ],
+        "same_metadata": true
+      },
+      "actual-world-guide": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "691f13b0a2a49c5662bdbb9572d0ac3ba2a4c38091036d9a4531a1336e0df3ff",
+          "691f13b0a2a49c5662bdbb9572d0ac3ba2a4c38091036d9a4531a1336e0df3ff"
+        ],
+        "same_metadata": true
+      },
+      "display-before-downsample": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "66fb5e5887cd9d5028d7fda20166b0f0b7436f161fd5436a76d1e26534b2a21a",
+          "66fb5e5887cd9d5028d7fda20166b0f0b7436f161fd5436a76d1e26534b2a21a"
+        ],
+        "same_metadata": true
+      },
+      "expected-depth": {
+        "channels": 2073600,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 8294400,
+        "blake3": [
+          "607b2695f9c6625e3001520d1f770d89775ef807c386b616fab0f49d472b1819",
+          "607b2695f9c6625e3001520d1f770d89775ef807c386b616fab0f49d472b1819"
+        ],
+        "same_metadata": true
+      },
+      "final-output": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 16588800,
+        "blake3": [
+          "53385de848424245552ad9219f454408523117ca7865bf4dc95b92de0c26fa8a",
+          "53385de848424245552ad9219f454408523117ca7865bf4dc95b92de0c26fa8a"
+        ],
+        "same_metadata": true
+      },
+      "motion": {
+        "channels": 4147200,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 8294400,
+        "blake3": [
+          "3e819488df9a2ade02dc6febd16247f2ee7f939f3d311bd6ca9874e0d5a4b7d4",
+          "3e819488df9a2ade02dc6febd16247f2ee7f939f3d311bd6ca9874e0d5a4b7d4"
+        ],
+        "same_metadata": true
+      },
+      "scene-before-taa": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 16588800,
+        "blake3": [
+          "0849e6b7073df2223e5aff7ba06000f7302a7ea6667f56bfbf55a667471070f3",
+          "0849e6b7073df2223e5aff7ba06000f7302a7ea6667f56bfbf55a667471070f3"
+        ],
+        "same_metadata": true
+      },
+      "taa-current": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 16588800,
+        "blake3": [
+          "3442208348c33492087350a65524f23f8ca434a2f3879d60e1f146962334357c",
+          "3442208348c33492087350a65524f23f8ca434a2f3879d60e1f146962334357c"
+        ],
+        "same_metadata": true
+      },
+      "taa-previous": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 16588800,
+        "blake3": [
+          "3ebc685112d4e0040628ca829bcf6ddbfeb3db80df00d55a90e80f86ddf63f5c",
+          "3ebc685112d4e0040628ca829bcf6ddbfeb3db80df00d55a90e80f86ddf63f5c"
+        ],
+        "same_metadata": true
+      },
+      "temporal-bloom": {
+        "channels": 2073600,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 8294400,
+        "blake3": [
+          "d2e53fa28191d10731c4f15915b7955bdfb507c69731332aae670c327e4440de",
+          "d2e53fa28191d10731c4f15915b7955bdfb507c69731332aae670c327e4440de"
+        ],
+        "same_metadata": true
+      }
+    },
+    "metadata_diff": [],
+    "uniforms": 163,
+    "uniform_bytes_equal": true,
+    "uniforms_sha256": [
+      "1710e2ef05d9ad0b908a64c9c50d0f812323787cc310a083b2eda0d93f3333df",
+      "1710e2ef05d9ad0b908a64c9c50d0f812323787cc310a083b2eda0d93f3333df"
+    ],
+    "identical": true
+  },
+  {
+    "index": 3,
+    "probes": {
+      "channels": 65536,
+      "changed": 0,
+      "max_abs": 0.0
+    },
+    "probe_blake3": [
+      "259959c480c2f6a3bdd252d394f6d9a69122a05ae29711f26480caeb2550d873",
+      "259959c480c2f6a3bdd252d394f6d9a69122a05ae29711f26480caeb2550d873"
+    ],
+    "stages": {
+      "actual-gi": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "66b2dcb1d3eb941974728ee49ac552870be031c56cd01b126094016de318d10b",
+          "66b2dcb1d3eb941974728ee49ac552870be031c56cd01b126094016de318d10b"
+        ],
+        "same_metadata": true
+      },
+      "actual-normal-guide": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "492da2c7a7b845c0a1a5db29a542b38f7f3b25f8bcd7a4e2bf3c76383929b2cb",
+          "492da2c7a7b845c0a1a5db29a542b38f7f3b25f8bcd7a4e2bf3c76383929b2cb"
+        ],
+        "same_metadata": true
+      },
+      "actual-ssr": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "74e34df225b2dab7f0dfab03c452e455d0e03b0bbfd6ea03c56f5930d729372c",
+          "74e34df225b2dab7f0dfab03c452e455d0e03b0bbfd6ea03c56f5930d729372c"
+        ],
+        "same_metadata": true
+      },
+      "actual-world-guide": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "2ca72a3e4a5cd1231e7ebe75f00ee69b8c3241a24add64d884e6971830602b07",
+          "2ca72a3e4a5cd1231e7ebe75f00ee69b8c3241a24add64d884e6971830602b07"
+        ],
+        "same_metadata": true
+      },
+      "display-before-downsample": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "3e0b57898d48f8caa46e54e649410b46656c266a59f75dc4832916cdc3ca5526",
+          "3e0b57898d48f8caa46e54e649410b46656c266a59f75dc4832916cdc3ca5526"
+        ],
+        "same_metadata": true
+      },
+      "expected-depth": {
+        "channels": 2073600,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 8294400,
+        "blake3": [
+          "b03fba6cdc39561abaaa0727b8fd68fa09555d84955d46cec376eaea94d73218",
+          "b03fba6cdc39561abaaa0727b8fd68fa09555d84955d46cec376eaea94d73218"
+        ],
+        "same_metadata": true
+      },
+      "final-output": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 16588800,
+        "blake3": [
+          "e8eb3f0c5b96913e7b038b14e145ebc11684ebc840a31e05a7581eac82f97a4e",
+          "e8eb3f0c5b96913e7b038b14e145ebc11684ebc840a31e05a7581eac82f97a4e"
+        ],
+        "same_metadata": true
+      },
+      "motion": {
+        "channels": 4147200,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 8294400,
+        "blake3": [
+          "df77452761a07923cc79ce10b1c3c3d9c11a391c501771e821dc922ad311c078",
+          "df77452761a07923cc79ce10b1c3c3d9c11a391c501771e821dc922ad311c078"
+        ],
+        "same_metadata": true
+      },
+      "scene-before-taa": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 16588800,
+        "blake3": [
+          "178fbd876746c866b442faedc329a922144664b8d2b11c5166d59aa5470946b9",
+          "178fbd876746c866b442faedc329a922144664b8d2b11c5166d59aa5470946b9"
+        ],
+        "same_metadata": true
+      },
+      "taa-current": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 16588800,
+        "blake3": [
+          "3f9f0e13db7e5baae7474966174bb97d3598c63e24e0d5895fe62c094dfcff9d",
+          "3f9f0e13db7e5baae7474966174bb97d3598c63e24e0d5895fe62c094dfcff9d"
+        ],
+        "same_metadata": true
+      },
+      "taa-previous": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 16588800,
+        "blake3": [
+          "3442208348c33492087350a65524f23f8ca434a2f3879d60e1f146962334357c",
+          "3442208348c33492087350a65524f23f8ca434a2f3879d60e1f146962334357c"
+        ],
+        "same_metadata": true
+      },
+      "temporal-bloom": {
+        "channels": 2073600,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 8294400,
+        "blake3": [
+          "0034439c0c50740f54154b03725aefa1002036cd63a759b80322c5e5fd0cedd2",
+          "0034439c0c50740f54154b03725aefa1002036cd63a759b80322c5e5fd0cedd2"
+        ],
+        "same_metadata": true
+      }
+    },
+    "metadata_diff": [],
+    "uniforms": 163,
+    "uniform_bytes_equal": true,
+    "uniforms_sha256": [
+      "d6fbdfd367f6ad50c76269769880fbc5efeb3339e5aa808d656154a9f5fdd97e",
+      "d6fbdfd367f6ad50c76269769880fbc5efeb3339e5aa808d656154a9f5fdd97e"
+    ],
+    "identical": true
+  },
+  {
+    "index": 4,
+    "probes": {
+      "channels": 65536,
+      "changed": 0,
+      "max_abs": 0.0
+    },
+    "probe_blake3": [
+      "259959c480c2f6a3bdd252d394f6d9a69122a05ae29711f26480caeb2550d873",
+      "259959c480c2f6a3bdd252d394f6d9a69122a05ae29711f26480caeb2550d873"
+    ],
+    "stages": {
+      "actual-gi": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "054cf031b9b2acf2c019890d637c71ffb3e58beaad3e71553298db1a12d4ebca",
+          "054cf031b9b2acf2c019890d637c71ffb3e58beaad3e71553298db1a12d4ebca"
+        ],
+        "same_metadata": true
+      },
+      "actual-normal-guide": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "c92a92b8ce5ebd42defdc345a6152d3ffa58634b396bfe86aa9cc52d47d5b3af",
+          "c92a92b8ce5ebd42defdc345a6152d3ffa58634b396bfe86aa9cc52d47d5b3af"
+        ],
+        "same_metadata": true
+      },
+      "actual-ssr": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "6a1379264ca8e7826ec58f994a6b2168ba79f6833885709017c9aa98744482a1",
+          "6a1379264ca8e7826ec58f994a6b2168ba79f6833885709017c9aa98744482a1"
+        ],
+        "same_metadata": true
+      },
+      "actual-world-guide": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "0b837fb9e4675bd94e05ea57ae44695fa5ac1946675287c307e8ed9b5eed031c",
+          "0b837fb9e4675bd94e05ea57ae44695fa5ac1946675287c307e8ed9b5eed031c"
+        ],
+        "same_metadata": true
+      },
+      "display-before-downsample": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 33177600,
+        "blake3": [
+          "088b58651c31ecbf32ba27e61d35599a08d0d34aca8dc766275c9f8a3e255008",
+          "088b58651c31ecbf32ba27e61d35599a08d0d34aca8dc766275c9f8a3e255008"
+        ],
+        "same_metadata": true
+      },
+      "expected-depth": {
+        "channels": 2073600,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 8294400,
+        "blake3": [
+          "4e6806a7ffa53e3f8e99a41d1d23a3ea054124015caa014158533a3bb6756834",
+          "4e6806a7ffa53e3f8e99a41d1d23a3ea054124015caa014158533a3bb6756834"
+        ],
+        "same_metadata": true
+      },
+      "final-output": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 16588800,
+        "blake3": [
+          "22f4dd17039171e3df8e007229f1cb53eb852155f61fc56589565cbeed77b853",
+          "22f4dd17039171e3df8e007229f1cb53eb852155f61fc56589565cbeed77b853"
+        ],
+        "same_metadata": true
+      },
+      "motion": {
+        "channels": 4147200,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 8294400,
+        "blake3": [
+          "2877926c88d0c2d86da41ecdb6d1b9fe075bf3f3747e40131372c7e53aeedddc",
+          "2877926c88d0c2d86da41ecdb6d1b9fe075bf3f3747e40131372c7e53aeedddc"
+        ],
+        "same_metadata": true
+      },
+      "scene-before-taa": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 16588800,
+        "blake3": [
+          "aeeb311ddbaf642d8440aae3640634cecbf525bc30ab5615fddbe81bdbbe1b89",
+          "aeeb311ddbaf642d8440aae3640634cecbf525bc30ab5615fddbe81bdbbe1b89"
+        ],
+        "same_metadata": true
+      },
+      "taa-current": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 16588800,
+        "blake3": [
+          "19eeee19043d5c0114a667db1ff075accf292e3f10b13a5ab868864f974e3642",
+          "19eeee19043d5c0114a667db1ff075accf292e3f10b13a5ab868864f974e3642"
+        ],
+        "same_metadata": true
+      },
+      "taa-previous": {
+        "channels": 8294400,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 16588800,
+        "blake3": [
+          "3f9f0e13db7e5baae7474966174bb97d3598c63e24e0d5895fe62c094dfcff9d",
+          "3f9f0e13db7e5baae7474966174bb97d3598c63e24e0d5895fe62c094dfcff9d"
+        ],
+        "same_metadata": true
+      },
+      "temporal-bloom": {
+        "channels": 2073600,
+        "changed": 0,
+        "max_abs": 0.0,
+        "bytes": 8294400,
+        "blake3": [
+          "6abb80d9020d8fc94fc01645977c02af0cc65728f44c1ec2ff4d0252459df506",
+          "6abb80d9020d8fc94fc01645977c02af0cc65728f44c1ec2ff4d0252459df506"
+        ],
+        "same_metadata": true
+      }
+    },
+    "metadata_diff": [],
+    "uniforms": 163,
+    "uniform_bytes_equal": true,
+    "uniforms_sha256": [
+      "5320149d5c5c42d5e1f21e09edad11453ff0fffdd560430b1ecec218d316417f",
+      "5320149d5c5c42d5e1f21e09edad11453ff0fffdd560430b1ecec218d316417f"
+    ],
+    "identical": true
+  }
+]

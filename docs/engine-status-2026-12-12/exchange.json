@@ -1,0 +1,33 @@
+{
+  "input_manifest_sha256": "9231c464225c64c0c01c5c64834eace0a2bef275d97505c195665981241c36c5",
+  "ticks": 30,
+  "platforms": {
+    "macos-aarch64": {
+      "player_sha256": "cbf8b17455d585850e470eef396b8aea4615ab336b3e88e67588e7f4ddfdcb81",
+      "matched_pairs": 53
+    },
+    "macos-aarch64-debug": {
+      "player_sha256": "e315129a461d21e1cd0f643a493ddd4ee67feeb6de7b950abf8d6d4ced4bf4f1",
+      "matched_pairs": 53
+    },
+    "linux-aarch64": {
+      "player_sha256": "fc28722fc555a627e97861ad878629555f03d68a1cac2467700eb9700029deb7",
+      "matched_pairs": 53,
+      "resumes_on_mac": 53,
+      "resumes_of_mac_saves": 53
+    },
+    "windows-x86_64-gnu-wine10-rosetta": {
+      "player_sha256": "7130af0f6eb958e1760d0cd6cfbb22806adc856553018dd80196846571c3cdf3",
+      "matched_pairs": 53,
+      "resumes_on_mac": 53,
+      "resumes_of_mac_saves": 53
+    },
+    "linux-x86_64-rosetta": {
+      "player_sha256": "ed6e4c28977e0c03deda79b0e51df3b131161d9b1d21b52762353e5f26c40c9f",
+      "matched_pairs": 53,
+      "resumes_on_mac": 53,
+      "resumes_of_mac_saves": 53
+    }
+  },
+  "negative_control": "changed assembly-paused resumed digest rejected"
+}

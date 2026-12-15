@@ -8,6 +8,8 @@ use std::{
 
 const MAGIC: &[u8; 8] = b"VOXYCA01";
 const HEADER: usize = 72;
+const MAX_ARTIFACTS: usize = 4096;
+const MAX_SCAN: usize = 65536;
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(1);
 
 #[derive(Debug)]
@@ -78,12 +80,11 @@ impl ArtifactCache {
             return Err(ArtifactCacheError::TooLarge);
         }
         fs::create_dir_all(root.as_ref())?;
-        let root = root.as_ref().canonicalize()?;
-        if !root.is_dir() {
+        if !fs::symlink_metadata(root.as_ref())?.is_dir() {
             return Err(std::io::Error::other("cache root is not a directory").into());
         }
         Ok(Self {
-            root,
+            root: root.as_ref().canonicalize()?,
             entry_limit,
             total_byte_quota,
         })
@@ -130,66 +131,112 @@ impl ArtifactCache {
         }
         Ok(Some(bytes))
     }
-    /// Writes/syncs a unique same-directory temporary file, then renames it over
-    /// the key entry. Failure before successful rename preserves the previous file.
-    /// Rename replacement semantics follow the platform/filesystem; unsupported
-    /// replacement returns IO rather than deleting the previous entry.
-    /// This is atomic publication, not a claim of directory crash durability.
+    /// Atomically publishes a complete entry. Writers in this directory
+    /// serialize admission and eviction. Only published artifacts count
+    /// against the quota. A writer also stages at most one in-progress entry.
     /// # Errors
-    /// Rejects excessive payloads, exhausted temporary identities and IO failures.
+    /// Rejects excessive payloads, non-regular destinations, failed eviction
+    /// and IO failures. A failed rename leaves the previous key in place.
     pub fn store(&self, key: &[u8; 32], bytes: &[u8]) -> Result<(), ArtifactCacheError> {
         if bytes.len() > self.entry_limit {
             return Err(ArtifactCacheError::TooLarge);
         }
-        let (pending, mut file) = self.temporary(key)?;
-        file.write_all(MAGIC)?;
-        file.write_all(key)?;
-        file.write_all(blake3::hash(bytes).as_bytes())?;
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
+        let _writer = self.lock_writer()?;
         let target = self.path(key);
+        match fs::symlink_metadata(&target) {
+            Ok(meta) if !meta.is_file() => {
+                return Err(std::io::Error::other("non-file cache destination").into());
+            }
+            Ok(_) if !matches_header(&target, key)? => {
+                // A cache miss can also mean truncated data. Keep an unrecognized
+                // file under a non-evictable name before repairing this key.
+                // No clobber or unbounded sequence of recovery copies.
+                fs::hard_link(&target, target.with_extension("unverified"))?;
+            }
+            Ok(_) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+        let pending = {
+            let (pending, mut file) = self.temporary(key)?;
+            file.write_all(MAGIC)?;
+            file.write_all(key)?;
+            file.write_all(blake3::hash(bytes).as_bytes())?;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+            pending
+        };
+        self.make_room(&target, bytes.len() as u64 + HEADER as u64)?;
         fs::rename(&pending.0, &target)?;
-        self.enforce_quota(&target);
         Ok(())
     }
-    fn enforce_quota(&self, keep: &Path) {
-        let Ok(read_dir) = fs::read_dir(&self.root) else {
-            return;
-        };
+
+    fn lock_writer(&self) -> Result<File, ArtifactCacheError> {
+        if !fs::symlink_metadata(&self.root)?.is_dir() {
+            return Err(ArtifactCacheError::Corrupt);
+        }
+        #[cfg(windows)]
+        {
+            // Windows cannot lock a directory handle with LockFileEx. A private
+            // create-new handle is removed by the OS even on abrupt termination.
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x0400_0000;
+            Ok(File::options()
+                .create_new(true)
+                .write(true)
+                .share_mode(0)
+                .custom_flags(FILE_FLAG_DELETE_ON_CLOSE)
+                .open(self.root.join(".voxy-artifacts.lock"))?)
+        }
+        #[cfg(not(windows))]
+        {
+            let file = File::open(&self.root)?;
+            crate::try_lock_exclusive(&file)?;
+            Ok(file)
+        }
+    }
+
+    fn make_room(&self, keep: &Path, incoming: u64) -> Result<(), ArtifactCacheError> {
         let mut entries = Vec::new();
-        let mut total = 0_u64;
-        for item in read_dir.flatten() {
-            let path = item.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("artifact") {
-                continue;
+        let mut total = incoming;
+        for (i, item) in fs::read_dir(&self.root)?.enumerate() {
+            if i >= MAX_SCAN {
+                return Err(ArtifactCacheError::TooLarge);
             }
-            let Ok(meta) = item.metadata() else {
+            let item = item?;
+            let path = item.path();
+            let Some(key) = artifact_key(&path) else {
                 continue;
             };
+            if path == keep {
+                continue;
+            }
+            let meta = item.metadata()?;
             if !meta.is_file() {
                 continue;
             }
             let len = meta.len();
-            total = total.saturating_add(len);
-            let modified = meta.modified().unwrap_or(std::time::UNIX_EPOCH);
-            entries.push((modified, len, path));
+            total = total.checked_add(len).ok_or(ArtifactCacheError::TooLarge)?;
+            entries.push((meta.modified()?, path, key, len));
         }
-        if total <= self.total_byte_quota {
-            return;
+        let mut count = entries.len() + 1;
+        if total <= self.total_byte_quota && count <= MAX_ARTIFACTS {
+            return Ok(());
         }
-        entries.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.2.cmp(&b.2)));
-        for (_, len, path) in entries {
-            if total <= self.total_byte_quota {
+        entries.sort_unstable();
+        for (_, path, key, len) in entries {
+            if total <= self.total_byte_quota && count <= MAX_ARTIFACTS {
                 break;
             }
-            if path == keep {
-                continue;
+            // Only a cache envelope with the matching key grants ownership.
+            // Ignore unrelated files even when the name looks like a digest.
+            if matches_header(&path, &key)? {
+                fs::remove_file(&path)?;
             }
-            if fs::remove_file(&path).is_ok() {
-                total = total.saturating_sub(len);
-            }
+            total -= len;
+            count -= 1;
         }
+        Ok(())
     }
     fn temporary(&self, key: &[u8; 32]) -> Result<(Pending, File), ArtifactCacheError> {
         for _ in 0..16 {
@@ -210,6 +257,23 @@ impl ArtifactCache {
         Err(std::io::Error::other("temporary collisions exhausted").into())
     }
 }
+fn artifact_key(path: &Path) -> Option<[u8; 32]> {
+    let name = path.file_name()?.to_str()?.strip_suffix(".artifact")?;
+    if name.len() != 64 || name.bytes().any(|b| b.is_ascii_uppercase()) {
+        return None;
+    }
+    Some(*blake3::Hash::from_hex(name).ok()?.as_bytes())
+}
+
+fn matches_header(path: &Path, key: &[u8; 32]) -> Result<bool, std::io::Error> {
+    let mut header = [0; 40];
+    match File::open(path)?.read_exact(&mut header) {
+        Ok(()) => Ok(&header[..8] == MAGIC && &header[8..] == key),
+        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(e) => Err(e),
+    }
+}
+
 struct Pending(PathBuf);
 impl Drop for Pending {
     fn drop(&mut self) {
@@ -261,6 +325,78 @@ mod tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+    #[test]
+    fn independent_writers_cannot_evade_quota_or_block_the_import_worker() {
+        let directory = Directory::new();
+        let cache = || ArtifactCache::with_quota(&directory.0, 4, HEADER as u64 + 4).unwrap();
+        let (a, b) = (cache(), cache());
+        a.store(&[1; 32], b"orig").unwrap();
+        let writer = a.lock_writer().unwrap();
+        assert!(matches!(
+            b.store(&[2; 32], b"busy"),
+            Err(ArtifactCacheError::Io(_))
+        ));
+        assert_eq!(b.load(&[1; 32]).unwrap().unwrap(), b"orig");
+        drop(writer);
+        b.store(&[2; 32], b"next").unwrap();
+        assert!(a.load(&[1; 32]).unwrap().is_none());
+        assert_eq!(a.load(&[2; 32]).unwrap().unwrap(), b"next");
+    }
+
+    #[test]
+    fn direct_repair_keeps_unknown_data_and_never_overwrites_a_prior_copy() {
+        let directory = Directory::new();
+        let cache = ArtifactCache::new(&directory.0, 9).unwrap();
+        let key = [77; 32];
+        let path = cache.path(&key);
+        let backup = path.with_extension("unverified");
+        fs::write(&path, b"original").unwrap();
+        cache.store(&key, b"repaired").unwrap();
+        assert_eq!(fs::read(&backup).unwrap(), b"original");
+        assert_eq!(cache.load(&key).unwrap().unwrap(), b"repaired");
+        fs::write(&path, b"second").unwrap();
+        assert!(cache.store(&key, b"repair").is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"second");
+        assert_eq!(fs::read(&backup).unwrap(), b"original");
+    }
+
+    #[test]
+    fn eviction_only_touches_owned_artifacts() {
+        let directory = Directory::new();
+        let size = HEADER as u64 + 4;
+        let cache = ArtifactCache::with_quota(&directory.0, 4, size).unwrap();
+        let other = directory.0.join("my-drawing.artifact");
+        let foreign = cache.path(&[0; 32]);
+        for path in [&other, &foreign] {
+            fs::write(path, b"an unrelated file").unwrap();
+        }
+        cache.store(&[1; 32], b"part").unwrap();
+        cache.store(&[2; 32], b"next").unwrap();
+        assert!(cache.load(&[1; 32]).unwrap().is_none());
+        assert_eq!(cache.load(&[2; 32]).unwrap().unwrap(), b"next");
+        for path in [&other, &foreign] {
+            assert_eq!(fs::read(path).unwrap(), b"an unrelated file");
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn symlinks_cannot_move_the_cache_or_replace_a_file() {
+        use std::os::unix::fs::symlink;
+        let project = Directory::new();
+        let external = Directory::new();
+        let link = project.0.join(".voxy-cache");
+        symlink(&external.0, &link).unwrap();
+        assert!(ArtifactCache::new(link, 4).is_err());
+        let cache = ArtifactCache::new(&project.0, 4).unwrap();
+        let target = external.0.join("other");
+        fs::write(&target, b"keep").unwrap();
+        symlink(&target, cache.path(&[3; 32])).unwrap();
+        assert!(cache.store(&[3; 32], b"test").is_err());
+        assert_eq!(fs::read_link(cache.path(&[3; 32])).unwrap(), target);
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
+    }
+
     #[test]
     fn disk_roundtrip_limit_and_last_good() {
         let directory = Directory::new();

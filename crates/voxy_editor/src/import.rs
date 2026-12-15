@@ -22,61 +22,22 @@ pub(crate) const MODEL_INPUTS: usize = 35;
 pub(crate) const MODEL_INPUT_BYTES: usize = 32 * 1024 * 1024 + 4096;
 pub(crate) const SOURCE_BYTES: usize = 16 * 1024 * 1024;
 
-/// Persistent sidecar settings (`<source>.import.json`) for 3D models and embedded textures.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct ModelImportConfig {
-    pub version: u32,
-    pub uniform_scale: f32,
-    pub swap_yz: bool,
-    pub flip_v: bool,
-    pub texture_linear: bool,
-    pub texture_mips: bool,
+pub(crate) use voxy_model::ModelImportConfig;
+#[cfg(test)]
+use voxy_model::NormalImportMode;
+
+pub(crate) fn save_model_settings(
+    config: &ModelImportConfig,
+    path: &std::path::Path,
+) -> Result<(), EditorError> {
+    config.validate()?;
+    let bytes = serde_json::to_vec_pretty(config)?;
+    voxy_assets::save_atomic_file(path, &bytes, voxy_model::MAX_IMPORT_CONFIG_BYTES)
+        .map_err(|e| EditorError::from(e.to_string()))
 }
 
-impl Default for ModelImportConfig {
-    fn default() -> Self {
-        Self {
-            version: 1,
-            uniform_scale: 1.0,
-            swap_yz: false,
-            flip_v: false,
-            texture_linear: true,
-            texture_mips: true,
-        }
-    }
-}
-
-impl ModelImportConfig {
-    pub fn validate(&self) -> Result<(), EditorError> {
-        if self.version != 1 {
-            return Err("unsupported model import settings version".into());
-        }
-        if !self.uniform_scale.is_finite() || !(0.001..=1000.0).contains(&self.uniform_scale) {
-            return Err("model import uniform_scale must be in 0.001..=1000".into());
-        }
-        Ok(())
-    }
-
-    pub fn from_json(bytes: &[u8]) -> Result<Self, EditorError> {
-        if bytes.len() > 4096 {
-            return Err("model import settings exceed 4096 bytes".into());
-        }
-        let cfg: Self = serde_json::from_slice(bytes)?;
-        cfg.validate()?;
-        Ok(cfg)
-    }
-
-    pub fn save_file(&self, path: &std::path::Path) -> Result<(), EditorError> {
-        self.validate()?;
-        let bytes = serde_json::to_vec_pretty(self)?;
-        voxy_assets::save_atomic_file(path, &bytes, 4096)
-            .map_err(|e| EditorError::from(e.to_string()))
-    }
-
-    pub fn sidecar_for(source: &SourcePath) -> Result<SourcePath, EditorError> {
-        SourcePath::new(format!("{}.import.json", source.as_str())).map_err(EditorError::from)
-    }
+pub(crate) fn model_sidecar_for(source: &SourcePath) -> Result<SourcePath, EditorError> {
+    SourcePath::new(format!("{}.import.json", source.as_str())).map_err(EditorError::from)
 }
 
 // Current common editor/build manifest policy; descriptor/scene budgets differ.
@@ -142,17 +103,39 @@ impl EditorAsset {
             Some(index) => self.nodes.get(index as usize)?.mesh.as_ref(),
         }
     }
+    /// Sorted material keys exposed by this import for per-material settings.
+    ///
+    /// Animated primitives report their key first; static glTF nodes report the
+    /// material of each mesh primitive. Sources without material records (OBJ)
+    /// report [`voxy_model::DEFAULT_MATERIAL_KEY`].
+    pub fn material_keys(&self) -> Vec<String> {
+        let mut keys = std::collections::BTreeSet::new();
+        if let Some(model) = &self.animated {
+            keys.extend(model.primitives.iter().map(|p| p.material.clone()));
+        }
+        for node in &self.nodes {
+            if node.mesh.is_some() || node.image.is_some() {
+                keys.insert(node.material.clone());
+            }
+        }
+        if keys.is_empty() && !self.mesh.vertices().is_empty() {
+            keys.insert(voxy_model::DEFAULT_MATERIAL_KEY.to_owned());
+        }
+        keys.into_iter().collect()
+    }
 }
 fn external(source: &SourcePath, uri: &str) -> Result<AssetId, EditorError> {
     Ok(source.sibling(uri)?.observation_id())
 }
 fn observe(
-    read: &impl Fn(&AssetId, usize) -> Result<Vec<u8>, String>,
+    read: &impl Fn(&AssetId, usize) -> Result<Option<Vec<u8>>, String>,
     inputs: &mut ImportInputs,
     id: AssetId,
 ) -> Result<Vec<u8>, EditorError> {
     inputs
-        .read(id, |id, limit| read(id, limit.min(SOURCE_BYTES)))
+        .read(id, |id, limit| {
+            read(id, limit.min(SOURCE_BYTES))?.ok_or_else(|| format!("missing source {}", id.0))
+        })
         .map(|snapshot| snapshot.bytes.to_vec())
         .map_err(|e| format!("{e:?}"))
         .map_err(Into::into)
@@ -166,12 +149,16 @@ pub(crate) fn load(
     provider: &FileInputs,
     inputs: &mut ImportInputs,
 ) -> Result<EditorAsset, EditorError> {
-    load_from(source, &|id, limit| provider.read(id, limit), inputs)
+    load_from(
+        source,
+        &|id, limit| provider.read_optional(id, limit),
+        inputs,
+    )
 }
 
 pub(crate) fn load_from(
     source: &SourcePath,
-    read: &impl Fn(&AssetId, usize) -> Result<Vec<u8>, String>,
+    read: &impl Fn(&AssetId, usize) -> Result<Option<Vec<u8>>, String>,
     inputs: &mut ImportInputs,
 ) -> Result<EditorAsset, EditorError> {
     let sidecar_cfg = observe_optional_model_sidecar(source, read, inputs)?;
@@ -184,95 +171,53 @@ pub(crate) fn load_from(
 
 fn observe_optional_model_sidecar(
     source: &SourcePath,
-    read: &impl Fn(&AssetId, usize) -> Result<Vec<u8>, String>,
+    read: &impl Fn(&AssetId, usize) -> Result<Option<Vec<u8>>, String>,
     inputs: &mut ImportInputs,
 ) -> Result<Option<ModelImportConfig>, EditorError> {
-    let Ok(sidecar) = ModelImportConfig::sidecar_for(source) else {
+    let sidecar_id = model_sidecar_for(source)?.observation_id();
+    let Some(snapshot) = inputs
+        .probe_optional(sidecar_id, |id, limit| read(id, limit.min(4096)))
+        .map_err(|e| format!("model import sidecar: {e:?}"))?
+    else {
         return Ok(None);
     };
-    let sidecar_id = sidecar.observation_id();
-    let Ok(probe) = read(&sidecar_id, 4096) else {
-        return Ok(None);
-    };
-    let _ = probe;
-    let snapshot = inputs
-        .read(sidecar_id, |id, limit| read(id, limit.min(4096)))
-        .map_err(|e| format!("model import sidecar: {e:?}"))?;
-    ModelImportConfig::from_json(&snapshot.bytes).map(Some)
+    Ok(Some(ModelImportConfig::from_json(&snapshot.bytes)?))
 }
 
-fn transform_scene_mesh(
-    mesh: &SceneMesh,
-    cfg: ModelImportConfig,
-) -> Result<SceneMesh, EditorError> {
-    let s = cfg.uniform_scale;
-    let map_pos = |p: [f32; 3]| -> [f32; 3] {
-        let base = if cfg.swap_yz { [p[0], p[2], -p[1]] } else { p };
-        [base[0] * s, base[1] * s, base[2] * s]
-    };
-    let map_nrm = |n: [f32; 3]| -> [f32; 3] { if cfg.swap_yz { [n[0], n[2], -n[1]] } else { n } };
-    let vertices: Vec<_> = mesh
-        .vertices()
-        .iter()
-        .map(|v| {
-            let mut out = *v;
-            out.position = map_pos(v.position);
-            if cfg.flip_v {
-                out.uv[1] = 1.0 - v.uv[1];
-            }
-            out
-        })
-        .collect();
-    let mut rebuilt = SceneMesh::new(vertices, mesh.indices().to_vec())?;
-    if let Some(normals) = mesh.authored_normals() {
-        rebuilt = rebuilt.with_normals(normals.iter().copied().map(map_nrm).collect())?;
-    }
-    Ok(rebuilt.with_prepared_upload_streams())
-}
-
+/// Applies geometry and texture sampling settings to an imported asset.
+///
+/// Static meshes and node offsets/transforms use model-wide geometry fields.
+/// Texture sampling is resolved per material key with field-by-field fallback to
+/// the model-wide fields, so unlisted materials keep the model-wide settings.
 fn apply_model_import_config(
     asset: &mut EditorAsset,
     cfg: ModelImportConfig,
 ) -> Result<(), EditorError> {
     cfg.validate()?;
-    let geom_changed = (cfg.uniform_scale - 1.0).abs() > f32::EPSILON || cfg.swap_yz || cfg.flip_v;
-    if geom_changed
-        && asset.lod.is_none()
-        && asset.skinned_lod.is_none()
-        && asset.animated.is_none()
-    {
-        asset.mesh = transform_scene_mesh(&asset.mesh, cfg)?;
-        for node in &mut asset.nodes {
-            node.local.translation *= cfg.uniform_scale;
-            if cfg.swap_yz {
-                let t = node.local.translation;
-                node.local.translation = Vec3::new(t.x, t.z, -t.y);
-            }
-            if let Some(m) = &node.mesh {
-                node.mesh = Some(transform_scene_mesh(m, cfg)?);
+    let is_static = asset.lod.is_none() && asset.skinned_lod.is_none() && asset.animated.is_none();
+    let update_mesh = is_static && cfg.changes_static_mesh();
+    if update_mesh {
+        asset.mesh = cfg.static_mesh(&asset.mesh)?;
+    }
+    // Animated imports store their texture bindings on primitives, with no static nodes.
+    if let Some(model) = &mut asset.animated {
+        cfg.apply_to_primitives(&mut std::sync::Arc::make_mut(model).primitives);
+    }
+    for node in &mut asset.nodes {
+        if update_mesh {
+            node.local.translation = cfg.translation(node.local.translation);
+            if let Some(mesh) = &node.mesh {
+                node.mesh = Some(cfg.static_mesh(mesh)?);
             }
         }
     }
-    let filter = if cfg.texture_linear {
-        TextureFilter::Linear
-    } else {
-        TextureFilter::Nearest
-    };
-    for node in &mut asset.nodes {
-        node.sampling = TextureSampling {
-            mag_filter: filter,
-            min_filter: filter,
-            mipmap_filter: Some(filter),
-            ..node.sampling
-        };
-        node.use_mips = cfg.texture_mips;
-    }
+    cfg.apply_to_nodes(&mut asset.nodes);
     Ok(())
 }
 
 fn load_from_raw(
     source: &SourcePath,
-    read: &impl Fn(&AssetId, usize) -> Result<Vec<u8>, String>,
+    read: &impl Fn(&AssetId, usize) -> Result<Option<Vec<u8>>, String>,
     inputs: &mut ImportInputs,
 ) -> Result<EditorAsset, EditorError> {
     let bytes = observe(read, inputs, source.observation_id())?;
@@ -376,7 +321,7 @@ struct LodModelRecipe {
 }
 fn load_lod_model(
     source: &SourcePath,
-    read: &impl Fn(&AssetId, usize) -> Result<Vec<u8>, String>,
+    read: &impl Fn(&AssetId, usize) -> Result<Option<Vec<u8>>, String>,
     inputs: &mut ImportInputs,
     bytes: &[u8],
 ) -> Result<EditorAsset, EditorError> {
@@ -439,6 +384,88 @@ fn load_lod_model(
 #[cfg(test)]
 mod lod_model_tests {
     use super::*;
+
+    #[test]
+    fn optional_import_settings_only_allow_absent_files() {
+        let temp = crate::project_prefab_tests::Temp::new();
+        std::fs::write(
+            temp.0.join("part.obj"),
+            "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+        )
+        .unwrap();
+        let provider = FileInputs::new(&temp.0).unwrap();
+        let project =
+            crate::prefab_authoring::AuthoringProject::new(&temp.0, &crate::InputRecipe::Direct)
+                .unwrap();
+        let source = SourcePath::new("part.obj").unwrap();
+        let sidecar = temp.0.join("part.obj.import.json");
+        let model = || load(&source, &provider, &mut ImportInputs::new(2, 8192));
+        let draft = || project.model_settings_draft("part.obj");
+        assert!(model().is_ok());
+        assert!(!draft().unwrap().sidecar_existed);
+        let mut bytes = serde_json::to_vec(&ModelImportConfig::default()).unwrap();
+        bytes.resize(4096, b' ');
+        std::fs::write(&sidecar, &bytes).unwrap();
+        assert!(model().is_ok());
+        assert!(draft().unwrap().sidecar_existed);
+        bytes.push(b' ');
+        std::fs::write(&sidecar, &bytes).unwrap();
+        assert!(model().is_err());
+        assert!(draft().is_err());
+        std::fs::remove_file(&sidecar).unwrap();
+        std::fs::create_dir(sidecar).unwrap();
+        assert!(model().is_err());
+        assert!(draft().is_err());
+    }
+    #[test]
+    fn absent_model_sidecar_is_recorded_as_an_optional_watch_and_created_sidecar_applies() {
+        let temp = crate::project_prefab_tests::Temp::new();
+        std::fs::write(
+            temp.0.join("part.obj"),
+            "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n",
+        )
+        .unwrap();
+        let provider = FileInputs::new(&temp.0).unwrap();
+        let source = SourcePath::new("part.obj").unwrap();
+        let sidecar = AssetId("part.obj.import.json".into());
+        let mut inputs = ImportInputs::new(2, 8192);
+        let asset = load(&source, &provider, &mut inputs).unwrap();
+        assert!(
+            inputs
+                .observations()
+                .contains_key(&AssetId("part.obj".into()))
+        );
+        assert!(!inputs.observations().contains_key(&sidecar));
+        assert_eq!(
+            inputs
+                .optional_watches()
+                .iter()
+                .cloned()
+                .collect::<Vec<_>>(),
+            vec![sidecar.clone()]
+        );
+        inputs
+            .finish(asset, |id, limit| provider.read(id, limit))
+            .unwrap();
+
+        let config = ModelImportConfig {
+            uniform_scale: 2.0,
+            ..Default::default()
+        };
+        std::fs::write(
+            temp.0.join("part.obj.import.json"),
+            serde_json::to_vec(&config).unwrap(),
+        )
+        .unwrap();
+        let mut inputs = ImportInputs::new(2, 8192);
+        let asset = load(&source, &provider, &mut inputs).unwrap();
+        assert!(inputs.optional_watches().is_empty());
+        assert!(inputs.observations().contains_key(&sidecar));
+        assert_eq!(asset.mesh.vertices()[1].position[0], 2.0);
+        inputs
+            .finish(asset, |id, limit| provider.read(id, limit))
+            .unwrap();
+    }
     #[test]
     #[expect(
         clippy::too_many_lines,
@@ -638,5 +665,632 @@ mod lod_model_tests {
             );
         }
         std::fs::remove_dir_all(root).unwrap();
+    }
+    #[test]
+    fn model_import_texture_wrap_roundtrips_and_rejects_unknown() {
+        let json = br#"{"version":1,"uniform_scale":1.0,"swap_yz":false,"flip_v":false,"texture_linear":true,"texture_mips":true,"texture_wrap":"repeat","texture_anisotropy":8}"#;
+        let config = ModelImportConfig::from_json(json).unwrap();
+        assert_eq!(config.texture_wrap, TextureWrap::Repeat);
+        assert_eq!(config.texture_anisotropy, 8);
+        let invalid = br#"{"version":1,"uniform_scale":1.0,"swap_yz":false,"flip_v":false,"texture_linear":true,"texture_mips":true,"texture_wrap":"bogus"}"#;
+        assert!(ModelImportConfig::from_json(invalid).is_err());
+    }
+
+    #[test]
+    fn model_import_anisotropy_validation() {
+        let base = br#"{"version":1,"uniform_scale":1.0,"swap_yz":false,"flip_v":false,"texture_linear":true,"texture_mips":true}"#;
+        assert!(ModelImportConfig::from_json(base).is_ok());
+        let too_high = br#"{"version":1,"uniform_scale":1.0,"swap_yz":false,"flip_v":false,"texture_linear":false,"texture_mips":true,"texture_anisotropy":8}"#;
+        assert!(ModelImportConfig::from_json(too_high).is_err());
+        let zero = br#"{"version":1,"uniform_scale":1.0,"swap_yz":false,"flip_v":false,"texture_linear":true,"texture_mips":true,"texture_anisotropy":0}"#;
+        assert!(ModelImportConfig::from_json(zero).is_err());
+    }
+    #[test]
+    fn model_import_calculate_normals_generates_authored_normals() {
+        let raw = br#"{"version":1,"uniform_scale":1.0,"swap_yz":false,"flip_v":false,"texture_linear":true,"texture_mips":true,"normals":"calculate"}"#;
+        let config = ModelImportConfig::from_json(raw).unwrap();
+        assert_eq!(config.normals, NormalImportMode::Calculate);
+        let vertices = vec![
+            voxy_render::SceneVertex {
+                position: [0.0, 0.0, 0.0],
+                uv: [0.0, 0.0],
+                color: [1.0; 4],
+            },
+            voxy_render::SceneVertex {
+                position: [1.0, 0.0, 0.0],
+                uv: [1.0, 0.0],
+                color: [1.0; 4],
+            },
+            voxy_render::SceneVertex {
+                position: [0.0, 1.0, 0.0],
+                uv: [0.0, 1.0],
+                color: [1.0; 4],
+            },
+        ];
+        let mesh = SceneMesh::new(vertices, vec![0, 1, 2]).unwrap();
+        let calculated = config.static_mesh(&mesh).unwrap();
+        assert!(calculated.authored_normals().is_some());
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn mixed_material_gltf(
+    names: &[String],
+    sampler_for: impl Fn(usize) -> usize,
+) -> (serde_json::Value, Vec<u8>) {
+    let mut bytes = Vec::new();
+    for value in [0f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
+        bytes.extend(value.to_le_bytes());
+    }
+    bytes.extend([0u16, 1, 2].iter().flat_map(|index| index.to_le_bytes()));
+    bytes.extend([0u8, 0]);
+    for value in [0f32, 0., 1., 0., 0., 1.] {
+        bytes.extend(value.to_le_bytes());
+    }
+    let mut materials = Vec::new();
+    let mut meshes = Vec::new();
+    let mut nodes = vec![serde_json::json!({
+        "name": "root",
+        "children": (1..=names.len()).collect::<Vec<_>>()
+    })];
+    for (index, name) in names.iter().enumerate() {
+        let sampler = sampler_for(index);
+        materials.push(serde_json::json!({
+            "name": name,
+            "pbrMetallicRoughness": {"baseColorTexture": {"index": sampler}}
+        }));
+        meshes.push(serde_json::json!({
+            "primitives": [{
+                "attributes": {"POSITION": 0, "TEXCOORD_0": 2},
+                "indices": 1,
+                "material": index
+            }]
+        }));
+        nodes.push(serde_json::json!({"name": format!("node{index:03}"), "mesh": index}));
+    }
+    let document = serde_json::json!({
+        "asset": {"version": "2.0"},
+        "buffers": [{"uri": "plant.bin", "byteLength": 68}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+            {"buffer": 0, "byteOffset": 36, "byteLength": 6},
+            {"buffer": 0, "byteOffset": 44, "byteLength": 24}
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+             "min": [0, 0, 0], "max": [1, 1, 0]},
+            {"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"},
+            {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2"}
+        ],
+        "images": [{"uri": "tint.png"}],
+        "samplers": [
+            {"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497},
+            {"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071},
+            {"magFilter": 9728, "minFilter": 9728, "wrapS": 10497, "wrapT": 10497},
+            {"magFilter": 9729, "minFilter": 9987, "wrapS": 33071, "wrapT": 33071}
+        ],
+        "textures": [
+            {"sampler": 0, "source": 0},
+            {"sampler": 1, "source": 0},
+            {"sampler": 2, "source": 0},
+            {"sampler": 3, "source": 0}
+        ],
+        "materials": materials,
+        "meshes": meshes,
+        "nodes": nodes,
+        "scenes": [{"nodes": [0]}],
+        "scene": 0
+    });
+    (document, bytes)
+}
+
+#[cfg(test)]
+mod material_override_tests {
+    use super::*;
+    use std::fmt::Write as _;
+    use voxy_model::{
+        DEFAULT_MATERIAL_KEY, MAX_MATERIAL_OVERRIDES, MaterialOverrides, MaterialTextureSettings,
+    };
+
+    const TINT_PNG: &[u8] = include_bytes!("../../voxy_render/examples/assets/tint.png");
+
+    fn static_multi_material_gltf() -> (serde_json::Value, Vec<u8>) {
+        let mut bytes = Vec::new();
+        for value in [0f32, 0., 0., 1., 0., 0., 0., 1., 0.] {
+            bytes.extend(value.to_le_bytes());
+        }
+        bytes.extend([0u16, 1, 2].iter().flat_map(|index| index.to_le_bytes()));
+        bytes.extend([0u8, 0]);
+        for value in [0f32, 0., 1., 0., 0., 1.] {
+            bytes.extend(value.to_le_bytes());
+        }
+        assert_eq!(bytes.len(), 68);
+        let primitive = |material: Option<u8>| {
+            let mut value = serde_json::json!({
+                "attributes": {"POSITION": 0, "TEXCOORD_0": 2},
+                "indices": 1
+            });
+            if let Some(material) = material {
+                value["material"] = material.into();
+            }
+            value
+        };
+        let mesh = |material: Option<u8>| serde_json::json!({"primitives": [primitive(material)]});
+        let document = serde_json::json!({
+            "asset": {"version": "2.0"},
+            "buffers": [{"uri": "plant.bin", "byteLength": 68}],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+                {"buffer": 0, "byteOffset": 36, "byteLength": 6},
+                {"buffer": 0, "byteOffset": 44, "byteLength": 24}
+            ],
+            "accessors": [
+                {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3",
+                 "min": [0, 0, 0], "max": [1, 1, 0]},
+                {"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"},
+                {"bufferView": 2, "componentType": 5126, "count": 3, "type": "VEC2"}
+            ],
+            "images": [{"uri": "tint.png"}],
+            "samplers": [
+                {"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}
+            ],
+            "textures": [{"sampler": 0, "source": 0}],
+            "materials": [
+                {"name": "  Bark  ", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
+                {"pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}},
+                {"name": "Trunk", "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}}
+            ],
+            "meshes": [mesh(Some(0)), mesh(Some(1)), mesh(Some(2)), mesh(None)],
+            "nodes": [
+                {"name": "root", "children": [1, 2, 3, 4]},
+                {"name": "bark", "mesh": 0},
+                {"name": "unnamed", "mesh": 1},
+                {"name": "trunk", "mesh": 2},
+                {"name": "plain", "mesh": 3}
+            ],
+            "scenes": [{"nodes": [0]}],
+            "scene": 0
+        });
+        (document, bytes)
+    }
+
+    fn load_static_document(
+        document: &serde_json::Value,
+        bin: &[u8],
+        sidecar: Option<&[u8]>,
+    ) -> Result<EditorAsset, EditorError> {
+        let gltf = serde_json::to_vec(document).unwrap();
+        let bin = bin.to_vec();
+        let sidecar = sidecar.map(<[u8]>::to_vec);
+        let read = |id: &AssetId, limit: usize| -> Result<Option<Vec<u8>>, String> {
+            let bytes = match id.0.as_str() {
+                "plant.gltf" => gltf.clone(),
+                "plant.bin" => bin.clone(),
+                "tint.png" => TINT_PNG.to_vec(),
+                "plant.gltf.import.json" => sidecar.clone().unwrap_or_default(),
+                _ => return Ok(None),
+            };
+            if bytes.len() > limit {
+                return Err("test read budget exceeded".into());
+            }
+            Ok(Some(bytes))
+        };
+        let read = |id: &AssetId, limit: usize| {
+            if id.0 == "plant.gltf.import.json" && sidecar.is_none() {
+                return Ok(None);
+            }
+            read(id, limit)
+        };
+        let source = SourcePath::new("plant.gltf").unwrap();
+        let mut inputs = ImportInputs::new(8, 1024 * 1024);
+        load_from(&source, &read, &mut inputs)
+    }
+
+    fn load_static(sidecar: Option<&[u8]>) -> Result<EditorAsset, EditorError> {
+        let (document, bin) = static_multi_material_gltf();
+        load_static_document(&document, &bin, sidecar)
+    }
+
+    fn sidecar_config() -> ModelImportConfig {
+        let mut cfg = ModelImportConfig {
+            texture_linear: true,
+            texture_mips: true,
+            texture_wrap: voxy_render::TextureWrap::Repeat,
+            texture_anisotropy: 1,
+            ..Default::default()
+        };
+        cfg.materials
+            .insert(
+                "Bark",
+                MaterialTextureSettings {
+                    texture_linear: Some(true),
+                    texture_mips: Some(true),
+                    texture_wrap: Some(voxy_render::TextureWrap::Mirror),
+                    texture_anisotropy: Some(4),
+                },
+            )
+            .unwrap();
+        cfg.materials
+            .insert(
+                "material#1",
+                MaterialTextureSettings {
+                    texture_linear: Some(false),
+                    texture_mips: Some(false),
+                    texture_wrap: None,
+                    texture_anisotropy: None,
+                },
+            )
+            .unwrap();
+        cfg
+    }
+
+    /// Editor Play side of the parity fixture; the native standalone loader asserts
+    /// the same table in `parity_static_loader_matches_editor_play_per_material_table`.
+    #[test]
+    fn per_material_overrides_apply_to_static_nodes_and_unlisted_keep_model_wide() {
+        let cfg = sidecar_config();
+        cfg.validate().unwrap();
+        let sidecar = serde_json::to_vec(&cfg).unwrap();
+        let asset = load_static(Some(&sidecar)).unwrap();
+        assert_eq!(
+            asset.material_keys(),
+            ["Bark", "Trunk", "material#1", "material#default"]
+        );
+        let node = |name: &str| {
+            asset
+                .nodes
+                .iter()
+                .find(|node| node.name == name)
+                .unwrap_or_else(|| panic!("missing node {name}"))
+        };
+        let bark = node("bark");
+        assert_eq!(bark.material, "Bark");
+        assert_eq!(bark.image, Some(0));
+        assert_eq!(
+            bark.sampling,
+            voxy_render::TextureSampling {
+                wrap_u: voxy_render::TextureWrap::Mirror,
+                wrap_v: voxy_render::TextureWrap::Mirror,
+                min_filter: voxy_render::TextureFilter::Linear,
+                mag_filter: voxy_render::TextureFilter::Linear,
+                mipmap_filter: Some(voxy_render::TextureFilter::Linear),
+                anisotropy: 4,
+            }
+        );
+        assert!(bark.use_mips);
+        let unnamed = node("unnamed");
+        assert_eq!(unnamed.material, "material#1");
+        assert_eq!(
+            unnamed.sampling,
+            voxy_render::TextureSampling {
+                wrap_u: voxy_render::TextureWrap::Repeat,
+                wrap_v: voxy_render::TextureWrap::Repeat,
+                min_filter: voxy_render::TextureFilter::Nearest,
+                mag_filter: voxy_render::TextureFilter::Nearest,
+                mipmap_filter: Some(voxy_render::TextureFilter::Nearest),
+                anisotropy: 1,
+            }
+        );
+        assert!(!unnamed.use_mips);
+        for name in ["trunk", "plain", "root"] {
+            let node = node(name);
+            assert_eq!(node.sampling, cfg.sampling(), "unlisted node {name}");
+            assert_eq!(node.use_mips, cfg.texture_mips, "unlisted node {name}");
+        }
+        assert_eq!(node("trunk").material, "Trunk");
+        assert_eq!(node("plain").material, DEFAULT_MATERIAL_KEY);
+        // Texture-only overrides never transform the static mesh or node offsets.
+        let raw = load_static(None).unwrap();
+        assert_eq!(asset.mesh.vertices(), raw.mesh.vertices());
+        assert_eq!(asset.mesh.indices(), raw.mesh.indices());
+        for (applied, original) in asset.nodes.iter().zip(&raw.nodes) {
+            assert_eq!(applied.local, original.local);
+            match (&applied.mesh, &original.mesh) {
+                (Some(applied), Some(original)) => {
+                    assert_eq!(applied.vertices(), original.vertices());
+                    assert_eq!(applied.indices(), original.indices());
+                }
+                (None, None) => {}
+                _ => panic!("node mesh presence changed for {}", applied.name),
+            }
+            assert_eq!(applied.material, original.material);
+        }
+    }
+
+    #[test]
+    fn legacy_sidecar_without_materials_keeps_model_wide_sampling_and_keys() {
+        let legacy = br#"{"version":1,"uniform_scale":1.0,"swap_yz":false,"flip_v":false,"texture_linear":false,"texture_mips":false,"texture_wrap":"repeat","texture_anisotropy":1}"#;
+        let asset = load_static(Some(legacy)).unwrap();
+        assert_eq!(
+            asset.material_keys(),
+            ["Bark", "Trunk", "material#1", "material#default"]
+        );
+        for node in &asset.nodes {
+            assert_eq!(
+                node.sampling,
+                voxy_render::TextureSampling {
+                    wrap_u: voxy_render::TextureWrap::Repeat,
+                    wrap_v: voxy_render::TextureWrap::Repeat,
+                    min_filter: voxy_render::TextureFilter::Nearest,
+                    mag_filter: voxy_render::TextureFilter::Nearest,
+                    mipmap_filter: Some(voxy_render::TextureFilter::Nearest),
+                    anisotropy: 1,
+                }
+            );
+            assert!(!node.use_mips);
+        }
+    }
+
+    #[test]
+    fn invalid_per_material_sidecars_reject_before_publishing_asset() {
+        let cases = [
+            br#"{"version":1,"uniform_scale":1.0,"swap_yz":false,"flip_v":false,"texture_linear":true,"texture_mips":true,"materials":{"bad/key":{"texture_wrap":"repeat"}}}"#.to_vec(),
+            br#"{"version":1,"uniform_scale":1.0,"swap_yz":false,"flip_v":false,"texture_linear":true,"texture_mips":true,"materials":{"Bark":{"texture_anisotropy":17}}}"#.to_vec(),
+            br#"{"version":1,"uniform_scale":1.0,"swap_yz":false,"flip_v":false,"texture_linear":true,"texture_mips":true,"materials":{"Bark":{"texture_anisotropy":4,"texture_linear":false}}}"#.to_vec(),
+            br#"{"version":1,"uniform_scale":1.0,"swap_yz":false,"flip_v":false,"texture_linear":true,"texture_mips":true,"materials":{"Bark":{"texture_swizzle":true}}}"#.to_vec(),
+        ];
+        for case in cases {
+            assert!(load_static(Some(&case)).is_err());
+        }
+        let mut overrides = MaterialOverrides::default();
+        for index in 0..MAX_MATERIAL_OVERRIDES {
+            overrides
+                .insert(
+                    &format!("material#{index}"),
+                    MaterialTextureSettings::default(),
+                )
+                .unwrap();
+        }
+        assert!(
+            overrides
+                .insert("material#32", MaterialTextureSettings::default())
+                .is_err()
+        );
+        // An oversized JSON map is rejected while parsing, before material count bounds.
+        let mut raw = String::from(
+            r#"{"version":1,"uniform_scale":1.0,"swap_yz":false,"flip_v":false,"texture_linear":true,"texture_mips":true,"materials":{"#,
+        );
+        for index in 0..=MAX_MATERIAL_OVERRIDES {
+            if index > 0 {
+                raw.push(',');
+            }
+            write!(raw, r#""material#{index}":{{}}"#).unwrap();
+        }
+        raw.push_str("}}");
+        assert!(raw.len() < voxy_model::MAX_IMPORT_CONFIG_BYTES);
+        assert!(load_static(Some(raw.as_bytes())).is_err());
+        // Material entry count beyond 32 is rejected by validation even if all keys are valid.
+        let mut cfg = ModelImportConfig::default();
+        for index in 0..MAX_MATERIAL_OVERRIDES {
+            cfg.materials
+                .insert(
+                    &format!("material#{index}"),
+                    MaterialTextureSettings {
+                        texture_wrap: Some(voxy_render::TextureWrap::Mirror),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+        }
+        assert!(
+            cfg.materials
+                .insert("overflow", MaterialTextureSettings::default())
+                .is_err()
+        );
+        assert_eq!(cfg.materials.len(), MAX_MATERIAL_OVERRIDES);
+        cfg.validate().unwrap();
+    }
+
+    #[test]
+    fn obj_reports_default_material_and_keeps_geometry() {
+        let obj = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0 1\nf 1/1 2/2 3/3\n";
+        let mut cfg = ModelImportConfig::default();
+        cfg.materials
+            .insert(
+                DEFAULT_MATERIAL_KEY,
+                MaterialTextureSettings {
+                    texture_wrap: Some(voxy_render::TextureWrap::Mirror),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let sidecar = serde_json::to_vec(&cfg).unwrap();
+        let read = |id: &AssetId, limit: usize| -> Result<Option<Vec<u8>>, String> {
+            let bytes = match id.0.as_str() {
+                "part.obj" => obj.to_vec(),
+                "part.obj.import.json" => sidecar.clone(),
+                _ => return Ok(None),
+            };
+            if bytes.len() > limit {
+                return Err("test read budget exceeded".into());
+            }
+            Ok(Some(bytes))
+        };
+        let source = SourcePath::new("part.obj").unwrap();
+        let mut inputs = ImportInputs::new(4, 4096);
+        let asset = load_from(&source, &read, &mut inputs).unwrap();
+        assert!(asset.nodes.is_empty());
+        assert_eq!(asset.material_keys(), [DEFAULT_MATERIAL_KEY]);
+        assert_eq!(asset.mesh.vertices().len(), 3);
+        assert_eq!(asset.mesh.indices(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn model_defaults_capture_distinct_samplers_per_material() {
+        let (mut document, bin) = static_multi_material_gltf();
+        document["samplers"] = serde_json::json!([
+            {"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497},
+            {"magFilter": 9728, "minFilter": 9728, "wrapS": 33071, "wrapT": 33071}
+        ]);
+        document["textures"] = serde_json::json!([
+            {"sampler": 0, "source": 0},
+            {"sampler": 1, "source": 0}
+        ]);
+        document["materials"][1]["pbrMetallicRoughness"]["baseColorTexture"]["index"] = 1.into();
+        let asset = load_static_document(&document, &bin, None).unwrap();
+        let fields = crate::audio_settings::ModelFields::for_asset(&asset).unwrap();
+        assert!(fields.allows(7));
+        assert_eq!(fields.material_count(), 4);
+        assert_eq!(
+            fields.material_keys().collect::<Vec<_>>(),
+            ["Bark", "Trunk", "material#1", "material#default"]
+        );
+        assert_eq!(fields.selected_index(), 0);
+        assert_eq!(
+            fields.with_selected(2).selected_material(),
+            Some((2, "Trunk"))
+        );
+        assert_eq!(fields.with_selected(99).selected_index(), 0);
+        let defaults = crate::audio_settings::model_defaults(&asset);
+        assert!(defaults.texture_linear && defaults.texture_mips);
+        assert_eq!(defaults.texture_wrap, voxy_render::TextureWrap::Clamp);
+        assert_eq!(defaults.texture_anisotropy, 1);
+        assert_eq!(defaults.materials.len(), 3);
+        let repeat = MaterialTextureSettings {
+            texture_wrap: Some(voxy_render::TextureWrap::Repeat),
+            ..Default::default()
+        };
+        assert_eq!(defaults.materials.get("Bark"), Some(&repeat));
+        assert_eq!(defaults.materials.get("Trunk"), Some(&repeat));
+        let clamp = MaterialTextureSettings {
+            texture_linear: Some(false),
+            texture_mips: Some(false),
+            ..Default::default()
+        };
+        assert_eq!(defaults.materials.get("material#1"), Some(&clamp));
+        let bark = defaults.resolve_material("Bark");
+        assert!(bark.texture_linear && bark.texture_mips);
+        assert_eq!(bark.texture_wrap, voxy_render::TextureWrap::Repeat);
+        assert_eq!(bark.texture_anisotropy, 1);
+        let nearest = defaults.resolve_material("material#1");
+        assert!(!nearest.texture_linear && !nearest.texture_mips);
+        assert_eq!(nearest.texture_wrap, voxy_render::TextureWrap::Clamp);
+        defaults.validate().unwrap();
+        // A uniform sampler setup remains model-wide, preserving legacy defaults.
+        let (document, bin) = static_multi_material_gltf();
+        let asset = load_static_document(&document, &bin, None).unwrap();
+        let defaults = crate::audio_settings::model_defaults(&asset);
+        assert_eq!(defaults.texture_wrap, voxy_render::TextureWrap::Repeat);
+        assert!(defaults.materials.is_empty());
+    }
+
+    #[test]
+    fn editor_material_selector_is_bounded_to_32_keys() {
+        let (mut document, bin) = static_multi_material_gltf();
+        let mut materials = Vec::new();
+        let mut meshes = Vec::new();
+        let mut nodes = vec![serde_json::json!({
+            "name": "root",
+            "children": (1..=34).collect::<Vec<_>>()
+        })];
+        for index in 0..34 {
+            materials.push(serde_json::json!({
+                "name": format!("m{index:02}"),
+                "pbrMetallicRoughness": {"baseColorTexture": {"index": 0}}
+            }));
+            meshes.push(serde_json::json!({
+                "primitives": [{
+                    "attributes": {"POSITION": 0, "TEXCOORD_0": 2},
+                    "indices": 1,
+                    "material": index
+                }]
+            }));
+            nodes.push(serde_json::json!({
+                "name": format!("node{index:02}"),
+                "mesh": index
+            }));
+        }
+        document["materials"] = serde_json::Value::Array(materials);
+        document["meshes"] = serde_json::Value::Array(meshes);
+        document["nodes"] = serde_json::Value::Array(nodes);
+        let asset = load_static_document(&document, &bin, None).unwrap();
+        assert_eq!(asset.material_keys().len(), 34);
+        let fields = crate::audio_settings::ModelFields::for_asset(&asset).unwrap();
+        assert_eq!(fields.material_count(), 32);
+        assert_eq!(fields.material_keys().next(), Some("m00"));
+        assert_eq!(fields.material_keys().last(), Some("m31"));
+        assert!(fields.allows(7));
+    }
+
+    #[test]
+    fn model_defaults_caps_inferred_overrides_within_sidecar_budget() {
+        let load = |names: &[String], sampler: fn(usize) -> usize| {
+            let (document, bin) = mixed_material_gltf(names, sampler);
+            load_static_document(&document, &bin, None).unwrap()
+        };
+        let headroom = crate::audio_settings::MODEL_DEFAULTS_HEADROOM;
+        // 28 short keys needing three differing fields each (plus one material whose
+        // sampler equals the model-wide default, making bindings non-uniform): full
+        // four-field entries were 4177 bytes, while relative fields and budget
+        // headroom keep the inferred config valid.
+        let short29: Vec<String> = (0..29).map(|i| format!("m{i:02}")).collect();
+        let asset = load(&short29, |i| if i == 0 { 3 } else { 2 });
+        let defaults = crate::audio_settings::model_defaults(&asset);
+        assert_eq!(defaults.materials.len(), 28);
+        assert!(defaults.materials.get("m00").is_none());
+        defaults.validate().unwrap();
+        assert!(
+            serde_json::to_vec_pretty(&defaults).unwrap().len()
+                <= voxy_model::MAX_IMPORT_CONFIG_BYTES - headroom
+        );
+        assert_eq!(
+            defaults.materials.get("m01"),
+            Some(&MaterialTextureSettings {
+                texture_linear: Some(false),
+                texture_mips: Some(false),
+                texture_wrap: Some(voxy_render::TextureWrap::Repeat),
+                texture_anisotropy: None,
+            })
+        );
+        // 40 alternating short-key materials cap at 32 entries and stay valid.
+        let short40: Vec<String> = (0..40).map(|i| format!("m{i:02}")).collect();
+        let asset = load(&short40, |i| i % 2);
+        let defaults = crate::audio_settings::model_defaults(&asset);
+        assert_eq!(defaults.materials.len(), 32);
+        assert_eq!(defaults.materials.keys().next(), Some("m00"));
+        assert_eq!(defaults.materials.keys().last(), Some("m31"));
+        defaults.validate().unwrap();
+        assert_eq!(crate::audio_settings::model_defaults(&asset), defaults);
+        // 40 long 64-byte keys with three differing fields stop on pretty byte budget
+        // before reaching the entry bound.
+        let long40: Vec<String> = (0..40)
+            .map(|i| format!("{}{i:02}", "k".repeat(62)))
+            .collect();
+        let asset = load(&long40, |i| if i == 39 { 3 } else { 2 });
+        let defaults = crate::audio_settings::model_defaults(&asset);
+        let count = defaults.materials.len();
+        assert!(
+            count > 0 && count < 32,
+            "expected byte-budget cap, got {count}"
+        );
+        assert_eq!(
+            defaults.materials.keys().collect::<Vec<_>>(),
+            long40[..count]
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+        );
+        defaults.validate().unwrap();
+        let pretty = serde_json::to_vec_pretty(&defaults).unwrap();
+        assert!(pretty.len() <= voxy_model::MAX_IMPORT_CONFIG_BYTES - headroom);
+        // The first omitted material would exceed the reserved budget.
+        let mut candidate = defaults;
+        candidate
+            .materials
+            .insert(
+                &long40[count],
+                MaterialTextureSettings {
+                    texture_linear: Some(false),
+                    texture_mips: Some(false),
+                    texture_wrap: Some(voxy_render::TextureWrap::Repeat),
+                    texture_anisotropy: None,
+                },
+            )
+            .unwrap();
+        assert!(
+            serde_json::to_vec_pretty(&candidate).unwrap().len()
+                > voxy_model::MAX_IMPORT_CONFIG_BYTES - headroom
+        );
+        assert_eq!(crate::audio_settings::model_defaults(&asset), defaults);
     }
 }

@@ -1,0 +1,34 @@
+[package]
+name = "voxy_native_player"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[features]
+mobile-qa = []
+
+[dependencies]
+glam.workspace = true
+image = { workspace = true, features = ["png"] }
+pollster.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["float_roundtrip"] }
+voxy_animation = { path = "../voxy_animation" }
+voxy_assets = { path = "../voxy_assets" }
+voxy_audio = { path = "../voxy_audio" }
+voxy_audio_device = { path = "../voxy_audio_device" }
+voxy_gameplay = { path = "../voxy_gameplay" }
+voxy_input = { path = "../voxy_input" }
+voxy_model = { path = "../voxy_model" }
+voxy_model_runtime = { path = "../voxy_model_runtime" }
+voxy_player = { path = "../voxy_player", features = ["desktop-input"] }
+voxy_render = { path = "../voxy_render" }
+voxy_scene = { path = "../voxy_scene" }
+voxy_text = { path = "../voxy_text" }
+wgpu.workspace = true
+winit.workspace = true
+
+[lints]
+workspace = true

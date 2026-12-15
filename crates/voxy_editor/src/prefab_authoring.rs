@@ -1,4 +1,5 @@
 //! Scene composition uses the same bounded source observations as model import.
+pub(crate) mod model_insertion;
 pub(crate) mod model_relink;
 use crate::EditorError;
 #[cfg(test)]
@@ -231,7 +232,6 @@ impl AuthoringProject {
         })
         .map_err(Into::into)
     }
-    #[cfg(test)]
     pub(super) fn validate_import_inputs(&self, inputs: &ImportInputs) -> Result<(), EditorError> {
         inputs
             .validate(|id, limit| self.provider.read(id, limit))
@@ -344,8 +344,15 @@ impl AuthoringProject {
                 max_filter_evaluations: 480_000 * 65,
             }
         };
-        let cache =
-            voxy_assets::ArtifactCache::new(self.root.join(".voxy-cache"), 480_000 * 8 + 16).ok();
+        // A packaged project's root may be a signed installation. Neither
+        // read neighbouring PCM nor create files there when opening an archive.
+        let cache = match &self.provider {
+            AssetSourceProvider::Directory(_) => {
+                voxy_assets::ArtifactCache::new(self.root.join(".voxy-cache"), 480_000 * 8 + 16)
+                    .ok()
+            }
+            AssetSourceProvider::Package(_) => None,
+        };
         voxy_gameplay::decode_wav_observed(
             inputs,
             source.observation_id(),
@@ -466,19 +473,20 @@ impl AuthoringProject {
         let mut inputs = ImportInputs::new(2, 69_632);
         let locations = self.project_locations(&mut inputs)?;
         let model_source = Self::resolve_project_input(model_asset, locations.as_ref())?;
-        let sidecar = super::import::ModelImportConfig::sidecar_for(&model_source)?;
+        let sidecar = super::import::model_sidecar_for(&model_source)?;
         let sidecar_id = sidecar.observation_id();
-        let (config, sidecar_existed) = if let Ok(observed) = inputs
-            .read(sidecar_id.clone(), |id, limit| {
-                self.provider.read(id, limit.min(4096))
-            }) {
-            (
-                super::import::ModelImportConfig::from_json(&observed.bytes)?,
-                true,
-            )
-        } else {
-            (super::import::ModelImportConfig::default(), false)
-        };
+        let (config, sidecar_existed) =
+            if let Some(bytes) = self.provider.read_optional(&sidecar_id, 4096)? {
+                let observed = inputs
+                    .read(sidecar_id.clone(), |_, _| Ok(bytes))
+                    .map_err(|e| format!("model import sidecar: {e:?}"))?;
+                (
+                    super::import::ModelImportConfig::from_json(&observed.bytes)?,
+                    true,
+                )
+            } else {
+                (super::import::ModelImportConfig::default(), false)
+            };
         let mut observations = Vec::new();
         for (id, input) in inputs.observations() {
             if let Ok(snap) = input {
@@ -490,14 +498,39 @@ impl AuthoringProject {
             source: sidecar_id.0,
             sidecar_existed,
             observations,
+            selected_material: 0,
         })
     }
     pub(super) fn save_model_settings(
         &self,
+        asset: &AssetId,
+        snapshot: &ImportedAsset<crate::import::EditorAsset>,
         draft: &super::audio_settings::ModelSettingsDraft,
         written: &std::collections::BTreeMap<String, [u8; 32]>,
     ) -> Result<[u8; 32], EditorError> {
-        draft.config.validate()?;
+        if !matches!(self.provider, AssetSourceProvider::Directory(_)) {
+            return Err("packaged settings are read-only".into());
+        }
+        let fields = super::audio_settings::ModelFields::for_asset(snapshot.value())?;
+        let mut current = self.model_settings_draft(&asset.0)?;
+        if !current.sidecar_existed {
+            current.config = super::audio_settings::model_defaults(snapshot.value());
+        }
+        if current.source != draft.source {
+            return Err("model path changed, reopen settings".into());
+        }
+        fields.validate_change(&current.config, &draft.config)?;
+        for (id, observation) in snapshot.inputs().observations() {
+            if id.0 == draft.source {
+                continue;
+            }
+            let input = observation
+                .as_ref()
+                .map_err(|e| format!("model input: {e:?}"))?;
+            if self.provider.fingerprint(id, input.bytes.len())? != input.digest {
+                return Err("model changed, reload before editing import settings".into());
+            }
+        }
         for (id, original) in &draft.observations {
             let limit = if id == &draft.source { 4096 } else { 65_536 };
             let bytes = self.provider.read(&AssetId(id.clone()), limit)?;
@@ -513,13 +546,17 @@ impl AuthoringProject {
                 .into());
             }
         }
-        if !draft.sidecar_existed
-            && !written.contains_key(&draft.source)
-            && self.root.join(&draft.source).exists()
-        {
-            return Err(
-                "model import sidecar created externally; reopen settings before saving".into(),
-            );
+        if !draft.sidecar_existed {
+            let observed = current
+                .observations
+                .iter()
+                .find(|(id, _)| id == &draft.source)
+                .map(|(_, digest)| digest);
+            if observed != written.get(&draft.source) {
+                return Err(
+                    "model import sidecar changed externally, reopen settings before saving".into(),
+                );
+            }
         }
         let rel = SourcePath::new(draft.source.clone())?;
         let target = self.root.join(rel.as_str());
@@ -532,7 +569,7 @@ impl AuthoringProject {
         }
         let bytes = serde_json::to_vec_pretty(&draft.config)?;
         let digest = *blake3::hash(&bytes).as_bytes();
-        draft.config.save_file(&target)?;
+        super::import::save_model_settings(&draft.config, &target)?;
         Ok(digest)
     }
     pub(super) fn load(
@@ -546,8 +583,13 @@ impl AuthoringProject {
         // Legacy standalone scene paths remain valid; a composed scene must be
         // project scoped because its dependency observations use project IDs.
         let relative = absolute.strip_prefix(&self.root)?;
-        let id =
-            SourcePath::new(relative.to_str().ok_or("scene path must be UTF-8")?)?.observation_id();
+        let id = SourcePath::new(
+            relative
+                .to_str()
+                .ok_or("scene path must be UTF-8")?
+                .replace(std::path::MAIN_SEPARATOR, "/"),
+        )?
+        .observation_id();
         self.load_source(id, ImportInputs::new(130, 16 * 1024 * 1024))
     }
     pub(super) fn load_prefab(
@@ -583,8 +625,13 @@ impl AuthoringProject {
         if let Some(path) = path.filter(|path| path.exists()) {
             let absolute = path.canonicalize()?;
             let relative = absolute.strip_prefix(&self.root)?;
-            let id = SourcePath::new(relative.to_str().ok_or("scene path must be UTF-8")?)?
-                .observation_id();
+            let id = SourcePath::new(
+                relative
+                    .to_str()
+                    .ok_or("scene path must be UTF-8")?
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
+            )?
+            .observation_id();
             inputs
                 .read(id, |id, limit| {
                     self.provider
@@ -767,7 +814,10 @@ impl AuthoringProject {
     pub(super) fn audio_assets(&self) -> Result<Vec<AssetId>, Box<dyn std::error::Error>> {
         self.asset_choices("wav")
     }
-    fn asset_choices(&self, extension: &str) -> Result<Vec<AssetId>, Box<dyn std::error::Error>> {
+    pub(super) fn asset_choices(
+        &self,
+        extension: &str,
+    ) -> Result<Vec<AssetId>, Box<dyn std::error::Error>> {
         let mut assets = Vec::new();
         if let Some(manifest) = &self.manifest {
             let input = self

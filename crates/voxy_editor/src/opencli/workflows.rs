@@ -309,14 +309,17 @@ fn check_model_file(path: &Path) -> Result<Value, String> {
         crate::import::MODEL_INPUTS,
         crate::import::MODEL_INPUT_BYTES,
     );
-    let asset =
-        crate::import::load_from(&source, &|id, limit| provider.read(id, limit), &mut inputs)
-            .map_err(|e| {
-                format!(
-                    "model import validation failed for `{}`: {e}",
-                    path.display()
-                )
-            })?;
+    let asset = crate::import::load_from(
+        &source,
+        &|id, limit| provider.read_optional(id, limit),
+        &mut inputs,
+    )
+    .map_err(|e| {
+        format!(
+            "model import validation failed for `{}`: {e}",
+            path.display()
+        )
+    })?;
     Ok(json!({
         "ok": true,
         "kind": "model",
@@ -359,11 +362,14 @@ fn check_scene_json(path: &Path) -> Result<Value, String> {
             ));
         }
     }
-    let expanded = if prefab_doc.instances.is_empty() {
-        voxy_scene::SceneDocument {
-            version: prefab_doc.version,
-            objects: prefab_doc.objects.clone(),
-        }
+    let (expanded, assets) = if prefab_doc.instances.is_empty() {
+        (
+            voxy_scene::SceneDocument {
+                version: prefab_doc.version,
+                objects: prefab_doc.objects.clone(),
+            },
+            None,
+        )
     } else if let Some(parent) = path.parent() {
         let proj_file = normalize_project_path(&parent.display().to_string());
         if proj_file.is_file()
@@ -375,7 +381,7 @@ fn check_scene_json(path: &Path) -> Result<Value, String> {
                 .bindings()
                 .map(|(k, v)| (k.0.clone(), v.as_str().to_owned()))
                 .collect();
-            prefab_doc
+            let expanded = prefab_doc
                 .expand(&registry, crate::scene_limits::PREFABS, |asset_id| {
                     let rel = map
                         .get(asset_id)
@@ -387,8 +393,17 @@ fn check_scene_json(path: &Path) -> Result<Value, String> {
                         .map(|(d, _)| d)
                 })
                 .map_err(|e| format!("prefab expansion failed: {e}"))?
-                .document
+                .document;
+            (expanded, Some(opened.assets))
         } else {
+            // Without project-owned prefab assets only authored objects and
+            // self-contained whole-component overrides can be validated.
+            let authored = voxy_scene::SceneDocument {
+                version: prefab_doc.version,
+                objects: prefab_doc.objects.clone(),
+            };
+            crate::authoring_validate::validate_candidate(&authored, &registry, None)?;
+            crate::authoring_validate::validate_prefab_overrides(&prefab_doc, &registry)?;
             return Ok(json!({
                 "ok": true,
                 "kind": "prefab_scene",
@@ -399,19 +414,15 @@ fn check_scene_json(path: &Path) -> Result<Value, String> {
             }));
         }
     } else {
-        voxy_scene::SceneDocument {
-            version: prefab_doc.version,
-            objects: prefab_doc.objects.clone(),
-        }
+        (
+            voxy_scene::SceneDocument {
+                version: prefab_doc.version,
+                objects: prefab_doc.objects.clone(),
+            },
+            None,
+        )
     };
-    let loaded = expanded
-        .load(&registry, crate::scene_limits::OBJECTS)
-        .map_err(|e| format!("scene graph load failed: {e}"))?;
-    if let Err(gp_err) =
-        voxy_gameplay::validate_game_descriptors(&loaded.graph, crate::scene_limits::OBJECTS)
-    {
-        return Err(format!("scene gameplay validation failed: {gp_err}"));
-    }
+    crate::authoring_validate::validate_candidate(&expanded, &registry, assets.as_ref())?;
     Ok(json!({
         "ok": true,
         "kind": "scene",
@@ -641,4 +652,254 @@ fn has_ext(raw: &str, candidates: &[&str]) -> bool {
     Path::new(raw)
         .extension()
         .is_some_and(|ext| candidates.iter().any(|c| ext.eq_ignore_ascii_case(c)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project_prefab_tests::Temp;
+
+    fn object(id: &str, components: Value) -> Value {
+        json!({
+            "id": id,
+            "parent": null,
+            "name": id,
+            "active": true,
+            "translation": [0.0, 0.0, 0.0],
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+            "scale": [1.0, 1.0, 1.0],
+            "components": components
+        })
+    }
+
+    fn write_scene(temp: &Temp, name: &str, objects: Vec<Value>) -> PathBuf {
+        let path = temp.0.join(name);
+        let document = json!({"version": 1, "objects": objects});
+        std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
+        path
+    }
+
+    fn polygon() -> Value {
+        json!({"vertices": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 0.0, 1.0], [0.0, 0.0, 1.0]]})
+    }
+
+    #[test]
+    fn check_scene_json_uses_authoring_validation_and_rejects_bad_navmesh_targets() {
+        let temp = Temp::new();
+        let liquid = write_scene(
+            &temp,
+            "liquid.scene.json",
+            vec![
+                object(
+                    "source",
+                    json!({"game.liquid-source.v1": {
+                        "pulses": [{"start_s": 0.0, "duration_s": 1.0, "volume_m3": 0.001, "speed_m_s": 2.0}],
+                        "density_kg_m3": 1000.0,
+                        "particle_volume_m3": 0.0001,
+                        "nozzle_radius_m": 0.0,
+                        "direction": [1.0, 0.0, 0.0],
+                        "material_asset": "liquids/water"
+                    }}),
+                ),
+                object(
+                    "body",
+                    json!({
+                        "game.liquid-body.v1": {"mass_kg": 1.0, "initial_velocity_m_s": [0.0, 0.0, 0.0]},
+                        "game.liquid-mass.v1": {"parts": [{
+                            "mass_kg": 1.0,
+                            "center_m": [0.0, 0.0, 0.0],
+                            "half_edges_m": [[0.5, 0.5, 0.5], [0.5, 0.5, 0.5], [0.5, 0.5, 0.5]]
+                        }]},
+                        "game.rigid-point-loads.v1": {"points": [{
+                            "root_point_m": [0.0, 0.0, 0.0],
+                            "world_force_n": [0.0, -1.0, 0.0],
+                            "world_force_rate_n_s": [0.0, 0.0, 0.0]
+                        }]}
+                    }),
+                ),
+            ],
+        );
+        let reported = check_scene_json(&liquid).unwrap();
+        assert_eq!(reported["ok"], true);
+        assert_eq!(reported["kind"], "scene");
+
+        let invalid_decal = write_scene(
+            &temp,
+            "bad-decal.scene.json",
+            vec![object(
+                "decal",
+                json!({"game.decal-3d.v1": {
+                    "size": [0.0, 1.0],
+                    "color": [1.0, 1.0, 1.0, 1.0],
+                    "lifetime": 5.0,
+                    "fade": true
+                }}),
+            )],
+        );
+        let error = check_scene_json(&invalid_decal).unwrap_err();
+        assert!(error.contains("game.decal-3d.v1"), "{error}");
+
+        let bad_nav = write_scene(
+            &temp,
+            "bad-nav.scene.json",
+            vec![
+                object("poly", json!({"game.nav-polygon.v1": polygon()})),
+                object("prop", json!({})),
+                object(
+                    "link",
+                    json!({"game.nav-mesh-link.v1": {
+                        "from": "poly",
+                        "to": "prop",
+                        "midpoint": [0.5, 0.0, 0.5],
+                        "cost": 1.0,
+                        "bidirectional": true
+                    }}),
+                ),
+            ],
+        );
+        let error = check_scene_json(&bad_nav).unwrap_err();
+        assert!(error.contains("scene navmesh validation failed"), "{error}");
+        assert!(
+            error.contains("missing navigation mesh link target"),
+            "{error}"
+        );
+
+        let good_nav = write_scene(
+            &temp,
+            "good-nav.scene.json",
+            vec![
+                object("poly-a", json!({"game.nav-polygon.v1": polygon()})),
+                object("poly-b", json!({"game.nav-polygon.v1": polygon()})),
+                object(
+                    "link",
+                    json!({"game.nav-mesh-link.v1": {
+                        "from": "poly-a",
+                        "to": "poly-b",
+                        "midpoint": [2.0, 0.0, 0.5],
+                        "cost": 1.0,
+                        "bidirectional": true
+                    }}),
+                ),
+            ],
+        );
+        let reported = check_scene_json(&good_nav).unwrap();
+        assert_eq!(reported["ok"], true);
+    }
+
+    #[test]
+    fn check_scene_json_validates_editor_components() {
+        let temp = Temp::new();
+        let bad_camera = write_scene(
+            &temp,
+            "bad-camera.scene.json",
+            vec![object(
+                "cam",
+                json!({"editor.camera.v1": {
+                    "legacy": false, "perspective": true, "target": [0.0, 0.0, 0.0],
+                    "distance": 0.0, "yaw": 0.0, "pitch": 0.0
+                }}),
+            )],
+        );
+        let error = check_scene_json(&bad_camera).unwrap_err();
+        assert!(error.contains("editor.camera.v1"), "{error}");
+        let bad_material = write_scene(
+            &temp,
+            "bad-material.scene.json",
+            vec![object(
+                "mat",
+                json!({"editor.material.v1": {"tint": [0.5, 0.5, 0.5, 0.5], "lit": true}}),
+            )],
+        );
+        let error = check_scene_json(&bad_material).unwrap_err();
+        assert!(error.contains("editor.material.v1"), "{error}");
+        let bad_character = write_scene(
+            &temp,
+            "bad-character.scene.json",
+            vec![object(
+                "hero",
+                json!({"game.character.v1": {
+                    "half_extents": [0.0, 0.1, 0.1], "speed": 1.5,
+                    "gravity": -9.8, "jump_speed": 3.0
+                }}),
+            )],
+        );
+        let error = check_scene_json(&bad_character).unwrap_err();
+        assert!(error.contains("game.character.v1"), "{error}");
+        let valid_scene = write_scene(
+            &temp,
+            "valid-editor.scene.json",
+            vec![
+                object(
+                    "cam",
+                    json!({"editor.camera.v1": {
+                        "legacy": false, "perspective": true, "target": [0.0, 0.0, 0.0],
+                        "distance": 2.5, "yaw": 0.0, "pitch": 0.0
+                    }}),
+                ),
+                object(
+                    "hero",
+                    json!({"game.character.v1": {
+                        "half_extents": [0.1, 0.1, 0.1], "speed": 1.5,
+                        "gravity": -9.8, "jump_speed": 3.0
+                    }}),
+                ),
+            ],
+        );
+        let reported = check_scene_json(&valid_scene).unwrap();
+        assert_eq!(reported["ok"], true);
+        assert_eq!(reported["kind"], "scene");
+    }
+
+    #[test]
+    fn check_scene_json_validates_raw_prefab_scenes_outside_project() {
+        let temp = Temp::new();
+        let bad_prefab = temp.0.join("bad-prefab.scene.json");
+        std::fs::write(
+            &bad_prefab,
+            serde_json::to_vec(&json!({
+                "version": 1, "objects": [],
+                "instances": [{"id": "i", "asset": "missing", "parent": null,
+                    "overrides": {"root": {"components": {"editor.camera.v1": {
+                        "legacy": false, "perspective": true, "target": [0.0, 0.0, 0.0],
+                        "distance": 0.0, "yaw": 0.0, "pitch": 0.0
+                    }}}}}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let error = check_scene_json(&bad_prefab).unwrap_err();
+        assert!(error.contains("editor.camera.v1"), "{error}");
+        assert!(error.contains("prefab override"), "{error}");
+
+        let bad_local = temp.0.join("bad-local-prefab.scene.json");
+        std::fs::write(
+            &bad_local,
+            serde_json::to_vec(&json!({
+                "version": 1,
+                "objects": [object("local", json!({"editor.material.v1": {"tint": [0.5, 0.5, 0.5, 0.5], "lit": true}}))],
+                "instances": [{"id": "i", "asset": "missing", "parent": null}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let error = check_scene_json(&bad_local).unwrap_err();
+        assert!(error.contains("editor.material.v1"), "{error}");
+
+        let good_prefab = temp.0.join("good-prefab.scene.json");
+        std::fs::write(
+            &good_prefab,
+            serde_json::to_vec(&json!({
+                "version": 1, "objects": [],
+                "instances": [{"id": "i", "asset": "missing", "parent": null,
+                    "overrides": {"root": {"translation": [1.0, 0.0, 0.0]}}}]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let reported = check_scene_json(&good_prefab).unwrap();
+        assert_eq!(reported["ok"], true);
+        assert_eq!(reported["kind"], "prefab_scene");
+        assert_eq!(reported["authoredObjectCount"], 0);
+        assert_eq!(reported["instanceCount"], 1);
+    }
 }

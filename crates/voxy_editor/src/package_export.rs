@@ -62,7 +62,8 @@ pub fn export_project_package_with_host(
     let registry = Arc::new(host.components);
     let (opened, descriptor_text) = project::open_observed(path, &registry)?;
     let descriptor = SourcePath::new(
-        path.canonicalize()?
+        opened
+            .descriptor_path
             .file_name()
             .and_then(|s| s.to_str())
             .ok_or("descriptor must have a UTF-8 name")?,
@@ -225,4 +226,129 @@ fn export_app_package(
     })();
     app.stop_workers()?;
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+
+    struct Temp(PathBuf);
+
+    impl Temp {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "voxy-package-export-{}-{}",
+                std::process::id(),
+                NEXT_TEMP.fetch_add(1, Ordering::Relaxed)
+            ));
+            fs::create_dir_all(&path).expect("temp directory");
+            Self(path)
+        }
+    }
+
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_static_vmodel_project(root: &std::path::Path, with_certificate: bool) {
+        let obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+        fs::write(root.join("base.obj"), obj).unwrap();
+        let base = voxy_render::ObjAsset::parse(obj, voxy_render::ObjLimits::default()).unwrap();
+        let positions: Vec<_> = base.mesh.vertices().iter().map(|v| v.position).collect();
+        let indices = base.mesh.indices();
+        let surface = voxy_render::LodSurface {
+            positions: &positions,
+            indices,
+        };
+        let witnesses =
+            voxy_render::generate_subdivided_lod_witnesses(surface, surface, 0, 100).unwrap();
+        let proof = voxy_render::encode_lod_archive(
+            &positions,
+            indices,
+            &[voxy_render::CertifiedLodSubdivisionVariant {
+                indices: indices.to_vec(),
+                source_to_variant: witnesses.source_to_approximation,
+                variant_to_source: witnesses.approximation_to_source,
+            }],
+            voxy_render::LodArchiveLimits {
+                bytes: 4096,
+                positions: 3,
+                levels: 2,
+                indices: 6,
+                cells: 2,
+            },
+        )
+        .unwrap();
+        if with_certificate {
+            fs::write(root.join("proof.lod"), proof).unwrap();
+        }
+        fs::write(
+            root.join("mesh.vmodel"),
+            br#"{"version":1,"base":"base.obj","certificate":"proof.lod"}"#,
+        )
+        .unwrap();
+        let sidecar = serde_json::to_vec(&voxy_model::ModelImportConfig::default()).unwrap();
+        fs::write(root.join("base.obj.import.json"), &sidecar).unwrap();
+        fs::write(root.join("mesh.vmodel.import.json"), &sidecar).unwrap();
+        fs::write(
+            root.join("assets.json"),
+            br#"{"version":1,"assets":[{"asset":"mesh","source":"mesh.vmodel"}]}"#,
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn package_export_captures_vmodel_recipe_certificate_and_sidecars()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let root = temp.0.join("game");
+        let path = crate::project::create(&root, "Vmodel Package")?;
+        write_static_vmodel_project(&root, true);
+        let output = temp.0.join("game.vpak");
+        export_project_package(&path, &output)?;
+        let package = voxy_assets::ResourcePackage::from_bytes(
+            &fs::read(&output)?,
+            voxy_assets::PackageLimits {
+                max_entries: 4096,
+                max_payload_bytes: 64 * 1024 * 1024,
+                max_document_bytes: 256 * 1024 * 1024,
+            },
+        )?;
+        for expected in [
+            "mesh.vmodel",
+            "base.obj",
+            "base.obj.import.json",
+            "proof.lod",
+            "mesh.vmodel.import.json",
+            "project.voxy",
+            "assets.json",
+            "main.scene.json",
+        ] {
+            assert!(
+                package.paths().any(|path| path == expected),
+                "package is missing {expected}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn package_export_rejects_vmodel_without_certificate_dependency()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let root = temp.0.join("game");
+        let path = crate::project::create(&root, "Broken Vmodel Package")?;
+        write_static_vmodel_project(&root, false);
+        let output = temp.0.join("game.vpak");
+        assert!(export_project_package(&path, &output).is_err());
+        assert!(!output.exists());
+        Ok(())
+    }
 }

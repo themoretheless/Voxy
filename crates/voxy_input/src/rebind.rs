@@ -77,13 +77,25 @@ impl RebindSession {
         input: &InputMap,
         control: Control,
     ) -> Result<RebindOutcome, RebindError> {
+        self.capture_scaled(input, control, 1.)
+    }
+
+    /// Capture one side of a signed axis while retaining conflict detection.
+    /// # Errors
+    /// Rejects an invalid direction and actions removed after capture began.
+    pub fn capture_scaled(
+        &mut self,
+        input: &InputMap,
+        control: Control,
+        scale: f32,
+    ) -> Result<RebindOutcome, RebindError> {
         if input.action_id(&self.action).is_none() {
             return Err(RebindError::UnknownAction);
         }
-        self.captured = Some(Binding {
-            control,
-            scale: 1.0,
-        });
+        if !scale.is_finite() || scale.abs() > 1. || scale == 0. {
+            return Err(InputError::InvalidBinding.into());
+        }
+        self.captured = Some(Binding { control, scale });
         for name in input.action_names() {
             if name == self.action {
                 continue;

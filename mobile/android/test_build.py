@@ -68,5 +68,26 @@ class DeviceSelection(unittest.TestCase):
                 self.select(f'one\t{state}\ntwo\tdevice\n', 'one')
 
 
+class SigningTools(unittest.TestCase):
+    def test_launcher_without_java_runtime_is_reported_before_compilation(self):
+        with patch.object(build.subprocess, 'run', return_value=build.subprocess.CompletedProcess(
+                ['java', '-version'], 1, stderr='Unable to locate a Java Runtime.')) as run:
+            with self.assertRaisesRegex(ValueError, 'JAVA_HOME'):
+                build.check_signing_tools(Path('tools'))
+            self.assertEqual(run.call_count, 1)
+
+    def test_use_a_working_toolchain_and_test_the_signing_script(self):
+        with patch.object(build.subprocess, 'run', return_value=build.subprocess.CompletedProcess(
+                ['java', '-version'], 0)) as run:
+            build.check_signing_tools(Path('tools'))
+            self.assertEqual([call.args[0] for call in run.call_args_list], [
+                ['java', '-version'], ['keytool', '-help'], [str(Path('tools') / 'apksigner'), '--version']])
+
+    def test_missing_launcher_is_a_prerequisite_error(self):
+        with patch.object(build.subprocess, 'run', side_effect=FileNotFoundError('absent')):
+            with self.assertRaisesRegex(ValueError, 'java'):
+                build.check_signing_tools(Path('tools'))
+
+
 if __name__ == '__main__':
     unittest.main()

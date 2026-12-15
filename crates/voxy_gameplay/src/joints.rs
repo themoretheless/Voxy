@@ -1,13 +1,14 @@
 //! Authoring and fixed-tick constraint joints (`DistanceSpring`, `Hinge`, `Fixed`) between scene objects.
 //!
-//! The solver is kinematic: it repositions the owner relative to the target and knows nothing
-//! about mass, velocity or impulses. Constraints are solved in world space, so owner and target
+//! Kinematic owners use this projection. Dynamic roots use the mass-weighted
+//! pass in [`crate::Scene3dPhysics`] and must never be projected a second time. Constraints are solved in world space, so owner and target
 //! may have different parents. Hosts run it as the `joint.step` system of
 //! [`crate::gameplay_schedule`], after kinematic movers and before characters.
 
 use glam::{Quat, Vec3};
 use serde::{Deserialize, Serialize};
-use voxy_scene::{ObjectId, SceneGraph, Transform};
+use std::collections::BTreeMap;
+use voxy_scene::{NodeId, ObjectId, SceneGraph};
 
 /// Physical joint constraint connecting its owning scene node to a `target` object.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -127,10 +128,23 @@ pub fn solve_distance_spring_position(
 /// Rejects a target that does not resolve or a joint constrained to its own node.
 pub fn collect_physics_joints(
     scene: &SceneGraph,
-    mut resolve: impl FnMut(&ObjectId) -> Option<voxy_scene::NodeId>,
-) -> Result<Vec<(voxy_scene::NodeId, voxy_scene::NodeId, PhysicsJoint)>, String> {
+    resolve: impl FnMut(&ObjectId) -> Option<NodeId>,
+) -> Result<Vec<(NodeId, NodeId, PhysicsJoint)>, String> {
+    bindings(scene, resolve, false)
+}
+
+fn bindings(
+    scene: &SceneGraph,
+    mut resolve: impl FnMut(&ObjectId) -> Option<NodeId>,
+    kinematic_only: bool,
+) -> Result<Vec<(NodeId, NodeId, PhysicsJoint)>, String> {
     let mut bindings = Vec::new();
     for (owner, joint) in scene.active_components::<PhysicsJoint>() {
+        if kinematic_only
+            && crate::body_ownership::dynamic_3d(scene, owner).map_err(|e| e.to_string())?
+        {
+            continue;
+        }
         let target = resolve(&joint.target)
             .ok_or_else(|| format!("unresolved physics joint target {}", joint.target.0))?;
         if target == owner {
@@ -164,21 +178,128 @@ pub fn validate_physics_joints(
         if target == owner {
             return Err("game.physics-joint.v1 targets its own object".into());
         }
+        if crate::body_ownership::dynamic_3d(scene, owner).map_err(|e| e.to_string())? {
+            validate_axis_joint(scene, owner, target, joint.kind)?;
+        }
     }
     Ok(())
 }
 
-/// World-space rotation and translation of a node; scale is dropped (anchors are scaled first).
-fn world_pose(
-    scene: &SceneGraph,
-    node: voxy_scene::NodeId,
-) -> Result<(glam::Mat4, Quat, Vec3), String> {
-    let world = scene.world_matrix(node).map_err(|e| e.to_string())?;
-    let (scale, rotation, translation) = world.to_scale_rotation_translation();
-    if !scale.is_finite() || !rotation.is_finite() || !translation.is_finite() {
-        return Err("physics joint node has a degenerate world transform".into());
+// Project the relative quaternion onto the hinge axis. A pure perpendicular half
+// turn has no defined twist. Choose zero consistently for q and -q in that case.
+fn hinge_twist(relative: Quat, axis: Vec3) -> f32 {
+    let projected = relative.xyz().dot(axis);
+    if projected.abs().max(relative.w.abs()) <= f32::EPSILON {
+        return 0.0;
     }
-    Ok((world, rotation.normalize(), translation))
+    let sign = if relative.w.is_sign_negative() {
+        -1.0
+    } else {
+        1.0
+    };
+    2.0 * (sign * projected).atan2(relative.w.abs())
+}
+
+// A non-uniform scale followed by rotation introduces shear. Compose the authored
+// rotations independently and use the full affine transform for point positions.
+fn world_rotation(scene: &SceneGraph, mut node: NodeId) -> Result<Quat, String> {
+    let mut rotation = Quat::IDENTITY;
+    loop {
+        rotation = (scene.local(node).map_err(|e| e.to_string())?.rotation * rotation).normalize();
+        let Some(parent) = scene.parent(node).map_err(|e| e.to_string())? else {
+            return Ok(rotation);
+        };
+        node = parent;
+    }
+}
+
+pub(crate) fn validate_axis_joint(
+    scene: &SceneGraph,
+    owner: NodeId,
+    target: NodeId,
+    kind: PhysicsJointKind,
+) -> Result<(), String> {
+    if !matches!(kind, PhysicsJointKind::DistanceSpring { .. }) {
+        let rotation = constrained_rotation(scene, owner, target, kind)?;
+        if !rotation.is_finite() || rotation.angle_between(Quat::IDENTITY).abs() > 1e-3 {
+            return Err("joint would rotate an axis-aligned rigid body".into());
+        }
+    }
+    Ok(())
+}
+
+fn constrained_rotation(
+    scene: &SceneGraph,
+    owner: NodeId,
+    target: NodeId,
+    kind: PhysicsJointKind,
+) -> Result<Quat, String> {
+    let target_rotation = world_rotation(scene, target)?;
+    let rotation = match kind {
+        PhysicsJointKind::Fixed { relative_rotation } => {
+            target_rotation * Quat::from_array(relative_rotation).normalize()
+        }
+        PhysicsJointKind::Hinge {
+            axis,
+            min_angle_rad,
+            max_angle_rad,
+        } => {
+            let axis = Vec3::from_array(axis).normalize();
+            let relative = target_rotation.inverse() * world_rotation(scene, owner)?;
+            let angle = hinge_twist(relative, axis).clamp(min_angle_rad, max_angle_rad);
+            target_rotation * Quat::from_axis_angle(axis, angle)
+        }
+        PhysicsJointKind::DistanceSpring { .. } => world_rotation(scene, owner)?,
+    };
+    Ok(rotation)
+}
+
+fn invertible(matrix: glam::Mat4) -> bool {
+    let det = matrix.determinant();
+    det.is_finite() && det != 0.0
+}
+
+struct JointGoal {
+    rotation: Quat,
+    anchor: Vec3,
+    local_anchor: Vec3,
+}
+
+// Resolve ancestor edits before converting world goals to local space. A single
+// batch commit keeps the result independent of binding order and failure-atomic.
+fn commit_goals(scene: &mut SceneGraph, goals: &BTreeMap<NodeId, JointGoal>) -> Result<(), String> {
+    let mut edits = Vec::with_capacity(goals.len());
+    let mut resolved = BTreeMap::new();
+    let mut path = Vec::new();
+    for &owner in goals.keys() {
+        let mut cursor = Some(owner);
+        let (mut parent_world, mut parent_rotation) = (glam::Mat4::IDENTITY, Quat::IDENTITY);
+        while let Some(node) = cursor {
+            if let Some(&pose) = resolved.get(&node) {
+                (parent_world, parent_rotation) = pose;
+                break;
+            }
+            path.push(node);
+            cursor = scene.parent(node).map_err(|e| e.to_string())?;
+        }
+        while let Some(node) = path.pop() {
+            let mut local = scene.local(node).map_err(|e| e.to_string())?;
+            if let Some(goal) = goals.get(&node) {
+                local.rotation = (parent_rotation.inverse() * goal.rotation).normalize();
+                local.translation = parent_world.inverse().transform_point3(goal.anchor)
+                    - local.rotation * (local.scale * goal.local_anchor);
+                edits.push((node, local));
+            }
+            let world = parent_world * local.matrix().map_err(|e| e.to_string())?;
+            if !world.is_finite() || !invertible(world) {
+                return Err("physics joint node has a degenerate world transform".into());
+            }
+            parent_world = world;
+            parent_rotation = (parent_rotation * local.rotation).normalize();
+            resolved.insert(node, (parent_world, parent_rotation));
+        }
+    }
+    scene.set_locals(&edits).map_err(|e| e.to_string())
 }
 
 /// Applies one fixed-step constraint projection pass for all active `(owner_node, target_node, PhysicsJoint)`
@@ -195,7 +316,7 @@ pub fn step_physics_joints(
     if !dt.is_finite() || dt <= 0.0 {
         return Err("invalid joint timestep".into());
     }
-    let mut edits = Vec::with_capacity(bindings.len());
+    let mut goals = BTreeMap::new();
     for (owner, target, joint) in bindings {
         if !joint.valid() {
             return Err("invalid game.physics-joint.v1 parameters".into());
@@ -209,78 +330,42 @@ pub fn step_physics_joints(
         {
             continue;
         }
-        let (target_world, target_rotation, _) = world_pose(scene, *target)?;
-        let (owner_world, mut rotation, mut translation) = world_pose(scene, *owner)?;
-        let anchor_world = target_world.transform_point3(Vec3::from_array(joint.target_anchor));
-        // Owner anchor offset in world axes, excluding rotation: rotate it by the solved rotation.
-        let scaled_anchor = rotation.inverse()
-            * owner_world.transform_vector3(Vec3::from_array(joint.local_anchor));
-
-        match joint.kind {
-            PhysicsJointKind::Fixed { relative_rotation } => {
-                let rel_q = Quat::from_array(relative_rotation).normalize();
-                rotation = (target_rotation * rel_q).normalize();
-                translation = anchor_world - rotation * scaled_anchor;
-            }
-            PhysicsJointKind::Hinge {
-                axis,
-                min_angle_rad,
-                max_angle_rad,
-            } => {
-                let axis = Vec3::from_array(axis).normalize();
-                let rel = target_rotation.inverse() * rotation;
-                let (rot_axis, mut angle) = rel.to_axis_angle();
-                if angle > std::f32::consts::PI {
-                    angle -= std::f32::consts::TAU;
-                }
-                if rot_axis.dot(axis) < 0.0 {
-                    angle = -angle;
-                }
-                let clamped = angle.clamp(min_angle_rad, max_angle_rad);
-                rotation = (target_rotation * Quat::from_axis_angle(axis, clamped)).normalize();
-                translation = anchor_world - rotation * scaled_anchor;
-            }
-            PhysicsJointKind::DistanceSpring {
+        let target_world = scene.world_matrix(*target).map_err(|e| e.to_string())?;
+        let owner_world = scene.world_matrix(*owner).map_err(|e| e.to_string())?;
+        if !invertible(target_world) || !invertible(owner_world) {
+            return Err("physics joint node has a degenerate world transform".into());
+        }
+        let mut anchor = target_world.transform_point3(Vec3::from_array(joint.target_anchor));
+        let local_anchor = Vec3::from_array(joint.local_anchor);
+        let rotation = constrained_rotation(scene, *owner, *target, joint.kind)?;
+        if let PhysicsJointKind::DistanceSpring {
+            rest_length,
+            stiffness,
+            damping,
+        } = joint.kind
+        {
+            anchor = solve_distance_spring_position(
+                anchor,
+                owner_world.transform_point3(local_anchor),
                 rest_length,
                 stiffness,
                 damping,
-            } => {
-                let offset = rotation * scaled_anchor;
-                let solved_attach = solve_distance_spring_position(
-                    anchor_world,
-                    translation + offset,
-                    rest_length,
-                    stiffness,
-                    damping,
-                    dt,
-                );
-                translation = solved_attach - offset;
-            }
+                dt,
+            );
         }
-        let parent_world = match scene.parent(*owner).map_err(|e| e.to_string())? {
-            Some(parent) => scene.world_matrix(parent).map_err(|e| e.to_string())?,
-            None => glam::Mat4::IDENTITY,
-        };
-        let world = glam::Mat4::from_rotation_translation(rotation, translation);
-        let (_, local_rotation, local_translation) =
-            (parent_world.inverse() * world).to_scale_rotation_translation();
-        if !local_rotation.is_finite() || !local_translation.is_finite() {
-            return Err("physics joint produced a non-finite transform".into());
-        }
-        let scale = scene.local(*owner).map_err(|e| e.to_string())?.scale;
-        edits.push((
+        goals.insert(
             *owner,
-            Transform {
-                translation: local_translation,
-                rotation: local_rotation.normalize(),
-                scale,
+            JointGoal {
+                rotation,
+                anchor,
+                local_anchor,
             },
-        ));
+        );
     }
-    scene.set_locals(&edits).map_err(|e| e.to_string())
+    commit_goals(scene, &goals)
 }
 
-/// Body of the `joint.step` system shared by hosts: resolves and solves every active joint, then
+/// Body of the `joint.step` system. It solves active kinematic joints, then
 /// keeps the platform phase of this tick admissible when the joints moved nothing it carries
 /// (see [`crate::PlatformMotion::adopt_unrelated_moves`]).
 /// # Errors
@@ -291,7 +376,7 @@ pub fn step_scene_physics_joints(
     dt: f32,
     platform: &mut crate::PlatformMotion,
 ) -> Result<(), String> {
-    let bindings = collect_physics_joints(scene, resolve)?;
+    let bindings = bindings(scene, resolve, true)?;
     if bindings.is_empty() {
         return Ok(());
     }
@@ -306,6 +391,160 @@ pub fn step_scene_physics_joints(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use voxy_scene::Transform;
+
+    #[test]
+    fn nested_welds_survive_scene_save_and_follow_one_post_in_one_tick() {
+        use voxy_scene::{ComponentRegistry, SceneDocument};
+        let mut registry = ComponentRegistry::default();
+        crate::register_components(&mut registry).unwrap();
+        let doc = SceneDocument::from_json(r#"{"version":1,"objects":[
+          {"id":"post","parent":null,"name":"Post","active":true,"translation":[10,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],"components":{}},
+          {"id":"frame","parent":null,"name":"Frame","active":true,"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],"components":{}},
+          {"id":"door","parent":"frame","name":"Door","active":true,"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],"components":{}}
+        ]}"#).unwrap();
+        let mut authored = doc.load(&registry, 4).unwrap();
+        for (id, offset) in [("frame", 0.0), ("door", 1.0)] {
+            let node = authored.resolve(&ObjectId(id.into())).unwrap();
+            authored
+                .graph
+                .insert_component(
+                    node,
+                    PhysicsJoint {
+                        target: ObjectId("post".into()),
+                        target_anchor: [offset, 0.0, 0.0],
+                        local_anchor: [0.0; 3],
+                        kind: PhysicsJointKind::Fixed {
+                            relative_rotation: Quat::IDENTITY.to_array(),
+                        },
+                    },
+                )
+                .unwrap();
+        }
+        let saved = authored.capture(&registry).unwrap().to_json().unwrap();
+        let mut loaded = SceneDocument::from_json(&saved)
+            .unwrap()
+            .load(&registry, 4)
+            .unwrap();
+        let post = loaded.resolve(&ObjectId("post".into())).unwrap();
+        let door = loaded.resolve(&ObjectId("door".into())).unwrap();
+        let dt = 1.0_f32 / 60.0;
+        let mut motion =
+            crate::step_kinematic_bodies(&mut loaded.graph, None, f64::from(dt)).unwrap();
+        step_scene_physics_joints(
+            &mut loaded.graph,
+            |id| (id.0 == "post").then_some(post),
+            dt,
+            &mut motion,
+        )
+        .unwrap();
+        let point = loaded
+            .graph
+            .world_matrix(door)
+            .unwrap()
+            .transform_point3(Vec3::ZERO);
+        assert!(
+            point.distance(Vec3::new(11.0, 0.0, 0.0)) < 1e-5,
+            "{point:?}"
+        );
+        let saved = loaded.capture(&registry).unwrap().to_json().unwrap();
+        let again = SceneDocument::from_json(&saved)
+            .unwrap()
+            .load(&registry, 4)
+            .unwrap();
+        let door = again.resolve(&ObjectId("door".into())).unwrap();
+        assert_eq!(
+            again
+                .graph
+                .world_matrix(door)
+                .unwrap()
+                .transform_point3(Vec3::ZERO),
+            point
+        );
+    }
+
+    #[test]
+    fn loaded_hinge_rejects_swing_and_keeps_only_signed_twist() {
+        for twist in [0.0, -0.2, 0.3] {
+            let mut scene = SceneGraph::new(3);
+            let target = scene.spawn(None, Transform::default()).unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        rotation: Quat::from_rotation_x(1.0) * Quat::from_rotation_y(twist),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            let hinge = PhysicsJoint {
+                target: ObjectId("post".into()),
+                target_anchor: [0.0; 3],
+                local_anchor: [0.0; 3],
+                kind: PhysicsJointKind::Hinge {
+                    axis: [0.0, 1.0, 0.0],
+                    min_angle_rad: -0.5,
+                    max_angle_rad: 0.5,
+                },
+            };
+            let saved = serde_json::to_vec(&hinge).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    serde_json::from_slice::<PhysicsJoint>(&saved).unwrap(),
+                )
+                .unwrap();
+            let dt = 1.0_f32 / 60.0;
+            let mut motion = crate::step_kinematic_bodies(&mut scene, None, f64::from(dt)).unwrap();
+            step_scene_physics_joints(
+                &mut scene,
+                |id| (id.0 == "post").then_some(target),
+                dt,
+                &mut motion,
+            )
+            .unwrap();
+            let actual = scene.local(owner).unwrap().rotation * Vec3::X;
+            assert!(
+                actual.distance(Quat::from_rotation_y(twist) * Vec3::X) < 1e-5,
+                "{actual:?} for {twist}"
+            );
+        }
+    }
+
+    #[test]
+    fn weld_places_offset_anchor_under_nonuniform_parent_scale() {
+        let mut scene = SceneGraph::new(3);
+        let parent = scene
+            .spawn(
+                None,
+                Transform {
+                    scale: Vec3::new(3.0, 1.0, 2.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let owner = scene.spawn(Some(parent), Transform::default()).unwrap();
+        let target = scene
+            .spawn(
+                None,
+                Transform {
+                    rotation: Quat::from_rotation_z(0.8),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let weld = PhysicsJoint {
+            target: ObjectId("post".into()),
+            target_anchor: [0.0; 3],
+            local_anchor: Vec3::X.to_array(),
+            kind: PhysicsJointKind::Fixed {
+                relative_rotation: Quat::IDENTITY.to_array(),
+            },
+        };
+        step_physics_joints(&mut scene, &[(owner, target, weld)], 1.0 / 60.0).unwrap();
+        let point = scene.world_matrix(owner).unwrap().transform_point3(Vec3::X);
+        assert!(point.length() < 1e-5, "{point:?}");
+    }
 
     #[test]
     fn distance_spring_joint_relaxes_toward_rest_length() {

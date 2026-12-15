@@ -28,7 +28,9 @@ members = [
     "crates/voxy_render",
     "crates/voxy_water",
     "crates/voxy_model",
+    "crates/voxy_model_runtime",
     "crates/voxy_player",
+    "crates/voxy_native_player",
     "crates/voxy_web",
     "crates/voxy_ray_probe",
     "crates/voxy_app",
@@ -55,11 +57,19 @@ rust-version = "1.98"
 version = "0.1.0"
 
 [workspace.dependencies]
+accesskit = "0.25.2"
+accesskit_winit = "0.34.3"
+xkbcommon-dl = { version = "0.4.2", features = ["x11"] }
 ash = "0.38.0"
 blake3 = "1.8"
+wasmparser = "0.236"
+wasmi = "0.46"
+wat = "1"
 bytemuck = "1.25.2"
 gilrs = "0.11.2"
 glam = "0.33.6"
+# Root-motion receipt v2 replays exact floating-point words across hosts.
+libm = "=0.2.16"
 gltf = { version = "1.4.1", default-features = false }
 half = "2.7.1"
 image = { version = "0.25.10", default-features = false }

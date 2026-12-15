@@ -1,0 +1,54 @@
+    Finished `release` profile [optimized] target(s) in 0.53s
+     Running unittests src/lib.rs (target/release/deps/voxy_gpu-54507626c5769a4d)
+     Running tests/gravity_reference.rs (target/release/deps/gravity_reference-ed8f219f42344a09)
+     Running tests/medium_reference.rs (target/release/deps/medium_reference-7d685bb659894222)
+     Running tests/pose_eval_reference.rs (target/release/deps/pose_eval_reference-bf1a6ae2ce50e84d)
+     Running unittests src/lib.rs (target/release/deps/voxy_render-d0d6a84b89389586)
+     Running tests/fiber_surface.rs (target/release/deps/fiber_surface-ea89469754d010a9)
+     Running tests/fluid_optics.rs (target/release/deps/fluid_optics-2f09792931bbee6a)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 24 filtered out; finished in 0.00s
+
+
+running 1 test
+test wgpu_gravity_matches_the_cpu_oracle_through_the_shared_contract ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.67s
+
+
+running 1 test
+test wgpu_medium_transport_matches_the_cpu_reference ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.06s
+
+
+running 1 test
+test wgpu_pose_eval_matches_the_cpu_reference_for_a_crowd ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+
+running 5 tests
+test scene::fiber_surface_draw_tests::fibre_director_scatter_tracks_pose_and_preserves_neighbours ... ok
+test scene::fiber_surface_draw_tests::fibre_scatter_preserves_draw_streams_and_neighbouring_geometry ... ok
+test scene::surface_color_transfer_tests::inherited_colors_follow_current_sources_without_touching_geometry ... ok
+test scene::surface_light_transfer_tests::gpu_material_transfer_preserves_geometry_and_rejected_light ... ok
+test scene::surface_light_transfer_tests::resident_normal_lighting_updates_and_rejects_invalid_normals ... ok
+
+test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 420 filtered out; finished in 0.35s
+
+
+running 1 test
+test full_density_gpu_fibres_preserve_rotated_local_frames ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.35s
+
+
+running 1 test
+test sphere_path_scale_additivity_and_opaque_occlusion ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.32s
+
+Vulkan adapter checks passed: 10

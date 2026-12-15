@@ -6,11 +6,56 @@
 use crate::*;
 
 impl App {
+    /// A game uses its complete logical viewport, including edge controls.
+    /// Profiling and explicit file operations can temporarily bring the panels back.
+    pub(crate) fn editor_panels_visible(&self) -> bool {
+        !self.standalone
+            && self.panels.is_some()
+            && (self.play.playing.is_none()
+                || self.fog_issue().is_some()
+                || self.inspector == InspectorMode::Profiler
+                || self.snapshot_draft.is_some()
+                || self.snapshot_error.is_some()
+                || self.editor_file_status().is_some())
+    }
+
+    pub(crate) fn toggle_profiler(&mut self) {
+        // A gesture begun before the rails move cannot activate a different widget.
+        let _ = self.finish_lighting_color_drag(false);
+        self.game_ui_input.cancel();
+        self.game_ui_drag = false;
+        self.touch_points.clear();
+        self.touch_scroll = None;
+        self.touch_pan_last = None;
+        self.touch_pinch_last = None;
+        self.inspector = if self.inspector == InspectorMode::Profiler {
+            self.play_inspector_return
+                .take()
+                .unwrap_or(InspectorMode::Transform)
+        } else {
+            self.play_inspector_return = self.play.playing.is_some().then_some(self.inspector);
+            InspectorMode::Profiler
+        };
+        if let Some(panels) = self.panels.as_mut() {
+            panels.invalidate_presentation();
+        }
+        self.field = None;
+        self.panel_cache = None;
+        self.update_edit_title();
+    }
+
     // Do not carry captured activation between authoring and runtime sessions.
     pub(crate) fn clear_panel_interactions(&mut self) {
+        let _ = self.finish_lighting_color_drag(false);
+        self.inspected_node = None;
+        self.play_tree_scroll = 0;
+        if let Some(previous) = self.play_inspector_return.take() {
+            self.inspector = previous;
+        }
+        self.panel_cache = None;
         self.authoring.preview_seek = None;
         if let Some(panels) = &mut self.panels {
-            panels.focus.cancel();
+            panels.invalidate_presentation();
             if panels.hierarchy_search.take().is_some() {
                 self.tree_scroll = 0;
                 self.panel_cache = None;
@@ -26,31 +71,48 @@ impl App {
         if let Some(draft) = &self.retarget_draft {
             return Ok(draft.document.clone());
         }
-        if self.play.playing.is_some() {
-            Ok(self
-                .authoring
-                .history
-                .as_ref()
-                .ok_or("missing history")?
+        if self.play.playing.is_some()
+            && self.active_play_scene == self.startup_scene_rel
+            && let Some(history) = &self.authoring.history
+            && history
                 .current()
-                .clone())
-        } else {
-            Ok(self.authoring_document()?)
+                .objects
+                .iter()
+                .map(|o| &o.id)
+                .eq(self.object_ids.iter())
+        {
+            let mut document = history.current().clone();
+            for (object, &node) in document.objects.iter_mut().zip(&self.instances) {
+                object.active = self.scene.active_self(node)?;
+                self.scene.name(node)?.clone_into(&mut object.name);
+            }
+            return Ok(document);
         }
+        // After a transition the undo history intentionally still owns the
+        // starting scene. Its indices and component names cannot identify the
+        // new graph. Capture the active graph without changing that history.
+        Ok(self.authoring_document()?)
     }
 
     pub(crate) fn panel_target(
         &mut self,
         point: Vec2,
     ) -> Result<Option<panels::Action>, Box<dyn std::error::Error>> {
-        let document = self.panel_document()?;
-        let Some(panels) = &mut self.panels else {
+        let Some(panels) = &self.panels else {
             return Ok(None);
         };
-        if !panels
-            .focus
-            .matches_context(&document, self.selected, self.inspector)
-        {
+        let context_matches =
+            if self.play.playing.is_some() && self.inspector == InspectorMode::Profiler {
+                panels
+                    .focus
+                    .matches_play_tree(&self.object_ids, self.inspected_index())
+            } else {
+                panels
+                    .focus
+                    .matches_context(&self.panel_document()?, self.selected, self.inspector)
+            };
+        let panels = self.panels.as_mut().ok_or("missing panels")?;
+        if !context_matches {
             panels.focus.cancel();
             self.panel_cache = None;
             return Ok(None);
@@ -67,6 +129,9 @@ impl App {
             return Ok(Some(panels::Action::PreviewPhase(f64::from(
                 ((point.x - rect[0]) / rect[2]).clamp(0., 1.),
             ))));
+        }
+        if let Some(action) = panels.lighting_color_drag_target(action, point)? {
+            return Ok(Some(action));
         }
         Ok(action)
     }
@@ -183,10 +248,22 @@ impl App {
             self.model_relink_key(key, text);
             Ok(())
         } else if self.field.is_some() {
-            self.field_key(key, text)
+            match key {
+                KeyCode::F5 => self.panel_action(panels::Action::Save),
+                KeyCode::F6 => self.panel_action(panels::Action::Play),
+                _ => self.field_key(key, text),
+            }
         } else {
             self.edit_key(key)
         }
+    }
+
+    fn toggle_fullscreen(&mut self) {
+        let Some(window) = &self.window else {
+            return;
+        };
+        let fullscreen = window.fullscreen().is_none();
+        window.set_fullscreen(fullscreen.then_some(winit::window::Fullscreen::Borderless(None)));
     }
 
     #[expect(
@@ -194,6 +271,13 @@ impl App {
         reason = "predates the function-size ratchet (docs/PLAN.md R1)"
     )]
     pub(crate) fn edit_key(&mut self, key: KeyCode) -> Result<(), Box<dyn std::error::Error>> {
+        if key == KeyCode::Escape && self.model_import_error.take().is_some() {
+            self.panel_cache = None;
+            return Ok(());
+        }
+        if self.inserting_model() && matches!(key, KeyCode::F9 | KeyCode::F5) {
+            return Err("finish importing the model before saving or reloading".into());
+        }
         if self.retarget_draft.is_some() {
             if key == KeyCode::Escape {
                 self.cancel_retarget();
@@ -202,6 +286,10 @@ impl App {
             return Err("apply or cancel the retarget profile edit first".into());
         }
         if self.standalone {
+            return Ok(());
+        }
+        if key == KeyCode::PrintScreen {
+            self.request_screenshot();
             return Ok(());
         }
         if self.trace.enabled {
@@ -266,20 +354,20 @@ impl App {
             return self.focus_displayed_model();
         }
         if key == KeyCode::F3 {
-            self.inspector = if self.inspector == InspectorMode::Profiler {
-                InspectorMode::Transform
-            } else {
-                InspectorMode::Profiler
-            };
-            self.field = None;
-            self.panel_cache = None;
+            self.toggle_profiler();
             return Ok(());
         }
         if key == KeyCode::F6 {
+            if self.play.playing.is_none() {
+                super::decals::validate_scene(&self.scene)?;
+            }
             return self.toggle_play();
         }
         if self.play.playing.is_some() {
             return Ok(());
+        }
+        if key == KeyCode::KeyU && !self.modifiers.control_key() && !self.modifiers.super_key() {
+            return self.panel_action(panels::Action::GameUi(ui_design::Command::Toggle));
         }
         if self.handle_selection_and_gizmo_shortcut(key)? {
             return Ok(());
@@ -291,9 +379,16 @@ impl App {
             KeyCode::F9 if self.inspector == InspectorMode::ImportSettings => {
                 return self.open_audio_settings();
             }
-            KeyCode::F5 => return self.save_authoring(),
+            KeyCode::F5 => {
+                super::decals::validate_scene(&self.scene)?;
+                return self.save_authoring();
+            }
             KeyCode::F9 => return self.load_authoring(),
             KeyCode::F11 => return self.recover_autosave(),
+            KeyCode::F12 => {
+                self.toggle_fullscreen();
+                return Ok(());
+            }
             _ => {}
         }
         if key == KeyCode::Escape {
@@ -311,13 +406,6 @@ impl App {
         if node.is_none() && key != KeyCode::KeyD {
             return Ok(());
         }
-        let mut local = node
-            .map(|node| self.scene.local(node))
-            .transpose()?
-            .unwrap_or(Transform {
-                translation: Vec3::new(0.0, 0.0, 0.5),
-                ..Transform::default()
-            });
         match key {
             KeyCode::KeyG => {
                 let node = node.ok_or("missing selected node")?;
@@ -354,6 +442,10 @@ impl App {
                     && let Some(node) = node
                     && self.scene.component::<SceneMaterial>(node)?.is_none()
                     && self.scene.component::<DirectionalLight>(node)?.is_none()
+                    && self
+                        .scene
+                        .component::<voxy_scene::FogVolume>(node)?
+                        .is_none()
                 {
                     self.scene
                         .insert_component(node, SceneMaterial::default())?;
@@ -364,7 +456,19 @@ impl App {
             KeyCode::KeyL => {
                 let node = node.ok_or("missing selected node")?;
                 if self.scene.component::<DirectionalLight>(node)?.is_some() {
+                    if self
+                        .scene
+                        .component::<crate::DirectionalShadow>(node)?
+                        .is_some()
+                    {
+                        return Err(
+                            "remove the shadow map in Lighting before removing this light".into(),
+                        );
+                    }
                     self.scene.remove_component::<DirectionalLight>(node)?;
+                    if self.inspector == InspectorMode::Lighting {
+                        self.inspector = InspectorMode::Transform;
+                    }
                 } else {
                     self.scene
                         .insert_component(node, DirectionalLight::default())?;
@@ -440,66 +544,7 @@ impl App {
                     self.reload.insert(next);
                 }
             }
-            KeyCode::KeyD => {
-                if !self.instances.is_empty() && self.selected_subtree_duplicate_needed()? {
-                    return self.duplicate_selected_subtrees();
-                }
-                if self.instances.len() >= scene_limits::OBJECTS {
-                    return Ok(());
-                }
-                if node.is_some() {
-                    local.translation.x += 0.15;
-                }
-                let next = self
-                    .authoring
-                    .next_object_id
-                    .checked_add(1)
-                    .ok_or("object identity exhausted")?;
-                let parent = node
-                    .map(|node| self.scene.parent(node))
-                    .transpose()?
-                    .flatten();
-                let duplicate = self.scene.spawn(parent, local)?;
-                let model = node
-                    .and_then(|node| self.scene.component::<ModelInstance>(node).ok().flatten())
-                    .map(|model| model.asset.clone())
-                    .or_else(|| {
-                        if node.is_none() {
-                            self.id.clone().or_else(|| self.available.first().cloned())
-                        } else {
-                            None
-                        }
-                    });
-                let is_model = model.is_some();
-                if let Some(asset) = model {
-                    self.scene
-                        .insert_component(duplicate, ModelInstance { asset })?;
-                }
-                if let Some(source) = node {
-                    self.authoring
-                        .authoring_project
-                        .registry
-                        .copy_registered_components(&mut self.scene, source, duplicate)?;
-                    self.scene
-                        .set_active(duplicate, self.scene.active_self(source)?)?;
-                }
-                self.scene.set_name(
-                    duplicate,
-                    format!(
-                        "{} {}",
-                        if is_model { "Model" } else { "Object" },
-                        self.authoring.next_object_id + 1
-                    ),
-                )?;
-                self.instances.push(duplicate);
-                self.object_ids.push(ObjectId(format!(
-                    "{}-{}",
-                    if is_model { "model" } else { "object" },
-                    self.authoring.next_object_id
-                )));
-                self.authoring.next_object_id = next;
-                self.select_only(self.instances.len() - 1);
-            }
+            KeyCode::KeyD => return self.duplicate_or_create(node),
             KeyCode::Delete | KeyCode::Backspace => {
                 return self.delete_selected_subtrees();
             }
@@ -525,6 +570,15 @@ impl App {
         &mut self,
         action: panels::Action,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        if self.play.playing.is_some()
+            && let panels::Action::Select(index) = action
+        {
+            if self.inspector == InspectorMode::Profiler {
+                self.inspected_node = self.instances.get(index).copied();
+                self.panel_cache = None;
+            }
+            return Ok(());
+        }
         if action == panels::Action::RunBuiltGame {
             self.run_built_game();
             return Ok(());
@@ -561,7 +615,34 @@ impl App {
         {
             return Err("apply or cancel the retarget profile edit first".into());
         }
-        self.finish_drag(false)?;
+        if self.designing_ui()
+            && let Some((index, _)) = &self.field
+        {
+            if action == panels::Action::Field(*index) {
+                return Ok(());
+            }
+            self.commit_ui_field()?;
+        }
+        if matches!(action, panels::Action::Save | panels::Action::Play) {
+            if self.model_relink_draft.is_some() {
+                return Err("Finish or cancel source relinking before continuing".into());
+            }
+            // Enter and the project commands share field validation. Never clear
+            // an invalid value or start Play with the previous transform.
+            if self
+                .field
+                .as_ref()
+                .is_some_and(|(_, text)| !text.is_empty())
+            {
+                self.field_key(KeyCode::Enter, None)?;
+                if self.field.is_some() {
+                    return Err("Finish the inspector edit before continuing".into());
+                }
+            }
+        }
+        if !matches!(action, panels::Action::LightingColorDrag(..)) {
+            self.finish_drag(false)?;
+        }
         self.trace.pending = true;
         self.trace.last_outcome = None;
         self.field = None;
@@ -580,9 +661,7 @@ impl App {
         ) {
             self.follow_pick = None;
         }
-        if self.play.playing.is_some()
-            && !matches!(action, panels::Action::Play | panels::Action::Profiler)
-        {
+        if self.play.playing.is_some() && !action.enabled_during_play() {
             return Ok(());
         }
         if let Some(panels) = &mut self.panels {
@@ -597,8 +676,13 @@ impl App {
                 self.panel_cache = None;
             }
         }
+        if let Some(result) = self.panel_lighting_action(action) {
+            return result;
+        }
         match action {
             panels::Action::SearchHierarchy => Ok(()),
+            panels::Action::GameUi(command) => self.ui_command(command),
+            panels::Action::Tool(tool) => self.project_tool(tool),
             panels::Action::FollowCamera(token) => {
                 self.begin_target_pick(PickPurpose::FollowCamera, token, true)
             }
@@ -630,6 +714,7 @@ impl App {
                 }
                 Ok(())
             }
+            panels::Action::Field(index) if self.designing_ui() => self.begin_ui_field(index),
             panels::Action::Field(index) => {
                 if matches!(self.inspector, InspectorMode::Components(_)) {
                     let document = self.panel_document()?;
@@ -659,6 +744,17 @@ impl App {
             panels::Action::MarkerDelete(index, token) => {
                 self.edit_animation_marker(Some(index), token)
             }
+            panels::Action::FirstObject if !self.instances.is_empty() => Ok(()),
+            panels::Action::FirstObject if self.build.project.is_none() => {
+                self.edit_key(KeyCode::KeyD)
+            }
+            panels::Action::FirstObject | panels::Action::AddCube => self
+                .add_model(prefab_authoring::model_insertion::ModelInput::Cube)
+                .map_err(Into::into),
+            panels::Action::AddDecal => self.add_decal(),
+            panels::Action::TriggerDecal => self.toggle_trigger_decal(),
+            #[cfg(feature = "project-browser")]
+            panels::Action::ImportModel => self.choose_model(),
             panels::Action::Duplicate => self.edit_key(KeyCode::KeyD),
             panels::Action::Delete => self.edit_key(KeyCode::Delete),
             panels::Action::RecoverAutosave => self.recover_autosave(),
@@ -785,9 +881,14 @@ impl App {
             panels::Action::AudioSource => self.toggle_audio_source(),
             panels::Action::AudioListener => self.toggle_audio_listener(),
             panels::Action::AudioBus => self.toggle_audio_bus(),
+            panels::Action::AudioReverb => self.toggle_audio_reverb(),
+            panels::Action::AudioCone => self.toggle_audio_cone(),
             panels::Action::AudioSettingsLoad => self.open_audio_settings(),
             panels::Action::AudioSettingsSave => self.save_audio_settings(),
             panels::Action::ColorPreset(slot) => self.apply_color_preset(slot),
+            panels::Action::LightingColorSlider(_) | panels::Action::LightingColorDrag(..) => {
+                Ok(())
+            }
             panels::Action::LocomotionToggle => self.toggle_locomotion_fsm(),
             panels::Action::ClipPick(index) => self.open_clip_picker(index),
             panels::Action::RetargetBones(index) => self.open_retarget_bones(index),
@@ -845,15 +946,11 @@ impl App {
                 Ok(())
             }
             panels::Action::Profiler => {
-                self.inspector = if self.inspector == InspectorMode::Profiler {
-                    InspectorMode::Transform
-                } else {
-                    InspectorMode::Profiler
-                };
-                self.field = None;
-                self.panel_cache = None;
+                self.toggle_profiler();
                 Ok(())
             }
+            panels::Action::PausePlay => self.set_play_paused(!self.play_paused),
+            panels::Action::StepPlay => self.step_paused_play(),
             panels::Action::RegistryToggle(token) => self.toggle_registered_component(token),
             panels::Action::RegistryFields(token) => self.open_registered_component_fields(token),
             panels::Action::RegistryPage(forward) => {
@@ -958,6 +1055,9 @@ impl App {
         key: KeyCode,
         text: Option<&str>,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        if self.designing_ui() && self.field.is_some() {
+            return self.ui_field_key(key, text);
+        }
         if key == KeyCode::Escape {
             self.field = None;
             return Ok(());
@@ -982,6 +1082,10 @@ impl App {
         if matches!(key, KeyCode::Enter | KeyCode::NumpadEnter) {
             self.trace.pending = true;
             self.trace.last_outcome = None;
+            if self.inspector == InspectorMode::Lighting {
+                let (index, value) = (*index, value.clone());
+                return self.edit_light_field(index, &value);
+            }
             if self.inspector == InspectorMode::Audio && matches!(*index, 6 | 7) {
                 let node = *self
                     .instances
@@ -1100,32 +1204,32 @@ impl App {
                     return Ok(());
                 }
             }
-            let value: f32 = value.parse()?;
-            if !value.is_finite() {
-                return Err("property must be finite".into());
-            }
             let node = *self
                 .instances
                 .get(self.selected)
                 .ok_or("missing selected node")?;
-            if self.inspector == InspectorMode::Mixer {
-                let mut bus = self
+            if self.inspector == InspectorMode::Material
+                && let Some(fog) = self
                     .scene
-                    .component::<voxy_gameplay::AudioBus>(node)?
+                    .component::<voxy_scene::FogVolume>(node)?
                     .copied()
-                    .ok_or("selected object has no audio bus")?;
-                match *index {
-                    0 if value.fract().abs() < f32::EPSILON && (0.0..=15.0).contains(&value) => {
-                        bus.bus = value.to_string().parse()?;
-                    }
-                    1 => bus.gain = value,
-                    _ => return Err("audio mixer requires bus 0..15".into()),
-                }
-                if !bus.valid() {
-                    return Err("audio bus gain must be 0..1".into());
-                }
-                self.scene.insert_component(node, bus)?;
+                && self.scene.component::<SceneMaterial>(node)?.is_none()
+            {
+                let fog = crate::fog_fields::edit(fog, *index, value)?;
+                fog.world_bounds(self.scene.world_matrix(node)?)?;
+                self.scene.insert_component(node, fog)?;
                 self.commit_authoring()?;
+                self.field = None;
+                return Ok(());
+            }
+            let value: f32 = value.parse()?;
+            if !value.is_finite() {
+                return Err("property must be finite".into());
+            }
+            if self.inspector == InspectorMode::Mixer {
+                let field_index = *index;
+                let field_value = value;
+                self.edit_audio_mixer_field(node, field_index, field_value)?;
                 self.field = None;
                 return Ok(());
             }

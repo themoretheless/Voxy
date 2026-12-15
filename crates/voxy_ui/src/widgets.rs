@@ -279,6 +279,71 @@ impl Slider {
     }
 }
 
+/// Read-only progress state in a validated `[min, max]` range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ProgressBar {
+    value: f32,
+    min: f32,
+    max: f32,
+    enabled: bool,
+}
+
+impl ProgressBar {
+    /// # Errors
+    /// Rejects nonfinite/inverted ranges and an out-of-range value.
+    pub fn new(value: f32, min: f32, max: f32, enabled: bool) -> Result<Self, UiError> {
+        let bar = Self {
+            value,
+            min,
+            max,
+            enabled,
+        };
+        if bar.value.is_finite()
+            && bar.min.is_finite()
+            && bar.max.is_finite()
+            && bar.min < bar.max
+            && (bar.min..=bar.max).contains(&bar.value)
+        {
+            Ok(bar)
+        } else {
+            Err(UiError::InvalidValue)
+        }
+    }
+
+    #[must_use]
+    pub fn value(&self) -> f32 {
+        self.value
+    }
+
+    #[must_use]
+    pub fn fraction(&self) -> f32 {
+        ((self.value - self.min) / (self.max - self.min)).clamp(0.0, 1.0)
+    }
+
+    /// # Errors
+    /// Rejects nonfinite or out-of-range values without changing the old value.
+    pub fn set_value(&mut self, value: f32) -> Result<(), UiError> {
+        if !value.is_finite() || !(self.min..=self.max).contains(&value) {
+            return Err(UiError::InvalidValue);
+        }
+        self.value = value;
+        Ok(())
+    }
+
+    pub fn set_enabled(&mut self, enabled: bool) {
+        self.enabled = enabled;
+    }
+
+    #[must_use]
+    pub fn state(&self) -> WidgetState {
+        if self.enabled {
+            WidgetState::Normal
+        } else {
+            WidgetState::Disabled
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextInput {
     text: String,
@@ -286,6 +351,8 @@ pub struct TextInput {
     anchor: usize,
     max_bytes: usize,
     enabled: bool,
+    history: Vec<(String, usize, usize)>,
+    redo: Vec<(String, usize, usize)>,
 }
 
 impl TextInput {
@@ -297,7 +364,25 @@ impl TextInput {
             anchor: 0,
             max_bytes: max_bytes.max(1),
             enabled: true,
+            history: Vec::new(),
+            redo: Vec::new(),
         }
+    }
+
+    /// Update the byte budget without discarding the current selection.
+    /// # Errors
+    /// Leaves the field untouched if the current value would no longer fit.
+    pub fn set_max_bytes(&mut self, max_bytes: usize) -> Result<(), UiError> {
+        if max_bytes == 0 || self.text.len() > max_bytes {
+            return Err(UiError::Capacity);
+        }
+        if max_bytes < self.max_bytes {
+            // Undo/redo must never reintroduce text that exceeds the new limit.
+            self.history.retain(|old| old.0.len() <= max_bytes);
+            self.redo.retain(|old| old.0.len() <= max_bytes);
+        }
+        self.max_bytes = max_bytes;
+        Ok(())
     }
 
     #[must_use]
@@ -321,9 +406,67 @@ impl TextInput {
         })
     }
 
+    /// Sets both UTF-8 byte positions together, preserving the selection direction.
+    pub fn set_selection(&mut self, anchor: usize, cursor: usize) -> bool {
+        if !self.enabled
+            || !self.text.is_char_boundary(anchor)
+            || !self.text.is_char_boundary(cursor)
+        {
+            return false;
+        }
+        self.anchor = anchor;
+        self.cursor = cursor;
+        true
+    }
+
     #[must_use]
     pub fn selected_text(&self) -> Option<&str> {
         self.selection().map(|(start, end)| &self.text[start..end])
+    }
+
+    fn snapshot(&self) -> (String, usize, usize) {
+        (self.text.clone(), self.cursor, self.anchor)
+    }
+
+    fn push_history(&mut self) {
+        if self.history.len() >= 64 {
+            self.history.remove(0);
+        }
+        self.history.push(self.snapshot());
+        self.redo.clear();
+    }
+
+    fn restore(&mut self, snapshot: (String, usize, usize)) -> bool {
+        self.text = snapshot.0;
+        self.cursor = snapshot.1;
+        self.anchor = snapshot.2;
+        true
+    }
+
+    /// Reverts the last text edit, returning whether anything changed.
+    pub fn undo(&mut self) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let Some(previous) = self.history.pop() else {
+            return false;
+        };
+        let current = self.snapshot();
+        self.redo.push(current);
+        self.restore(previous)
+    }
+
+    /// Reapplies the last undone text edit, returning whether anything changed.
+    pub fn redo(&mut self) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        let Some(next) = self.redo.pop() else {
+            return false;
+        };
+        let current = self.snapshot();
+        self.history.push(current);
+        self.restore(next)
     }
 
     pub fn set_enabled(&mut self, enabled: bool) {
@@ -367,6 +510,7 @@ impl TextInput {
         if new_len > self.max_bytes {
             return Err(UiError::Capacity);
         }
+        self.push_history();
         self.text.replace_range(start..end, value);
         self.cursor = start + value.len();
         self.anchor = self.cursor;
@@ -379,6 +523,7 @@ impl TextInput {
             return false;
         }
         if let Some((start, end)) = self.selection() {
+            self.push_history();
             self.text.replace_range(start..end, "");
             self.cursor = start;
             self.anchor = start;
@@ -387,6 +532,7 @@ impl TextInput {
         let Some(previous) = self.text[..self.cursor].char_indices().next_back() else {
             return false;
         };
+        self.push_history();
         self.text.replace_range(previous.0..self.cursor, "");
         self.cursor = previous.0;
         self.anchor = self.cursor;
@@ -399,6 +545,7 @@ impl TextInput {
             return false;
         }
         if let Some((start, end)) = self.selection() {
+            self.push_history();
             self.text.replace_range(start..end, "");
             self.cursor = start;
             self.anchor = start;
@@ -407,9 +554,140 @@ impl TextInput {
         let Some(next) = self.text[self.cursor..].chars().next() else {
             return false;
         };
+        self.push_history();
         self.text
             .replace_range(self.cursor..self.cursor + next.len_utf8(), "");
         true
+    }
+
+    /// Deletes the selection or the previous word.
+    pub fn delete_word_left(&mut self) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        if let Some((start, end)) = self.selection() {
+            self.push_history();
+            self.text.replace_range(start..end, "");
+            self.cursor = start;
+            self.anchor = start;
+            return true;
+        }
+        let mut start = self.cursor;
+        while let Some((index, character)) = self.text[..start].char_indices().next_back() {
+            if !character.is_whitespace() {
+                break;
+            }
+            start = index;
+        }
+        while let Some((index, character)) = self.text[..start].char_indices().next_back() {
+            if character.is_whitespace() {
+                break;
+            }
+            start = index;
+        }
+        if start == self.cursor {
+            return false;
+        }
+        self.push_history();
+        self.text.replace_range(start..self.cursor, "");
+        self.cursor = start;
+        self.anchor = start;
+        true
+    }
+
+    /// Deletes the selection or the next word.
+    pub fn delete_word_right(&mut self) -> bool {
+        if !self.enabled {
+            return false;
+        }
+        if let Some((start, end)) = self.selection() {
+            self.push_history();
+            self.text.replace_range(start..end, "");
+            self.cursor = start;
+            self.anchor = start;
+            return true;
+        }
+        let mut end = self.cursor;
+        while let Some(character) = self.text[end..].chars().next() {
+            if !character.is_whitespace() {
+                break;
+            }
+            end += character.len_utf8();
+        }
+        while let Some(character) = self.text[end..].chars().next() {
+            if character.is_whitespace() {
+                break;
+            }
+            end += character.len_utf8();
+        }
+        if end == self.cursor {
+            return false;
+        }
+        self.push_history();
+        self.text.replace_range(self.cursor..end, "");
+        true
+    }
+
+    /// Cuts the current selection, returning the removed text.
+    pub fn cut(&mut self) -> Option<String> {
+        if !self.enabled {
+            return None;
+        }
+        let (start, end) = self.selection()?;
+        let text = self.text[start..end].to_owned();
+        self.push_history();
+        self.text.replace_range(start..end, "");
+        self.cursor = start;
+        self.anchor = start;
+        Some(text)
+    }
+
+    /// Moves the cursor by one word to the left; `select` extends the selection.
+    pub fn move_word_left(&mut self, select: bool) {
+        if !self.enabled {
+            return;
+        }
+        let mut start = self.cursor;
+        while let Some((index, character)) = self.text[..start].char_indices().next_back() {
+            if !character.is_whitespace() {
+                break;
+            }
+            start = index;
+        }
+        while let Some((index, character)) = self.text[..start].char_indices().next_back() {
+            if character.is_whitespace() {
+                break;
+            }
+            start = index;
+        }
+        self.cursor = start;
+        if !select {
+            self.anchor = start;
+        }
+    }
+
+    /// Moves the cursor by one word to the right; `select` extends the selection.
+    pub fn move_word_right(&mut self, select: bool) {
+        if !self.enabled {
+            return;
+        }
+        let mut end = self.cursor;
+        while let Some(character) = self.text[end..].chars().next() {
+            if !character.is_whitespace() {
+                break;
+            }
+            end += character.len_utf8();
+        }
+        while let Some(character) = self.text[end..].chars().next() {
+            if character.is_whitespace() {
+                break;
+            }
+            end += character.len_utf8();
+        }
+        self.cursor = end;
+        if !select {
+            self.anchor = end;
+        }
     }
 
     /// Moves the cursor by one character; `select` extends the selection.
@@ -474,6 +752,9 @@ impl TextInput {
     }
 
     pub fn clear(&mut self) {
+        if !self.text.is_empty() {
+            self.push_history();
+        }
         self.text.clear();
         self.cursor = 0;
         self.anchor = 0;
@@ -566,5 +847,66 @@ mod tests {
         assert_eq!(input.insert("9"), Err(UiError::Capacity));
         input.clear();
         assert_eq!(input.cursor(), 0);
+    }
+
+    #[test]
+    fn progress_bar_validates_and_clamps_fraction() {
+        let mut bar = ProgressBar::new(5.0, 0.0, 10.0, true).unwrap();
+        assert!((bar.fraction() - 0.5).abs() < f32::EPSILON);
+        assert_eq!(bar.set_value(11.0), Err(UiError::InvalidValue));
+        assert_eq!(bar.value(), 5.0);
+        bar.set_value(10.0).unwrap();
+        assert!((bar.fraction() - 1.0).abs() < f32::EPSILON);
+        bar.set_enabled(false);
+        assert_eq!(bar.state(), WidgetState::Disabled);
+        assert!(ProgressBar::new(1.0, 0.0, 0.0, true).is_err());
+    }
+    #[test]
+    fn text_input_cut_removes_selection() {
+        let mut input = TextInput::new(32);
+        input.set_text("abcd").unwrap();
+        input.select_all();
+        assert_eq!(input.cut().as_deref(), Some("abcd"));
+        assert_eq!(input.text(), "");
+        assert_eq!(input.cut(), None);
+    }
+    #[test]
+    fn text_input_deletes_words_on_both_sides() {
+        let mut input = TextInput::new(64);
+        input.set_text("alpha beta  gamma").unwrap();
+        assert!(input.delete_word_left());
+        assert_eq!(input.text(), "alpha beta  ");
+        input.home(false);
+        assert!(input.delete_word_right());
+        assert_eq!(input.text(), " beta  ");
+    }
+    #[test]
+    fn text_input_undo_redo_restores_edits_and_cursor() {
+        let mut input = TextInput::new(32);
+        input.set_text("ab").unwrap();
+        input.insert("c").unwrap();
+        assert_eq!(input.text(), "abc");
+        assert!(input.undo());
+        assert_eq!(input.text(), "ab");
+        assert!(input.redo());
+        assert_eq!(input.text(), "abc");
+        input.select_all();
+        input.cut();
+        assert!(input.undo());
+        assert_eq!(input.text(), "abc");
+        assert!(input.redo());
+        assert_eq!(input.text(), "");
+    }
+    #[test]
+    fn text_input_moves_by_words() {
+        let mut input = TextInput::new(64);
+        input.set_text("alpha beta gamma").unwrap();
+        input.move_word_left(false);
+        assert_eq!(input.cursor(), 11);
+        input.move_word_left(false);
+        assert_eq!(input.cursor(), 6);
+        input.move_word_right(true);
+        assert_eq!(input.cursor(), 10);
+        assert_eq!(input.selected_text(), Some("beta"));
     }
 }

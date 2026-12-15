@@ -1,0 +1,55 @@
+{
+  "game": "atelier",
+  "app": "dev.voxy.game.gc5fc6c6c6543b44bd80f.replay",
+  "apk_sha256": "73ac29e6c1e8137b5cbca7526e44dad109fc8c9fe02ab0af61a569659cee8e1a",
+  "game_sha256": "c5fc6c6c6543b44bd80f61604be9046fdac4a3494d34cf0a714f7dd0c2f506e8",
+  "api": "35",
+  "abi": "arm64-v8a",
+  "model": "sdk_gphone64_arm64",
+  "live": false,
+  "emulator": true,
+  "smoke": false,
+  "start": {
+    "audio_samples": 177600,
+    "event": "presented",
+    "failure": null,
+    "focused": true,
+    "frames": 3,
+    "hud": [
+      44,
+      44,
+      992,
+      2186
+    ],
+    "observation": null,
+    "on_resume": null,
+    "pid": 23311,
+    "restored": null,
+    "save_failed": false,
+    "scene": "main.scene.json",
+    "size": [
+      1080,
+      2340
+    ],
+    "starts": 1,
+    "tick": 111,
+    "touch_history": [],
+    "touches": 0,
+    "transitions": 4
+  },
+  "capture": {
+    "size": [
+      1080,
+      2340
+    ],
+    "center_colors": 537,
+    "blank_reads": 0,
+    "raw_sha256": "5720cb55b7b0d6f22a776f6205eb40f9237d9073f6c0d9d511ffde7a76fb8882",
+    "png_sha256": "2a091475640b6efa5d450afe7a93c9ac7a8cbcf32882a251052f9bd60cc9e1fc"
+  },
+  "replay": {
+    "observations": 19,
+    "sample_sha256": "d24d2e5dc5943a3f54d09d4d617bac39c82b881829602e0b3444d84c922545bf",
+    "equal": true
+  }
+}

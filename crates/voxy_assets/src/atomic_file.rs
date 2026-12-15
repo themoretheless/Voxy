@@ -67,15 +67,17 @@ fn save_file(
         ".voxy-authoring-{}-{serial}.tmp",
         std::process::id()
     ));
-    let mut file = std::fs::OpenOptions::new()
+    let file = std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&temporary)
         .map_err(AtomicSaveError::Io)?;
     let result = (|| {
-        file.write_all(bytes)?;
-        file.sync_all()?;
-        drop(file);
+        {
+            let mut file = file;
+            file.write_all(bytes)?;
+            file.sync_all()?;
+        }
         if replace {
             std::fs::rename(&temporary, path)?;
         } else {
@@ -162,5 +164,22 @@ mod tests {
         assert!(directory.is_dir());
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
         std::fs::remove_dir_all(root).unwrap();
+    }
+}
+
+/// Try to exclude other writers until the caller closes the file.
+/// Android's std File::try_lock returns Unsupported in the pinned toolchain.
+///
+/// # Errors
+/// Propagates contention and OS failures. No write proceeds without a lock.
+pub fn try_lock_exclusive(file: &std::fs::File) -> std::io::Result<()> {
+    #[cfg(target_os = "android")]
+    {
+        rustix::fs::flock(file, rustix::fs::FlockOperation::NonBlockingLockExclusive)
+            .map_err(Into::into)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        file.try_lock().map_err(Into::into)
     }
 }

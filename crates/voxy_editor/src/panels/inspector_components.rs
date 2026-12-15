@@ -69,6 +69,35 @@ fn retarget_field_label(path: &str) -> Option<String> {
         .then(|| format!("Pair {pair}: {label}"))
 }
 
+// Keep decal authoring names readable in the generic Components inspector.
+fn decal_member_label(path: &str) -> Option<&'static str> {
+    Some(match path {
+        "/size/0" => "Size X",
+        "/size/1" => "Size Y",
+        "/color/0" => "Color R",
+        "/color/1" => "Color G",
+        "/color/2" => "Color B",
+        "/color/3" => "Color A",
+        "/lifetime" => "Lifetime (s)",
+        "/fade" => "Fade with lifetime",
+        _ => return None,
+    })
+}
+
+fn decal_field_label(schema: &str, path: &str) -> Option<String> {
+    match schema {
+        "game.decal-3d.v1" => decal_member_label(path).map(str::to_owned),
+        "game.trigger-decal-3d.v1" => {
+            if path == "/despawn_on_exit" {
+                return Some("Despawn on trigger exit".into());
+            }
+            let member = path.strip_prefix("/decal")?;
+            decal_member_label(member).map(|label| format!("Decal {label}"))
+        }
+        _ => None,
+    }
+}
+
 impl Panels {
     #[expect(
         clippy::too_many_arguments,
@@ -121,10 +150,7 @@ impl Panels {
                 |(_, text)| text.into(),
             );
             let overridden = !playing && self.overridden_fields.contains(&index);
-            let label_width: f32 = "Reset"
-                .chars()
-                .map(|character| self.glyphs[&character].0.advance)
-                .sum();
+            let label_width: f32 = self.measure("Reset");
             let button_width = label_width.ceil() + 12.0;
             let bone_choice = self.retarget_draft
                 && member.schema == "editor.model-retarget.v1"
@@ -221,8 +247,13 @@ impl Panels {
                     .then(|| foot_field_label(&member.path))
                     .flatten()
             };
-            let label = if member.schema == crate::navigation_authoring::SCHEMA {
-                crate::navigation_authoring::field_label(&member.path)
+            let decal_label = decal_field_label(&member.schema, &member.path);
+            let navigation_label =
+                crate::navigation_authoring::schema_field_label(&member.schema, &member.path);
+            let label = if let Some(label) = navigation_label {
+                label
+            } else if let Some(label) = decal_label.as_deref() {
+                label
             } else if member.schema == "game.follow-camera.v1" {
                 match member.path.as_str() {
                     "/target" => "Follow target",
@@ -481,12 +512,7 @@ impl Panels {
                 let target = crate::component_collections::item_key(id);
                 let y = 168.0 + row as f32 * 44.0;
                 let reset = !playing && self.collection_resets.contains(&(list.key, target));
-                let reset_width = "Reset"
-                    .chars()
-                    .map(|c| self.glyphs[&c].0.advance)
-                    .sum::<f32>()
-                    .ceil()
-                    + 12.0;
+                let reset_width = self.measure("Reset").ceil() + 12.0;
                 if reset {
                     let rect = [rx + right - reset_width - 4.0, y, reset_width, 18.0];
                     Self::solid(batch, rect, size, [0.18, 0.24, 0.3, 1.0])?;
@@ -639,5 +665,72 @@ impl Panels {
             )?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn navmesh_component_fields_render_human_labels() {
+        let document = SceneDocument::from_json(
+            r#"{"version":1,"objects":[{"id":"nav","parent":null,"name":"Nav","active":true,"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],"components":{"game.nav-polygon.v1":{"vertices":[[0,0,0],[1,0,0],[0,0,1]]},"game.nav-mesh-link.v1":{"from":"a","to":"b","midpoint":[2,0,0.5],"cost":1.5,"bidirectional":true},"game.npc-nav-mesh-destination.v1":{"goal":[1,0,1]}}}]}"#,
+        )
+        .unwrap();
+        let fields = crate::component_fields::fields(&document.objects[0]).unwrap();
+        let pages = fields.len().div_ceil(6);
+        let mut panels = Panels::new().unwrap();
+        let mut captions = Vec::new();
+        for page in 0..pages {
+            panels
+                .build(
+                    &document,
+                    0,
+                    Vec2::new(1280., 800.),
+                    false,
+                    None,
+                    0,
+                    false,
+                    crate::InspectorMode::Components(page),
+                    "Texture: none",
+                    "Prefab",
+                    None,
+                )
+                .unwrap();
+            for (rect, action) in &panels.regions {
+                if matches!(action, Action::Field(_))
+                    && let Some(caption) = panels.labels.borrow().caption(*rect)
+                {
+                    captions.push(caption.to_owned());
+                }
+            }
+        }
+        for label in [
+            "Vertex X",
+            "Vertex Y",
+            "Vertex Z",
+            "From polygon",
+            "To polygon",
+            "Midpoint X",
+            "Midpoint Y",
+            "Midpoint Z",
+            "Link cost",
+            "Bidirectional",
+            "Goal X",
+            "Goal Y",
+            "Goal Z",
+        ] {
+            assert!(
+                captions.iter().any(|caption| caption.contains(label)),
+                "missing {label} in {captions:?}"
+            );
+        }
+        for raw in ["/vertices/", "/from", "/to", "/midpoint/", "/goal/"] {
+            assert!(
+                !captions.iter().any(|caption| caption.contains(raw)),
+                "raw path {raw} leaked in {captions:?}"
+            );
+        }
     }
 }

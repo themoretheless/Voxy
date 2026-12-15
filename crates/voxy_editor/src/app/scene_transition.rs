@@ -172,6 +172,12 @@ impl App {
         self.instances = staged.instances;
         self.object_ids = staged.object_ids;
         self.selected = 0;
+        self.inspected_node = None;
+        self.play_tree_scroll = 0;
+        self.panel_cache = None;
+        if let Some(panels) = &mut self.panels {
+            panels.invalidate_presentation();
+        }
         self.extra_selected.clear();
         if self.standalone {
             self.play.playing = Some(staged.document);
@@ -266,11 +272,12 @@ impl App {
         if let audio_session::AudioStart::Ready(audio) = self.audio.prepare_start(
             &self.scene,
             &self.authoring.authoring_project,
-            self.window.is_some(),
+            self.live_audio_window(),
         )? {
             self.audio.set_play(audio);
         }
-        self.play.player_input = voxy_gameplay::player_input()?;
+        // Held controls and custom bindings belong to the session. Replacing
+        // them here would lose an in-flight key until a second physical press.
         let mut actions = voxy_gameplay::UiActionHandlers::new(&self.scene, 128, 128, 128);
         crate::ui_action_codecs::register_handlers(&mut actions)?;
         if let Some(setup) = &mut self.ui_action_setup {
@@ -283,10 +290,16 @@ impl App {
             setup.configure(&mut self.scene, simulation)?;
             simulation.reset_interpolation(&self.scene)?;
         }
-        let routes = voxy_gameplay::prepare_npc_routes(
+        let routes = voxy_gameplay::prepare_npc_routes_with_resolver(
             &self.scene,
             128,
             &mut voxy_gameplay::SupportQueryBudget::new(65_536)?,
+            |id| {
+                self.object_ids
+                    .iter()
+                    .zip(&self.instances)
+                    .find_map(|(candidate, node)| (candidate == id).then_some(*node))
+            },
         )?;
         for (owner, route) in routes {
             self.scene.insert_component(owner, route)?;
@@ -297,13 +310,26 @@ impl App {
             .then(|| CharacterPhysics::new(&self.scene, 128, 128).with_depenetration(true));
         self.play.angular_motion = Some(voxy_gameplay::AngularMotionBatch::new(&self.scene, 128)?);
         self.play.physics_2d = Some(voxy_gameplay::Scene2dPhysics::build(&self.scene, 256)?);
+        self.play.animation_2d = Some(voxy_gameplay::Scene2dAnimation::build(&self.scene)?);
+        self.play.particles = Some(voxy_gameplay::ParticleSystem::build(&self.scene, 4096)?);
+        self.play.decals = Some(voxy_gameplay::SceneDecals::build(&self.scene)?);
+        self.play.physics_3d = Some(voxy_gameplay::Scene3dPhysics::build_with_joints(
+            &self.scene,
+            512,
+            |id| {
+                self.object_ids
+                    .iter()
+                    .zip(&self.instances)
+                    .find_map(|(candidate, node)| (candidate == id).then_some(*node))
+            },
+        )?);
         self.play.triggers = None;
         self.play.animations.clear();
         self.play.follow_camera = None;
         self.update_follow_camera(0.)?;
         self.play.simulation_time = Instant::now();
         self.active_play_scene = Some(target.clone());
-        Ok(())
+        self.enter_portable_scene(target)
     }
 }
 
@@ -410,6 +436,10 @@ mod tests {
         let proj = write_two_scene_project(&temp.0.join("proj"));
         let mut app = App::from_project(&proj).unwrap();
         let original_doc = app.authoring_document().unwrap();
+        app.select_only(1);
+        app.extra_selected.insert(0);
+        app.camera.orbit(Vec2::new(21., 10.));
+        let original_camera = serde_json::to_value(&app.camera).unwrap();
 
         // Enter Editor Play (F6), then submit an uncached background import (`slow-bg`)
         // right before requesting a transition so `imports.is_busy()` is true during handoff.
@@ -430,6 +460,19 @@ mod tests {
             Some("arena.scene.json")
         );
         assert!(app.resolve_object(&ObjectId("arena-hero".into())).is_some());
+        app.camera.orbit(Vec2::new(-20., -15.));
+        // The Play profiler must not map the names of scene A onto scene B's nodes.
+        app.toggle_profiler();
+        assert_eq!(
+            app.panel_document()
+                .unwrap()
+                .objects
+                .into_iter()
+                .map(|item| item.id)
+                .collect::<Vec<_>>(),
+            app.object_ids,
+        );
+        app.toggle_profiler();
         assert!(app.catalog.snapshot(&AssetId("quad-b".into())).is_some());
         assert!(app.catalog.snapshot(&bg_id).is_some());
 
@@ -448,6 +491,9 @@ mod tests {
         app.toggle_play().unwrap();
         assert!(app.active_play_scene.is_none());
         assert_eq!(app.authoring_document().unwrap(), original_doc);
+        assert_eq!(app.object_ids[app.selected].0, "go-arena");
+        assert_eq!(app.extra_selected, BTreeSet::from([0]));
+        assert_eq!(serde_json::to_value(&app.camera).unwrap(), original_camera);
         app.stop_workers().unwrap();
     }
 

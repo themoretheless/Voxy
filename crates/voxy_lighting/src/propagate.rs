@@ -190,6 +190,9 @@ pub fn build_light_with_scratch(
             }
         }
     }
+    if cancel.is_cancelled() {
+        return Err(LightingError::Cancelled);
+    }
     Ok(LightVolume {
         packed: packed.into_boxed_slice(),
         stamp: input.stamp.clone(),
@@ -245,10 +248,6 @@ pub(crate) fn seed_direct_sky(opaque: &[bool], sky: &mut [u8], check_top_halo: b
 ///
 /// Returns cancellation, invalid budget, unknown block, inconsistent stamp, or propagation budget
 /// failures without publishing a partial volume.
-#[expect(
-    clippy::too_many_lines,
-    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
-)]
 pub fn build_light_with_neighbor_volumes(
     input: &LightingInput,
     neighbor_lights: &[Option<&LightVolume>; 6],
@@ -287,11 +286,74 @@ pub fn build_light_with_neighbor_volumes(
         let check_top_halo = input.neighbors[FaceNeighbor::PosY.index()].is_some();
         seed_direct_sky(&scratch.cells.opaque, &mut scratch.sky, check_top_halo);
     }
+    let has_halo_block_light = seed_neighbor_lights(input, neighbor_lights, scratch)?;
+
+    propagate(
+        &scratch.cells.opaque,
+        &mut scratch.sky,
+        &mut scratch.frontier,
+        &mut scratch.unlit,
+        &mut scratch.queue,
+        budget,
+        cancel,
+        true,
+    )?;
+    if scratch.cells.has_emission || has_halo_block_light {
+        propagate(
+            &scratch.cells.opaque,
+            &mut scratch.cells.emission,
+            &mut scratch.frontier,
+            &mut scratch.unlit,
+            &mut scratch.queue,
+            budget,
+            cancel,
+            false,
+        )?;
+    }
+
+    let mut packed = vec![0_u8; CHUNK_VOLUME];
+    for y in 0..EDGE {
+        let py = (y + 1) * PADDED_EDGE;
+        for z in 0..EDGE {
+            let base_padded = (py + (z + 1)) * PADDED_EDGE + 1;
+            let base_local = EDGE * (z + EDGE * y);
+            let sky_row = &scratch.sky[base_padded..base_padded + EDGE];
+            let block_row = &scratch.cells.emission[base_padded..base_padded + EDGE];
+            let out_row = &mut packed[base_local..base_local + EDGE];
+            for x in 0..EDGE {
+                out_row[x] = (sky_row[x] << 4) | block_row[x];
+            }
+        }
+    }
+    if cancel.is_cancelled() {
+        return Err(LightingError::Cancelled);
+    }
+    Ok(LightVolume {
+        packed: packed.into_boxed_slice(),
+        stamp: input.stamp.clone(),
+    })
+}
+
+fn seed_neighbor_lights(
+    input: &LightingInput,
+    neighbor_lights: &[Option<&LightVolume>; 6],
+    scratch: &mut LightingScratch,
+) -> Result<bool, LightingError> {
     let mut has_halo_block_light = false;
     for face in FaceNeighbor::ALL {
         let Some(vol) = neighbor_lights[face.index()] else {
             continue;
         };
+        // Direction pairs are adjacent in FaceNeighbor, so XOR 1 selects the reverse face.
+        let expected = input.stamp.faces[face.index()];
+        if expected.is_some_and(|revision| revision != vol.stamp.center)
+            || vol.stamp.registry_epoch != input.stamp.registry_epoch
+            || vol.stamp.lighting_epoch != input.stamp.lighting_epoch
+            || vol.stamp.faces[face.index() ^ 1]
+                .is_some_and(|revision| revision != input.stamp.center)
+        {
+            return Err(LightingError::StampMismatch);
+        }
         let (fixed_local, fixed_padded) = match face {
             FaceNeighbor::NegX | FaceNeighbor::NegY | FaceNeighbor::NegZ => (EDGE - 1, 0),
             FaceNeighbor::PosX | FaceNeighbor::PosY | FaceNeighbor::PosZ => (0, PADDED_EDGE - 1),
@@ -333,47 +395,7 @@ pub fn build_light_with_neighbor_volumes(
         }
     }
 
-    propagate(
-        &scratch.cells.opaque,
-        &mut scratch.sky,
-        &mut scratch.frontier,
-        &mut scratch.unlit,
-        &mut scratch.queue,
-        budget,
-        cancel,
-        true,
-    )?;
-    if scratch.cells.has_emission || has_halo_block_light {
-        propagate(
-            &scratch.cells.opaque,
-            &mut scratch.cells.emission,
-            &mut scratch.frontier,
-            &mut scratch.unlit,
-            &mut scratch.queue,
-            budget,
-            cancel,
-            false,
-        )?;
-    }
-
-    let mut packed = vec![0_u8; CHUNK_VOLUME];
-    for y in 0..EDGE {
-        let py = (y + 1) * PADDED_EDGE;
-        for z in 0..EDGE {
-            let base_padded = (py + (z + 1)) * PADDED_EDGE + 1;
-            let base_local = EDGE * (z + EDGE * y);
-            let sky_row = &scratch.sky[base_padded..base_padded + EDGE];
-            let block_row = &scratch.cells.emission[base_padded..base_padded + EDGE];
-            let out_row = &mut packed[base_local..base_local + EDGE];
-            for x in 0..EDGE {
-                out_row[x] = (sky_row[x] << 4) | block_row[x];
-            }
-        }
-    }
-    Ok(LightVolume {
-        packed: packed.into_boxed_slice(),
-        stamp: input.stamp.clone(),
-    })
+    Ok(has_halo_block_light)
 }
 
 /// Face neighbors of a padded cell in relaxation order with the light each would receive.
@@ -443,6 +465,9 @@ fn propagate(
     // neighbors are already at least as bright would be popped and discarded, so it
     // is charged to the step budget directly instead; the queue order and therefore
     // the number of effective steps are unchanged.
+    if cancel.is_cancelled() {
+        return Err(LightingError::Cancelled);
+    }
     frontier_flags_into(opaque, light, preserve_direct_down, frontier, unlit);
     queue.clear();
     let mut steps = 0_usize;

@@ -1,0 +1,138 @@
+{
+  "host": "Linux-6.8.0-117-generic-aarch64-with-glibc2.36",
+  "target": "linux",
+  "verified": true,
+  "executed": true,
+  "artifacts": {
+    "Voxy": {
+      "files": {
+        "Getting started.md": "7addcb25475c740f6379f547ce1af8df8d737363bcf08cb6e7cb80f6ac1406c8",
+        "Third party notices.txt": "a39363353c725f2dc91981a268c38a3824a047c0ede47e1d76fab5276e0737d0",
+        "reference-3d-action-LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "reference-interactive-scene-LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "reference-voxel-destruction-LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "voxy_editor": "d7fa77d164d1dd41f65220cd4cba2e277eccd1ce5402787b59ece3f46a65fa6f",
+        "voxy_game": "86e75d148642345503ffb8ed9bb78245ae8cae32633a3a958b67192ff8e62cad",
+        "voxy_player": "fc28722fc555a627e97861ad878629555f03d68a1cac2467700eb9700029deb7",
+        "voxy_qualify": "51f994873e00b8c5461c75998615e6f50fe668fbd9ccd6df07df2948534c3b91",
+        "voxy_server": "675a0bd83f5870a284b6868478ef83a0fa66cd365b41eb6ed626cddc6db97ad3"
+      },
+      "zip_sha256": "ed439fca73992cb82600a4419dc6a908c063415eaa3eb0d8d3ea17b17018ea10"
+    },
+    "Sky Relay": {
+      "files": {
+        "LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "Third party notices.txt": "a39363353c725f2dc91981a268c38a3824a047c0ede47e1d76fab5276e0737d0",
+        "game.vpak": "95f7f5bf80163525d87e1cdd9717194a1adf714551ee4951f3726b4315b79e89",
+        "voxy_player": "fc28722fc555a627e97861ad878629555f03d68a1cac2467700eb9700029deb7"
+      },
+      "zip_sha256": "de0cea5fe7eeea09c76c119747663b75e4a4632d15f0d61e7fa75818c9d41e47",
+      "resumed_from": 18,
+      "slot_sha256": "9e6e62dd750e4c33919cbde0f0c58488684365727b1f4feca9c069b87dd57d4c",
+      "relocated": true,
+      "retained_notices": true,
+      "distinct_saves": 3
+    },
+    "River Run": {
+      "files": {
+        "LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "Third party notices.txt": "a39363353c725f2dc91981a268c38a3824a047c0ede47e1d76fab5276e0737d0",
+        "game.vpak": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+        "voxy_player": "fc28722fc555a627e97861ad878629555f03d68a1cac2467700eb9700029deb7"
+      },
+      "zip_sha256": "69c9fe7821921b7f1df5efa8b91c594c36add509761bae3a448c63c3c6b6a982",
+      "resumed_from": 74,
+      "slot_sha256": "185fcffd251d8459e6969be2c44eb0897a1a110bc9ac1559a022a89824664edb",
+      "relocated": true,
+      "retained_notices": true,
+      "distinct_saves": 3
+    },
+    "Atelier": {
+      "files": {
+        "LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "Third party notices.txt": "a39363353c725f2dc91981a268c38a3824a047c0ede47e1d76fab5276e0737d0",
+        "game.vpak": "c5fc6c6c6543b44bd80f61604be9046fdac4a3494d34cf0a714f7dd0c2f506e8",
+        "voxy_player": "fc28722fc555a627e97861ad878629555f03d68a1cac2467700eb9700029deb7"
+      },
+      "zip_sha256": "558a6aad0119ece4c0abed22a5670ef84f8c4eda73e49e2f66cd1e12909e2b88",
+      "resumed_from": 73,
+      "slot_sha256": "10398297136a087551ac9f12a85d92c0a01e05c6cd3b54dd9d94649d4a7d68f5",
+      "relocated": true,
+      "retained_notices": true,
+      "distinct_saves": 3
+    }
+  },
+  "session": {
+    "package": "95f7f5bf80163525d87e1cdd9717194a1adf714551ee4951f3726b4315b79e89",
+    "tls": "TLSv1.3",
+    "transport": "loopback",
+    "snapshots": [
+      {
+        "crc32c": 3551574930,
+        "kind": "full",
+        "objects": 34,
+        "tick": 15
+      },
+      {
+        "crc32c": 4278406946,
+        "kind": "delta",
+        "objects": 34,
+        "tick": 23
+      },
+      {
+        "crc32c": 2022536694,
+        "kind": "delta",
+        "objects": 34,
+        "tick": 32
+      }
+    ],
+    "rejected": [
+      "unlisted",
+      "wrong_host",
+      "spectator_input",
+      "spectator_save",
+      "changed_retry",
+      "sequence_gap",
+      "overwrite"
+    ],
+    "dropped_ack": {
+      "applied": 84,
+      "sequence": 1
+    },
+    "delays": [
+      {
+        "tick": 159,
+        "crc32c": 3978962843,
+        "elapsed_ms": 79.34584998292848,
+        "fragments": 3
+      },
+      {
+        "tick": 296,
+        "crc32c": 2658195958,
+        "elapsed_ms": 180.7970119989477,
+        "fragments": 3
+      }
+    ],
+    "saves": [
+      {
+        "applied": 84,
+        "blake3": "cd173d1b2ec6ebd9abc560d9d0735f37644554ed6f95bcda2f75362a108a9520",
+        "bytes": 88101,
+        "scene": "main.scene.json",
+        "sequence": 1,
+        "tick": 142
+      },
+      {
+        "applied": 84,
+        "blake3": "2a7d44ebbe3949cc4c2c92f93693a305564e44d89f4ac84e59e504c9392e9c8c",
+        "bytes": 88098,
+        "scene": "main.scene.json",
+        "sequence": 1,
+        "tick": 307
+      }
+    ],
+    "ticks_replayed": 165,
+    "final_slot": "e7534223f859bd0a1b170795dcb5b5455aa140c44ddbfeb1da2cc0b6998a5f63",
+    "same_slot_in_both_hosts": true
+  }
+}

@@ -4,8 +4,10 @@ use std::sync::{Arc, mpsc};
 #[derive(Clone, Debug)]
 pub struct OutputConnection {
     rate: u32,
+    device_rate: u32,
     sender: OutputSender,
     counters: Arc<Counters>,
+    timing: Arc<crate::CallbackTiming>,
 }
 impl OutputConnection {
     #[must_use]
@@ -17,11 +19,19 @@ impl OutputConnection {
     pub(crate) fn for_test_queue(rate: u32, sender: OutputSender) -> Self {
         Self {
             rate,
+            device_rate: rate,
             sender,
             counters: Arc::new(Counters::default()),
+            timing: Arc::new(crate::CallbackTiming::default()),
         }
     }
 
+    #[must_use]
+    pub fn device_sample_rate(&self) -> u32 {
+        self.device_rate
+    }
+
+    /// PCM rate accepted by the sender and stored in application checkpoints.
     #[must_use]
     pub fn sample_rate(&self) -> u32 {
         self.rate
@@ -37,6 +47,30 @@ impl OutputConnection {
             supplied: self.counters.supplied.load(Ordering::Relaxed),
             missing: self.counters.missing.load(Ordering::Relaxed),
             errors: self.counters.errors.load(Ordering::Relaxed),
+        }
+    }
+
+    #[must_use]
+    pub fn callback_stats(&self) -> crate::CallbackStats {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| {
+                u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+            });
+        let last = self
+            .timing
+            .last_millis
+            .load(std::sync::atomic::Ordering::Acquire);
+        crate::CallbackStats {
+            callbacks: self
+                .timing
+                .callbacks
+                .load(std::sync::atomic::Ordering::Relaxed),
+            last_callback_age_millis: now.saturating_sub(last),
+            max_gap_millis: self
+                .timing
+                .max_gap_millis
+                .load(std::sync::atomic::Ordering::Acquire),
         }
     }
 }
@@ -66,6 +100,7 @@ struct Transition {
 }
 #[derive(Debug)]
 pub struct OutputDeviceWorker {
+    opened_at: std::time::Instant,
     result: Option<mpsc::Receiver<Result<OutputConnection, String>>>,
     stop: Option<mpsc::Sender<Command>>,
     connected: bool,
@@ -80,16 +115,32 @@ impl OutputDeviceWorker {
     /// # Errors
     /// Rejects zero capacity and thread creation failure.
     pub fn spawn(capacity: usize) -> Result<Self, String> {
+        Self::spawn_at_rate(capacity, None)
+    }
+
+    /// Keep the producer clock stable across changes of the physical device.
+    /// Conversion happens on the callback side of the bounded PCM queue.
+    pub fn spawn_for_rate(capacity: usize, mixer_rate: u32) -> Result<Self, String> {
+        if mixer_rate == 0 {
+            return Err("zero mixer sample rate".into());
+        }
+        Self::spawn_at_rate(capacity, Some(mixer_rate))
+    }
+
+    fn spawn_at_rate(capacity: usize, mixer_rate: Option<u32>) -> Result<Self, String> {
         if capacity == 0 {
             return Err("zero output capacity".into());
         }
         Self::spawn_with(move || {
-            let (device, sender) = OutputDevice::open(capacity).map_err(|e| e.to_string())?;
+            let (device, sender) =
+                OutputDevice::open_with_rate(capacity, mixer_rate).map_err(|e| e.to_string())?;
             device.start().map_err(|e| e.to_string())?;
             let connection = OutputConnection {
-                rate: device.sample_rate(),
+                rate: mixer_rate.unwrap_or_else(|| device.sample_rate()),
+                device_rate: device.sample_rate(),
                 sender,
                 counters: Arc::clone(&device.counters),
+                timing: Arc::clone(&device.timing),
             };
             Ok((connection, device))
         })
@@ -128,6 +179,7 @@ impl OutputDeviceWorker {
             })
             .map_err(|e| e.to_string())?;
         Ok(Self {
+            opened_at: std::time::Instant::now(),
             result: Some(ready_rx),
             stop: Some(stop_tx),
             connected: false,
@@ -140,7 +192,7 @@ impl OutputDeviceWorker {
     /// Returns a connection once ready; never waits. The connection contains no
     /// native stream and may be used by the scene/mixer owner.
     /// # Errors
-    /// Returns native initialization failure or unexpected worker termination.
+    /// Returns native initialization failure, timeout, or unexpected worker termination.
     pub fn poll(&mut self) -> Result<Option<OutputConnection>, String> {
         let Some(receiver) = &self.result else {
             return Ok(None);
@@ -151,6 +203,12 @@ impl OutputDeviceWorker {
                 self.connected = result.is_ok();
                 self.published = result.as_ref().ok().cloned();
                 result.map(Some)
+            }
+            Err(mpsc::TryRecvError::Empty)
+                if self.opened_at.elapsed() >= std::time::Duration::from_mins(3) =>
+            {
+                self.close();
+                Err("native audio initialization timed out".into())
             }
             Err(mpsc::TryRecvError::Empty) => Ok(None),
             Err(mpsc::TryRecvError::Disconnected) => {
@@ -337,8 +395,10 @@ mod tests {
             Ok((
                 OutputConnection {
                     rate: 48000,
+                    device_rate: 48000,
                     sender,
                     counters: Arc::new(Counters::default()),
+                    timing: Arc::new(crate::CallbackTiming::default()),
                 },
                 Owner(dropped_tx),
             ))
@@ -349,6 +409,8 @@ mod tests {
         assert!(worker.request_resume().is_err());
         assert!(worker.poll_paused().is_err());
         assert!(worker.poll().unwrap().is_none());
+        worker.opened_at -= std::time::Duration::from_mins(4);
+        assert!(worker.poll().unwrap_err().contains("timed out"));
         worker.close();
         assert!(!worker.is_finished());
         release_tx.send(()).unwrap();
@@ -415,8 +477,10 @@ mod transition_tests {
             Ok((
                 OutputConnection {
                     rate: 48000,
+                    device_rate: 48000,
                     sender,
                     counters: Arc::new(Counters::default()),
+                    timing: Arc::new(crate::CallbackTiming::default()),
                 },
                 ControlledOwner {
                     entered,

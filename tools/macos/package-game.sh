@@ -3,7 +3,7 @@
 set -eu
 [ "$(uname -s)" = Darwin ] || { echo 'Requires macOS' >&2; exit 1; }
 usage() {
-    echo 'usage: package-game.sh BINARY PACKAGE OUTPUT.app [--player | --smoke | --direct] [--name NAME] [--bundle-id ID] [--sign IDENTITY]' >&2
+    echo 'usage: package-game.sh BINARY PACKAGE OUTPUT.app [--player | --smoke | --direct] [--name NAME] [--bundle-id ID] [--icon FILE.icns] [--license FILE] [--notices FILE] [--sign IDENTITY]' >&2
     exit 1
 }
 [ "$#" -ge 3 ] || usage
@@ -15,6 +15,9 @@ mode=--game
 direct=false
 player=false
 sign_identity=
+icon=
+license=
+notices=
 name='Voxy Game'
 bundle_id=io.voxy.game.local
 while [ "$#" -gt 0 ]; do
@@ -22,6 +25,9 @@ while [ "$#" -gt 0 ]; do
         --direct) direct=true; shift ;;
         --player) player=true; direct=true; shift ;;
         --sign) [ "$#" -ge 2 ] && [ -n "$2" ] || usage; sign_identity=$2; shift 2 ;;
+        --icon) [ "$#" -ge 2 ] && [ -f "$2" ] || usage; icon=$2; shift 2 ;;
+        --license) [ "$#" -ge 2 ] && [ -f "$2" ] || usage; license=$2; shift 2 ;;
+        --notices) [ "$#" -ge 2 ] && [ -f "$2" ] || usage; notices=$2; shift 2 ;;
         --smoke) mode=--game-native-smoke; shift ;;
         --name) [ "$#" -ge 2 ] && [ -n "$2" ] || usage; name=$2; shift 2 ;;
         --bundle-id) [ "$#" -ge 2 ] || usage; bundle_id=$2; shift 2 ;;
@@ -96,6 +102,16 @@ chmod +x "$app/Contents/MacOS/$executable"
 plutil -replace CFBundleIdentifier -string "$bundle_id" "$app/Contents/Info.plist"
 plutil -replace CFBundleName -string "$name" "$app/Contents/Info.plist"
 plutil -insert CFBundleDisplayName -string "$name" "$app/Contents/Info.plist"
+if [ -n "$icon" ]; then
+    cp "$icon" "$app/Contents/Resources/game.icns"
+    plutil -insert CFBundleIconFile -string game.icns "$app/Contents/Info.plist"
+fi
+if [ -n "$license" ]; then
+    cp "$license" "$app/Contents/Resources/LICENSE.md"
+fi
+if [ -n "$notices" ]; then
+    cp "$notices" "$app/Contents/Resources/Third party notices.txt"
+fi
 plutil -lint "$app/Contents/Info.plist"
 if [ -n "$sign_identity" ]; then
     timestamp=--timestamp

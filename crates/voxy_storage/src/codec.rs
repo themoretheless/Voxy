@@ -15,22 +15,6 @@ const MAX_META_ENTRIES: usize = 4096;
 const MAX_META_VALUE: usize = 64 * 1024;
 const MAX_META_TOTAL: usize = 4 * 1024 * 1024;
 
-const CRC32_IEEE_TABLE: [u32; 256] = {
-    let mut table = [0_u32; 256];
-    let mut i = 0;
-    while i < 256 {
-        let mut crc = i as u32;
-        let mut bit = 0;
-        while bit < 8 {
-            crc = (crc >> 1) ^ (0xedb8_8320 & 0_u32.wrapping_sub(crc & 1));
-            bit += 1;
-        }
-        table[i] = crc;
-        i += 1;
-    }
-    table
-};
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct StoredChunk {
     pub pos: ChunkPos,
@@ -43,7 +27,6 @@ struct EncodeScratch {
     src_palette: Vec<BlockStateId>,
     slots: Vec<u16>,
     remap: Vec<u16>,
-    indexes: Vec<u16>,
 }
 
 #[derive(Default)]
@@ -64,6 +47,32 @@ thread_local! {
 /// Rejects unknown IDs and data outside bounded format limits.
 pub fn encode_chunk(chunk: &StoredChunk, registry: &BlockRegistry) -> Result<Vec<u8>, CodecError> {
     ENCODE_SCRATCH.with_borrow_mut(|scratch| encode_chunk_with_scratch(chunk, registry, scratch))
+}
+
+fn prepare_palette<'a>(
+    blocks: &'a PalettedBlocks,
+    scratch: &mut EncodeScratch,
+) -> Result<Option<&'a [u64]>, CodecError> {
+    // With two entries VXCH and the world both use one bit per cell.
+    // Sorting by resource key can only preserve or invert those bits.
+    match blocks {
+        PalettedBlocks::Packed {
+            bits_per_index: 1,
+            palette,
+            words,
+        } if palette.len() == 2 && palette[0] != palette[1] && words.len() == CHUNK_VOLUME / 64 => {
+            scratch.src_palette.clear();
+            scratch.src_palette.extend_from_slice(palette);
+            Ok(Some(words.as_ref()))
+        }
+        blocks => {
+            blocks.palette_indices_into(&mut scratch.src_palette, &mut scratch.slots);
+            if scratch.slots.len() != CHUNK_VOLUME {
+                return Err(CodecError::InvalidPackedLength);
+            }
+            Ok(None)
+        }
+    }
 }
 
 fn encode_chunk_with_scratch(
@@ -102,10 +111,7 @@ fn encode_chunk_with_scratch(
         return finish_chunk_metadata_and_crc(&mut writer, chunk).map(|()| out);
     }
 
-    chunk
-        .data
-        .blocks
-        .palette_indices_into(&mut scratch.src_palette, &mut scratch.slots);
+    let binary_words = prepare_palette(&chunk.data.blocks, scratch)?;
     let mut src_keys: Vec<&str> = Vec::with_capacity(scratch.src_palette.len());
     for &block in &scratch.src_palette {
         let key = registry
@@ -130,13 +136,7 @@ fn encode_chunk_with_scratch(
         scratch.remap.push(u16::try_from(idx).unwrap_or(u16::MAX));
     }
     let bits = bits_for(palette.len())?;
-    scratch.indexes.clear();
-    scratch.indexes.reserve(scratch.slots.len());
-    for &slot in &scratch.slots {
-        scratch.indexes.push(scratch.remap[usize::from(slot)]);
-    }
-
-    let packed_len = (scratch.indexes.len() * usize::from(bits)).div_ceil(8);
+    let packed_len = (CHUNK_VOLUME * usize::from(bits)).div_ceil(8);
     let mut out = Vec::with_capacity(64 + palette.len() * 16 + packed_len);
     let mut writer = ByteWriter::new(&mut out);
     writer.write_bytes(MAGIC);
@@ -158,9 +158,20 @@ fn encode_chunk_with_scratch(
         writer.write_bytes(bytes);
     }
     writer.write_u32_le(u32::try_from(packed_len).map_err(|_| CodecError::RecordTooLarge)?);
-    let packed_start = out.len();
-    out.resize(packed_start + packed_len, 0);
-    pack_into(&scratch.indexes, bits, &mut out[packed_start..]);
+    if let Some(words) = binary_words {
+        let flip = if scratch.remap[0] == 0 { 0 } else { u64::MAX };
+        for word in words {
+            writer.write_u64_le(word ^ flip);
+        }
+    } else {
+        let packed_start = out.len();
+        out.resize(packed_start + packed_len, 0);
+        let indexes = scratch
+            .slots
+            .iter()
+            .map(|&slot| scratch.remap[usize::from(slot)]);
+        pack_into(indexes, bits, &mut out[packed_start..]);
+    }
     let mut writer = ByteWriter::new(&mut out);
     finish_chunk_metadata_and_crc(&mut writer, chunk)?;
     Ok(out)
@@ -389,7 +400,7 @@ fn bits_for(count: usize) -> Result<u8, CodecError> {
 
 /// Word-packed (`u64` little-endian bit accumulator) encoder producing 100% byte-identical
 /// `"VXCH"` v1 streams without per-index byte-slicing loops.
-fn pack_into(indexes: &[u16], bits: u8, out: &mut [u8]) {
+fn pack_into(indexes: impl Iterator<Item = u16>, bits: u8, out: &mut [u8]) {
     let bit_width = u32::from(bits);
     let mask = if bits >= 16 {
         u64::from(u16::MAX)
@@ -399,7 +410,7 @@ fn pack_into(indexes: &[u16], bits: u8, out: &mut [u8]) {
     let mut acc = 0_u64;
     let mut acc_bits = 0_u32;
     let mut out_offset = 0_usize;
-    for &value in indexes {
+    for value in indexes {
         let v = u64::from(value) & mask;
         acc |= v << acc_bits;
         acc_bits += bit_width;
@@ -545,14 +556,24 @@ fn unpack_palette_into_dense(
     Ok(())
 }
 
+/// Only discard a partial final frame. A second marker can mean a corrupt
+/// length hiding subsequent records. Preserve the original in ambiguous cases.
+pub(crate) fn validate_partial_tail(tail: &[u8], magic: &[u8]) -> Result<(), CodecError> {
+    if tail.len() < magic.len() {
+        if !magic.starts_with(tail) {
+            return Err(CodecError::BadMagic);
+        }
+    } else if !tail.starts_with(magic) {
+        return Err(CodecError::BadMagic);
+    } else if tail[magic.len()..].windows(magic.len()).any(|w| w == magic) {
+        return Err(CodecError::ChecksumMismatch);
+    }
+    Ok(())
+}
+
 #[inline]
 pub(crate) fn checksum(bytes: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
-    for &byte in bytes {
-        let table_idx = ((crc as u8) ^ byte) as usize;
-        crc = (crc >> 8) ^ CRC32_IEEE_TABLE[table_idx];
-    }
-    !crc
+    crc32fast::hash(bytes)
 }
 
 /// Delta-encodes a slice of `i32` values (using wrapping differences) and maps each signed delta
@@ -669,6 +690,29 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn binary_words_match_dense_encoding_for_both_palette_orders() {
+        let (registry, mut chunk) = sample_chunk();
+        let air = registry
+            .find(&ResourceKey::parse("voxy:air").unwrap())
+            .unwrap();
+        let stone = registry
+            .find(&ResourceKey::parse("voxy:stone").unwrap())
+            .unwrap();
+        let dirt = registry
+            .find(&ResourceKey::parse("voxy:dirt").unwrap())
+            .unwrap();
+        for other in [air, dirt] {
+            let dense: Vec<_> = (0..CHUNK_VOLUME)
+                .map(|i| if i % 7 == 0 { other } else { stone })
+                .collect();
+            chunk.data.blocks = PalettedBlocks::from_dense(dense.clone()).unwrap();
+            let packed = encode_chunk(&chunk, &registry).unwrap();
+            chunk.data.blocks = PalettedBlocks::Direct(dense.into_boxed_slice());
+            assert_eq!(packed, encode_chunk(&chunk, &registry).unwrap());
+        }
+    }
+
+    #[test]
     fn chunk_round_trip_preserves_canonical_data() {
         let (registry, chunk) = sample_chunk();
         let bytes = encode_chunk(&chunk, &registry).unwrap();
@@ -697,6 +741,12 @@ pub(crate) mod tests {
             decode_chunk(&uniform_bytes, &registry).unwrap(),
             uniform_chunk
         );
+    }
+
+    #[test]
+    fn stored_checksums_are_crc32_ieee() {
+        assert_eq!(checksum(b""), 0);
+        assert_eq!(checksum(b"123456789"), 0xcbf4_3926);
     }
 
     #[test]
@@ -792,7 +842,7 @@ pub(crate) mod tests {
                 .collect();
             let expected = ref_pack(&indexes, bits);
             let mut actual = vec![0_u8; expected.len()];
-            pack_into(&indexes, bits, &mut actual);
+            pack_into(indexes.iter().copied(), bits, &mut actual);
             assert_eq!(actual, expected, "pack_into mismatch for bits={bits}");
 
             if modulus <= reg_ids.len() {

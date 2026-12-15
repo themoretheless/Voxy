@@ -2186,3 +2186,92 @@ fn finite_local_scales_cannot_publish_overflowing_global_matrices() {
     assert_eq!(checked_frame.skin_matrices, legacy_frame.skin_matrices);
     assert_eq!(checked_frame.root_motion, legacy_frame.root_motion);
 }
+
+#[test]
+fn fixed_fade_clock_preserves_accepted_prefixes_and_has_no_spurious_tail() {
+    let rig = skeleton();
+    let a = root_clip(&rig, 2.);
+    let b = root_clip(&rig, 4.);
+    let id = |c: &std::sync::Arc<AnimationClip>, _: Option<&std::sync::Arc<PropertyClip>>| {
+        Some(
+            if std::sync::Arc::ptr_eq(c, &a) {
+                "a"
+            } else {
+                "b"
+            }
+            .to_owned(),
+        )
+    };
+    let resolve = |key: &str| match key {
+        "a" => Some((a.clone(), None)),
+        "b" => Some((b.clone(), None)),
+        _ => None,
+    };
+    for (ticks, duration) in [(15, 0.25), (30, 0.5), (60, 1.)] {
+        let mut animator = Animator::new(a.clone());
+        animator.transition_to(b.clone(), duration).unwrap();
+        for i in 1..=ticks {
+            let plan = animator
+                .prepare_root_rigid_fade_wall(&rig, 1. / 60., [true; 3], 4096)
+                .unwrap()
+                .expect("incomplete fade");
+            assert_eq!(plan.fade_wall_seconds, 1. / 60.);
+            assert_eq!(plan.tail_wall_seconds, 0.);
+            animator.advance_wall(&rig, 1. / 60.).unwrap();
+            assert_eq!(animator.transition.is_some(), i < ticks);
+            if i == 7 {
+                let saved = animator.checkpoint(id, 65536).unwrap();
+                let bytes = serde_json::to_vec(&saved).unwrap();
+                let mut bad: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+                assert!(bad["fade"]["elapsed_residual"].is_u64());
+                bad["fade"]["elapsed_residual"] = 0.1_f64.to_bits().into();
+                let bad: AnimatorCheckpoint = serde_json::from_value(bad).unwrap();
+                assert!(bad.prepare(&rig, resolve, 65536).is_err());
+                let restored: AnimatorCheckpoint = serde_json::from_slice(&bytes).unwrap();
+                animator = restored.prepare(&rig, resolve, 65536).unwrap();
+                assert_eq!(
+                    serde_json::to_vec(&animator.checkpoint(id, 65536).unwrap()).unwrap(),
+                    bytes
+                );
+            }
+        }
+    }
+    // A genuinely shorter prefix, even one representable value below the
+    // duration, still owns a live source. A rejected tick must not retire it.
+    let mut animator = Animator::new(a.clone());
+    animator.transition_to(b.clone(), 0.25).unwrap();
+    let before = 0.25_f64.next_down();
+    animator.advance_wall(&rig, before).unwrap();
+    assert!(animator.transition.is_some());
+    assert!(animator.advance_wall(&rig, f64::NAN).is_err());
+    assert_eq!(animator.transition.as_ref().unwrap().elapsed, before);
+    animator.advance_wall(&rig, 0.25 - before).unwrap();
+    assert!(animator.transition.is_none());
+}
+
+#[test]
+fn sampled_rotation_words_are_portable_in_either_hemisphere() {
+    // Uniform motion toward the normalized vector (0, 0.6f, 0, 0.8f).
+    // Reference angle is weight * atan2(0.6f, 0.8f), rounded at publication.
+    let q = Quat::from_xyzw(0., 0.6, 0., 0.8);
+    for endpoint in [q, -q] {
+        let keys = [
+            QuatKey {
+                time: 0.,
+                value: Quat::IDENTITY,
+            },
+            QuatKey {
+                time: 1.,
+                value: endpoint,
+            },
+        ];
+        for (weight, words) in [
+            (0.375, [0, 0x3e74_b693, 0, 0x3f78_9519]),
+            (0.25, [0, 0x3e24_06d1, 0, 0x3f7c_b1c3]),
+            (0.73, [0, 0x3ee7_c42d, 0, 0x3f64_4511]),
+        ] {
+            let sample = sample_quat(&keys, weight, Quat::IDENTITY, Interpolation::Linear, &[]);
+            assert_eq!(sample.to_array().map(f32::to_bits), words);
+        }
+    }
+}

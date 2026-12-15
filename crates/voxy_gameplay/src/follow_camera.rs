@@ -4,6 +4,16 @@ use glam::DVec3;
 use serde::{Deserialize, Serialize};
 use voxy_scene::ObjectId;
 
+/// Marks one of several authored follow cameras as the active presentation camera.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ActiveCamera;
+
+/// Marks one authored follow camera as the split-screen secondary view.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SecondaryCamera;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FollowCamera {

@@ -64,8 +64,7 @@ impl SceneSimulation {
             version: 1,
             scene: scene.capture(registry)?,
             allocation: scene.allocation_checkpoint(max_bytes)?,
-            presentation: self
-                .presentation_checkpoint(scene.graph, |node| scene.identity(node).cloned())?,
+            presentation: self.presentation_checkpoint_view(scene)?,
             behaviors: self.behavior_checkpoint(
                 scene.graph,
                 |node| scene.identity(node).cloned(),
@@ -84,6 +83,13 @@ impl SceneSimulation {
     }
 }
 impl SceneSimulationCheckpoint {
+    /// Allows a host to select among supported scheduling profiles. Prepare
+    /// still verifies the entire saved queue against the selected limits.
+    #[must_use]
+    pub const fn command_capacity(&self) -> usize {
+        self.commands.capacity()
+    }
+
     /// # Errors
     /// Rejects unknown versions and byte budgets before returning encoded data.
     pub fn to_json(&self, max_bytes: usize) -> Result<String, SceneCheckpointError> {

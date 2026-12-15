@@ -1,5 +1,6 @@
 //! Retained exact input receipt for the accepted single-clip root trajectory.
 use super::*;
+use crate::root_rotation::ArcMath;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug)]
@@ -9,6 +10,7 @@ pub struct RootRigidMotionReceipt {
     start: f64,
     end: f64,
     axes: [bool; 3],
+    math: ArcMath,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -33,15 +35,41 @@ impl Animator {
         axes: [bool; 3],
         max_spans: usize,
     ) -> Result<(AnimatorFrame, RootRigidPath, RootRigidMotionReceipt), AnimationError> {
+        self.advance_receipt(skeleton, dt, axes, max_spans, ArcMath::Native)
+    }
+
+    /// Advance a single clip with replayable rotation coefficients. Newly
+    /// created portable receipts use version 2. Existing version 1 receipts
+    /// continue to verify with the originating platform's math functions.
+    /// # Errors
+    /// Rejects the same invalid intervals and rigs as the native variant.
+    pub fn advance_with_portable_root_motion_wall(
+        &mut self,
+        skeleton: &Skeleton,
+        dt: f64,
+        axes: [bool; 3],
+        max_spans: usize,
+    ) -> Result<(AnimatorFrame, RootRigidPath, RootRigidMotionReceipt), AnimationError> {
+        self.advance_receipt(skeleton, dt, axes, max_spans, ArcMath::Portable)
+    }
+
+    fn advance_receipt(
+        &mut self,
+        skeleton: &Skeleton,
+        dt: f64,
+        axes: [bool; 3],
+        max_spans: usize,
+        math: ArcMath,
+    ) -> Result<(AnimatorFrame, RootRigidPath, RootRigidMotionReceipt), AnimationError> {
         let receipt = RootRigidMotionReceipt {
+            math,
             clip: self.current.clone(),
             joint: self.motion_joint,
             start: self.current.phase(self.time),
             end: self.current.phase(self.time) + dt * f64::from(self.speed),
             axes,
         };
-        let (frame, path) =
-            self.advance_with_root_rigid_motion_wall(skeleton, dt, axes, max_spans)?;
+        let (frame, path) = self.advance_rigid_interval(skeleton, dt, axes, max_spans, math)?;
         Ok((frame, path, receipt))
     }
 }
@@ -63,9 +91,14 @@ impl RootRigidMotionReceipt {
     /// # Errors
     /// Propagates the original compiler's source, timing and span-budget failures.
     pub fn path(&self, max_spans: usize) -> Result<RootRigidPath, AnimationError> {
-        self.clip
-            .root_rigid_curve(self.joint)?
+        self.curve()?
             .path(self.start, self.end, self.axes, max_spans)
+    }
+    fn curve(&self) -> Result<RootRigidCurve, AnimationError> {
+        Ok(self
+            .clip
+            .root_rigid_curve(self.joint)?
+            .with_arc_math(self.math))
     }
     /// The owner must supply a stable identity for this exact immutable clip revision.
     /// # Errors
@@ -90,14 +123,14 @@ impl RootRigidMotionReceipt {
         let clip = identify(&self.clip)
             .filter(|k| !k.is_empty())
             .ok_or(AnimatorCheckpointError::State)?;
-        let curve = self.clip.root_rigid_curve(self.joint)?;
+        let curve = self.curve()?;
         let path = path.checkpoint(
             self.program(),
             |key| (key == "receipt-source").then(|| curve.clone()),
             limits,
         )?;
         let saved = RootRigidMotionCheckpoint {
-            version: 1,
+            version: self.math as u32,
             clip,
             joint: self.joint,
             start: self.start.to_bits(),
@@ -113,7 +146,7 @@ impl RootRigidMotionCheckpoint {
     /// # Errors
     /// Rejects unsupported versions and byte budgets.
     pub fn to_json(&self, max_bytes: usize) -> Result<String, AnimatorCheckpointError> {
-        if self.version != 1 {
+        if ArcMath::from_version(self.version).is_none() {
             return Err(AnimatorCheckpointError::State);
         }
         let text = serde_json::to_string(self)?;
@@ -130,7 +163,7 @@ impl RootRigidMotionCheckpoint {
             return Err(AnimatorCheckpointError::Capacity);
         }
         let saved: Self = serde_json::from_str(text)?;
-        if saved.version != 1 {
+        if ArcMath::from_version(saved.version).is_none() {
             return Err(AnimatorCheckpointError::State);
         }
         Ok(saved)
@@ -165,8 +198,9 @@ impl RootRigidMotionCheckpoint {
             start,
             end,
             axes: self.axes,
+            math: ArcMath::from_version(self.version).ok_or(AnimatorCheckpointError::State)?,
         };
-        let curve = receipt.clip.root_rigid_curve(receipt.joint)?;
+        let curve = receipt.curve()?;
         let path = self.path.prepare_with_program(
             &receipt.program(),
             |key| (key == "receipt-source").then(|| curve.clone()),

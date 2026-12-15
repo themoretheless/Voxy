@@ -1,5 +1,8 @@
 //! Periodic scene autosave sidecar journal and crash-recovery detection/restoration.
 
+mod revision;
+pub(crate) use revision::{JournalRevision, lock_authoring_file};
+
 use crate::*;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -75,7 +78,9 @@ impl PendingCrashRecovery {
 
 #[derive(Debug)]
 pub(super) struct AutosaveState {
-    pub saved_history_token: Option<HistoryChangeToken>,
+    pub revision: JournalRevision,
+    checked_history_token: Option<HistoryChangeToken>,
+    checked_content_digest: Option<[u8; 32]>,
     pub saved_content_digest: Option<[u8; 32]>,
     pub autosaved_history_token: Option<HistoryChangeToken>,
     pub last_autosave: Instant,
@@ -101,7 +106,9 @@ impl AutosaveState {
                 |ms| Duration::from_millis(ms.clamp(10, 3_600_000)),
             );
         Self {
-            saved_history_token: None,
+            revision: JournalRevision::default(),
+            checked_history_token: None,
+            checked_content_digest: None,
             saved_content_digest: None,
             autosaved_history_token: None,
             last_autosave: Instant::now(),
@@ -137,8 +144,15 @@ pub(crate) fn file_blake3_hex(path: &Path, max_bytes: usize) -> Result<Option<St
     Ok(Some(blake3::hash(&bytes).to_hex().to_string()))
 }
 
+#[cfg(test)]
+thread_local! {
+    static DIGEST_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 pub(crate) fn state_digest(history: Option<&SceneHistory>) -> Option<[u8; 32]> {
     let history = history?;
+    #[cfg(test)]
+    DIGEST_CALLS.with(|calls| calls.set(calls.get() + 1));
     let bytes = serde_json::to_vec(&(history.current(), history.metadata())).ok()?;
     Some(*blake3::hash(&bytes).as_bytes())
 }
@@ -179,30 +193,6 @@ pub(crate) fn capture_payload(
     })
 }
 
-pub(crate) fn write_journal(
-    scene_path: &Path,
-    journal: &AutosaveJournal,
-    max_bytes: usize,
-) -> Result<PathBuf, String> {
-    let journal_path = autosave_path_for(scene_path);
-    let bytes = serde_json::to_vec_pretty(journal).map_err(|e| format!("encode autosave: {e}"))?;
-    voxy_assets::save_atomic_file(&journal_path, &bytes, max_bytes)
-        .map_err(|e| format!("write autosave {}: {e}", journal_path.display()))?;
-    Ok(journal_path)
-}
-
-pub(crate) fn remove_journal(scene_path: &Path) -> Result<bool, String> {
-    let journal_path = autosave_path_for(scene_path);
-    match std::fs::remove_file(&journal_path) {
-        Ok(()) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(format!(
-            "remove autosave {}: {error}",
-            journal_path.display()
-        )),
-    }
-}
-
 fn scenes_equivalent_modulo_order(lhs: &SceneDocument, rhs: &SceneDocument) -> bool {
     if lhs == rhs {
         return true;
@@ -218,26 +208,17 @@ fn scenes_equivalent_modulo_order(lhs: &SceneDocument, rhs: &SceneDocument) -> b
 }
 
 pub(crate) fn inspect_journal(
+    revision: &mut JournalRevision,
     scene_path: &Path,
     registry: &ComponentRegistry,
     max_objects: usize,
     prefab_limits: PrefabLimits,
     max_bytes: usize,
 ) -> Result<Option<PendingCrashRecovery>, String> {
-    use std::io::Read as _;
     let journal_path = autosave_path_for(scene_path);
-    if !journal_path.is_file() {
+    let Some(bytes) = revision.observe(&journal_path, max_bytes)? else {
         return Ok(None);
-    }
-    let mut bytes = Vec::new();
-    std::fs::File::open(&journal_path)
-        .map_err(|e| format!("open autosave {}: {e}", journal_path.display()))?
-        .take((max_bytes + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("read autosave {}: {e}", journal_path.display()))?;
-    if bytes.len() > max_bytes {
-        return Err(format!("autosave journal exceeds {max_bytes} bytes"));
-    }
+    };
     let text = std::str::from_utf8(&bytes).map_err(|e| format!("autosave UTF-8: {e}"))?;
     let journal: AutosaveJournal =
         serde_json::from_str(text).map_err(|e| format!("parse autosave: {e}"))?;
@@ -254,7 +235,7 @@ pub(crate) fn inspect_journal(
                     .map(|(doc, _)| doc)
                 && &disk_doc == document
             {
-                let _ = remove_journal(scene_path);
+                revision.remove_observed(scene_path)?;
                 return Ok(None);
             }
         }
@@ -280,7 +261,7 @@ pub(crate) fn inspect_journal(
                 voxy_scene::read_prefab_scene_file_migrated(scene_path, max_bytes, registry)
                 && &disk_prefab == source
             {
-                let _ = remove_journal(scene_path);
+                revision.remove_observed(scene_path)?;
                 return Ok(None);
             }
         }
@@ -295,6 +276,19 @@ pub(crate) fn inspect_journal(
 }
 
 impl App {
+    /// The recovery journal and Save have different lifetimes. Writing the
+    /// journal must never tell the user the scene on disk has been updated.
+    pub(crate) fn scene_matches_save(&self) -> bool {
+        let state = &self.authoring.autosave;
+        state.saved_content_digest.is_some()
+            && state.checked_content_digest == state.saved_content_digest
+            && self.authoring.history.as_ref().is_some_and(|history| {
+                state.checked_history_token.as_ref() == Some(&history.change_token())
+            })
+            && self.drag.is_none()
+            && self.field.as_ref().is_none_or(|(_, text)| text.is_empty())
+    }
+
     pub(crate) fn sync_saved_autosave_baseline(&mut self) {
         let token = self
             .authoring
@@ -304,14 +298,16 @@ impl App {
         let digest = state_digest(self.authoring.history.as_ref());
         self.authoring
             .autosave
-            .saved_history_token
+            .checked_history_token
             .clone_from(&token);
+        self.authoring.autosave.checked_content_digest = digest;
         self.authoring.autosave.saved_content_digest = digest;
         self.authoring.autosave.autosaved_history_token = token;
         self.authoring.autosave.last_autosave = Instant::now();
     }
 
     pub(crate) fn detect_crash_recovery_on_open(&mut self) {
+        self.authoring.autosave.revision = JournalRevision::default();
         self.authoring.autosave.pending_recovery = None;
         self.authoring.autosave.recovery_error = None;
         if self.standalone || self.model_package.is_some() {
@@ -321,6 +317,7 @@ impl App {
             return;
         };
         match inspect_journal(
+            &mut self.authoring.autosave.revision,
             scene_path,
             &self.authoring.authoring_project.registry,
             scene_limits::OBJECTS,
@@ -347,6 +344,7 @@ impl App {
             || self.restore_barrier.is_some()
             || self.resource_checkpoint.is_some()
             || self.authoring.autosave.pending_recovery.is_some()
+            || self.authoring.autosave.recovery_error.is_some()
             || self.smoke_deadline.is_some()
         {
             return;
@@ -358,29 +356,95 @@ impl App {
             return;
         };
         let current_token = history.change_token();
-        if self.authoring.autosave.saved_history_token.as_ref() == Some(&current_token) {
+        let autosave = &mut self.authoring.autosave;
+        if autosave.autosaved_history_token.as_ref() == Some(&current_token) {
             return;
         }
-        let current_digest = state_digest(Some(history));
-        if current_digest.is_some()
-            && current_digest == self.authoring.autosave.saved_content_digest
-        {
-            let _ = remove_journal(&scene_path);
-            self.authoring.autosave.saved_history_token = Some(current_token.clone());
-            self.authoring.autosave.autosaved_history_token = Some(current_token);
-            self.authoring.autosave.last_autosave = Instant::now();
-            return;
+        // Undo can return to the saved document with a fresh history token.
+        // Compare once per epoch, while still polling the write deadline below.
+        if autosave.checked_history_token.as_ref() != Some(&current_token) {
+            let current_digest = state_digest(Some(history));
+            autosave.checked_history_token = Some(current_token.clone());
+            autosave.checked_content_digest = current_digest;
+            if current_digest.is_some() && current_digest == autosave.saved_content_digest {
+                if let Err(error) = autosave.revision.remove_observed(&scene_path) {
+                    eprintln!("VOXY AUTOSAVE CLEANUP FAILED: {error}");
+                }
+                autosave.autosaved_history_token = Some(current_token);
+                autosave.last_autosave = Instant::now();
+                return;
+            }
         }
-        if self.authoring.autosave.autosaved_history_token.as_ref() == Some(&current_token) {
-            return;
-        }
-        if self.authoring.autosave.last_autosave.elapsed() < self.authoring.autosave.interval {
+        if autosave.last_autosave.elapsed() < autosave.interval {
             return;
         }
         if let Err(error) = self.flush_autosave_now() {
             eprintln!("VOXY AUTOSAVE FAILED: {error}");
             self.authoring.autosave.last_autosave = Instant::now();
         }
+    }
+
+    // The journal belongs to the revision we edited. Reading the file again here
+    // would silently adopt external changes made since that revision was loaded.
+    fn autosave_base(&self, path: &Path) -> Result<Option<String>, Box<dyn std::error::Error>> {
+        let digest = if let Some(revision) = &self.authoring.scene_revision {
+            revision
+                .digest_for(path)
+                .ok_or("scene revision path changed")?
+        } else if let Some(imported) = &self.authoring.authoring_source {
+            let project = &self.authoring.authoring_project;
+            let observed = imported.inputs().observations();
+            // A deleted file can no longer be canonicalized. Prefer the captured
+            // project-relative key and resolve aliases only when necessary.
+            let direct = path
+                .strip_prefix(project.root())
+                .ok()
+                .and_then(Path::to_str)
+                .and_then(|p| SourcePath::new(p).ok())
+                .and_then(|p| observed.get(&p.observation_id()));
+            let snapshot = direct
+                .or_else(|| {
+                    let source = project.source_path(path).ok()?;
+                    observed.get(&source.observation_id())
+                })
+                .and_then(|input| input.as_ref().ok())
+                .ok_or("missing scene observation for autosave")?;
+            blake3::Hash::from_bytes(snapshot.digest)
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(digest.to_hex().to_string()))
+    }
+
+    /// Closing the editor must preserve the final authoring revision, even
+    /// before the first timer tick or while a Play scene is installed.
+    pub(crate) fn preserve_changes_on_close(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if self.standalone || self.model_package.is_some() || self.authoring.scene_path.is_none() {
+            return Ok(());
+        }
+        if self.inserting_model() {
+            return Err("model is still importing, close again after it finishes".into());
+        }
+        self.finish_drag(true)?;
+        let Some(history) = &self.authoring.history else {
+            return Ok(());
+        };
+        let digest = state_digest(Some(history)).ok_or("failed to fingerprint scene")?;
+        let autosave = &mut self.authoring.autosave;
+        if Some(digest) == autosave.saved_content_digest {
+            if autosave.pending_recovery.is_none()
+                && autosave.recovery_error.is_none()
+                && let Some(path) = &self.authoring.scene_path
+            {
+                autosave
+                    .revision
+                    .remove_observed(path)
+                    .map_err(EditorError::from)?;
+            }
+            return Ok(());
+        }
+        self.flush_autosave_now()?;
+        Ok(())
     }
 
     pub(crate) fn flush_autosave_now(
@@ -392,6 +456,11 @@ impl App {
         let Some(scene_path) = self.authoring.scene_path.clone() else {
             return Ok(None);
         };
+        if self.authoring.autosave.pending_recovery.is_some()
+            || self.authoring.autosave.recovery_error.is_some()
+        {
+            return Err("recover or discard the pending autosave first".into());
+        }
         let history = self.authoring.history.as_ref().ok_or("missing history")?;
         let token = history.change_token();
         let edited = if self.play.playing.is_some() || self.drag.is_some() {
@@ -401,8 +470,7 @@ impl App {
         };
         let registry = &self.authoring.authoring_project.registry;
         let payload = capture_payload(edited, history.metadata(), registry)?;
-        let base_scene_blake3 = file_blake3_hex(&scene_path, scene_limits::DOCUMENT_BYTES)
-            .map_err(EditorError::from)?;
+        let base_scene_blake3 = self.autosave_base(&scene_path)?;
         let scene_file_name = scene_path
             .file_name()
             .and_then(|name| name.to_str())
@@ -415,7 +483,11 @@ impl App {
             saved_at_unix_ms: current_unix_ms(),
             payload,
         };
-        let written = write_journal(&scene_path, &journal, scene_limits::DOCUMENT_BYTES)
+        let written = self
+            .authoring
+            .autosave
+            .revision
+            .write(&scene_path, &journal, scene_limits::DOCUMENT_BYTES)
             .map_err(EditorError::from)?;
         self.authoring.autosave.autosaved_history_token = Some(token);
         self.authoring.autosave.last_autosave = Instant::now();
@@ -427,96 +499,88 @@ impl App {
             return Err("stop Play mode before recovering autosave".into());
         }
         self.finish_drag(false)?;
-        let Some(recovery) = self.authoring.autosave.pending_recovery.take() else {
+        let Some(recovery) = self.authoring.autosave.pending_recovery.as_ref() else {
             return Err("no pending crash recovery journal".into());
         };
-        if !recovery.base_matches_disk {
-            self.authoring.autosave.pending_recovery = Some(recovery);
+        // Leave recovery pending even when a transient read error interrupts
+        // the recheck. Otherwise a subsequent Save could erase the journal.
+        let path = self
+            .authoring
+            .scene_path
+            .as_deref()
+            .ok_or("missing scene path")?;
+        let _guard = self
+            .authoring
+            .autosave
+            .revision
+            .lock(path)
+            .map_err(EditorError::from)?;
+        if !recovery.base_matches_disk
+            || autosave_path_for(path) != recovery.journal_path
+            || file_blake3_hex(path, scene_limits::DOCUMENT_BYTES).map_err(EditorError::from)?
+                != recovery.journal.base_scene_blake3
+        {
             return Err(
                 "scene file changed on disk since crash autosave; back up disk changes or click Discard"
                     .into(),
             );
         }
-        // `base_matches_disk` is a detect-time snapshot. Re-check the live file so
-        // recovering cannot overwrite scene edits saved after the journal was detected.
-        if let Some(scene_path) = self.authoring.scene_path.clone() {
-            let digest = file_blake3_hex(&scene_path, scene_limits::DOCUMENT_BYTES)
-                .map_err(EditorError::from)?;
-            if digest != recovery.journal.base_scene_blake3 {
-                self.authoring.autosave.pending_recovery = Some(recovery);
-                return Err(
-                    "scene file changed on disk since crash autosave; back up disk changes or click Discard"
-                        .into(),
-                );
+        let registry = self.authoring.authoring_project.registry.clone();
+        let document = recovery.document().clone();
+        let next_id = self.validate_authoring_document_policy(&document, true)?;
+        match &recovery.journal.payload {
+            AutosavePayload::Plain { document } => {
+                self.authoring
+                    .history
+                    .as_mut()
+                    .ok_or("missing history")?
+                    .commit(document.clone(), &registry)?;
+            }
+            AutosavePayload::Composed {
+                source,
+                expanded,
+                dependencies,
+            } => {
+                let metadata = serde_json::to_value(prefab_authoring::AuthoredScene {
+                    source: source.clone(),
+                    expanded: expanded.clone(),
+                    dependencies: dependencies.clone(),
+                })?;
+                self.authoring
+                    .history
+                    .as_mut()
+                    .ok_or("missing history")?
+                    .commit_with_metadata(expanded.clone(), metadata, &registry)?;
             }
         }
-        let result = (|| -> Result<(), Box<dyn std::error::Error>> {
-            let registry = self.authoring.authoring_project.registry.clone();
-            let document = recovery.document().clone();
-            let next_id = self.validate_authoring_document_policy(&document, true)?;
-            match recovery.journal.payload {
-                AutosavePayload::Plain { document } => {
-                    self.authoring
-                        .history
-                        .as_mut()
-                        .ok_or("missing history")?
-                        .commit(document, &registry)?;
-                }
-                AutosavePayload::Composed {
-                    source,
-                    expanded,
-                    dependencies,
-                } => {
-                    let metadata = serde_json::to_value(prefab_authoring::AuthoredScene {
-                        source,
-                        expanded: expanded.clone(),
-                        dependencies,
-                    })?;
-                    self.authoring
-                        .history
-                        .as_mut()
-                        .ok_or("missing history")?
-                        .commit_with_metadata(expanded, metadata, &registry)?;
-                }
-            }
-            self.restore_authoring()?;
-            self.authoring.next_object_id = self.authoring.next_object_id.max(next_id);
-            let token = self
-                .authoring
-                .history
-                .as_ref()
-                .map(SceneHistory::change_token);
-            self.authoring.autosave.autosaved_history_token = token;
-            self.authoring.autosave.recovery_error = None;
-            self.panel_cache = None;
-            if let Some(window) = &self.window {
-                window.set_title("Voxy — crash autosave recovered");
-            }
-            Ok(())
-        })();
-        if result.is_err() {
-            // Retain recovery journal if validation/installation failed.
-            if let Some(scene_path) = &self.authoring.scene_path {
-                self.authoring.autosave.pending_recovery = inspect_journal(
-                    scene_path,
-                    &self.authoring.authoring_project.registry,
-                    scene_limits::OBJECTS,
-                    scene_limits::PREFABS,
-                    scene_limits::DOCUMENT_BYTES,
-                )
-                .ok()
-                .flatten();
-            }
+        self.restore_authoring()?;
+        self.authoring.next_object_id = self.authoring.next_object_id.max(next_id);
+        let token = self
+            .authoring
+            .history
+            .as_ref()
+            .map(SceneHistory::change_token);
+        self.authoring.autosave.autosaved_history_token = token;
+        self.authoring.autosave.pending_recovery = None;
+        self.authoring.autosave.recovery_error = None;
+        self.panel_cache = None;
+        if let Some(window) = &self.window {
+            window.set_title("Voxy — crash autosave recovered");
         }
-        result
+        Ok(())
     }
 
     pub(crate) fn discard_autosave(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if let Some(path) = &self.authoring.scene_path {
+            let revision = &mut self.authoring.autosave.revision;
+            revision
+                .lock(path)
+                .map_err(EditorError::from)?
+                .remove(revision)
+                .map_err(EditorError::from)?;
+        }
         self.authoring.autosave.pending_recovery = None;
         self.authoring.autosave.recovery_error = None;
-        if let Some(scene_path) = &self.authoring.scene_path {
-            remove_journal(scene_path).map_err(EditorError::from)?;
-        }
         self.panel_cache = None;
         self.update_edit_title();
         Ok(())
@@ -580,8 +644,84 @@ impl App {
 }
 
 #[cfg(test)]
+mod close_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dirty_history_is_hashed_once_across_repeated_polls() {
+        let temp = crate::project_prefab_tests::Temp::new();
+        let proj = crate::project::create(&temp.0.join("proj"), "AutosaveDigest").unwrap();
+        let mut app = App::from_project(&proj).unwrap();
+        assert!(app.scene_matches_save());
+        app.authoring.autosave.interval = Duration::from_hours(1);
+        app.edit_key(KeyCode::KeyD).unwrap();
+        DIGEST_CALLS.with(|calls| calls.set(0));
+        for _ in 0..50 {
+            app.poll_autosave();
+        }
+        app.authoring.autosave.interval = Duration::ZERO;
+        for _ in 0..50 {
+            app.poll_autosave();
+        }
+        let sidecar = autosave_path_for(&temp.0.join("proj/main.scene.json"));
+        assert!(sidecar.is_file());
+        assert!(!app.scene_matches_save());
+        assert_eq!(DIGEST_CALLS.with(std::cell::Cell::get), 1);
+        app.edit_key(KeyCode::KeyZ).unwrap();
+        app.poll_autosave();
+        assert!(!sidecar.exists());
+        assert!(app.scene_matches_save());
+        app.stop_workers().unwrap();
+    }
+
+    #[test]
+    fn legacy_autosave_keeps_the_loaded_revision_after_external_edit() {
+        let temp = crate::project_prefab_tests::Temp::new();
+        let root = temp.0.join("models");
+        std::fs::create_dir_all(&root).unwrap();
+        let model = root.join("mesh.obj");
+        std::fs::write(&model, "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n").unwrap();
+        let mut app = App::new(&model, false).unwrap();
+        let scene = temp.0.join("outside.scene.json");
+        let mut original = app.authoring_document().unwrap();
+        let bytes = original.to_json().unwrap();
+        std::fs::write(&scene, &bytes).unwrap();
+        app.configure_scene(&scene).unwrap();
+        assert!(app.authoring.scene_revision.is_some());
+        app.edit_key(KeyCode::KeyD).unwrap();
+        original.objects[0].name = "External".into();
+        std::fs::write(&scene, original.to_json().unwrap()).unwrap();
+        let journal = app.flush_autosave_now().unwrap().unwrap();
+        let written: AutosaveJournal =
+            serde_json::from_slice(&std::fs::read(journal).unwrap()).unwrap();
+        assert_eq!(
+            written.base_scene_blake3,
+            Some(blake3::hash(bytes.as_bytes()).to_hex().to_string())
+        );
+        app.stop_workers().unwrap();
+    }
+
+    #[test]
+    fn external_change_before_autosave_does_not_rebase_edits() {
+        let temp = crate::project_prefab_tests::Temp::new();
+        let proj = crate::project::create(&temp.0.join("proj"), "AutosaveConflict").unwrap();
+        let scene_path = temp.0.join("proj/main.scene.json");
+        let mut app = App::from_project(&proj).unwrap();
+        app.edit_key(KeyCode::KeyD).unwrap();
+        let mut external = std::fs::read(&scene_path).unwrap();
+        external.push(b'\n');
+        std::fs::write(&scene_path, &external).unwrap();
+        app.flush_autosave_now().unwrap();
+        app.stop_workers().unwrap();
+        let mut reopened = App::from_project(&proj).unwrap();
+        assert!(reopened.recover_autosave().is_err());
+        assert_eq!(std::fs::read(&scene_path).unwrap(), external);
+        assert!(autosave_path_for(&scene_path).is_file());
+        reopened.stop_workers().unwrap();
+    }
 
     #[test]
     fn plain_scene_autosave_survives_simulated_crash_recovers_undoes_and_cleans_on_save() {
@@ -609,6 +749,19 @@ mod tests {
         assert!(reopened.authoring.autosave.pending_recovery.is_some());
         let notice = reopened.selected_model_notice().unwrap();
         assert!(notice.recovery && notice.discard_recovery);
+
+        let scene = std::fs::read(&scene_path).unwrap();
+        let journal = std::fs::read(autosave_path_for(&scene_path)).unwrap();
+        assert!(reopened.edit_key(KeyCode::F5).is_err());
+        assert_eq!(std::fs::read(&scene_path).unwrap(), scene);
+        std::fs::write(&scene_path, vec![0; scene_limits::DOCUMENT_BYTES + 1]).unwrap();
+        assert!(reopened.edit_key(KeyCode::F11).is_err());
+        std::fs::write(&scene_path, &scene).unwrap();
+        assert!(reopened.save_authoring().is_err());
+        assert_eq!(
+            std::fs::read(autosave_path_for(&scene_path)).unwrap(),
+            journal
+        );
 
         // Recover (equivalent to F11 / Recover button), then verify Undo -> Redo -> Save.
         reopened.edit_key(KeyCode::F11).unwrap();
@@ -662,24 +815,13 @@ mod tests {
         )
         .unwrap();
         let main_scene = root.join("main.scene.json");
-        std::fs::write(
-            &main_scene,
-            serde_json::to_string_pretty(&serde_json::json!({
-                "version": 1,
-                "objects": [],
-                "instances": [{
-                    "id": "inst-1",
-                    "asset": "prop",
-                    "parent": null,
-                    "overrides": {}
-                }]
-            }))
-            .unwrap(),
-        )
-        .unwrap();
-
         {
             let mut app = App::from_project(&proj).unwrap();
+            // A previous flat save must not supply the base for the new prefab journal.
+            app.save_authoring().unwrap();
+            app.authoring.prefab_assets = app.authoring.authoring_project.prefabs().unwrap();
+            app.place_prefab().unwrap();
+            app.save_authoring().unwrap();
             app.authoring.autosave.interval = Duration::ZERO;
             assert!(!app.authoring.history.as_ref().unwrap().metadata().is_null());
             app.edit_key(KeyCode::ArrowRight).unwrap();

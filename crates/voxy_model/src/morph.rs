@@ -1,6 +1,9 @@
 //! Local morph deformation, before node transforms and skinning. No clocks or GPU ownership.
 mod checkpoint;
 use super::{ModelError, ModelGeometry, ModelPrimitive, fail};
+#[cfg(test)]
+pub(crate) use checkpoint::legacy_archive;
+pub(crate) use checkpoint::upgrade_legacy;
 pub use checkpoint::{ModelPrimitiveCheckpoint, MorphArchiveLimits, MorphGeometryCheckpoint};
 use voxy_render::SkinnedMesh;
 
@@ -258,6 +261,7 @@ mod tests {
             geometry,
             color: [0.2; 4],
             base_color_texture: None,
+            material: crate::DEFAULT_MATERIAL_KEY.to_owned(),
         }
     }
 
@@ -707,7 +711,10 @@ impl super::ModelAsset {
         })
     }
 
-    fn property_clip(&self, index: usize) -> Result<&voxy_animation::PropertyClip, ModelError> {
+    /// Find the morph track by the animation allocation, including reordered clips.
+    /// # Errors
+    /// Rejects out-of-range indices and foreign clip revisions.
+    pub fn property_clip(&self, index: usize) -> Result<&voxy_animation::PropertyClip, ModelError> {
         let clip = self
             .animations
             .get(index)
@@ -734,18 +741,54 @@ impl super::ModelAsset {
         phase: f64,
     ) -> Result<voxy_animation::AnimatorFrame, ModelError> {
         let pose = self.sample_pose_phase(clip, phase)?;
-        let mut frame = self.bind_frame()?;
-        frame.skin_matrices = pose
+        self.sampled_frame(clip, pose, |index| {
+            self.property_clip(index)?
+                .sample_authored_phase(phase)
+                .map_err(|e| fail(e.to_string()))
+        })
+    }
+
+    /// Sample the same time and clip policy as `sample_meshes`, retaining the
+    /// palette and morph properties so the renderer can deform on the GPU.
+    /// # Errors
+    /// Rejects invalid times, incompatible clips or invalid pose/morph data.
+    pub fn sample_frame_time(
+        &self,
+        clip: Option<usize>,
+        time: f32,
+    ) -> Result<voxy_animation::AnimatorFrame, ModelError> {
+        let pose = self.sample_pose(clip, time)?;
+        self.sampled_frame(clip, pose, |index| {
+            self.property_clip(index)?
+                .sample(time)
+                .map_err(|e| fail(e.to_string()))
+        })
+    }
+
+    fn sampled_frame(
+        &self,
+        clip: Option<usize>,
+        pose: voxy_animation::Pose,
+        properties: impl FnOnce(usize) -> Result<voxy_animation::PropertySet, ModelError>,
+    ) -> Result<voxy_animation::AnimatorFrame, ModelError> {
+        if self.has_morph() {
+            self.validate_morph_layout()?;
+        }
+        let skin_matrices = pose
             .skin_matrices(&self.skeleton)
             .map_err(|e| fail(e.to_string()))?;
-        frame.pose = pose;
+        let mut frame = voxy_animation::AnimatorFrame {
+            pose,
+            skin_matrices,
+            properties: self.morph.defaults.clone(),
+            root_motion: glam::Vec3::ZERO,
+            root_motion_joint: 0,
+            transition_weight: 1.,
+        };
         if self.has_morph()
             && let Some(index) = clip
         {
-            let sampled = self
-                .property_clip(index)?
-                .sample_authored_phase(phase)
-                .map_err(|e| fail(e.to_string()))?;
+            let sampled = properties(index)?;
             frame.properties = voxy_animation::PropertySet::new(
                 self.morph
                     .defaults
@@ -763,21 +806,7 @@ impl super::ModelAsset {
     /// # Errors
     /// Rejects invalid pose or mutated morph layout.
     pub fn bind_frame(&self) -> Result<voxy_animation::AnimatorFrame, ModelError> {
-        if self.has_morph() {
-            self.validate_morph_layout()?;
-        }
-        let pose = self.skeleton.bind_pose();
-        let skin_matrices = pose
-            .skin_matrices(&self.skeleton)
-            .map_err(|e| fail(e.to_string()))?;
-        Ok(voxy_animation::AnimatorFrame {
-            pose,
-            skin_matrices,
-            properties: self.morph.defaults.clone(),
-            root_motion: glam::Vec3::ZERO,
-            root_motion_joint: 0,
-            transition_weight: 1.,
-        })
+        self.sample_frame_time(None, 0.)
     }
 
     #[must_use]
@@ -992,6 +1021,7 @@ impl super::ModelAsset {
                 let mut deformed = binding.geometry.evaluate(&weights)?;
                 deformed.color = primitive.color;
                 deformed.base_color_texture = primitive.base_color_texture;
+                deformed.material.clone_from(&primitive.material);
                 *primitive = deformed;
             }
         }
@@ -1163,6 +1193,7 @@ impl super::ModelAsset {
                 let mut deformed = binding.geometry.evaluate(weights)?;
                 deformed.color = primitive.color;
                 deformed.base_color_texture = primitive.base_color_texture;
+                deformed.material.clone_from(&primitive.material);
                 *primitive = deformed;
             }
         }

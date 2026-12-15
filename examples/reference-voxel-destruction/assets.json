@@ -28,6 +28,38 @@
     {
       "asset": "aftermath-scene",
       "source": "aftermath.scene.json"
+    },
+    {
+      "asset": "interface",
+      "source": "fonts/axis.ttf"
+    },
+    {
+      "asset": "finish",
+      "source": "models/finish.glb"
+    },
+    {
+      "asset": "keeper-pad",
+      "source": "models/keeper-pad.glb"
+    },
+    {
+      "asset": "keeper",
+      "source": "models/keeper.glb"
+    },
+    {
+      "asset": "parcel",
+      "source": "models/parcel.glb"
+    },
+    {
+      "asset": "planks",
+      "source": "models/planks.glb"
+    },
+    {
+      "asset": "sandstone",
+      "source": "models/sandstone.glb"
+    },
+    {
+      "asset": "valley",
+      "source": "models/valley.glb"
     }
   ]
 }

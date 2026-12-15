@@ -1,7 +1,94 @@
-//! Scene audio owner state plus bounded mixer wire representation.
+//! Scene audio owner state plus bounded mixer wire representation. Derived
+//! spatial low-pass cutoffs (including the occlusion muffle cutoff) and per-channel
+//! biquad history travel inside each voice, so a restored runtime continues
+//! bit-identically until the next `synchronize` retunes from scene geometry.
+//! Current listener/source positions and `near`/`far` stay scene-owned; only the
+//! minimal previous-position Doppler baseline is serialized (below). Scene-static
+//! occlusion is derived from collider geometry and is
+//! not stored in this wire: saved channel gains carry the last applied attenuation,
+//! restored voices keep their saved cutoff/history, the restored occlusion getter
+//! reports `1.0`, and the next `synchronize` re-derives occlusion and the combined
+//! cutoff from the scene. Post-mix reverb settings and delay-buffer history are
+//! stored on the mixer wire, so restored playback keeps its tail until the next
+//! `synchronize` re-derives the selected containing/falloff-blended
+//! [`crate::AudioReverb`] zone configuration; damping, pre-delay and their
+//! state (filter/pre-delay rings) are optional/legacy-compatible, old wires
+//! missing `pre_delay` restore `0.0` (legacy delay-only/damping-extended state),
+//! and old wires without reverb restore as a dry bypass. Directional cone state
+//! is likewise
+//! scene-owned: saved channel gains carry the last cone × occlusion attenuation,
+//! restored cone gain reports `1.0` until the next `synchronize` re-derives the
+//! source forward axis and [`crate::AudioCone`] configuration from the scene.
+//! The mixer wire's per-voice `speed` carries each source's base/user pitch, not
+//! the Doppler-multiplied effective speed. The minimal Doppler motion baseline
+//! is serialized as optional fields: each source carries its previous world
+//! position, derived velocity and Doppler multiplier, and the checkpoint carries
+//! the previous listener snapshot (position, right axis) plus listener velocity.
+//! Restored voices resume at the saved effective speed and the first
+//! post-restore elapsed-time sync derives the same velocities/Doppler as
+//! uninterrupted playback. Older wires without these optional fields restore a
+//! zero motion baseline and unit Doppler (the previous task-61 semantics); their
+//! `speed` field already contained the user pitch and restores as base pitch.
+//! Listener identity and current scene geometry remain scene-owned and are not
+//! serialized: a swapped listener is positional motion from the saved previous
+//! listener position, matching the runtime teleport semantics. Saved baselines
+//! are bounded (positions/listener axes within `+/- 1e6 m`, velocities within the
+//! Doppler `+/- 1e6 m/s` clamp) and checked for consistency: source baselines are
+//! all-or-none, a listener baseline requires source baselines (when sources
+//! exist), and each saved Doppler multiplier must match the value recomputed
+//! from the saved positions/velocities for some atmosphere within the authored
+//! `-50..=60 °C` speed-of-sound range (atmosphere is scene-owned and not on the
+//! wire; the default 20 °C path recomputes at 343 m/s). Partial, inconsistent or
+//! tampered motion baselines are rejected before a runtime is returned. They
+//! carry no atmosphere either; a restored listener baseline uses the reference
+//! 20 °C / 50 % / 101.325 kPa assumptions until the next sync re-derives the
+//! active listener's authored atmosphere from the scene.
+//! Per-voice interaural time delay travels in the mixer voice wire: `itd` is
+//! the signed seconds bits and optional `itd_delay` is canonical base64 per-ear
+//! delay-line history (oldest-to-newest, left then right) present iff `itd` is
+//! nonzero. Legacy wires missing both restore zero ITD/empty history and stay on
+//! the exact legacy path; a nonzero ITD is checked against the saved
+//! source/listener baseline geometry over the authored atmosphere speed range
+//! (zero ITD is always accepted, including center/front/back and legacy wires).
+//! Legacy/partial wires with both baselines absent keep the documented nonzero
+//! ITD acceptance, but a present source baseline without a listener baseline
+//! rejects nonzero ITD because the lateral geometry cannot be verified; the
+//! motion validator rejects a listener baseline without a source baseline.
+//! The mixer validates ITD finiteness/range, delay-memory length/canonical
+//! encoding/sample bounds, the ITD/delay presence invariant, and an optional
+//! bounded `tail_frames` drain counter for one-shot voices whose clip ended
+//! while a lagging-ear tail was pending (`cursor == clip length`, omitted when
+//! zero and on legacy wires). Draining requires nonzero ITD/delay memory and
+//! `looping == false`; enabling looping during drain cancels the tail, restarts
+//! at cursor 0 and retains delay history, while setting ITD to zero mid-drain
+//! cancels the silent tail and releases the voice immediately. Retuning ITD
+//! mid-drain keeps `max(remaining, ceil(new d))` drain frames; the count is
+//! ITD-only, so far-ear head-shadow IIR residue is truncated at release (looping
+//! keeps it). Restored voices
+//! resume their delayed tails bit-exactly; the next sync re-derives ITD from
+//! scene geometry and listener atmosphere, using the restored reference-atmosphere
+//! listener baseline if a local spatial/range setter runs before that sync.
+//! Per-voice head shadow travels as `head_shadow` strength bits (legacy missing
+//! → `0.0` bypass), optional `head_shadow_side` (`1` left / `2` right) and
+//! optional `head_shadow_state` far-ear one-pole memory (`f64` bits). Nonzero
+//! strength requires nonzero ITD/delay memory, the far-ear side opposite the
+//! ITD sign, and finite bounded memory; strength 0 (or a pending strength with
+//! zero ITD) requires no side/state. Legacy wires missing all three restore the
+//! head-shadow bypass bit-exactly. Runtime additionally validates nonzero
+//! strength against the saved baseline geometry (`|azimuth|/(pi/2)`; geometry
+//! only, atmosphere-independent), rejecting source-baseline-without-listener
+//! and non-spatial/zero-ITD cases while keeping the both-baselines-absent
+//! partial-wire acceptance; zero strength is accepted as the legacy bypass.
+//! Filtered far-ear tails continue bit-exactly across checkpoints; the next sync
+//! re-derives strength and far side from scene geometry. Because the bounded
+//! drain counter is ITD-only, a one-shot voice that releases at the end of its
+//! ITD drain drops residual far-ear IIR state even though it is serialized while
+//! the voice is alive.
 use super::*;
 use serde::{Deserialize, Serialize};
-use voxy_audio::{GainCheckpoint, MixerCheckpoint, VoiceCheckpoint};
+use voxy_audio::{
+    GainCheckpoint, LowPassCheckpoint, MixerCheckpoint, ReverbCheckpoint, VoiceCheckpoint,
+};
 use voxy_scene::{ObjectId, SceneGraph};
 
 /// Host output compatibility and admission policy; counts bound logical state.
@@ -20,6 +107,10 @@ pub struct SceneAudioCheckpoint {
     mixer: MixerWire,
     sources: Vec<Source>,
     authored_buses: Vec<usize>,
+    /// Previous listener snapshot + derived velocity for the Doppler baseline.
+    /// Absent on legacy wires; `#[serde(default)]` keeps them restorable.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    listener_motion: Option<ListenerMotion>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,6 +119,24 @@ struct Source {
     descriptor: AudioSource,
     voice: Option<u64>,
     revision: u64,
+    /// Previous world-space position at the last successful sync (Doppler
+    /// velocity baseline); absent on legacy wires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    previous_position: Option<[f32; 3]>,
+    /// Derived source velocity at the checkpoint; present iff the wire carries a
+    /// new-format motion baseline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    velocity: Option<[f32; 3]>,
+    /// Doppler multiplier bits at the checkpoint; legacy default is `1.0`.
+    #[serde(default = "default_doppler_pitch_bits")]
+    doppler_pitch: u32,
+}
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListenerMotion {
+    position: [f32; 3],
+    right: [f32; 3],
+    velocity: [f32; 3],
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -56,15 +165,188 @@ impl From<GainWire> for GainCheckpoint {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct LowPassWire {
+    cutoff_hz: u32,
+    state: [[u64; 2]; 2],
+}
+impl From<LowPassCheckpoint> for LowPassWire {
+    fn from(lowpass: LowPassCheckpoint) -> Self {
+        Self {
+            cutoff_hz: lowpass.cutoff_hz,
+            state: lowpass.state,
+        }
+    }
+}
+impl From<LowPassWire> for LowPassCheckpoint {
+    fn from(lowpass: LowPassWire) -> Self {
+        Self {
+            cutoff_hz: lowpass.cutoff_hz,
+            state: lowpass.state,
+        }
+    }
+}
+fn default_speed_bits() -> u32 {
+    1.0_f32.to_bits()
+}
+fn default_reverb_send_bits() -> u32 {
+    1.0_f32.to_bits()
+}
+fn default_itd_bits() -> u32 {
+    0.0_f32.to_bits()
+}
+fn default_head_shadow_bits() -> u32 {
+    0.0_f32.to_bits()
+}
+#[allow(clippy::trivially_copy_pass_by_ref)] // Serde skip predicate borrows its field.
+fn is_zero_tail_frames(value: &u32) -> bool {
+    *value == 0
+}
+fn default_doppler_pitch_bits() -> u32 {
+    1.0_f32.to_bits()
+}
+/// Bound for saved motion-baseline positions and listener axes (metres).
+const MOTION_POSITION_LIMIT_M: f32 = 1_000_000.0;
+
+fn valid_motion_position(position: [f32; 3]) -> bool {
+    position
+        .iter()
+        .all(|value| value.is_finite() && value.abs() <= MOTION_POSITION_LIMIT_M)
+}
+
+fn valid_motion_velocity(velocity: [f32; 3]) -> bool {
+    velocity
+        .iter()
+        .all(|value| value.is_finite() && f64::from(value.abs()) <= DOPPLER_VELOCITY_LIMIT_M_S)
+}
+
+fn valid_listener_right(right: [f32; 3]) -> bool {
+    valid_motion_position(right)
+        && right
+            .iter()
+            .map(|value| f64::from(*value).powi(2))
+            .sum::<f64>()
+            > 1e-12
+}
+
+fn valid_doppler_pitch(value: f32) -> bool {
+    value.is_finite() && (0.25..=4.0).contains(&value)
+}
+
+/// Validates a saved nonzero per-voice ITD against the source/listener motion
+/// baseline over the authored `-50..=60 °C` speed-of-sound range. Zero ITD is
+/// the legacy/centered bypass and is always accepted. Non-spatial sources must
+/// stay at zero. Legacy/partial wires with both baselines absent retain the
+/// documented acceptance (mixer bounds/delay-memory checks apply, and the next
+/// sync re-derives ITD). A present source baseline (`previous_position`) with no
+/// listener baseline rejects nonzero ITD because the lateral geometry is
+/// unverifiable; the motion validator separately rejects a listener baseline
+/// without a source baseline.
+fn valid_source_itd(
+    descriptor: &AudioSource,
+    source_position: Option<[f32; 3]>,
+    listener: Option<AudioListenerSnapshot>,
+    itd: f32,
+) -> bool {
+    if itd == 0.0 {
+        return true;
+    }
+    if !descriptor.spatial {
+        return false;
+    }
+    let (Some(position), Some(listener)) = (source_position, listener) else {
+        // Both absent: legacy/partial wire acceptance. Source baseline present
+        // but listener baseline absent: reject nonzero ITD.
+        return source_position.is_none();
+    };
+    let at = |temperature_c| {
+        crate::source_itd_seconds(listener.position, listener.right, position, temperature_c)
+    };
+    let low = at(voxy_audio::ATMOSPHERE_MIN_TEMPERATURE_C);
+    let high = at(voxy_audio::ATMOSPHERE_MAX_TEMPERATURE_C);
+    (low.min(high) - 1e-6..=low.max(high) + 1e-6).contains(&itd)
+}
+
+/// Validates a saved nonzero head-shadow strength against the source/listener
+/// geometry (`|azimuth|/(pi/2)`; strength is atmosphere-independent). Zero
+/// strength is the legacy bypass and always accepted. Non-spatial sources and
+/// nonzero strength with zero ITD are rejected; a source baseline without a
+/// listener baseline rejects nonzero strength, while both-baselines-absent
+/// legacy/partial wires retain acceptance mirroring [`valid_source_itd`].
+fn valid_source_head_shadow(
+    descriptor: &AudioSource,
+    source_position: Option<[f32; 3]>,
+    listener: Option<AudioListenerSnapshot>,
+    itd: f32,
+    strength: f32,
+) -> bool {
+    if strength == 0.0 {
+        return true;
+    }
+    if !descriptor.spatial || itd == 0.0 {
+        return false;
+    }
+    let (Some(position), Some(listener)) = (source_position, listener) else {
+        return source_position.is_none();
+    };
+    let expected = crate::source_head_shadow_strength(listener.position, listener.right, position);
+    (strength - expected).abs() <= 1e-5
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct VoiceWire {
     serial: u64,
     clip: String,
     cursor: usize,
+    #[serde(default)]
+    fraction: u32,
+    #[serde(default = "default_speed_bits")]
+    speed: u32,
+    /// Per-voice post-mix reverb send bits; legacy wires default to `1.0`.
+    #[serde(default = "default_reverb_send_bits")]
+    reverb_send: u32,
+    /// Per-voice signed ITD seconds bits; legacy wires missing it restore `0.0`.
+    #[serde(default = "default_itd_bits", alias = "itd_seconds")]
+    itd: u32,
+    /// Canonical base64 per-ear ITD delay-line history; absent for zero ITD and
+    /// on legacy wires.
+    #[serde(default, skip_serializing_if = "Option::is_none", alias = "delay")]
+    itd_delay: Option<String>,
+    /// Remaining zero-input ITD drain frames for a non-looping voice at its clip
+    /// end; omitted when zero (active voices and legacy wires).
+    #[serde(
+        default,
+        skip_serializing_if = "is_zero_tail_frames",
+        alias = "itd_tail_frames"
+    )]
+    tail_frames: u32,
+    /// Head-shadow strength bits in `[0, 1]`; legacy wires missing it restore
+    /// `0.0` (exact bypass).
+    #[serde(default = "default_head_shadow_bits", alias = "head_shadow_strength")]
+    head_shadow: u32,
+    /// Far-ear side for active head shadow (`1` left, `2` right); absent for
+    /// bypass, pending strength without ITD, and legacy wires.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        alias = "head_shadow_far_ear"
+    )]
+    head_shadow_side: Option<u8>,
+    /// Far-ear one-pole filter memory (`f64` bits); absent when no filter is
+    /// active and on legacy wires.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        alias = "head_shadow_memory"
+    )]
+    head_shadow_state: Option<u64>,
     bus: usize,
     gain: GainWire,
     channels: [GainWire; 2],
     looping: bool,
     paused: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    lowpass: Option<LowPassWire>,
 }
 impl From<VoiceCheckpoint> for VoiceWire {
     fn from(v: VoiceCheckpoint) -> Self {
@@ -72,11 +354,21 @@ impl From<VoiceCheckpoint> for VoiceWire {
             serial: v.serial,
             clip: v.clip,
             cursor: v.cursor,
+            fraction: v.fraction,
+            speed: v.speed,
+            reverb_send: v.reverb_send,
+            itd: v.itd,
+            itd_delay: v.itd_delay,
+            tail_frames: v.tail_frames,
+            head_shadow: v.head_shadow,
+            head_shadow_side: v.head_shadow_side,
+            head_shadow_state: v.head_shadow_state,
             bus: v.bus,
             gain: v.gain.into(),
             channels: v.channels.map(Into::into),
             looping: v.looping,
             paused: v.paused,
+            lowpass: v.lowpass.map(Into::into),
         }
     }
 }
@@ -86,11 +378,56 @@ impl From<VoiceWire> for VoiceCheckpoint {
             serial: v.serial,
             clip: v.clip,
             cursor: v.cursor,
+            fraction: v.fraction,
+            speed: v.speed,
+            reverb_send: v.reverb_send,
+            itd: v.itd,
+            itd_delay: v.itd_delay,
+            tail_frames: v.tail_frames,
+            head_shadow: v.head_shadow,
+            head_shadow_side: v.head_shadow_side,
+            head_shadow_state: v.head_shadow_state,
             bus: v.bus,
             gain: v.gain.into(),
             channels: v.channels.map(Into::into),
             looping: v.looping,
             paused: v.paused,
+            lowpass: v.lowpass.map(Into::into),
+        }
+    }
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReverbWire {
+    rt60_seconds: u32,
+    wet: u32,
+    /// HF damping bits; legacy wires omit this and restore as `0.0` (undamped).
+    #[serde(default)]
+    damping: u32,
+    /// Wet pre-delay bits; legacy wires omit this and restore `0.0`.
+    #[serde(default)]
+    pre_delay: u32,
+    state: String,
+}
+impl From<ReverbCheckpoint> for ReverbWire {
+    fn from(reverb: ReverbCheckpoint) -> Self {
+        Self {
+            rt60_seconds: reverb.rt60_seconds,
+            wet: reverb.wet,
+            damping: reverb.damping,
+            pre_delay: reverb.pre_delay,
+            state: reverb.state,
+        }
+    }
+}
+impl From<ReverbWire> for ReverbCheckpoint {
+    fn from(reverb: ReverbWire) -> Self {
+        Self {
+            rt60_seconds: reverb.rt60_seconds,
+            wet: reverb.wet,
+            damping: reverb.damping,
+            pre_delay: reverb.pre_delay,
+            state: reverb.state,
         }
     }
 }
@@ -102,6 +439,8 @@ struct MixerWire {
     rate: u32,
     voices: Vec<Option<VoiceWire>>,
     buses: Vec<GainWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reverb: Option<ReverbWire>,
 }
 impl From<MixerCheckpoint> for MixerWire {
     fn from(m: MixerCheckpoint) -> Self {
@@ -111,6 +450,7 @@ impl From<MixerCheckpoint> for MixerWire {
             rate: m.rate,
             voices: m.voices.into_iter().map(|v| v.map(Into::into)).collect(),
             buses: m.buses.into_iter().map(Into::into).collect(),
+            reverb: m.reverb.map(Into::into),
         }
     }
 }
@@ -122,6 +462,7 @@ impl From<MixerWire> for MixerCheckpoint {
             rate: m.rate,
             voices: m.voices.into_iter().map(|v| v.map(Into::into)).collect(),
             buses: m.buses.into_iter().map(Into::into).collect(),
+            reverb: m.reverb.map(Into::into),
         }
     }
 }
@@ -134,14 +475,77 @@ impl SceneAudioRuntime {
         identify_clip: impl FnMut(&Clip) -> Option<String>,
         max_bytes: usize,
     ) -> Result<SceneAudioCheckpoint, GameplayError> {
-        let mixer = self.mixer.checkpoint(identify_clip)?.into();
+        let mut mixer = self.mixer.checkpoint(identify_clip)?;
+        let mut base_pitches = HashMap::new();
+        for source in self.sources.values() {
+            if let Some(voice) = source.voice
+                && let Ok(serial) = self.mixer.voice_reference_key(voice)
+            {
+                base_pitches.insert(serial, source.base_pitch);
+            }
+        }
+        for voice in mixer.voices.iter_mut().flatten() {
+            if let Some(base_pitch) = base_pitches.get(&voice.serial) {
+                voice.speed = base_pitch.to_bits();
+            }
+        }
+        let mixer: MixerWire = mixer.into();
+        let listener_motion = match self.listener {
+            Some(listener) => {
+                if !valid_motion_position(listener.position)
+                    || !valid_listener_right(listener.right)
+                    || !valid_motion_velocity(self.listener_velocity)
+                {
+                    return Err("invalid audio listener motion baseline".into());
+                }
+                Some(ListenerMotion {
+                    position: listener.position,
+                    right: listener.right,
+                    velocity: self.listener_velocity,
+                })
+            }
+            None => {
+                if self.listener_velocity != [0.0; 3] {
+                    return Err("invalid audio listener motion baseline".into());
+                }
+                None
+            }
+        };
         let mut sources = Vec::new();
         let mut ids = HashSet::new();
+        let mut saw_source_baseline = false;
+        let mut saw_missing_source_baseline = false;
         for (owner, source) in &self.sources {
-            let owner = identify(*owner).ok_or("unidentified scene audio owner")?;
+            let node = *owner;
+            let owner = identify(node).ok_or("unidentified scene audio owner")?;
             if owner.0.is_empty() || !ids.insert(owner.clone()) {
                 return Err("duplicate scene audio owner".into());
             }
+            let previous_position = self.positions.get(&node).copied();
+            let (previous_position, velocity, doppler_pitch) =
+                if let Some(position) = previous_position {
+                    saw_source_baseline = true;
+                    if !valid_motion_position(position)
+                        || !valid_motion_velocity(source.velocity)
+                        || !valid_doppler_pitch(source.doppler_pitch)
+                    {
+                        return Err("invalid audio source motion baseline".into());
+                    }
+                    (
+                        Some(position),
+                        Some(source.velocity),
+                        source.doppler_pitch.to_bits(),
+                    )
+                } else {
+                    saw_missing_source_baseline = true;
+                    if listener_motion.is_some() {
+                        return Err("invalid audio source motion baseline".into());
+                    }
+                    if source.doppler_pitch != 1.0 || source.velocity != [0.0; 3] {
+                        return Err("invalid audio source motion baseline".into());
+                    }
+                    (None, None, default_doppler_pitch_bits())
+                };
             sources.push(Source {
                 owner,
                 descriptor: source.descriptor.clone(),
@@ -150,7 +554,13 @@ impl SceneAudioRuntime {
                     .map(|v| self.mixer.voice_reference_key(v))
                     .transpose()?,
                 revision: source.revision,
+                previous_position,
+                velocity,
+                doppler_pitch,
             });
+        }
+        if saw_source_baseline && saw_missing_source_baseline {
+            return Err("inconsistent audio motion baseline".into());
         }
         sources.sort_by(|a, b| a.owner.0.cmp(&b.owner.0));
         let mut authored_buses: Vec<_> = self.authored_buses.iter().copied().collect();
@@ -160,6 +570,7 @@ impl SceneAudioRuntime {
             mixer,
             sources,
             authored_buses,
+            listener_motion,
         };
         saved.to_json(max_bytes)?;
         Ok(saved)
@@ -187,6 +598,10 @@ impl SceneAudioCheckpoint {
     /// Accepted descriptors may precede a pending scene edit; next synchronize reconciles it.
     /// # Errors
     /// Rejects missing resources/owners, invalid state and caller limits.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "atomic restore of mixer, owners, motion baseline, limits and pitch"
+    )]
     pub fn prepare(
         &self,
         scene: &SceneGraph,
@@ -202,7 +617,30 @@ impl SceneAudioCheckpoint {
             return Err("scene audio checkpoint capacity or version".into());
         }
         let wire: MixerCheckpoint = self.mixer.clone().into();
-        let mixer = wire.prepare(resolve_clip, limits.max_sources, limits.max_buses)?;
+        let mut mixer = wire.prepare(resolve_clip, limits.max_sources, limits.max_buses)?;
+        let listener_baseline = match &self.listener_motion {
+            Some(motion) => {
+                if !valid_motion_position(motion.position)
+                    || !valid_listener_right(motion.right)
+                    || !valid_motion_velocity(motion.velocity)
+                {
+                    return Err("invalid audio listener motion baseline".into());
+                }
+                Some((
+                    AudioListenerSnapshot {
+                        position: motion.position,
+                        right: motion.right,
+                        // Atmosphere is scene-owned and not serialized; a restored
+                        // motion baseline uses the legacy defaults until the next sync.
+                        temperature_c: voxy_audio::AIR_ABSORPTION_REFERENCE_TEMP_C,
+                        humidity_percent: voxy_audio::AIR_ABSORPTION_REFERENCE_RH_PCT,
+                        pressure_kpa: voxy_audio::AIR_ABSORPTION_REFERENCE_PRESSURE_KPA,
+                    },
+                    motion.velocity,
+                ))
+            }
+            None => None,
+        };
         let mut authored_buses = HashSet::new();
         for bus in &self.authored_buses {
             if *bus >= wire.buses.len() || !authored_buses.insert(*bus) {
@@ -210,8 +648,11 @@ impl SceneAudioCheckpoint {
             }
         }
         let mut sources = HashMap::new();
+        let mut positions = HashMap::new();
         let mut ids = HashSet::new();
         let mut references = HashSet::new();
+        let mut saw_source_baseline = false;
+        let mut saw_missing_source_baseline = false;
         for saved in &self.sources {
             if saved.owner.0.is_empty()
                 || !ids.insert(saved.owner.clone())
@@ -231,22 +672,128 @@ impl SceneAudioCheckpoint {
                 }
                 if let Some(v) = wire.voices.iter().flatten().find(|v| v.serial == serial)
                     && (v.bus != usize::from(saved.descriptor.bus)
-                        || v.looping != saved.descriptor.looping)
+                        || v.looping != saved.descriptor.looping
+                        || f32::from_bits(v.reverb_send) != saved.descriptor.reverb_send)
                 {
                     return Err("incompatible scene audio voice".into());
+                }
+                if let Some(v) = wire.voices.iter().flatten().find(|v| v.serial == serial)
+                    && !valid_source_itd(
+                        &saved.descriptor,
+                        saved.previous_position,
+                        listener_baseline.map(|(listener, _)| listener),
+                        f32::from_bits(v.itd),
+                    )
+                {
+                    return Err("inconsistent audio interaural delay".into());
+                }
+                if let Some(v) = wire.voices.iter().flatten().find(|v| v.serial == serial)
+                    && !valid_source_head_shadow(
+                        &saved.descriptor,
+                        saved.previous_position,
+                        listener_baseline.map(|(listener, _)| listener),
+                        f32::from_bits(v.itd),
+                        f32::from_bits(v.head_shadow),
+                    )
+                {
+                    return Err("inconsistent audio head shadow".into());
                 }
                 Some(mixer.restore_voice_reference(serial)?)
             } else {
                 None
             };
+            let base_pitch = saved.voice.map_or(1.0, |serial| {
+                wire.voices
+                    .iter()
+                    .flatten()
+                    .find(|voice| voice.serial == serial)
+                    .map_or(1.0, |voice| f32::from_bits(voice.speed))
+            });
+            let (source_velocity, doppler_pitch, previous_position) = match saved.previous_position
+            {
+                Some(position) => {
+                    saw_source_baseline = true;
+                    if !valid_motion_position(position) {
+                        return Err("invalid audio source motion baseline".into());
+                    }
+                    let Some(velocity) = saved.velocity else {
+                        return Err("audio motion baseline missing source velocity".into());
+                    };
+                    let doppler_pitch = f32::from_bits(saved.doppler_pitch);
+                    if !valid_motion_velocity(velocity) || !valid_doppler_pitch(doppler_pitch) {
+                        return Err("invalid audio source motion baseline".into());
+                    }
+                    let expected_range = if saved.descriptor.spatial {
+                        listener_baseline.map_or(
+                            (1.0_f32, 1.0_f32),
+                            |(listener, listener_velocity)| {
+                                let at = |temperature_c| {
+                                    crate::compute_doppler_pitch_shift(
+                                        position,
+                                        velocity,
+                                        listener.position,
+                                        listener_velocity,
+                                        crate::atmospheric_speed_of_sound_m_s(temperature_c),
+                                    )
+                                };
+                                let low = at(voxy_audio::ATMOSPHERE_MIN_TEMPERATURE_C);
+                                let high = at(voxy_audio::ATMOSPHERE_MAX_TEMPERATURE_C);
+                                (low.min(high), low.max(high))
+                            },
+                        )
+                    } else {
+                        (1.0_f32, 1.0_f32)
+                    };
+                    // Atmosphere is scene-owned and absent from the wire; accept
+                    // any Doppler consistent with the authored atmosphere bounds.
+                    if doppler_pitch < expected_range.0 - 1e-6
+                        || doppler_pitch > expected_range.1 + 1e-6
+                    {
+                        return Err("inconsistent audio Doppler motion baseline".into());
+                    }
+                    (velocity, doppler_pitch, Some(position))
+                }
+                None => {
+                    saw_missing_source_baseline = true;
+                    if saved.velocity.is_some()
+                        || saved.doppler_pitch != default_doppler_pitch_bits()
+                        || listener_baseline.is_some()
+                    {
+                        return Err("invalid audio source motion baseline".into());
+                    }
+                    ([0.0; 3], 1.0, None)
+                }
+            };
+            if let Some(position) = previous_position {
+                positions.insert(owner, position);
+            }
+            if let Some(voice) = voice {
+                let effective = super::effective_pitch(base_pitch, doppler_pitch);
+                if let Some(current) = mixer.speed(voice)
+                    && current != effective
+                {
+                    mixer.set_speed(voice, effective)?;
+                }
+            }
             sources.insert(
                 owner,
                 SourceVoice {
                     descriptor: saved.descriptor.clone(),
                     voice,
                     revision: saved.revision,
+                    paused_override: false,
+                    occlusion_gain: 1.0,
+                    forward: None,
+                    cone: None,
+                    cone_gain: 1.0,
+                    base_pitch,
+                    doppler_pitch,
+                    velocity: source_velocity,
                 },
             );
+        }
+        if saw_source_baseline && saw_missing_source_baseline {
+            return Err("inconsistent audio motion baseline".into());
         }
         if wire
             .voices
@@ -263,6 +810,9 @@ impl SceneAudioCheckpoint {
             capacity: wire.voices.len(),
             buses: wire.buses.len(),
             authored_buses,
+            listener: listener_baseline.map(|(listener, _)| listener),
+            positions,
+            listener_velocity: listener_baseline.map_or([0.0; 3], |(_, velocity)| velocity),
         })
     }
 }
@@ -270,6 +820,9 @@ impl SceneAudioCheckpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{AudioListener, AudioReverb};
+    use glam::Vec3;
+    use voxy_audio::OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ;
     use voxy_scene::Transform;
     #[test]
     #[expect(
@@ -289,6 +842,7 @@ mod tests {
             spatial: false,
             near: 1.,
             far: 5.,
+            reverb_send: 1.0,
         };
         source_scene
             .insert_component(looping, descriptor.clone())
@@ -415,14 +969,2754 @@ mod tests {
                 .is_err()
         );
     }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers spatial filter checkpoint wire, legacy absence and bit-exact continuation"
+    )]
+    fn spatial_audio_checkpoint_continues_bit_exactly_with_air_absorption() {
+        let mut scene = SceneGraph::new(3);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, crate::AudioListener::default())
+            .unwrap();
+        let descriptor = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 0.8,
+            looping: true,
+            spatial: true,
+            near: 1.0,
+            far: 10.0,
+            reverb_send: 1.0,
+        };
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 4.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        // A wall between listener and source exercises geometry-derived occlusion;
+        // it is not stored in the checkpoint wire and must be re-derived on sync.
+        let wall = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                wall,
+                crate::BoxCollider {
+                    half_extents: [0.1, 1.0, 1.0],
+                },
+            )
+            .unwrap();
+        let clip = Clip::new(
+            48_000,
+            (0..480)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 1_500.0 / 48_000.0).sin() * 0.6;
+                    [x, x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 2).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        let cutoff = original.source_lowpass(owner).unwrap();
+        // The wall's occlusion muffle cutoff (2400 Hz) is below air absorption.
+        assert_eq!(cutoff, OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ);
+        assert_eq!(original.source_occlusion(owner), Some(0.5));
+        original.render(&mut [[0.; 2]; 53]);
+        let identify = |node| (node == owner).then(|| ObjectId("source".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 65536)
+            .unwrap();
+        let json = saved.to_json(65536).unwrap();
+        assert!(json.contains("\"lowpass\""), "{json}");
+        let saved = SceneAudioCheckpoint::from_json(&json, 65536).unwrap();
+        let mut target = SceneGraph::new(3);
+        let fresh_listener = target.spawn(None, Transform::default()).unwrap();
+        target
+            .insert_component(fresh_listener, crate::AudioListener::default())
+            .unwrap();
+        let fresh_owner = target
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 4.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target.insert_component(fresh_owner, descriptor).unwrap();
+        let fresh_wall = target
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target
+            .insert_component(
+                fresh_wall,
+                crate::BoxCollider {
+                    half_extents: [0.1, 1.0, 1.0],
+                },
+            )
+            .unwrap();
+        let resolve = |id: &ObjectId| (id.0 == "source").then_some(fresh_owner);
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 65536,
+        };
+        let mut restored = saved
+            .prepare(&target, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(restored.source_lowpass(fresh_owner), Some(cutoff));
+        // Occlusion is geometry-derived and not in the wire; it starts at unity
+        // and the first synchronize re-derives it (and the combined cutoff) from
+        // the wall, while the saved muffle cutoff/history is already active.
+        assert_eq!(restored.source_occlusion(fresh_owner), Some(1.0));
+        for block in 0..120 {
+            original
+                .synchronize_published(
+                    &crate::extract_scene_audio(&scene, 2).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("unchanged publication must not restart"),
+                )
+                .unwrap();
+            restored
+                .synchronize_published(
+                    &crate::extract_scene_audio(&target, 2).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("restored publication must not restart"),
+                )
+                .unwrap();
+            let mut a = vec![[0.; 2]; [1, 7, 0, 11][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                original
+                    .checkpoint(identify, |_| Some("pcm-v7".into()), 65536)
+                    .unwrap()
+                    .to_json(65536)
+                    .unwrap(),
+                restored
+                    .checkpoint(
+                        |node| (node == fresh_owner).then(|| ObjectId("source".into())),
+                        |_| Some("pcm-v7".into()),
+                        65536,
+                    )
+                    .unwrap()
+                    .to_json(65536)
+                    .unwrap()
+            );
+        }
+        assert_eq!(restored.source_occlusion(fresh_owner), Some(0.5));
+        assert_eq!(original.source_occlusion(owner), Some(0.5));
+        // Older wire data without the optional lowpass field still restores.
+        let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for voice in legacy["mixer"]["voices"].as_array_mut().unwrap() {
+            if let Some(voice) = voice.as_object_mut() {
+                voice.remove("lowpass");
+            }
+        }
+        let legacy_json = serde_json::to_string(&legacy).unwrap();
+        let legacy = SceneAudioCheckpoint::from_json(&legacy_json, 65536).unwrap();
+        let restored_legacy = legacy
+            .prepare(&target, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(restored_legacy.source_lowpass(fresh_owner), None);
+        assert_eq!(restored_legacy.source_occlusion(fresh_owner), Some(1.0));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers reverb checkpoint wire, bit-exact continuation and legacy dry restore"
+    )]
+    fn scene_reverb_checkpoint_continues_tail_bit_exactly_and_legacy_restores_dry() {
+        let descriptor = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 0.8,
+            looping: true,
+            spatial: false,
+            near: 1.0,
+            far: 10.0,
+            reverb_send: 1.0,
+        };
+        let reverb = crate::AudioReverb {
+            room_size: [6.0, 3.0, 5.0],
+            absorption: 0.4,
+            wet: 0.6,
+            damping: 0.6,
+            pre_delay: 0.0,
+            falloff: 0.0,
+        };
+        let expected_reverb = reverb.settings().unwrap();
+        let clip = Clip::new(
+            48_000,
+            (0..480)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 330.0 / 48_000.0).sin() * 0.6;
+                    [x, -x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let build_scene = |with_reverb: bool| {
+            let mut scene = SceneGraph::new(4);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(listener, crate::AudioListener::default())
+                .unwrap();
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            scene.insert_component(owner, descriptor.clone()).unwrap();
+            // A larger overlapping zone is active too; the smaller `reverb` zone
+            // must win listener containment selection.
+            let large = with_reverb.then(|| scene.spawn(None, Transform::default()).unwrap());
+            if let Some(node) = large {
+                scene
+                    .insert_component(
+                        node,
+                        crate::AudioReverb {
+                            room_size: [8.0, 3.0, 10.0],
+                            absorption: 0.3,
+                            wet: 0.25,
+                            damping: 0.0,
+                            pre_delay: 0.0,
+                            falloff: 0.0,
+                        },
+                    )
+                    .unwrap();
+            }
+            let reverb_node = with_reverb.then(|| scene.spawn(None, Transform::default()).unwrap());
+            if let Some(node) = reverb_node {
+                scene.insert_component(node, reverb).unwrap();
+            }
+            let zones: Vec<_> = large.into_iter().chain(reverb_node).collect();
+            (scene, owner, zones)
+        };
+        let (scene, owner, _) = build_scene(true);
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 2).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        assert_eq!(original.reverb(), Some(expected_reverb));
+        original.render(&mut [[0.; 2]; 53]);
+        let identify = |node| (node == owner).then(|| ObjectId("source".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 65536)
+            .unwrap();
+        let json = saved.to_json(65536).unwrap();
+        assert!(json.contains("\"reverb\""), "{}", json.len());
+        let saved = SceneAudioCheckpoint::from_json(&json, 65536).unwrap();
+        let (target, fresh_owner, fresh_reverbs) = build_scene(true);
+        let resolve = |id: &ObjectId| (id.0 == "source").then_some(fresh_owner);
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 65536,
+        };
+        let mut restored = saved
+            .prepare(&target, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(restored.reverb(), Some(expected_reverb));
+        for block in 0..120 {
+            original
+                .synchronize_published(
+                    &crate::extract_scene_audio(&scene, 2).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("unchanged publication must not restart"),
+                )
+                .unwrap();
+            restored
+                .synchronize_published(
+                    &crate::extract_scene_audio(&target, 2).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("restored publication must not restart"),
+                )
+                .unwrap();
+            let mut a = vec![[0.; 2]; [1, 7, 0, 11][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                original
+                    .checkpoint(identify, |_| Some("pcm-v7".into()), 65536)
+                    .unwrap()
+                    .to_json(65536)
+                    .unwrap(),
+                restored
+                    .checkpoint(
+                        |node| (node == fresh_owner).then(|| ObjectId("source".into())),
+                        |_| Some("pcm-v7".into()),
+                        65536,
+                    )
+                    .unwrap()
+                    .to_json(65536)
+                    .unwrap()
+            );
+        }
+        // Removing damping from a damped wire cannot silently discard filter memory.
+        let mut damped_legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        damped_legacy["mixer"]["reverb"]
+            .as_object_mut()
+            .unwrap()
+            .remove("damping");
+        let damped_legacy =
+            SceneAudioCheckpoint::from_json(&damped_legacy.to_string(), 65536).unwrap();
+        assert!(
+            damped_legacy
+                .prepare(
+                    &target,
+                    |id| (id.0 == "source").then_some(fresh_owner),
+                    |_| Some(clip.clone()),
+                    limits,
+                )
+                .is_err()
+        );
+        // Older wires without pre_delay still restore the damping-extended state
+        // with pre_delay=0.
+        let mut legacy_predelay: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy_predelay["mixer"]["reverb"]
+            .as_object_mut()
+            .unwrap()
+            .remove("pre_delay");
+        let legacy_predelay =
+            SceneAudioCheckpoint::from_json(&legacy_predelay.to_string(), 65536).unwrap();
+        let restored_predelay = legacy_predelay
+            .prepare(&target, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(restored_predelay.reverb(), Some(expected_reverb));
+        // Older wires without reverb restore dry and continue like a dry mixer.
+        let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy["mixer"].as_object_mut().unwrap().remove("reverb");
+        let legacy_json = serde_json::to_string(&legacy).unwrap();
+        let legacy = SceneAudioCheckpoint::from_json(&legacy_json, 65536).unwrap();
+        let mut dry_target = target;
+        for zone in fresh_reverbs {
+            dry_target.remove_subtree(zone).unwrap();
+        }
+        let dry_snapshot = crate::extract_scene_audio(&dry_target, 2).unwrap();
+        assert_eq!(dry_snapshot.reverb, None);
+        let mut control = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        control
+            .synchronize_published(&dry_snapshot, |_| Ok(7), |_| Ok(clip.clone()))
+            .unwrap();
+        control.render(&mut [[0.; 2]; 53]);
+        let mut restored_legacy = legacy
+            .prepare(&dry_target, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(restored_legacy.reverb(), None);
+        for block in 0..60 {
+            control
+                .synchronize_published(
+                    &dry_snapshot,
+                    |_| Ok(7),
+                    |_| panic!("dry control must not restart"),
+                )
+                .unwrap();
+            restored_legacy
+                .synchronize_published(
+                    &dry_snapshot,
+                    |_| Ok(7),
+                    |_| panic!("legacy restore must not restart"),
+                )
+                .unwrap();
+            let mut a = vec![[0.; 2]; [1, 7, 0, 11][block % 4]];
+            let mut b = a.clone();
+            control.render(&mut a);
+            restored_legacy.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+        }
+        assert_eq!(restored_legacy.reverb(), None);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers legacy missing-damping wire restore, continuation and tamper rejection"
+    )]
+    fn legacy_scene_reverb_wire_without_damping_restores_undamped_and_continues() {
+        let descriptor = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 0.8,
+            looping: true,
+            spatial: false,
+            near: 1.0,
+            far: 10.0,
+            reverb_send: 1.0,
+        };
+        let zone = crate::AudioReverb {
+            room_size: [6.0, 3.0, 5.0],
+            absorption: 0.4,
+            wet: 0.6,
+            damping: 0.0,
+            pre_delay: 0.0,
+            falloff: 0.0,
+        };
+        let expected_reverb = zone.settings().unwrap();
+        let clip = Clip::new(
+            48_000,
+            (0..480)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 330.0 / 48_000.0).sin() * 0.6;
+                    [x, -x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let build = |with_zone: bool| {
+            let mut scene = SceneGraph::new(3);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(listener, crate::AudioListener::default())
+                .unwrap();
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            scene.insert_component(owner, descriptor.clone()).unwrap();
+            if with_zone {
+                let node = scene.spawn(None, Transform::default()).unwrap();
+                scene.insert_component(node, zone).unwrap();
+            }
+            (scene, owner)
+        };
+        let (scene, owner) = build(true);
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 2).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        assert_eq!(original.reverb(), Some(expected_reverb));
+        original.render(&mut [[0.; 2]; 37]);
+        let identify = |node| (node == owner).then(|| ObjectId("source".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 65536)
+            .unwrap();
+        let json = saved.to_json(65536).unwrap();
+        assert!(json.contains("\"damping\""), "{}", json.len());
+        // Remove the new damping and pre-delay fields from the wire; the
+        // delay-only state and missing optional fields must restore as the
+        // legacy undamped, zero-pre-delay configuration.
+        let mut legacy_json: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy_json["mixer"]["reverb"]
+            .as_object_mut()
+            .unwrap()
+            .remove("damping");
+        legacy_json["mixer"]["reverb"]
+            .as_object_mut()
+            .unwrap()
+            .remove("pre_delay");
+        let legacy_json = serde_json::to_string(&legacy_json).unwrap();
+        let legacy = SceneAudioCheckpoint::from_json(&legacy_json, 65536).unwrap();
+        let (target, fresh_owner) = build(true);
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 65536,
+        };
+        let mut restored = legacy
+            .prepare(
+                &target,
+                |id| (id.0 == "source").then_some(fresh_owner),
+                |_| Some(clip.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(restored.reverb(), Some(expected_reverb));
+        for block in 0..60 {
+            original
+                .synchronize_published(
+                    &crate::extract_scene_audio(&scene, 2).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("unchanged publication must not restart"),
+                )
+                .unwrap();
+            restored
+                .synchronize_published(
+                    &crate::extract_scene_audio(&target, 2).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("restored publication must not restart"),
+                )
+                .unwrap();
+            let mut a = vec![[0.; 2]; [1, 7, 0, 11][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                original
+                    .checkpoint(identify, |_| Some("pcm-v7".into()), 65536)
+                    .unwrap()
+                    .to_json(65536)
+                    .unwrap(),
+                restored
+                    .checkpoint(
+                        |node| (node == fresh_owner).then(|| ObjectId("source".into())),
+                        |_| Some("pcm-v7".into()),
+                        65536,
+                    )
+                    .unwrap()
+                    .to_json(65536)
+                    .unwrap()
+            );
+        }
+        // Tampered damping bits on an otherwise legacy wire are rejected.
+        for invalid in [f32::NAN, 1.5] {
+            let mut bad_json: serde_json::Value = serde_json::from_str(&legacy_json).unwrap();
+            bad_json["mixer"]["reverb"]["damping"] = serde_json::json!(invalid.to_bits());
+            let bad = SceneAudioCheckpoint::from_json(&bad_json.to_string(), 65536).unwrap();
+            assert!(
+                bad.prepare(
+                    &target,
+                    |id| (id.0 == "source").then_some(fresh_owner),
+                    |_| Some(clip.clone()),
+                    limits,
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers base-pitch wire encoding, restore continuation, baseline and post-restore Doppler"
+    )]
+    fn doppler_checkpoint_saves_base_pitch_and_restores_zero_velocity() {
+        let mut source_scene = SceneGraph::new(2);
+        let listener = source_scene.spawn(None, Transform::default()).unwrap();
+        source_scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = source_scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(10.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let descriptor = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 0.8,
+            looping: true,
+            spatial: true,
+            near: 1.0,
+            far: 100.0,
+            reverb_send: 1.0,
+        };
+        source_scene
+            .insert_component(owner, descriptor.clone())
+            .unwrap();
+        let clip = Clip::new(
+            48_000,
+            (0..48_000)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 330.0 / 48_000.0).sin() * 0.5;
+                    [x, -x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let identify = |node| (node == owner).then(|| ObjectId("source".into()));
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 65_536,
+        };
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        let mut baseline = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        let snapshot0 = crate::extract_scene_audio(&source_scene, 2).unwrap();
+        original
+            .synchronize_published(&snapshot0, |_| Ok(7), |_| Ok(clip.clone()))
+            .unwrap();
+        baseline
+            .synchronize_published(&snapshot0, |_| Ok(7), |_| Ok(clip.clone()))
+            .unwrap();
+        assert!(original.set_source_pitch(owner, 1.5).unwrap());
+        assert!(baseline.set_source_pitch(owner, 1.5).unwrap());
+        original.render(&mut [[0.0; 2]; 37]);
+        baseline.render(&mut [[0.0; 2]; 37]);
+        // Both runtimes share cursor/fraction/gain history; only `original`
+        // applies elapsed-time Doppler after the source moves closer.
+        source_scene
+            .set_local(
+                owner,
+                Transform {
+                    translation: Vec3::new(5.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let snapshot1 = crate::extract_scene_audio(&source_scene, 2).unwrap();
+        original
+            .synchronize_published_at(&snapshot1, 0.1, |_| Ok(7), |_| Ok(clip.clone()))
+            .unwrap();
+        baseline
+            .synchronize_published(&snapshot1, |_| Ok(7), |_| Ok(clip.clone()))
+            .unwrap();
+        let doppler = original.source_doppler_pitch(owner).unwrap();
+        assert!(doppler > 1.0);
+        assert_eq!(
+            original.source_pitch(owner),
+            Some((1.5 * doppler).clamp(0.25, 4.0))
+        );
+        assert_eq!(baseline.source_pitch(owner), Some(1.5));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+            .unwrap();
+        let json = saved.to_json(65_536).unwrap();
+        // Checkpoint wire stores base pitch in the existing speed field and no
+        // derived velocity/Doppler state.
+        let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let saved_speed = wire["mixer"]["voices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|voice| voice.get("speed").and_then(serde_json::Value::as_u64))
+            .unwrap();
+        assert_eq!(saved_speed, 1.5_f32.to_bits() as u64);
+        // The new wire carries the base pitch plus the minimal motion baseline.
+        assert!(json.contains("\"doppler_pitch\""));
+        assert!(json.contains("\"velocity\""));
+        assert!(json.contains("\"previous_position\""));
+        assert!(json.contains("\"listener_motion\""));
+        // Strip the optional motion fields to emulate a legacy wire: it must
+        // restore with zero baseline and unit Doppler at base pitch.
+        let mut legacy_wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy_wire
+            .as_object_mut()
+            .unwrap()
+            .remove("listener_motion");
+        for source in legacy_wire["sources"].as_array_mut().unwrap() {
+            let source = source.as_object_mut().unwrap();
+            source.remove("previous_position");
+            source.remove("velocity");
+            source.remove("doppler_pitch");
+        }
+        let legacy_json = serde_json::to_string(&legacy_wire).unwrap();
+        let saved = SceneAudioCheckpoint::from_json(&legacy_json, 65_536).unwrap();
+        let mut target = SceneGraph::new(3);
+        let _padding = target.spawn(None, Transform::default()).unwrap();
+        let target_listener = target.spawn(None, Transform::default()).unwrap();
+        target
+            .insert_component(target_listener, AudioListener::default())
+            .unwrap();
+        let fresh_owner = target
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(5.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target.insert_component(fresh_owner, descriptor).unwrap();
+        let mut restored = saved
+            .prepare(
+                &target,
+                |id| (id.0 == "source").then_some(fresh_owner),
+                |_| Some(clip.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(restored.source_base_pitch(fresh_owner), Some(1.5));
+        assert_eq!(restored.source_doppler_pitch(fresh_owner), Some(1.0));
+        assert_eq!(restored.source_pitch(fresh_owner), Some(1.5));
+        assert_eq!(restored.source_velocity(fresh_owner), Some([0.0; 3]));
+        assert_eq!(restored.listener_velocity(), None);
+        // Restored playback continues bit-identically at base pitch.
+        for (block, frames) in [1usize, 7, 31, 0].into_iter().enumerate() {
+            let mut a = vec![[0.0; 2]; frames];
+            let mut b = a.clone();
+            baseline.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "block {block}"
+            );
+        }
+        // No previous positions/listener after restore: the first elapsed sync
+        // only establishes a baseline, and the following elapsed sync applies
+        // motion-derived Doppler on top of the restored base pitch.
+        let snapshot1_target = crate::extract_scene_audio(&target, 2).unwrap();
+        restored
+            .synchronize_published_at(&snapshot1_target, 0.1, |_| Ok(7), |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(restored.source_doppler_pitch(fresh_owner), Some(1.0));
+        assert_eq!(restored.source_pitch(fresh_owner), Some(1.5));
+        assert_eq!(restored.source_velocity(fresh_owner), Some([0.0; 3]));
+        assert_eq!(restored.listener_velocity(), Some([0.0; 3]));
+        target
+            .set_local(
+                fresh_owner,
+                Transform {
+                    translation: Vec3::new(4.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let snapshot2_target = crate::extract_scene_audio(&target, 2).unwrap();
+        restored
+            .synchronize_published_at(&snapshot2_target, 0.1, |_| Ok(7), |_| Ok(clip.clone()))
+            .unwrap();
+        assert!(restored.source_doppler_pitch(fresh_owner).unwrap() > 1.0);
+        assert!(restored.source_pitch(fresh_owner).unwrap() > 1.5);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers moving source+listener baseline, bit-exact immediate/post-sync continuation and tamper rejection"
+    )]
+    fn doppler_checkpoint_persists_motion_baseline_and_continues_bit_exactly() {
+        let mut source_scene = SceneGraph::new(2);
+        let listener = source_scene.spawn(None, Transform::default()).unwrap();
+        let atmosphere = AudioListener {
+            temperature_c: 35.0,
+            humidity_percent: 20.0,
+            pressure_kpa: 80.0,
+        };
+        source_scene.insert_component(listener, atmosphere).unwrap();
+        let owner = source_scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(10.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let descriptor = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 0.8,
+            looping: true,
+            spatial: true,
+            near: 1.0,
+            far: 100.0,
+            reverb_send: 1.0,
+        };
+        source_scene
+            .insert_component(owner, descriptor.clone())
+            .unwrap();
+        let clip = Clip::new(
+            48_000,
+            (0..48_000)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 330.0 / 48_000.0).sin() * 0.5;
+                    [x, -x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let identify = |node| (node == owner).then(|| ObjectId("source".into()));
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 65_536,
+        };
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        let snapshot0 = crate::extract_scene_audio(&source_scene, 2).unwrap();
+        original
+            .synchronize_published(&snapshot0, |_| Ok(7), |_| Ok(clip.clone()))
+            .unwrap();
+        assert!(original.set_source_pitch(owner, 1.5).unwrap());
+        original.render(&mut [[0.0; 2]; 37]);
+        // Move source 10 -> 5 m and listener 0 -> 1 m in 0.1 s.
+        source_scene
+            .set_local(
+                owner,
+                Transform {
+                    translation: Vec3::new(5.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        source_scene
+            .set_local(
+                listener,
+                Transform {
+                    translation: Vec3::new(1.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let snapshot1 = crate::extract_scene_audio(&source_scene, 2).unwrap();
+        original
+            .synchronize_published_at(&snapshot1, 0.1, |_| Ok(7), |_| Ok(clip.clone()))
+            .unwrap();
+        let doppler = original.source_doppler_pitch(owner).unwrap();
+        assert!(doppler > 1.0);
+        let expected_hot = crate::compute_doppler_pitch_shift(
+            [5.0, 0.0, 0.0],
+            [-50.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            crate::atmospheric_speed_of_sound_m_s(35.0),
+        );
+        let expected_default = crate::compute_doppler_pitch_shift(
+            [5.0, 0.0, 0.0],
+            [-50.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            343.0,
+        );
+        assert!((doppler - expected_hot).abs() < 1e-6);
+        assert!((expected_hot - expected_default).abs() > 1e-4);
+        let effective = (1.5 * doppler).clamp(0.25, 4.0);
+        assert_eq!(original.source_pitch(owner), Some(effective));
+        assert_eq!(original.source_velocity(owner), Some([-50.0, 0.0, 0.0]));
+        assert_eq!(original.listener_velocity(), Some([10.0, 0.0, 0.0]));
+        let itd = original.source_itd(owner).unwrap();
+        let expected_itd =
+            crate::source_itd_seconds([1.0, 0.0, 0.0], [1.0, 0.0, 0.0], [5.0, 0.0, 0.0], 35.0);
+        assert_eq!(itd.to_bits(), expected_itd.to_bits());
+        assert!(itd > 0.0);
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+            .unwrap();
+        let json = saved.to_json(65_536).unwrap();
+        // Atmosphere is scene-owned and must not enter the checkpoint wire.
+        assert!(!json.contains("temperature_c"));
+        assert!(!json.contains("humidity_percent"));
+        assert!(!json.contains("pressure_kpa"));
+        let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let saved_speed = wire["mixer"]["voices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|voice| voice.get("speed").and_then(serde_json::Value::as_u64))
+            .unwrap();
+        assert_eq!(saved_speed, 1.5_f32.to_bits() as u64);
+        let saved_voice = wire["mixer"]["voices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|voice| voice.get("itd").is_some())
+            .unwrap();
+        assert_eq!(saved_voice["itd"], serde_json::json!(itd.to_bits()));
+        assert!(
+            saved_voice["itd_delay"]
+                .as_str()
+                .is_some_and(|state| !state.is_empty())
+        );
+        let source = &wire["sources"][0];
+        assert_eq!(source["owner"], "source");
+        assert_eq!(
+            source["previous_position"],
+            serde_json::json!([5.0, 0.0, 0.0])
+        );
+        assert_eq!(source["velocity"], serde_json::json!([-50.0, 0.0, 0.0]));
+        assert_eq!(
+            source["doppler_pitch"],
+            serde_json::json!(doppler.to_bits())
+        );
+        let motion = &wire["listener_motion"];
+        assert_eq!(motion["position"], serde_json::json!([1.0, 0.0, 0.0]));
+        assert_eq!(motion["right"], serde_json::json!([1.0, 0.0, 0.0]));
+        assert_eq!(motion["velocity"], serde_json::json!([10.0, 0.0, 0.0]));
+        // Restore into an independent target scene at the same P1 geometry.
+        let mut target = SceneGraph::new(3);
+        let _padding = target.spawn(None, Transform::default()).unwrap();
+        let target_listener = target
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(1.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target
+            .insert_component(target_listener, atmosphere)
+            .unwrap();
+        let fresh_owner = target
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(5.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target.insert_component(fresh_owner, descriptor).unwrap();
+        let saved = SceneAudioCheckpoint::from_json(&json, 65_536).unwrap();
+        let mut restored = saved
+            .prepare(
+                &target,
+                |id| (id.0 == "source").then_some(fresh_owner),
+                |_| Some(clip.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(restored.source_base_pitch(fresh_owner), Some(1.5));
+        assert_eq!(restored.source_doppler_pitch(fresh_owner), Some(doppler));
+        assert_eq!(restored.source_pitch(fresh_owner), Some(effective));
+        assert_eq!(
+            restored.source_velocity(fresh_owner),
+            Some([-50.0, 0.0, 0.0])
+        );
+        assert_eq!(restored.listener_velocity(), Some([10.0, 0.0, 0.0]));
+        assert_eq!(restored.source_itd(fresh_owner), Some(itd));
+        let identify_fresh = |node| (node == fresh_owner).then(|| ObjectId("source".into()));
+        // Immediate continuation before any sync matches uninterrupted playback.
+        for (block, frames) in [1usize, 7, 31, 0].into_iter().enumerate() {
+            let mut a = vec![[0.0; 2]; frames];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "immediate block {block}"
+            );
+            assert_eq!(
+                original
+                    .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+                    .unwrap()
+                    .to_json(65_536)
+                    .unwrap(),
+                restored
+                    .checkpoint(identify_fresh, |_| Some("pcm-v7".into()), 65_536)
+                    .unwrap()
+                    .to_json(65_536)
+                    .unwrap()
+            );
+        }
+        // Move both scenes to P2 (source 4 m, listener 2 m) and elapsed-sync;
+        // both derive velocity/Doppler from the persisted P1 baseline.
+        source_scene
+            .set_local(
+                owner,
+                Transform {
+                    translation: Vec3::new(4.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        source_scene
+            .set_local(
+                listener,
+                Transform {
+                    translation: Vec3::new(2.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target
+            .set_local(
+                fresh_owner,
+                Transform {
+                    translation: Vec3::new(4.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target
+            .set_local(
+                target_listener,
+                Transform {
+                    translation: Vec3::new(2.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let snapshot2 = crate::extract_scene_audio(&source_scene, 2).unwrap();
+        let snapshot2_target = crate::extract_scene_audio(&target, 2).unwrap();
+        original
+            .synchronize_published_at(&snapshot2, 0.1, |_| Ok(7), |_| Ok(clip.clone()))
+            .unwrap();
+        restored
+            .synchronize_published_at(&snapshot2_target, 0.1, |_| Ok(7), |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(original.source_velocity(owner), Some([-10.0, 0.0, 0.0]));
+        assert_eq!(
+            restored.source_velocity(fresh_owner),
+            Some([-10.0, 0.0, 0.0])
+        );
+        assert_eq!(restored.listener_velocity(), original.listener_velocity());
+        assert_eq!(
+            restored.source_doppler_pitch(fresh_owner),
+            original.source_doppler_pitch(owner)
+        );
+        assert_eq!(
+            restored.source_pitch(fresh_owner),
+            original.source_pitch(owner)
+        );
+        assert!(restored.source_pitch(fresh_owner).unwrap() > 1.5);
+        let expected_itd_p2 =
+            crate::source_itd_seconds([2.0, 0.0, 0.0], [1.0, 0.0, 0.0], [4.0, 0.0, 0.0], 35.0);
+        assert_eq!(
+            original.source_itd(owner).unwrap().to_bits(),
+            expected_itd_p2.to_bits()
+        );
+        assert_eq!(restored.source_itd(fresh_owner), original.source_itd(owner));
+        for (block, frames) in [3usize, 11, 0].into_iter().enumerate() {
+            let mut a = vec![[0.0; 2]; frames];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "post-sync block {block}"
+            );
+            assert_eq!(
+                original
+                    .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+                    .unwrap()
+                    .to_json(65_536)
+                    .unwrap(),
+                restored
+                    .checkpoint(identify_fresh, |_| Some("pcm-v7".into()), 65_536)
+                    .unwrap()
+                    .to_json(65_536)
+                    .unwrap()
+            );
+        }
+        // Tampered or inconsistent motion baselines are rejected.
+        let can_prepare = |value: &serde_json::Value| -> bool {
+            SceneAudioCheckpoint::from_json(&value.to_string(), 65_536)
+                .and_then(|saved| {
+                    saved.prepare(
+                        &target,
+                        |id| (id.0 == "source").then_some(fresh_owner),
+                        |_| Some(clip.clone()),
+                        limits,
+                    )
+                })
+                .is_ok()
+        };
+        assert!(can_prepare(&wire));
+        let mut bad = wire.clone();
+        bad["sources"][0]["previous_position"] = serde_json::json!([1.0e9, 0.0, 0.0]);
+        assert!(!can_prepare(&bad), "source baseline position bound");
+        let mut bad = wire.clone();
+        bad["sources"][0]["velocity"] = serde_json::json!([2_000_000.0, 0.0, 0.0]);
+        assert!(!can_prepare(&bad), "source velocity bound");
+        let mut bad = wire.clone();
+        bad["sources"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("velocity");
+        assert!(!can_prepare(&bad), "missing source velocity");
+        let mut bad = wire.clone();
+        bad["sources"][0]["doppler_pitch"] = serde_json::json!(f32::NAN.to_bits());
+        assert!(!can_prepare(&bad), "nonfinite doppler bits");
+        let mut bad = wire.clone();
+        bad["sources"][0]["doppler_pitch"] = serde_json::json!((doppler + 0.5).to_bits());
+        assert!(!can_prepare(&bad), "inconsistent doppler");
+        let mut bad = wire.clone();
+        bad["sources"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("previous_position");
+        assert!(!can_prepare(&bad), "source baseline missing");
+        let mut bad = wire.clone();
+        let source = bad["sources"][0].as_object_mut().unwrap();
+        source.remove("previous_position");
+        source.remove("velocity");
+        source.remove("doppler_pitch");
+        assert!(
+            !can_prepare(&bad),
+            "listener baseline without source baseline"
+        );
+        let mut bad = wire.clone();
+        bad["listener_motion"]["position"] = serde_json::json!([1.0e9, 0.0, 0.0]);
+        assert!(!can_prepare(&bad), "listener position bound");
+        let mut bad = wire.clone();
+        bad["listener_motion"]["velocity"] = serde_json::json!([2_000_000.0, 0.0, 0.0]);
+        assert!(!can_prepare(&bad), "listener velocity bound");
+        let mut bad = wire.clone();
+        bad["listener_motion"]["right"] = serde_json::json!([0.0, 0.0, 0.0]);
+        assert!(!can_prepare(&bad), "degenerate listener right");
+        let mut bad = wire.clone();
+        bad.as_object_mut().unwrap().remove("listener_motion");
+        assert!(
+            !can_prepare(&bad),
+            "listener baseline missing for moving source"
+        );
+        let mut bad = wire.clone();
+        bad["sources"][0]["owner"] = serde_json::json!("missing");
+        assert!(!can_prepare(&bad), "unresolved baseline owner");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers pre-delay+damping reverb state with moving Doppler baseline, continuation and wire tamper"
+    )]
+    fn reverb_pre_delay_damping_and_motion_checkpoint_continues_bit_exactly() {
+        let mut source_scene = SceneGraph::new(3);
+        let listener = source_scene.spawn(None, Transform::default()).unwrap();
+        source_scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = source_scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(10.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let descriptor = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 0.8,
+            looping: true,
+            spatial: true,
+            near: 1.0,
+            far: 100.0,
+            reverb_send: 1.0,
+        };
+        source_scene
+            .insert_component(owner, descriptor.clone())
+            .unwrap();
+        let zone_descriptor = crate::AudioReverb {
+            room_size: [8.0, 3.0, 10.0],
+            absorption: 0.4,
+            wet: 0.6,
+            damping: 0.6,
+            pre_delay: 0.02,
+            falloff: 0.0,
+        };
+        let expected_reverb = zone_descriptor.settings().unwrap();
+        let zone = source_scene.spawn(None, Transform::default()).unwrap();
+        source_scene
+            .insert_component(zone, zone_descriptor)
+            .unwrap();
+        let clip = Clip::new(
+            48_000,
+            (0..48_000)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 330.0 / 48_000.0).sin() * 0.5;
+                    [x, -x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let identify = |node| (node == owner).then(|| ObjectId("source".into()));
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        let snapshot0 = crate::extract_scene_audio(&source_scene, 2).unwrap();
+        original
+            .synchronize_published(&snapshot0, |_| Ok(7), |_| Ok(clip.clone()))
+            .unwrap();
+        original.render(&mut [[0.0; 2]; 37]);
+        // Move source 10 -> 5 and listener 0 -> 1 in 0.1 s: Doppler active and
+        // reverb zone still containing the listener.
+        source_scene
+            .set_local(
+                owner,
+                Transform {
+                    translation: Vec3::new(5.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        source_scene
+            .set_local(
+                listener,
+                Transform {
+                    translation: Vec3::new(1.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let snapshot1 = crate::extract_scene_audio(&source_scene, 2).unwrap();
+        original
+            .synchronize_published_at(&snapshot1, 0.1, |_| Ok(7), |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(original.reverb(), Some(expected_reverb));
+        assert!(original.source_doppler_pitch(owner).unwrap() > 1.0);
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 262_144)
+            .unwrap();
+        let json = saved.to_json(262_144).unwrap();
+        let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            wire["mixer"]["reverb"]["pre_delay"],
+            serde_json::json!(zone_descriptor.pre_delay.to_bits())
+        );
+        assert_eq!(
+            wire["mixer"]["reverb"]["damping"],
+            serde_json::json!(zone_descriptor.damping.to_bits())
+        );
+        assert!(wire["mixer"]["reverb"]["state"].as_str().unwrap().len() > 60_000);
+        let mut target = SceneGraph::new(4);
+        let _padding = target.spawn(None, Transform::default()).unwrap();
+        let target_listener = target
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(1.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target
+            .insert_component(target_listener, AudioListener::default())
+            .unwrap();
+        let fresh_owner = target
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(5.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target.insert_component(fresh_owner, descriptor).unwrap();
+        let target_zone = target.spawn(None, Transform::default()).unwrap();
+        target
+            .insert_component(target_zone, zone_descriptor)
+            .unwrap();
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 262_144,
+        };
+        let saved = SceneAudioCheckpoint::from_json(&json, 262_144).unwrap();
+        let mut restored = saved
+            .prepare(
+                &target,
+                |id| (id.0 == "source").then_some(fresh_owner),
+                |_| Some(clip.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(restored.reverb(), Some(expected_reverb));
+        assert_eq!(restored.source_base_pitch(fresh_owner), Some(1.0));
+        assert!(restored.source_doppler_pitch(fresh_owner).unwrap() > 1.0);
+        let identify_fresh = |node| (node == fresh_owner).then(|| ObjectId("source".into()));
+        for (block, frames) in [1usize, 7, 31, 0].into_iter().enumerate() {
+            let mut a = vec![[0.0; 2]; frames];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "immediate block {block}"
+            );
+            assert_eq!(
+                original
+                    .checkpoint(identify, |_| Some("pcm-v7".into()), 262_144)
+                    .unwrap()
+                    .to_json(262_144)
+                    .unwrap(),
+                restored
+                    .checkpoint(identify_fresh, |_| Some("pcm-v7".into()), 262_144)
+                    .unwrap()
+                    .to_json(262_144)
+                    .unwrap()
+            );
+        }
+        // Next elapsed sync: both derive motion from the persisted baseline and
+        // continue with the pre-delay/damping reverb state bit-exactly.
+        source_scene
+            .set_local(
+                owner,
+                Transform {
+                    translation: Vec3::new(4.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        source_scene
+            .set_local(
+                listener,
+                Transform {
+                    translation: Vec3::new(2.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target
+            .set_local(
+                fresh_owner,
+                Transform {
+                    translation: Vec3::new(4.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target
+            .set_local(
+                target_listener,
+                Transform {
+                    translation: Vec3::new(2.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let snapshot2 = crate::extract_scene_audio(&source_scene, 2).unwrap();
+        let snapshot2_target = crate::extract_scene_audio(&target, 2).unwrap();
+        original
+            .synchronize_published_at(&snapshot2, 0.1, |_| Ok(7), |_| Ok(clip.clone()))
+            .unwrap();
+        restored
+            .synchronize_published_at(&snapshot2_target, 0.1, |_| Ok(7), |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(
+            restored.source_doppler_pitch(fresh_owner),
+            original.source_doppler_pitch(owner)
+        );
+        for (block, frames) in [3usize, 11, 0].into_iter().enumerate() {
+            let mut a = vec![[0.0; 2]; frames];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "post-sync block {block}"
+            );
+            assert_eq!(
+                original
+                    .checkpoint(identify, |_| Some("pcm-v7".into()), 262_144)
+                    .unwrap()
+                    .to_json(262_144)
+                    .unwrap(),
+                restored
+                    .checkpoint(identify_fresh, |_| Some("pcm-v7".into()), 262_144)
+                    .unwrap()
+                    .to_json(262_144)
+                    .unwrap()
+            );
+        }
+        // Tampered pre-delay fields/state are rejected.
+        let can_prepare = |value: &serde_json::Value| -> bool {
+            SceneAudioCheckpoint::from_json(&value.to_string(), 262_144)
+                .and_then(|saved| {
+                    saved.prepare(
+                        &target,
+                        |id| (id.0 == "source").then_some(fresh_owner),
+                        |_| Some(clip.clone()),
+                        limits,
+                    )
+                })
+                .is_ok()
+        };
+        assert!(can_prepare(&wire));
+        let mut bad = wire.clone();
+        bad["mixer"]["reverb"]
+            .as_object_mut()
+            .unwrap()
+            .remove("pre_delay");
+        assert!(!can_prepare(&bad), "missing pre_delay with pre-delay state");
+        for invalid in [f32::NAN, -0.1, 0.26] {
+            let mut bad = wire.clone();
+            bad["mixer"]["reverb"]["pre_delay"] = serde_json::json!(invalid.to_bits());
+            assert!(!can_prepare(&bad), "invalid pre_delay bits");
+        }
+        let mut bad = wire.clone();
+        let state = bad["mixer"]["reverb"]["state"].as_str().unwrap();
+        bad["mixer"]["reverb"]["state"] = serde_json::json!(&state[..state.len() - 4]);
+        assert!(!can_prepare(&bad), "truncated pre-delay state");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers per-voice reverb send roundtrip, legacy default full send, inconsistency and tamper validation"
+    )]
+    fn voice_reverb_send_checkpoint_roundtrip_legacy_and_tamper() {
+        let build = |send: f32| -> (SceneGraph, NodeId) {
+            let mut scene = SceneGraph::new(3);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(listener, AudioListener::default())
+                .unwrap();
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 0.8,
+                        looping: true,
+                        spatial: false,
+                        near: 1.0,
+                        far: 10.0,
+                        reverb_send: send,
+                    },
+                )
+                .unwrap();
+            let zone = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(
+                    zone,
+                    AudioReverb {
+                        room_size: [8.0, 3.0, 10.0],
+                        absorption: 0.3,
+                        wet: 0.8,
+                        damping: 0.0,
+                        pre_delay: 0.0,
+                        falloff: 0.0,
+                    },
+                )
+                .unwrap();
+            (scene, owner)
+        };
+        let clip = Clip::new(
+            48_000,
+            (0..480)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 330.0 / 48_000.0).sin() * 0.6;
+                    [x, -x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 65_536,
+        };
+        let (original_scene, owner) = build(0.25);
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&original_scene, 2).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        original.render(&mut [[0.0; 2]; 53]);
+        let identify = |node| (node == owner).then(|| ObjectId("source".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+            .unwrap();
+        let json = saved.to_json(65_536).unwrap();
+        let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            wire["mixer"]["voices"][0]["reverb_send"],
+            serde_json::json!(0.25_f32.to_bits())
+        );
+        assert_eq!(wire["sources"][0]["descriptor"]["reverb_send"], 0.25);
+        let (target, fresh_owner) = build(0.25);
+        let saved = SceneAudioCheckpoint::from_json(&json, 65_536).unwrap();
+        let mut restored = saved
+            .prepare(
+                &target,
+                |id| (id.0 == "source").then_some(fresh_owner),
+                |_| Some(clip.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(restored.source_reverb_send(fresh_owner), Some(0.25));
+        for (block, frames) in [1usize, 7, 31, 0, 11, 3].into_iter().enumerate() {
+            let mut a = vec![[0.0; 2]; frames];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "block {block}"
+            );
+            assert_eq!(
+                original
+                    .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+                    .unwrap()
+                    .to_json(65_536)
+                    .unwrap(),
+                restored
+                    .checkpoint(
+                        |node| (node == fresh_owner).then(|| ObjectId("source".into())),
+                        |_| Some("pcm-v7".into()),
+                        65_536,
+                    )
+                    .unwrap()
+                    .to_json(65_536)
+                    .unwrap()
+            );
+        }
+        // Legacy wire missing both descriptor and voice send restores full send 1.0.
+        let (legacy_scene, legacy_owner) = build(1.0);
+        let mut control = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        control
+            .synchronize_published(
+                &crate::extract_scene_audio(&legacy_scene, 2).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        control.render(&mut [[0.0; 2]; 53]);
+        let control_json = control
+            .checkpoint(
+                |node| (node == legacy_owner).then(|| ObjectId("source".into())),
+                |_| Some("pcm-v7".into()),
+                65_536,
+            )
+            .unwrap()
+            .to_json(65_536)
+            .unwrap();
+        let mut legacy_wire: serde_json::Value = serde_json::from_str(&control_json).unwrap();
+        for voice in legacy_wire["mixer"]["voices"].as_array_mut().unwrap() {
+            if let Some(voice) = voice.as_object_mut() {
+                voice.remove("reverb_send");
+            }
+        }
+        legacy_wire["sources"][0]["descriptor"]
+            .as_object_mut()
+            .unwrap()
+            .remove("reverb_send");
+        let legacy_saved =
+            SceneAudioCheckpoint::from_json(&legacy_wire.to_string(), 65_536).unwrap();
+        let (legacy_target, legacy_fresh) = build(1.0);
+        let mut legacy_restored = legacy_saved
+            .prepare(
+                &legacy_target,
+                |id| (id.0 == "source").then_some(legacy_fresh),
+                |_| Some(clip.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(legacy_restored.source_reverb_send(legacy_fresh), Some(1.0));
+        for (block, frames) in [1usize, 7, 31, 0].into_iter().enumerate() {
+            let mut a = vec![[0.0; 2]; frames];
+            let mut b = a.clone();
+            control.render(&mut a);
+            legacy_restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "legacy block {block}"
+            );
+        }
+        // Tampered/inconsistent send values are rejected.
+        let can_prepare = |value: &serde_json::Value| -> bool {
+            SceneAudioCheckpoint::from_json(&value.to_string(), 65_536)
+                .and_then(|saved| {
+                    saved.prepare(
+                        &target,
+                        |id| (id.0 == "source").then_some(fresh_owner),
+                        |_| Some(clip.clone()),
+                        limits,
+                    )
+                })
+                .is_ok()
+        };
+        assert!(can_prepare(&wire));
+        for invalid in [f32::NAN, -0.1, 1.1] {
+            let mut bad = wire.clone();
+            bad["mixer"]["voices"][0]["reverb_send"] = serde_json::json!(invalid.to_bits());
+            assert!(!can_prepare(&bad), "invalid send bits");
+        }
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("reverb_send");
+        assert!(!can_prepare(&bad), "voice send mismatch");
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]["reverb_send"] = serde_json::json!(0.5_f32.to_bits());
+        assert!(!can_prepare(&bad), "inconsistent descriptor/voice send");
+        let mut bad = wire.clone();
+        bad["sources"][0]["descriptor"]["reverb_send"] = serde_json::json!(1.5);
+        assert!(!can_prepare(&bad), "invalid descriptor send");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers ITD pending-delay continuation with motion/non-default atmosphere, legacy wires, and tamper/inconsistency validation"
+    )]
+    fn itd_checkpoint_continues_pending_delay_with_motion_legacy_and_tamper() {
+        let impulse = {
+            let mut frames = vec![[0.0; 2]; 480];
+            frames[0] = [0.75, 0.75];
+            Clip::new(48_000, frames).unwrap()
+        };
+        let atmosphere = AudioListener {
+            temperature_c: 30.0,
+            humidity_percent: 30.0,
+            pressure_kpa: 90.0,
+        };
+        let build = |atmosphere: AudioListener, position: Vec3| -> (SceneGraph, NodeId, NodeId) {
+            let mut scene = SceneGraph::new(2);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene.insert_component(listener, atmosphere).unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: position,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 1.0,
+                        looping: false,
+                        spatial: true,
+                        near: 8.0,
+                        far: 20.0,
+                        reverb_send: 1.0,
+                    },
+                )
+                .unwrap();
+            (scene, owner, listener)
+        };
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 65_536,
+        };
+        let bits = |frames: &[[f32; 2]]| -> Vec<u32> {
+            frames
+                .iter()
+                .flatten()
+                .map(|sample| sample.to_bits())
+                .collect()
+        };
+        let (mut original_scene, owner, _listener) = build(atmosphere, Vec3::new(5.0, 0.0, -5.0));
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&original_scene, 2).unwrap(),
+                |_| Ok(7),
+                |_| Ok(impulse.clone()),
+            )
+            .unwrap();
+        let itd = original.source_itd(owner).unwrap();
+        let expected_itd =
+            crate::source_itd_seconds([0.0; 3], [1.0, 0.0, 0.0], [5.0, 0.0, -5.0], 30.0);
+        assert_eq!(itd.to_bits(), expected_itd.to_bits());
+        assert!(itd > 0.0);
+        let delay = {
+            let raw = (itd.abs() * 48_000.0)
+                .min((voxy_audio::MAX_INTERAURAL_DELAY_SECONDS * 48_000.0).round());
+            let nearest = raw.round();
+            if (raw - nearest).abs() <= 1e-4 {
+                nearest
+            } else {
+                raw
+            }
+        };
+        let base = delay.floor() as usize;
+        assert!(base > 5);
+        let head_shadow = original.source_head_shadow(owner).unwrap();
+        assert!((head_shadow - 0.5).abs() < 1e-6);
+        assert_eq!(
+            head_shadow.to_bits(),
+            crate::source_head_shadow_strength([0.0; 3], [1.0, 0.0, 0.0], [5.0, 0.0, -5.0])
+                .to_bits()
+        );
+        let mut prefix = vec![[0.0; 2]; 5];
+        original.render(&mut prefix);
+        // Right ear leads with the impulse; the left ear is still pending.
+        assert!(prefix[0][1] != 0.0);
+        assert!(prefix.iter().all(|frame| frame[0] == 0.0));
+        let time = original.source_time(owner).unwrap();
+        assert!((time - 5.0 / 48_000.0).abs() < 1e-6);
+        let identify = |node| (node == owner).then(|| ObjectId("source".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+            .unwrap();
+        let json = saved.to_json(65_536).unwrap();
+        assert!(json.contains("\"itd\""));
+        assert!(json.contains("\"itd_delay\""));
+        assert!(json.contains("\"head_shadow\""));
+        assert!(json.contains("\"head_shadow_side\""));
+        assert!(json.contains("\"head_shadow_state\""));
+        let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(wire["mixer"]["voices"][0]["itd"], itd.to_bits());
+        assert_eq!(
+            wire["mixer"]["voices"][0]["head_shadow"],
+            head_shadow.to_bits()
+        );
+        assert_eq!(wire["mixer"]["voices"][0]["head_shadow_side"], 1);
+        assert!(
+            wire["mixer"]["voices"][0]["head_shadow_state"]
+                .as_u64()
+                .is_some()
+        );
+        let delay_state = wire["mixer"]["voices"][0]["itd_delay"]
+            .as_str()
+            .unwrap()
+            .to_string();
+        assert!(!delay_state.is_empty());
+        let (mut target, fresh_owner, target_listener) =
+            build(atmosphere, Vec3::new(5.0, 0.0, -5.0));
+        let saved = SceneAudioCheckpoint::from_json(&json, 65_536).unwrap();
+        let mut restored = saved
+            .prepare(
+                &target,
+                |id| (id.0 == "source").then_some(fresh_owner),
+                |_| Some(impulse.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(restored.source_itd(fresh_owner), Some(itd));
+        assert_eq!(restored.source_head_shadow(fresh_owner), Some(head_shadow));
+        assert_eq!(restored.source_time(fresh_owner), Some(time));
+        let mut a = vec![[0.0; 2]; 60];
+        let mut b = a.clone();
+        original.render(&mut a);
+        restored.render(&mut b);
+        assert_eq!(bits(&a), bits(&b));
+        // The delayed far-left impulse survives the checkpoint and arrives at
+        // the same fractional continuation frames (floor(delay) and +1); the
+        // near right-ear impulse already passed. Head shadow keeps the far ear
+        // output attenuated and filtered.
+        let pending = base - 5;
+        assert!(pending < 60);
+        assert!(base + 1 - 5 < 60);
+        assert!(a[pending][0] != 0.0);
+        assert!(a[pending + 1][0] != 0.0);
+        assert_eq!(a[pending][1], 0.0);
+        assert!(a[..pending].iter().all(|frame| frame[0] == 0.0));
+        assert_eq!(
+            original.source_time(owner),
+            restored.source_time(fresh_owner)
+        );
+        assert_eq!(
+            original
+                .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+                .unwrap()
+                .to_json(65_536)
+                .unwrap(),
+            restored
+                .checkpoint(
+                    |node| (node == fresh_owner).then(|| ObjectId("source".into())),
+                    |_| Some("pcm-v7".into()),
+                    65_536,
+                )
+                .unwrap()
+                .to_json(65_536)
+                .unwrap()
+        );
+        // Move source and listener (crossing to the source's left) and elapsed-sync
+        // both scenes: ITD is re-derived from the target scene while delayed
+        // tails, cursors and Doppler baseline continue bit-exactly.
+        original_scene
+            .set_local(
+                owner,
+                Transform {
+                    translation: Vec3::new(-5.0, 0.0, -5.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        original_scene
+            .set_local(
+                _listener,
+                Transform {
+                    translation: Vec3::new(1.0, 0.5, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target
+            .set_local(
+                fresh_owner,
+                Transform {
+                    translation: Vec3::new(-5.0, 0.0, -5.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target
+            .set_local(
+                target_listener,
+                Transform {
+                    translation: Vec3::new(1.0, 0.5, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        original
+            .synchronize_published_at(
+                &crate::extract_scene_audio(&original_scene, 2).unwrap(),
+                0.1,
+                |_| Ok(7),
+                |_| Ok(impulse.clone()),
+            )
+            .unwrap();
+        restored
+            .synchronize_published_at(
+                &crate::extract_scene_audio(&target, 2).unwrap(),
+                0.1,
+                |_| Ok(7),
+                |_| Ok(impulse.clone()),
+            )
+            .unwrap();
+        let moved_itd =
+            crate::source_itd_seconds([1.0, 0.5, 0.0], [1.0, 0.0, 0.0], [-5.0, 0.0, -5.0], 30.0);
+        assert!(moved_itd < 0.0);
+        assert_eq!(
+            original.source_itd(owner).unwrap().to_bits(),
+            moved_itd.to_bits()
+        );
+        assert_eq!(restored.source_itd(fresh_owner), original.source_itd(owner));
+        let moved_strength =
+            crate::source_head_shadow_strength([1.0, 0.5, 0.0], [1.0, 0.0, 0.0], [-5.0, 0.0, -5.0]);
+        assert_eq!(
+            original.source_head_shadow(owner).unwrap().to_bits(),
+            moved_strength.to_bits()
+        );
+        assert_eq!(
+            restored.source_head_shadow(fresh_owner),
+            original.source_head_shadow(owner)
+        );
+        assert_eq!(
+            restored.source_time(fresh_owner),
+            original.source_time(owner)
+        );
+        assert_eq!(
+            restored.source_velocity(fresh_owner),
+            original.source_velocity(owner)
+        );
+        for (block, frames) in [3usize, 11, 0].into_iter().enumerate() {
+            let mut a = vec![[0.0; 2]; frames];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(bits(&a), bits(&b), "moved block {block}");
+        }
+        assert_eq!(
+            original
+                .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+                .unwrap()
+                .to_json(65_536)
+                .unwrap(),
+            restored
+                .checkpoint(
+                    |node| (node == fresh_owner).then(|| ObjectId("source".into())),
+                    |_| Some("pcm-v7".into()),
+                    65_536,
+                )
+                .unwrap()
+                .to_json(65_536)
+                .unwrap()
+        );
+        // Tampered, inconsistent or non-legacy partial wires are rejected.
+        let can_prepare = |value: &serde_json::Value| -> bool {
+            SceneAudioCheckpoint::from_json(&value.to_string(), 65_536)
+                .and_then(|saved| {
+                    saved.prepare(
+                        &target,
+                        |id| (id.0 == "source").then_some(fresh_owner),
+                        |_| Some(impulse.clone()),
+                        limits,
+                    )
+                })
+                .is_ok()
+        };
+        assert!(can_prepare(&wire));
+        for invalid in [f32::NAN, -0.002, 0.002, 0.01] {
+            let mut bad = wire.clone();
+            bad["mixer"]["voices"][0]["itd"] = serde_json::json!(invalid.to_bits());
+            assert!(!can_prepare(&bad), "invalid ITD bits {invalid}");
+        }
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]["itd"] = serde_json::json!((-itd).to_bits());
+        assert!(!can_prepare(&bad), "ITD sign mismatch with geometry");
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]["itd"] = serde_json::json!(0.000_9_f32.to_bits());
+        assert!(
+            !can_prepare(&bad),
+            "ITD magnitude inconsistent with geometry"
+        );
+        let mut bad = wire.clone();
+        bad["sources"][0]["previous_position"] = serde_json::json!([0.0, 0.0, 0.0]);
+        assert!(
+            !can_prepare(&bad),
+            "ITD inconsistent with baseline geometry"
+        );
+        let mut bad = wire.clone();
+        bad["sources"][0]["descriptor"]["spatial"] = serde_json::json!(false);
+        assert!(!can_prepare(&bad), "nonzero ITD on non-spatial source");
+        // Head-shadow tamper: range/nonfinite strength, geometry mismatch,
+        // wrong/invalid/missing far-ear side, missing/corrupt filter memory,
+        // strength without/with mismatched side/state.
+        for invalid in [f32::NAN, -0.1, 1.1] {
+            let mut bad = wire.clone();
+            bad["mixer"]["voices"][0]["head_shadow"] = serde_json::json!(invalid.to_bits());
+            assert!(!can_prepare(&bad), "invalid head-shadow strength {invalid}");
+        }
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]["head_shadow"] = serde_json::json!(0.25_f32.to_bits());
+        assert!(
+            !can_prepare(&bad),
+            "head-shadow strength inconsistent with geometry"
+        );
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]["head_shadow_side"] = serde_json::json!(2);
+        assert!(!can_prepare(&bad), "wrong far-ear side");
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]["head_shadow_side"] = serde_json::json!(3);
+        assert!(!can_prepare(&bad), "invalid far-ear side code");
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("head_shadow_side");
+        assert!(!can_prepare(&bad), "missing far-ear side");
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("head_shadow_state");
+        assert!(!can_prepare(&bad), "missing head-shadow filter memory");
+        for invalid in [f64::NAN, f64::INFINITY, f64::MAX, -1.0e7] {
+            let mut bad = wire.clone();
+            bad["mixer"]["voices"][0]["head_shadow_state"] = serde_json::json!(invalid.to_bits());
+            assert!(!can_prepare(&bad), "invalid head-shadow memory {invalid}");
+        }
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]["head_shadow"] = serde_json::json!(0.0_f32.to_bits());
+        assert!(!can_prepare(&bad), "zero strength with side/state");
+        let mut bad = wire.clone();
+        {
+            let voice = bad["mixer"]["voices"][0].as_object_mut().unwrap();
+            voice.insert("head_shadow".into(), serde_json::json!(0.5_f32.to_bits()));
+            voice.insert("itd".into(), serde_json::json!(0.0_f32.to_bits()));
+            voice.remove("itd_delay");
+            voice.remove("head_shadow_side");
+            voice.remove("head_shadow_state");
+        }
+        assert!(!can_prepare(&bad), "head shadow without ITD side");
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]["itd"] = serde_json::json!(0.0_f32.to_bits());
+        assert!(!can_prepare(&bad), "zero ITD with delay memory");
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("itd_delay");
+        assert!(!can_prepare(&bad), "nonzero ITD without delay memory");
+        for corrupted in [
+            delay_state[..delay_state.len() - 4].to_string(),
+            format!("{delay_state}A"),
+            format!("!{}", &delay_state[1..]),
+        ] {
+            let mut bad = wire.clone();
+            bad["mixer"]["voices"][0]["itd_delay"] = serde_json::json!(corrupted);
+            assert!(!can_prepare(&bad), "corrupted delay memory");
+        }
+        // A present source baseline without listener_motion rejects nonzero ITD
+        // even when Doppler is neutral (1.0, no motion).
+        let mut bad = wire.clone();
+        bad.as_object_mut().unwrap().remove("listener_motion");
+        assert!(
+            !can_prepare(&bad),
+            "nonzero ITD with source baseline but no listener baseline"
+        );
+        // Legacy/partial wires with both baselines absent still accept nonzero
+        // ITD; ITD/delay memory survive and the next sync can rebuild motion.
+        let mut legacy_motion = wire.clone();
+        legacy_motion
+            .as_object_mut()
+            .unwrap()
+            .remove("listener_motion");
+        {
+            let source = legacy_motion["sources"][0].as_object_mut().unwrap();
+            source.remove("previous_position");
+            source.remove("velocity");
+            source.remove("doppler_pitch");
+        }
+        assert!(
+            can_prepare(&legacy_motion),
+            "both baselines absent legacy wire accepts nonzero ITD"
+        );
+        let legacy_motion_saved =
+            SceneAudioCheckpoint::from_json(&legacy_motion.to_string(), 65_536).unwrap();
+        let legacy_motion_restored = legacy_motion_saved
+            .prepare(
+                &target,
+                |id| (id.0 == "source").then_some(fresh_owner),
+                |_| Some(impulse.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(legacy_motion_restored.source_itd(fresh_owner), Some(itd));
+        assert_eq!(
+            legacy_motion_restored.source_head_shadow(fresh_owner),
+            Some(head_shadow)
+        );
+        assert_eq!(
+            legacy_motion_restored.source_velocity(fresh_owner),
+            Some([0.0; 3])
+        );
+        assert_eq!(legacy_motion_restored.listener_velocity(), None);
+        assert_eq!(legacy_motion_restored.source_time(fresh_owner), Some(time));
+        // Old wire (both fields absent) restores the zero-ITD legacy path: the
+        // pending delayed impulse is gone and the cursor/baseline survive.
+        let mut legacy_wire = wire.clone();
+        legacy_wire["mixer"]["voices"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("itd");
+        legacy_wire["mixer"]["voices"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("itd_delay");
+        {
+            let voice = legacy_wire["mixer"]["voices"][0].as_object_mut().unwrap();
+            voice.remove("head_shadow");
+            voice.remove("head_shadow_side");
+            voice.remove("head_shadow_state");
+        }
+        assert!(can_prepare(&legacy_wire));
+        let legacy_saved =
+            SceneAudioCheckpoint::from_json(&legacy_wire.to_string(), 65_536).unwrap();
+        let mut legacy_restored = legacy_saved
+            .prepare(
+                &target,
+                |id| (id.0 == "source").then_some(fresh_owner),
+                |_| Some(impulse.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(legacy_restored.source_itd(fresh_owner), Some(0.0));
+        assert_eq!(legacy_restored.source_head_shadow(fresh_owner), Some(0.0));
+        assert_eq!(legacy_restored.source_time(fresh_owner), Some(time));
+        let mut legacy_out = vec![[0.0; 2]; 60];
+        legacy_restored.render(&mut legacy_out);
+        assert!(legacy_out.iter().all(|frame| *frame == [0.0; 2]));
+        // A pre-head-shadow wire keeps ITD but has no head-shadow fields: it
+        // restores ITD with the far ear bypassing head shadow.
+        let mut no_head_shadow = wire.clone();
+        {
+            let voice = no_head_shadow["mixer"]["voices"][0]
+                .as_object_mut()
+                .unwrap();
+            voice.remove("head_shadow");
+            voice.remove("head_shadow_side");
+            voice.remove("head_shadow_state");
+        }
+        assert!(can_prepare(&no_head_shadow));
+        let no_hs_saved =
+            SceneAudioCheckpoint::from_json(&no_head_shadow.to_string(), 65_536).unwrap();
+        let no_hs_restored = no_hs_saved
+            .prepare(
+                &target,
+                |id| (id.0 == "source").then_some(fresh_owner),
+                |_| Some(impulse.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(no_hs_restored.source_itd(fresh_owner), Some(itd));
+        assert_eq!(no_hs_restored.source_head_shadow(fresh_owner), Some(0.0));
+        // A centered wire has no ITD/delay memory in the first place; stripping
+        // the optional `itd` field is bit-exact legacy continuation.
+        let (center_scene, center_owner, _) = build(atmosphere, Vec3::new(0.0, 0.0, -5.0));
+        let mut center = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        center
+            .synchronize_published(
+                &crate::extract_scene_audio(&center_scene, 2).unwrap(),
+                |_| Ok(7),
+                |_| Ok(impulse.clone()),
+            )
+            .unwrap();
+        assert_eq!(center.source_itd(center_owner), Some(0.0));
+        assert_eq!(center.source_head_shadow(center_owner), Some(0.0));
+        let mut center_prefix = vec![[0.0; 2]; 5];
+        center.render(&mut center_prefix);
+        assert!(center_prefix[0][0] != 0.0);
+        let center_json = center
+            .checkpoint(
+                |node| (node == center_owner).then(|| ObjectId("source".into())),
+                |_| Some("pcm-v7".into()),
+                65_536,
+            )
+            .unwrap()
+            .to_json(65_536)
+            .unwrap();
+        let mut center_wire: serde_json::Value = serde_json::from_str(&center_json).unwrap();
+        assert_eq!(center_wire["mixer"]["voices"][0]["itd"], 0);
+        assert!(center_wire["mixer"]["voices"][0].get("itd_delay").is_none());
+        assert_eq!(center_wire["mixer"]["voices"][0]["head_shadow"], 0);
+        assert!(
+            center_wire["mixer"]["voices"][0]
+                .get("head_shadow_side")
+                .is_none()
+        );
+        assert!(
+            center_wire["mixer"]["voices"][0]
+                .get("head_shadow_state")
+                .is_none()
+        );
+        center_wire["mixer"]["voices"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("itd");
+        center_wire["mixer"]["voices"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("head_shadow");
+        let (center_target, center_fresh, _) = build(atmosphere, Vec3::new(0.0, 0.0, -5.0));
+        let center_legacy =
+            SceneAudioCheckpoint::from_json(&center_wire.to_string(), 65_536).unwrap();
+        let mut center_restored = center_legacy
+            .prepare(
+                &center_target,
+                |id| (id.0 == "source").then_some(center_fresh),
+                |_| Some(impulse.clone()),
+                limits,
+            )
+            .unwrap();
+        let mut center_a = vec![[0.0; 2]; 60];
+        let mut center_b = center_a.clone();
+        center.render(&mut center_a);
+        center_restored.render(&mut center_b);
+        assert_eq!(bits(&center_a), bits(&center_b));
+        assert_eq!(
+            center
+                .checkpoint(
+                    |node| (node == center_owner).then(|| ObjectId("source".into())),
+                    |_| Some("pcm-v7".into()),
+                    65_536,
+                )
+                .unwrap()
+                .to_json(65_536)
+                .unwrap(),
+            center_restored
+                .checkpoint(
+                    |node| (node == center_fresh).then(|| ObjectId("source".into())),
+                    |_| Some("pcm-v7".into()),
+                    65_536,
+                )
+                .unwrap()
+                .to_json(65_536)
+                .unwrap()
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers fractional ITD + head shadow + reverb + moving source/listener + non-default atmosphere checkpoint continuation"
+    )]
+    fn head_shadow_fractional_itd_motion_atmosphere_reverb_checkpoint() {
+        let impulse = {
+            let mut frames = vec![[0.0; 2]; 4_800];
+            frames[0] = [0.75, 0.75];
+            Clip::new(48_000, frames).unwrap()
+        };
+        let atmosphere = AudioListener {
+            temperature_c: 30.0,
+            humidity_percent: 40.0,
+            pressure_kpa: 90.0,
+        };
+        let build = |position: Vec3| -> (SceneGraph, NodeId, NodeId) {
+            let mut scene = SceneGraph::new(3);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene.insert_component(listener, atmosphere).unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: position,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 1.0,
+                        looping: false,
+                        spatial: true,
+                        near: 8.0,
+                        far: 20.0,
+                        reverb_send: 1.0,
+                    },
+                )
+                .unwrap();
+            let zone = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(
+                    zone,
+                    AudioReverb {
+                        room_size: [8.0, 3.0, 10.0],
+                        absorption: 0.3,
+                        wet: 0.6,
+                        damping: 0.5,
+                        pre_delay: 0.01,
+                        falloff: 0.0,
+                    },
+                )
+                .unwrap();
+            (scene, owner, listener)
+        };
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 65_536,
+        };
+        let bits = |frames: &[[f32; 2]]| -> Vec<u32> {
+            frames
+                .iter()
+                .flatten()
+                .map(|sample| sample.to_bits())
+                .collect()
+        };
+        let (mut original_scene, owner, listener) = build(Vec3::new(5.0, 0.0, -5.0));
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&original_scene, 2).unwrap(),
+                |_| Ok(7),
+                |_| Ok(impulse.clone()),
+            )
+            .unwrap();
+        let itd = original.source_itd(owner).unwrap();
+        assert!(itd > 0.0);
+        let head_shadow = original.source_head_shadow(owner).unwrap();
+        assert!((head_shadow - 0.5).abs() < 1e-6);
+        let delay = {
+            let raw = (itd.abs() * 48_000.0)
+                .min((voxy_audio::MAX_INTERAURAL_DELAY_SECONDS * 48_000.0).round());
+            let nearest = raw.round();
+            if (raw - nearest).abs() <= 1e-4 {
+                nearest
+            } else {
+                raw
+            }
+        };
+        let base = delay.floor() as usize;
+        assert!(base > 5);
+        let mut prefix = vec![[0.0; 2]; 5];
+        original.render(&mut prefix);
+        assert!(prefix[0][1] != 0.0);
+        assert!(prefix.iter().all(|frame| frame[0] == 0.0));
+        let time = original.source_time(owner).unwrap();
+        let identify = |node| (node == owner).then(|| ObjectId("source".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+            .unwrap();
+        let json = saved.to_json(65_536).unwrap();
+        let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let voice = &wire["mixer"]["voices"][0];
+        assert_eq!(voice["itd"], itd.to_bits());
+        assert_eq!(voice["head_shadow"], head_shadow.to_bits());
+        assert_eq!(voice["head_shadow_side"], 1);
+        assert!(voice["head_shadow_state"].as_u64().is_some());
+        assert!(voice["itd_delay"].as_str().is_some_and(|s| !s.is_empty()));
+        assert!(
+            wire["mixer"]["reverb"]["state"]
+                .as_str()
+                .is_some_and(|s| !s.is_empty())
+        );
+        let (mut target, fresh_owner, target_listener) = build(Vec3::new(5.0, 0.0, -5.0));
+        let saved = SceneAudioCheckpoint::from_json(&json, 65_536).unwrap();
+        let mut restored = saved
+            .prepare(
+                &target,
+                |id| (id.0 == "source").then_some(fresh_owner),
+                |_| Some(impulse.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(restored.source_itd(fresh_owner), Some(itd));
+        assert_eq!(restored.source_head_shadow(fresh_owner), Some(head_shadow));
+        assert_eq!(restored.source_time(fresh_owner), Some(time));
+        let mut a = vec![[0.0; 2]; 3_000];
+        let mut b = a.clone();
+        original.render(&mut a);
+        restored.render(&mut b);
+        assert_eq!(bits(&a), bits(&b));
+        // The filtered far-ear fractional click and reverb tail both continue
+        // bit-exactly; the far channel starts at floor(delay)-5.
+        let pending = base - 5;
+        assert!(a[pending][0] != 0.0);
+        assert!(a[..pending].iter().all(|frame| frame[0] == 0.0));
+        assert!(a[2_400..].iter().any(|frame| frame[0] != 0.0));
+        assert_eq!(
+            original
+                .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+                .unwrap()
+                .to_json(65_536)
+                .unwrap(),
+            restored
+                .checkpoint(
+                    |node| (node == fresh_owner).then(|| ObjectId("source".into())),
+                    |_| Some("pcm-v7".into()),
+                    65_536,
+                )
+                .unwrap()
+                .to_json(65_536)
+                .unwrap()
+        );
+        // Move source and listener across the lateral axis: fractional ITD,
+        // head-shadow side/strength and reverb all retune without restart and
+        // continue bit-exactly from the checkpoint.
+        original_scene
+            .set_local(
+                owner,
+                Transform {
+                    translation: Vec3::new(-5.0, 0.0, -5.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        original_scene
+            .set_local(
+                listener,
+                Transform {
+                    translation: Vec3::new(1.0, 0.5, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target
+            .set_local(
+                fresh_owner,
+                Transform {
+                    translation: Vec3::new(-5.0, 0.0, -5.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target
+            .set_local(
+                target_listener,
+                Transform {
+                    translation: Vec3::new(1.0, 0.5, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        original
+            .synchronize_published_at(
+                &crate::extract_scene_audio(&original_scene, 2).unwrap(),
+                0.1,
+                |_| Ok(7),
+                |_| Ok(impulse.clone()),
+            )
+            .unwrap();
+        restored
+            .synchronize_published_at(
+                &crate::extract_scene_audio(&target, 2).unwrap(),
+                0.1,
+                |_| Ok(7),
+                |_| Ok(impulse.clone()),
+            )
+            .unwrap();
+        let moved_itd =
+            crate::source_itd_seconds([1.0, 0.5, 0.0], [1.0, 0.0, 0.0], [-5.0, 0.0, -5.0], 30.0);
+        let moved_strength =
+            crate::source_head_shadow_strength([1.0, 0.5, 0.0], [1.0, 0.0, 0.0], [-5.0, 0.0, -5.0]);
+        assert!(moved_itd < 0.0);
+        assert_eq!(
+            original.source_itd(owner).unwrap().to_bits(),
+            moved_itd.to_bits()
+        );
+        assert_eq!(
+            original.source_head_shadow(owner).unwrap().to_bits(),
+            moved_strength.to_bits()
+        );
+        assert_eq!(restored.source_itd(fresh_owner), original.source_itd(owner));
+        assert_eq!(
+            restored.source_head_shadow(fresh_owner),
+            original.source_head_shadow(owner)
+        );
+        assert_eq!(
+            restored.source_time(fresh_owner),
+            original.source_time(owner)
+        );
+        for (block, frames) in [3usize, 11, 31, 0].into_iter().enumerate() {
+            let mut a = vec![[0.0; 2]; frames];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(bits(&a), bits(&b), "moved block {block}");
+            assert_eq!(
+                original
+                    .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+                    .unwrap()
+                    .to_json(65_536)
+                    .unwrap(),
+                restored
+                    .checkpoint(
+                        |node| (node == fresh_owner).then(|| ObjectId("source".into())),
+                        |_| Some("pcm-v7".into()),
+                        65_536,
+                    )
+                    .unwrap()
+                    .to_json(65_536)
+                    .unwrap()
+            );
+        }
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers one-frame click lagging-ear drain, mid-tail runtime checkpoint continuation and cursor/release equality"
+    )]
+    fn itd_one_frame_click_drains_and_checkpoints_mid_tail() {
+        let click = Clip::new(48_000, vec![[0.75, 0.75]]).unwrap();
+        let build = || -> (SceneGraph, NodeId) {
+            let mut scene = SceneGraph::new(2);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(listener, AudioListener::default())
+                .unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new(5.0, 0.0, -5.0),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 1.0,
+                        looping: false,
+                        spatial: true,
+                        near: 8.0,
+                        far: 20.0,
+                        reverb_send: 1.0,
+                    },
+                )
+                .unwrap();
+            (scene, owner)
+        };
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 65_536,
+        };
+        let (scene, owner) = build();
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 2).unwrap(),
+                |_| Ok(7),
+                |_| Ok(click.clone()),
+            )
+            .unwrap();
+        let itd = original.source_itd(owner).unwrap();
+        assert!(itd > 0.0);
+        let delay = {
+            let raw = (itd.abs() * 48_000.0)
+                .min((voxy_audio::MAX_INTERAURAL_DELAY_SECONDS * 48_000.0).round());
+            let nearest = raw.round();
+            if (raw - nearest).abs() <= 1e-4 {
+                nearest
+            } else {
+                raw
+            }
+        };
+        let base = delay.floor() as usize;
+        let tail = delay.ceil() as usize;
+        assert!(base > 5);
+        let head_shadow = original.source_head_shadow(owner).unwrap();
+        assert!((head_shadow - 0.5).abs() < 1e-6);
+        let mut prefix = vec![[0.0; 2]; 5];
+        original.render(&mut prefix);
+        // Frame 0 emits the leading right-ear click and ends the one-frame clip;
+        // the left-ear click is still draining.
+        assert!(prefix[0][1] != 0.0);
+        assert!(prefix.iter().all(|frame| frame[0] == 0.0));
+        let time = original.source_time(owner).unwrap();
+        assert!((time - 1.0 / 48_000.0).abs() < 1e-9);
+        let saved = original
+            .checkpoint(
+                |node| (node == owner).then(|| ObjectId("source".into())),
+                |_| Some("pcm-v7".into()),
+                65_536,
+            )
+            .unwrap();
+        let json = saved.to_json(65_536).unwrap();
+        let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let voice = &wire["mixer"]["voices"][0];
+        assert_eq!(voice["cursor"], 1);
+        assert_eq!(voice["tail_frames"], tail - 4);
+        assert_eq!(voice["itd"], itd.to_bits());
+        assert!(voice["itd_delay"].as_str().is_some_and(|s| !s.is_empty()));
+        assert_eq!(voice["head_shadow"], head_shadow.to_bits());
+        assert_eq!(voice["head_shadow_side"], 1);
+        assert!(voice["head_shadow_state"].as_u64().is_some());
+        let (target, fresh_owner) = build();
+        let saved = SceneAudioCheckpoint::from_json(&json, 65_536).unwrap();
+        let mut restored = saved
+            .prepare(
+                &target,
+                |id| (id.0 == "source").then_some(fresh_owner),
+                |_| Some(click.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(restored.source_itd(fresh_owner), Some(itd));
+        assert_eq!(restored.source_head_shadow(fresh_owner), Some(head_shadow));
+        let restored_time = restored.source_time(fresh_owner).unwrap();
+        assert!((restored_time - time).abs() < 1e-9);
+        let mut a = vec![[0.0; 2]; 60];
+        let mut b = a.clone();
+        original.render(&mut a);
+        restored.render(&mut b);
+        assert_eq!(
+            a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+        );
+        // The lagging far-left click arrives at continuation frames base-5 and
+        // base-4 (floor/ceil fractional taps, head-shadow filtered); both
+        // voices then drain out and release at the same frame.
+        let pending = base - 5;
+        assert_eq!(a[pending][0], b[pending][0]);
+        assert!(a[pending][0] != 0.0);
+        assert!(a[pending + 1][0] != 0.0);
+        assert_eq!(a[pending][1], 0.0);
+        assert!(a[..pending].iter().all(|frame| frame[0] == 0.0));
+        assert_eq!(original.source_time(owner), None);
+        assert_eq!(restored.source_time(fresh_owner), None);
+        assert_eq!(
+            original
+                .checkpoint(
+                    |node| (node == owner).then(|| ObjectId("source".into())),
+                    |_| Some("pcm-v7".into()),
+                    65_536,
+                )
+                .unwrap()
+                .to_json(65_536)
+                .unwrap(),
+            restored
+                .checkpoint(
+                    |node| (node == fresh_owner).then(|| ObjectId("source".into())),
+                    |_| Some("pcm-v7".into()),
+                    65_536,
+                )
+                .unwrap()
+                .to_json(65_536)
+                .unwrap()
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers runtime looping toggle during ITD drain, checkpoint invariants, restore and continued loop continuation"
+    )]
+    fn itd_looping_toggle_during_drain_checkpoints_and_loops() {
+        let click = Clip::new(48_000, vec![[0.75, 0.75]]).unwrap();
+        let build = |looping: bool| -> (SceneGraph, NodeId) {
+            let mut scene = SceneGraph::new(2);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(listener, AudioListener::default())
+                .unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new(5.0, 0.0, -5.0),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 1.0,
+                        looping,
+                        spatial: true,
+                        near: 8.0,
+                        far: 20.0,
+                        reverb_send: 1.0,
+                    },
+                )
+                .unwrap();
+            (scene, owner)
+        };
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 65_536,
+        };
+        let (scene, owner) = build(false);
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 2).unwrap(),
+                |_| Ok(7),
+                |_| Ok(click.clone()),
+            )
+            .unwrap();
+        let itd = original.source_itd(owner).unwrap();
+        assert!(itd > 0.0);
+        let delay = (itd * 48_000.0).round() as usize;
+        assert!(delay > 1);
+        // Frame 0 ends the one-frame non-looping clip and enters the ITD drain.
+        original.render(&mut [[0.0; 2]; 1]);
+        assert_eq!(original.source_looping(owner), Some(false));
+        assert_eq!(original.source_time(owner), Some(1.0 / 48_000.0));
+        // Enabling looping mid-drain restarts at cursor 0 and keeps ITD history;
+        // source and mixer looping state agree and the checkpoint is restorable.
+        assert!(original.set_source_looping(owner, true).unwrap());
+        assert_eq!(original.source_looping(owner), Some(true));
+        assert_eq!(original.source_time(owner), Some(0.0));
+        assert_eq!(original.source_itd(owner), Some(itd));
+        let saved = original
+            .checkpoint(
+                |node| (node == owner).then(|| ObjectId("source".into())),
+                |_| Some("pcm-v7".into()),
+                65_536,
+            )
+            .unwrap();
+        let json = saved.to_json(65_536).unwrap();
+        let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let voice = &wire["mixer"]["voices"][0];
+        assert_eq!(voice["looping"], true);
+        assert_eq!(voice["cursor"], 0);
+        assert!(voice.get("tail_frames").is_none());
+        assert_eq!(voice["itd"], itd.to_bits());
+        assert!(voice["itd_delay"].as_str().is_some_and(|s| !s.is_empty()));
+        assert_eq!(wire["sources"][0]["descriptor"]["looping"], true);
+        let (target, fresh_owner) = build(true);
+        let saved = SceneAudioCheckpoint::from_json(&json, 65_536).unwrap();
+        let mut restored = saved
+            .prepare(
+                &target,
+                |id| (id.0 == "source").then_some(fresh_owner),
+                |_| Some(click.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(restored.source_looping(fresh_owner), Some(true));
+        assert_eq!(restored.source_time(fresh_owner), Some(0.0));
+        assert_eq!(restored.source_itd(fresh_owner), Some(itd));
+        // Continued looping audio: the one-frame loop keeps emitting the lead
+        // right-ear click; the lagging left ear follows the retained history.
+        let mut a = vec![[0.0; 2]; 48];
+        let mut b = a.clone();
+        original.render(&mut a);
+        restored.render(&mut b);
+        assert_eq!(
+            a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+        );
+        assert!(a.iter().all(|frame| frame[1] != 0.0));
+        assert!(a[delay - 1..].iter().all(|frame| frame[0] != 0.0));
+        assert_eq!(original.source_looping(owner), Some(true));
+        assert_eq!(restored.source_looping(fresh_owner), Some(true));
+        assert_eq!(original.source_time(owner), Some(0.0));
+        assert_eq!(restored.source_time(fresh_owner), Some(0.0));
+        assert_eq!(
+            original
+                .checkpoint(
+                    |node| (node == owner).then(|| ObjectId("source".into())),
+                    |_| Some("pcm-v7".into()),
+                    65_536,
+                )
+                .unwrap()
+                .to_json(65_536)
+                .unwrap(),
+            restored
+                .checkpoint(
+                    |node| (node == fresh_owner).then(|| ObjectId("source".into())),
+                    |_| Some("pcm-v7".into()),
+                    65_536,
+                )
+                .unwrap()
+                .to_json(65_536)
+                .unwrap()
+        );
+    }
 }
 
 #[cfg(test)]
 mod archive_integration_tests {
     use super::*;
+    use glam::Vec3;
     use voxy_assets::{
         AssetCatalog, AssetId, ImportInputs, ImportedArchiveLimits, ImportedAsset, InputError,
     };
+    use voxy_audio::OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ;
     use voxy_scene::Transform;
     #[test]
     #[expect(
@@ -444,6 +3738,7 @@ mod archive_integration_tests {
                     spatial: false,
                     near: 1.,
                     far: 5.,
+                    reverb_send: 1.0,
                 },
             )
             .unwrap();
@@ -543,5 +3838,268 @@ mod archive_integration_tests {
                 b.map(|f| f.map(f32::to_bits))
             );
         }
+    }
+    #[test]
+    fn checkpoint_roundtrip_preserves_seek_cursor() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: false,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let clip = Clip::new(48000, vec![[0.1; 2], [0.2; 2], [0.3; 2]]).unwrap();
+        let mut original = SceneAudioRuntime::new(48000, 1, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 1).unwrap(),
+                |_| Ok(1),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        let seconds = 2.0 / 48000.0;
+        original.seek_source(owner, seconds).unwrap();
+        original.set_source_pitch(owner, 2.0).unwrap();
+        let identify = |n| (n == owner).then(|| ObjectId("tone".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v1".into()), 65536)
+            .unwrap();
+        let json = saved.to_json(65536).unwrap();
+        let saved = SceneAudioCheckpoint::from_json(&json, 65536).unwrap();
+        let mut target = SceneGraph::new(2);
+        let _padding = target.spawn(None, Transform::default()).unwrap();
+        let fresh = target.spawn(None, Transform::default()).unwrap();
+        target
+            .insert_component(
+                fresh,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: false,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let resolve = |id: &ObjectId| (id.0 == "tone").then_some(fresh);
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48000,
+            max_sources: 1,
+            max_buses: 1,
+            max_bytes: 65536,
+        };
+        let bytes = clip.to_pcm_bytes().unwrap();
+        let restored = saved
+            .prepare(
+                &target,
+                resolve,
+                |_| Clip::from_pcm_bytes(&bytes, 3).ok(),
+                limits,
+            )
+            .unwrap();
+        assert!((restored.source_time(fresh).unwrap() - seconds as f32).abs() < 1e-6);
+        assert_eq!(restored.source_pitch(fresh), Some(2.0));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers cone checkpoint continuation, scene-owned wire, and legacy target"
+    )]
+    fn directional_cone_checkpoint_continues_and_is_rederived_from_scene() {
+        let cone = crate::AudioCone {
+            inner_cone_degrees: 30.0,
+            outer_cone_degrees: 90.0,
+            outer_gain: 0.25,
+        };
+        let build = |with_cone: bool| {
+            let mut scene = SceneGraph::new(4);
+            let listener = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new(0.0, 0.0, 2.0),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(listener, crate::AudioListener::default())
+                .unwrap();
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 0.8,
+                        looping: true,
+                        spatial: true,
+                        near: 1.0,
+                        far: 10.0,
+                        reverb_send: 1.0,
+                    },
+                )
+                .unwrap();
+            if with_cone {
+                scene.insert_component(owner, cone).unwrap();
+            }
+            let wall = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new(0.0, 0.0, 1.0),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    wall,
+                    crate::BoxCollider {
+                        half_extents: [0.5, 0.5, 0.1],
+                    },
+                )
+                .unwrap();
+            (scene, owner)
+        };
+        let clip = Clip::new(
+            48_000,
+            (0..480)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 330.0 / 48_000.0).sin() * 0.6;
+                    [x, -x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let (scene, owner) = build(true);
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 2).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        assert_eq!(original.source_cone_gain(owner), Some(0.25));
+        assert_eq!(original.source_occlusion(owner), Some(0.5));
+        assert_eq!(
+            original.source_lowpass(owner),
+            Some(OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ)
+        );
+        original.render(&mut [[0.; 2]; 53]);
+        let identify = |node| (node == owner).then(|| ObjectId("source".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 65536)
+            .unwrap();
+        let json = saved.to_json(65536).unwrap();
+        // Cone and forward stay scene-owned: no new wire fields appear.
+        assert!(!json.contains("\"cone\""), "{json}");
+        assert!(!json.contains("\"forward\""), "{json}");
+        let saved = SceneAudioCheckpoint::from_json(&json, 65536).unwrap();
+        let (target, fresh_owner) = build(true);
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 65536,
+        };
+        let mut restored = saved
+            .prepare(
+                &target,
+                |id| (id.0 == "source").then_some(fresh_owner),
+                |_| Some(clip.clone()),
+                limits,
+            )
+            .unwrap();
+        // Derived geometry starts at unity/None until the first synchronize.
+        assert_eq!(restored.source_cone_gain(fresh_owner), Some(1.0));
+        assert_eq!(restored.source_occlusion(fresh_owner), Some(1.0));
+        assert_eq!(
+            restored.source_lowpass(fresh_owner),
+            Some(OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ)
+        );
+        for block in 0..120 {
+            original
+                .synchronize_published(
+                    &crate::extract_scene_audio(&scene, 2).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("unchanged publication must not restart"),
+                )
+                .unwrap();
+            restored
+                .synchronize_published(
+                    &crate::extract_scene_audio(&target, 2).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("restored publication must not restart"),
+                )
+                .unwrap();
+            let mut a = vec![[0.; 2]; [1, 7, 0, 11][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                original
+                    .checkpoint(identify, |_| Some("pcm-v7".into()), 65536)
+                    .unwrap()
+                    .to_json(65536)
+                    .unwrap(),
+                restored
+                    .checkpoint(
+                        |node| (node == fresh_owner).then(|| ObjectId("source".into())),
+                        |_| Some("pcm-v7".into()),
+                        65536,
+                    )
+                    .unwrap()
+                    .to_json(65536)
+                    .unwrap()
+            );
+        }
+        assert_eq!(restored.source_cone_gain(fresh_owner), Some(0.25));
+        assert_eq!(restored.source_occlusion(fresh_owner), Some(0.5));
+        // A pre-cone/no-cone target keeps the old wire shape and derives full
+        // sphere (1.0) after sync; saved gains already carried the last cone gain.
+        let (legacy_scene, legacy_owner) = build(false);
+        let mut legacy = saved
+            .prepare(
+                &legacy_scene,
+                |id| (id.0 == "source").then_some(legacy_owner),
+                |_| Some(clip.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(legacy.source_cone_gain(legacy_owner), Some(1.0));
+        legacy
+            .synchronize_published(
+                &crate::extract_scene_audio(&legacy_scene, 2).unwrap(),
+                |_| Ok(7),
+                |_| panic!("legacy target must not restart"),
+            )
+            .unwrap();
+        assert_eq!(legacy.source_cone_gain(legacy_owner), Some(1.0));
+        assert_eq!(legacy.source_occlusion(legacy_owner), Some(0.5));
+        legacy.render(&mut [[0.; 2]; 16]);
     }
 }

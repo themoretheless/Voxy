@@ -1,0 +1,92 @@
+{
+  "passed": true,
+  "captures": {
+    "running": {
+      "size": [
+        1080,
+        2340
+      ],
+      "colors": 3,
+      "clear_side_pixels": 21,
+      "sha256": "79bf9b84d666833f35f532d6ba8bdf8e9a89edccf4fb7f9422f05ce11985b4d4",
+      "blank_reads": 0
+    },
+    "animated": {
+      "size": [
+        1080,
+        2340
+      ],
+      "colors": 3,
+      "clear_side_pixels": 21,
+      "sha256": "bb1608535ca5e7778650aa974b7275c09eae40fc9a0e2b9541e25dacd00976ef"
+    },
+    "paused": {
+      "size": [
+        1080,
+        2340
+      ],
+      "colors": 3,
+      "clear_side_pixels": 21,
+      "sha256": "d299ef6811fc6d7c83107b68b653ce9096e68b31157d51d9a2401954278d4b6d"
+    },
+    "paused_again": {
+      "size": [
+        1080,
+        2340
+      ],
+      "colors": 3,
+      "clear_side_pixels": 21,
+      "sha256": "d299ef6811fc6d7c83107b68b653ce9096e68b31157d51d9a2401954278d4b6d"
+    },
+    "rotated": {
+      "size": [
+        1080,
+        2340
+      ],
+      "colors": 3,
+      "clear_side_pixels": 21,
+      "sha256": "dc7e7c67e3aec2967e15c05a82ab9cec35b915361ae006c3f3f8ad78508390ed"
+    },
+    "rotated_again": {
+      "size": [
+        1080,
+        2340
+      ],
+      "colors": 3,
+      "clear_side_pixels": 21,
+      "sha256": "dc7e7c67e3aec2967e15c05a82ab9cec35b915361ae006c3f3f8ad78508390ed"
+    },
+    "foreground": {
+      "size": [
+        1080,
+        2340
+      ],
+      "colors": 3,
+      "clear_side_pixels": 21,
+      "sha256": "dc7e7c67e3aec2967e15c05a82ab9cec35b915361ae006c3f3f8ad78508390ed",
+      "blank_reads": 0
+    },
+    "resumed": {
+      "size": [
+        1080,
+        2340
+      ],
+      "colors": 3,
+      "clear_side_pixels": 21,
+      "sha256": "64599963d567bf75117ea147eef5f93cd1abbc2f588bb5871d91b4c3ab4bb61b"
+    },
+    "advancing": {
+      "size": [
+        1080,
+        2340
+      ],
+      "colors": 3,
+      "clear_side_pixels": 21,
+      "sha256": "7445f50952f55e25ed2bc625f043db2ad7d48e77d46bbd238e721099f345094d"
+    }
+  },
+  "api": 35,
+  "abi": "arm64-v8a",
+  "emulator": true,
+  "pid": "6300"
+}

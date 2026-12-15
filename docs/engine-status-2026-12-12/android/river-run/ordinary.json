@@ -1,0 +1,26 @@
+{
+  "game": "river-run",
+  "app": "dev.voxy.game.g2bc8be3c3e911424b389",
+  "apk_sha256": "8141af1b3e52d56d2069d4193dd9b8a886eafdacdc8e6aba96332345a505d72c",
+  "game_sha256": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+  "api": "35",
+  "abi": "arm64-v8a",
+  "model": "sdk_gphone64_arm64",
+  "live": false,
+  "emulator": true,
+  "smoke": true,
+  "launch": {
+    "pid": 23167,
+    "debuggable": false,
+    "capture": {
+      "size": [
+        2340,
+        1080
+      ],
+      "center_colors": 1447,
+      "blank_reads": 2,
+      "raw_sha256": "7c6893765830c536e71eee8cc00e96049966c9f74bf0d4772a0e3ec5f087c3c7",
+      "png_sha256": "ed761a3497073b65fc6e2b6e91d27bfb2883630ac107e7e2ff3732345e973f24"
+    }
+  }
+}

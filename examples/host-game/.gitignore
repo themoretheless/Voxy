@@ -1,0 +1,7 @@
+/target/
+/dist/
+*.vpak
+*.portable/
+*.app/
+.voxy-cache/
+.voxy-editor-live/

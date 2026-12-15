@@ -1,0 +1,439 @@
+[
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "6d9fb07f68f9b38d2e8a7c8d3423a09258fce0395e3e5ebe582d5ec1aa3a34d4",
+    "step": 0,
+    "tick": 0,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.0,
+          0.0,
+          1.0
+        ],
+        "translation": [
+          0.0,
+          0.4000000059604645,
+          0.0
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "4bc2c5436c3c060899ab2eb1ab48a865edb823916729d4a78d50b5ba211afe67",
+    "step": 1,
+    "tick": 1,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.008726535364985466,
+          0.0,
+          0.9999619126319885
+        ],
+        "translation": [
+          0.0,
+          0.3972777724266052,
+          0.0013333333190530539
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "043a0a50ed765238262b7a763349950d777ad74110923ab63b7af901b4e36c28",
+    "step": 2,
+    "tick": 2,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.017525119706988335,
+          0.0,
+          0.9998465180397034
+        ],
+        "translation": [
+          6.077863758946478e-07,
+          0.3918333351612091,
+          0.002672506496310234
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "d79e3670103c4e0c6e43857df1e10e9809b099cc76813ba38650c84de9a3f1aa",
+    "step": 12,
+    "tick": 12,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.11327548325061798,
+          0.0,
+          0.993563711643219
+        ],
+        "translation": [
+          -1.0235373338218778e-05,
+          0.20000000298023224,
+          0.01667511649429798
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "70f6f31656c0b63c7ac3c43958ef91b7e5e2a9859f1a3e08b2b07c3eb32edca6",
+    "step": 13,
+    "tick": 13,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.11341997981071472,
+          0.0,
+          0.9935471415519714
+        ],
+        "translation": [
+          -5.641503776132595e-06,
+          0.20000000298023224,
+          0.016697369515895844
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "97d9dda5501305bd6ac3488b18cbfead954d7c2cce6d927bd12e0c3ba1e11d52",
+    "step": 14,
+    "tick": 14,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.11385348439216614,
+          0.0,
+          0.9934975504875183
+        ],
+        "translation": [
+          7.147446922317613e-06,
+          0.20000000298023224,
+          0.016764065250754356
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "6305b9257c4234381660b69aa9e621f9dceb36a0f1cbe5f7c804bc0b93a6c13c",
+    "step": 18,
+    "tick": 18,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.11847619712352753,
+          0.0,
+          0.9929569959640503
+        ],
+        "translation": [
+          0.00011271572293480858,
+          0.20000000298023224,
+          0.0174747034907341
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "551bc251bfde2a838ec428bfad3c45c98abdb9bdd6a4a142483515fd95144091",
+    "step": 20,
+    "tick": 20,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.12251895666122437,
+          0.0,
+          0.9924662709236145
+        ],
+        "translation": [
+          0.00018103671027347445,
+          0.20000000298023224,
+          0.018095776438713074
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "6321655561c8e9c64c7237e0856815f038dab716bb859fd837d54e1c8a86fe13",
+    "step": 24,
+    "tick": 24,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.13405825197696686,
+          0.0,
+          0.9909734725952148
+        ],
+        "translation": [
+          0.0003083492920268327,
+          0.20000000298023224,
+          0.01986781880259514
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "e34d27294f8cde01fb59c5bc950647db94af2fdf9aa06d3e6cbf99e716d4db40",
+    "step": 30,
+    "tick": 30,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.15995299816131592,
+          0.0,
+          0.9871247410774231
+        ],
+        "translation": [
+          0.00039171031676232815,
+          0.20000000298023224,
+          0.023848770186305046
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "54603207de4a42958382879e02dfb3eb84329babf2be319fb5bff121e2f0a5ff",
+    "step": 40,
+    "tick": 40,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.22558876872062683,
+          0.0,
+          0.974222719669342
+        ],
+        "translation": [
+          9.580570622347295e-05,
+          0.20000000298023224,
+          0.034034185111522675
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "72415f6480231848bc1caafdb48bc00a1e885c1ce4e331699e96e3e8871b5162",
+    "step": 41,
+    "tick": 41,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.23365752398967743,
+          0.0,
+          0.9723190665245056
+        ],
+        "translation": [
+          4.0483348129782826e-05,
+          0.20000000298023224,
+          0.03529975563287735
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "3fbcb7d95dac8cf226510065585dfac5da0952b4c859da9be6ea178b7e153b2d",
+    "step": 42,
+    "tick": 42,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.24199245870113373,
+          0.0,
+          0.9702781438827515
+        ],
+        "translation": [
+          -1.755116682033986e-05,
+          0.20000000298023224,
+          0.03661070019006729
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "665e7eec2de460dc21624597510ad548481fc35e8262310fa801631a450b5918",
+    "step": 45,
+    "tick": 45,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.26730844378471375,
+          0.0,
+          0.9636110067367554
+        ],
+        "translation": [
+          -0.00015656773757655174,
+          0.20000000298023224,
+          0.04060828685760498
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "e5290c09c74f56af858c6425dcb30fb6b16fecaa145809d5ccbde43c015cfea8",
+    "step": 46,
+    "tick": 46,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.27570727467536926,
+          0.0,
+          0.9612416625022888
+        ],
+        "translation": [
+          -0.0002029065799433738,
+          0.20000000298023224,
+          0.04194081202149391
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "b96309f1770cfdba6fa999dd500a1f1311d85697c1bb7dd71ee511c1d224e0f9",
+    "step": 47,
+    "tick": 47,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.28408506512641907,
+          0.0,
+          0.9587990641593933
+        ],
+        "translation": [
+          -0.0002492454368621111,
+          0.20000000298023224,
+          0.04327334091067314
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "9efc957df73240078e4ac0dc0d07299fa9ae2d1a1f7542b5b1c5f7bb1f26bf93",
+    "step": 60,
+    "tick": 60,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.305721640586853,
+          0.0,
+          0.9521209597587585
+        ],
+        "translation": [
+          -0.0003694870974868536,
+          0.20000000298023224,
+          0.04673102870583534
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "9efc957df73240078e4ac0dc0d07299fa9ae2d1a1f7542b5b1c5f7bb1f26bf93",
+    "step": 96,
+    "tick": 96,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.305721640586853,
+          0.0,
+          0.9521209597587585
+        ],
+        "translation": [
+          -0.0003694870974868536,
+          0.20000000298023224,
+          0.04673102870583534
+        ]
+      }
+    }
+  },
+  {
+    "active_objects": 4,
+    "scene": "main.scene.json",
+    "scene_blake3": "9efc957df73240078e4ac0dc0d07299fa9ae2d1a1f7542b5b1c5f7bb1f26bf93",
+    "step": 120,
+    "tick": 120,
+    "watch": {
+      "player": {
+        "active": true,
+        "rotation": [
+          0.0,
+          0.305721640586853,
+          0.0,
+          0.9521209597587585
+        ],
+        "translation": [
+          -0.0003694870974868536,
+          0.20000000298023224,
+          0.04673102870583534
+        ]
+      }
+    }
+  }
+]

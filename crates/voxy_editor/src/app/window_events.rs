@@ -43,13 +43,40 @@ impl App {
         Ok(false)
     }
 
+    // Rejected commands are recoverable. The action itself owns validation
+    // and rollback. Frame and worker failures still use the fatal exit path.
+    pub(super) fn report_edit_error(&mut self, error: impl std::fmt::Display) {
+        let error: String = error.to_string().chars().take(256).collect();
+        eprintln!("SCENE OPERATION FAILED: {error}");
+        self.edit_error = Some(error);
+        self.panel_cache = None;
+        self.update_edit_title();
+    }
+
+    fn dismiss_edit_error(&mut self) -> bool {
+        let dismissed = self.edit_error.take().is_some();
+        if dismissed {
+            self.panel_cache = None;
+            self.update_edit_title();
+        }
+        dismissed
+    }
+
     pub(crate) fn update_edit_title(&self) {
         if let Some(window) = &self.window {
+            if let Some(error) = &self.snapshot_error {
+                window.set_title(&format!("Voxy — snapshot: {error}"));
+                return;
+            }
             if let Some(notice) = self.snapshot_path_notice() {
                 window.set_title(&format!(
                     "Voxy — {} | {} | Enter confirms, Esc cancels",
                     notice.lines[0], notice.lines[1]
                 ));
+                return;
+            }
+            if let Some(error) = &self.edit_error {
+                window.set_title(&format!("Voxy — scene operation failed: {error}"));
                 return;
             }
             if self.audio.is_pending() && self.play.playing.is_none() {
@@ -64,8 +91,22 @@ impl App {
                 });
                 return;
             }
-            if self.play.playing.is_some() && self.play.physics.is_some() {
-                window.set_title("Voxy Play — Left/Right move, W/S depth, Space jump; F6 Stop");
+            if self.play.playing.is_some() {
+                if self.play_paused {
+                    window.set_title(&format!(
+                        "Voxy Paused   •   Tick {}   •   Ctrl/Cmd+.  Step   •   Ctrl/Cmd+P  Resume   •   F6  Stop   •   F3  Profiler",
+                        self.play.simulation_ticks
+                    ));
+                } else {
+                    window.set_title(
+                        "Voxy Play   •   Ctrl/Cmd+P  Pause   •   F6  Stop   •   F3  Profiler",
+                    );
+                }
+                return;
+            }
+            #[cfg(feature = "project-browser")]
+            if let Some(e) = &self.build.graph_error {
+                window.set_title(&format!("Voxy — Animation graph failed: {e}"));
                 return;
             }
             match &self.build.launch {
@@ -87,17 +128,26 @@ impl App {
                 window.set_title(&format!("Voxy — {message}"));
                 return;
             }
+            let scene = self
+                .authoring
+                .scene_path
+                .as_ref()
+                .and_then(|path| path.file_name())
+                .and_then(|file| file.to_str())
+                .unwrap_or("Scene");
+            let selected = if self.instances.is_empty() {
+                0
+            } else {
+                1 + self.extra_selected.len()
+            };
+            let pane = if self.split_views() {
+                format!("   •   View {} of 2", self.active_view + 1)
+            } else {
+                String::new()
+            };
             window.set_title(&format!(
-                "Voxy model viewport — instance {}/{}{} | view {}/{} | F4 split, F10 smoothing, D duplicate, R model, P parent, A active, F6 play/stop, Z undo, Y redo; Ctrl/Cmd+Shift+S/O snapshot save/open",
-                if self.instances.is_empty() { 0 } else { self.selected + 1 },
-                self.instances.len(),
-                if self.extra_selected.is_empty() {
-                    String::new()
-                } else {
-                    format!(" (+{} selected)", self.extra_selected.len())
-                },
-                if self.split_views() { self.active_view + 1 } else { 1 },
-                if self.split_views() { 2 } else { 1 },
+                "Voxy   /   {scene}   •   {selected} selected of {}{pane}",
+                self.instances.len()
             ));
         }
     }
@@ -105,6 +155,7 @@ impl App {
     pub(crate) fn stop_workers(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         self.live_bridge.cleanup();
         self.finish_project_build();
+        self.finish_package_launch();
         let mut save_errors = self.finish_editor_file_save();
         save_errors.extend(self.finish_editor_file_load());
         self.restore_barrier = None;
@@ -363,6 +414,31 @@ impl ApplicationHandler for App {
         reason = "predates the function-size ratchet (docs/PLAN.md R1)"
     )]
     fn window_event(&mut self, events: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if let Some(window) = &self.window
+            && let Err(error) = voxy_player::desktop::placement::on_event(window, &event)
+        {
+            self.error = Some(error);
+            events.exit();
+            return;
+        }
+        if self.unattended_capture
+            && !matches!(
+                event,
+                WindowEvent::CloseRequested
+                    | WindowEvent::Resized(_)
+                    | WindowEvent::RedrawRequested
+                    | WindowEvent::Occluded(_)
+                    | WindowEvent::Focused(_)
+                    | WindowEvent::ScaleFactorChanged { .. }
+            )
+        {
+            return;
+        }
+        if let Some(window) = &self.window
+            && let Some(accessibility) = &mut self.accessibility
+        {
+            accessibility.process_event(window, &event);
+        }
         if self.trace.enabled
             && matches!(
                 event,
@@ -375,17 +451,27 @@ impl ApplicationHandler for App {
                 self.window.as_ref().map(|window| window.has_focus())
             );
         }
+        if matches!(
+            event,
+            WindowEvent::Occluded(false) | WindowEvent::Resized(_) | WindowEvent::Focused(true)
+        ) && matches!(events.control_flow(), ControlFlow::WaitUntil(_))
+        {
+            events.set_control_flow(ControlFlow::Poll);
+            if let Some(window) = &self.window {
+                window.request_redraw();
+            }
+        }
         let result = match event {
             WindowEvent::CloseRequested => {
-                if !self.standalone
-                    && self.error.is_none()
-                    && self.authoring.autosave.pending_recovery.is_none()
-                    && self.authoring.autosave.recovery_error.is_none()
-                    && let Some(path) = &self.authoring.scene_path
-                {
-                    let _ = crate::autosave::remove_journal(path);
+                match self.preserve_changes_on_close() {
+                    Ok(()) => events.exit(),
+                    Err(error) => {
+                        eprintln!("VOXY CLOSE BLOCKED: {error}");
+                        if let Some(window) = &self.window {
+                            window.set_title(&format!("Voxy — cannot preserve edits: {error}"));
+                        }
+                    }
                 }
-                events.exit();
                 Ok(())
             }
             WindowEvent::Resized(size) => self.finish_drag(false).and_then(|()| {
@@ -407,11 +493,96 @@ impl ApplicationHandler for App {
                 }
                 Ok(())
             }
-            WindowEvent::RedrawRequested => self.draw(),
+            WindowEvent::DroppedFile(path) if !self.standalone && self.build.project.is_some() => {
+                #[cfg(feature = "project-browser")]
+                if path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .is_some_and(|s| s.to_ascii_lowercase().ends_with(".vxsm.json"))
+                {
+                    self.change_graph_binding(Some(&path));
+                    return;
+                }
+                if app::snapshot_commands::player_save(&path)
+                    || app::snapshot_commands::editor_archive(&path)
+                {
+                    if let Err(error) = self.drop_snapshot(&path) {
+                        self.report_snapshot_error(error);
+                    }
+                } else if let Err(error) =
+                    self.add_model(prefab_authoring::model_insertion::ModelInput::File(path))
+                {
+                    self.model_import_error = Some(error.to_string());
+                    self.panel_cache = None;
+                }
+                Ok(())
+            }
+            WindowEvent::RedrawRequested => {
+                if !frame_pacing::redraw_due(events.control_flow(), Instant::now()) {
+                    return;
+                }
+                let result = self.draw();
+                let drawable = !self.window_occluded
+                    && self.window.as_ref().is_some_and(|window| {
+                        let size = window.inner_size();
+                        size.width > 0 && size.height > 0
+                    });
+                events.set_control_flow(frame_pacing::control_flow(
+                    drawable,
+                    self.trace.last_outcome,
+                    Instant::now(),
+                ));
+                result
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 let position = position.to_logical::<f32>(1.0);
                 let cursor = Vec2::new(position.x, position.y);
                 self.cursor = Some(cursor);
+                if let Some(window) = &self.window {
+                    let over_panel = self.editor_panels_visible()
+                        && self.panels.as_mut().is_some_and(|panels| {
+                            panels
+                                .hover(Some(cursor / window.scale_factor() as f32))
+                                .is_some()
+                        });
+                    let local = self.window_hud_area().hit(cursor);
+                    if !self.game_ui_drag
+                        && !self.play_paused
+                        && (self.play.playing.is_some() || self.standalone)
+                    {
+                        self.game_ui_input.move_pointer(local);
+                    }
+                    let pointer =
+                        over_panel || local.is_some_and(|p| self.game_ui_input.interactive_at(p));
+                    if pointer != self.ui_pointer_hover {
+                        window.set_cursor(if pointer {
+                            winit::window::CursorIcon::Pointer
+                        } else {
+                            winit::window::CursorIcon::Default
+                        });
+                        self.ui_pointer_hover = pointer;
+                    }
+                }
+                if self.game_ui_drag
+                    && let Some(window) = &self.window
+                {
+                    let hud = self.window_hud_area();
+                    match self.game_ui_input.drag(
+                        &mut self.scene,
+                        hud.size.to_array(),
+                        hud.local(cursor).to_array(),
+                    ) {
+                        Ok(true) => {
+                            window.request_redraw();
+                            return;
+                        }
+                        Ok(false) => {}
+                        Err(error) => {
+                            self.error = Some(error.to_string());
+                            return;
+                        }
+                    }
+                }
                 if self.authoring.preview_seek.is_some() {
                     let scale = self
                         .window
@@ -437,7 +608,156 @@ impl ApplicationHandler for App {
                     self.preview_drag(cursor)
                 }
             }
+            WindowEvent::Touch(_) if self.play_paused => Ok(()),
+            WindowEvent::MouseWheel { .. }
+                if self.play_paused
+                    && self
+                        .cursor
+                        .is_none_or(|cursor| self.cursor_in_viewport(cursor)) =>
+            {
+                Ok(())
+            }
+            WindowEvent::Touch(touch) => {
+                if let Some(window) = &self.window {
+                    let cursor = Vec2::new(touch.location.x as f32, touch.location.y as f32);
+                    let size = window.inner_size();
+                    let viewport = Vec2::new(size.width as f32, size.height as f32);
+                    let hud = self.hud_area(viewport);
+                    if touch.phase == winit::event::TouchPhase::Started {
+                        if hud.hit(cursor).is_none() {
+                            return;
+                        }
+                    } else if !self.touch_points.contains_key(&touch.id) {
+                        return;
+                    }
+                    match touch.phase {
+                        winit::event::TouchPhase::Started => {
+                            self.touch_points.insert(touch.id, cursor);
+                            if self.touch_points.len() == 1 {
+                                self.cursor = Some(cursor);
+                                self.game_ui_pointer(cursor, viewport, true).unwrap_or_else(
+                                    |error| {
+                                        eprintln!("GAME UI TOUCH FAILED: {error}");
+                                    },
+                                );
+                                self.game_ui_drag = self.game_ui_input.scroll_drag_active();
+                                if self.game_ui_drag {
+                                    self.touch_scroll = Some(cursor);
+                                }
+                            } else {
+                                self.touch_scroll = None;
+                                self.game_ui_drag = false;
+                                self.touch_pan_last = Some(touch_average(&self.touch_points));
+                                self.touch_pinch_last = Some(touch_distance(&self.touch_points));
+                            }
+                        }
+                        winit::event::TouchPhase::Moved => {
+                            self.touch_points.insert(touch.id, cursor);
+                            if self.touch_points.len() >= 2 {
+                                let average = touch_average(&self.touch_points);
+                                if let Some(last) = self.touch_pan_last {
+                                    let delta = average - last;
+                                    self.touch_pan_last = Some(average);
+                                    match self.game_ui_input.scroll(
+                                        &mut self.scene,
+                                        hud.size.to_array(),
+                                        hud.local(average).to_array(),
+                                        [-delta.x, -delta.y],
+                                    ) {
+                                        Ok(true) => window.request_redraw(),
+                                        Ok(false) => {}
+                                        Err(error) => {
+                                            eprintln!("GAME UI TOUCH PAN FAILED: {error}");
+                                        }
+                                    }
+                                    let distance = touch_distance(&self.touch_points);
+                                    if let Some(last) = self.touch_pinch_last
+                                        && last > 1.0
+                                        && distance > 1.0
+                                        && (distance / last - 1.0).abs() > 0.01
+                                    {
+                                        match self.game_ui_input.pinch(
+                                            &mut self.scene,
+                                            hud.size.to_array(),
+                                            hud.local(average).to_array(),
+                                            distance / last,
+                                        ) {
+                                            Ok(true) => window.request_redraw(),
+                                            Ok(false) => {}
+                                            Err(error) => {
+                                                eprintln!("GAME UI TOUCH PINCH FAILED: {error}");
+                                            }
+                                        }
+                                    }
+                                    self.touch_pinch_last = Some(distance);
+                                }
+                            } else if self.touch_scroll.is_some() && self.game_ui_drag {
+                                match self.game_ui_input.drag(
+                                    &mut self.scene,
+                                    hud.size.to_array(),
+                                    hud.local(cursor).to_array(),
+                                ) {
+                                    Ok(true) => window.request_redraw(),
+                                    Ok(false) => {}
+                                    Err(error) => eprintln!("GAME UI TOUCH DRAG FAILED: {error}"),
+                                }
+                            }
+                        }
+                        winit::event::TouchPhase::Ended | winit::event::TouchPhase::Cancelled => {
+                            self.touch_points.remove(&touch.id);
+                            if self.touch_points.is_empty() {
+                                self.game_ui_pointer(cursor, viewport, false)
+                                    .unwrap_or_else(|error| {
+                                        eprintln!("GAME UI TOUCH FAILED: {error}");
+                                    });
+                                self.touch_scroll = None;
+                                self.game_ui_drag = false;
+                                self.touch_pan_last = None;
+                                self.touch_pinch_last = None;
+                            } else if self.touch_points.len() >= 2 {
+                                self.touch_pan_last = Some(touch_average(&self.touch_points));
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            }
             WindowEvent::MouseWheel { delta, .. } => {
+                if self.play.playing.is_some()
+                    && let (Some(cursor), Some(window)) = (self.cursor, &self.window)
+                    && self.cursor_in_viewport(cursor)
+                {
+                    let scale = window.scale_factor() as f32;
+                    let hud = self.window_hud_area();
+                    let viewport = hud.size.to_array();
+                    let point = hud.local(cursor).to_array();
+                    let [delta_x, delta_y] = match delta {
+                        winit::event::MouseScrollDelta::LineDelta(x, y) => {
+                            [x * 40.0 * scale, y * 40.0 * scale]
+                        }
+                        winit::event::MouseScrollDelta::PixelDelta(position) => {
+                            [position.x as f32, position.y as f32]
+                        }
+                    };
+                    match self.game_ui_input.scroll(
+                        &mut self.scene,
+                        viewport,
+                        point,
+                        [-delta_x, -delta_y],
+                    ) {
+                        Ok(true) => {
+                            if let Some(window) = &self.window {
+                                window.request_redraw();
+                            }
+                            return;
+                        }
+                        Ok(false) => {}
+                        Err(error) => {
+                            self.error = Some(error.to_string());
+                            return;
+                        }
+                    }
+                }
                 let y = camera::wheel_steps(
                     delta,
                     self.window
@@ -445,20 +765,33 @@ impl ApplicationHandler for App {
                         .map_or(1., |window| window.scale_factor()),
                 );
                 if let (Some(cursor), Some(window)) = (self.cursor, &self.window)
-                    && cursor.x / (window.scale_factor() as f32) < 150.0
+                    && self.editor_panels_visible()
+                    && cursor.x / (window.scale_factor() as f32) < {
+                        let size = window.inner_size().to_logical::<f32>(window.scale_factor());
+                        panels::side_widths(Vec2::new(size.width, size.height)).0
+                    }
                 {
-                    self.tree_scroll = if y < 0.0 {
-                        self.tree_scroll
-                            .saturating_add(1)
-                            .min(self.instances.len().saturating_sub(1))
+                    let limit = if self.designing_ui() {
+                        self.scene.components::<voxy_gameplay::UiElement>().count()
                     } else {
-                        self.tree_scroll.saturating_sub(1)
+                        self.instances.len()
+                    };
+                    let scroll = if self.play.playing.is_some() {
+                        &mut self.play_tree_scroll
+                    } else {
+                        &mut self.tree_scroll
+                    };
+                    *scroll = if y < 0.0 {
+                        scroll.saturating_add(1).min(limit.saturating_sub(1))
+                    } else {
+                        scroll.saturating_sub(1)
                     };
                     Ok(())
                 } else if self
                     .cursor
                     .is_some_and(|cursor| !self.standalone && self.cursor_in_viewport(cursor))
-                    && self.panels.as_ref().is_none_or(panels::Panels::input_ready)
+                    && (!self.editor_panels_visible()
+                        || self.panels.as_ref().is_none_or(panels::Panels::input_ready))
                 {
                     let cursor = self.cursor.unwrap();
                     let size = self.window.as_ref().map(|w| w.inner_size()).unwrap();
@@ -479,7 +812,8 @@ impl ApplicationHandler for App {
             } => self.finish_drag(false).and_then(|()| {
                 self.camera_drag = None;
                 if state == ElementState::Pressed
-                    && self.panels.as_ref().is_none_or(panels::Panels::input_ready)
+                    && (!self.editor_panels_visible()
+                        || self.panels.as_ref().is_none_or(panels::Panels::input_ready))
                     && let Some(cursor) = self
                         .cursor
                         .filter(|cursor| !self.standalone && self.cursor_in_viewport(*cursor))
@@ -493,6 +827,15 @@ impl ApplicationHandler for App {
                 Ok(())
             }),
             WindowEvent::CursorLeft { .. } => {
+                if let Some(panels) = &mut self.panels {
+                    panels.hover(None);
+                }
+                if self.ui_pointer_hover {
+                    if let Some(window) = &self.window {
+                        window.set_cursor(winit::window::CursorIcon::Default);
+                    }
+                    self.ui_pointer_hover = false;
+                }
                 self.authoring.preview_seek = None;
                 self.camera_drag = None;
                 self.cursor = None;
@@ -507,13 +850,13 @@ impl ApplicationHandler for App {
                 if let (Some(cursor), Some(window)) = (self.cursor, &self.window) {
                     let size = window.inner_size().to_logical::<f32>(1.0);
                     let viewport = Vec2::new(size.width, size.height);
-                    self.pointer_press(cursor, viewport).or_else(|error| {
-                        if let Some(window) = &self.window {
-                            window.set_title(&format!("Voxy — operation failed: {error}"));
-                        }
-                        eprintln!("EDITOR OPERATION FAILED: {error}");
+                    self.dismiss_edit_error();
+                    let result = self.pointer_press(cursor, viewport).or_else(|error| {
+                        self.report_edit_error(error);
                         Ok(())
-                    })
+                    });
+                    self.game_ui_drag = self.game_ui_input.scroll_drag_active();
+                    result
                 } else {
                     Ok(())
                 }
@@ -524,6 +867,7 @@ impl ApplicationHandler for App {
                 ..
             } => {
                 self.authoring.preview_seek = None;
+                self.game_ui_drag = false;
                 if let (Some(cursor), Some(window)) = (self.cursor, &self.window) {
                     let size = window.inner_size();
                     self.game_ui_pointer(
@@ -591,7 +935,16 @@ impl ApplicationHandler for App {
             } => {
                 self.keyboard_device = Some(device_id);
                 if let PhysicalKey::Code(key) = event.physical_key {
+                    if self.modal_key(key, event.state, event.repeat) {
+                        return;
+                    }
                     if event.state == ElementState::Pressed {
+                        if self.dismiss_edit_error()
+                            && key == KeyCode::Escape
+                            && !(self.designing_ui() && self.field.is_some())
+                        {
+                            return;
+                        }
                         let command = if self.snapshot_draft.is_some() {
                             self.snapshot_path_key(key, event.text.as_deref())
                                 .map(|()| true)
@@ -612,11 +965,29 @@ impl ApplicationHandler for App {
                     if event.state == ElementState::Pressed && self.snapshot_escape(key) {
                         return;
                     }
+                    if event.state == ElementState::Pressed {
+                        match self.play_debug_key(key, event.repeat) {
+                            Ok(true) => return,
+                            Ok(false) => {}
+                            Err(error) => {
+                                self.report_edit_error(error);
+                                return;
+                            }
+                        }
+                    }
                     match self.game_ui_text_key(key, event.state, event.text.as_deref()) {
                         Ok(true) => return,
                         Ok(false) => {}
                         Err(error) => {
                             eprintln!("GAME UI TEXT INPUT FAILED: {error}");
+                            return;
+                        }
+                    }
+                    match self.game_ui_page_scroll(key, event.state, event.repeat) {
+                        Ok(true) => return,
+                        Ok(false) => {}
+                        Err(error) => {
+                            eprintln!("GAME UI PAGE SCROLL FAILED: {error}");
                             return;
                         }
                     }
@@ -627,56 +998,29 @@ impl ApplicationHandler for App {
                             true
                         })
                     {
-                        // Release any earlier gameplay binding even when UI acquired focus
-                        // while that key was held; otherwise jump could stay latched.
-                        if event.state == ElementState::Released {
-                            self.game_key(key, event.state)
-                                .expect("digital input event");
-                        }
                         return;
                     }
                     match self.panel_key(key, event.state, event.repeat) {
                         Ok(true) => return,
                         Err(error) => {
-                            eprintln!("PANEL OPERATION FAILED: {error}");
-                            if let Some(window) = &self.window {
-                                window
-                                    .set_title(&format!("Voxy — panel operation failed: {error}"));
-                            }
+                            self.report_edit_error(error);
                             return;
                         }
                         Ok(false) => {}
                     }
-                    self.game_key(key, event.state)
-                        .expect("digital input event");
                     if event.state == ElementState::Released {
                         return;
                     }
-                    let result = self.authoring_input_key(key, event.text.as_deref());
-                    match result {
-                        Err(error)
-                            if self.field.is_some()
-                                || matches!(
-                                    key,
-                                    KeyCode::F5
-                                        | KeyCode::F10
-                                        | KeyCode::F11
-                                        | KeyCode::F9
-                                        | KeyCode::KeyP
-                                        | KeyCode::F6
-                                        | KeyCode::KeyC
-                                        | KeyCode::KeyB
-                                ) =>
-                        {
-                            if let Some(window) = &self.window {
-                                window
-                                    .set_title(&format!("Voxy — scene operation failed: {error}"));
-                            }
-                            eprintln!("SCENE OPERATION FAILED: {error}");
-                            Ok(())
-                        }
-                        result => result,
+                    if !event.repeat
+                        && let Err(error) = self.game_key(key, event.state)
+                    {
+                        self.report_edit_error(error);
+                        return;
                     }
+                    if let Err(error) = self.authoring_input_key(key, event.text.as_deref()) {
+                        self.report_edit_error(error);
+                    }
+                    Ok(())
                 } else {
                     Ok(())
                 }
@@ -684,7 +1028,9 @@ impl ApplicationHandler for App {
             _ => Ok(()),
         };
         if let Err(error) = result {
-            let _ = self.flush_autosave_now();
+            if let Err(save_error) = self.preserve_changes_on_close() {
+                eprintln!("VOXY AUTOSAVE FAILED: {save_error}");
+            }
             self.error = Some(error.to_string());
             events.exit();
         }
@@ -726,12 +1072,51 @@ impl ApplicationHandler for App {
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
         if let Some(window) = &self.window {
-            let size = window.inner_size();
-            let drawable = !self.window_occluded && size.width > 0 && size.height > 0;
-            events.set_control_flow(frame_pacing::control_flow(drawable, Instant::now()));
-            window.request_redraw();
+            if frame_pacing::redraw_due(events.control_flow(), Instant::now()) {
+                events.set_control_flow(ControlFlow::Poll);
+                window.request_redraw();
+            }
         } else {
             events.set_control_flow(ControlFlow::Wait);
         }
     }
+}
+
+fn touch_average(points: &BTreeMap<u64, Vec2>) -> Vec2 {
+    if points.is_empty() {
+        return Vec2::ZERO;
+    }
+    let mut sum = Vec2::ZERO;
+    for point in points.values() {
+        sum += *point;
+    }
+    sum / points.len() as f32
+}
+
+#[cfg(test)]
+mod touch_tests {
+    use super::*;
+
+    #[test]
+    fn two_touch_average_tracks_the_editor_gesture_center() {
+        let mut points = BTreeMap::new();
+        points.insert(1, Vec2::new(10.0, 20.0));
+        points.insert(2, Vec2::new(30.0, 60.0));
+        assert_eq!(touch_average(&points), Vec2::new(20.0, 40.0));
+        assert!((touch_distance(&points) - 44.721_36).abs() < 1e-3);
+        points.clear();
+        assert_eq!(touch_average(&points), Vec2::ZERO);
+        assert_eq!(touch_distance(&points), 0.0);
+    }
+}
+
+fn touch_distance(points: &BTreeMap<u64, Vec2>) -> f32 {
+    let mut values = points.values();
+    let Some(first) = values.next() else {
+        return 0.0;
+    };
+    let Some(second) = values.next() else {
+        return 0.0;
+    };
+    (*second - *first).length()
 }

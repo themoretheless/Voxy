@@ -23,15 +23,15 @@
         1.0
       ],
       "components": {
-        "editor.model.v1": "voxel-block",
+        "editor.model.v1": "sandstone",
         "editor.material.v1": {
           "tint": [
-            0.58,
-            0.55,
-            0.5,
+            1.0,
+            1.0,
+            1.0,
             1.0
           ],
-          "lit": true
+          "lit": false
         },
         "game.box.v1": {
           "half_extents": [
@@ -68,15 +68,15 @@
         1.0
       ],
       "components": {
-        "editor.model.v1": "voxel-block",
+        "editor.model.v1": "sandstone",
         "editor.material.v1": {
           "tint": [
-            0.72,
-            0.46,
-            0.32,
+            1.0,
+            1.0,
+            1.0,
             1.0
           ],
-          "lit": true
+          "lit": false
         },
         "game.box.v1": {
           "half_extents": [

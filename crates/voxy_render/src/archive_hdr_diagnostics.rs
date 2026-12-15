@@ -134,11 +134,21 @@ fn native_subresource(
             depth_or_array_layers: 1,
         },
     );
-    let padded = read(device, queue, encoder, &staging)?;
-    Ok(padded
-        .chunks_exact(stride as usize)
-        .flat_map(|r| r[..row as usize].iter().copied())
-        .collect())
+    let mut bytes = read(device, queue, encoder, &staging)?;
+    remove_padding(&mut bytes, row as usize, stride as usize);
+    Ok(bytes)
+}
+
+fn remove_padding(bytes: &mut Vec<u8>, row: usize, stride: usize) {
+    // Avoid a second depth-sized allocation. Each source row starts at
+    // or after its destination, so forward compaction is overlap-safe.
+    if row < stride {
+        let height = bytes.len() / stride;
+        for y in 1..height {
+            bytes.copy_within(y * stride..y * stride + row, y * row);
+        }
+        bytes.truncate(row * height);
+    }
 }
 
 /// Inspect every original mip and layer; no source usage flags or pixels are changed.
@@ -506,4 +516,22 @@ pub(crate) fn capture_probe_face(
     proof["extra_rendered_faces"] = serde_json::json!(0);
     std::fs::write(root.join("stages.json"), serde_json::to_vec_pretty(&proof)?)?;
     Ok(())
+}
+
+#[test]
+fn raw_hdr_compaction_keeps_the_allocation_and_every_non_padding_byte() {
+    for width in [4usize, 128, 252, 256, 260, 1028, 15_360] {
+        let stride = width.div_ceil(256) * 256;
+        for height in [1usize, 2, 17] {
+            let mut packed: Vec<_> = (0..stride * height).map(|n| (n % 251) as u8).collect();
+            let expected: Vec<_> = packed
+                .chunks_exact(stride)
+                .flat_map(|row| row[..width].iter().copied())
+                .collect();
+            let pointer = packed.as_ptr();
+            remove_padding(&mut packed, width, stride);
+            assert_eq!(pointer, packed.as_ptr());
+            assert_eq!(packed, expected);
+        }
+    }
 }

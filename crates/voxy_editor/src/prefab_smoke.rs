@@ -452,6 +452,10 @@ impl App {
                 if self.play.simulation_ticks == 0 || !self.npc_window_acceptance()? {
                     return Ok(false);
                 }
+                if !self.editor_panels_visible() {
+                    self.edit_key(winit::keyboard::KeyCode::F3)?;
+                    return Ok(false);
+                }
                 let ticks = self.play.simulation_ticks;
                 if !self.invoke_presented_action(Action::Play)? {
                     return Ok(false);

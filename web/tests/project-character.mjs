@@ -1,4 +1,5 @@
-import {writeFileSync} from 'node:fs';
+import {projectBrowser} from './project-browser.mjs';
+import {readFileSync} from 'node:fs';
 import {basename, resolve} from 'node:path';
 import assert from 'node:assert/strict';
 
@@ -8,46 +9,13 @@ const gamepad = mode === "gamepad";
 const follow = mode === "follow" || touch || gamepad;
 const framesPerTick = follow ? 2 : 1;
 assert.ok(port && url && fixture,
-  'Usage: node project-character.mjs CDP_PORT GAME_URL WALK_VPAK [SCREENSHOT] [follow|touch|gamepad]');
+  'Usage: node project-character.mjs CDP_PORT|webkit|firefox GAME_URL WALK_VPAK [SCREENSHOT] [follow|touch|gamepad]');
 const packageName = basename(fixture);
 const moduleUrl = new URL('pkg/voxy_web.js', url).href;
-const targets = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
-const page = targets.find(target => target.type === 'page');
-assert.ok(page?.webSocketDebuggerUrl, 'Launch Chrome with a blank tab and CDP enabled');
-const ws = new WebSocket(page.webSocketDebuggerUrl);
-await new Promise(resolve => ws.addEventListener('open', resolve, {once:true}));
-let id = 0;
-const waiting = new Map();
-const errors = [];
-ws.addEventListener('message', event => {
-  const m = JSON.parse(event.data);
-  if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); }
-  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails);
-});
-async function send(method, params = {}) {
-  const seq = ++id;
-  const p = new Promise(resolve => waiting.set(seq, resolve));
-  ws.send(JSON.stringify({id:seq, method, params}));
-  const reply = await p;
-  assert.equal(reply.error, undefined, JSON.stringify(reply.error));
-  return reply.result;
-}
-async function evaluate(expression) {
-  const result = await send('Runtime.evaluate', {expression,awaitPromise:true,returnByValue:true});
-  assert.equal(result.exceptionDetails, undefined, JSON.stringify(result.exceptionDetails));
-  return result.result.value;
-}
-async function waitFor(expression) {
-  for (let attempt = 0; attempt < 120; attempt++) {
-    if (await evaluate(expression)) return;
-    await new Promise(resolve => setTimeout(resolve, 250));
-  }
-  throw Error('Timed out: ' + await evaluate("document.querySelector('#status')?.textContent"));
-}
+const browser = await projectBrowser(port, touch);
+const {errors, evaluate, waitFor, key} = browser;
 try {
-  await send('Runtime.enable');
-  await send('Page.enable');
-  const {identifier} = await send('Page.addScriptToEvaluateOnNewDocument', {source: `
+  await browser.open(url, `
     (() => {
       if (${gamepad}) {
         window.padSample = null;
@@ -69,17 +37,7 @@ try {
           for (const frame of ready) frame(time);
         }
       };
-    })();`});
-  if (touch) {
-    await send('Emulation.setDeviceMetricsOverride', {
-      width: 420, height: 820, deviceScaleFactor: 2, mobile: true,
-    });
-    await send('Emulation.setTouchEmulationEnabled', {enabled: true, maxTouchPoints: 3});
-  }
-  await send('Page.navigate', {url});
-  await send('Page.bringToFront');
-  await waitFor("document.querySelector('#package')?.disabled === false");
-  await send('Page.removeScriptToEvaluateOnNewDocument', {identifier});
+    })();`);
   await evaluate(`(async () => {
     const {WebEngine} = await import(${JSON.stringify(moduleUrl)});
     const step = WebEngine.prototype.advance_project_frame;
@@ -95,13 +53,18 @@ try {
     };
     return true;
   })()`);
-  const {root} = await send('DOM.getDocument');
-  const {nodeId} = await send('DOM.querySelector', {nodeId: root.nodeId, selector: '#package'});
-  await send('DOM.setFileInputFiles', {nodeId, files: [resolve(fixture)]});
+  await browser.load(resolve(fixture));
   await waitFor(`document.querySelector('#status').textContent === ${JSON.stringify(packageName)}`);
   assert.equal(await evaluate("document.activeElement.id"), "game");
+  assert.equal(await evaluate("document.querySelector('#empty').hidden"), true);
+  assert.equal(await evaluate("document.querySelector('#game').getBoundingClientRect().bottom <= innerHeight + 0.5"), true);
   await evaluate('driveFrames(1)');
-  const rows = {};
+  const backend = await evaluate('window.testCharacter.engine.backend()');
+  const requested = new URL(url).searchParams.get('backend');
+  if (requested === 'webgpu') assert.equal(backend, 'BrowserWebGpu');
+  if (requested === 'webgl') assert.equal(backend, 'Gl');
+  assert.equal(await evaluate("document.querySelector('#game').dataset.backend"), backend);
+  const rows = {backend};
   let total = 0;
   async function advance(label, count) {
     total += count;
@@ -111,11 +74,6 @@ try {
       return {ticks: t.ticks, scene: JSON.parse(t.engine.project_game_state())};
     })()`);
     assert.equal(rows[label].ticks, total);
-  }
-  async function key(code, key, windowsVirtualKeyCode, pressed) {
-    await send('Input.dispatchKeyEvent', {
-      type: pressed ? 'rawKeyDown' : 'keyUp', code, key, windowsVirtualKeyCode,
-    });
   }
   if (gamepad) {
     async function pad(x, z = 0, buttons = [], connected = true) {
@@ -165,8 +123,6 @@ try {
     await advance('stickOnly', 4);
     assert.ok(pose('combined')[0] > pose('rearmed')[0] + 0.06);
     assert.ok(pose('stickOnly')[0] < pose('combined')[0] - 0.06);
-    assert.deepEqual(errors, []);
-    console.log(JSON.stringify(rows, null, 2));
   } else {
     const touches = new Map();
     async function touchDown(id, code) {
@@ -177,11 +133,11 @@ try {
       })()`);
       assert.ok(point.x > 0 && point.y > 0);
       touches.set(id, {...point, id});
-      await send('Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [...touches.values()]});
+      await browser.touch('touchStart', [...touches.values()]);
     }
     async function touchEnd(id) {
       touches.delete(id);
-      await send('Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: [...touches.values()]});
+      await browser.touch('touchEnd', [...touches.values()]);
     }
     await advance('settled', 30);
     if (touch) await touchDown(1, 'KeyD');
@@ -205,7 +161,7 @@ try {
     if (touch) {
       await key('KeyA', 'a', 65, false);
       await advance('touchOnly', 4);
-      await send('Input.dispatchTouchEvent', {type: 'touchCancel', touchPoints: []});
+      await browser.touch('touchCancel', []);
       touches.clear();
       assert.equal(await evaluate("document.querySelectorAll('[data-held]').length"), 0);
       await advance('cancelled', 10);
@@ -242,17 +198,57 @@ try {
       assert.ok(subTickMoves >= 10);
       rows.camera = {subTickMoves, trace};
     }
-    assert.deepEqual(errors, []);
-    if (screenshot) {
-      const {data} = await send('Page.captureScreenshot');
-      writeFileSync(screenshot, Buffer.from(data, 'base64'));
+  }
+  assert.deepEqual(errors, []);
+  if (screenshot) await browser.capture(screenshot);
+  if (!follow) {
+    const state = () => evaluate("testCharacter.engine.project_game_state()");
+    const playing = await state();
+    const bytes = readFileSync(fixture).toString("base64");
+    // Rejected files must not replace the game, navigate the page or block a second load.
+    assert.equal(await evaluate(`(() => {
+      window.dropFiles = (...files) => {
+        const dataTransfer = new DataTransfer();
+        for (const file of files) dataTransfer.items.add(file);
+        return !document.querySelector('canvas').dispatchEvent(
+          new DragEvent('drop', { dataTransfer, bubbles: true, cancelable: true }));
+      };
+      const bad = new File(["broken"], "bad.vpak");
+      return dropFiles(bad);
+    })()`), true);
+    await waitFor("document.querySelector('#status').textContent.includes('Still playing ')");
+    assert.equal(await state(), playing);
+    assert.equal(await evaluate(`dropFiles(new File([], 'a.vpak'), new File([], 'b.vpak'))`), true);
+    assert.equal(await evaluate("document.querySelector('#status').textContent"), "Open one .vpak file at a time.");
+    assert.equal(await state(), playing);
+    if (backend === 'BrowserWebGpu') {
+      // Force a real asynchronous device validation failure during an otherwise valid upload.
+      assert.equal(await evaluate(`(() => {
+        const createBuffer = GPUDevice.prototype.createBuffer;
+        GPUDevice.prototype.createBuffer = function(descriptor) {
+          GPUDevice.prototype.createBuffer = createBuffer;
+          createBuffer.call(this, {size: 4, usage: 0, label: 'invalid package buffer'});
+          window.badUpload = true;
+          return createBuffer.call(this, descriptor);
+        };
+        return dropFiles(new File([Uint8Array.from(atob('${bytes}'),
+          c => c.charCodeAt(0))], 'gpu-check.vpak'));
+      })()`), true);
+      await waitFor(`window.badUpload && !document.querySelector('#status').textContent.startsWith('Opening ')`);
+      assert.match(await evaluate("document.querySelector('#status').textContent"),
+        /Could not open gpu-check\.vpak\..*Still playing /s);
+      assert.equal(await state(), playing);
+      assert.deepEqual(errors, []);
     }
-    console.log(JSON.stringify(rows, null, 2));
+    assert.equal(await evaluate(`dropFiles(new File([Uint8Array.from(atob('${bytes}'),
+      c => c.charCodeAt(0))], 'restart.vpak'))`), true);
+    await waitFor("document.querySelector('#status').textContent === 'restart.vpak'");
+    assert.notEqual(await state(), playing);
+    assert.equal(await evaluate("document.activeElement.id"), "game");
+    assert.deepEqual(errors, []);
+    rows.drop = {invalidPreserved: true, multiplePreserved: true, restarted: true};
   }
+  console.log(JSON.stringify(rows, null, 2));
 } finally {
-  if (touch) {
-    await send('Emulation.setTouchEmulationEnabled', {enabled: false});
-    await send('Emulation.clearDeviceMetricsOverride');
-  }
-  ws.close();
+  await browser.close();
 }

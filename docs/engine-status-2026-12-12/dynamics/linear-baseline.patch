@@ -1,0 +1,214 @@
+--- linear_3d/contacts.rs
++++ linear_3d/contacts.rs
+@@ -46,8 +46,7 @@
+         }
+     }
+ 
+-    fn solve(&mut self, bodies: &mut [Motion]) -> bool {
+-        let before = (self.impulse, self.tangent);
++    fn solve(&mut self, bodies: &mut [Motion]) {
+         let (a, b) = (bodies[self.a], bodies[self.b]);
+         let inv = a.inv_mass + b.inv_mass;
+         let relative = sub(a.velocity, b.velocity);
+@@ -67,7 +66,6 @@
+             self.tangent = candidate;
+         }
+         self.apply(bodies, impulse);
+-        before != (self.impulse, self.tangent)
+     }
+ }
+ 
+@@ -214,8 +212,7 @@
+         64. * f64::EPSILON * extent.into_iter().fold(0., f64::max)
+     }
+ 
+-    fn project_positions(&mut self, pairs: &[Pair], iterations: usize) -> bool {
+-        let mut moved = false;
++    fn project_positions(&mut self, pairs: &[Pair], iterations: usize) {
+         for _ in 0..iterations {
+             let mut corrected = false;
+             for &pair in pairs {
+@@ -239,9 +236,7 @@
+             if !corrected {
+                 break;
+             }
+-            moved = true;
+         }
+-        moved
+     }
+ 
+     // Identify supporting planes of a static box in the Minkowski sum.
+@@ -345,41 +340,19 @@
+         let mut contacts = Vec::new();
+         let mut remaining = dt;
+         let mut forced = None;
+-        // Test the full motion first for large scenes with many isolated
+-        // bodies. A failed prediction falls back to current positions,
+-        // because resolving the initial contacts may shrink the sweep.
+-        let mut covered = self.dynamic > 24
+-            && dt > 0.
+-            && self.motions[1..].iter().any(|m| m.velocity != [0.; 3])
+-            && candidates.rebuild(self, dt).is_ok();
+-        for _ in 0..=MAX_IMPACTS {
+-            if covered {
+-                if candidates.pairs.is_empty() {
+-                    self.advance(remaining)?;
+-                    self.settle(&[], gravity);
+-                    return Ok(());
+-                }
+-                candidates.endpoint(self)?;
+-            } else {
+-                candidates.rebuild(self, 0.)?;
+-            }
++        for _ in 0..=MAX_IMPACTS {
++            candidates.rebuild(self, 0.)?;
+             if let Some((pair, _)) = forced
+                 && let Err(at) = candidates.pairs.binary_search(&pair)
+             {
+                 candidates.pairs.insert(at, pair);
+             }
+-            let moved = self.project_positions(&candidates.pairs, iterations);
++            self.project_positions(&candidates.pairs, iterations);
+             self.collect(&candidates.pairs, forced, remaining, &mut contacts)?;
+             for _ in 0..iterations {
+-                let mut changed = false;
+-                for contact in &mut contacts {
+-                    changed |= contact.solve(&mut self.motions);
++                for contact in &mut contacts {
++                    contact.solve(&mut self.motions);
+                 }
+-                // A full pass without a change is a fixed point. No
+-                // tolerance or shorter iteration budget is needed.
+-                if !changed {
+-                    break;
+-                }
+             }
+             if contacts.iter().any(|c| c.unresolved(&self.motions, dt)) {
+                 refine_normals(&contacts, &mut self.motions);
+@@ -391,19 +364,7 @@
+                 self.settle(&contacts, gravity);
+                 return Ok(());
+             }
+-            // No new contacts are possible for a stationary world with
+-            // unchanged positions. Preserve support, including sleep/wake.
+-            if !moved && self.motions[1..].iter().all(|m| m.velocity == [0.; 3]) {
+-                self.advance(remaining)?;
+-                self.settle(&contacts, gravity);
+-                return Ok(());
+-            }
+             candidates.rebuild(self, remaining)?;
+-            if candidates.pairs.is_empty() {
+-                self.advance(remaining)?;
+-                self.settle(&[], gravity);
+-                return Ok(());
+-            }
+             forced = None;
+             let mut earliest = remaining;
+             for &pair in &candidates.pairs {
+@@ -415,9 +376,6 @@
+                     earliest = hit.time;
+                 }
+             }
+-            // An impulse changes velocity only after reaching its time of
+-            // impact. At that instant the old spans still cover the poses.
+-            covered = true;
+             self.advance(earliest)?;
+             remaining -= earliest;
+         }
+@@ -427,12 +385,6 @@
+     fn settle(&mut self, contacts: &[Contact], gravity: V) {
+         // Propagate support up through stationary stacks. Lateral contact
+         // with a wall cannot put a falling body to sleep.
+-        if contacts.is_empty() {
+-            for body in &mut self.motions[1..] {
+-                body.sleeping = false;
+-            }
+-            return;
+-        }
+         let mut supported = vec![false; self.motions.len()];
+         supported[0] = true;
+         for _ in 0..self.motions.len() {
+--- linear_3d/broad_phase.rs
++++ linear_3d/broad_phase.rs
+@@ -50,37 +50,27 @@
+ }
+ 
+ impl Candidates {
+-    // Any pair touching at either endpoint is also a swept candidate.
+-    // Recheck only these pairs, keeping their stable solver order.
+-    pub(super) fn endpoint(&mut self, world: &World<'_>) -> Result<(), Error> {
+-        self.spans.clear();
+-        self.bounds(world, 0.)?;
+-        self.pairs
+-            .retain(|p| self.spans[p.0].overlaps(self.spans[p.1]));
+-        Ok(())
+-    }
+-
+     pub(super) fn rebuild(&mut self, world: &World<'_>, dt: f64) -> Result<(), Error> {
+         self.spans.clear();
+         self.pairs.clear();
+         self.fixed.clear();
+         self.mobile.clear();
+-        self.bounds(world, dt)?;
++        for (i, part) in world.parts.iter().enumerate() {
++            let m = world.motions[part.owner];
++            let start = add(m.center, part.offset);
++            let end = add(start, scale(m.velocity, dt));
++            self.spans
++                .push(Span::new(i, part.owner, start, end, part.shape.envelope())?);
++        }
++        for (i, t) in world.triangles.iter().enumerate() {
++            let lo = std::array::from_fn(|k| t.a[k].min(t.b[k]).min(t.c[k]));
++            let hi = std::array::from_fn(|k| t.a[k].max(t.b[k]).max(t.c[k]));
++            self.spans
++                .push(Span::new(world.parts.len() + i, 0, lo, hi, [0.; 3])?);
++        }
+         if self.spans.len() < 2 {
+             return Ok(());
+         }
+-        // The typed part array already has canonical order. For small
+-        // worlds the direct pass avoids sorting and active-list storage.
+-        if self.spans.len() <= 24 {
+-            for i in 0..world.dynamic {
+-                for other in &self.spans[i + 1..] {
+-                    if self.spans[i].overlaps(*other) {
+-                        self.pairs.push(Pair(i, other.index));
+-                    }
+-                }
+-            }
+-            return Ok(());
+-        }
+         let axis = self.axis();
+         self.spans.sort_unstable_by(|a, b| {
+             a.lo[axis]
+@@ -100,30 +90,6 @@
+         Ok(())
+     }
+ 
+-    fn bounds(&mut self, world: &World<'_>, dt: f64) -> Result<(), Error> {
+-        for (i, part) in world.parts.iter().enumerate() {
+-            let m = world.motions[part.owner];
+-            let start = add(m.center, part.offset);
+-            let end = if dt == 0. || part.owner == 0 {
+-                start
+-            } else {
+-                add(
+-                    std::array::from_fn(|k| m.velocity[k].mul_add(dt, m.center[k])),
+-                    part.offset,
+-                )
+-            };
+-            self.spans
+-                .push(Span::new(i, part.owner, start, end, part.shape.envelope())?);
+-        }
+-        for (i, t) in world.triangles.iter().enumerate() {
+-            let lo = std::array::from_fn(|k| t.a[k].min(t.b[k]).min(t.c[k]));
+-            let hi = std::array::from_fn(|k| t.a[k].max(t.b[k]).max(t.c[k]));
+-            self.spans
+-                .push(Span::new(world.parts.len() + i, 0, lo, hi, [0.; 3])?);
+-        }
+-        Ok(())
+-    }
+-
+     fn visit(
+         span: Span,
+         axis: usize,

@@ -67,7 +67,7 @@ impl Reservation {
         }
         Ok(())
     }
-    #[cfg(test)]
+    // Temporary device status words share the allocation limit of the owning buffer.
     pub(crate) fn reserve(&self, bytes: usize) -> Result<Self, CudaError> {
         self.budget.reserve(bytes)
     }

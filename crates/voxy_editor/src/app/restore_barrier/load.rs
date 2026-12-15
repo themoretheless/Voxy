@@ -11,11 +11,71 @@ use std::{
     task::{Context, Poll, Waker},
     thread::JoinHandle,
 };
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct PlayerSaveSource {
+    project: PathBuf,
+    scene: voxy_scene::SceneId,
+    digest: [u8; 32],
+}
+impl PlayerSaveSource {
+    fn read(
+        &self,
+        path: &std::path::Path,
+        policy: &EditorSavePolicy,
+    ) -> Result<EditorCheckpoint, EditorError> {
+        let bytes = voxy_player::desktop::slots::read_game_file(path)?;
+        let mut game = crate::HeadlessGame::portable_project(&self.project, Some(&bytes))
+            .map_err(|e| e.to_string())?;
+        drop(bytes);
+        let archive = game.portable_editor_checkpoint(policy, std::time::Duration::from_mins(1));
+        let stopped = game.stop();
+        let archive = archive.map_err(|e| e.to_string())?;
+        stopped.map_err(|e| e.to_string())?;
+        Ok(archive)
+    }
+}
+
+impl App {
+    pub(crate) fn player_save_source(&self) -> Result<PlayerSaveSource, EditorError> {
+        let (project, _) = self
+            .build
+            .project
+            .as_ref()
+            .filter(|_| self.build_label().is_some() && self.model_package.is_none())
+            .ok_or("open the original editable project before loading a player save")?;
+        if self.play.playing.is_some() || self.audio.is_pending() {
+            return Err("stop Play before opening a player save".into());
+        }
+        if self.drag.is_some()
+            || self.field.is_some()
+            || self.component_edit.is_some()
+            || self.model_relink.is_some()
+            || self.model_relink_draft.is_some()
+            || self.retarget_draft.is_some()
+            || self.build.worker.is_some()
+        {
+            return Err("finish the current edit, import or build first".into());
+        }
+        let autosave = &self.authoring.autosave;
+        if autosave.pending_recovery.is_some() || autosave.recovery_error.is_some() {
+            return Err("resolve the autosave before opening a player save".into());
+        }
+        let digest = crate::autosave::state_digest(self.authoring.history.as_ref())
+            .filter(|digest| Some(*digest) == autosave.saved_content_digest)
+            .ok_or("save or undo the scene edits before opening a player save")?;
+        Ok(PlayerSaveSource {
+            project: project.clone(),
+            scene: self.scene.identity(),
+            digest,
+        })
+    }
+}
 pub(crate) struct Request {
     path: PathBuf,
     root: PathBuf,
     policy: EditorSavePolicy,
     fence: Option<Arc<()>>,
+    player: Option<PlayerSaveSource>,
     cancelled: bool,
 }
 pub(crate) struct LoadContext {
@@ -157,12 +217,20 @@ impl App {
             );
         }
         let destination = path.clone();
+        let player = crate::app::snapshot_commands::player_save(&path)
+            .then(|| self.player_save_source())
+            .transpose()?;
+        let source = player.clone().map(|source| (source, policy.clone()));
         let limits = policy.file;
         let worker = std::thread::Builder::new()
             .name("voxy-editor-read".into())
             .spawn(move || {
-                let saved = EditorCheckpoint::read_file(&destination, limits)
-                    .map_err(|error| error.to_string())?;
+                let saved = if let Some((source, policy)) = source {
+                    source.read(&destination, &policy)
+                } else {
+                    EditorCheckpoint::read_file(&destination, limits)
+                }
+                .map_err(|error| error.to_string())?;
                 // Validate the nested PCM archive off-frame, before any source
                 // fence or native device is acquired. Later metadata lookup is O(1).
                 saved
@@ -180,6 +248,7 @@ impl App {
                 root,
                 policy,
                 fence: None,
+                player,
                 cancelled: false,
             }),
             worker,
@@ -348,6 +417,11 @@ impl App {
                         });
                     }
                     let saved = saved?;
+                    if let Some(source) = &request.player
+                        && self.player_save_source()? != *source
+                    {
+                        return Err("active project changed while opening the player save".into());
+                    }
                     // A corrupt or oversized file never acquires a source fence.
                     self.begin_restore_barrier(request.policy.file.game.max_audio_bytes)?;
                     request.fence = Some(self.restore_barrier.as_ref().unwrap().epoch.clone());
@@ -366,17 +440,24 @@ impl App {
                     if !self.restore_audio_frozen() {
                         return Ok(PendingEditorLoad::Fencing { request, saved });
                     }
+                    // A save from the player carries a logical mixer and no
+                    // device queue. Install it without needing a sound card.
+                    // Existing streams and native PCM checkpoints still need
+                    // their original queue barrier before publication.
+                    let output = self.audio.checkpoint_output_connection()?;
                     let native_enabled = !self.audio.reconnecting_offline()
                         && (self.audio.output_mode() == audio_session::AudioOutputMode::Native
-                            || self.window.is_some());
+                            || (self.live_audio_window()
+                                && (output.is_some()
+                                    || saved.game.audio.native_output_rate().is_some())));
                     let rate = native_enabled
                         .then(|| saved.game.audio.playback_rate())
                         .flatten();
-                    if self.audio.checkpoint_output_connection()?.is_none()
+                    if output.is_none()
                         && let Some(rate) = rate
                     {
                         self.audio
-                            .begin_checkpoint_output_startup(self.window.is_some())?;
+                            .begin_checkpoint_output_startup(self.live_audio_window(), rate)?;
                         return Ok(PendingEditorLoad::Device {
                             request,
                             saved,
@@ -402,7 +483,6 @@ impl App {
                         policy.play,
                         policy.file.game.ui,
                     )?;
-                    let output = self.audio.checkpoint_output_connection()?;
                     let behaviors = self.behavior_checkpoints.clone();
                     let ui_actions = self.ui_action_checkpoints.clone();
                     let prepare_registry = registry.clone();
@@ -606,6 +686,9 @@ impl App {
                     )? {
                         return Ok(PendingEditorLoad::Audio { context, candidate });
                     }
+                    if let Some(source) = &context.request.player {
+                        candidate.retain_authoring(self, source.digest)?;
+                    }
                     let retired = self.publish_editor_checkpoint_install(
                         *candidate,
                         &context.bindings,
@@ -613,6 +696,9 @@ impl App {
                         &context.request.policy.compatibility,
                     )?;
                     let (workers, errors) = retired.release();
+                    if self.live_audio_window() {
+                        self.audio.reconnect_after_restore();
+                    }
                     self.play.simulation_time = Instant::now();
                     PendingEditorLoad::Retiring {
                         path: context.request.path,
@@ -857,6 +943,7 @@ mod tests {
                     path: temp.0.join("unused"),
                     root: temp.0.clone(),
                     policy: save::tests::policy(),
+                    player: None,
                     fence: Some(fence.clone()),
                     cancelled: false,
                 }),
@@ -914,6 +1001,7 @@ mod tests {
                 path: temp.0.join("unused"),
                 root: temp.0.clone(),
                 policy: save::tests::policy(),
+                player: None,
                 fence: None,
                 cancelled: false,
             }),
@@ -1019,6 +1107,7 @@ mod tests {
                 path: temp.0.join("unused"),
                 root: temp.0.clone(),
                 policy: save::tests::policy(),
+                player: None,
                 fence: None,
                 cancelled: false,
             }),

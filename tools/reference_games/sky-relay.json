@@ -1,0 +1,125 @@
+{
+  "version": 1,
+  "viewport": [
+    960,
+    540
+  ],
+  "ticks": 222,
+  "events": [
+    {
+      "tick": 0,
+      "action": {
+        "press": "W"
+      }
+    },
+    {
+      "tick": 5,
+      "action": {
+        "press": "Space"
+      }
+    },
+    {
+      "tick": 7,
+      "action": {
+        "release": "Space"
+      }
+    },
+    {
+      "tick": 53,
+      "action": {
+        "press": "D"
+      }
+    },
+    {
+      "tick": 109,
+      "action": {
+        "release": "W"
+      }
+    },
+    {
+      "tick": 109,
+      "action": {
+        "release": "D"
+      }
+    },
+    {
+      "tick": 109,
+      "action": {
+        "press": "A"
+      }
+    },
+    {
+      "tick": 185,
+      "action": {
+        "release": "A"
+      }
+    },
+    {
+      "tick": 195,
+      "action": {
+        "click": [
+          480,
+          95
+        ]
+      }
+    },
+    {
+      "tick": 200,
+      "action": {
+        "click": [
+          60,
+          30
+        ]
+      }
+    },
+    {
+      "tick": 201,
+      "action": {
+        "press": "W"
+      }
+    },
+    {
+      "tick": 205,
+      "action": {
+        "click": [
+          885,
+          38
+        ]
+      }
+    },
+    {
+      "tick": 214,
+      "action": {
+        "release": "W"
+      }
+    }
+  ],
+  "samples": [
+    0,
+    1,
+    18,
+    37,
+    53,
+    82,
+    109,
+    146,
+    185,
+    195,
+    196,
+    200,
+    201,
+    205,
+    206,
+    214
+  ],
+  "watch": [
+    "hero",
+    "arena-scout",
+    "moving-shuttle",
+    "goal-beacon",
+    "goal-2",
+    "goal-3",
+    "relay-ready",
+    "victory-trophy"
+  ]
+}

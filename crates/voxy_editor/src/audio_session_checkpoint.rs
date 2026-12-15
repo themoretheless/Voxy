@@ -22,6 +22,13 @@ pub(super) struct NativeCheckpoint {
     publication_resuming: bool,
     publication_committed: bool,
 }
+#[derive(Clone, Copy, Debug)]
+pub(super) struct OutputStartup {
+    mode: AudioOutputMode,
+    // A cancelled restore can leave two workers draining their queues.
+    // Preserve the logical source while waiting for a slot under the host timeout.
+    waiting_rate: Option<u32>,
+}
 /// Owns staged workers until publication or explicit retirement by the host.
 #[allow(dead_code)]
 pub(crate) struct PreparedAudioSession {
@@ -336,11 +343,12 @@ impl AudioSessionCheckpoint {
         Ok(PreparedAudioSession { play })
     }
     pub(crate) fn to_json(&self, max_bytes: usize) -> Result<String, EditorError> {
-        let json = serde_json::to_string(self)?;
-        if json.len() > max_bytes {
-            return Err("audio session checkpoint byte budget".into());
-        }
-        Ok(json)
+        voxy_assets::serialize_compact_json_bounded(self, max_bytes).map_err(|e| match e {
+            voxy_assets::JsonDocumentError::CapacityExceeded => {
+                "audio session checkpoint byte budget".into()
+            }
+            _ => format!("audio session checkpoint: {e}").into(),
+        })
     }
     pub(crate) fn from_json(json: &str, max_bytes: usize) -> Result<Self, EditorError> {
         if json.len() > max_bytes {
@@ -400,7 +408,7 @@ impl AudioSession {
         Ok(Some(native.connection.clone()))
     }
     fn capture_boundary(&self) -> Result<bool, EditorError> {
-        if let Some(mode) = self.checkpoint_startup {
+        if let Some(startup) = self.checkpoint_startup {
             if self.pending_play.is_some()
                 || self.preparation.is_some()
                 || self.prepared.is_some()
@@ -412,8 +420,15 @@ impl AudioSession {
                 .native_checkpoint
                 .as_ref()
                 .is_some_and(|native| native.publication_committed);
-            if !committed && mode != self.output_mode {
+            if !committed && startup.mode != self.output_mode {
                 return Err("native restoration output policy changed during startup".into());
+            }
+            if startup.waiting_rate.is_some() {
+                if !self.checkpoint_requested || self.reconnecting_offline() {
+                    return Err("native restoration startup ownership changed".into());
+                }
+                self.checkpoint_boundary()?;
+                return Ok(false);
             }
             if !self.checkpoint_requested
                 || self.device.is_none()
@@ -488,6 +503,7 @@ impl AudioSession {
     pub(crate) fn begin_checkpoint_output_startup(
         &mut self,
         has_window: bool,
+        rate: u32,
     ) -> Result<(), EditorError> {
         self.checkpoint_boundary()?;
         if !self.checkpoint_requested
@@ -499,9 +515,22 @@ impl AudioSession {
         if self.output_mode != AudioOutputMode::Native && !has_window {
             return Err("native restoration output is not enabled by the host".into());
         }
-        self.device = Some(voxy_audio_device::OutputDeviceWorker::spawn(4096)?);
-        self.checkpoint_startup = Some(self.output_mode);
+        self.try_open_checkpoint_device(rate)?;
         Ok(())
+    }
+    fn try_open_checkpoint_device(&mut self, rate: u32) -> Result<bool, EditorError> {
+        self.prune_retired_devices();
+        let waiting = self.retired_devices.len() >= 2;
+        if !waiting {
+            self.device = Some(voxy_audio_device::OutputDeviceWorker::spawn_for_rate(
+                4096, rate,
+            )?);
+        }
+        self.checkpoint_startup = Some(OutputStartup {
+            mode: self.output_mode,
+            waiting_rate: waiting.then_some(rate),
+        });
+        Ok(!waiting)
     }
     pub(crate) fn poll_checkpoint_output_startup(
         &mut self,
@@ -509,10 +538,18 @@ impl AudioSession {
         max_bytes: usize,
         identify: impl Fn(NodeId) -> Option<ObjectId>,
     ) -> Result<bool, EditorError> {
-        if self.checkpoint_startup.is_none() {
-            return Err("native restoration startup not requested".into());
-        }
+        let startup = self
+            .checkpoint_startup
+            .ok_or("native restoration startup not requested")?;
         self.capture_boundary()?;
+        if let Some(requested) = startup.waiting_rate {
+            if rate != requested {
+                return Err("native restoration mixer sample rate mismatch".into());
+            }
+            if !self.try_open_checkpoint_device(requested)? {
+                return Ok(false);
+            }
+        }
         if self.native_checkpoint.is_none() {
             match self.poll_device().map_err(|error| error.to_string())? {
                 super::DevicePoll::Pending => return Ok(false),
@@ -526,9 +563,7 @@ impl AudioSession {
                 .as_ref()
                 .ok_or("missing provisional output")?;
             if connection.sample_rate() != rate {
-                return Err(
-                    "native restoration sample rate mismatch; resampling is not permitted".into(),
-                );
+                return Err("native restoration mixer sample rate mismatch".into());
             }
             self.device
                 .as_mut()
@@ -973,9 +1008,51 @@ pub(crate) mod tests {
         assert!(session.join_workers().is_empty());
     }
     #[test]
+    fn pending_device_slot_preserves_logical_source_and_cancels_without_hardware() {
+        let mut session = AudioSession::default();
+        session.set_output_mode(AudioOutputMode::Native);
+        session.request_checkpoint().unwrap();
+        let capture = |s: &mut AudioSession| {
+            s.poll_checkpoint(|_| None, 10000)
+                .unwrap()
+                .unwrap()
+                .to_json(10000)
+                .unwrap()
+        };
+        let before = capture(&mut session);
+        session.checkpoint_startup = Some(OutputStartup {
+            mode: AudioOutputMode::Native,
+            waiting_rate: Some(48_000),
+        });
+        assert_eq!(capture(&mut session), before);
+        assert!(
+            session
+                .begin_checkpoint_output_startup(false, 48_000)
+                .is_err()
+        );
+        let error = session
+            .poll_checkpoint_output_startup(44_100, 10000, |_| None)
+            .unwrap_err();
+        assert!(error.to_string().contains("sample rate mismatch"));
+        session.set_output_mode(AudioOutputMode::Offline);
+        assert!(
+            session
+                .poll_checkpoint_output_startup(48_000, 10000, |_| None)
+                .is_err()
+        );
+        assert!(session.resume_checkpoint().unwrap());
+        assert!(session.checkpoint_startup.is_none());
+        assert!(session.connection.is_none() && session.device.is_none());
+        session.checkpoint_admission().unwrap();
+    }
+    #[test]
     fn native_startup_requires_source_checkpoint_and_host_authorization() {
         let mut session = AudioSession::default();
-        assert!(session.begin_checkpoint_output_startup(false).is_err());
+        assert!(
+            session
+                .begin_checkpoint_output_startup(false, 48_000)
+                .is_err()
+        );
         session.request_checkpoint().unwrap();
         let before = session
             .poll_checkpoint(|_| None, 10000)
@@ -983,7 +1060,9 @@ pub(crate) mod tests {
             .unwrap()
             .to_json(10000)
             .unwrap();
-        let error = session.begin_checkpoint_output_startup(false).unwrap_err();
+        let error = session
+            .begin_checkpoint_output_startup(false, 48_000)
+            .unwrap_err();
         assert!(error.to_string().contains("not enabled by the host"));
         assert!(
             session.device.is_none()
@@ -1001,7 +1080,11 @@ pub(crate) mod tests {
         );
         assert!(session.resume_checkpoint().unwrap());
         session.set_output_mode(AudioOutputMode::Native);
-        assert!(session.begin_checkpoint_output_startup(false).is_err());
+        assert!(
+            session
+                .begin_checkpoint_output_startup(false, 48_000)
+                .is_err()
+        );
         assert!(session.device.is_none());
     }
     fn capture(session: &mut AudioSession) -> AudioSessionCheckpoint {
@@ -1045,10 +1128,69 @@ pub(crate) mod tests {
                     spatial: false,
                     near: 1.0,
                     far: 5.0,
+                    reverb_send: 1.0,
                 },
             )
             .unwrap();
         (temp, project, scene, node)
+    }
+
+    #[test]
+    fn missing_optional_output_imports_offline_and_reconnects_only_for_live_audio() {
+        use std::time::{Duration, Instant};
+        let (_temp, project, scene, _) = native_audio_fixture();
+        let mut session = AudioSession {
+            preparing_offline: true,
+            ..Default::default()
+        };
+        session.request_play();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while session.poll(&scene, &project).unwrap() != AudioPoll::Ready {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert!(!session.is_pending() && session.device.is_none());
+        let AudioStart::Ready(play) = session.prepare_start(&scene, &project, true).unwrap() else {
+            panic!("offline worker was not ready");
+        };
+        session.set_play(play);
+        assert!(session.reconnecting_offline());
+        let mixer = session.play_mut().unwrap();
+        assert_eq!(mixer.sample_rate(), voxy_audio_device::DEFAULT_MIXER_RATE);
+        mixer.advance(&scene, 1).unwrap();
+        assert!(mixer.frames > 0);
+        let saved = capture(&mut session);
+        assert!(saved.native_output_rate().is_none());
+        session.close_play_audio();
+        assert!(session.reconnect_after.is_none());
+        assert!(session.join_workers().is_empty());
+        session.reconnect_after_restore();
+        assert!(session.reconnect_after.is_none());
+        session.set_play(audio_play::AudioPlay::prepare(&scene, &project, None).unwrap());
+        assert!(session.reconnect_after.is_none());
+        session.reconnect_after_restore();
+        assert!(session.reconnecting_offline());
+        session.close_play_audio();
+        assert!(session.join_workers().is_empty());
+    }
+
+    #[test]
+    fn offline_preparation_never_satisfies_required_native_output_or_survives_cancel() {
+        let (_temp, project, scene, _) = native_audio_fixture();
+        let mut session = AudioSession {
+            preparing_offline: true,
+            output_mode: AudioOutputMode::Native,
+            ..Default::default()
+        };
+        session.request_play();
+        assert!(session.prepare_start(&scene, &project, true).is_err());
+        assert!(!session.is_pending() && !session.preparing_offline);
+        session.set_output_mode(AudioOutputMode::Offline);
+        session.preparing_offline = true;
+        session.request_play();
+        session.close_audio_device();
+        assert!(!session.is_pending() && !session.preparing_offline);
+        assert!(session.play.is_none() && session.reconnect_after.is_none());
     }
 
     #[test]
@@ -1681,7 +1823,9 @@ pub(crate) mod tests {
         let rate = native_archive.native_output_rate().unwrap();
         for wrong_rate in [true, false] {
             session.request_checkpoint().unwrap();
-            session.begin_checkpoint_output_startup(false).unwrap();
+            session
+                .begin_checkpoint_output_startup(false, rate)
+                .unwrap();
             if !wrong_rate {
                 session.set_output_mode(AudioOutputMode::Offline);
             }
@@ -1719,7 +1863,9 @@ pub(crate) mod tests {
             .unwrap()
             .to_json(2_000_000)
             .unwrap();
-        session.begin_checkpoint_output_startup(false).unwrap();
+        session
+            .begin_checkpoint_output_startup(false, rate)
+            .unwrap();
         while !session
             .poll_checkpoint_output_startup(rate, 2_000_000, |_| None)
             .unwrap()
@@ -1812,7 +1958,9 @@ pub(crate) mod tests {
                 assert!(Instant::now() < deadline);
                 std::thread::yield_now();
             };
-            session.begin_checkpoint_output_startup(false).unwrap();
+            session
+                .begin_checkpoint_output_startup(false, rate)
+                .unwrap();
             while !session
                 .poll_checkpoint_output_startup(rate, 2_000_000, |_| Some(ObjectId("sound".into())))
                 .unwrap()
@@ -1978,6 +2126,7 @@ pub(crate) mod tests {
             spatial: false,
             near: 1.,
             far: 5.,
+            reverb_send: 1.0,
         };
         scene.insert_component(owner, descriptor.clone()).unwrap();
         let mut original = AudioSession::default();

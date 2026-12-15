@@ -6,7 +6,7 @@ use voxy_lighting::{
     LightStamp, LightVolume, LightingBudget, LightingError, LightingInput, LightingScratch,
     build_light_with_neighbor_volumes,
 };
-use voxy_mesher::{ChunkMesh, HALO_OFFSETS, MeshError, MeshStamp, MeshingInput, build_mesh};
+use voxy_mesher::{ChunkMesh, MeshError, MeshStamp, MeshingInput, build_mesh};
 use voxy_world::{
     BlockDef, BlockRegistry, BlockStateId, ChunkData, ChunkGenerator, ChunkRevision, ChunkSnapshot,
     CollisionShape, CommitReceipt, GeneratedChunk, GenerationError, InterfaceGroupId, MaterialId,
@@ -249,6 +249,7 @@ impl GeneratedTerrainWindow {
         let ctx = parallel_derive::DeriveContext {
             registry: &registry,
             derivation_epoch,
+            lighting_budget: LightingBudget::default(),
             token,
         };
         let (chunks, reused_chunks) =
@@ -278,6 +279,21 @@ pub struct BootstrapChunk {
     pub mesh: ChunkMesh,
     pub light: LightVolume,
     local_mesh_stamp: Option<MeshStamp>,
+}
+
+impl BootstrapChunk {
+    /// Verify the epoch, local light dependencies and all available mesh dependencies.
+    pub fn matches_world(&self, world: &World, epoch: u64) -> bool {
+        parallel_derive::matches_world(self, world, epoch)
+    }
+
+    /// Label a validated snapshot with its publication epoch without changing source revisions.
+    pub fn assign_derivation_epoch(&mut self, epoch: u64) {
+        self.light.stamp.lighting_epoch = epoch;
+        if let Some(stamp) = &mut self.local_mesh_stamp {
+            stamp.mesher_epoch = epoch;
+        }
+    }
 }
 
 /// Builds a renderer-neutral, halo-correct square of generated chunks.
@@ -632,6 +648,7 @@ pub fn rebuild_bootstrap_chunks(
     let ctx = parallel_derive::DeriveContext {
         registry: &registry,
         derivation_epoch,
+        lighting_budget: LightingBudget::default(),
         token: &token,
     };
     parallel_derive::derive_positions_parallel(positions, ctx, |neighbor| world.chunk(neighbor))
@@ -681,11 +698,29 @@ pub fn rebuild_chunks_from_snapshots(
     positions: &[ChunkPos],
     derivation_epoch: u64,
 ) -> Result<Vec<BootstrapChunk>, BootstrapError> {
-    let token = CancelToken::new();
+    rebuild_local_controlled(
+        registry,
+        snapshots,
+        positions,
+        derivation_epoch,
+        LightingBudget::default(),
+        &CancelToken::new(),
+    )
+}
+
+pub(crate) fn rebuild_local_controlled(
+    registry: &Arc<BlockRegistry>,
+    snapshots: &BTreeMap<ChunkPos, ChunkSnapshot>,
+    positions: &[ChunkPos],
+    derivation_epoch: u64,
+    lighting_budget: LightingBudget,
+    token: &CancelToken,
+) -> Result<Vec<BootstrapChunk>, BootstrapError> {
     let ctx = parallel_derive::DeriveContext {
         registry,
         derivation_epoch,
-        token: &token,
+        lighting_budget,
+        token,
     };
     parallel_derive::derive_positions_parallel(positions, ctx, |neighbor| {
         snapshots.get(&neighbor).cloned()
@@ -698,17 +733,33 @@ pub fn rebuild_chunks_from_snapshots(
 /// # Errors
 ///
 /// Returns missing chunks, lighting or meshing failures.
-#[expect(
-    clippy::too_many_lines,
-    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
-)]
 pub fn rebuild_vertical_chunks_from_snapshots(
     registry: &Arc<BlockRegistry>,
     snapshots: &BTreeMap<ChunkPos, ChunkSnapshot>,
     positions: &[ChunkPos],
     derivation_epoch: u64,
 ) -> Result<Vec<BootstrapChunk>, BootstrapError> {
-    let token = CancelToken::new();
+    rebuild_vertical_controlled(
+        registry,
+        snapshots,
+        positions,
+        derivation_epoch,
+        LightingBudget::default(),
+        &CancelToken::new(),
+    )
+}
+
+pub(crate) fn rebuild_vertical_controlled(
+    registry: &Arc<BlockRegistry>,
+    snapshots: &BTreeMap<ChunkPos, ChunkSnapshot>,
+    positions: &[ChunkPos],
+    derivation_epoch: u64,
+    lighting_budget: LightingBudget,
+    token: &CancelToken,
+) -> Result<Vec<BootstrapChunk>, BootstrapError> {
+    if token.is_cancelled() {
+        return Err(GenerationError::Cancelled.into());
+    }
     let mut sorted_top_down: Vec<ChunkPos> = positions.to_vec();
     sorted_top_down.sort_by(|a, b| {
         b.y.cmp(&a.y)
@@ -761,8 +812,8 @@ pub fn rebuild_vertical_chunks_from_snapshots(
                     },
                 },
                 &neighbor_lights,
-                LightingBudget::default(),
-                &token,
+                lighting_budget,
+                token,
                 &mut light_scratch,
             )?;
             solved_lights.insert(pos, volume);
@@ -775,33 +826,17 @@ pub fn rebuild_vertical_chunks_from_snapshots(
             .get(&pos)
             .cloned()
             .ok_or(BootstrapError::MissingGeneratedChunk)?;
-        let center_revision = center.revision;
-        let neighbors = std::array::from_fn(|index| {
-            let offset = HALO_OFFSETS[index];
-            snapshots
-                .get(&ChunkPos {
-                    x: pos.x + i64::from(offset.dx),
-                    y: pos.y + i64::from(offset.dy),
-                    z: pos.z + i64::from(offset.dz),
-                })
-                .cloned()
-        });
-        let halo = neighbors
-            .each_ref()
-            .map(|snapshot| snapshot.as_ref().map(|s| s.revision));
+        let neighbors = parallel_derive::halo_snapshots(pos, &|p| snapshots.get(&p).cloned());
+        let stamp =
+            parallel_derive::mesh_stamp_from_halo(center.revision, &neighbors, derivation_epoch);
         let mesh = build_mesh(
             &MeshingInput {
                 center,
                 neighbors,
                 registry: Arc::clone(registry),
-                stamp: MeshStamp {
-                    center: center_revision,
-                    halo,
-                    registry_epoch: 1,
-                    mesher_epoch: derivation_epoch,
-                },
+                stamp,
             },
-            &token,
+            token,
         )
         .map_err(BootstrapError::Mesh)?;
         let light = solved_lights
@@ -962,6 +997,20 @@ pub enum BootstrapError {
     Local(voxy_core::InvalidLocalPos),
 }
 
+impl BootstrapError {
+    pub fn is_cancelled(&self) -> bool {
+        matches!(
+            self,
+            Self::Generation(GenerationError::Cancelled)
+                | Self::Mesh(MeshError::Cancelled)
+                | Self::Lighting(LightingError::Cancelled)
+        )
+    }
+    pub fn is_lighting_budget_exceeded(&self) -> bool {
+        matches!(self, Self::Lighting(LightingError::BudgetExceeded))
+    }
+}
+
 impl From<RegistryError> for BootstrapError {
     fn from(error: RegistryError) -> Self {
         Self::Registry(error)
@@ -1001,6 +1050,43 @@ impl From<voxy_core::InvalidLocalPos> for BootstrapError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn window_rejects_stale_light_inputs_even_with_a_matching_mesh_stamp() {
+        let (scene, source) = build_streamable_generated_scene(19, 1, false, |palette, water| {
+            Ok(Box::new(ProceduralTerrainGenerator::new(palette, water)))
+        })
+        .unwrap();
+        let mut cached: BTreeMap<_, _> = scene.chunks.into_iter().map(|c| (c.pos, c)).collect();
+        let retained = BTreeMap::new();
+        let generated = source
+            .generate_window(
+                &scene.world,
+                &retained,
+                scene.anchor,
+                1,
+                &CancelToken::new(),
+            )
+            .unwrap();
+        let baseline = generated
+            .derive_reusing(&scene.world, &retained, 4, &cached)
+            .unwrap();
+        assert_eq!(baseline.reused_chunks, 9);
+        for (i, chunk) in cached.values_mut().enumerate() {
+            let light = &mut chunk.light.stamp;
+            match i {
+                0..=5 => light.faces[i] = None,
+                6 => light.registry_epoch += 1,
+                7 => light.lighting_epoch += 1,
+                _ => (),
+            }
+        }
+        let repaired = generated
+            .derive_reusing(&scene.world, &retained, 4, &cached)
+            .unwrap();
+        assert_eq!(repaired.reused_chunks, 1);
+        assert_eq!(repaired.chunks, baseline.chunks);
+    }
 
     #[test]
     fn shifted_window_reuses_only_unchanged_halos() {

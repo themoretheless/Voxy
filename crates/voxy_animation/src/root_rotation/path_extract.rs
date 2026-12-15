@@ -71,7 +71,11 @@ impl RootRotationCurve {
                     let knot = &self.0.knots[upper - 1];
                     if let Some(next) = next {
                         let dt = next.time - knot.time;
-                        restrict(&knot.shape, (at - knot.time) / dt, (until - knot.time) / dt)?
+                        restrict(
+                            &self.interval(knot, next),
+                            (at - knot.time) / dt,
+                            (until - knot.time) / dt,
+                        )?
                     } else {
                         Shape::Hold(knot.value)
                     }
@@ -93,14 +97,18 @@ impl RootRotationCurve {
                     .filter(|k| self.0.mode == Interpolation::Step && upper > 0 && k.time == until)
                 {
                     let from = self.0.knots[upper - 1].value;
-                    let axis = log(from.conjugate() * event.value);
+                    let axis = self.1.log(from.conjugate() * event.value);
                     if axis != DVec3::ZERO {
                         append(
                             &mut result.spans,
                             RootRotationSpan {
                                 start: base + until,
                                 end: base + until,
-                                shape: Shape::Step { from, axis },
+                                shape: Shape::Step {
+                                    from,
+                                    axis,
+                                    math: self.1,
+                                },
                                 left,
                                 right,
                                 speed_bound: None,
@@ -222,7 +230,8 @@ pub(super) fn norm_lower_bound(c: [DVec4; 4]) -> f64 {
 pub(super) fn restrict(shape: &Shape, start: f64, end: f64) -> Result<Shape, AnimationError> {
     Ok(match shape {
         Shape::Hold(q) => Shape::Hold(*q),
-        Shape::Arc { axis, .. } => Shape::Arc {
+        Shape::Arc { axis, math, .. } => Shape::Arc {
+            math: *math,
             from: shape.sample(start)?,
             axis: *axis * (end - start),
         },
@@ -265,18 +274,8 @@ pub(super) fn unit(value: DVec4) -> Result<DQuat, AnimationError> {
 pub(super) fn double(q: Quat) -> DQuat {
     DQuat::from_array(q.to_array().map(f64::from)).normalize()
 }
-pub(super) fn log(mut q: DQuat) -> DVec3 {
-    q = q.normalize();
-    if q.w < 0. {
-        q = -q;
-    }
-    let vector = DVec3::new(q.x, q.y, q.z);
-    let length = vector.length();
-    if length == 0. {
-        DVec3::ZERO
-    } else {
-        vector * (2. * length.atan2(q.w) / length)
-    }
+pub(super) fn log(q: DQuat) -> DVec3 {
+    ArcMath::Native.log(q)
 }
 pub(super) fn power_with_error(
     mut q: DQuat,

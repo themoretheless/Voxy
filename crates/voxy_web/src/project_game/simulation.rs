@@ -1,0 +1,162 @@
+//! Scene-bound solvers survive a renderer swap. Only opening a scene rebinds
+//! durable joint targets, liquid sources and trigger ownership.
+use super::{OBJECTS, ProjectData, error, root_motion};
+use voxy_gameplay::{AngularMotionBatch, BoxCollider, CharacterBody, CharacterPhysics};
+use voxy_input::InputMap;
+use voxy_scene::{BehaviorRunner, LoadedScene, NodeId, SceneGraph};
+use wasm_bindgen::JsValue;
+
+#[derive(Debug)]
+pub(super) struct Dynamics {
+    angular: AngularMotionBatch,
+    /// Durable joint targets resolved once at load; the scene graph is borrowed during the tick.
+    joint_targets: Vec<(voxy_scene::ObjectId, NodeId)>,
+    physics: Option<CharacterPhysics>,
+    physics_2d: voxy_gameplay::Scene2dPhysics,
+    physics_3d: voxy_gameplay::Scene3dPhysics,
+    triggers: voxy_gameplay::TriggerTracker,
+    liquid: Option<voxy_gameplay::SceneLiquidRuntime>,
+}
+
+impl Dynamics {
+    pub(super) fn build(data: &ProjectData, loaded: &LoadedScene) -> Result<Self, JsValue> {
+        let ProjectData { package, assets } = data;
+        let triggers =
+            voxy_gameplay::TriggerTracker::new(&loaded.graph, voxy_gameplay::MAX_TRIGGER_PAIRS)
+                .map_err(error)?;
+        let liquid = voxy_gameplay::load_scene_liquid(assets, &loaded.graph, |id, limit| {
+            package.read(id, limit)
+        })
+        .map_err(error)?;
+        if let Some(runtime) = &liquid {
+            voxy_gameplay::validate_game_descriptors_with_liquid_runtime(
+                &loaded.graph,
+                OBJECTS,
+                runtime,
+            )
+        } else {
+            voxy_gameplay::validate_game_descriptors(&loaded.graph, OBJECTS)
+        }
+        .map_err(error)?;
+        let physics_2d = voxy_gameplay::Scene2dPhysics::build(&loaded.graph, 256).map_err(error)?;
+        let physics_3d =
+            voxy_gameplay::Scene3dPhysics::build_with_joints(&loaded.graph, 512, |id| {
+                loaded.resolve(id)
+            })
+            .map_err(error)?;
+        let angular = AngularMotionBatch::new(&loaded.graph, OBJECTS).map_err(error)?;
+        let joint_targets = loaded
+            .graph
+            .components::<voxy_gameplay::PhysicsJoint>()
+            .filter_map(|(_, joint)| Some((joint.target.clone(), loaded.resolve(&joint.target)?)))
+            .collect();
+        let graph = &loaded.graph;
+        let physics = if graph.components::<CharacterBody>().next().is_some()
+            || graph.components::<BoxCollider>().next().is_some()
+        {
+            let physics = CharacterPhysics::new(graph, 128, 128).with_depenetration(true);
+            physics.validate_start(graph).map_err(error)?;
+            Some(physics)
+        } else {
+            None
+        };
+        Ok(Self {
+            angular,
+            joint_targets,
+            physics,
+            physics_2d,
+            physics_3d,
+            triggers,
+            liquid,
+        })
+    }
+
+    pub(super) fn sync_character(&mut self, scene: &SceneGraph) -> Result<(), JsValue> {
+        if let Some(physics) = &mut self.physics {
+            physics.synchronize(scene).map_err(error)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn sync(&mut self, scene: &SceneGraph) -> Result<(), JsValue> {
+        let resolve_joint = |id: &voxy_scene::ObjectId| {
+            self.joint_targets
+                .iter()
+                .find_map(|(target, node)| (target == id).then_some(*node))
+        };
+        voxy_gameplay::synchronize_rigid_bodies(
+            scene,
+            Some(&mut self.physics_2d),
+            Some(&mut self.physics_3d),
+            resolve_joint,
+        )
+        .map_err(error)?;
+        self.sync_character(scene)
+    }
+
+    pub(super) fn tick(
+        &mut self,
+        scene: &mut SceneGraph,
+        behaviors: &mut BehaviorRunner,
+        input: &mut InputMap,
+        dt: f64,
+        animations: root_motion::TickAnimations<'_>,
+    ) -> Result<(), String> {
+        let resolve_joint = |id: &voxy_scene::ObjectId| {
+            self.joint_targets
+                .iter()
+                .find_map(|(target, node)| (target == id).then_some(*node))
+        };
+        self.angular
+            .fixed_step(scene, dt)
+            .map_err(|failure| failure.to_string())?;
+        let couple = self
+            .liquid
+            .as_ref()
+            .is_some_and(voxy_gameplay::SceneLiquidRuntime::couples_kinematic_boundaries);
+        let mut platform = voxy_gameplay::step_kinematic_bodies_with_dynamics(
+            scene,
+            self.physics.as_ref(),
+            dt,
+            couple,
+        )
+        .map_err(|e| e.to_string())?;
+        voxy_gameplay::SceneDynamics {
+            physics_2d: Some(&mut self.physics_2d),
+            physics_3d: Some(&mut self.physics_3d),
+            ..Default::default()
+        }
+        .step(scene, behaviors, &mut platform, dt, resolve_joint)
+        .map_err(|e| e.to_string())?;
+        voxy_gameplay::step_scene_physics_joints(scene, resolve_joint, dt as f32, &mut platform)?;
+        if let Some(liquid) = &mut self.liquid {
+            liquid
+                .resolve_platform_tick(scene, self.physics.as_ref(), dt, &mut platform)
+                .map_err(|e| e.to_string())?;
+        }
+        if let Some(physics) = &mut self.physics {
+            let result = physics.with_platform_motion(&mut platform, |physics| {
+                root_motion::apply_character_motion(physics, scene, input, dt, animations)
+            });
+            if result.is_err() {
+                let _ = platform.rollback(scene);
+            }
+            result?;
+        } else {
+            input.finish_frame();
+        }
+        if let Some(liquid) = &mut self.liquid {
+            liquid.publish_body_pose(scene).map_err(|e| e.to_string())?;
+        }
+        let events = match self.physics.as_mut() {
+            Some(phys) => self.triggers.sample_character_tick(scene, phys),
+            None => self.triggers.sample_tick(scene, None),
+        }
+        .map_err(|e| e.to_string())?;
+        for event in events {
+            voxy_gameplay::SceneSwitch::trigger(scene, event).map_err(|e| e.to_string())?;
+            behaviors.trigger_event(scene, event);
+        }
+        Ok(())
+    }
+}

@@ -95,8 +95,28 @@ pub enum FogError {
     InvalidCalibration,
     UnsupportedTransform,
     UnrepresentableBounds,
+    MultipleActiveVolumes,
 }
 impl FogVolume {
+    /// Select the single enabled medium supported by the gameplay views.
+    /// # Errors
+    /// Rejects ambiguous overlapping media and invalid optical parameters.
+    pub fn active_single(
+        scene: &crate::SceneGraph,
+    ) -> Result<Option<(crate::NodeId, &Self)>, FogError> {
+        let mut enabled = scene
+            .active_components::<Self>()
+            .filter(|(_, volume)| volume.enabled);
+        let first = enabled.next();
+        if enabled.next().is_some() {
+            return Err(FogError::MultipleActiveVolumes);
+        }
+        if let Some((_, volume)) = first {
+            volume.validate()?;
+        }
+        Ok(first)
+    }
+
     pub fn validate(&self) -> Result<(), FogError> {
         if self.size.iter().any(|v| !v.is_finite() || *v <= 0.)
             || !self.extinction_m_inverse.is_finite()

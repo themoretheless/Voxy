@@ -47,6 +47,12 @@ pub(super) fn snapshot_with_error(
             Error::InvalidCollision
         }
     })?;
+    if second.is_none()
+        && error_m > 0.
+        && fixed_edge::crosses_seam(first, local, second_shape, &contacts)
+    {
+        return Ok(Vec::new());
+    }
     contacts
         .into_iter()
         .map(|(contact, feature)| {
@@ -1248,9 +1254,19 @@ pub(super) fn admit_pair_motion(
             {
                 return Err(Error::InvalidCollision);
             }
-            for (path, template, initial_shape) in
-                [(first, first_shape, sa), (second, second_shape, sb)]
-            {
+            // At a sliding tie, the moving side can cease to define
+            // the corner. Still certify containment in both solids and
+            // continued incidence on every other active plane.
+            let released = if fixed && model == fixed_edge::STATIONARY {
+                fixed_edge::branch(a, first_shape, second_shape, *point)
+                    .and_then(|corner| corner.released)
+            } else {
+                None
+            };
+            for (path, template, initial_shape, release) in [
+                (first, first_shape, sa, released),
+                (second, second_shape, sb, None),
+            ] {
                 let inverse = glam::DMat3::from_cols(
                     initial_shape.edges[0],
                     initial_shape.edges[1],
@@ -1268,10 +1284,11 @@ pub(super) fn admit_pair_motion(
                     let mut excursion = (-extent - lo).max(hi - extent).max(0.);
                     // Preserve every active initial plane of this clipped
                     // vertex, in addition to staying inside both volumes.
-                    if (initial[axis].abs() - 1.).abs() / length
-                        <= point.tolerance_m
-                            + point.admission_error_m
-                            + 1024. * f64::EPSILON * (1. + p.length())
+                    if release != Some(axis)
+                        && (initial[axis].abs() - 1.).abs() / length
+                            <= point.tolerance_m
+                                + point.admission_error_m
+                                + 1024. * f64::EPSILON * (1. + p.length())
                     {
                         let plane = initial[axis].signum() * extent;
                         excursion = excursion.max((lo - plane).abs().max((hi - plane).abs()));
@@ -1691,6 +1708,7 @@ mod projected_rotation_tests {
     }
 }
 
+pub(super) mod fixed_edge;
 mod point_kinematics;
 pub(super) use point_kinematics::{
     point_acceleration, point_jerk, point_velocity, support_point_kinematics,
@@ -1777,6 +1795,59 @@ mod point_interval_tests {
             carrying_reaction: true,
         }
     }
+    #[test]
+    fn clipped_corner_releases_one_side_only_while_both_solids_contain_it() {
+        let duration = 0.2;
+        let cube = box_shape(1., 1., 1.);
+        let floor = AffineBox {
+            center: -0.5 * DVec3::Y,
+            ..box_shape(1., 0.5, 1.)
+        };
+        let mut body = path(duration, 0.).initial();
+        body.motion.velocity[0] = 0.2;
+        let p = point([1., 0., 1.]);
+        assert_eq!(
+            fixed_edge::branch(body, cube, floor, p).unwrap().released,
+            Some(0)
+        );
+        let check = |body: ContactBody, ax| {
+            let movement = body
+                .prepare_motion(
+                    [ax, 0., 0.],
+                    [0.; 3],
+                    duration,
+                    physics::spin_path::Config {
+                        max_angular_error_rad: 1e-6,
+                        min_step_s: 1e-9,
+                        max_arcs: 100,
+                        max_trials: 300,
+                    },
+                )
+                .unwrap();
+            admit_point_motion(
+                &movement,
+                cube,
+                &wall(duration),
+                floor,
+                true,
+                &[p],
+                &[Some(fixed_edge::STATIONARY)],
+            )
+        };
+        assert!(check(body, 0.).unwrap() <= p.admission_error_m);
+        assert_eq!(check(body, -4.), Err(Error::CollisionBudget));
+        let opposite = AffineBox {
+            center: floor.center + 2. * DVec3::X,
+            ..floor
+        };
+        assert!(fixed_edge::branch(body, cube, opposite, p).is_none());
+        body.motion.velocity[2] = 0.2;
+        assert!(fixed_edge::branch(body, cube, floor, p).is_none());
+        body.motion.velocity = [-0.2, 0., 0.];
+        assert!(fixed_edge::branch(body, cube, floor, p).is_none());
+        assert_eq!(check(body, 0.), Err(Error::CollisionBudget));
+    }
+
     #[test]
     fn cubic_corner_bound_covers_every_prefix_and_admits_small_yaw() {
         let shape = box_shape(1., 1., 1.);

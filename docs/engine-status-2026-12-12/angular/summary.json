@@ -1,0 +1,249 @@
+{
+  "binaries": [
+    "03f5971632be8f3fb38d95debad409adca7e63dcf3a43b81d51a3859ab8fd48a",
+    "5e6fd6328ca53d3ab0b19b3c5c323d31713b6b8df21da6768c31fb7fca672b05"
+  ],
+  "pairs": 12,
+  "results": {
+    "1000-behavior-steady": {
+      "before": {
+        "count": 744,
+        "median_ns": 219521.0,
+        "p99_ns": 1441792,
+        "median_of_p99_ns": 860125.0
+      },
+      "after": {
+        "count": 744,
+        "median_ns": 226292.0,
+        "p99_ns": 954667,
+        "median_of_p99_ns": 816417.0
+      },
+      "change": {
+        "median_ns": 3.084,
+        "p99_ns": -33.786,
+        "median_of_p99_ns": -5.082
+      },
+      "wins": 6
+    },
+    "1000-behavior-changes": {
+      "before": {
+        "count": 480,
+        "median_ns": 222479.0,
+        "p99_ns": 1128958,
+        "median_of_p99_ns": 846666.5
+      },
+      "after": {
+        "count": 480,
+        "median_ns": 234604.0,
+        "p99_ns": 820542,
+        "median_of_p99_ns": 392708.0
+      },
+      "change": {
+        "median_ns": 5.45,
+        "p99_ns": -27.319,
+        "median_of_p99_ns": -53.617
+      },
+      "wins": 6
+    },
+    "1000-batch-steady": {
+      "before": {
+        "count": 744,
+        "median_ns": 49958.0,
+        "p99_ns": 244041,
+        "median_of_p99_ns": 97521.0
+      },
+      "after": {
+        "count": 744,
+        "median_ns": 45354.5,
+        "p99_ns": 330667,
+        "median_of_p99_ns": 234500.0
+      },
+      "change": {
+        "median_ns": -9.215,
+        "p99_ns": 35.496,
+        "median_of_p99_ns": 140.461
+      },
+      "wins": 9
+    },
+    "1000-batch-changes": {
+      "before": {
+        "count": 480,
+        "median_ns": 50375.0,
+        "p99_ns": 292750,
+        "median_of_p99_ns": 204229.5
+      },
+      "after": {
+        "count": 480,
+        "median_ns": 52521.0,
+        "p99_ns": 453000,
+        "median_of_p99_ns": 130375.0
+      },
+      "change": {
+        "median_ns": 4.26,
+        "p99_ns": 54.74,
+        "median_of_p99_ns": -36.163
+      },
+      "wins": 6
+    },
+    "10000-behavior-steady": {
+      "before": {
+        "count": 744,
+        "median_ns": 2877666.5,
+        "p99_ns": 31639291,
+        "median_of_p99_ns": 11804292.0
+      },
+      "after": {
+        "count": 744,
+        "median_ns": 3055979.5,
+        "p99_ns": 72008583,
+        "median_of_p99_ns": 8273458.0
+      },
+      "change": {
+        "median_ns": 6.196,
+        "p99_ns": 127.592,
+        "median_of_p99_ns": -29.911
+      },
+      "wins": 6
+    },
+    "10000-behavior-changes": {
+      "before": {
+        "count": 480,
+        "median_ns": 3018667.0,
+        "p99_ns": 69038334,
+        "median_of_p99_ns": 10043166.5
+      },
+      "after": {
+        "count": 480,
+        "median_ns": 3232250.0,
+        "p99_ns": 103058833,
+        "median_of_p99_ns": 12285229.0
+      },
+      "change": {
+        "median_ns": 7.075,
+        "p99_ns": 49.278,
+        "median_of_p99_ns": 22.324
+      },
+      "wins": 5
+    },
+    "10000-batch-steady": {
+      "before": {
+        "count": 744,
+        "median_ns": 524812.5,
+        "p99_ns": 7194625,
+        "median_of_p99_ns": 3855645.5
+      },
+      "after": {
+        "count": 744,
+        "median_ns": 487584.0,
+        "p99_ns": 12548292,
+        "median_of_p99_ns": 3281104.5
+      },
+      "change": {
+        "median_ns": -7.094,
+        "p99_ns": 74.412,
+        "median_of_p99_ns": -14.901
+      },
+      "wins": 10
+    },
+    "10000-batch-changes": {
+      "before": {
+        "count": 480,
+        "median_ns": 527270.5,
+        "p99_ns": 3677916,
+        "median_of_p99_ns": 2368666.5
+      },
+      "after": {
+        "count": 480,
+        "median_ns": 549250.0,
+        "p99_ns": 38990084,
+        "median_of_p99_ns": 6626417.0
+      },
+      "change": {
+        "median_ns": 4.169,
+        "p99_ns": 960.113,
+        "median_of_p99_ns": 179.753
+      },
+      "wins": 5
+    },
+    "100000-behavior-steady": {
+      "before": {
+        "count": 744,
+        "median_ns": 44630729.0,
+        "p99_ns": 209122167,
+        "median_of_p99_ns": 151830500.0
+      },
+      "after": {
+        "count": 744,
+        "median_ns": 52193958.5,
+        "p99_ns": 448320041,
+        "median_of_p99_ns": 222623603.5
+      },
+      "change": {
+        "median_ns": 16.946,
+        "p99_ns": 114.382,
+        "median_of_p99_ns": 46.626
+      },
+      "wins": 3
+    },
+    "100000-behavior-changes": {
+      "before": {
+        "count": 480,
+        "median_ns": 49017249.5,
+        "p99_ns": 286351083,
+        "median_of_p99_ns": 134312021.0
+      },
+      "after": {
+        "count": 480,
+        "median_ns": 47234750.0,
+        "p99_ns": 281564959,
+        "median_of_p99_ns": 116268313.0
+      },
+      "change": {
+        "median_ns": -3.636,
+        "p99_ns": -1.671,
+        "median_of_p99_ns": -13.434
+      },
+      "wins": 7
+    },
+    "100000-batch-steady": {
+      "before": {
+        "count": 744,
+        "median_ns": 7833479.5,
+        "p99_ns": 53524542,
+        "median_of_p99_ns": 42485688.0
+      },
+      "after": {
+        "count": 744,
+        "median_ns": 7936687.5,
+        "p99_ns": 154532750,
+        "median_of_p99_ns": 65113937.5
+      },
+      "change": {
+        "median_ns": 1.318,
+        "p99_ns": 188.714,
+        "median_of_p99_ns": 53.261
+      },
+      "wins": 5
+    },
+    "100000-batch-changes": {
+      "before": {
+        "count": 480,
+        "median_ns": 8186313.0,
+        "p99_ns": 61032750,
+        "median_of_p99_ns": 25618729.0
+      },
+      "after": {
+        "count": 480,
+        "median_ns": 7827354.5,
+        "p99_ns": 107024583,
+        "median_of_p99_ns": 34088646.0
+      },
+      "change": {
+        "median_ns": -4.385,
+        "p99_ns": 75.356,
+        "median_of_p99_ns": 33.061
+      },
+      "wins": 7
+    }
+  }
+}

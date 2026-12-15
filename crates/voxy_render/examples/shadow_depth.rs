@@ -1,4 +1,6 @@
 //! Actual GPU shadow-depth checks: overlapping casters, clear, deformation, ownership.
+#[path = "shadow_depth/retained.rs"]
+mod retained;
 use glam::{Mat4, Quat, Vec3};
 use voxy_render::{SceneError, SceneMesh, SceneRenderer, ShadowMap};
 fn copy(map: &ShadowMap, encoder: &mut wgpu::CommandEncoder, buffer: &wgpu::Buffer, offset: u64) {
@@ -122,11 +124,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         copy(&map, &mut encoder, &buffer, 0);
         queue.submit([encoder.finish()]);
         verify(&read(&device, &buffer)?, 0, 0.5, 0.75);
+        retained::verify_retained(&device, &queue, &renderer)?;
         let (foreign, _) = adapter.request_device(&Default::default()).await?;
         let foreign_renderer = SceneRenderer::new(&foreign, wgpu::TextureFormat::Rgba8Unorm);
         let foreign_geometry = foreign_renderer.upload_mesh(&foreign, &SceneMesh::quad([1.; 4]))?;
         assert!(matches!(
             map.prepare(&foreign_geometry, Mat4::IDENTITY),
+            Err(SceneError::DeviceMismatch)
+        ));
+        assert!(matches!(
+            map.prepare_transform(Mat4::IDENTITY)?
+                .draw(&foreign_geometry),
             Err(SceneError::DeviceMismatch)
         ));
         let foreign_map = ShadowMap::new(&foreign, 8, 8)?;

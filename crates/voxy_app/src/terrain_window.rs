@@ -101,7 +101,7 @@ impl TerrainPreparation {
             chunks: prepared.chunks,
         };
         let archived_at = Instant::now();
-        let content = TerrainContent::prepare(&scene, water, plants)?;
+        let mut content = TerrainContent::prepare(&scene, water, plants)?;
         println!(
             "Voxy terrain window prepared: center={center:?} reused={} mesh_ms={:.3} archive_ms={:.3} content_ms={:.3}",
             prepared.reused_chunks,
@@ -109,11 +109,17 @@ impl TerrainPreparation {
             archived_at.duration_since(derived).as_secs_f64() * 1000.,
             archived_at.elapsed().as_secs_f64() * 1000.,
         );
-        let meshes = scene
+        let meshes: BTreeMap<_, _> = scene
             .chunks
             .into_iter()
             .map(|chunk| (chunk.pos, chunk))
             .collect();
+        let inputs = meshes
+            .values()
+            .map(|c| (c.pos, &c.mesh, &c.light))
+            .collect::<Vec<_>>();
+        content.packed =
+            voxy_render::PreparedLitWindow::try_pack(&inputs, center).map_err(|e| e.to_string())?;
         Ok(Self {
             generated,
             retained,
@@ -143,6 +149,7 @@ pub(super) struct PendingTerrain {
 
 #[derive(Debug)]
 struct TerrainContent {
+    packed: Option<voxy_render::PreparedLitWindow>,
     water: Vec<voxy_core::VoxelPos>,
     plants: Option<native_plants::NativePlants>,
     vegetation: Option<voxy_render::NativeVegetationWindow>,
@@ -167,6 +174,7 @@ impl TerrainContent {
             water,
             plants,
             vegetation,
+            packed: None,
         })
     }
 }
@@ -267,7 +275,7 @@ impl VoxyApp {
             .checked_add(1)
             .ok_or("terrain epoch exhausted")?;
         let derivation_started = Instant::now();
-        let background = background?;
+        let mut background = background?;
         let source_changed = background.source_revisions.iter().any(|(&pos, &revision)| {
             world
                 .chunk(pos)
@@ -276,6 +284,8 @@ impl VoxyApp {
             .resident_chunk_positions()
             .any(|pos| !background.source_revisions.contains_key(&pos));
         if source_changed {
+            // Never submit staged bytes from a superseded snapshot, even on a full stamp hit.
+            background.content.packed = None;
             if !pending.refreshed {
                 self.pending_terrain = Some(self.refresh_terrain_window(
                     world,
@@ -300,7 +310,10 @@ impl VoxyApp {
                 &background.archived,
             )?;
         } else {
-            let chunks = background.meshes.into_values().collect::<Vec<_>>();
+            let mut chunks = background.meshes.into_values().collect::<Vec<_>>();
+            for chunk in &mut chunks {
+                chunk.assign_derivation_epoch(epoch);
+            }
             let reusable_count = chunks.len();
             let prepared = voxy_runtime::PreparedTerrainWindow {
                 world: background.world,
@@ -406,11 +419,6 @@ impl VoxyApp {
             TerrainContent::prepare(&scene, water, self.native_plants.as_ref())?
         };
         let content_time = content_started.elapsed();
-        let uploads = scene
-            .chunks
-            .iter()
-            .map(|chunk| (chunk.pos, &chunk.mesh, &chunk.light))
-            .collect::<Vec<_>>();
         // Edits made during preparation may supersede the staged snapshot.
         let newer_evictions = prepared
             .evicted
@@ -426,9 +434,17 @@ impl VoxyApp {
                 .map_err(|error| error.to_string())?;
         }
         let upload_started = Instant::now();
-        renderer
-            .upload_lit_window(&uploads, self.camera_anchor, content.vegetation)
-            .map_err(|error| error.to_string())?;
+        if let Some(packed) = content.packed {
+            renderer.upload_prepared_lit_window(packed, self.camera_anchor, content.vegetation)
+        } else {
+            let uploads = scene
+                .chunks
+                .iter()
+                .map(|chunk| (chunk.pos, &chunk.mesh, &chunk.light))
+                .collect::<Vec<_>>();
+            renderer.upload_lit_window(&uploads, self.camera_anchor, content.vegetation)
+        }
+        .map_err(|error| error.to_string())?;
         let upload_time = upload_started.elapsed();
 
         self.native_plants = content.plants;
@@ -443,6 +459,9 @@ impl VoxyApp {
         self.world = Some(scene.world);
         self.water_active = content.water;
         self.derivation_epoch = epoch;
+        if let Some(pool) = &mut self.rebuild_pool {
+            pool.cancel_pending();
+        }
         self.rebuild_pending = None;
         self.dirty_chunks.clear();
         self.terrain_center = center;

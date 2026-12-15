@@ -4,8 +4,7 @@ mod exact_vertex_cache_audit;
 use glam::{Mat4, Vec3};
 use std::sync::Arc;
 use voxy_render::{
-    ExactWorldOptions, RayScene, RaySceneError, WorldRayQueryJob, WorldRayQueryKind,
-    archive_scene::*,
+    ExactWorldOptions, RaySceneError, WorldRayQueryJob, WorldRayQueryKind, archive_scene::*,
 };
 
 type Expected = (u32, u32, f32, f32, u32);
@@ -247,8 +246,8 @@ pub(super) fn run(
         None
     };
 
-    // UV primary records have ten candidate slots rather than six. Preserve
-    // stable existing source IDs while exercising overflow of either layout.
+    // Preserve the previous 8/11-instance fixture and all its source IDs.
+    // These formerly overflowing lists now fit in the bounded payload.
     if hit_uv {
         for _ in 0..3 {
             meshes.push(mesh(36., 0., false, false, false, 0));
@@ -261,7 +260,57 @@ pub(super) fn run(
         mesh(84., 0., false, false, false, 0),
         mesh(84., 0.5, false, false, false, 0),
     ]);
-    let scene = Arc::new(RayScene::from_archive_candidates(device, &meshes, 0.)?);
+    // State 6 can store 16/24 payload words. Each new instance run
+    // needs a tag, followed by one word per primitive in the run.
+    let payload_words = if hit_uv { 24 } else { 16 };
+    let limits = [
+        ("distinct instances fill payload", 88., payload_words / 2, 1),
+        (
+            "candidate list overflow retries complete source",
+            92.,
+            payload_words / 2 + 1,
+            1,
+        ),
+        ("same instance fills payload", 96., 1, payload_words - 1),
+        (
+            "same instance overflow retries complete source",
+            100.,
+            1,
+            payload_words,
+        ),
+    ];
+    let mut boundaries = Vec::new();
+    for (name, x, instances, primitives) in limits {
+        let slot = meshes.len() as u32;
+        for _ in 0..instances {
+            let mut source = mesh(x, 0., false, false, false, 0);
+            source.indices = source.indices.repeat(primitives);
+            meshes.push(source);
+        }
+        let mut case = ray(
+            name,
+            x - 0.5,
+            0.,
+            0.,
+            (1, slot, 0., 0., 0),
+            (2, u32::MAX, 0., 0., 0),
+        );
+        case.words[8] = 0.25f32.to_bits();
+        boundaries.push(case);
+    }
+    // More masked hits than either layout can store. The exact ordinary
+    // query must preserve the nearer opaque tie as well as unknown opacity.
+    let tied_slot = meshes.len() as u32;
+    let mut masked = mesh(104., 0., false, false, false, 2);
+    masked.indices = masked.indices.repeat(26);
+    meshes.extend([
+        mesh(104., 0.5, false, false, false, 0),
+        mesh(104., 0.5, false, false, false, 0),
+        masked,
+    ]);
+    let scene = Arc::new(super::shared_producer_audit::archive_source_scene(
+        device, &meshes,
+    )?);
     let mut encoder = device.create_command_encoder(&Default::default());
     scene.build(&mut encoder);
     let submission = queue.submit([encoder.finish()]);
@@ -432,7 +481,7 @@ pub(super) fn run(
         hit(10, 0.5),
     ));
     let mut overflow = ray(
-        "candidate list overflow retries complete source",
+        "legacy overflow now fits bounded payload",
         35.5,
         0.,
         0.,
@@ -628,6 +677,16 @@ pub(super) fn run(
         -2.,
         hit(transient_tie_slot + 2, 0.25),
         hit(transient_tie_slot + 2, 0.25),
+    ));
+    cases.extend(boundaries);
+    let tied_hit = hit(tied_slot, 0.25);
+    cases.push(ray(
+        "multiple masked hits behind an opaque tie",
+        103.5,
+        1.,
+        -2.,
+        if known { tied_hit } else { unknown },
+        tied_hit,
     ));
     let repeats = if deferred {
         std::env::var("VOXY_RAY_MATERIAL_SIDES_REPEATS")
@@ -1104,7 +1163,34 @@ pub(super) fn run(
                             "fresh front winner did not use certified dispatch"
                         );
                     }
-                    if deferred && c.name == "candidate list overflow retries complete source" {
+                    if c.name == "multiple masked hits behind an opaque tie" {
+                        assert_eq!(w[19], 1, "both tied opaque surfaces must be evaluated");
+                        if !known && kind == WorldRayQueryKind::Nearest {
+                            assert_eq!(w[1], 256, "unknown coverage must survive nearer hits");
+                            if deferred {
+                                assert_ne!(w[18] & 8192, 0, "one unresolved witness suffices");
+                            }
+                        }
+                    }
+                    if let Some((_, _, instances, primitives)) =
+                        limits.iter().find(|(name, ..)| *name == c.name)
+                    {
+                        if kind == WorldRayQueryKind::Nearest {
+                            assert_eq!(
+                                w[19] as usize,
+                                instances * primitives - 1,
+                                "tie count {}",
+                                c.name
+                            );
+                        }
+                        if deferred && instances * (1 + primitives) == payload_words {
+                            assert_ne!(w[18] & 8192, 0, "exact capacity must fit {}", c.name);
+                        }
+                    }
+                    if deferred && c.name == "legacy overflow now fits bounded payload" {
+                        assert_ne!(w[18] & 8192, 0, "legacy workload must use the bounded pass");
+                    }
+                    if deferred && c.name.ends_with("overflow retries complete source") {
                         assert_eq!(
                             w[18] & (4096 | 8192),
                             0,
@@ -1267,7 +1353,7 @@ pub(super) fn run(
             "previous hit was not re-certified and consumed"
         );
     }
-    let report = serde_json::json!({"schema":"voxy-material-surface-nearest-v2","surface_policy":"first-material-event-exact","fixture_repeats":repeats,"exact_workers_requested":exact_workers.map(std::num::NonZeroU32::get),"exact_group_requested":exact_group.map(std::num::NonZeroU32::get),"hit_uv":hit_uv,"output_record_words":record_bytes/4,"partial_position_check":std::env::var("VOXY_RAY_MATERIAL_SIDES_PARTIAL").as_deref()==Ok("1"),"hit_position":hit_position,"deferred":deferred,"native":native,"separate_native":separate,"previous":previous,"known_material_table":known,"native_hints_consumed":native_used,"previous_hits_consumed":previous_used,"previous_ray_changed":previous,"cases":cases.iter().map(|c|c.name).collect::<Vec<_>>(),"runs":reports,"uncertified_deferred_combination_rejected":true,"render_consumer_connected":false,"fps_qualified":false});
+    let report = serde_json::json!({"schema":"voxy-material-surface-nearest-v2","primitive_groups":std::env::var("VOXY_STREET_WORLD_RAY_PRIMITIVE_GROUPS").as_deref()==Ok("1"),"surface_policy":"first-material-event-exact","fixture_repeats":repeats,"exact_workers_requested":exact_workers.map(std::num::NonZeroU32::get),"exact_group_requested":exact_group.map(std::num::NonZeroU32::get),"hit_uv":hit_uv,"output_record_words":record_bytes/4,"partial_position_check":std::env::var("VOXY_RAY_MATERIAL_SIDES_PARTIAL").as_deref()==Ok("1"),"hit_position":hit_position,"deferred":deferred,"native":native,"separate_native":separate,"previous":previous,"known_material_table":known,"native_hints_consumed":native_used,"previous_hits_consumed":previous_used,"previous_ray_changed":previous,"cases":cases.iter().map(|c|c.name).collect::<Vec<_>>(),"runs":reports,"uncertified_deferred_combination_rejected":true,"render_consumer_connected":false,"fps_qualified":false});
     if let Some(root) = &root {
         std::fs::write(root.join("proof.json"), serde_json::to_vec_pretty(&report)?)?;
     }

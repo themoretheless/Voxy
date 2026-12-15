@@ -7,14 +7,18 @@ pub use change_token::AssetChangeToken;
 mod catalog_checkpoint;
 pub use catalog_checkpoint::{AssetCatalogCheckpoint, CatalogEntryCheckpoint};
 mod atomic_file;
-pub use atomic_file::{AtomicSaveError, save_atomic_file, save_atomic_new_file};
+pub use atomic_file::{
+    AtomicSaveError, save_atomic_file, save_atomic_new_file, try_lock_exclusive,
+};
 mod dependencies;
 pub use artifact_cache::{ArtifactCache, ArtifactCacheError, gdsf_cache_eviction_key};
 mod files;
 mod import_worker;
 mod inputs;
 mod json_document;
-pub use json_document::{JsonDocument, JsonDocumentError, serialize_json_bounded};
+pub use json_document::{
+    JsonDocument, JsonDocumentError, serialize_compact_json_bounded, serialize_json_bounded,
+};
 mod locations;
 mod manifest;
 mod package;
@@ -321,23 +325,12 @@ impl<T> AssetCatalog<T> {
         ticket: &AssetTicket,
         result: Result<T, String>,
     ) -> Result<(), AssetError> {
-        if ticket.catalog != self.id {
-            return Err(AssetError::StaleTicket);
-        }
         let dependencies_current = ticket.dependencies.iter().all(|(id, revision)| {
             self.entries.get(id).is_some_and(|entry| {
                 entry.revision == *revision && entry.status == AssetStatus::Ready
             })
         });
-        let entry = self
-            .entries
-            .get_mut(&ticket.asset)
-            .filter(|entry| {
-                entry.revision == ticket.revision && entry.status == AssetStatus::Loading
-            })
-            .ok_or(AssetError::StaleTicket)?;
-        self.change = AssetChangeToken::fresh();
-        self.pending -= 1;
+        let entry = self.finish_loading(ticket)?;
         if !dependencies_current {
             entry.status = AssetStatus::Failed("dependency changed during import".into());
             return Err(AssetError::StaleTicket);
@@ -352,6 +345,32 @@ impl<T> AssetCatalog<T> {
         }
         Ok(())
     }
+    /// Drop a cancelled import without publishing it or reporting a decode
+    /// failure. Retain the previous publication, but require fresh input
+    /// before dependents may use it again.
+    /// # Errors
+    /// Rejects tickets from another catalog or a superseded request.
+    pub fn cancel(&mut self, ticket: &AssetTicket) -> Result<(), AssetError> {
+        self.finish_loading(ticket)?.status = AssetStatus::Dirty;
+        Ok(())
+    }
+
+    fn finish_loading(&mut self, ticket: &AssetTicket) -> Result<&mut Entry<T>, AssetError> {
+        if ticket.catalog != self.id {
+            return Err(AssetError::StaleTicket);
+        }
+        let entry = self
+            .entries
+            .get_mut(&ticket.asset)
+            .filter(|entry| {
+                entry.revision == ticket.revision && entry.status == AssetStatus::Loading
+            })
+            .ok_or(AssetError::StaleTicket)?;
+        self.change = AssetChangeToken::fresh();
+        self.pending -= 1;
+        Ok(entry)
+    }
+
     #[must_use]
     pub fn snapshot(&self, asset: &AssetId) -> Option<Arc<T>> {
         self.entries
@@ -420,6 +439,36 @@ mod tests {
     fn id() -> AssetId {
         AssetId("textures/player".into())
     }
+    #[test]
+    fn cancelling_pending_releases_only_the_exact_ticket_and_keeps_last_good() {
+        let mut catalog = AssetCatalog::new(1, 1).unwrap();
+        let first = catalog.request(id()).unwrap();
+        catalog.complete(&first, Ok(7)).unwrap();
+        let original = catalog.snapshot(&id()).unwrap();
+        let pending = catalog.request(id()).unwrap();
+        let before = catalog.change_token();
+        catalog.cancel(&pending).unwrap();
+        assert_ne!(before, catalog.change_token());
+        assert_eq!(catalog.pending(), 0);
+        assert_eq!(catalog.status(&id()), Some(&AssetStatus::Dirty));
+        assert!(Arc::ptr_eq(&original, &catalog.snapshot(&id()).unwrap()));
+        assert_eq!(
+            catalog.complete(&pending, Ok(8)),
+            Err(AssetError::StaleTicket)
+        );
+        let fresh = catalog.request(id()).unwrap();
+        let foreign = AssetCatalog::<u8>::new(1, 1)
+            .unwrap()
+            .request(id())
+            .unwrap();
+        for ticket in [&pending, &foreign, &first] {
+            assert_eq!(catalog.cancel(ticket), Err(AssetError::StaleTicket));
+            assert_eq!(catalog.pending(), 1);
+        }
+        catalog.complete(&fresh, Ok(9)).unwrap();
+        assert_eq!(*catalog.snapshot(&id()).unwrap(), 9);
+    }
+
     #[test]
     fn overlapping_invalidations_cancel_tickets_and_hide_stale_dependencies() {
         let base = AssetId("base".into());

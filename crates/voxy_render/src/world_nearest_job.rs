@@ -498,6 +498,9 @@ impl WorldRayQueryJob {
         let history_any_hit = options.history_any_hit
             && Self::packed_materials_force_history_fallback(&material_words);
         let native_source_witness = options.native_source_witness && history_any_hit;
+        hierarchy
+            .try_reserve_exact(material_words.len())
+            .map_err(|_| RaySceneError::Capacity)?;
         hierarchy.extend(material_words);
         // Append a derived scheduling view AFTER the unchanged binary hierarchy
         // and material table. Only the certificate pipeline receives its base.
@@ -537,7 +540,11 @@ impl WorldRayQueryJob {
             (0, [0; 32])
         };
 
-        if hierarchy.len() as u64 * 4 > limits.max_storage_buffer_binding_size {
+        if hierarchy.len() as u64 * 4
+            > limits
+                .max_storage_buffer_binding_size
+                .min(limits.max_buffer_size)
+        {
             return Err(RaySceneError::Capacity);
         }
         let count_bytes = bytemuck::cast_slice(&counts);

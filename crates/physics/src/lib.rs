@@ -13,6 +13,7 @@
 //!   [`plasticity`], [`strand`], [`hair`].
 //! - **Fluids and films**: [`liquid`], [`surface_film`], [`suspension`],
 //!   [`moisture`], [`wear`], [`debris`].
+pub mod capsule_3d;
 mod character;
 pub mod constitutive;
 pub mod contact;
@@ -20,6 +21,7 @@ pub mod debris;
 pub mod gravity;
 #[doc(hidden)]
 pub mod heat_exchange;
+pub mod linear_3d;
 pub mod mass_properties;
 pub mod medium;
 pub mod moisture;
@@ -27,11 +29,14 @@ pub mod planar;
 #[doc(hidden)]
 pub mod positive_transport;
 pub mod rigid_2d;
+pub mod rigid_3d;
 pub mod rigid_motion;
 pub mod rotation;
+pub mod sphere_3d;
 pub mod spin_path;
 pub mod strand;
 mod symmetric_eigen;
+pub mod triangle_3d;
 #[doc(hidden)]
 pub mod triangle_index;
 pub mod wear;

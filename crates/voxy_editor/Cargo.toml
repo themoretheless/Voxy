@@ -6,12 +6,20 @@ edition.workspace = true
 license.workspace = true
 rust-version.workspace = true
 
+[features]
+default = ["project-browser", "remote-sessions"]
+remote-sessions = ["dep:rustls"]
+project-browser = ["dep:egui", "dep:egui-wgpu", "dep:egui-winit", "dep:rfd"]
+
 [dependencies]
+base64 = "0.22"
 voxy_model = { path = "../voxy_model" }
+voxy_model_runtime = { path = "../voxy_model_runtime" }
 thiserror.workspace = true
 physics = { path = "../physics" }
 voxy_animation = { path = "../voxy_animation" }
 getrandom = "0.3.4"
+rustls = { optional = true, version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 voxy_audio_device = { path = "../voxy_audio_device" }
 voxy_audio = { path = "../voxy_audio" }
 blake3.workspace = true
@@ -26,16 +34,20 @@ pollster.workspace = true
 voxy_text = { path = "../voxy_text" }
 voxy_ui = { path = "../voxy_ui" }
 voxy_assets = { path = "../voxy_assets" }
-voxy_player = { path = "../voxy_player" }
+accesskit.workspace = true
+voxy_player = { path = "../voxy_player", features = ["desktop-input"] }
 voxy_mcp = { path = "../voxy_mcp" }
 voxy_scene = { path = "../voxy_scene" }
 voxy_render = { path = "../voxy_render" }
+voxy_runtime = { path = "../voxy_runtime" }
 image = { workspace = true, features = ["png"] }
 winit.workspace = true
 wgpu.workspace = true
-
-[dev-dependencies]
-base64 = "0.22"
+arboard = { version = "3.7", default-features = false }
+egui = { version = "0.36.2", optional = true }
+egui-wgpu = { version = "0.36.2", optional = true, default-features = false, features = ["winit"] }
+egui-winit = { version = "0.36.2", optional = true, default-features = false, features = ["arboard", "bytemuck"] }
+rfd = { version = "0.17.2", optional = true }
 
 [lints]
 workspace = true

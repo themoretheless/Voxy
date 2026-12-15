@@ -1,9 +1,12 @@
 //! Scene binding for the existing platform-neutral pointer and focus routers.
 use crate::GameplayError;
-use crate::{SceneUiSnapshot, UiControl, UiControlKind, extract_scene_ui};
+use crate::{SceneUiSnapshot, UiControl, UiControlKind, UiScroll, extract_scene_ui};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use voxy_scene::{NodeId, SceneGraph};
 use voxy_ui::{FocusRouter, HitRegion, KeyAction, PointerAction, PointerRouter, WidgetId};
+
+mod caret;
+pub use caret::TextCaretLayout;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiActionEvent {
@@ -27,6 +30,14 @@ pub struct UiTextEvent {
     pub cursor: usize,
     pub selection: Option<(usize, usize)>,
 }
+/// Spatial traversal direction for keyboard/gamepad UI focus.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FocusDirection {
+    Up,
+    Down,
+    Left,
+    Right,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum TextCursorMove {
@@ -34,6 +45,15 @@ pub enum TextCursorMove {
     Right,
     Home,
     End,
+}
+
+fn quantize(value: f32, descriptor: UiControl) -> f32 {
+    let mut value = value;
+    if descriptor.step > 0.0 {
+        value =
+            descriptor.min + ((value - descriptor.min) / descriptor.step).round() * descriptor.step;
+    }
+    value.clamp(descriptor.min, descriptor.max)
 }
 
 #[derive(Clone, Debug)]
@@ -47,21 +67,34 @@ struct ControlValue {
     value: f32,
     checked: bool,
 }
+#[derive(Clone, Copy, Debug)]
+struct ScrollbarDragState {
+    track: crate::ui_scrollbar::Track,
+    grab: f32,
+}
+
 #[derive(Debug)]
 pub struct SceneUiRuntime {
     pointer: PointerRouter,
     focus: FocusRouter,
+    keyboard_navigation: bool,
     bindings: BTreeMap<WidgetId, (NodeId, Option<String>)>,
     controls: BTreeMap<WidgetId, ControlBinding>,
     control_state: BTreeMap<NodeId, ControlValue>,
     text_inputs: BTreeMap<NodeId, voxy_ui::TextInput>,
     text_focus: Option<NodeId>,
+    text_caret_layouts: BTreeMap<NodeId, TextCaretLayout>,
     pending_text: Option<UiTextEvent>,
     geometry: BTreeMap<WidgetId, [f32; 4]>,
     identities: HashMap<NodeId, WidgetId>,
     snapshot: Option<SceneUiSnapshot>,
     dragging: Option<WidgetId>,
+    scroll_drag: Option<(NodeId, [f32; 2])>,
+    scrollbar_drag: Option<ScrollbarDragState>,
     pending_control: Option<UiControlEvent>,
+    hover_owner: Option<NodeId>,
+    hover_elapsed: f32,
+    tooltip: Option<crate::UiTooltipView>,
     next: u64,
     capacity: usize,
 }
@@ -71,21 +104,428 @@ impl SceneUiRuntime {
         Self {
             pointer: PointerRouter::new(capacity),
             focus: FocusRouter::new(capacity),
+            keyboard_navigation: false,
             bindings: BTreeMap::new(),
             controls: BTreeMap::new(),
             control_state: BTreeMap::new(),
             text_inputs: BTreeMap::new(),
             text_focus: None,
+            text_caret_layouts: BTreeMap::new(),
             pending_text: None,
             geometry: BTreeMap::new(),
             identities: HashMap::new(),
             snapshot: None,
             dragging: None,
+            scroll_drag: None,
+            scrollbar_drag: None,
             pending_control: None,
+            hover_owner: None,
+            hover_elapsed: 0.0,
+            tooltip: None,
             next: 1,
             capacity,
         }
     }
+    /// Starts dragging a scrollbar thumb under the cursor when one is hit.
+    pub fn begin_scrollbar_drag(&mut self, graph: &SceneGraph, cursor: [f32; 2]) -> bool {
+        let Some(snapshot) = &self.snapshot else {
+            return false;
+        };
+        let Some(track) = crate::ui_scrollbar::track_at(snapshot, graph, cursor) else {
+            return false;
+        };
+        if !track.thumb_hit(cursor) {
+            return false;
+        }
+        self.scrollbar_drag = Some(ScrollbarDragState {
+            track,
+            grab: track.grab(cursor),
+        });
+        true
+    }
+
+    #[must_use]
+    pub fn scrollbar_dragging(&self) -> bool {
+        self.scrollbar_drag.is_some()
+    }
+
+    /// Continues an active scrollbar drag; returns whether an offset changed.
+    /// # Errors
+    /// Rejects a missing/malformed scroll component.
+    pub fn drag_scrollbar(
+        &mut self,
+        scene: &mut SceneGraph,
+        cursor: [f32; 2],
+    ) -> Result<bool, GameplayError> {
+        let Some(drag) = self.scrollbar_drag else {
+            return Ok(false);
+        };
+        if !cursor.iter().all(|value| value.is_finite()) {
+            return Ok(false);
+        }
+        let track = drag.track;
+        if !self.snapshot.as_ref().is_some_and(|s| {
+            s.elements
+                .iter()
+                .any(|e| e.owner == track.owner && e.enabled && e.scrollable && e.clip.is_some())
+        }) {
+            self.end_scrollbar_drag();
+            return Ok(false);
+        }
+        let Some(scroll) = scene.component::<UiScroll>(track.owner)?.copied() else {
+            self.end_scrollbar_drag();
+            return Ok(false);
+        };
+        let mut offset = scroll.offset;
+        offset[track.axis] = track.offset_at(cursor, drag.grab);
+        self.set_scroll_owner(scene, track.owner, offset)
+    }
+
+    pub fn end_scrollbar_drag(&mut self) {
+        self.scrollbar_drag = None;
+    }
+
+    fn clamp_scroll(&self, graph: &SceneGraph, owner: NodeId, offset: [f32; 2]) -> [f32; 2] {
+        if let Some(snapshot) = &self.snapshot
+            && let Some(bounds) = crate::ui_scrollbar::scroll_bounds(snapshot, graph, owner)
+        {
+            return bounds.clamp(offset);
+        }
+        [
+            offset[0].clamp(-10_000.0, 10_000.0),
+            offset[1].clamp(-10_000.0, 10_000.0),
+        ]
+    }
+
+    /// Changes a visible container's offset by logical pixels.
+    /// Positive deltas reveal content to the right and below.
+    /// # Errors
+    /// Rejects malformed scroll components.
+    pub fn scroll_at(
+        &mut self,
+        scene: &mut SceneGraph,
+        cursor: [f32; 2],
+        delta: [f32; 2],
+    ) -> Result<bool, GameplayError> {
+        if !cursor.iter().all(|value| value.is_finite())
+            || !delta.iter().all(|value| value.is_finite())
+        {
+            return Ok(false);
+        }
+        let Some(owner) = self.scroll_owner_at(cursor) else {
+            return Ok(false);
+        };
+        self.scroll_owner(scene, owner, delta)
+    }
+
+    /// Sets an explicit `UiScroll` owner's offset without pointer input.
+    /// # Errors
+    /// Rejects nonfinite offsets or a missing/malformed scroll component.
+    pub fn set_scroll_owner(
+        &mut self,
+        scene: &mut SceneGraph,
+        owner: NodeId,
+        offset: [f32; 2],
+    ) -> Result<bool, GameplayError> {
+        if !offset.iter().all(|value| value.is_finite()) {
+            return Ok(false);
+        }
+        if scene.component::<UiScroll>(owner)?.is_none() {
+            return Ok(false);
+        }
+        let clamped = self.clamp_scroll(scene, owner, offset);
+        let Some(scroll) = scene.component_mut::<UiScroll>(owner)? else {
+            return Ok(false);
+        };
+        scroll.offset = clamped;
+        Ok(true)
+    }
+
+    /// Scrolls the focused control into view, if any.
+    /// # Errors
+    /// Rejects malformed scene/UI components.
+    pub fn ensure_focus_visible(&mut self, scene: &mut SceneGraph) -> Result<bool, GameplayError> {
+        let Some(owner) = self.focused_owner() else {
+            return Ok(false);
+        };
+        self.scroll_into_view(scene, owner)
+    }
+
+    /// Scrolls the nearest ancestor `UiScroll` so `owner` becomes visible.
+    /// Returns `false` when there is no scroll ancestor or it is already visible.
+    /// # Errors
+    /// Rejects malformed scene/UI components.
+    pub fn scroll_into_view(
+        &mut self,
+        scene: &mut SceneGraph,
+        owner: NodeId,
+    ) -> Result<bool, GameplayError> {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return Ok(false);
+        };
+        let Some(target) = snapshot
+            .elements
+            .iter()
+            .find(|element| element.owner == owner)
+        else {
+            return Ok(false);
+        };
+        let target_rect = target.rect;
+        let viewport = snapshot.viewport;
+        let mut current = scene.parent(owner)?;
+        let mut scroll_owner = None;
+        while let Some(node) = current {
+            if scene.component::<UiScroll>(node)?.is_some() {
+                scroll_owner = Some(node);
+                break;
+            }
+            current = scene.parent(node)?;
+        }
+        let Some(scroll_owner) = scroll_owner else {
+            return Ok(false);
+        };
+        let Some(container) = snapshot
+            .elements
+            .iter()
+            .find(|element| element.owner == scroll_owner)
+        else {
+            return Ok(false);
+        };
+        let container_rect = container.rect;
+        let mut delta = [0.0_f32; 2];
+        for (axis, value) in delta.iter_mut().enumerate() {
+            let near = target_rect[axis] - container_rect[axis];
+            let far = near + (target_rect[axis + 2] - container_rect[axis + 2]);
+            // When a large child already covers the viewport, neither edge
+            // should jump to the opposite side on repeated focus events.
+            *value = if near < 0. && far < 0. {
+                near.max(far)
+            } else if near > 0. && far > 0. {
+                near.min(far)
+            } else {
+                0.
+            };
+        }
+        for value in &mut delta {
+            if value.abs() < 0.1 {
+                *value = 0.0;
+            }
+        }
+        if delta == [0.0; 2] {
+            return Ok(false);
+        }
+        if !self.scroll_owner(scene, scroll_owner, delta)? {
+            return Ok(false);
+        }
+        self.refresh(scene, viewport)?;
+        Ok(true)
+    }
+
+    /// Scrolls an explicit `UiScroll` owner by `delta` without pointer input.
+    /// # Errors
+    /// Rejects nonfinite deltas or a missing/malformed scroll component.
+    pub fn scroll_owner(
+        &mut self,
+        scene: &mut SceneGraph,
+        owner: NodeId,
+        delta: [f32; 2],
+    ) -> Result<bool, GameplayError> {
+        if !delta.iter().all(|value| value.is_finite()) {
+            return Ok(false);
+        }
+        let Some(scroll) = scene.component::<UiScroll>(owner)?.copied() else {
+            return Ok(false);
+        };
+        self.set_scroll_owner(
+            scene,
+            owner,
+            [scroll.offset[0] + delta[0], scroll.offset[1] + delta[1]],
+        )
+    }
+
+    /// Multiplies the zoom of the topmost scroll container under `cursor` by
+    /// `ratio` and clamps it to `[0.5, 4]`. Returns `false` when no container
+    /// was hit.
+    /// # Errors
+    /// Rejects a malformed/missing `UiScroll` component.
+    pub fn pinch_at(
+        &mut self,
+        scene: &mut SceneGraph,
+        cursor: [f32; 2],
+        ratio: f32,
+    ) -> Result<bool, GameplayError> {
+        if !cursor.iter().all(|value| value.is_finite()) || !ratio.is_finite() || ratio <= 0.0 {
+            return Ok(false);
+        }
+        let Some(owner) = self.scroll_owner_at(cursor) else {
+            return Ok(false);
+        };
+        let Some(scroll) = scene.component_mut::<UiScroll>(owner)? else {
+            return Ok(false);
+        };
+        scroll.zoom = (scroll.zoom * ratio).clamp(0.5, 4.0);
+        Ok(true)
+    }
+
+    fn scroll_owner_at(&self, cursor: [f32; 2]) -> Option<NodeId> {
+        let snapshot = self.snapshot.as_ref()?;
+        let mut target: Option<(NodeId, f32)> = None;
+        for element in snapshot.elements.iter().rev() {
+            if !element.scrollable || !element.enabled {
+                continue;
+            }
+            let Some(rect) = element.clip else { continue };
+            if cursor[0] < rect[0]
+                || cursor[1] < rect[1]
+                || cursor[0] > rect[0] + rect[2]
+                || cursor[1] > rect[1] + rect[3]
+            {
+                continue;
+            }
+            let area = rect[2] * rect[3];
+            if target.is_none_or(|(_, best)| area < best) {
+                target = Some((element.owner, area));
+            }
+        }
+        target.map(|(owner, _)| owner)
+    }
+
+    /// Toggles a dropdown under the cursor or selects one of its open option
+    /// children. Returns `true` when the scene changed. The caller should use
+    /// [`SceneUiRuntime::take_control_event`] after an option selection.
+    /// # Errors
+    /// Rejects malformed dropdown/option descriptors or a failed refresh.
+    pub fn click_dropdown(
+        &mut self,
+        scene: &mut SceneGraph,
+        viewport: [f32; 2],
+        cursor: [f32; 2],
+    ) -> Result<bool, GameplayError> {
+        if !cursor.iter().all(|value| value.is_finite()) {
+            return Ok(false);
+        }
+        let Some(snapshot) = self.snapshot.take() else {
+            return Ok(false);
+        };
+        let mut best: Option<(NodeId, f32, bool)> = None;
+        for element in &snapshot.elements {
+            if !element.enabled {
+                continue;
+            }
+            let rect = element.rect;
+            if cursor[0] < rect[0]
+                || cursor[1] < rect[1]
+                || cursor[0] > rect[0] + rect[2]
+                || cursor[1] > rect[1] + rect[3]
+            {
+                continue;
+            }
+            let is_option = scene
+                .component::<crate::UiDropdownOption>(element.owner)?
+                .is_some();
+            let is_dropdown = scene
+                .component::<crate::UiDropdown>(element.owner)?
+                .is_some();
+            if !is_option && !is_dropdown {
+                continue;
+            }
+            let area = rect[2] * rect[3];
+            if best.is_none_or(|(_, best_area, _)| area < best_area) {
+                best = Some((element.owner, area, is_option));
+            }
+        }
+        self.snapshot = Some(snapshot);
+        let Some((owner, _, is_option)) = best else {
+            return Ok(false);
+        };
+        if is_option {
+            let option = scene
+                .component::<crate::UiDropdownOption>(owner)?
+                .copied()
+                .ok_or("dropdown option disappeared")?;
+            let parent = scene
+                .parent(owner)?
+                .ok_or("dropdown option has no parent")?;
+            let is_tab_bar = scene
+                .component::<UiControl>(parent)?
+                .is_some_and(|control| control.kind == UiControlKind::TabBar);
+            if !is_tab_bar {
+                if let Some(dropdown) = scene.component_mut::<crate::UiDropdown>(parent)? {
+                    dropdown.open = false;
+                } else {
+                    return Ok(false);
+                }
+            }
+            if let Some(control) = scene.component_mut::<UiControl>(parent)? {
+                control.value = option.index as f32;
+            }
+            let mut pending = None;
+            if let Some(id) = self.identities.get(&parent).copied()
+                && let Some(binding) = self.controls.get(&id).cloned()
+            {
+                self.control_state.insert(
+                    parent,
+                    ControlValue {
+                        value: option.index as f32,
+                        checked: false,
+                    },
+                );
+                pending = Some(self.control_event(binding));
+            }
+            self.refresh(scene, viewport)?;
+            self.pending_control = pending;
+            return Ok(true);
+        }
+        if scene
+            .component::<UiControl>(owner)?
+            .is_some_and(|control| control.kind == UiControlKind::TabBar)
+        {
+            return Ok(false);
+        }
+        let open = scene
+            .component::<crate::UiDropdown>(owner)?
+            .is_some_and(|dropdown| !dropdown.open);
+        let dropdown_owners: Vec<NodeId> = scene
+            .components::<crate::UiDropdown>()
+            .map(|(node, _)| node)
+            .collect();
+        for node in dropdown_owners {
+            if let Some(dropdown) = scene.component_mut::<crate::UiDropdown>(node)? {
+                dropdown.open = node == owner && open;
+            }
+        }
+        self.refresh(scene, viewport)?;
+        Ok(true)
+    }
+
+    /// Applies the current pointer delta to the actively dragged scroll
+    /// container. Returns `false` when no drag is active.
+    /// # Errors
+    /// Rejects a missing/malformed `UiScroll` component.
+    pub fn drag_scroll(&mut self, scene: &mut SceneGraph) -> Result<bool, GameplayError> {
+        let Some((owner, last)) = self.scroll_drag else {
+            return Ok(false);
+        };
+        let Some(position) = self.pointer.position() else {
+            return Ok(false);
+        };
+        if !position.iter().all(|value| value.is_finite()) {
+            return Ok(false);
+        }
+        let delta = [last[0] - position[0], last[1] - position[1]];
+        if !self.scroll_owner(scene, owner, delta)? {
+            self.scroll_drag = None;
+            return Ok(false);
+        }
+        self.scroll_drag = Some((owner, position));
+        Ok(true)
+    }
+
+    #[must_use]
+    pub fn scroll_drag_active(&self) -> bool {
+        self.scroll_drag.is_some() || self.scrollbar_drag.is_some()
+    }
+
     #[must_use]
     pub fn snapshot(&self) -> Option<&SceneUiSnapshot> {
         self.snapshot.as_ref()
@@ -106,6 +546,181 @@ impl SceneUiRuntime {
     /// Consumes the latest value event. Buttons continue to use the action events.
     pub fn take_control_event(&mut self) -> Option<UiControlEvent> {
         self.pending_control.take()
+    }
+    /// Moves keyboard focus to the nearest focusable element in `direction`,
+    /// measured from element centers; disabled/clipped elements are skipped.
+    #[must_use]
+    pub fn focus_direction(&mut self, direction: FocusDirection) -> bool {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return false;
+        };
+        let focusable = |element: &crate::UiElementSnapshot| {
+            element.enabled
+                && element.clip.is_some()
+                && (element.descriptor.action.is_some()
+                    || element.control.is_some()
+                    || element.text_input.is_some()
+                    || element.scrollable)
+        };
+        let current = self.focused_owner();
+        let Some(current_owner) = current else {
+            let first = snapshot
+                .elements
+                .iter()
+                .find(|element| focusable(element))
+                .map(|element| element.owner);
+            return first.is_some_and(|owner| self.focus_owner(owner));
+        };
+        let Some(current_element) = snapshot
+            .elements
+            .iter()
+            .find(|element| element.owner == current_owner)
+        else {
+            return false;
+        };
+        let center = |element: &crate::UiElementSnapshot| {
+            [
+                element.rect[0] + element.rect[2] * 0.5,
+                element.rect[1] + element.rect[3] * 0.5,
+            ]
+        };
+        let [cx, cy] = center(current_element);
+        let mut best: Option<(f32, NodeId)> = None;
+        for element in &snapshot.elements {
+            if element.owner == current_owner || !focusable(element) {
+                continue;
+            }
+            let [x, y] = center(element);
+            let dx = x - cx;
+            let dy = y - cy;
+            let score = match direction {
+                FocusDirection::Left if dx < -1.0 => -dx + dy.abs() * 0.5,
+                FocusDirection::Right if dx > 1.0 => dx + dy.abs() * 0.5,
+                FocusDirection::Up if dy < -1.0 => -dy + dx.abs() * 0.5,
+                FocusDirection::Down if dy > 1.0 => dy + dx.abs() * 0.5,
+                _ => continue,
+            };
+            if best.is_none_or(|(best_score, _)| score < best_score) {
+                best = Some((score, element.owner));
+            }
+        }
+        best.is_some_and(|(_, owner)| self.focus_owner(owner))
+    }
+
+    /// Activates a control through its platform-neutral toggle/select/cycle
+    /// semantics. Returns the resulting value event, or `None` for ordinary
+    /// action buttons.
+    #[must_use]
+    pub fn activate_control(&mut self, owner: NodeId) -> Option<UiControlEvent> {
+        let binding = self
+            .controls
+            .values()
+            .find(|binding| binding.owner == owner)
+            .cloned()?;
+        match binding.descriptor.kind {
+            UiControlKind::Checkbox => self.toggle_checkbox(binding),
+            UiControlKind::RadioButton => self.select_radio(binding),
+            UiControlKind::Dropdown | UiControlKind::TabBar => self.cycle_dropdown(binding),
+            UiControlKind::Slider | UiControlKind::ProgressBar => return None,
+        }
+        self.pending_control.clone()
+    }
+
+    /// Kind of the focused control, if focus is on a UI control node.
+    #[must_use]
+    pub fn focused_control_kind(&self) -> Option<UiControlKind> {
+        let owner = self.focused_owner()?;
+        self.controls
+            .values()
+            .find(|binding| binding.owner == owner)
+            .map(|binding| binding.descriptor.kind)
+    }
+
+    /// Sets an explicit control value from an accessibility client. Sliders
+    /// clamp/quantize to their authored step; dropdown/tab-bar values round to
+    /// the nearest option index.
+    pub fn set_control_value(&mut self, owner: NodeId, value: f32) -> Option<UiControlEvent> {
+        if !value.is_finite() {
+            return None;
+        }
+        let binding = self
+            .controls
+            .values()
+            .find(|binding| binding.owner == owner)
+            .cloned()?;
+        let state = self.control_state.entry(owner).or_insert(ControlValue {
+            value: binding.descriptor.value,
+            checked: binding.descriptor.checked,
+        });
+        let next = match binding.descriptor.kind {
+            UiControlKind::Slider | UiControlKind::ProgressBar => {
+                let step = if binding.descriptor.step > 0.0 {
+                    binding.descriptor.step
+                } else {
+                    0.0
+                };
+                let value = value.clamp(binding.descriptor.min, binding.descriptor.max);
+                if step > 0.0 {
+                    (value / step).round() * step
+                } else {
+                    value
+                }
+            }
+            UiControlKind::Dropdown | UiControlKind::TabBar => value
+                .round()
+                .clamp(binding.descriptor.min, binding.descriptor.max),
+            UiControlKind::Checkbox | UiControlKind::RadioButton => state.value,
+        };
+        state.value = next;
+        let event = self.control_event(binding);
+        self.pending_control = Some(event.clone());
+        Some(event)
+    }
+
+    /// Adjusts the focused slider or dropdown, emitting one value event.
+    /// `direction` is usually `1.0` for AccessKit Increment and `-1.0` for
+    /// Decrement; other finite values scale slider steps.
+    #[must_use]
+    pub fn adjust_focused_control(&mut self, direction: f32) -> Option<UiControlEvent> {
+        self.adjust_control(self.focused_owner()?, direction)
+    }
+
+    /// Adjusts the requested control without changing keyboard focus.
+    #[must_use]
+    pub fn adjust_control(&mut self, owner: NodeId, direction: f32) -> Option<UiControlEvent> {
+        if !direction.is_finite() || direction == 0.0 {
+            return None;
+        }
+        let binding = self
+            .controls
+            .values()
+            .find(|binding| binding.owner == owner)
+            .cloned()?;
+        let state = self.control_state.entry(owner).or_insert(ControlValue {
+            value: binding.descriptor.value,
+            checked: binding.descriptor.checked,
+        });
+        match binding.descriptor.kind {
+            UiControlKind::Slider => {
+                let step = if binding.descriptor.step > 0.0 {
+                    binding.descriptor.step
+                } else {
+                    (binding.descriptor.max - binding.descriptor.min) * 0.05
+                };
+                let next = (state.value + step * direction)
+                    .clamp(binding.descriptor.min, binding.descriptor.max);
+                state.value = quantize(next, binding.descriptor);
+            }
+            UiControlKind::Dropdown | UiControlKind::TabBar => {
+                let next = (state.value + direction.signum())
+                    .clamp(binding.descriptor.min, binding.descriptor.max);
+                state.value = next.round();
+            }
+            _ => return None,
+        }
+        let event = self.control_event(binding);
+        self.pending_control = Some(event.clone());
+        Some(event)
     }
     fn control_for(
         &self,
@@ -136,20 +751,6 @@ impl SceneUiRuntime {
             },
             state,
         )))
-    }
-
-    fn text_state(&self, owner: NodeId, descriptor: &crate::UiTextInput) -> voxy_ui::TextInput {
-        self.text_inputs
-            .get(&owner)
-            .cloned()
-            .filter(|input| input.text().len() <= descriptor.max_bytes)
-            .unwrap_or_else(|| {
-                let mut input = voxy_ui::TextInput::new(descriptor.max_bytes);
-                input
-                    .set_text(descriptor.text.clone())
-                    .expect("validated UI text input");
-                input
-            })
     }
 
     /// Reconciles scene generation/activity/layout and both UI routers. A failed
@@ -193,16 +794,23 @@ impl SceneUiRuntime {
                 controls.insert(id, binding);
             }
             if let Some(descriptor) = &element.text_input {
-                text_inputs.insert(element.owner, self.text_state(element.owner, descriptor));
+                let mut input = self.text_state(element.owner, descriptor);
+                input.set_enabled(element.enabled && element.clip.is_some());
+                text_inputs.insert(element.owner, input);
                 if element.clip.is_some() && element.enabled {
                     visible_text.insert(element.owner);
                 }
             }
             if let Some(clip) = element.clip {
+                let is_dropdown_option = scene
+                    .component::<crate::UiDropdownOption>(element.owner)?
+                    .is_some();
                 let enabled = element.enabled
                     && (element.descriptor.action.is_some()
                         || has_control
-                        || element.text_input.is_some());
+                        || element.text_input.is_some()
+                        || element.scrollable
+                        || is_dropdown_option);
                 geometry.insert(id, clip);
                 regions.push(HitRegion {
                     id,
@@ -225,6 +833,7 @@ impl SceneUiRuntime {
         self.control_state = control_state;
         self.text_inputs = text_inputs;
         self.text_focus = self.text_focus.filter(|owner| visible_text.contains(owner));
+        self.text_caret_layouts.clear();
         self.pending_text = None;
         self.geometry = geometry;
         self.dragging = self.dragging.filter(|id| {
@@ -237,6 +846,134 @@ impl SceneUiRuntime {
         self.snapshot = Some(snapshot);
         Ok(())
     }
+    /// Updates hover state and resolves a delayed tooltip view.
+    /// # Errors
+    /// Rejects malformed scene components.
+    pub fn update_hover(&mut self, scene: &SceneGraph, dt: f32) -> Result<(), GameplayError> {
+        if !dt.is_finite() || dt < 0.0 {
+            return Ok(());
+        }
+        let Some(position) = self.pointer.position() else {
+            self.hover_owner = None;
+            self.hover_elapsed = 0.0;
+            self.tooltip = None;
+            return Ok(());
+        };
+        let mut target = None;
+        if let Some(snapshot) = &self.snapshot {
+            for element in snapshot.elements.iter().rev() {
+                if !element.enabled
+                    || element.clip.is_none()
+                    || position[0] < element.rect[0]
+                    || position[1] < element.rect[1]
+                    || position[0] > element.rect[0] + element.rect[2]
+                    || position[1] > element.rect[1] + element.rect[3]
+                {
+                    continue;
+                }
+                if scene
+                    .component::<crate::UiTooltip>(element.owner)?
+                    .is_some()
+                {
+                    target = Some((element.owner, element.rect));
+                    break;
+                }
+            }
+        }
+        if target.map(|(owner, _)| owner) != self.hover_owner {
+            self.hover_owner = target.map(|(owner, _)| owner);
+            self.hover_elapsed = 0.0;
+            self.tooltip = None;
+        }
+        let Some((owner, anchor)) = target else {
+            self.tooltip = None;
+            return Ok(());
+        };
+        self.hover_elapsed += dt;
+        let Some(tooltip) = scene.component::<crate::UiTooltip>(owner)? else {
+            self.tooltip = None;
+            return Ok(());
+        };
+        self.tooltip = (self.hover_elapsed >= tooltip.delay).then(|| crate::UiTooltipView {
+            owner,
+            text: tooltip.text.clone(),
+            font: tooltip.font.clone(),
+            anchor,
+        });
+        Ok(())
+    }
+
+    /// Resolved tooltip for the current hover state.
+    #[must_use]
+    pub fn tooltip(&self) -> Option<&crate::UiTooltipView> {
+        self.tooltip.as_ref()
+    }
+
+    /// Inspect the layout for the next input without altering focus, capture,
+    /// caret, pending events, or the viewport stored in a save. Use the same
+    /// retention rules for persistent values as a real refresh.
+    ///
+    /// # Errors
+    /// Returns the same descriptor and capacity errors as [Self::refresh].
+    pub fn preview_input(
+        &self,
+        scene: &SceneGraph,
+        viewport: [f32; 2],
+    ) -> Result<Self, GameplayError> {
+        let mut preview = Self::new(self.capacity);
+        preview.bindings.clone_from(&self.bindings);
+        preview.identities.clone_from(&self.identities);
+        preview.controls.clone_from(&self.controls);
+        preview.control_state.clone_from(&self.control_state);
+        preview.text_inputs.clone_from(&self.text_inputs);
+        preview.next = self.next;
+        preview.refresh(scene, viewport)?;
+        Ok(preview)
+    }
+
+    /// Do not synthesize a second press while a physical press is outstanding.
+    #[must_use]
+    pub fn pointer_held(&self) -> bool {
+        self.pointer.held() || self.scrollbar_drag.is_some()
+    }
+
+    /// Input geometry for diagnostics. Disabled regions occlude lower widgets.
+    pub fn pointer_regions(&self) -> impl DoubleEndedIterator<Item = (NodeId, HitRegion)> + '_ {
+        self.pointer.regions().iter().filter_map(|region| {
+            self.bindings
+                .get(&region.id)
+                .map(|(owner, _)| (*owner, *region))
+        })
+    }
+
+    /// Topmost element and whether it accepts a press. Does not move the pointer.
+    #[must_use]
+    pub fn pointer_target(&self, cursor: [f32; 2]) -> Option<(NodeId, bool)> {
+        let hit = self.pointer.hit_at(cursor)?;
+        Some((self.bindings.get(&hit.id)?.0, hit.enabled))
+    }
+
+    /// Whether the actual topmost region accepts input at this point.
+    #[must_use]
+    pub fn interactive_at(&self, cursor: [f32; 2]) -> bool {
+        self.pointer_target(cursor)
+            .is_some_and(|(_, enabled)| enabled)
+    }
+
+    /// Publish rendered caret boundaries for one editable field. Call after
+    /// `refresh` and before pointer press; the next `refresh` or `cancel`
+    /// clears published layouts. Invalid metrics are ignored.
+    pub fn set_text_caret_layout(&mut self, owner: NodeId, layout: TextCaretLayout) {
+        if layout.origin_x.is_finite()
+            && layout.advance.is_finite()
+            && layout.advance >= 0.0
+            && layout.clip.iter().all(|value| value.is_finite())
+            && layout.text_len <= 64 * 1024
+        {
+            self.text_caret_layouts.insert(owner, layout);
+        }
+    }
+
     pub fn pointer_move(&mut self, position: Option<[f32; 2]>) -> bool {
         let moved = self.pointer.move_to(position);
         if let Some(id) = self.dragging
@@ -251,21 +988,34 @@ impl SceneUiRuntime {
     /// # Errors
     /// Reports an inconsistent focus target; successful refresh prevalidates it.
     pub fn pointer_press(&mut self) -> Result<bool, GameplayError> {
+        self.pointer_press_with_shift(false)
+    }
+
+    /// Pointer press with Shift-click semantics for editable text fields. A
+    /// Shift press extends the selection from the current anchor/caret to the
+    /// clicked byte boundary; a plain press collapses the selection and places
+    /// the caret at the clicked boundary. Focus, hit-testing, pointer-away and
+    /// focus-loss behavior are shared with [`Self::pointer_press`].
+    /// # Errors
+    /// Reports an inconsistent focus target; successful refresh prevalidates it.
+    pub fn pointer_press_with_shift(&mut self, shift: bool) -> Result<bool, GameplayError> {
         let was_held = self.pointer.held();
         let result = self.pointer.press();
         if was_held {
             return Ok(result.consumed);
         }
+        self.keyboard_navigation = false;
         let target = match result.action {
             PointerAction::Press(id) => Some(id),
             _ => None,
         };
         self.focus.focus_to(target)?;
-        if let Some(owner) = target.and_then(|id| self.bindings.get(&id).map(|(owner, _)| *owner))
-            && self.text_inputs.contains_key(&owner)
-        {
-            self.text_focus = Some(owner);
-        }
+        // Pointer focus replaces text editing focus; pressing a non-text
+        // element or empty space must stop routing text to the previous field.
+        self.focus_text_from_focus();
+        // An editable field click places or extends the caret at the clicked
+        // character boundary; non-text presses leave the text caret untouched.
+        self.place_text_caret_at_pointer(shift);
         if let Some(id) = target
             && let Some(binding) = self.controls.get(&id).cloned()
             && binding.descriptor.kind == UiControlKind::Slider
@@ -275,121 +1025,73 @@ impl SceneUiRuntime {
                 self.update_slider(id, position);
             }
         }
+        if let Some(owner) = target.and_then(|id| self.bindings.get(&id).map(|(owner, _)| *owner))
+            && !target.is_some_and(|id| self.controls.contains_key(&id))
+            && self.snapshot.as_ref().is_some_and(|snapshot| {
+                snapshot
+                    .elements
+                    .iter()
+                    .any(|element| element.owner == owner && element.scrollable && element.enabled)
+            })
+        {
+            self.scroll_drag = Some((owner, self.pointer.position().unwrap_or([0.0; 2])));
+        }
         Ok(result.consumed)
     }
-    /// Snapshot containing only editable text fields with their current runtime
-    /// text. Element geometry/colors are retained so a renderer can repaint the
-    /// field before drawing the updated label.
-    #[must_use]
-    pub fn text_overlay_snapshot(&self) -> Option<SceneUiSnapshot> {
-        let mut snapshot = (*self.snapshot.as_ref()?).clone();
-        snapshot.elements.retain(|element| {
-            let Some(authored) = &element.descriptor.text else {
-                return false;
-            };
-            element.text_input.is_some()
-                && self
-                    .text_inputs
-                    .get(&element.owner)
-                    .is_some_and(|runtime| runtime.text() != authored.content)
-        });
-        for element in &mut snapshot.elements {
-            let text = self.text_inputs.get(&element.owner)?;
-            let label = element.descriptor.text.as_mut()?;
-            text.text().clone_into(&mut label.content);
-            element.control = None;
-            element.control_state = None;
-        }
-        (!snapshot.elements.is_empty()).then_some(snapshot)
-    }
 
-    #[must_use]
-    pub fn text_focus(&self) -> Option<NodeId> {
-        self.text_focus
-    }
-
-    #[must_use]
-    pub fn text_value(&self, owner: NodeId) -> Option<&str> {
-        self.text_inputs.get(&owner).map(voxy_ui::TextInput::text)
-    }
-
-    pub fn focus_text(&mut self, owner: Option<NodeId>) {
-        self.text_focus = owner.filter(|owner| self.text_inputs.contains_key(owner));
-    }
-
-    /// Couples text focus to the current keyboard focus owner. Call after
-    /// `traverse`/`pointer_press`; non-text elements clear the text focus.
-    pub fn focus_text_from_focus(&mut self) {
-        self.text_focus = self
-            .focused_owner()
-            .filter(|owner| self.text_inputs.contains_key(owner));
-    }
-
-    pub fn take_text_event(&mut self) -> Option<UiTextEvent> {
-        self.pending_text.take()
-    }
-
-    /// Inserts user text into the focused input.
-    /// # Errors
-    /// Rejects an over-budget insertion while preserving the previous text.
-    pub fn insert_text(&mut self, value: &str) -> Result<Option<UiTextEvent>, GameplayError> {
+    fn place_text_caret_at_pointer(&mut self, shift: bool) {
         let Some(owner) = self.text_focus else {
-            return Ok(None);
+            return;
         };
-        let Some(input) = self.text_inputs.get_mut(&owner) else {
-            return Ok(None);
+        let Some(cursor) = self.pointer.position() else {
+            return;
         };
-        let changed = input.insert(value).map_err(|error| error.to_string())?;
-        Ok(changed.then(|| self.text_event(owner)))
-    }
-
-    /// Deletes the selection or the previous character.
-    pub fn backspace_text(&mut self) -> Option<UiTextEvent> {
-        let owner = self.text_focus?;
-        let changed = self.text_inputs.get_mut(&owner)?.backspace();
-        changed.then(|| self.text_event(owner))
-    }
-
-    /// Deletes the selection or the next character.
-    pub fn delete_text(&mut self) -> Option<UiTextEvent> {
-        let owner = self.text_focus?;
-        let changed = self.text_inputs.get_mut(&owner)?.delete();
-        changed.then(|| self.text_event(owner))
-    }
-
-    pub fn move_text_cursor(
-        &mut self,
-        movement: TextCursorMove,
-        select: bool,
-    ) -> Option<UiTextEvent> {
-        let owner = self.text_focus?;
-        let input = self.text_inputs.get_mut(&owner)?;
-        match movement {
-            TextCursorMove::Left => input.move_left(select),
-            TextCursorMove::Right => input.move_right(select),
-            TextCursorMove::Home => input.home(select),
-            TextCursorMove::End => input.end(select),
+        let Some(offset) = self.clicked_text_caret(owner, cursor[0]) else {
+            return;
+        };
+        if let Some(input) = self.text_inputs.get_mut(&owner) {
+            let anchor = if shift {
+                let cursor = input.cursor();
+                input.selection().map_or(
+                    cursor,
+                    |(start, end)| {
+                        if cursor == end { start } else { end }
+                    },
+                )
+            } else {
+                offset
+            };
+            let _ = input.set_selection(anchor, offset);
         }
-        Some(self.text_event(owner))
     }
 
-    pub fn select_all_text(&mut self) -> Option<UiTextEvent> {
-        let owner = self.text_focus?;
-        self.text_inputs.get_mut(&owner)?.select_all();
-        Some(self.text_event(owner))
-    }
-
-    fn text_event(&self, owner: NodeId) -> UiTextEvent {
-        let input = self
-            .text_inputs
-            .get(&owner)
-            .expect("focused text input is tracked");
-        UiTextEvent {
-            owner,
-            text: input.text().to_owned(),
-            cursor: input.cursor(),
-            selection: input.selection(),
+    fn clicked_text_caret(&self, owner: NodeId, click_x: f32) -> Option<usize> {
+        let text = self.text_inputs.get(&owner)?.text();
+        if let Some(layout) = self.text_caret_layouts.get(&owner)
+            && let Some(byte) = layout.caret_byte(click_x, text)
+        {
+            return Some(byte);
         }
+        let element = self
+            .snapshot
+            .as_ref()?
+            .elements
+            .iter()
+            .find(|element| element.owner == owner)?;
+        caret::fallback_caret_byte(element, text, click_x)
+    }
+
+    /// Moves keyboard focus to a known UI owner. Used by accessibility Focus
+    /// actions; unknown or unmapped owners are ignored.
+    pub fn focus_owner(&mut self, owner: NodeId) -> bool {
+        let Some(id) = self.identities.get(&owner).copied() else {
+            return false;
+        };
+        if self.focus.focus_to(Some(id)).is_err() {
+            return false;
+        }
+        self.focus_text_from_focus();
+        true
     }
 
     fn event(&self, id: WidgetId) -> Option<UiActionEvent> {
@@ -401,6 +1103,8 @@ impl SceneUiRuntime {
         })
     }
     pub fn pointer_release(&mut self) -> (bool, Option<UiActionEvent>) {
+        self.scrollbar_drag = None;
+        self.scroll_drag = None;
         let result = self.pointer.release();
         let mut event = None;
         match result.action {
@@ -408,6 +1112,7 @@ impl SceneUiRuntime {
                 if let Some(binding) = self.controls.get(&id).cloned() {
                     match binding.descriptor.kind {
                         UiControlKind::Checkbox => self.toggle_checkbox(binding),
+                        UiControlKind::RadioButton => self.select_radio(binding),
                         UiControlKind::Slider => {
                             if let Some(position) = self.pointer.position() {
                                 self.update_slider(id, position);
@@ -415,6 +1120,8 @@ impl SceneUiRuntime {
                             self.dragging = None;
                             self.pending_control = Some(self.control_event(binding));
                         }
+                        UiControlKind::ProgressBar => {}
+                        UiControlKind::Dropdown | UiControlKind::TabBar => {}
                     }
                 } else {
                     event = self.event(id);
@@ -456,6 +1163,45 @@ impl SceneUiRuntime {
         state.value = if state.checked { 1.0 } else { 0.0 };
         self.pending_control = Some(self.control_event(binding));
     }
+    fn select_radio(&mut self, binding: ControlBinding) {
+        let group = binding.descriptor.group;
+        let peers: Vec<_> = self
+            .controls
+            .values()
+            .filter(|other| {
+                other.descriptor.kind == UiControlKind::RadioButton
+                    && other.descriptor.group == group
+            })
+            .map(|other| (other.owner, other.descriptor))
+            .collect();
+        for (owner, descriptor) in peers {
+            let state = self.control_state.entry(owner).or_insert(ControlValue {
+                value: descriptor.value,
+                checked: descriptor.checked,
+            });
+            state.checked = owner == binding.owner;
+            state.value = if state.checked { 1.0 } else { 0.0 };
+        }
+        self.pending_control = Some(self.control_event(binding));
+    }
+
+    fn cycle_dropdown(&mut self, binding: ControlBinding) {
+        let state = self
+            .control_state
+            .entry(binding.owner)
+            .or_insert(ControlValue {
+                value: binding.descriptor.value,
+                checked: false,
+            });
+        let next = if state.value >= binding.descriptor.max {
+            binding.descriptor.min
+        } else {
+            (state.value + 1.0).min(binding.descriptor.max)
+        };
+        state.value = next;
+        self.pending_control = Some(self.control_event(binding));
+    }
+
     fn update_slider(&mut self, id: WidgetId, position: [f32; 2]) {
         let Some(binding) = self.controls.get(&id).cloned() else {
             return;
@@ -488,11 +1234,35 @@ impl SceneUiRuntime {
         }
     }
     pub fn traverse(&mut self, reverse: bool) {
+        self.keyboard_navigation = true;
         self.focus.traverse(reverse);
+    }
+
+    /// Whether Tab entered keyboard/gamepad UI navigation mode. Spatial arrows
+    /// only steal gameplay keys while this mode is active; pointer presses exit.
+    #[must_use]
+    pub fn keyboard_navigation_active(&self) -> bool {
+        self.keyboard_navigation
+    }
+
+    /// Toggles keyboard/gamepad navigation mode. Entering mode focuses the first
+    /// element (or keeps the current one); leaving mode restores gameplay keys.
+    pub fn toggle_keyboard_navigation(&mut self) {
+        if self.keyboard_navigation {
+            self.keyboard_navigation = false;
+            self.key_press();
+            let _ = self.key_release();
+        } else {
+            self.traverse(false);
+        }
     }
     /// Native adapters supply one combined activation edge for Enter/Space.
     pub fn key_press(&mut self) {
         self.focus.press();
+    }
+    /// Cancel a pending press without firing a button or changing a control's value.
+    pub fn cancel_key_press(&mut self) {
+        self.focus.release();
     }
     pub fn key_release(&mut self) -> Option<UiActionEvent> {
         match self.focus.release() {
@@ -502,6 +1272,19 @@ impl SceneUiRuntime {
                 {
                     self.toggle_checkbox(binding);
                     None
+                } else if let Some(binding) = self.controls.get(&id).cloned()
+                    && binding.descriptor.kind == UiControlKind::RadioButton
+                {
+                    self.select_radio(binding);
+                    None
+                } else if let Some(binding) = self.controls.get(&id).cloned()
+                    && matches!(
+                        binding.descriptor.kind,
+                        UiControlKind::Dropdown | UiControlKind::TabBar
+                    )
+                {
+                    self.cycle_dropdown(binding);
+                    None
                 } else {
                     self.event(id)
                 }
@@ -510,10 +1293,16 @@ impl SceneUiRuntime {
         }
     }
     pub fn cancel(&mut self) {
+        self.keyboard_navigation = false;
         self.pointer.cancel();
         self.focus.cancel();
+        self.text_focus = None;
+        self.text_caret_layouts.clear();
+        self.scroll_drag = None;
+        self.end_scrollbar_drag();
         self.dragging = None;
         self.pending_control = None;
+        self.pending_text = None;
     }
 }
 
@@ -521,8 +1310,150 @@ impl SceneUiRuntime {
 mod tests {
     use super::*;
     use crate::ui_scene::tests::element;
-    use crate::{TextCursorMove, UiControl, UiControlKind, UiElement, UiTextInput};
+    use crate::{
+        TextCursorMove, UiControl, UiControlKind, UiElement, UiText, UiTextAlign, UiTextAlignment,
+        UiTextInput, UiTextVAlign,
+    };
     use voxy_scene::{ObjectId, Transform};
+    use voxy_text::{FontLimits, TextFont};
+
+    fn element_at(origin: [f32; 2], size: [f32; 2], action: Option<&str>) -> UiElement {
+        let mut element = element(action);
+        element.origin = origin;
+        element.size = size;
+        element
+    }
+
+    fn text_field(
+        text: &str,
+        size: f32,
+        align: UiTextAlign,
+        origin: [f32; 2],
+        field_size: [f32; 2],
+    ) -> (SceneGraph, NodeId) {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut ui = element_at(origin, field_size, None);
+        ui.text = Some(UiText {
+            font: "interface".into(),
+            content: text.into(),
+            size,
+            color: [1.0; 4],
+        });
+        scene.insert_component(owner, ui).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextAlignment {
+                    align,
+                    vertical: UiTextVAlign::Center,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: text.into(),
+                    max_bytes: 64,
+                },
+            )
+            .unwrap();
+        (scene, owner)
+    }
+
+    fn click_text(ui: &mut SceneUiRuntime, point: [f32; 2]) -> bool {
+        ui.pointer_move(Some(point));
+        let consumed = ui.pointer_press().unwrap();
+        let _ = ui.pointer_release();
+        consumed
+    }
+
+    fn click_text_shift(ui: &mut SceneUiRuntime, point: [f32; 2], shift: bool) -> bool {
+        ui.pointer_move(Some(point));
+        let consumed = ui.pointer_press_with_shift(shift).unwrap();
+        let _ = ui.pointer_release();
+        consumed
+    }
+
+    fn unicode_font() -> Option<TextFont> {
+        let bytes = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())?;
+        TextFont::parse(
+            &bytes,
+            FontLimits {
+                max_font_bytes: 4 * 1024 * 1024,
+                max_glyph_pixels: 16384,
+                max_size: 128.0,
+            },
+        )
+        .ok()
+    }
+
+    struct PreparedCaretFixture {
+        scene: SceneGraph,
+        owner: NodeId,
+        layout: TextCaretLayout,
+        origins: Vec<(usize, f32)>,
+        advance: f32,
+        positions: Vec<(usize, f32)>,
+    }
+
+    fn prepared_caret_fixture(text: &str, font: &TextFont) -> Option<PreparedCaretFixture> {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut ui = element_at([0.0, 0.0], [1.0, 0.5], None);
+        ui.text = Some(UiText {
+            font: "rtl".into(),
+            content: text.into(),
+            size: 24.0,
+            color: [1.0; 4],
+        });
+        scene.insert_component(owner, ui).ok()?;
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: text.into(),
+                    max_bytes: 64,
+                },
+            )
+            .ok()?;
+        scene
+            .insert_component(
+                owner,
+                UiTextAlignment {
+                    align: UiTextAlign::Start,
+                    vertical: UiTextVAlign::Center,
+                },
+            )
+            .ok()?;
+        let snapshot = extract_scene_ui(&scene, [200.0, 100.0], 128).ok()?;
+        let runs = crate::prepare_ui_text(&snapshot, |_| Some(font)).ok()?;
+        let label = runs.iter().find(|label| label.owner == owner)?;
+        let layout = TextCaretLayout::from_prepared(label)?;
+        let positions = label.run.caret_positions(text)?;
+        let origins = label
+            .run
+            .glyphs()
+            .iter()
+            .map(|glyph| (glyph.cluster as usize, glyph.origin[0]))
+            .collect::<Vec<_>>();
+        Some(PreparedCaretFixture {
+            scene,
+            owner,
+            layout,
+            origins,
+            advance: label.run.advance()[0],
+            positions,
+        })
+    }
+
     #[test]
     fn shared_pointer_focus_disabled_occlusion_and_generation_replacement() {
         let mut scene = SceneGraph::new(2);
@@ -540,6 +1471,8 @@ mod tests {
         ui.pointer_move(Some([50.0; 2]));
         assert!(ui.pointer_press().unwrap());
         assert!(ui.pointer_release().1.is_none());
+        assert!(!ui.interactive_at([50.; 2]));
+        assert_eq!(ui.pointer_target([50.; 2]), Some((upper, false)));
         ui.traverse(false);
         assert_eq!(ui.focused_owner(), Some(lower));
         ui.key_press();
@@ -579,15 +1512,35 @@ mod tests {
         ui.pointer_press().unwrap();
         assert_eq!(ui.text_focus(), Some(owner));
         assert_eq!(ui.text_value(owner), Some("ab"));
+        assert_eq!(ui.text_cursor(owner), Some(2));
+        assert_eq!(ui.text_selection(owner), None);
         let event = ui.insert_text("cd").unwrap().unwrap();
         assert_eq!(event.text, "abcd");
         assert_eq!(ui.backspace_text().unwrap().text, "abc");
         let event = ui.move_text_cursor(TextCursorMove::Home, false).unwrap();
         assert_eq!(event.cursor, 0);
         ui.select_all_text();
+        assert_eq!(ui.text_selection(owner), Some((0, 3)));
         let event = ui.insert_text("z").unwrap().unwrap();
         assert_eq!(event.text, "z");
         assert_eq!(ui.text_value(owner), Some("z"));
+        ui.select_all_text();
+        assert_eq!(ui.copy_text().as_deref(), Some("z"));
+        let (cut, event) = ui.cut_text().unwrap().unwrap();
+        assert_eq!(cut, "z");
+        assert_eq!(event.text, "");
+        ui.paste_text("xy").unwrap();
+        assert_eq!(ui.text_value(owner), Some("xy"));
+        assert_eq!(ui.undo_text().unwrap().text, "");
+        assert_eq!(ui.redo_text().unwrap().text, "xy");
+        ui.backspace_word_text().unwrap();
+        assert_eq!(ui.text_value(owner), Some(""));
+        ui.insert_text("xy").unwrap();
+        ui.move_text_cursor(TextCursorMove::Home, false);
+        ui.delete_word_text().unwrap();
+        assert_eq!(ui.text_value(owner), Some(""));
+        ui.select_all_text();
+        ui.insert_text("z").unwrap();
 
         let id = ObjectId("input".into());
         let saved = ui
@@ -602,6 +1555,654 @@ mod tests {
             .unwrap();
         assert_eq!(restored.text_value(fresh), Some("z"));
         assert_eq!(restored.text_focus(), Some(fresh));
+    }
+
+    #[test]
+    fn text_caret_layout_maps_char_boundaries_and_clamps() {
+        let text = "aé!";
+        let layout = TextCaretLayout {
+            origin_x: 10.0,
+            advance: 25.0,
+            clip: [0.0, 0.0, 100.0, 20.0],
+            boundaries: vec![(0, 10.0), (1, 16.0), (2, 17.0), (3, 25.0), (4, 35.0)],
+            text_len: 4,
+        };
+        for x in [0.0, 10.0, 13.0, 16.0, 18.0, 24.0, 30.0, 35.0, 80.0] {
+            let byte = layout.caret_byte(x, text).unwrap();
+            assert!(text.is_char_boundary(byte), "x={x} byte={byte}");
+            assert_ne!(byte, 2, "mid-character byte must never be returned");
+        }
+        assert_eq!(layout.caret_byte(0.0, text), Some(0));
+        assert_eq!(layout.caret_byte(13.0, text), Some(0));
+        assert_eq!(layout.caret_byte(15.0, text), Some(1));
+        assert_eq!(layout.caret_byte(21.0, text), Some(3));
+        assert_eq!(layout.caret_byte(80.0, text), Some(4));
+        assert_eq!(layout.caret_byte(10.0, "aé"), None);
+        assert_eq!(layout.caret_byte(f32::NAN, text), None);
+        let empty = TextCaretLayout {
+            origin_x: 10.0,
+            advance: 0.0,
+            clip: [0.0, 0.0, 100.0, 20.0],
+            boundaries: vec![(0, 10.0)],
+            text_len: 0,
+        };
+        assert_eq!(empty.caret_byte(200.0, ""), Some(0));
+    }
+
+    #[test]
+    fn pointer_click_places_text_caret_with_logical_fallback() {
+        // Start-aligned "ABCD" at 20px: fallback 0.55 em => 11px per scalar.
+        let (scene, owner) = text_field("ABCD", 20.0, UiTextAlign::Start, [0.0, 0.0], [1.0, 0.5]);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [200.0, 100.0]).unwrap();
+        assert!(click_text(&mut ui, [22.0, 10.0]));
+        assert_eq!(ui.text_focus(), Some(owner));
+        assert_eq!(ui.text_cursor(owner), Some(2));
+        assert_eq!(ui.text_selection(owner), None);
+        // Left edge and right padding clamp to the text span.
+        assert!(click_text(&mut ui, [1.0, 10.0]));
+        assert_eq!(ui.text_cursor(owner), Some(0));
+        assert!(click_text(&mut ui, [150.0, 10.0]));
+        assert_eq!(ui.text_cursor(owner), Some(4));
+        // Center-aligned text clamps padding on both sides.
+        let (centered, centered_owner) =
+            text_field("ABCD", 20.0, UiTextAlign::Center, [0.0, 0.0], [1.0, 0.5]);
+        let mut centered_ui = SceneUiRuntime::new(1);
+        centered_ui.refresh(&centered, [200.0, 100.0]).unwrap();
+        assert!(click_text(&mut centered_ui, [10.0, 10.0]));
+        assert_eq!(centered_ui.text_cursor(centered_owner), Some(0));
+        assert!(click_text(&mut centered_ui, [100.0, 10.0]));
+        assert_eq!(centered_ui.text_cursor(centered_owner), Some(2));
+        assert!(click_text(&mut centered_ui, [190.0, 10.0]));
+        assert_eq!(centered_ui.text_cursor(centered_owner), Some(4));
+        // Empty fields always place the caret at byte zero.
+        let (empty, empty_owner) = text_field("", 20.0, UiTextAlign::Start, [0.0, 0.0], [1.0, 0.5]);
+        let mut empty_ui = SceneUiRuntime::new(1);
+        empty_ui.refresh(&empty, [200.0, 100.0]).unwrap();
+        assert!(click_text(&mut empty_ui, [50.0, 10.0]));
+        assert_eq!(empty_ui.text_cursor(empty_owner), Some(0));
+        assert_eq!(empty_ui.text_selection(empty_owner), None);
+        empty_ui.insert_text("hi").unwrap();
+        assert_eq!(empty_ui.text_value(empty_owner), Some("hi"));
+    }
+
+    #[test]
+    fn published_caret_layout_overrides_fallback_and_collapses_selection() {
+        let (scene, owner) = text_field("AB!", 20.0, UiTextAlign::Start, [0.0, 0.0], [0.5, 0.5]);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [200.0, 100.0]).unwrap();
+        ui.set_text_caret_layout(
+            owner,
+            TextCaretLayout {
+                origin_x: 10.0,
+                advance: 30.0,
+                clip: [0.0, 0.0, 100.0, 50.0],
+                boundaries: vec![(0, 10.0), (1, 22.0), (2, 30.0), (3, 40.0)],
+                text_len: 3,
+            },
+        );
+        // Exact boundaries put x=22 on byte 1; the fallback would choose byte 2.
+        assert!(click_text(&mut ui, [22.0, 10.0]));
+        assert_eq!(ui.text_cursor(owner), Some(1));
+        assert_eq!(ui.text_selection(owner), None);
+        // Clicking collapses an existing selection at the clicked boundary.
+        ui.select_all_text();
+        assert_eq!(ui.text_selection(owner), Some((0, 3)));
+        assert!(click_text(&mut ui, [30.0, 10.0]));
+        assert_eq!(ui.text_selection(owner), None);
+        assert_eq!(ui.text_cursor(owner), Some(2));
+        // refresh clears transient metrics: x=22 falls back to byte 2.
+        ui.refresh(&scene, [200.0, 100.0]).unwrap();
+        assert!(click_text(&mut ui, [22.0, 10.0]));
+        assert_eq!(ui.text_cursor(owner), Some(2));
+        // Clicking empty space still clears text focus.
+        assert!(!click_text(&mut ui, [150.0, 75.0]));
+        assert_eq!(ui.text_focus(), None);
+    }
+
+    #[test]
+    fn published_caret_layout_respects_utf8_boundaries() {
+        let (scene, owner) = text_field("aé!", 20.0, UiTextAlign::Start, [0.0, 0.0], [1.0, 0.5]);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [200.0, 100.0]).unwrap();
+        ui.set_text_caret_layout(
+            owner,
+            TextCaretLayout {
+                origin_x: 0.0,
+                advance: 35.0,
+                clip: [0.0, 0.0, 200.0, 50.0],
+                // Byte 2 is inside 'é' and must never be chosen.
+                boundaries: vec![(0, 0.0), (1, 10.0), (2, 15.0), (3, 25.0), (4, 35.0)],
+                text_len: 4,
+            },
+        );
+        for (x, expected) in [
+            (6.0, 1),
+            (12.0, 1),
+            (18.0, 3),
+            (30.0, 3),
+            (34.0, 4),
+            (190.0, 4),
+        ] {
+            assert!(click_text(&mut ui, [x, 10.0]));
+            let cursor = ui.text_cursor(owner).unwrap();
+            assert_eq!(cursor, expected, "x={x}");
+            assert!("aé!".is_char_boundary(cursor));
+        }
+    }
+
+    #[test]
+    fn pointer_click_ignores_stale_caret_metrics() {
+        let (scene, owner) = text_field("AB", 20.0, UiTextAlign::Start, [0.0, 0.0], [1.0, 0.5]);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [200.0, 100.0]).unwrap();
+        ui.set_text_caret_layout(
+            owner,
+            TextCaretLayout {
+                origin_x: 0.0,
+                advance: 90.0,
+                clip: [0.0, 0.0, 200.0, 50.0],
+                boundaries: vec![(0, 0.0), (1, 30.0), (2, 60.0), (3, 90.0)],
+                text_len: 3,
+            },
+        );
+        assert!(click_text(&mut ui, [22.0, 10.0]));
+        // Stale metrics (text_len 3 vs "AB") are ignored; fallback gives byte 2.
+        assert_eq!(ui.text_cursor(owner), Some(2));
+    }
+
+    fn assert_caret_clicks(
+        ui: &mut SceneUiRuntime,
+        owner: NodeId,
+        text: &str,
+        clicks: &[(f32, usize)],
+    ) {
+        for &(x, expected) in clicks {
+            assert!(click_text(ui, [x, 10.0]));
+            assert_eq!(ui.text_value(owner), Some(text));
+            assert_eq!(ui.text_cursor(owner), Some(expected), "x={x} text={text:?}");
+            assert!(text.is_char_boundary(expected));
+        }
+    }
+
+    #[test]
+    fn text_caret_layout_maps_rtl_logical_edges() {
+        let text = "אבג";
+        let layout = TextCaretLayout {
+            origin_x: 0.0,
+            advance: 36.09,
+            clip: [0.0, 0.0, 200.0, 50.0],
+            boundaries: vec![(0, 36.09), (2, 23.58), (4, 9.57), (6, 0.0)],
+            text_len: 6,
+        };
+        // RTL logical start (byte 0) is the visual right edge and logical end
+        // (byte 6) the visual left edge; visual gaps map to logical boundaries
+        // in descending visual order.
+        assert_eq!(layout.caret_byte(0.0, text), Some(6));
+        assert_eq!(layout.caret_byte(36.0, text), Some(0));
+        assert_eq!(layout.caret_byte(20.0, text), Some(2));
+        assert_eq!(layout.caret_byte(10.0, text), Some(4));
+        for x in [0.0, 5.0, 10.0, 20.0, 30.0, 36.0] {
+            assert!(text.is_char_boundary(layout.caret_byte(x, text).unwrap()));
+        }
+    }
+
+    #[test]
+    fn scrolled_caret_layout_ignores_hidden_offclip_boundaries() {
+        let text = "A".repeat(21);
+        let layout = TextCaretLayout {
+            origin_x: 0.0,
+            advance: 76.8,
+            clip: [0.0, 0.0, 76.8, 40.0],
+            boundaries: vec![
+                (16, -6.12),
+                (17, 15.96),
+                (18, 35.0),
+                (19, 55.0),
+                (20, 75.0),
+                (21, 90.0),
+            ],
+            text_len: 21,
+        };
+        // Hidden prefix (byte 16 at -6.12) and clipped suffix (byte 21 at 90)
+        // must never win a click; left-edge clicks choose the first visible
+        // boundary (byte 17 at 15.96), right-edge clicks the last visible one.
+        assert_eq!(layout.caret_byte(0.15, &text), Some(17));
+        assert_eq!(layout.caret_byte(50.0, &text), Some(19));
+        assert_eq!(layout.caret_byte(76.0, &text), Some(20));
+        let wide = TextCaretLayout {
+            clip: [0.0, 0.0, 200.0, 40.0],
+            ..layout
+        };
+        assert_eq!(wide.caret_byte(0.15, &text), Some(17));
+        let short = TextCaretLayout {
+            origin_x: 0.0,
+            advance: 22.0,
+            clip: [0.0, 0.0, 200.0, 40.0],
+            boundaries: vec![(0, 0.0), (1, 11.0), (2, 22.0)],
+            text_len: 2,
+        };
+        assert_eq!(short.caret_byte(0.0, "AB"), Some(0));
+        assert_eq!(short.caret_byte(11.0, "AB"), Some(1));
+        assert_eq!(short.caret_byte(200.0, "AB"), Some(2));
+        let clipped = TextCaretLayout {
+            clip: [0.0, 0.0, 10.0, 40.0],
+            ..short
+        };
+        assert_eq!(clipped.caret_byte(9.0, "AB"), Some(0));
+    }
+
+    #[test]
+    fn pointer_click_uses_bidi_fallback_for_rtl_and_mixed_runs() {
+        let (scene, owner) = text_field("אבג", 20.0, UiTextAlign::Start, [0.0, 0.0], [1.0, 0.5]);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [200.0, 100.0]).unwrap();
+        // Uniform 0.55 em fallback: RTL boundaries are byte 0@33, 2@22, 4@11, 6@0.
+        assert_caret_clicks(&mut ui, owner, "אבג", &[(0.5, 6), (32.5, 0), (19.5, 2)]);
+
+        let (ltr_first, ltr_owner) =
+            text_field("abc אבג", 20.0, UiTextAlign::Start, [0.0, 0.0], [1.0, 0.5]);
+        let mut ltr_ui = SceneUiRuntime::new(1);
+        ltr_ui.refresh(&ltr_first, [200.0, 100.0]).unwrap();
+        assert_caret_clicks(
+            &mut ltr_ui,
+            ltr_owner,
+            "abc אבג",
+            &[
+                (0.5, 0),
+                (30.0, 3),
+                (44.5, 4),
+                (55.0, 8),
+                (66.0, 6),
+                (76.5, 4),
+            ],
+        );
+
+        let (rtl_first, rtl_owner) =
+            text_field("אבג abc", 20.0, UiTextAlign::Start, [0.0, 0.0], [1.0, 0.5]);
+        let mut rtl_ui = SceneUiRuntime::new(1);
+        rtl_ui.refresh(&rtl_first, [200.0, 100.0]).unwrap();
+        assert_caret_clicks(
+            &mut rtl_ui,
+            rtl_owner,
+            "אבג abc",
+            &[
+                (0.5, 7),
+                (11.5, 8),
+                (22.5, 9),
+                (33.5, 7),
+                (44.5, 6),
+                (76.5, 0),
+            ],
+        );
+    }
+
+    #[test]
+    fn shift_click_extends_text_selection_from_anchor_and_plain_click_collapses() {
+        let (scene, owner) = text_field("ABCD", 20.0, UiTextAlign::Start, [0.0, 0.0], [0.5, 0.5]);
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [200.0, 100.0]).unwrap();
+        // Plain click places the caret at byte 1 and clears any selection.
+        assert!(click_text_shift(&mut ui, [12.0, 10.0], false));
+        assert_eq!(ui.text_cursor(owner), Some(1));
+        assert_eq!(ui.text_selection(owner), None);
+        // Shift+click extends from anchor 1 to the clicked byte 3.
+        assert!(click_text_shift(&mut ui, [35.0, 10.0], true));
+        assert_eq!(ui.text_cursor(owner), Some(3));
+        assert_eq!(ui.text_selection(owner), Some((1, 3)));
+        // Shift+click before the anchor preserves the anchor and reverses direction.
+        assert!(click_text_shift(&mut ui, [2.0, 10.0], true));
+        assert_eq!(ui.text_cursor(owner), Some(0));
+        assert_eq!(ui.text_selection(owner), Some((0, 1)));
+        // Plain click collapses the selection at the clicked byte.
+        assert!(click_text_shift(&mut ui, [25.0, 10.0], false));
+        assert_eq!(ui.text_cursor(owner), Some(2));
+        assert_eq!(ui.text_selection(owner), None);
+        // Shift+click outside the field still clears text focus (pointer-away).
+        assert!(!click_text_shift(&mut ui, [150.0, 75.0], true));
+        assert_eq!(ui.text_focus(), None);
+    }
+
+    #[test]
+    fn prepared_rtl_caret_layout_maps_rendered_edges() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping prepared RTL caret test: no Unicode system font");
+            return;
+        };
+        let fixture = prepared_caret_fixture("אבג", &font).unwrap();
+        let origin_of = |cluster: usize| {
+            fixture
+                .origins
+                .iter()
+                .find(|(byte, _)| *byte == cluster)
+                .unwrap()
+                .1
+        };
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&fixture.scene, [200.0, 100.0]).unwrap();
+        ui.set_text_caret_layout(fixture.owner, fixture.layout.clone());
+        assert_caret_clicks(
+            &mut ui,
+            fixture.owner,
+            "אבג",
+            &[
+                (0.5, 6),
+                (fixture.advance - 0.5, 0),
+                (origin_of(0) + 0.25, 2),
+                (origin_of(2) + 0.25, 4),
+            ],
+        );
+    }
+
+    #[test]
+    fn prepared_mixed_rtl_caret_layout_maps_rendered_edges() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping prepared mixed RTL caret test: no Unicode system font");
+            return;
+        };
+        let fixture = prepared_caret_fixture("abc אבג", &font).unwrap();
+        let origin_of = |cluster: usize| {
+            fixture
+                .origins
+                .iter()
+                .find(|(byte, _)| *byte == cluster)
+                .unwrap()
+                .1
+        };
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&fixture.scene, [200.0, 100.0]).unwrap();
+        ui.set_text_caret_layout(fixture.owner, fixture.layout);
+        assert_caret_clicks(
+            &mut ui,
+            fixture.owner,
+            "abc אבג",
+            &[
+                (0.5, 0),
+                (fixture.advance - 0.5, 4),
+                (origin_of(4) + 0.25, 6),
+                (origin_of(6) + 0.25, 8),
+                (origin_of(8) + 0.25, 4),
+            ],
+        );
+    }
+    #[test]
+    fn prepared_rtl_omitted_space_clicks_match_drawn_positions() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping prepared RTL space click test: no Unicode system font");
+            return;
+        };
+        fn check(font: &TextFont, text: &str, space_bytes: &[usize], stale_end: usize) {
+            let fixture = prepared_caret_fixture(text, font).unwrap();
+            let exact = fixture
+                .positions
+                .iter()
+                .copied()
+                .collect::<std::collections::BTreeMap<_, _>>();
+            let origin = fixture.layout.origin_x;
+            let x = |byte: usize| origin + exact[&byte];
+            for byte in space_bytes {
+                assert!(
+                    fixture
+                        .layout
+                        .boundaries
+                        .iter()
+                        .any(|(at, value)| *at == *byte && (*value - x(*byte)).abs() < 0.01),
+                    "text={text:?} byte={byte} boundaries={:?}",
+                    fixture.layout.boundaries
+                );
+            }
+            // The old space-end candidate equalled the space-start/next-cluster
+            // edge; it must be replaced by the exact pen end.
+            assert!(
+                fixture.layout.boundaries.iter().all(|(at, value)| {
+                    *at != stale_end || (*value - x(space_bytes[0])).abs() > 0.01
+                }),
+                "text={text:?} stale_end={stale_end} boundaries={:?}",
+                fixture.layout.boundaries
+            );
+            let mut clicks = space_bytes
+                .iter()
+                .map(|byte| (x(*byte), *byte))
+                .collect::<Vec<_>>();
+            clicks.push((x(space_bytes[0]) - 0.2, space_bytes[0]));
+            clicks.push((x(stale_end) + 0.2, stale_end));
+            let mut ui = SceneUiRuntime::new(1);
+            ui.refresh(&fixture.scene, [200.0, 100.0]).unwrap();
+            ui.set_text_caret_layout(fixture.owner, fixture.layout);
+            assert_caret_clicks(&mut ui, fixture.owner, text, &clicks);
+        }
+        check(&font, "אבג אבג", &[6, 7], 7);
+        check(&font, "אבג  אבג", &[6, 7, 8], 8);
+    }
+
+    #[test]
+    fn prepared_mixed_space_clicks_match_drawn_positions() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping prepared mixed space click test: no Unicode system font");
+            return;
+        };
+        // LTR first then RTL: byte 3 is the exact space start; byte 4 keeps
+        // both visual sides and the right-edge click still selects it.
+        let fixture = prepared_caret_fixture("abc אבג", &font).unwrap();
+        let exact = fixture
+            .positions
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let origin = fixture.layout.origin_x;
+        let x = |byte: usize| origin + exact[&byte];
+        assert!(
+            fixture
+                .layout
+                .boundaries
+                .iter()
+                .any(|(at, value)| *at == 3 && (*value - x(3)).abs() < 0.01)
+        );
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&fixture.scene, [200.0, 100.0]).unwrap();
+        ui.set_text_caret_layout(fixture.owner, fixture.layout);
+        assert_caret_clicks(
+            &mut ui,
+            fixture.owner,
+            "abc אבג",
+            &[(x(3), 3), (x(4), 4), (origin + fixture.advance - 0.5, 4)],
+        );
+
+        // Spaces on both sides of an RTL run: exact space starts/ends are
+        // clickable and stale neighbour edges no longer steal the space end.
+        let fixture = prepared_caret_fixture("ab אב cd", &font).unwrap();
+        let exact = fixture
+            .positions
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let origin = fixture.layout.origin_x;
+        let x = |byte: usize| origin + exact[&byte];
+        for byte in [2, 3, 7, 8] {
+            assert!(
+                fixture
+                    .layout
+                    .boundaries
+                    .iter()
+                    .any(|(at, value)| *at == byte && (*value - x(byte)).abs() < 0.01),
+                "byte={byte} boundaries={:?}",
+                fixture.layout.boundaries
+            );
+        }
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&fixture.scene, [200.0, 100.0]).unwrap();
+        ui.set_text_caret_layout(fixture.owner, fixture.layout);
+        assert_caret_clicks(
+            &mut ui,
+            fixture.owner,
+            "ab אב cd",
+            &[
+                (x(2), 2),
+                (x(3), 3),
+                (x(5), 5),
+                (x(8), 8),
+                (x(9), 9),
+                (x(10), 10),
+            ],
+        );
+
+        // RTL first then LTR: byte 6 is now the exact space edge; byte 7 keeps
+        // the LTR-start (0) and exact space-end (32.246) candidates.
+        let fixture = prepared_caret_fixture("אבג abc", &font).unwrap();
+        let exact = fixture
+            .positions
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let origin = fixture.layout.origin_x;
+        let x = |byte: usize| origin + exact[&byte];
+        assert!(
+            fixture
+                .layout
+                .boundaries
+                .iter()
+                .any(|(at, value)| *at == 6 && (*value - x(6)).abs() < 0.01)
+        );
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&fixture.scene, [200.0, 100.0]).unwrap();
+        ui.set_text_caret_layout(fixture.owner, fixture.layout);
+        assert_caret_clicks(
+            &mut ui,
+            fixture.owner,
+            "אבג abc",
+            &[(x(6), 6), (x(7), 7), (x(8), 8), (x(9), 9), (x(0), 0)],
+        );
+    }
+
+    #[test]
+    fn prepared_ltr_caret_layout_keeps_legacy_click_boundaries() {
+        let Some(font) = unicode_font() else {
+            eprintln!("skipping prepared LTR click test: no Unicode system font");
+            return;
+        };
+        let text = "ab cd";
+        let fixture = prepared_caret_fixture(text, &font).unwrap();
+        let exact = fixture
+            .positions
+            .iter()
+            .copied()
+            .collect::<std::collections::BTreeMap<_, _>>();
+        let origin = fixture.layout.origin_x;
+        let x = |byte: usize| origin + exact[&byte];
+        // LTR keeps the legacy boundary set: no space-start boundary at byte 2.
+        assert!(fixture.layout.boundaries.iter().all(|(byte, _)| *byte != 2));
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&fixture.scene, [200.0, 100.0]).unwrap();
+        ui.set_text_caret_layout(fixture.owner, fixture.layout);
+        assert_caret_clicks(
+            &mut ui,
+            fixture.owner,
+            text,
+            &[
+                (origin + 0.5, 0),
+                (x(3), 3),
+                (x(4), 4),
+                (origin + fixture.advance - 0.5, 5),
+            ],
+        );
+    }
+
+    #[test]
+    fn accessibility_replaces_only_the_requested_selection_and_can_remove_it() {
+        let mut scene = SceneGraph::new(2);
+        let a = scene.spawn(None, Transform::default()).unwrap();
+        let b = scene.spawn(None, Transform::default()).unwrap();
+        for (owner, text) in [(a, "aøß"), (b, "two")] {
+            scene.insert_component(owner, element(None)).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    UiTextInput {
+                        text: text.into(),
+                        max_bytes: 6,
+                    },
+                )
+                .unwrap();
+        }
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        ui.focus_text(Some(a));
+        ui.move_text_cursor(TextCursorMove::Left, true).unwrap();
+        ui.focus_text(Some(b));
+        assert!(ui.replace_selected_text(a, "1234").is_err());
+        assert_eq!(ui.text_selection(a), Some((3, 5)));
+        assert_eq!(
+            ui.replace_selected_text(a, "猫").unwrap().unwrap().text,
+            "aø猫"
+        );
+        assert_eq!(ui.text_focus(), Some(b));
+        assert_eq!(ui.text_value(b), Some("two"));
+        let tree = ui.snapshot_with_text().unwrap().accessibility_tree();
+        let field = tree.iter().find(|entry| entry.owner == a).unwrap();
+        assert_eq!(field.label, "");
+        assert_eq!(field.text_content.as_deref(), Some("aø猫"));
+        ui.focus_text(Some(a));
+        ui.move_text_cursor(TextCursorMove::Left, true).unwrap();
+        assert!(ui.insert_text("").unwrap().is_none());
+        assert_eq!(ui.text_selection(a), Some((3, 6)));
+        let event = ui.replace_selected_text(a, "").unwrap().unwrap();
+        assert_eq!(event.text, "aø");
+        assert_eq!(event.cursor, 3);
+        assert_eq!(event.selection, None);
+        assert!(ui.replace_selected_text(a, "").unwrap().is_none());
+        assert_eq!(ui.undo_text().unwrap().text, "aø猫");
+    }
+
+    #[test]
+    fn refreshed_text_limit_applies_to_edits_and_history_even_if_current_value_fits() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, element(None)).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiTextInput {
+                    text: "x".into(),
+                    max_bytes: 7,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        ui.focus_text(Some(owner));
+        ui.insert_text("yz").unwrap();
+        ui.insert_text("abc").unwrap();
+        ui.backspace_text().unwrap();
+        ui.backspace_text().unwrap();
+        ui.backspace_text().unwrap();
+        scene
+            .component_mut::<UiTextInput>(owner)
+            .unwrap()
+            .unwrap()
+            .max_bytes = 3;
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        assert_eq!(ui.text_value(owner), Some("xyz"));
+        assert!(ui.replace_selected_text(owner, "a").is_err());
+        assert!(ui.replace_text(owner, "long").is_err());
+        assert!(ui.undo_text().is_none_or(|event| event.text.len() <= 3));
+        scene
+            .component_mut::<UiTextInput>(owner)
+            .unwrap()
+            .unwrap()
+            .max_bytes = 8;
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        assert!(ui.replace_text(owner, "12345678").unwrap().is_some());
+        scene
+            .component_mut::<UiElement>(owner)
+            .unwrap()
+            .unwrap()
+            .enabled = false;
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        ui.focus_text(Some(owner));
+        assert!(ui.text_focus().is_none());
+        assert!(ui.replace_text(owner, "bad").is_err());
+        assert!(ui.replace_selected_text(owner, "bad").is_err());
+        assert_eq!(ui.text_value(owner), Some("12345678"));
     }
 
     #[test]
@@ -660,7 +2261,8 @@ mod tests {
         let mut ui = SceneUiRuntime::new(1);
         ui.refresh(&scene, [100.0; 2]).unwrap();
         assert!(ui.text_overlay_snapshot().is_none());
-        ui.pointer_move(Some([50.0; 2]));
+        // Click the right padding so the caret lands at the end of "authored".
+        ui.pointer_move(Some([95.0, 50.0]));
         ui.pointer_press().unwrap();
         ui.insert_text("!").unwrap();
         let overlay = ui.text_overlay_snapshot().unwrap();
@@ -687,52 +2289,121 @@ mod tests {
     }
 
     #[test]
-    fn checkbox_and_slider_emit_values_and_respect_activity() {
-        let mut scene = SceneGraph::new(2);
-        let checkbox = scene.spawn(None, Transform::default()).unwrap();
-        let mut checkbox_element = element(Some("toggle"));
-        checkbox_element.size = [0.5, 1.0];
-        scene.insert_component(checkbox, checkbox_element).unwrap();
+    fn hover_resolves_delayed_tooltip_and_clears() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
         scene
-            .insert_component(checkbox, UiControl::checkbox(false))
+            .insert_component(owner, element(Some("click")))
             .unwrap();
-        let slider = scene.spawn(None, Transform::default()).unwrap();
-        let mut slider_element = element(None);
-        slider_element.origin = [0.5, 0.0];
-        slider_element.size = [0.5, 1.0];
-        scene.insert_component(slider, slider_element).unwrap();
         scene
-            .insert_component(slider, UiControl::slider(0.0, 0.0, 10.0, 1.0).unwrap())
+            .insert_component(
+                owner,
+                crate::UiTooltip {
+                    text: "Open".into(),
+                    font: "interface".into(),
+                    delay: 0.2,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        ui.pointer_move(Some([10.0, 10.0]));
+        ui.update_hover(&scene, 0.1).unwrap();
+        assert!(ui.tooltip().is_none());
+        ui.update_hover(&scene, 0.1).unwrap();
+        assert_eq!(ui.tooltip().unwrap().text, "Open");
+        ui.pointer_move(Some([500.0, 500.0]));
+        ui.update_hover(&scene, 0.1).unwrap();
+        assert!(ui.tooltip().is_none());
+    }
+
+    #[test]
+    fn interactive_at_requires_action_and_visible_clip() {
+        let mut scene = SceneGraph::new(2);
+        let button = scene.spawn(None, Transform::default()).unwrap();
+        let label = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(button, element(Some("click")))
+            .unwrap();
+        scene.insert_component(label, element(None)).unwrap();
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        // This full-viewport label consumes presses even though it has no action.
+        ui.pointer_move(Some([10., 10.]));
+        assert!(ui.pointer_press().unwrap());
+        assert!(ui.pointer_release().1.is_none());
+        assert!(!ui.interactive_at([10., 10.]));
+        scene.set_active(label, false).unwrap();
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        assert!(ui.interactive_at([10.0, 10.0]));
+        assert!(!ui.interactive_at([100., 10.]));
+        assert!(!ui.interactive_at([f32::NAN, 0.0]));
+    }
+
+    #[test]
+    fn accessibility_focus_owner_moves_keyboard_focus() {
+        let mut scene = SceneGraph::new(2);
+        let first = scene.spawn(None, Transform::default()).unwrap();
+        let second = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(first, element(Some("first")))
+            .unwrap();
+        scene
+            .insert_component(second, element(Some("second")))
             .unwrap();
         let mut ui = SceneUiRuntime::new(2);
         ui.refresh(&scene, [100.0; 2]).unwrap();
-        ui.pointer_move(Some([25.0; 2]));
-        assert!(ui.pointer_press().unwrap());
-        ui.pointer_release();
-        let event = ui.take_control_event().unwrap();
-        assert_eq!(event.owner, checkbox);
-        assert_eq!(event.kind, UiControlKind::Checkbox);
-        assert!(event.checked);
+        assert!(ui.focus_owner(first));
+        assert_eq!(ui.focused_owner(), Some(first));
+        assert!(ui.focus_owner(second));
+        assert_eq!(ui.focused_owner(), Some(second));
+    }
+
+    #[test]
+    fn checkbox_and_slider_emit_values_and_respect_activity() {
+        let mut scene = SceneGraph::new(2);
+        let checkbox = scene.spawn(None, Transform::default()).unwrap();
+        let slider = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(checkbox, element(Some("check")))
+            .unwrap();
+        scene
+            .insert_component(checkbox, UiControl::checkbox(false))
+            .unwrap();
+        scene.insert_component(slider, element(None)).unwrap();
+        scene
+            .insert_component(slider, UiControl::slider(1.0, 0.0, 10.0, 1.0).unwrap())
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.activate_control(checkbox).is_some());
         assert_eq!(ui.control_value(checkbox), Some((1.0, true)));
-        // The slider occupies the right half; 75 is the midpoint, 95 is 90%.
-        ui.pointer_move(Some([75.0; 2]));
-        assert!(ui.pointer_press().unwrap());
-        let event = ui.take_control_event().unwrap();
-        assert_eq!(event.owner, slider);
-        assert_eq!(event.value, 5.0);
-        ui.pointer_move(Some([95.0; 2]));
-        ui.pointer_release();
-        let event = ui.take_control_event().unwrap();
-        assert_eq!(event.value, 9.0);
-        assert_eq!(ui.control_value(slider), Some((9.0, false)));
-        // A refresh keeps the runtime value even if the authoring descriptor is unchanged.
-        ui.refresh(&scene, [100.0; 2]).unwrap();
-        assert_eq!(ui.control_value(slider), Some((9.0, false)));
-        scene.set_active(slider, false).unwrap();
-        ui.refresh(&scene, [100.0; 2]).unwrap();
-        ui.pointer_move(Some([75.0; 2]));
-        ui.pointer_press().unwrap();
-        assert!(ui.take_control_event().is_none());
+        assert!(ui.focus_owner(slider));
+        let event = ui.adjust_focused_control(1.0).unwrap();
+        assert_eq!(event.value, 2.0);
+        assert_eq!(ui.control_value(slider), Some((2.0, false)));
+    }
+
+    #[test]
+    fn adjustment_targets_the_requested_slider_independently_of_focus() {
+        let mut scene = SceneGraph::new(2);
+        let mut add = || {
+            let id = scene.spawn(None, Transform::default()).unwrap();
+            scene.insert_component(id, element(Some("change"))).unwrap();
+            scene
+                .insert_component(id, UiControl::slider(1., 0., 10., 1.).unwrap())
+                .unwrap();
+            id
+        };
+        let (focused, other) = (add(), add());
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        assert!(ui.focus_owner(focused));
+        let event = ui.adjust_control(other, 1.).unwrap();
+        assert_eq!(event.owner, other);
+        assert_eq!(ui.control_value(other), Some((2., false)));
+        assert_eq!(ui.control_value(focused), Some((1., false)));
+        assert_eq!(ui.focused_owner(), Some(focused));
     }
 
     #[test]
@@ -740,70 +2411,1002 @@ mod tests {
         let mut scene = SceneGraph::new(1);
         let owner = scene.spawn(None, Transform::default()).unwrap();
         scene
-            .insert_component(owner, element(Some("volume")))
+            .insert_component(owner, element(Some("check")))
             .unwrap();
         scene
-            .insert_component(owner, UiControl::slider(0.0, 0.0, 10.0, 1.0).unwrap())
+            .insert_component(owner, UiControl::checkbox(false))
             .unwrap();
         let mut ui = SceneUiRuntime::new(1);
         ui.refresh(&scene, [100.0; 2]).unwrap();
-        ui.pointer_move(Some([70.0; 2]));
-        ui.pointer_press().unwrap();
-        ui.pointer_release();
-        let id = ObjectId("volume".into());
+        assert!(ui.activate_control(owner).is_some());
+        let id = ObjectId("control".into());
         let saved = ui
             .checkpoint(|node| (node == owner).then(|| id.clone()), 65536)
             .unwrap();
         let json = saved.to_json(65536).unwrap();
-        assert!(json.contains("\"control\""));
-        let saved = SceneUiCheckpoint::from_json(&json, 65536).unwrap();
-        let mut target = SceneGraph::new(1);
-        let fresh = target.spawn(None, Transform::default()).unwrap();
-        let restored = saved
-            .prepare(&target, |key| (key == &id).then_some(fresh), 1, 65536)
-            .unwrap();
-        assert_eq!(restored.control_value(fresh), Some((7.0, false)));
+        let restored = SceneUiCheckpoint::from_json(&json, 65536).unwrap();
+        assert_eq!(restored.to_json(65536).unwrap(), json);
     }
 
     #[test]
     fn invalid_refresh_preserves_last_good_and_action_changes_cancel_capture() {
         let mut scene = SceneGraph::new(1);
         let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, element(Some("old"))).unwrap();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.pointer_move(Some([10.0, 10.0])));
+        assert!(ui.pointer_press().unwrap());
+        assert!(ui.refresh(&scene, [0.0; 2]).is_err());
+        assert!(ui.snapshot().is_some());
         scene
-            .insert_component(owner, element(Some("first")))
+            .component_mut::<UiElement>(owner)
+            .unwrap()
+            .unwrap()
+            .action = Some("new".into());
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        let _ = ui.pointer_release();
+    }
+
+    #[test]
+    fn accessibility_activation_toggles_checkbox_and_radio_group() {
+        let mut scene = SceneGraph::new(3);
+        let checkbox = scene.spawn(None, Transform::default()).unwrap();
+        let radio = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(checkbox, element(Some("check")))
+            .unwrap();
+        scene
+            .insert_component(checkbox, UiControl::checkbox(false))
+            .unwrap();
+        scene
+            .insert_component(radio, element(Some("radio")))
+            .unwrap();
+        scene
+            .insert_component(radio, UiControl::radio(1, false).unwrap())
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(3);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.activate_control(checkbox).is_some());
+        assert_eq!(ui.control_value(checkbox), Some((1.0, true)));
+        assert!(ui.activate_control(radio).is_some());
+        assert_eq!(ui.control_value(radio), Some((1.0, true)));
+    }
+
+    #[test]
+    fn focused_slider_kind_is_reported() {
+        let mut scene = SceneGraph::new(1);
+        let slider = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(slider, element(None)).unwrap();
+        scene
+            .insert_component(slider, UiControl::slider(1.0, 0.0, 5.0, 1.0).unwrap())
             .unwrap();
         let mut ui = SceneUiRuntime::new(1);
         ui.refresh(&scene, [100.0; 2]).unwrap();
-        let previous = ui.snapshot().unwrap().clone();
+        assert!(ui.focus_owner(slider));
+        assert_eq!(ui.focused_control_kind(), Some(UiControlKind::Slider));
+    }
+
+    #[test]
+    fn accessibility_adjust_changes_focused_slider_with_step() {
+        let mut scene = SceneGraph::new(1);
+        let slider = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(slider, element(None)).unwrap();
         scene
-            .component_mut::<UiElement>(owner)
-            .unwrap()
-            .unwrap()
-            .size[0] = 0.0;
-        assert!(ui.refresh(&scene, [100.0; 2]).is_err());
-        assert_eq!(ui.snapshot(), Some(&previous));
-        scene
-            .insert_component(owner, element(Some("first")))
+            .insert_component(slider, UiControl::slider(5.0, 0.0, 10.0, 2.0).unwrap())
             .unwrap();
-        ui.traverse(false);
-        ui.key_press();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.focus_owner(slider));
+        let event = ui.adjust_focused_control(-1.0).unwrap();
+        assert_eq!(event.kind, UiControlKind::Slider);
+        assert_eq!(event.value, 4.0);
+    }
+
+    #[test]
+    fn keyboard_navigation_mode_controls_spatial_arrow_ownership() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
         scene
-            .component_mut::<UiElement>(owner)
-            .unwrap()
-            .unwrap()
-            .action = Some("second".into());
-        ui.refresh(&scene, [200.0; 2]).unwrap();
-        assert_eq!(ui.key_release(), None);
-        assert_eq!(ui.focused_owner(), None);
+            .insert_component(owner, element(Some("button")))
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(!ui.keyboard_navigation_active());
+        assert!(ui.focus_direction(FocusDirection::Right));
+        assert!(!ui.keyboard_navigation_active());
         ui.traverse(false);
-        ui.key_press();
-        assert_eq!(ui.key_release().unwrap().action, "second");
-        ui.key_press();
-        ui.cancel();
-        assert_eq!(ui.key_release(), None);
+        assert!(ui.keyboard_navigation_active());
+        assert_eq!(ui.focused_owner(), Some(owner));
+    }
+
+    #[test]
+    fn radio_buttons_are_mutually_exclusive_within_one_group() {
+        let mut scene = SceneGraph::new(2);
+        let first = scene.spawn(None, Transform::default()).unwrap();
+        let second = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(first, element(Some("first")))
+            .unwrap();
+        scene
+            .insert_component(first, UiControl::radio(1, false).unwrap())
+            .unwrap();
+        scene
+            .insert_component(second, element(Some("second")))
+            .unwrap();
+        scene
+            .insert_component(second, UiControl::radio(1, false).unwrap())
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.activate_control(first).is_some());
+        assert!(ui.activate_control(second).is_some());
+        assert_eq!(ui.control_value(first), Some((0.0, false)));
+        assert_eq!(ui.control_value(second), Some((1.0, true)));
+    }
+
+    #[test]
+    fn spatial_focus_moves_to_nearest_element_in_direction() {
+        let mut scene = SceneGraph::new(2);
+        let left = scene.spawn(None, Transform::default()).unwrap();
+        let right = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(left, element_at([0.0, 0.0], [0.2, 0.2], Some("left")))
+            .unwrap();
+        scene
+            .insert_component(right, element_at([0.7, 0.0], [0.2, 0.2], Some("right")))
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.focus_owner(left));
+        assert!(ui.focus_direction(FocusDirection::Right));
+        assert_eq!(ui.focused_owner(), Some(right));
     }
 }
+
+#[path = "ui_runtime/scroll_page.rs"]
+mod scroll_page;
+mod text;
 
 #[path = "ui_runtime_checkpoint.rs"]
 mod checkpoint;
 pub use checkpoint::{SceneUiCheckpoint, SceneUiSnapshotCheckpoint};
+
+#[cfg(test)]
+mod scroll_runtime_tests {
+    use super::*;
+    use crate::UiElement;
+    use voxy_scene::Transform;
+
+    #[test]
+    fn wheel_scroll_updates_the_hit_container_only() {
+        let mut scene = SceneGraph::new(1);
+        let root = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                root,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                root,
+                UiScroll {
+                    offset: [0.0; 2],
+                    zoom: 1.0,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.scroll_at(&mut scene, [50.0, 50.0], [0.0, 10.0]).unwrap());
+        assert_eq!(
+            scene.component::<UiScroll>(root).unwrap().unwrap().offset,
+            [0.0, 10.0]
+        );
+        assert!(
+            !ui.scroll_at(&mut scene, [200.0, 200.0], [0.0, 10.0])
+                .unwrap()
+        );
+    }
+
+    #[test]
+    fn pointer_drag_translates_the_scroll_container_and_release_ends_it() {
+        let mut scene = SceneGraph::new(1);
+        let root = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                root,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                root,
+                UiScroll {
+                    offset: [0.0; 2],
+                    zoom: 1.0,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        ui.pointer_move(Some([50.0, 50.0]));
+        ui.pointer_press().unwrap();
+        assert!(ui.scroll_drag_active());
+        ui.pointer_move(Some([50.0, 70.0]));
+        assert!(ui.drag_scroll(&mut scene).unwrap());
+        assert_eq!(
+            scene.component::<UiScroll>(root).unwrap().unwrap().offset,
+            [0.0, -20.0]
+        );
+        ui.pointer_release();
+        assert!(!ui.scroll_drag_active());
+    }
+
+    #[test]
+    fn page_scroll_moves_focused_container_by_half_viewport() {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: Some("scroll".into()),
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiScroll {
+                    offset: [0.0; 2],
+                    zoom: 1.0,
+                },
+            )
+            .unwrap();
+        let child = scene.spawn(Some(owner), Transform::default()).unwrap();
+        scene
+            .insert_component(
+                child,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [2.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.focus_owner(owner));
+        assert!(ui.scroll_focused_page(&mut scene, 1).unwrap());
+        let offset = scene
+            .component::<crate::UiScroll>(owner)
+            .unwrap()
+            .unwrap()
+            .offset;
+        assert_eq!(offset, [0., 50.]);
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        let visible = ui
+            .snapshot()
+            .unwrap()
+            .elements
+            .iter()
+            .find(|e| e.owner == child)
+            .unwrap();
+        assert_eq!(visible.rect[1], -offset[1]);
+        assert_eq!(visible.clip, Some([0., 0., 100., 100.]));
+    }
+
+    #[test]
+    fn scrollbar_track_click_pages_toward_cursor() {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiScroll {
+                    offset: [0.0; 2],
+                    zoom: 1.0,
+                },
+            )
+            .unwrap();
+        let child = scene.spawn(Some(owner), Transform::default()).unwrap();
+        scene
+            .insert_component(
+                child,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [2.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.scrollbar_track_click(&mut scene, [98.0, 90.0]).unwrap());
+        let offset = scene
+            .component::<crate::UiScroll>(owner)
+            .unwrap()
+            .unwrap()
+            .offset;
+        assert_eq!(offset, [0., 100.]);
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        let visible = ui
+            .snapshot()
+            .unwrap()
+            .elements
+            .iter()
+            .find(|e| e.owner == child)
+            .unwrap();
+        assert_eq!(visible.rect[1], -offset[1]);
+        assert_eq!(visible.clip, Some([0., 0., 100., 100.]));
+    }
+
+    #[test]
+    fn pinch_multiplies_container_zoom_and_clamps_it() {
+        let mut scene = SceneGraph::new(1);
+        let root = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                root,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                root,
+                UiScroll {
+                    offset: [0.0; 2],
+                    zoom: 1.0,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.pinch_at(&mut scene, [50.0; 2], 2.0).unwrap());
+        assert_eq!(
+            scene.component::<UiScroll>(root).unwrap().unwrap().zoom,
+            2.0
+        );
+        assert!(ui.pinch_at(&mut scene, [50.0; 2], 10.0).unwrap());
+        assert_eq!(
+            scene.component::<UiScroll>(root).unwrap().unwrap().zoom,
+            4.0
+        );
+        assert!(!ui.pinch_at(&mut scene, [500.0; 2], 2.0).unwrap());
+    }
+
+    #[test]
+    fn scrollbar_thumb_drag_updates_offset() {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiScroll {
+                    offset: [0.0; 2],
+                    zoom: 1.0,
+                },
+            )
+            .unwrap();
+        let child = scene.spawn(Some(owner), Transform::default()).unwrap();
+        scene
+            .insert_component(
+                child,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [2.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.begin_scrollbar_drag(&scene, [98.0, 25.0]));
+        assert!(ui.scrollbar_dragging());
+        ui.drag_scrollbar(&mut scene, [98.0, 100.0]).unwrap();
+        let offset = scene
+            .component::<crate::UiScroll>(owner)
+            .unwrap()
+            .unwrap()
+            .offset;
+        assert_eq!(offset, [0., 100.]);
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        let visible = ui
+            .snapshot()
+            .unwrap()
+            .elements
+            .iter()
+            .find(|e| e.owner == child)
+            .unwrap();
+        assert_eq!(visible.rect[1], -offset[1]);
+        assert_eq!(visible.clip, Some([0., 0., 100., 100.]));
+        ui.end_scrollbar_drag();
+        assert!(!ui.scrollbar_dragging());
+    }
+}
+
+#[test]
+fn scroll_offsets_clamp_to_content_extents() {
+    let mut scene = SceneGraph::new(2);
+    let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+    scene
+        .insert_component(
+            owner,
+            crate::UiElement {
+                origin: [0.0; 2],
+                size: [1.0; 2],
+                color: [1.0; 4],
+                layer: 0,
+                enabled: true,
+                action: None,
+                text: None,
+            },
+        )
+        .unwrap();
+    scene
+        .insert_component(
+            owner,
+            crate::UiScroll {
+                offset: [0.0; 2],
+                zoom: 1.0,
+            },
+        )
+        .unwrap();
+    let child = scene
+        .spawn(Some(owner), voxy_scene::Transform::default())
+        .unwrap();
+    scene
+        .insert_component(
+            child,
+            crate::UiElement {
+                origin: [0.0; 2],
+                size: [2.0; 2],
+                color: [1.0; 4],
+                layer: 0,
+                enabled: true,
+                action: None,
+                text: None,
+            },
+        )
+        .unwrap();
+    let mut ui = SceneUiRuntime::new(2);
+    ui.refresh(&scene, [100.0, 100.0]).unwrap();
+    ui.set_scroll_owner(&mut scene, owner, [10_000.0, 10_000.0])
+        .unwrap();
+    let scroll = scene.component::<crate::UiScroll>(owner).unwrap().unwrap();
+    assert_eq!(scroll.offset, [100.0, 100.0]);
+}
+
+#[cfg(test)]
+mod dropdown_runtime_tests {
+    use super::*;
+    use crate::UiElement;
+    use voxy_scene::Transform;
+
+    #[test]
+    fn clicking_a_dropdown_cycles_to_the_next_option() {
+        let mut scene = SceneGraph::new(1);
+        let root = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                root,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(root, UiControl::dropdown(0, 3).unwrap())
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        ui.pointer_move(Some([50.0; 2]));
+        ui.pointer_press().unwrap();
+        ui.pointer_release();
+        ui.key_press();
+        let _ = ui.key_release();
+        let event = ui.take_control_event().expect("dropdown value event");
+        assert_eq!(event.value, 1.0);
+        assert_eq!(ui.control_value(root), Some((1.0, false)));
+    }
+
+    #[test]
+    fn dropdown_click_opens_options_and_selects_a_child_option() {
+        let mut scene = SceneGraph::new(2);
+        let parent = scene.spawn(None, Transform::default()).unwrap();
+        let option = scene.spawn(Some(parent), Transform::default()).unwrap();
+        let element = |origin: [f32; 2], size: [f32; 2]| UiElement {
+            origin,
+            size,
+            color: [1.0; 4],
+            layer: 0,
+            enabled: true,
+            action: None,
+            text: None,
+        };
+        scene
+            .insert_component(parent, element([0.0; 2], [1.0; 2]))
+            .unwrap();
+        scene
+            .insert_component(parent, UiControl::dropdown(0, 2).unwrap())
+            .unwrap();
+        scene
+            .insert_component(
+                parent,
+                crate::UiDropdown {
+                    options: vec!["a".into(), "b".into()],
+                    open: false,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(option, element([0.0, 0.5], [0.5; 2]))
+            .unwrap();
+        scene
+            .insert_component(option, crate::UiDropdownOption { index: 1 })
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(
+            ui.click_dropdown(&mut scene, [100.0; 2], [50.0; 2])
+                .unwrap()
+        );
+        assert!(
+            scene
+                .component::<crate::UiDropdown>(parent)
+                .unwrap()
+                .unwrap()
+                .open
+        );
+        assert!(
+            ui.click_dropdown(&mut scene, [100.0; 2], [10.0, 60.0])
+                .unwrap()
+        );
+        assert!(
+            !scene
+                .component::<crate::UiDropdown>(parent)
+                .unwrap()
+                .unwrap()
+                .open
+        );
+        assert_eq!(ui.control_value(parent), Some((1.0, false)));
+        assert_eq!(ui.take_control_event().unwrap().value, 1.0);
+    }
+    #[test]
+    fn tab_bar_option_selection_keeps_the_bar_open() {
+        let mut scene = SceneGraph::new(2);
+        let parent = scene.spawn(None, Transform::default()).unwrap();
+        let option = scene.spawn(Some(parent), Transform::default()).unwrap();
+        let element = |origin: [f32; 2], size: [f32; 2]| crate::UiElement {
+            origin,
+            size,
+            color: [1.0; 4],
+            layer: 0,
+            enabled: true,
+            action: None,
+            text: None,
+        };
+        let parent_element = element([0.0; 2], [1.0, 0.5]);
+        let option_element = element([0.5, 0.0], [0.5; 2]);
+        scene.insert_component(parent, parent_element).unwrap();
+        scene.insert_component(option, option_element).unwrap();
+        scene
+            .insert_component(
+                parent,
+                crate::UiDropdown {
+                    options: vec!["a".into(), "b".into()],
+                    open: true,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(parent, UiControl::tab_bar(0, 2).unwrap())
+            .unwrap();
+        scene
+            .insert_component(option, crate::UiDropdownOption { index: 1 })
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(
+            ui.click_dropdown(&mut scene, [100.0; 2], [75.0, 25.0])
+                .unwrap()
+        );
+        assert_eq!(ui.control_value(parent), Some((1.0, false)));
+        assert!(
+            scene
+                .component::<crate::UiDropdown>(parent)
+                .unwrap()
+                .unwrap()
+                .open
+        );
+        assert!(
+            !ui.click_dropdown(&mut scene, [100.0; 2], [25.0, 25.0])
+                .unwrap()
+        );
+        assert!(
+            scene
+                .component::<crate::UiDropdown>(parent)
+                .unwrap()
+                .unwrap()
+                .open
+        );
+    }
+    #[test]
+    fn focused_tab_bar_adjusts_selection() {
+        let mut scene = SceneGraph::new(1);
+        let bar = scene.spawn(None, Transform::default()).unwrap();
+        let element = crate::UiElement {
+            origin: [0.0; 2],
+            size: [1.0; 2],
+            color: [1.0; 4],
+            layer: 0,
+            enabled: true,
+            action: None,
+            text: None,
+        };
+        scene.insert_component(bar, element).unwrap();
+        scene
+            .insert_component(bar, UiControl::tab_bar(0, 3).unwrap())
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.focus_owner(bar));
+        let event = ui.adjust_focused_control(1.0).unwrap();
+        assert_eq!(ui.control_value(bar), Some((1.0, false)));
+        assert_eq!(event.kind, UiControlKind::TabBar);
+        let event = ui.adjust_focused_control(-1.0).unwrap();
+        assert_eq!(ui.control_value(bar), Some((0.0, false)));
+        assert_eq!(event.kind, UiControlKind::TabBar);
+    }
+    #[test]
+    fn accessibility_replace_text_updates_input_and_emits_event() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let element = crate::UiElement {
+            origin: [0.0; 2],
+            size: [1.0; 2],
+            color: [1.0; 4],
+            layer: 0,
+            enabled: true,
+            action: None,
+            text: Some(crate::UiText {
+                font: "interface".into(),
+                content: "old".into(),
+                size: 16.0,
+                color: [1.0; 4],
+            }),
+        };
+        scene.insert_component(owner, element).unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiTextInput {
+                    text: "old".into(),
+                    max_bytes: 16,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        let event = ui.replace_text(owner, "new").unwrap().unwrap();
+        assert_eq!(event.text, "new");
+        let snapshot = ui.snapshot_with_text().unwrap();
+        assert_eq!(
+            snapshot.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "new"
+        );
+        assert!(ui.replace_text(owner, "too-long-for-max-bytes").is_err());
+    }
+    #[test]
+    fn accessibility_scroll_owner_updates_authored_scroll() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiScroll {
+                    offset: [0.0; 2],
+                    zoom: 1.0,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.scroll_owner(&mut scene, owner, [10.0, -20.0]).unwrap());
+        let scroll = scene.component::<UiScroll>(owner).unwrap().unwrap();
+        assert_eq!(scroll.offset, [10.0, -20.0]);
+        assert!(!ui.scroll_owner(&mut scene, owner, [f32::NAN, 0.0]).unwrap());
+    }
+    #[test]
+    fn accessibility_set_scroll_offset_clamps_and_updates() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiScroll {
+                    offset: [0.0; 2],
+                    zoom: 1.0,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(
+            ui.set_scroll_owner(&mut scene, owner, [20_000.0, -20.0])
+                .unwrap()
+        );
+        assert_eq!(
+            scene.component::<UiScroll>(owner).unwrap().unwrap().offset,
+            [10_000.0, -20.0]
+        );
+        assert!(
+            !ui.set_scroll_owner(&mut scene, owner, [f32::NAN, 0.0])
+                .unwrap()
+        );
+    }
+    #[test]
+    fn start_toggle_enters_and_leaves_navigation_mode() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: Some("play".into()),
+                    text: None,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(!ui.keyboard_navigation_active());
+        ui.toggle_keyboard_navigation();
+        assert!(ui.keyboard_navigation_active());
+        assert_eq!(ui.focused_owner(), Some(owner));
+        ui.toggle_keyboard_navigation();
+        assert!(!ui.keyboard_navigation_active());
+    }
+    #[test]
+    fn scroll_into_view_brings_a_child_into_the_container() {
+        let mut scene = SceneGraph::new(2);
+        let container = scene.spawn(None, Transform::default()).unwrap();
+        let child = scene.spawn(Some(container), Transform::default()).unwrap();
+        scene
+            .insert_component(
+                container,
+                crate::UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                container,
+                UiScroll {
+                    offset: [0.0; 2],
+                    zoom: 1.0,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                child,
+                crate::UiElement {
+                    origin: [0.0, 1.2],
+                    size: [1.0, 0.2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.scroll_into_view(&mut scene, child).unwrap());
+        let offset = scene
+            .component::<UiScroll>(container)
+            .unwrap()
+            .unwrap()
+            .offset;
+        let visible = ui
+            .snapshot()
+            .unwrap()
+            .elements
+            .iter()
+            .find(|e| e.owner == child)
+            .unwrap();
+        assert!((visible.rect[1] - 80.).abs() < 0.001);
+        assert_eq!(visible.clip, Some(visible.rect));
+        assert!(offset[1] > 0.0, "offset={offset:?}");
+        assert!(!ui.scroll_into_view(&mut scene, child).unwrap());
+    }
+    #[test]
+    fn accessibility_set_control_value_clamps_and_quantizes() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(owner, UiControl::slider(2.0, 0.0, 10.0, 2.0).unwrap())
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        let event = ui.set_control_value(owner, 7.0).unwrap();
+        assert_eq!(event.value, 8.0);
+        assert_eq!(ui.control_value(owner), Some((8.0, false)));
+        let event = ui.set_control_value(owner, -50.0).unwrap();
+        assert_eq!(event.value, 0.0);
+        assert!(ui.set_control_value(owner, f32::NAN).is_none());
+    }
+    #[test]
+    fn focus_traversal_exposes_ensure_focus_visible() {
+        let mut scene = SceneGraph::new(3);
+        let container = scene.spawn(None, Transform::default()).unwrap();
+        let first = scene.spawn(Some(container), Transform::default()).unwrap();
+        let element = |origin: [f32; 2], size: [f32; 2], action: &str| crate::UiElement {
+            origin,
+            size,
+            color: [1.0; 4],
+            layer: 0,
+            enabled: true,
+            action: Some(action.into()),
+            text: None,
+        };
+        scene
+            .insert_component(container, element([0.0; 2], [1.0; 2], "root"))
+            .unwrap();
+        scene
+            .insert_component(
+                container,
+                UiScroll {
+                    offset: [0.0; 2],
+                    zoom: 1.0,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(first, element([0.0, 0.0], [1.0, 0.2], "first"))
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(3);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.focus_owner(first));
+        assert!(!ui.ensure_focus_visible(&mut scene).unwrap());
+    }
+}

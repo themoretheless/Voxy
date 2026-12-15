@@ -228,7 +228,7 @@ impl ArchiveWorldRayFrame {
                             p.resolve_query(kind * self.tiles.len() + index),
                         )
                     }),
-                    (single_region && encoded_regions == 0).then_some((device, queue)),
+                    (single_region && encoded_regions == 0).then_some((device, queue, frame)),
                 );
                 encoded_regions += 1;
                 if batch_metal && encoded_regions % regions_per_submission == 0 {
@@ -336,6 +336,40 @@ pub(crate) struct ArchiveWorldRayRegion {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn visibility_summary_counts_only_full_retry_reasons() {
+        let mut records = Vec::new();
+        for (state, cause, unknown) in [
+            (4_u32, 1_u32, 0_u32),
+            (4, 2, 0),
+            (4, 3, 2),
+            (4, 3, 0),
+            (6, 3, 1),
+        ] {
+            let mut row = [0_u8; 80];
+            row[0..4].copy_from_slice(&state.to_le_bytes());
+            row[4..8].copy_from_slice(&cause.to_le_bytes());
+            row[12..16].copy_from_slice(&unknown.to_le_bytes());
+            records.extend(row);
+        }
+        let result = visibility_summary(&records).unwrap();
+        assert_eq!(result["records"], 5);
+        assert_eq!(result["states"][4], 4);
+        assert_eq!(result["invalid_ray_or_box"], 1);
+        assert_eq!(result["traversal_guard"], 1);
+        assert_eq!(result["candidate_overflow"], 2);
+        assert_eq!(result["overflow_with_unknown_hit"], 1);
+        assert!(visibility_summary(&records[1..]).is_err());
+    }
+
+    #[test]
+    fn input_capture_is_once_unless_a_template_was_selected() {
+        let path = |name: &str, frame| super::input_capture_path(name.into(), frame);
+        assert_eq!(path("input.bin", 1).unwrap(), "input.bin");
+        assert_eq!(path("input.bin", 2), None);
+        assert_eq!(path("rays-{frame}.bin", 2).unwrap(), "rays-2.bin");
+    }
+
     #[test]
     fn full_frame_partition_covers_each_pixel_once_and_preserves_partial_edges() {
         for (size, tile, capacity) in [
@@ -857,10 +891,25 @@ impl ArchiveWorldRayRegion {
         (begin, end): (Option<u32>, Option<u32>),
         consumer_pair: Option<(&consumer_pair::ConsumerPair, usize)>,
         profile: Option<(&wgpu::QuerySet, u32, u32, Option<u32>)>,
-        first_region_trace: Option<(&wgpu::Device, &wgpu::Queue)>,
+        first_region_trace: Option<(&wgpu::Device, &wgpu::Queue, u64)>,
     ) {
         let trace_stage = |encoder: &mut wgpu::CommandEncoder, stage| {
-            if let Some((device, queue)) = first_region_trace {
+            if let Some((device, queue, _)) = first_region_trace {
+                let visibility = (stage == "visibility"
+                    && self.job.traversal_work_stats_buffer().is_some())
+                .then(|| {
+                    // Work stats exclude UV. A position tail, if present, follows
+                    // the contiguous 20-word primary records. Bound staging at 10 MiB.
+                    let size = u64::from(self.producer.count().min(131_072)) * 80;
+                    let read = device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("first region visibility routing"),
+                        size,
+                        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                        mapped_at_creation: false,
+                    });
+                    encoder.copy_buffer_to_buffer(self.job.output(), 0, &read, 0, size);
+                    read
+                });
                 let next = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("archive world-ray diagnostic stage"),
                 });
@@ -881,6 +930,9 @@ impl ArchiveWorldRayRegion {
                 let submitted = std::time::Instant::now();
                 queue.submit([std::mem::replace(encoder, next).finish()]);
                 eprintln!("STREET WORLD first_region submitted_stage={stage}");
+                if let Some(read) = visibility {
+                    trace_visibility(read);
+                }
                 if let Some(read) = traversal_stats {
                     let mapped = read.clone();
                     read.slice(..).map_async(wgpu::MapMode::Read, move |result| {
@@ -986,13 +1038,14 @@ impl ArchiveWorldRayRegion {
             pass.dispatch_workgroups(self.extent[0].div_ceil(8), self.extent[1].div_ceil(8), 1);
         }
         trace_stage(encoder, "ray_generation");
-        if let Some((device, queue)) = first_region_trace
+        if let Some((device, queue, frame)) = first_region_trace
             && let Some(path) = std::env::var_os("VOXY_STREET_WORLD_RAY_INPUT_CAPTURE")
+            && let Some(path) = input_capture_path(path, frame)
             && let Err(error) = capture_world_ray_input(device, queue, self.job.input(), &path)
         {
             eprintln!("STREET WORLD first_region input capture failed: {error}");
         }
-        if let Some((device, _)) = first_region_trace
+        if let Some((device, _, _)) = first_region_trace
             && let Some(path) = std::env::var_os("VOXY_STREET_WORLD_RAY_INPUT_REPLAY")
         {
             use wgpu::util::DeviceExt as _;
@@ -1064,6 +1117,71 @@ impl ArchiveWorldRayRegion {
             pair.compare(encoder, self.views[2].texture(), index);
         }
     }
+}
+
+// Same 20-word primary records as world_visibility_fast.wgsl. The diagnostic
+// causes are private state-4 payloads, overwritten before normal resolution.
+fn visibility_summary(bytes: &[u8]) -> Result<serde_json::Value, &'static str> {
+    if !bytes.len().is_multiple_of(80) {
+        return Err("truncated visibility record");
+    }
+    let mut states = [0_u32; 8];
+    let mut causes = [0_u32; 4];
+    let mut overflow_with_unknown_hit = 0_u32;
+    for record in bytes.chunks_exact(80) {
+        let word = |offset| u32::from_le_bytes(record[offset..offset + 4].try_into().unwrap());
+        let state = word(0) as usize;
+        *states.get_mut(state).ok_or("invalid visibility state")? += 1;
+        if state == 4 {
+            let cause = word(4) as usize;
+            *causes.get_mut(cause).ok_or("invalid visibility route")? += 1;
+            if cause == 3 && word(12) > 0 {
+                overflow_with_unknown_hit += 1;
+            }
+        }
+    }
+    Ok(serde_json::json!({
+        "records": bytes.len() / 80,
+        "states": states,
+        "unclassified": causes[0],
+        "invalid_ray_or_box": causes[1],
+        "traversal_guard": causes[2],
+        "candidate_overflow": causes[3],
+        "overflow_with_unknown_hit": overflow_with_unknown_hit,
+    }))
+}
+
+fn trace_visibility(read: wgpu::Buffer) {
+    let mapped = read.clone();
+    read.slice(..)
+        .map_async(wgpu::MapMode::Read, move |result| {
+            let result = result.map_err(|e| e.to_string()).and_then(|()| {
+                let summary = mapped
+                    .slice(..)
+                    .get_mapped_range()
+                    .map_err(|e| e.to_string())
+                    .and_then(|bytes| visibility_summary(&bytes).map_err(str::to_owned));
+                mapped.unmap();
+                summary
+            });
+            match result {
+                Ok(summary) => eprintln!("STREET WORLD first_region visibility={summary}"),
+                Err(error) => {
+                    eprintln!("STREET WORLD first_region visibility routing unavailable: {error}");
+                }
+            }
+        });
+}
+
+// A literal captures just the first input. An explicit template collects
+// distinct frames without overwriting an earlier capture.
+fn input_capture_path(path: std::ffi::OsString, frame: u64) -> Option<std::ffi::OsString> {
+    if let Some(template) = path.to_str()
+        && template.contains("{frame}")
+    {
+        return Some(template.replace("{frame}", &frame.to_string()).into());
+    }
+    (frame == 1).then_some(path)
 }
 
 fn capture_world_ray_input(

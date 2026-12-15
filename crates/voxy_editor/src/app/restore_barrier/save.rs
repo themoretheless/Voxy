@@ -27,6 +27,31 @@ pub(crate) enum PendingEditorSave {
     },
 }
 impl App {
+    pub(crate) fn capture_editor_archive(
+        &self,
+        policy: &EditorSavePolicy,
+    ) -> Result<editor::EditorCheckpoint, EditorError> {
+        let mut registry = self.authoring.authoring_project.registry.as_ref().clone();
+        crate::register_game_checkpoint_components(&mut registry)?;
+        let bindings = voxy_gameplay::extend_checkpoint_bindings(
+            &self.scene,
+            self.object_ids
+                .iter()
+                .cloned()
+                .zip(self.instances.iter().copied()),
+        )?;
+        let view = voxy_scene::SceneCheckpointView::new(&self.scene, bindings)?;
+        self.editor_checkpoint(
+            &view,
+            &registry,
+            &policy.compatibility,
+            policy.resources,
+            policy.play,
+            policy.file.game.ui,
+            policy.file.history,
+        )
+    }
+
     pub(crate) fn editor_file_status(&self) -> Option<super::load::LoadStatus> {
         self.editor_load_status().or_else(|| {
             self.editor_save
@@ -64,10 +89,6 @@ impl App {
         Ok(())
     }
     /// Invoked after the ordinary frame has progressed the original restore fence.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
-    )]
     pub(crate) fn poll_editor_file_save(&mut self) -> Result<Option<PathBuf>, EditorError> {
         let Some(pending) = self.editor_save.take() else {
             return Ok(None);
@@ -97,26 +118,7 @@ impl App {
                     });
                     return Ok(None);
                 }
-                let capture = (|| {
-                    let mut registry = self.authoring.authoring_project.registry.as_ref().clone();
-                    crate::register_game_checkpoint_components(&mut registry)?;
-                    let view = voxy_scene::SceneCheckpointView::new(
-                        &self.scene,
-                        self.object_ids
-                            .iter()
-                            .cloned()
-                            .zip(self.instances.iter().copied()),
-                    )?;
-                    self.editor_checkpoint(
-                        &view,
-                        &registry,
-                        &policy.compatibility,
-                        policy.resources,
-                        policy.play,
-                        policy.file.game.ui,
-                        policy.file.history,
-                    )
-                })();
+                let capture = self.capture_editor_archive(&policy);
                 match capture {
                     Err(error) => PendingEditorSave::Resuming {
                         result: Err(error.to_string()),

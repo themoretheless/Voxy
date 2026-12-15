@@ -63,7 +63,7 @@ impl WalWriter {
         self.next_sequence
     }
 
-    /// Opens the sole writer, recovers committed frames and truncates an incomplete/corrupt tail.
+    /// Opens the sole writer, recovers committed frames and truncates an incomplete final frame.
     ///
     /// # Errors
     ///
@@ -119,16 +119,15 @@ impl WalWriter {
             });
         }
         let frame = encode_commit(commit, registry)?;
-        self.file.write_all(&frame)?;
-        self.file.sync_data()?;
-        self.cursor = self
-            .cursor
-            .checked_add(u64::try_from(frame.len()).map_err(|_| WalError::FrameTooLarge)?)
-            .ok_or(WalError::WalTooLarge)?;
-        self.next_sequence = self
+        let next_cursor = checked_wal_end(self.cursor, frame.len())?;
+        let next_sequence = self
             .next_sequence
             .checked_add(1)
             .ok_or(WalError::SequenceOverflow)?;
+        self.file.write_all(&frame)?;
+        self.file.sync_data()?;
+        self.cursor = next_cursor;
+        self.next_sequence = next_sequence;
         Ok(WalCursor {
             offset: self.cursor,
         })
@@ -151,6 +150,7 @@ impl WalWriter {
             });
         }
         let mut expected_seq = self.next_sequence;
+        let mut next_cursor = self.cursor;
         let mut combined = Vec::new();
         for commit in commits {
             if commit.sequence != expected_seq {
@@ -163,15 +163,8 @@ impl WalWriter {
                 .checked_add(1)
                 .ok_or(WalError::SequenceOverflow)?;
             let frame = encode_commit(commit, registry)?;
+            next_cursor = checked_wal_end(next_cursor, frame.len())?;
             combined.extend_from_slice(&frame);
-        }
-        let combined_len = u64::try_from(combined.len()).map_err(|_| WalError::WalTooLarge)?;
-        let next_cursor = self
-            .cursor
-            .checked_add(combined_len)
-            .ok_or(WalError::WalTooLarge)?;
-        if next_cursor > MAX_WAL {
-            return Err(WalError::WalTooLarge);
         }
         self.file.write_all(&combined)?;
         self.file.sync_data()?;
@@ -221,7 +214,7 @@ pub fn recover_wal(
     let mut commits = Vec::new();
     while bytes.len().saturating_sub(offset) >= 12 {
         if bytes.get(offset..offset + 4) != Some(MAGIC.as_slice()) {
-            break;
+            return Err(CodecError::BadMagic.into());
         }
         let length = u32::from_le_bytes(
             bytes[offset + 4..offset + 8]
@@ -246,7 +239,7 @@ pub fn recover_wal(
                 .map_err(|_| WalError::Truncated)?,
         );
         if checksum(&frame[..frame.len() - 4]) != expected {
-            break;
+            return Err(CodecError::ChecksumMismatch.into());
         }
         let commit = decode_commit(&frame[8..8 + length], registry)?;
         let expected_sequence = commits.last().map_or(0, |previous: &PersistCommit| {
@@ -261,11 +254,20 @@ pub fn recover_wal(
         commits.push(commit);
         offset = frame_end;
     }
+    crate::codec::validate_partial_tail(&bytes[offset..], MAGIC)?;
     Ok(WalRecovery {
         commits,
         valid_bytes: u64::try_from(offset).map_err(|_| WalError::WalTooLarge)?,
         discarded_tail: offset != bytes.len(),
     })
+}
+
+fn checked_wal_end(cursor: u64, length: usize) -> Result<u64, WalError> {
+    let length = u64::try_from(length).map_err(|_| WalError::WalTooLarge)?;
+    cursor
+        .checked_add(length)
+        .filter(|&end| end <= MAX_WAL)
+        .ok_or(WalError::WalTooLarge)
 }
 
 fn encode_commit(commit: &PersistCommit, registry: &BlockRegistry) -> Result<Vec<u8>, WalError> {
@@ -482,6 +484,70 @@ mod tests {
         let recovered = recover_wal(&path, &registry).unwrap();
         assert_eq!(recovered.commits, vec![first, second]);
         assert!(!recovered.discarded_tail);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn damaged_frame_never_discards_later_commits() {
+        let path = temp_path();
+        let (registry, chunk) = crate::codec::tests::sample_chunk();
+        let (mut writer, _) = WalWriter::open(&path, &registry).unwrap();
+        for sequence in 0..3 {
+            writer
+                .append(
+                    &PersistCommit {
+                        sequence,
+                        chunks: vec![chunk.clone()],
+                    },
+                    &registry,
+                )
+                .unwrap();
+        }
+        drop(writer);
+        let bytes = fs::read(&path).unwrap();
+        let size = bytes.len() / 3;
+        for start in [0, size, 2 * size] {
+            for index in [start, start + 9, start + size - 1] {
+                let mut damaged = bytes.clone();
+                damaged[index] ^= 1;
+                fs::write(&path, &damaged).unwrap();
+                assert!(WalWriter::open(&path, &registry).is_err());
+                assert_eq!(fs::read(&path).unwrap(), damaged);
+            }
+        }
+        let mut bad_length = bytes;
+        bad_length[size + 4..size + 8].copy_from_slice(&40960_u32.to_le_bytes());
+        fs::write(&path, &bad_length).unwrap();
+        assert!(WalWriter::open(&path, &registry).is_err());
+        assert_eq!(fs::read(&path).unwrap(), bad_length);
+        fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn wal_limit_checked_before_any_write() {
+        let path = temp_path();
+        let (registry, chunk) = crate::codec::tests::sample_chunk();
+        let (mut writer, _) = WalWriter::open(&path, &registry).unwrap();
+        let commit = PersistCommit {
+            sequence: 0,
+            chunks: vec![chunk],
+        };
+        let size = u64::try_from(encode_commit(&commit, &registry).unwrap().len()).unwrap();
+        writer.cursor = MAX_WAL - size + 1;
+        assert!(matches!(
+            writer.append(&commit, &registry),
+            Err(WalError::WalTooLarge)
+        ));
+        assert!(matches!(
+            writer.append_batch(std::slice::from_ref(&commit), &registry),
+            Err(WalError::WalTooLarge)
+        ));
+        assert_eq!(writer.next_sequence(), 0);
+        assert_eq!(fs::metadata(&path).unwrap().len(), 0);
+        writer.cursor = MAX_WAL - size;
+        assert_eq!(writer.append(&commit, &registry).unwrap().offset, MAX_WAL);
+        drop(writer);
+        assert_eq!(recover_wal(&path, &registry).unwrap().commits, vec![commit]);
         fs::remove_file(path).unwrap();
     }
 

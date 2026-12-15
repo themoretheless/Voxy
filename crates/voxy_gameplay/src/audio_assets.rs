@@ -244,6 +244,45 @@ pub fn synchronize_audio_assets(
         },
     )
 }
+/// Elapsed-time variant of [`synchronize_audio_assets`] that forwards
+/// `elapsed_seconds` to [`SceneAudioRuntime::synchronize_published_at`] so
+/// host Play loops get acoustic Doppler from frame positions. The non-Doppler
+/// wrapper above keeps its historical behavior.
+/// # Errors
+/// Rejects missing publications and scene/mixer errors before playback changes.
+pub fn synchronize_audio_assets_at(
+    runtime: &mut SceneAudioRuntime,
+    snapshot: &SceneAudioSnapshot,
+    catalog: &AssetCatalog<ImportedAsset<Clip>>,
+    elapsed_seconds: f64,
+) -> Result<(), GameplayError> {
+    let mut publications = HashMap::new();
+    for source in &snapshot.sources {
+        let id = &source.descriptor.asset;
+        if !publications.contains_key(id) {
+            let publication = catalog
+                .snapshot_with_revision(&AssetId(id.clone()))
+                .ok_or_else(|| format!("audio asset {id} has no publication"))?;
+            publications.insert(id.clone(), publication);
+        }
+    }
+    runtime.synchronize_published_at(
+        snapshot,
+        elapsed_seconds,
+        |id| {
+            publications
+                .get(id)
+                .map(|(revision, _)| *revision)
+                .ok_or_else(|| "missing captured audio publication".into())
+        },
+        |id| {
+            publications
+                .get(id)
+                .map(|(_, asset)| asset.value().clone())
+                .ok_or_else(|| "missing captured audio clip".into())
+        },
+    )
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -522,6 +561,7 @@ mod tests {
                     spatial: false,
                     near: 1.,
                     far: 5.,
+                    reverb_send: 1.0,
                 },
             )
             .unwrap();

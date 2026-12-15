@@ -443,6 +443,16 @@ impl ArchiveWater {
         self.time += dt;
     }
 
+    /// Start a new observation without restarting the simulation or the waves.
+    pub(crate) fn take_render_stats(&mut self) -> serde_json::Value {
+        let stats = self.render_stats();
+        self.drawn_frames = 0;
+        self.body_draws = 0;
+        self.last_drawn_bodies = 0;
+        self.last_submitted_time = 0.;
+        stats
+    }
+
     /// CPU submission evidence, not a GPU-duration or visible-pixel count.
     pub(crate) fn render_stats(&self) -> serde_json::Value {
         serde_json::json!({"registered_bodies":self.bodies.len(),"last_drawn_bodies":self.last_drawn_bodies,

@@ -80,6 +80,81 @@ fn run(target: &Path, ticks: u32, extra: &[&str]) -> serde_json::Value {
 }
 
 #[test]
+fn portable_bundles_resume_after_relocation_without_sharing_the_quick_slot() {
+    let root = std::env::temp_dir().join(format!("voxy-bundles-{}", std::process::id()));
+    let cwd = root.join("empty");
+    let saves = root.join("user data");
+    let game = root.join("game");
+    for dir in [&cwd, &saves, &game] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let binary = format!("voxy_player{}", std::env::consts::EXE_SUFFIX);
+    std::fs::copy(env!("CARGO_BIN_EXE_voxy_player"), game.join(&binary)).unwrap();
+    let launch = |installed: &Path, action: &str, ticks: &str| {
+        let output = Command::new(installed.join(&binary))
+            .current_dir(&cwd)
+            .env("HOME", &saves)
+            .env("LOCALAPPDATA", &saves)
+            .env("XDG_DATA_HOME", &saves)
+            .args(["--headless", "--ticks", ticks, action, "quick"])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap()["ticks"]
+            .as_u64()
+            .unwrap()
+    };
+    let package = game.join("game.vpak");
+    pack("reference-3d-action", &package);
+    assert_eq!(launch(&game, "--save-slot", "5"), 5);
+    pack("reference-interactive-scene", &package);
+    assert_eq!(launch(&game, "--save-slot", "7"), 7);
+    assert_eq!(launch(&game, "--load-slot", "1"), 8);
+    pack("reference-3d-action", &package);
+    let moved = root.join("Игра после переноса");
+    std::fs::rename(game, &moved).unwrap();
+    assert_eq!(launch(&moved, "--load-slot", "2"), 7);
+    assert_eq!(std::fs::read_dir(&cwd).unwrap().count(), 0);
+    assert_eq!(std::fs::read_dir(&moved).unwrap().count(), 2);
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn corrupt_declared_font_fails_at_startup_in_a_package_and_directory() {
+    let root = std::env::temp_dir().join(format!("voxy-invalid-font-{}", std::process::id()));
+    let source = root.join("authoring");
+    let original = example("reference-3d-action");
+    let mut files = Vec::new();
+    collect(&original, &original, &mut files);
+    for rel in files {
+        let dest = source.join(&rel);
+        std::fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        std::fs::copy(original.join(rel), dest).unwrap();
+    }
+    std::fs::write(source.join("fonts/axis.ttf"), b"broken font").unwrap();
+    let package = root.join("game.vpak");
+    pack_project(&source, &package);
+    for target in [&source, &package] {
+        let output = Command::new(env!("CARGO_BIN_EXE_voxy_player"))
+            .arg(target)
+            .arg("--headless")
+            .output()
+            .unwrap();
+        assert!(!output.status.success());
+        let message = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            message.contains("UI font interface (fonts/axis.ttf)"),
+            "{message}"
+        );
+    }
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
 fn standalone_player_runs_reference_projects_and_packages() {
     let dir = std::env::temp_dir().join(format!("voxy-player-ref-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();

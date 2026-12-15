@@ -1,0 +1,168 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "vmodel-near",
+      "parent": null,
+      "name": "Near skinned certified vmodel",
+      "active": true,
+      "translation": [
+        0.03,
+        -2.0,
+        -0.94
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        4.0,
+        4.0,
+        4.0
+      ],
+      "components": {
+        "editor.model.v1": "mesh",
+        "editor.material.v1": {
+          "tint": [
+            0.9,
+            0.15,
+            0.1,
+            1.0
+          ],
+          "lit": true
+        },
+        "editor.opaque-shadow-caster.v1": {
+          "enabled": true
+        }
+      }
+    },
+    {
+      "id": "vmodel-far",
+      "parent": null,
+      "name": "Far skinned certified vmodel",
+      "active": true,
+      "translation": [
+        -2.2,
+        -0.4,
+        -0.016
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        0.8,
+        0.8,
+        0.8
+      ],
+      "components": {
+        "editor.model.v1": "mesh",
+        "editor.material.v1": {
+          "tint": [
+            0.9,
+            0.15,
+            0.1,
+            1.0
+          ],
+          "lit": true
+        },
+        "editor.opaque-shadow-caster.v1": {
+          "enabled": true
+        }
+      }
+    },
+    {
+      "id": "camera",
+      "parent": null,
+      "name": "Camera",
+      "active": true,
+      "translation": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "components": {
+        "editor.camera.v1": {
+          "legacy": false,
+          "perspective": true,
+          "target": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "distance": 8.0,
+          "yaw": 0.4,
+          "pitch": 0.45
+        }
+      }
+    },
+    {
+      "id": "sun",
+      "parent": null,
+      "name": "Sun",
+      "active": true,
+      "translation": [
+        0,
+        0,
+        0
+      ],
+      "rotation": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "components": {
+        "editor.light.v1": {
+          "direction": [
+            -0.5,
+            0.85,
+            0.66
+          ],
+          "intensity": 1.18
+        },
+        "editor.directional-shadow.v1": {
+          "enabled": true,
+          "center": [
+            0.0,
+            0.5,
+            0.0
+          ],
+          "extent": [
+            8.0,
+            8.0,
+            8.0
+          ],
+          "up": [
+            0.0,
+            1.0,
+            0.0
+          ],
+          "resolution": 256,
+          "bias": 0.0005,
+          "filter": "pcf3x3"
+        }
+      }
+    }
+  ]
+}

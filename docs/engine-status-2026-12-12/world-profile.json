@@ -1,0 +1,67 @@
+{
+  "build": "debug (target/debug/voxy_mcp)",
+  "command": "world_profile",
+  "date": "2026-12-14",
+  "document": {
+    "center": [
+      0,
+      0
+    ],
+    "commits": 0,
+    "dirty": true,
+    "lightBytes": 9469952,
+    "quads": 665529,
+    "radius": 8,
+    "residentChunks": 1083,
+    "residentVoxels": 35487744,
+    "revision": "20217021afe25c69bf0342028978b004-0",
+    "seed": 19,
+    "visibleChunks": 289
+  },
+  "note": "GPU timestamp pairs are resolved as one batch after the measured run (FrameTimestampBatch), so every pair comes from a completed submission. submitAndWait is the serial CPU-side interval, not a display measurement.",
+  "profile": {
+    "adapter": "Apple M4 Max",
+    "backend": "Metal",
+    "chunkBufferBytes": 37765120,
+    "deviceType": "IntegratedGpu",
+    "displayClock": false,
+    "frames": 30,
+    "geometryLightHash": "a9f2e2cf994fe68515835715ab463053054a9cad50a7c7b666fbe7acc9b4a87d",
+    "gpuComplete": true,
+    "initializationMs": 35.706500000000005,
+    "presented": 0,
+    "presentedFps": null,
+    "serial": true,
+    "submitAndWaitMs": {
+      "count": 30,
+      "max": 4.465542,
+      "over833": 0,
+      "p50": 1.885959,
+      "p95": 4.226,
+      "p99": 4.465542
+    },
+    "timestampError": null,
+    "timestampStatus": [
+      35,
+      35,
+      0,
+      0,
+      0
+    ],
+    "uploadBytes": 23158260,
+    "uploadCpuMs": 16.983458,
+    "viewport": [
+      1920,
+      1080
+    ],
+    "voxelGpuMs": {
+      "count": 30,
+      "max": 2.764,
+      "over833": 0,
+      "p50": 0.258625,
+      "p95": 2.25875,
+      "p99": 2.764
+    },
+    "warmup": 5
+  }
+}

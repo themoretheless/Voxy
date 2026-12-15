@@ -1,7 +1,9 @@
+use super::SceneRenderer;
 use super::geometry::{NormalCache, SceneError, SceneMesh, SceneVertex};
 use glam::Mat4;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum TextureWrap {
     #[default]
     Clamp,
@@ -122,7 +124,7 @@ pub enum SceneDepthMode {
     Xray,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SceneGeometry {
     pub(super) device: wgpu::Device,
     #[doc(hidden)]
@@ -428,12 +430,40 @@ pub(super) fn geometry_sizes(
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SceneTexture {
     pub(super) device: wgpu::Device,
     pub(super) bind_group: wgpu::BindGroup,
     pub(super) texture: std::sync::Arc<voxy_gpu_core::ManagedTexture>,
     pub(super) sampler: wgpu::Sampler,
+}
+
+impl SceneRenderer {
+    pub(crate) fn cached_ui_label_rgba(&self, key: u64) -> Option<std::sync::Arc<[u8]>> {
+        self.ui_label_rgba
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(key))
+    }
+
+    pub(crate) fn store_ui_label_rgba(&self, key: u64, bytes: std::sync::Arc<[u8]>) {
+        if let Ok(mut cache) = self.ui_label_rgba.lock() {
+            cache.insert(key, bytes);
+        }
+    }
+
+    pub(crate) fn cached_ui_label_draw(&self, key: u64) -> Option<crate::UiTextDraw> {
+        self.ui_label_draws
+            .lock()
+            .ok()
+            .and_then(|cache| cache.get(key))
+    }
+
+    pub(crate) fn store_ui_label_draw(&self, key: u64, draw: crate::UiTextDraw) {
+        if let Ok(mut cache) = self.ui_label_draws.lock() {
+            cache.insert(key, draw);
+        }
+    }
 }
 
 impl SceneTexture {
@@ -463,6 +493,10 @@ pub struct SceneTransform {
     pub(super) buffer: crate::ComputeStorage,
     pub(super) bind_group: wgpu::BindGroup,
 }
+
+/// Size of the shared scene transform uniform: the 256-byte camera/material
+/// prefix plus the authored RGB `light_color` vector at offset 256.
+pub(super) const TRANSFORM_UNIFORM_BYTES: u64 = 272;
 
 impl SceneTransform {
     /// Logical bytes retained by this transform in the shared device ledger.
@@ -586,6 +620,30 @@ impl SceneTransform {
         values[20..24].copy_from_slice(&light);
         values[24] = 1.; // authored opaque material; overlays keep the default zero
         queue.write_buffer(&self.buffer, 144, bytemuck::cast_slice(&values));
+        Ok(())
+    }
+
+    /// Sets the authored RGB directional light color read by the Lambert/default
+    /// material shader. New transforms are initialized white; unlit draws ignore
+    /// the color because their light intensity is zero.
+    /// # Errors
+    /// Rejects non-finite colors and channels outside `[0, 1]` before writing.
+    pub fn update_scene_light_color(
+        &self,
+        queue: &wgpu::Queue,
+        color: [f32; 3],
+    ) -> Result<(), SceneError> {
+        if !color
+            .into_iter()
+            .all(|v| v.is_finite() && (0.0..=1.0).contains(&v))
+        {
+            return Err(SceneError::InvalidTransform);
+        }
+        queue.write_buffer(
+            &self.buffer,
+            256,
+            bytemuck::cast_slice(&[color[0], color[1], color[2], 1.]),
+        );
         Ok(())
     }
 
@@ -966,13 +1024,14 @@ impl super::SceneRenderer {
         }
         let mvp_cols = mvp.to_cols_array();
         let id_cols = Mat4::IDENTITY.to_cols_array();
-        let mut uniform = [0.0_f32; 64];
+        let mut uniform = [0.0_f32; (TRANSFORM_UNIFORM_BYTES / 4) as usize];
         uniform[0..16].copy_from_slice(&mvp_cols);
         uniform[16..32].copy_from_slice(&mvp_cols);
         uniform[32..36].copy_from_slice(&[0., 0., 2., 1.]);
         uniform[36..52].copy_from_slice(&id_cols);
         uniform[52..56].copy_from_slice(&[1.; 4]);
         uniform[56..60].copy_from_slice(&[0., 0., 1., 0.]);
+        uniform[64..68].copy_from_slice(&[1.; 4]);
         let contents = bytemuck::cast_slice(&uniform);
         let [buffer] = crate::ComputeMemoryBudget::for_device(device)
             .allocate_buffers([voxy_gpu_core::ManagedBufferDescriptor {

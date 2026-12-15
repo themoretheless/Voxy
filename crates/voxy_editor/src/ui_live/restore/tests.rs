@@ -346,6 +346,7 @@ fn exercise_gpu_restore(held_barrier: bool, with_models: bool, with_file: bool) 
                     spatial: false,
                     near: 1.,
                     far: 5.,
+                    reverb_send: 1.0,
                 },
             )
             .unwrap();
@@ -826,6 +827,7 @@ fn exercise_gpu_restore(held_barrier: bool, with_models: bool, with_file: bool) 
             sampling: voxy_render::TextureSampling::default(),
             use_mips: true,
             geometry_key: Some((0, 0)),
+            material: voxy_model::DEFAULT_MATERIAL_KEY.into(),
         });
         let original_image_bytes = cache.live_bytes();
         let publication = Arc::new(

@@ -20,6 +20,20 @@ integration and contact occlusion are approximations; this is not path-traced GI
 The photorealism target requires visual acceptance and must not be inferred from these
 features alone. The current performance target is **at least 120 FPS at 1920×1080**.
 
+The combined HDR and world-ray benchmark checks both diffuse and reflection
+regions for every tile and counts all 16 wood and 16 leaf instances. Its report
+separates `measured_hdr_world_frames` from `measured_complete_source_frames`.
+The ray source still uses static tree vertices, so frames with active wind sway
+cannot pass the combined gate. The benchmark leaves the chosen weather intact.
+
+For Metal diagnostics, set `VOXY_STREET_WORLD_RAY_BATCH_TRACE=1`,
+`VOXY_STREET_WORLD_RAY_TRACE_SINGLE_REGION=1` and
+`VOXY_STREET_WORLD_RAY_WORK_STATS=1` together. The first region logs up to
+131072 visibility records before exact retries overwrite intermediate states.
+`overflow_with_unknown_hit` counts candidate overflows where a certified
+intersection had unknown opacity. This subset alone cannot establish the cause
+of the overflow. Tracing adds submissions and readback overhead.
+
 The street continues through an arch in the end colonnade: a paved lane between
 garden walls leads to a walled plot with a modern two-storey villa and a 4.8 × 14 m
 swimming pool (shallow end 1.0 m, ramp, deep end 1.9 m, mosaic basin, steps, ladder and
@@ -221,6 +235,28 @@ Offscreen comparison stops at the requested simulation duration once warmup is c
 
 
 ### Software source traversal work diagnostics
+
+Timed world-ray audits and benchmarks can set
+`VOXY_STREET_WORLD_RAY_GPU_TIMEOUT_MS` to a positive integer. A supervisor
+then runs the renderer as a child and starts the frame deadline before the
+first draw submission. Completion disarms it. A blocked submission or GPU
+completion ends only that child and produces an `.interrupted.json` report
+with `watchdog_timeout`, the time limit and the elapsed time. Probe baking
+keeps its separate per-face progress check. Ordinary interactive runs do
+not start a supervisor.
+
+The deferred nearest pass stores consecutive primitive IDs from one
+instance under one instance tag. A 20-word primary record holds 16
+payload words, or 24 with UV output. Capacity depends on instance changes.
+Overflow always retries the complete exact traversal. The renderer
+restores the original producer IDs before exposing any result.
+
+With both wood and leaf instances present, Original Street uses conservative
+BVH leaves of at most eight source primitives. This avoids scanning a full
+crown for every ray intersecting its bounding box. Set
+`VOXY_STREET_WORLD_RAY_PRIMITIVE_GROUPS=0` to compare against one leaf per
+instance or `=1` to request grouping explicitly. The scheduling log records
+the actual choice as `primitive_groups`.
 
 `VOXY_STREET_WORLD_RAY_WORK_STATS=1` enables cumulative work counts for the guarded deferred nearest job (without UV output). These are diagnostic samples, excluding the first ray in each encode because its padding belongs to the exact queue. They count visited software BVH nodes and every software source-triangle certificate attempt, including failed previous-hit seeds. Isolated native traversal and exact-fallback work are excluded. GI and SSR must share the same prepared job owner.
 

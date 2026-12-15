@@ -40,16 +40,41 @@ impl App {
         models
     }
 
+    pub(crate) fn advance_game(&mut self, elapsed: f64) -> Result<(), Box<dyn std::error::Error>> {
+        if self.play_paused {
+            return Ok(());
+        }
+        self.advance_game_frame(voxy_scene::SimulationAdvance::Elapsed(elapsed))
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "predates the function-size ratchet (docs/PLAN.md R1)"
     )]
-    pub(crate) fn advance_game(&mut self, elapsed: f64) -> Result<(), Box<dyn std::error::Error>> {
+    pub(super) fn advance_game_frame(
+        &mut self,
+        advance: voxy_scene::SimulationAdvance,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let elapsed = match advance {
+            voxy_scene::SimulationAdvance::Elapsed(dt) => dt,
+            voxy_scene::SimulationAdvance::SingleStep => scene_limits::SIMULATION.fixed_step,
+        };
         if !elapsed.is_finite() || elapsed < 0. {
             return Err("invalid game elapsed time".into());
         }
         if self.restore_play_frozen() {
             return Ok(());
+        }
+        if let Some(gamepad) = &mut self.gamepad {
+            let jump = self
+                .play
+                .player_input
+                .state("jump")
+                .is_some_and(|state| state.pressed);
+            if jump && !self.jump_was_pressed {
+                let _ = gamepad.rumble(0.2, 60);
+            }
+            self.jump_was_pressed = jump;
         }
         let step_wall_start = Instant::now();
         let mut timing = frame_attribution::DomainTimingUs::default();
@@ -78,13 +103,19 @@ impl App {
             }
             let schedule = animation_runtime::schedule()?;
             let sim_wall_start = Instant::now();
-            let frame_result = simulation.advance_with_delivery(
+            let resolve_joint = |id: &voxy_scene::ObjectId| {
+                self.object_ids
+                    .iter()
+                    .zip(&self.instances)
+                    .find_map(|(candidate, node)| (candidate == id).then_some(*node))
+            };
+            let frame_result = simulation.advance_frame_with_delivery(
                 &mut self.scene,
-                elapsed,
+                advance,
                 |scene, behaviors, dt| {
                     let mut animation_events = Vec::new();
                     let mut platform_motion = voxy_gameplay::PlatformMotion::default();
-                    let mut result = schedule.run_scene(scene, |system, mut access| {
+                    let result = schedule.run_scene(scene, |system, mut access| {
                         let sys_start = Instant::now();
                         if system == "angular.step" {
                             if let Some(motion) = &mut self.play.angular_motion {
@@ -109,17 +140,31 @@ impl App {
                                 couple_dynamic,
                             )
                             .map_err(motion_error)?;
+                        } else if system == "dynamics.step" {
+                            voxy_gameplay::SceneDynamics {
+                                animation: self.play.animation_2d.as_mut(),
+                                particles: self.play.particles.as_mut(),
+                                decals: self.play.decals.as_mut(),
+                                physics_2d: self.play.physics_2d.as_mut(),
+                                physics_3d: self.play.physics_3d.as_mut(),
+                            }
+                            .fixed_scoped(
+                                access,
+                                behaviors,
+                                &mut platform_motion,
+                                dt,
+                                resolve_joint,
+                            )
+                            .map_err(|e| {
+                                voxy_gameplay::GameplayFixedError::Motion(e.to_string())
+                            })?;
                         } else if system == "joint.step" {
                             let motion_error =
                                 |error: String| voxy_gameplay::GameplayFixedError::Motion(error);
                             let scene = access.write().map_err(|e| motion_error(e.to_string()))?;
                             voxy_gameplay::step_scene_physics_joints(
                                 scene,
-                                |id| {
-                                    self.object_ids.iter().zip(&self.instances).find_map(
-                                        |(candidate, node)| (candidate == id).then_some(*node),
-                                    )
-                                },
+                                resolve_joint,
                                 dt as f32,
                                 &mut platform_motion,
                             )
@@ -148,6 +193,14 @@ impl App {
                                 .map_err(|error| {
                                     voxy_gameplay::GameplayFixedError::Motion(error.to_string())
                                 })?;
+                            let graphs = graph_binding::prepare(
+                                access.read().map_err(|e| {
+                                    voxy_gameplay::GameplayFixedError::Motion(e.to_string())
+                                })?,
+                                &models,
+                                dt,
+                            )
+                            .map_err(voxy_gameplay::GameplayFixedError::Motion)?;
                             let candidate = if let Some(physics) = &mut self.play.physics {
                                 access.require_write("character.physics").map_err(|error| {
                                     voxy_gameplay::GameplayFixedError::Motion(error.to_string())
@@ -221,6 +274,11 @@ impl App {
                                         voxy_gameplay::GameplayFixedError::Motion(e.to_string())
                                     })?;
                             }
+                            graphs
+                                .publish(access.write().map_err(|e| {
+                                    voxy_gameplay::GameplayFixedError::Motion(e.to_string())
+                                })?)
+                                .map_err(voxy_gameplay::GameplayFixedError::Motion)?;
                             self.play.animations = candidate;
                             self.play.liquid = liquid;
                         } else if let Some(physics) = &mut self.play.physics {
@@ -233,7 +291,11 @@ impl App {
                             u64::try_from(sys_start.elapsed().as_nanos()).unwrap_or(u64::MAX);
                         if matches!(
                             system,
-                            "angular.step" | "kinematic.step" | "joint.step" | "character.step"
+                            "angular.step"
+                                | "dynamics.step"
+                                | "kinematic.step"
+                                | "joint.step"
+                                | "character.step"
                         ) || self.play.physics.is_some()
                         {
                             sim_physics_ns = sim_physics_ns.saturating_add(sys_ns);
@@ -242,20 +304,6 @@ impl App {
                         }
                         Ok::<_, voxy_gameplay::GameplayFixedError>(())
                     });
-                    if result.is_ok()
-                        && let Some(physics_2d) = &mut self.play.physics_2d
-                    {
-                        let physics_start = Instant::now();
-                        result = physics_2d
-                            .step(scene, [0.0, -9.81], dt, 8)
-                            .map_err(|error| voxy_scene::SystemFailure {
-                                system: "physics2d.step".into(),
-                                error: voxy_gameplay::GameplayFixedError::Motion(error.to_string()),
-                            });
-                        sim_physics_ns = sim_physics_ns.saturating_add(
-                            u64::try_from(physics_start.elapsed().as_nanos()).unwrap_or(u64::MAX),
-                        );
-                    }
                     let trig_start = Instant::now();
                     let triggers = result.and_then(|()| {
                         let mut sample = || {
@@ -284,7 +332,71 @@ impl App {
                         behaviors.animation_event(scene, owner, &event.name, event.phase);
                     }
                     for event in triggers? {
+                        if let Some(transfer) = &mut self.portable
+                            && transfer.events.len() < 1024
+                        {
+                            transfer.events.push(event);
+                        }
+                        voxy_gameplay::SceneSwitch::trigger(scene, event).map_err(|error| {
+                            voxy_scene::SystemFailure {
+                                system: "trigger.switch".into(),
+                                error: voxy_gameplay::GameplayFixedError::Motion(error.to_string()),
+                            }
+                        })?;
                         behaviors.trigger_event(scene, event);
+                        if event.phase == voxy_scene::TriggerPhase::Enter
+                            && let Some(trigger_decal) = scene
+                                .component::<voxy_gameplay::TriggerDecal3D>(event.trigger)
+                                .map_err(|error| voxy_scene::SystemFailure {
+                                    system: "trigger.decal".into(),
+                                    error: voxy_gameplay::GameplayFixedError::Motion(
+                                        error.to_string(),
+                                    ),
+                                })?
+                            && let Ok(world) = scene.world_matrix(event.trigger)
+                            && let Some(decals) = &mut self.play.decals
+                        {
+                            let (scale, rotation, translation) =
+                                world.to_scale_rotation_translation();
+                            decals
+                                .spawn_triggered(
+                                    scene,
+                                    event.trigger,
+                                    voxy_scene::Transform {
+                                        translation,
+                                        rotation,
+                                        scale,
+                                    },
+                                    trigger_decal.decal,
+                                )
+                                .map_err(|error| voxy_scene::SystemFailure {
+                                    system: "trigger.decal".into(),
+                                    error: voxy_gameplay::GameplayFixedError::Motion(
+                                        error.to_string(),
+                                    ),
+                                })?;
+                        }
+                        if event.phase == voxy_scene::TriggerPhase::Exit
+                            && let Some(trigger_decal) = scene
+                                .component::<voxy_gameplay::TriggerDecal3D>(event.trigger)
+                                .map_err(|error| voxy_scene::SystemFailure {
+                                    system: "trigger.decal".into(),
+                                    error: voxy_gameplay::GameplayFixedError::Motion(
+                                        error.to_string(),
+                                    ),
+                                })?
+                            && trigger_decal.despawn_on_exit
+                            && let Some(decals) = &mut self.play.decals
+                        {
+                            decals
+                                .remove_triggered(scene, event.trigger)
+                                .map_err(|error| voxy_scene::SystemFailure {
+                                    system: "trigger.decal".into(),
+                                    error: voxy_gameplay::GameplayFixedError::Motion(
+                                        error.to_string(),
+                                    ),
+                                })?;
+                        }
                     }
                     Ok::<_, voxy_scene::SystemFailure<voxy_gameplay::GameplayFixedError>>(())
                 },
@@ -299,9 +411,17 @@ impl App {
                     .saturating_add(u64::try_from(*completed_steps)?);
             }
             let frame = frame_result?;
+            voxy_gameplay::synchronize_rigid_bodies(
+                &self.scene,
+                self.play.physics_2d.as_mut(),
+                self.play.physics_3d.as_mut(),
+                resolve_joint,
+            )?;
             let sim_wall_ns =
                 u64::try_from(sim_wall_start.elapsed().as_nanos()).unwrap_or(u64::MAX);
-            if let Some(audio) = self.audio.play_mut() {
+            if self.portable.is_none()
+                && let Some(audio) = self.audio.play_mut()
+            {
                 let audio_start = Instant::now();
                 audio_play::schedule()?.run_scene(&mut self.scene, |_, access| {
                     audio.advance_scoped(access, frame.time.steps)
@@ -324,6 +444,12 @@ impl App {
                     u64::try_from(sync_start.elapsed().as_nanos()).unwrap_or(u64::MAX),
                 );
             }
+            if let Some(transfer) = &mut self.portable {
+                let start = Instant::now();
+                transfer.mix(&self.scene, self.audio.play_mut(), frame.time.steps)?;
+                transfer.clock = (transfer.clock + elapsed as f32).min(86_400.);
+                audio_ns = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            }
             let consumed_ns = sim_physics_ns
                 .saturating_add(sim_triggers_ns)
                 .saturating_add(cmd_ns);
@@ -337,6 +463,12 @@ impl App {
         self.update_follow_camera(elapsed)?;
         sim_physics_ns = sim_physics_ns
             .saturating_add(u64::try_from(follow_start.elapsed().as_nanos()).unwrap_or(u64::MAX));
+        if self.portable.is_some() || self.replay_viewport.is_some() {
+            let start = Instant::now();
+            self.game_ui_input
+                .advance_replay(&self.scene, self.replay_viewport, elapsed as f32)?;
+            timing.ui_layout_us = u64::try_from(start.elapsed().as_micros()).unwrap_or(u64::MAX);
+        }
         timing.physics_motion_us = sim_physics_ns / 1_000;
         timing.animation_us = sim_animation_ns / 1_000;
         timing.audio_us = audio_ns / 1_000;
@@ -350,6 +482,13 @@ impl App {
     }
 
     pub(crate) fn start_standalone(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        self.start_with_assets(true)
+    }
+
+    pub(crate) fn start_with_assets(
+        &mut self,
+        standalone: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         if self.play.playing.is_some() || self.audio.is_pending() {
             return Err("game session is already running or starting".into());
         }
@@ -375,7 +514,7 @@ impl App {
         }
         self.validate_authoring_document(&self.authoring_document()?)?;
         let previous = self.standalone;
-        self.standalone = true;
+        self.standalone = standalone;
         if let Err(error) = self.toggle_play() {
             self.standalone = previous;
             return Err(error);
@@ -388,6 +527,12 @@ impl App {
         reason = "predates the function-size ratchet (docs/PLAN.md R1)"
     )]
     pub(crate) fn toggle_play(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        if self.play.playing.is_none()
+            && !self.audio.is_pending()
+            && let Some(issue) = self.fog_issue()
+        {
+            return Err(format!("Cannot start Play with the current fog preview. {issue}").into());
+        }
         if self.model_relink.is_some() || self.model_relink_draft.is_some() {
             return Err("finish model relink before changing Play mode".into());
         }
@@ -408,6 +553,7 @@ impl App {
         // publications and input belong to that graph, including retained layout
         // snapshots that cancel() intentionally preserves for focus handling.
         self.game_ui_input = game_ui_input::GameUiInput::new();
+        self.rebind = None;
         self.retired_ui_workers.extend(self.ui_live.close());
         if let Some(graphics) = &mut self.graphics {
             graphics.ui_draws.clear();
@@ -421,11 +567,13 @@ impl App {
             self.pending_play_scene_transition = None;
             self.close_play_audio();
             self.close_audio_device();
+            self.clear_play_pause();
             let stopped = self.play.stop(&mut self.scene);
             if let Some(graphics) = &mut self.graphics {
                 graphics.animated_models.clear();
             }
             self.restore_authoring()?;
+            self.restore_edit_view();
             if self.authoring_document()? != expected {
                 return Err("Stop failed to restore authoring scene".into());
             }
@@ -459,7 +607,7 @@ impl App {
             let audio = match self.audio.prepare_start(
                 &self.scene,
                 &self.authoring.authoring_project,
-                self.window.is_some(),
+                self.live_audio_window(),
             )? {
                 audio_session::AudioStart::Pending => {
                     self.update_edit_title();
@@ -467,8 +615,9 @@ impl App {
                 }
                 audio_session::AudioStart::Ready(audio) => audio,
             };
+            self.edit_view = self.capture_edit_view();
             let started = (|| -> Result<(), Box<dyn std::error::Error>> {
-                self.play.player_input = voxy_gameplay::player_input()?;
+                self.play.player_input = voxy_gameplay::player_input_with_gamepad()?;
                 let authoring_before_play = self.authoring_document()?;
                 self.restore_authoring()?; // Detached runtime graph, fresh generational handles.
                 let liquid = self
@@ -495,10 +644,25 @@ impl App {
                     setup.configure(&mut self.scene, simulation)?;
                     simulation.reset_interpolation(&self.scene)?;
                 }
-                let routes = voxy_gameplay::prepare_npc_routes(
+                if self
+                    .scene
+                    .components::<ModelAnimationGraph>()
+                    .next()
+                    .is_some()
+                {
+                    let models = self.animation_models();
+                    graph_binding::bind(&mut self.scene, &models)?;
+                }
+                let routes = voxy_gameplay::prepare_npc_routes_with_resolver(
                     &self.scene,
                     128,
                     &mut voxy_gameplay::SupportQueryBudget::new(65_536)?,
+                    |id| {
+                        self.object_ids
+                            .iter()
+                            .zip(&self.instances)
+                            .find_map(|(candidate, node)| (candidate == id).then_some(*node))
+                    },
                 )?;
                 for (owner, route) in routes {
                     self.scene.insert_component(owner, route)?;
@@ -513,6 +677,20 @@ impl App {
                     Some(voxy_gameplay::AngularMotionBatch::new(&self.scene, 128)?);
                 self.play.physics_2d =
                     Some(voxy_gameplay::Scene2dPhysics::build(&self.scene, 256)?);
+                self.play.animation_2d = Some(voxy_gameplay::Scene2dAnimation::build(&self.scene)?);
+                self.play.particles =
+                    Some(voxy_gameplay::ParticleSystem::build(&self.scene, 4096)?);
+                self.play.decals = Some(voxy_gameplay::SceneDecals::build(&self.scene)?);
+                self.play.physics_3d = Some(voxy_gameplay::Scene3dPhysics::build_with_joints(
+                    &self.scene,
+                    512,
+                    |id| {
+                        self.object_ids
+                            .iter()
+                            .zip(&self.instances)
+                            .find_map(|(candidate, node)| (candidate == id).then_some(*node))
+                    },
+                )?);
                 self.audio.set_play(audio);
                 self.update_follow_camera(0.)?;
                 self.play.simulation_ticks = 0;
@@ -527,6 +705,7 @@ impl App {
                 self.close_audio_device();
                 let stopped = self.play.stop(&mut self.scene);
                 let restored = self.restore_authoring();
+                self.restore_edit_view();
                 self.update_edit_title();
                 if let Err(cleanup) = stopped.and(restored) {
                     return Err(format!(
@@ -546,25 +725,21 @@ impl App {
         key: KeyCode,
         state: ElementState,
     ) -> Result<(), voxy_input::InputError> {
-        if self.play.playing.is_some()
-            && let Some(control) = game_control(key)
+        if !self.play_paused
+            && self.play.playing.is_some()
+            && self.play.key_map.event(
+                &mut self.play.player_input,
+                key,
+                state == ElementState::Pressed,
+            )?
+            && self.trace.enabled
         {
-            self.play.player_input.event(
-                control,
-                if state == ElementState::Pressed {
-                    1.0
-                } else {
-                    0.0
-                },
-            )?;
-            if self.trace.enabled {
-                println!(
-                    "GAME KEY frames={} ticks={} key={key:?} state={state:?}",
-                    self.frames, self.play.simulation_ticks
-                );
-                self.trace.pending = true;
-                self.trace.last_outcome = None;
-            }
+            println!(
+                "GAME KEY frames={} ticks={} key={key:?} state={state:?}",
+                self.frames, self.play.simulation_ticks
+            );
+            self.trace.pending = true;
+            self.trace.last_outcome = None;
         }
         Ok(())
     }

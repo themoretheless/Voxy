@@ -7,7 +7,7 @@ export default defineOpenCliAdapter({
   browser: false,
   args: [
     { name: "query", positional: true, required: false, help: "Space-separated search keywords" },
-    { name: "domain", short: "d", required: false, help: "Domain filter (project, assets, scene, prefabs, play, package, render)" },
+    { name: "domain", short: "d", required: false, help: "Domain filter (project, assets, scene, prefabs, play, ui, world, package, render)" },
     { name: "dts", type: "bool", default: false, help: "Return compact TypeScript .d.ts declarations" },
     { name: "rush", type: "bool", default: false, help: "Return Rush host SDK reference" },
     { name: "limit", type: "int", default: 25, help: "Maximum matches (1..100)" },

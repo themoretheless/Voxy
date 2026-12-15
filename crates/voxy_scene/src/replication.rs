@@ -4,11 +4,19 @@
 //! A delta carries whole changed objects plus removed IDs. Its versioned byte
 //! representation can be passed to a transport without coupling it to scene loading.
 
+use crate::replication_session_auth::{
+    AuthenticatedPredictionReply, NonceWatermark, PersistentWatermark, ReplicationKey,
+    SIBLING_LOCK_COUNTER, SIBLING_LOCK_FILE_BYTES, SIBLING_LOCK_MAGIC, SIBLING_LOCK_STALE_AGE,
+    SIBLING_LOCK_TOKEN_BYTES, WatermarkFileError, verify_prediction_auth,
+};
 use crate::{ComponentRegistry, DocumentError, LoadedScene, ObjectId, SceneDocument, SceneObject};
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// Canonical tick-stamped scene snapshot with a deterministic `CRC-32C` state digest.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -45,13 +53,20 @@ impl TickSnapshot {
         writer: &mut impl Write,
         max_bytes: usize,
     ) -> Result<(), SceneDeltaStreamError> {
-        self.validate_wire()?;
-        let mut bytes = Self::WIRE_HEADER.to_vec();
-        serde_json::to_writer(&mut bytes, self).map_err(DocumentError::from)?;
+        let bytes = self.encode_wire()?;
         if bytes.len() > max_bytes {
             return Err(SceneDeltaStreamError::Length);
         }
         write_payload(writer, &bytes)
+    }
+
+    /// Encodes the canonical wire payload (version header plus canonical JSON)
+    /// without its length prefix.
+    pub(crate) fn encode_wire(&self) -> Result<Vec<u8>, DocumentError> {
+        self.validate_wire()?;
+        let mut bytes = Self::WIRE_HEADER.to_vec();
+        serde_json::to_writer(&mut bytes, self).map_err(DocumentError::from)?;
+        Ok(bytes)
     }
 
     /// Reads a complete full snapshot and verifies its canonical state digest.
@@ -75,7 +90,7 @@ impl TickSnapshot {
         Ok(snapshot)
     }
 
-    fn validate_wire(&self) -> Result<(), DocumentError> {
+    pub(crate) fn validate_wire(&self) -> Result<(), DocumentError> {
         if self.document.version != 1
             || self
                 .document
@@ -121,14 +136,17 @@ pub enum SceneDeltaStreamError {
     Length,
 }
 
-fn write_payload(writer: &mut impl Write, bytes: &[u8]) -> Result<(), SceneDeltaStreamError> {
+pub(crate) fn write_payload(
+    writer: &mut impl Write,
+    bytes: &[u8],
+) -> Result<(), SceneDeltaStreamError> {
     let len = u32::try_from(bytes.len()).map_err(|_| SceneDeltaStreamError::Length)?;
     writer.write_all(&len.to_be_bytes())?;
     writer.write_all(bytes)?;
     Ok(())
 }
 
-fn read_payload(
+pub(crate) fn read_payload(
     reader: &mut impl Read,
     max_bytes: usize,
     min_len: usize,
@@ -244,14 +262,21 @@ impl SceneSnapshotDelta {
     /// Rejects invalid deltas, serialization failures and messages larger than
     /// `max_bytes`, including the header.
     pub fn encode(&self, max_bytes: usize) -> Result<Vec<u8>, DocumentError> {
-        self.validate_wire()?;
-        let mut bytes = Self::WIRE_HEADER.to_vec();
-        serde_json::to_writer(&mut bytes, self)?;
+        let bytes = self.encode_wire()?;
         if bytes.len() > max_bytes {
             return Err(DocumentError::Invalid(
                 "scene delta exceeds byte budget".into(),
             ));
         }
+        Ok(bytes)
+    }
+
+    /// Encodes the canonical wire payload (version header plus canonical JSON)
+    /// without its length prefix.
+    pub(crate) fn encode_wire(&self) -> Result<Vec<u8>, DocumentError> {
+        self.validate_wire()?;
+        let mut bytes = Self::WIRE_HEADER.to_vec();
+        serde_json::to_writer(&mut bytes, self)?;
         Ok(bytes)
     }
 
@@ -301,7 +326,7 @@ impl SceneSnapshotDelta {
         Ok(Self::decode(&bytes, max_bytes)?)
     }
 
-    fn validate_wire(&self) -> Result<(), DocumentError> {
+    pub(crate) fn validate_wire(&self) -> Result<(), DocumentError> {
         if self.target_tick <= self.base_tick {
             return Err(DocumentError::Invalid(
                 "scene delta ticks must increase".into(),
@@ -405,7 +430,7 @@ impl SceneSnapshotDelta {
 
 /// Bounded ring buffer of historical [`TickSnapshot`]s for client-side prediction rollback
 /// and server state reconciliation.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct SnapshotRollbackBuffer {
     max_history: usize,
     history: VecDeque<TickSnapshot>,
@@ -461,21 +486,35 @@ impl PredictionUpdate<'_> {
     }
 
     fn validate_ticks(&self) -> Result<(), DocumentError> {
-        let payload_tick = match &self.update {
-            SnapshotUpdate::Full(snapshot) => snapshot.tick,
-            SnapshotUpdate::Delta(delta) => delta.target_tick,
-            SnapshotUpdate::UpToDate => self.state_tick,
-        };
-        if payload_tick != self.state_tick
-            || self.applied_tick > self.state_tick
-            || (self.applied_sequence == 0) != (self.applied_tick == 0)
-        {
-            return Err(DocumentError::Invalid(
-                "inconsistent prediction update ticks".into(),
-            ));
-        }
-        Ok(())
+        validate_prediction_ticks(
+            self.applied_sequence,
+            self.applied_tick,
+            self.state_tick,
+            &self.update,
+        )
     }
+}
+
+pub(crate) fn validate_prediction_ticks(
+    applied_sequence: u64,
+    applied_tick: u64,
+    state_tick: u64,
+    update: &SnapshotUpdate<'_>,
+) -> Result<(), DocumentError> {
+    let payload_tick = match update {
+        SnapshotUpdate::Full(snapshot) => snapshot.tick,
+        SnapshotUpdate::Delta(delta) => delta.target_tick,
+        SnapshotUpdate::UpToDate => state_tick,
+    };
+    if payload_tick != state_tick
+        || applied_tick > state_tick
+        || (applied_sequence == 0) != (applied_tick == 0)
+    {
+        return Err(DocumentError::Invalid(
+            "inconsistent prediction update ticks".into(),
+        ));
+    }
+    Ok(())
 }
 
 impl PredictionUpdate<'static> {
@@ -512,11 +551,19 @@ impl PredictionUpdate<'static> {
 }
 
 /// Client-side owner of the last confirmed authoritative snapshot.
-#[derive(Debug)]
+///
+/// This type validates prediction tick consistency, acknowledgement
+/// monotonicity, baseline, update digest and scene loading, but it does **not**
+/// authenticate replies or enforce replay nonces: [`Self::synchronize`] and
+/// [`Self::apply_verified_reply`] accept unauthenticated legacy replies. Keyed
+/// sessions should use [`AuthenticatedPredictionClient`].
+#[derive(Clone, Debug)]
 pub struct PredictionClient {
-    history: SnapshotRollbackBuffer,
-    confirmed: Option<(u64, u32)>,
-    applied: (u64, u64),
+    pub(crate) history: SnapshotRollbackBuffer,
+    pub(crate) confirmed: Option<(u64, u32)>,
+    pub(crate) applied: (u64, u64),
+    pub(crate) session_id: u64,
+    pub(crate) epoch: u64,
 }
 
 impl Default for PredictionClient {
@@ -525,6 +572,8 @@ impl Default for PredictionClient {
             history: SnapshotRollbackBuffer::new(1),
             confirmed: None,
             applied: (0, 0),
+            session_id: crate::replication_session::next_client_session_id(),
+            epoch: 0,
         }
     }
 }
@@ -534,6 +583,31 @@ impl PredictionClient {
     #[must_use]
     pub const fn applied_input(&self) -> (u64, u64) {
         self.applied
+    }
+
+    /// Request baseline derived from the confirmed authoritative snapshot.
+    /// A fresh or [`Self::reset`] client requests a full snapshot.
+    #[must_use]
+    pub fn baseline(&self) -> SnapshotBaseline {
+        self.confirmed
+            .map_or(SnapshotBaseline::Full, |(tick, state_crc32c)| {
+                SnapshotBaseline::Confirmed { tick, state_crc32c }
+            })
+    }
+
+    /// Confirmed authoritative snapshot identity as `(tick, state_crc32c)`.
+    #[must_use]
+    pub const fn confirmed_state(&self) -> Option<(u64, u32)> {
+        self.confirmed
+    }
+
+    /// Clears the confirmed snapshot and recorded history so the next request is
+    /// a full snapshot, e.g. after a reconnect. The applied input acknowledgement
+    /// is preserved; replay-pending rejects until a new snapshot is confirmed.
+    pub fn reset(&mut self) {
+        self.confirmed = None;
+        self.history = SnapshotRollbackBuffer::new(1);
+        self.session_id = crate::replication_session::next_client_session_id();
     }
 
     /// Rebuilds a predicted scene from the confirmed snapshot and replays
@@ -582,11 +656,17 @@ impl PredictionClient {
         Ok(scene)
     }
 
-    /// Requests an update and stages the received scene. Returns `None` when
-    /// the server confirms the existing scene.
+    /// Requests an update and stages the received scene over an unkeyed legacy
+    /// stream. Returns `None` when the server confirms the existing scene.
+    ///
+    /// Authentication and replay protection are not performed here; keyed
+    /// sessions should use [`AuthenticatedPredictionClient`].
     ///
     /// # Errors
-    /// On stream, validation or scene load errors, confirmed state is preserved.
+    /// On stream, tick/acknowledgement/state validation, baseline, digest or
+    /// scene load errors, confirmed state, history and the applied
+    /// acknowledgement are preserved. A request prefix may already have been
+    /// written to `stream` before a later read error.
     pub fn synchronize(
         &mut self,
         stream: &mut (impl Read + Write),
@@ -594,23 +674,43 @@ impl PredictionClient {
         capacity: usize,
         max_bytes: usize,
     ) -> Result<Option<LoadedScene>, SceneDeltaStreamError> {
-        let baseline = self
-            .confirmed
-            .map_or(SnapshotBaseline::Full, |(tick, state_crc32c)| {
-                SnapshotBaseline::Confirmed { tick, state_crc32c }
-            });
+        let baseline = self.baseline();
         PredictionUpdate::write_request(baseline, stream)?;
         stream.flush()?;
         let reply = PredictionUpdate::read_frame(stream, max_bytes)?;
-        Ok(self.apply_reply(registry, capacity, reply)?)
+        Ok(self.apply_verified_reply(registry, capacity, reply)?)
     }
 
-    fn apply_reply(
+    /// Validates and applies an authoritative prediction reply.
+    ///
+    /// Prediction tick consistency is always validated inside this method: the
+    /// acknowledgement/state prefix must agree with the nested
+    /// full/delta/up-to-date state tick, `applied_tick` must not exceed
+    /// `state_tick`, and zero sequence/tick must agree. Direct callers may
+    /// therefore pass decoded replies without pre-validating ticks.
+    ///
+    /// On success the confirmed snapshot, history and applied acknowledgement
+    /// are committed together; on any validation or scene-load failure they are
+    /// left unchanged. Authentication is not checked here; keyed callers should
+    /// use [`crate::AuthenticatedPredictionClient`].
+    ///
+    /// # Errors
+    /// Rejects inconsistent prediction ticks, stale acknowledgements or state
+    /// ticks, replies that do not match the confirmed baseline, divergent
+    /// same-tick full updates, invalid update digests and scene load failures
+    /// without changing confirmed state, history or the applied acknowledgement.
+    pub fn apply_verified_reply(
         &mut self,
         registry: &ComponentRegistry,
         capacity: usize,
         reply: PredictionUpdate<'_>,
     ) -> Result<Option<LoadedScene>, DocumentError> {
+        validate_prediction_ticks(
+            reply.applied_sequence,
+            reply.applied_tick,
+            reply.state_tick,
+            &reply.update,
+        )?;
         let applied = (reply.applied_sequence, reply.applied_tick);
         if applied.0 < self.applied.0
             || (applied.0 == self.applied.0 && applied.1 != self.applied.1)
@@ -713,6 +813,16 @@ impl SnapshotBaseline {
 impl SnapshotUpdate<'_> {
     const UP_TO_DATE: &'static [u8] = b"VXSA\x01";
 
+    /// Encodes the canonical wire payload (version header plus canonical JSON)
+    /// without its length prefix.
+    pub(crate) fn encode_wire(&self) -> Result<Vec<u8>, DocumentError> {
+        match self {
+            Self::Full(snapshot) => snapshot.encode_wire(),
+            Self::Delta(delta) => delta.encode_wire(),
+            Self::UpToDate => Ok(Self::UP_TO_DATE.to_vec()),
+        }
+    }
+
     /// Sends a self-describing reply to a client's baseline confirmation.
     ///
     /// # Errors
@@ -734,6 +844,23 @@ impl SnapshotUpdate<'_> {
 }
 
 impl SnapshotUpdate<'static> {
+    /// Decodes one wire payload (without its length prefix) within `max_bytes`.
+    pub(crate) fn decode_wire_payload(
+        bytes: &[u8],
+        max_bytes: usize,
+    ) -> Result<Self, SceneDeltaStreamError> {
+        if bytes == Self::UP_TO_DATE {
+            return Ok(Self::UpToDate);
+        }
+        if bytes.starts_with(TickSnapshot::WIRE_HEADER) {
+            return Ok(Self::Full(Cow::Owned(TickSnapshot::decode_payload(bytes)?)));
+        }
+        if bytes.starts_with(SceneSnapshotDelta::WIRE_HEADER) {
+            return Ok(Self::Delta(SceneSnapshotDelta::decode(bytes, max_bytes)?));
+        }
+        Err(DocumentError::Invalid("unknown scene update wire type or version".into()).into())
+    }
+
     /// Reads a reply, dispatching by the versioned payload header.
     ///
     /// # Errors
@@ -743,18 +870,7 @@ impl SnapshotUpdate<'static> {
         max_bytes: usize,
     ) -> Result<Self, SceneDeltaStreamError> {
         let bytes = read_payload(reader, max_bytes, Self::UP_TO_DATE.len())?;
-        if bytes == Self::UP_TO_DATE {
-            return Ok(Self::UpToDate);
-        }
-        if bytes.starts_with(TickSnapshot::WIRE_HEADER) {
-            return Ok(Self::Full(Cow::Owned(TickSnapshot::decode_payload(
-                &bytes,
-            )?)));
-        }
-        if bytes.starts_with(SceneSnapshotDelta::WIRE_HEADER) {
-            return Ok(Self::Delta(SceneSnapshotDelta::decode(&bytes, max_bytes)?));
-        }
-        Err(DocumentError::Invalid("unknown scene update wire type or version".into()).into())
+        Self::decode_wire_payload(&bytes, max_bytes)
     }
 }
 
@@ -925,6 +1041,454 @@ impl SnapshotRollbackBuffer {
         self.history.push_back(authoritative);
         Ok(loaded)
     }
+}
+
+/// First-class keyed authoritative prediction client.
+///
+/// Wraps [`PredictionClient`] with prediction authentication, strictly
+/// increasing server nonces and optional durable replay protection. Replies
+/// are authenticated and staged on a clone (ack/baseline/digest/scene checks);
+/// any persistent watermark is written before state, ack, history and both
+/// watermarks commit, so failures leave them unchanged. A crash after the
+/// persistent write can skip one nonce (safe); concurrent file updates are
+/// detected under the lock. Cross-reply semantics match [`PredictionClient`].
+/// [`Self::synchronize_authenticated`] sends the derived baseline request and
+/// reads one authenticated prediction frame.
+#[derive(Debug)]
+pub struct AuthenticatedPredictionClient {
+    pub(crate) client: PredictionClient,
+    pub(crate) key: ReplicationKey,
+    pub(crate) watermark: NonceWatermark,
+    pub(crate) persistent: Option<PersistentWatermark>,
+}
+
+impl AuthenticatedPredictionClient {
+    /// Creates a client with an in-memory replay watermark only.
+    #[must_use]
+    pub fn new(key: ReplicationKey) -> Self {
+        Self {
+            client: PredictionClient::default(),
+            key,
+            watermark: NonceWatermark::new(),
+            persistent: None,
+        }
+    }
+
+    /// Creates a client whose replay watermark is loaded from and persisted to
+    /// `path` (for example a session `auth.watermark` file). A missing file
+    /// starts unwatermarked; a corrupt, truncated, oversized, tampered or
+    /// wrong-key file fails closed.
+    /// # Errors
+    /// Propagates [`PersistentWatermark::load`] errors.
+    pub fn with_persistent_watermark(
+        key: ReplicationKey,
+        path: impl Into<PathBuf>,
+    ) -> Result<Self, WatermarkFileError> {
+        let persistent = PersistentWatermark::load(path, &key)?;
+        let watermark = NonceWatermark::from_last(persistent.last());
+        Ok(Self {
+            client: PredictionClient::default(),
+            key,
+            watermark,
+            persistent: Some(persistent),
+        })
+    }
+
+    /// Request baseline derived from the confirmed snapshot (`Full` initially
+    /// and after [`Self::reset`]).
+    #[must_use]
+    pub fn baseline(&self) -> SnapshotBaseline {
+        self.client.baseline()
+    }
+
+    /// Last applied input sequence and its authoritative tick.
+    #[must_use]
+    pub const fn applied_input(&self) -> (u64, u64) {
+        self.client.applied_input()
+    }
+
+    /// Confirmed authoritative snapshot identity as `(tick, state_crc32c)`.
+    #[must_use]
+    pub const fn confirmed_state(&self) -> Option<(u64, u32)> {
+        self.client.confirmed_state()
+    }
+
+    /// Confirmed authoritative tick, if any.
+    #[must_use]
+    pub fn state_tick(&self) -> Option<u64> {
+        self.client.confirmed_state().map(|(tick, _)| tick)
+    }
+
+    /// Highest accepted server nonce in the in-memory watermark.
+    #[must_use]
+    pub const fn last_nonce(&self) -> Option<u64> {
+        self.watermark.last()
+    }
+
+    /// Highest persisted nonce when a durable watermark is configured.
+    #[must_use]
+    pub fn persistent_last(&self) -> Option<u64> {
+        self.persistent.as_ref().and_then(PersistentWatermark::last)
+    }
+
+    /// Clears the confirmed baseline so the next request is full, preserving
+    /// the applied input acknowledgement and both replay watermarks. Used for
+    /// reconnect: replaying old signed replies remains rejected.
+    pub fn reset(&mut self) {
+        self.client.reset();
+    }
+
+    /// Rebuilds a predicted scene from the confirmed snapshot and replays
+    /// pending commands. See [`PredictionClient::replay_pending`].
+    /// # Errors
+    /// Propagates [`PredictionClient::replay_pending`] errors.
+    pub fn replay_pending<T>(
+        &self,
+        registry: &ComponentRegistry,
+        capacity: usize,
+        commands: &[(u64, T)],
+        max_commands: usize,
+        replay: impl FnMut(&mut LoadedScene, &T) -> Result<(), DocumentError>,
+    ) -> Result<LoadedScene, DocumentError> {
+        self.client
+            .replay_pending(registry, capacity, commands, max_commands, replay)
+    }
+
+    /// Authenticates and transactionally applies a decoded prediction reply.
+    ///
+    /// Ordering:
+    /// 1. Verify the prediction-domain keyed tag over the nonce, all three
+    ///    acknowledgement/state ticks and the canonical nested update, and check
+    ///    tick consistency.
+    /// 2. Reject replayed nonces against the in-memory and loaded persistent
+    ///    watermarks.
+    /// 3. Apply to a staged clone of the wrapped [`PredictionClient`], checking
+    ///    cross-reply acknowledgement/state tick monotonicity, baseline match,
+    ///    same-tick divergence, update digests and scene loading. The live
+    ///    client is untouched while staging.
+    /// 4. Atomically persist the configured [`PersistentWatermark`] (re-reads
+    ///    the file under its lock; write/replay/corrupt failures abort here).
+    /// 5. Commit the in-memory [`NonceWatermark`] and swap in the staged client.
+    ///
+    /// Failures in steps 1–4 leave confirmed state, applied acknowledgement,
+    /// history, in-memory watermark and persistent file unchanged. In-memory
+    /// watermark acceptance in step 5 is guaranteed by the step-2 replay
+    /// pre-check, so it cannot reject after the persistent write.
+    /// # Errors
+    /// Rejects wrong-key/tampered/domain-mismatched replies, replayed nonces,
+    /// stale acknowledgements or state ticks, divergent same-tick full updates,
+    /// baseline mismatches, invalid digests, scene load failures and persistent
+    /// watermark write failures without committing staged state.
+    pub fn accept_prediction(
+        &mut self,
+        prediction: AuthenticatedPredictionReply,
+        registry: &ComponentRegistry,
+        capacity: usize,
+    ) -> Result<Option<LoadedScene>, DocumentError> {
+        verify_prediction_auth(&self.key, &prediction)?;
+        let nonce = prediction.reply.nonce;
+        if self.watermark.last().is_some_and(|last| nonce <= last)
+            || self
+                .persistent
+                .as_ref()
+                .is_some_and(|persistent| persistent.last().is_some_and(|last| nonce <= last))
+        {
+            return Err(DocumentError::Invalid("replication replay detected".into()));
+        }
+        let reply = PredictionUpdate {
+            applied_sequence: prediction.applied_sequence,
+            applied_tick: prediction.applied_tick,
+            state_tick: prediction.state_tick,
+            update: prediction.reply.update,
+        };
+        // Stage all confirmation/history/ack mutations on a clone. Any replay,
+        // stale-ack, baseline, digest or scene-load error leaves the live client
+        // and both watermarks untouched.
+        let mut staged = self.client.clone();
+        let scene = staged.apply_verified_reply(registry, capacity, reply)?;
+        // Persist before committing anything observable in this process. A write,
+        // lock or concurrent-replay failure aborts with the live state intact.
+        if let Some(persistent) = &mut self.persistent {
+            persistent
+                .accept(nonce)
+                .map_err(|error| DocumentError::Invalid(error.to_string()))?;
+        }
+        // The replay pre-check above guarantees strict advance; this cannot fail.
+        self.watermark.accept(nonce)?;
+        self.client = staged;
+        Ok(scene)
+    }
+
+    /// Reads one authenticated prediction frame from `reader` and transactionally
+    /// applies it through [`Self::accept_prediction`].
+    /// # Errors
+    /// Rejects framing/truncation/oversize errors and all authentication,
+    /// replay, acknowledgement, baseline, scene and persistent-write errors
+    /// without changing confirmed state, acknowledgement or watermarks.
+    pub fn accept_frame(
+        &mut self,
+        reader: &mut impl Read,
+        max_bytes: usize,
+        registry: &ComponentRegistry,
+        capacity: usize,
+    ) -> Result<Option<LoadedScene>, SceneDeltaStreamError> {
+        let prediction = AuthenticatedPredictionReply::read_frame(reader, max_bytes)?;
+        Ok(self.accept_prediction(prediction, registry, capacity)?)
+    }
+
+    /// Sends the baseline request derived from the confirmed state, flushes,
+    /// then reads and transactionally applies one authenticated prediction reply.
+    /// # Errors
+    /// Propagates stream I/O/framing errors and authentication, replay, stale
+    /// acknowledgement/baseline, scene and persistent-write errors. Local state
+    /// and watermarks remain unchanged on error; the caller owns retry/reconnect
+    /// policy after a stream failure.
+    pub fn synchronize_authenticated(
+        &mut self,
+        stream: &mut (impl Read + Write),
+        registry: &ComponentRegistry,
+        capacity: usize,
+        max_bytes: usize,
+    ) -> Result<Option<LoadedScene>, SceneDeltaStreamError> {
+        PredictionUpdate::write_request(self.baseline(), stream)?;
+        stream.flush()?;
+        self.accept_frame(stream, max_bytes, registry, capacity)
+    }
+}
+
+// Sibling file locks shared by durable watermark and server-nonce persistence.
+
+pub(crate) struct SiblingLock {
+    pub(crate) path: PathBuf,
+    pub(crate) token: [u8; SIBLING_LOCK_TOKEN_BYTES],
+}
+
+impl Drop for SiblingLock {
+    fn drop(&mut self) {
+        if read_sibling_lock_token(&self.path).is_some_and(|token| token == self.token) {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(crate) enum SiblingLockError {
+    Busy(PathBuf),
+    Io(io::Error),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SiblingLockObservation {
+    modified: Option<SystemTime>,
+    token: Option<[u8; SIBLING_LOCK_TOKEN_BYTES]>,
+}
+
+pub(crate) fn sibling_lock_path(target: &Path, default_name: &str) -> PathBuf {
+    let mut name = target.file_name().map_or_else(
+        || std::ffi::OsString::from(default_name),
+        std::ffi::OsStr::to_os_string,
+    );
+    name.push(".lock");
+    target.with_file_name(name)
+}
+
+fn next_sibling_lock_token() -> ([u8; SIBLING_LOCK_TOKEN_BYTES], u32, u64) {
+    let pid = std::process::id();
+    let counter = SIBLING_LOCK_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let created = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| {
+            u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
+        });
+    let mut token = [0u8; SIBLING_LOCK_TOKEN_BYTES];
+    token[..8].copy_from_slice(&created.to_be_bytes());
+    token[8..12].copy_from_slice(&pid.to_be_bytes());
+    token[12..].copy_from_slice(&counter.to_be_bytes()[4..]);
+    (token, pid, created)
+}
+
+pub(crate) fn encode_sibling_lock_token(
+    token: &[u8; SIBLING_LOCK_TOKEN_BYTES],
+    pid: u32,
+    created: u64,
+) -> [u8; SIBLING_LOCK_FILE_BYTES] {
+    let mut bytes = [0u8; SIBLING_LOCK_FILE_BYTES];
+    bytes[..5].copy_from_slice(&SIBLING_LOCK_MAGIC);
+    bytes[5..21].copy_from_slice(token);
+    bytes[21..25].copy_from_slice(&pid.to_be_bytes());
+    bytes[25..33].copy_from_slice(&created.to_be_bytes());
+    bytes
+}
+
+fn parse_sibling_lock_token(bytes: &[u8]) -> Option<[u8; SIBLING_LOCK_TOKEN_BYTES]> {
+    if bytes.len() != SIBLING_LOCK_FILE_BYTES || bytes[..5] != SIBLING_LOCK_MAGIC {
+        return None;
+    }
+    let mut token = [0u8; SIBLING_LOCK_TOKEN_BYTES];
+    token.copy_from_slice(&bytes[5..21]);
+    Some(token)
+}
+
+pub(crate) fn read_sibling_lock_token(path: &Path) -> Option<[u8; SIBLING_LOCK_TOKEN_BYTES]> {
+    // Bound the read before allocating so a corrupt/foreign multi-gigabyte file
+    // at the lock path cannot exhaust memory during acquisition or Drop.
+    let metadata = std::fs::symlink_metadata(path).ok()?;
+    if !metadata.is_file() || metadata.len() != SIBLING_LOCK_FILE_BYTES as u64 {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    parse_sibling_lock_token(&bytes)
+}
+
+pub(crate) fn observe_sibling_lock(path: &Path) -> io::Result<Option<SiblingLockObservation>> {
+    let metadata = match std::fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    Ok(Some(SiblingLockObservation {
+        modified: metadata.modified().ok(),
+        token: if metadata.is_file() {
+            read_sibling_lock_token(path)
+        } else {
+            None
+        },
+    }))
+}
+
+pub(crate) fn is_stale_sibling_lock(observation: &SiblingLockObservation, now: SystemTime) -> bool {
+    observation.modified.is_some_and(|modified| {
+        now.duration_since(modified)
+            .is_ok_and(|age| age >= SIBLING_LOCK_STALE_AGE)
+    })
+}
+
+fn unique_stale_sibling_path(lock_path: &Path) -> PathBuf {
+    let (token, _, _) = next_sibling_lock_token();
+    let hex = b"0123456789abcdef";
+    let mut suffix = String::with_capacity(SIBLING_LOCK_TOKEN_BYTES * 2);
+    for byte in token {
+        suffix.push(char::from(hex[usize::from(byte >> 4)]));
+        suffix.push(char::from(hex[usize::from(byte & 0x0f)]));
+    }
+    let mut name = std::ffi::OsString::from(".");
+    if let Some(file_name) = lock_path.file_name() {
+        name.push(file_name);
+    }
+    name.push(format!(".stale.{suffix}"));
+    lock_path.with_file_name(name)
+}
+
+fn remove_stale_sibling_path(path: &Path) {
+    match std::fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => {
+            let _ = std::fs::remove_dir_all(path);
+        }
+        Ok(_) => {
+            let _ = std::fs::remove_file(path);
+        }
+        Err(_) => {}
+    }
+}
+
+pub(crate) fn reclaim_guard_path(lock_path: &Path) -> PathBuf {
+    let mut name = std::ffi::OsString::from(".");
+    if let Some(file_name) = lock_path.file_name() {
+        name.push(file_name);
+    }
+    name.push(".reclaim.lock");
+    lock_path.with_file_name(name)
+}
+
+/// Acquires a short-lived sibling guard that serializes stale-lock reclaimers.
+/// Returns `None` when another reclaimer currently owns the guard; a stale
+/// guard left by a crashed reclaimer is itself reclaimed under the same mtime
+/// threshold rule.
+pub(crate) fn try_acquire_reclaim_guard(lock_path: &Path) -> io::Result<Option<SiblingLock>> {
+    let guard_path = reclaim_guard_path(lock_path);
+    match create_sibling_lock(&guard_path) {
+        Ok(guard) => return Ok(Some(guard)),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error),
+    }
+    let Some(observed) = observe_sibling_lock(&guard_path)? else {
+        return match create_sibling_lock(&guard_path) {
+            Ok(guard) => Ok(Some(guard)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(None),
+            Err(error) => Err(error),
+        };
+    };
+    if !is_stale_sibling_lock(&observed, SystemTime::now()) {
+        return Ok(None);
+    }
+    let Some(current) = observe_sibling_lock(&guard_path)? else {
+        return Ok(None);
+    };
+    if current.token != observed.token || !is_stale_sibling_lock(&current, SystemTime::now()) {
+        return Ok(None);
+    }
+    let stale_path = unique_stale_sibling_path(&guard_path);
+    match std::fs::rename(&guard_path, &stale_path) {
+        Ok(()) => remove_stale_sibling_path(&stale_path),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    }
+    match create_sibling_lock(&guard_path) {
+        Ok(guard) => Ok(Some(guard)),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub(crate) fn try_reclaim_stale_sibling_lock(
+    lock_path: &Path,
+    observed: &SiblingLockObservation,
+) -> io::Result<bool> {
+    // Serialize reclaimers with a transient sibling guard. While it is held no
+    // other reclaimer can replace the lock, and a fresh holder cannot create a
+    // replacement while the stale lock path still exists, so the re-check and
+    // rename below cannot steal a fresh lock.
+    let Some(_reclaim_guard) = try_acquire_reclaim_guard(lock_path)? else {
+        return Ok(false);
+    };
+    // Re-check freshness and token immediately before stealing: a refreshed,
+    // replaced or newly created lock must never be renamed away.
+    let Some(current) = observe_sibling_lock(lock_path)? else {
+        return Ok(false);
+    };
+    if current.token != observed.token || !is_stale_sibling_lock(&current, SystemTime::now()) {
+        return Ok(false);
+    }
+    let stale_path = unique_stale_sibling_path(lock_path);
+    match std::fs::rename(lock_path, &stale_path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error),
+    }
+    remove_stale_sibling_path(&stale_path);
+    Ok(true)
+}
+
+pub(crate) fn create_sibling_lock(path: &Path) -> io::Result<SiblingLock> {
+    let (token, pid, created) = next_sibling_lock_token();
+    let bytes = encode_sibling_lock_token(&token, pid, created);
+    // Scope the file handle so it closes before the lock is returned; explicit
+    // drop is unnecessary and would trip clippy::drop_non_drop on wasm stubs.
+    let result = {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(path)?;
+        file.write_all(&bytes).and_then(|()| file.flush())
+    };
+    if let Err(source) = result {
+        let _ = std::fs::remove_file(path);
+        return Err(source);
+    }
+    Ok(SiblingLock {
+        path: path.to_path_buf(),
+        token,
+    })
 }
 
 #[cfg(test)]
@@ -1199,7 +1763,9 @@ mod tests {
             SnapshotUpdate::read_frame(&mut client, 4096).unwrap(),
             SnapshotUpdate::UpToDate
         ));
-        drop((client, server));
+        // Consume the first connection pair so both sockets close before reconnect;
+        // explicit drop on the tuple trips clippy::drop_non_drop on wasm stubs.
+        let _ = (client, server);
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (mut server, _) = listener.accept().unwrap();
         client
@@ -1414,5 +1980,161 @@ mod tests {
         );
         assert_eq!(buffer.len(), 1);
         assert_eq!(buffer.get(10), Some(&confirmed));
+    }
+
+    #[test]
+    fn prediction_client_accessors_reset_and_apply_verified_reply() {
+        let mut server = crate::ReplicationServer::new(4, 1024 * 1024);
+        for (tick, x) in [(1, 1.0), (2, 2.0), (3, 3.0)] {
+            server
+                .publish(TickSnapshot::from_document(tick, sample_doc(x)).unwrap())
+                .unwrap();
+        }
+        let registry = ComponentRegistry::default();
+        let mut client = PredictionClient::default();
+        assert_eq!(client.baseline(), SnapshotBaseline::Full);
+        assert_eq!(client.confirmed_state(), None);
+        assert_eq!(client.applied_input(), (0, 0));
+
+        let tick2 = TickSnapshot::from_document(2, sample_doc(2.0)).unwrap();
+        let full2 = PredictionUpdate {
+            applied_sequence: 0,
+            applied_tick: 0,
+            state_tick: 2,
+            update: SnapshotUpdate::Full(Cow::Owned(tick2.clone())),
+        };
+        let scene = client
+            .apply_verified_reply(&registry, 8, full2)
+            .unwrap()
+            .expect("full scene");
+        let player = scene.resolve(&ObjectId("player".into())).unwrap();
+        assert_eq!(scene.graph.local(player).unwrap().translation.x, 2.0);
+        assert_eq!(
+            client.confirmed_state(),
+            Some((tick2.tick, tick2.state_crc32c))
+        );
+        assert_eq!(
+            client.baseline(),
+            SnapshotBaseline::Confirmed {
+                tick: tick2.tick,
+                state_crc32c: tick2.state_crc32c,
+            }
+        );
+
+        let update = server.reply(client.baseline()).unwrap();
+        assert!(matches!(update, SnapshotUpdate::Delta(_)));
+        let delta = PredictionUpdate {
+            applied_sequence: 1,
+            applied_tick: 3,
+            state_tick: 3,
+            update,
+        };
+        let scene = client
+            .apply_verified_reply(&registry, 8, delta)
+            .unwrap()
+            .expect("delta scene");
+        let player = scene.resolve(&ObjectId("player".into())).unwrap();
+        assert_eq!(scene.graph.local(player).unwrap().translation.x, 3.0);
+        let latest = TickSnapshot::from_document(3, sample_doc(3.0)).unwrap();
+        assert_eq!(
+            client.confirmed_state(),
+            Some((latest.tick, latest.state_crc32c))
+        );
+        assert_eq!(client.applied_input(), (1, 3));
+
+        client.reset();
+        assert_eq!(client.baseline(), SnapshotBaseline::Full);
+        assert_eq!(client.confirmed_state(), None);
+        assert_eq!(client.applied_input(), (1, 3));
+        assert!(
+            client
+                .replay_pending(&registry, 8, &[], 0, |_, ()| Ok(()))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn apply_verified_reply_rejects_inconsistent_prediction_ticks() {
+        let registry = ComponentRegistry::default();
+        let tick3 = TickSnapshot::from_document(3, sample_doc(2.0)).unwrap();
+        let mut client = PredictionClient::default();
+
+        // state_tick disagrees with the nested full snapshot tick.
+        let mismatched_state = PredictionUpdate {
+            applied_sequence: 1,
+            applied_tick: 2,
+            state_tick: 999,
+            update: SnapshotUpdate::Full(Cow::Owned(tick3.clone())),
+        };
+        let error = client
+            .apply_verified_reply(&registry, 8, mismatched_state)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("inconsistent prediction update ticks"),
+            "unexpected tick error: {error}"
+        );
+        assert_eq!(client.confirmed_state(), None);
+        assert_eq!(client.applied_input(), (0, 0));
+        assert!(
+            client
+                .replay_pending(&registry, 8, &[], 0, |_, ()| Ok(()))
+                .is_err()
+        );
+
+        // applied_tick after state_tick.
+        let late_ack = PredictionUpdate {
+            applied_sequence: 1,
+            applied_tick: 4,
+            state_tick: 3,
+            update: SnapshotUpdate::Full(Cow::Owned(tick3.clone())),
+        };
+        let error = client
+            .apply_verified_reply(&registry, 8, late_ack)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("inconsistent prediction update ticks")
+        );
+        assert_eq!(client.confirmed_state(), None);
+        assert_eq!(client.applied_input(), (0, 0));
+
+        // Zero sequence/tick consistency.
+        let zero_mismatch = PredictionUpdate {
+            applied_sequence: 1,
+            applied_tick: 0,
+            state_tick: 3,
+            update: SnapshotUpdate::Full(Cow::Owned(tick3.clone())),
+        };
+        let error = client
+            .apply_verified_reply(&registry, 8, zero_mismatch)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("inconsistent prediction update ticks")
+        );
+        assert_eq!(client.confirmed_state(), None);
+        assert_eq!(client.applied_input(), (0, 0));
+
+        // Consistent ticks still apply.
+        let valid = PredictionUpdate {
+            applied_sequence: 1,
+            applied_tick: 2,
+            state_tick: 3,
+            update: SnapshotUpdate::Full(Cow::Owned(tick3.clone())),
+        };
+        let scene = client
+            .apply_verified_reply(&registry, 8, valid)
+            .unwrap()
+            .expect("valid full scene");
+        assert!(scene.resolve(&ObjectId("player".into())).is_some());
+        assert_eq!(
+            client.confirmed_state(),
+            Some((tick3.tick, tick3.state_crc32c))
+        );
+        assert_eq!(client.applied_input(), (1, 2));
     }
 }

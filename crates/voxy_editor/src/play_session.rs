@@ -17,7 +17,12 @@ pub(super) struct PlaySession {
     pub(super) liquid: Option<voxy_gameplay::SceneLiquidRuntime>,
     pub(super) physics: Option<CharacterPhysics>,
     pub(super) physics_2d: Option<voxy_gameplay::Scene2dPhysics>,
+    pub(super) animation_2d: Option<voxy_gameplay::Scene2dAnimation>,
+    pub(super) particles: Option<voxy_gameplay::ParticleSystem>,
+    pub(super) decals: Option<voxy_gameplay::SceneDecals>,
+    pub(super) physics_3d: Option<voxy_gameplay::Scene3dPhysics>,
     pub(super) player_input: InputMap,
+    pub(super) key_map: voxy_player::desktop::DesktopKeys,
     pub(super) ui_actions: Option<voxy_gameplay::UiActionHandlers>,
 }
 
@@ -41,15 +46,22 @@ impl PlaySession {
         self.follow_camera = None;
         self.physics = None;
         self.physics_2d = None;
+        self.animation_2d = None;
+        self.particles = None;
+        self.decals = None;
+        self.physics_3d = None;
         self.triggers = None;
         self.liquid = None;
         self.liquid_optics.clear();
         self.animations.clear();
         self.angular_motion = None;
         self.ui_actions = None;
-        self.player_input = voxy_gameplay::player_input()?;
+        self.player_input = voxy_gameplay::player_input_with_gamepad()?;
+        self.key_map = default_key_map();
         stopped
     }
 }
+
+pub(super) use voxy_player::desktop::default_key_map;
 
 pub(crate) mod checkpoint;

@@ -450,7 +450,7 @@ impl Renderer {
             .resident_presented_frames
             .checked_add(1)
             .ok_or(RendererError::FrameIdExhausted)?;
-        let (frame, suboptimal) = match self.surface.get_current_texture() {
+        let (frame, suboptimal) = match self.surface.get_current_texture()? {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
             wgpu::CurrentSurfaceTexture::Outdated => {
@@ -506,7 +506,7 @@ impl Renderer {
             .resident_presented_frames
             .checked_add(1)
             .ok_or(RendererError::FrameIdExhausted)?;
-        let (frame, suboptimal) = match self.surface.get_current_texture() {
+        let (frame, suboptimal) = match self.surface.get_current_texture()? {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
             wgpu::CurrentSurfaceTexture::Outdated => {
@@ -589,7 +589,7 @@ impl Renderer {
         if self.state == SurfaceState::Suspended {
             return Ok(RenderOutcome::Suspended);
         }
-        let (frame, suboptimal) = match self.surface.get_current_texture() {
+        let (frame, suboptimal) = match self.surface.get_current_texture()? {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => (frame, true),
             wgpu::CurrentSurfaceTexture::Outdated => {

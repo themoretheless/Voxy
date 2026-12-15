@@ -8,7 +8,7 @@
 use crate::GameplayError;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use serde::{Deserialize, Serialize};
-use voxy_scene::{NodeId, SceneGraph};
+use voxy_scene::{NodeId, ObjectId, SceneGraph};
 
 const MAX_TEXTURE_ID_BYTES: usize = 1024;
 const MAX_SPRITE_SIZE: f32 = 16_384.0;
@@ -76,6 +76,407 @@ impl Sprite2D {
                 .color
                 .iter()
                 .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// One sprite-sheet frame, expressed in normalized atlas UVs.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpriteFrame2D {
+    #[serde(default = "default_uv_min")]
+    pub uv_min: [f32; 2],
+    #[serde(default = "default_uv_max")]
+    pub uv_max: [f32; 2],
+}
+
+impl SpriteFrame2D {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.uv_min
+            .iter()
+            .chain(self.uv_max.iter())
+            .all(|value| value.is_finite() && (0.0..=1.0).contains(value))
+            && self.uv_min[0] < self.uv_max[0]
+            && self.uv_min[1] < self.uv_max[1]
+    }
+}
+
+/// Authored event fired when playback enters `frame`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpriteAnimationEvent {
+    pub frame: usize,
+    pub name: String,
+}
+
+impl SpriteAnimationEvent {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        !self.name.is_empty() && self.name.len() <= 128 && !self.name.chars().any(char::is_control)
+    }
+}
+
+/// One fired sprite-animation event in the current fixed tick.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SpriteEventFired {
+    pub owner: NodeId,
+    pub name: String,
+    /// Normalized frame phase in `0..=1` at which the event fired.
+    pub phase: f64,
+}
+
+/// Authored sprite-sheet animation. The runtime writes the current frame into
+/// the owning [`Sprite2D`] before presentation.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpriteAnimation2D {
+    pub frames: Vec<SpriteFrame2D>,
+    pub fps: f32,
+    #[serde(default = "default_speed")]
+    pub speed: f32,
+    #[serde(default = "default_true")]
+    pub looping: bool,
+    #[serde(default = "default_true")]
+    pub playing: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events: Vec<SpriteAnimationEvent>,
+}
+
+fn default_speed() -> f32 {
+    1.0
+}
+
+impl SpriteAnimation2D {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        !self.frames.is_empty()
+            && self.frames.len() <= 256
+            && self.fps.is_finite()
+            && self.fps > 0.0
+            && self.fps <= 240.0
+            && self.speed.is_finite()
+            && (0.0..=100.0).contains(&self.speed)
+            && self.frames.iter().all(SpriteFrame2D::valid)
+            && self.events.len() <= 64
+            && self
+                .events
+                .iter()
+                .all(|event| event.valid() && event.frame < self.frames.len())
+    }
+}
+
+#[derive(Clone, Debug)]
+struct AnimationEntry {
+    owner: NodeId,
+    elapsed: f32,
+    frame: usize,
+}
+
+/// Bounded sprite-animation clocks sampled from one scene generation.
+#[derive(Clone, Debug)]
+pub struct Scene2dAnimation {
+    entries: Vec<AnimationEntry>,
+    events: Vec<SpriteEventFired>,
+}
+
+impl Scene2dAnimation {
+    /// Samples active `SpriteAnimation2D` components.
+    /// # Errors
+    /// Rejects malformed descriptors or more than 256 animated sprites.
+    pub fn build(scene: &SceneGraph) -> Result<Self, GameplayError> {
+        let mut entries = Vec::new();
+        for (owner, animation) in scene.components::<SpriteAnimation2D>() {
+            if !animation.valid() {
+                return Err("invalid game.sprite-animation-2d.v1 descriptor".into());
+            }
+            if !scene.active_in_hierarchy(owner)? {
+                continue;
+            }
+            if entries.len() >= 256 {
+                return Err("scene 2D animation capacity".into());
+            }
+            entries.push(AnimationEntry {
+                owner,
+                elapsed: 0.0,
+                frame: 0,
+            });
+        }
+        Ok(Self {
+            entries,
+            events: Vec::new(),
+        })
+    }
+
+    /// Advances all clocks and writes the selected current-frame UVs into the
+    /// scene's `Sprite2D` components.
+    /// # Errors
+    /// Rejects nonfinite/negative `dt` or missing/invalid sprite components.
+    pub fn step(&mut self, scene: &mut SceneGraph, dt: f32) -> Result<(), GameplayError> {
+        if !dt.is_finite() || dt < 0.0 {
+            return Err("invalid 2D animation delta".into());
+        }
+        self.events.clear();
+        for entry in &mut self.entries {
+            let Some(animation) = scene.component::<SpriteAnimation2D>(entry.owner)?.cloned()
+            else {
+                continue;
+            };
+            if animation.playing {
+                entry.elapsed += dt * animation.speed;
+            }
+            let raw = (entry.elapsed * animation.fps).floor() as i64;
+            let frame = if animation.looping {
+                usize::try_from(raw.rem_euclid(animation.frames.len() as i64)).unwrap_or(0)
+            } else {
+                usize::try_from(raw.max(0))
+                    .unwrap_or(usize::MAX)
+                    .min(animation.frames.len() - 1)
+            };
+            let previous = entry.frame;
+            let wrapped = previous > frame;
+            let mut sequence = Vec::with_capacity(animation.frames.len());
+            if frame > previous {
+                sequence.extend(previous + 1..=frame);
+            } else if wrapped {
+                sequence.extend(previous + 1..animation.frames.len());
+                sequence.extend(0..=frame);
+            }
+            for crossed in sequence {
+                for event in &animation.events {
+                    if event.frame == crossed && self.events.len() < 64 {
+                        self.events.push(SpriteEventFired {
+                            owner: entry.owner,
+                            name: event.name.clone(),
+                            phase: (crossed as f64 / animation.frames.len().max(1) as f64)
+                                .clamp(0.0, 1.0),
+                        });
+                    }
+                }
+            }
+            entry.frame = frame;
+            let frame = &animation.frames[frame];
+            let Some(sprite) = scene.component_mut::<Sprite2D>(entry.owner)? else {
+                continue;
+            };
+            sprite.uv_min = frame.uv_min;
+            sprite.uv_max = frame.uv_max;
+        }
+        Ok(())
+    }
+
+    /// Enables or disables playback for one animated sprite.
+    /// # Errors
+    /// Rejects missing animation components.
+    pub fn set_playing(
+        &mut self,
+        scene: &mut SceneGraph,
+        owner: NodeId,
+        playing: bool,
+    ) -> Result<bool, GameplayError> {
+        let Some(animation) = scene.component_mut::<SpriteAnimation2D>(owner)? else {
+            return Ok(false);
+        };
+        animation.playing = playing;
+        Ok(true)
+    }
+
+    /// Sets a per-sprite speed multiplier in `[0, 100]`.
+    /// # Errors
+    /// Rejects nonfinite/out-of-range speed or missing animation components.
+    pub fn set_speed(
+        &mut self,
+        scene: &mut SceneGraph,
+        owner: NodeId,
+        speed: f32,
+    ) -> Result<bool, GameplayError> {
+        if !speed.is_finite() || !(0.0..=100.0).contains(&speed) {
+            return Err("invalid 2D animation speed".into());
+        }
+        let Some(animation) = scene.component_mut::<SpriteAnimation2D>(owner)? else {
+            return Ok(false);
+        };
+        animation.speed = speed;
+        Ok(true)
+    }
+
+    /// Scrubs one animated sprite to a zero-based frame and writes its UVs.
+    /// # Errors
+    /// Rejects out-of-range frames or missing animation components.
+    pub fn set_frame(
+        &mut self,
+        scene: &mut SceneGraph,
+        owner: NodeId,
+        frame: usize,
+    ) -> Result<bool, GameplayError> {
+        let Some(animation) = scene.component::<SpriteAnimation2D>(owner)?.cloned() else {
+            return Ok(false);
+        };
+        if frame >= animation.frames.len() {
+            return Err("invalid 2D animation frame".into());
+        }
+        let Some(entry) = self.entries.iter_mut().find(|entry| entry.owner == owner) else {
+            return Ok(false);
+        };
+        entry.elapsed = frame as f32 / animation.fps;
+        entry.frame = frame;
+        let frame = &animation.frames[frame];
+        let Some(sprite) = scene.component_mut::<Sprite2D>(owner)? else {
+            return Ok(false);
+        };
+        sprite.uv_min = frame.uv_min;
+        sprite.uv_max = frame.uv_max;
+        Ok(true)
+    }
+
+    /// Restarts one animated sprite from frame zero.
+    /// # Errors
+    /// Rejects missing sprite components.
+    pub fn restart(
+        &mut self,
+        scene: &mut SceneGraph,
+        owner: NodeId,
+    ) -> Result<bool, GameplayError> {
+        self.set_frame(scene, owner, 0)
+    }
+
+    /// Takes events fired during the most recent `step`, bounded to 64.
+    #[must_use]
+    pub fn take_events(&mut self) -> Vec<SpriteEventFired> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Current zero-based frame index for an owner.
+    #[must_use]
+    pub fn frame_index(&self, owner: NodeId) -> Option<usize> {
+        self.entries
+            .iter()
+            .find(|entry| entry.owner == owner)
+            .map(|entry| entry.frame)
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+/// Serializable progress of every 2D sprite animation in a runtime.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scene2dAnimationCheckpoint {
+    version: u32,
+    entries: Vec<AnimationEntryCheckpoint>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AnimationEntryCheckpoint {
+    owner: ObjectId,
+    elapsed_bits: u32,
+    frame: usize,
+}
+
+impl Scene2dAnimation {
+    /// Captures elapsed clocks and frame indices by durable owner identity.
+    /// # Errors
+    /// Rejects unidentified owners or oversized JSON.
+    pub fn checkpoint(
+        &self,
+        identify: impl Fn(NodeId) -> Option<ObjectId>,
+        max_bytes: usize,
+    ) -> Result<Scene2dAnimationCheckpoint, GameplayError> {
+        let mut entries = Vec::with_capacity(self.entries.len());
+        for entry in &self.entries {
+            entries.push(AnimationEntryCheckpoint {
+                owner: identify(entry.owner).ok_or("unidentified 2D animation owner")?,
+                elapsed_bits: entry.elapsed.to_bits(),
+                frame: entry.frame,
+            });
+        }
+        let saved = Scene2dAnimationCheckpoint {
+            version: 1,
+            entries,
+        };
+        let json = serde_json::to_string(&saved)?;
+        if json.len() > max_bytes {
+            return Err("2D animation checkpoint byte budget".into());
+        }
+        Ok(saved)
+    }
+
+    /// Restores a checkpoint onto a freshly built animation runtime.
+    /// # Errors
+    /// Rejects version/capacity/owner mismatches and nonfinite clocks.
+    pub fn restore(
+        &mut self,
+        scene: &SceneGraph,
+        saved: &Scene2dAnimationCheckpoint,
+        resolve: impl Fn(&ObjectId) -> Option<NodeId>,
+        capacity: usize,
+    ) -> Result<(), GameplayError> {
+        if saved.version != 1 || saved.entries.len() > capacity || saved.entries.len() > 256 {
+            return Err("invalid 2D animation checkpoint".into());
+        }
+        let mut entries = Vec::with_capacity(saved.entries.len());
+        for entry in &saved.entries {
+            let owner = resolve(&entry.owner).ok_or("missing 2D animation owner")?;
+            if !self.entries.iter().any(|current| current.owner == owner) {
+                return Err("foreign 2D animation owner".into());
+            }
+            let elapsed = f32::from_bits(entry.elapsed_bits);
+            if !elapsed.is_finite() || elapsed < 0.0 {
+                return Err("invalid 2D animation clock".into());
+            }
+            let frames = scene
+                .component::<SpriteAnimation2D>(owner)?
+                .ok_or("missing 2D animation component")?;
+            if entry.frame >= frames.frames.len() {
+                return Err("invalid 2D animation frame".into());
+            }
+            entries.push(AnimationEntry {
+                owner,
+                elapsed,
+                frame: entry.frame,
+            });
+        }
+        self.entries = entries;
+        Ok(())
+    }
+
+    /// Serializes a checkpoint with a byte budget.
+    /// # Errors
+    /// Rejects oversized output or serialization failures.
+    pub fn checkpoint_json(
+        saved: &Scene2dAnimationCheckpoint,
+        max_bytes: usize,
+    ) -> Result<String, GameplayError> {
+        let json = serde_json::to_string(saved)?;
+        if json.len() > max_bytes {
+            return Err("2D animation checkpoint byte budget".into());
+        }
+        Ok(json)
+    }
+
+    /// Parses a checkpoint with a byte budget.
+    /// # Errors
+    /// Rejects oversized input or malformed JSON.
+    pub fn checkpoint_from_json(
+        json: &str,
+        max_bytes: usize,
+    ) -> Result<Scene2dAnimationCheckpoint, GameplayError> {
+        if json.len() > max_bytes {
+            return Err("2D animation checkpoint byte budget".into());
+        }
+        Ok(serde_json::from_str(json)?)
     }
 }
 
@@ -544,5 +945,285 @@ mod tests {
         assert!(descriptor.valid());
         assert_eq!(descriptor.pivot, [0.5, 0.5]);
         assert_eq!(descriptor.uv_max, [1.0, 1.0]);
+    }
+    #[test]
+    fn sprite_animation_advances_loops_and_stops() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                Sprite2D {
+                    texture: "atlas".into(),
+                    size: [1.0; 2],
+                    pivot: [0.5; 2],
+                    uv_min: [0.0; 2],
+                    uv_max: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    order: 0,
+                    flip_x: false,
+                    flip_y: false,
+                },
+            )
+            .unwrap();
+        let frames = (0..3)
+            .map(|index| SpriteFrame2D {
+                uv_min: [index as f32 / 3.0, 0.0],
+                uv_max: [(index + 1) as f32 / 3.0, 1.0],
+            })
+            .collect();
+        scene
+            .insert_component(
+                owner,
+                SpriteAnimation2D {
+                    frames,
+                    fps: 4.0,
+                    speed: 1.0,
+                    looping: true,
+                    playing: true,
+                    events: Vec::new(),
+                },
+            )
+            .unwrap();
+        let mut animation = Scene2dAnimation::build(&scene).unwrap();
+        animation.step(&mut scene, 0.5).unwrap();
+        assert_eq!(animation.frame_index(owner), Some(2));
+        animation.step(&mut scene, 0.3).unwrap();
+        assert_eq!(animation.frame_index(owner), Some(0));
+        assert!(animation.step(&mut scene, f32::NAN).is_err());
+    }
+
+    #[test]
+    fn sprite_animation_validation_rejects_bad_descriptors() {
+        let frame = SpriteFrame2D {
+            uv_min: [0.0; 2],
+            uv_max: [1.0; 2],
+        };
+        assert!(
+            !SpriteAnimation2D {
+                frames: vec![frame.clone()],
+                fps: 0.0,
+                speed: 1.0,
+                looping: true,
+                playing: true,
+                events: Vec::new(),
+            }
+            .valid()
+        );
+        assert!(
+            SpriteAnimation2D {
+                frames: vec![frame],
+                fps: 10.0,
+                speed: 1.0,
+                looping: true,
+                playing: true,
+                events: Vec::new(),
+            }
+            .valid()
+        );
+    }
+    #[test]
+    fn animation_checkpoint_round_trips_elapsed_and_frame() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                Sprite2D {
+                    texture: "atlas".into(),
+                    size: [1.0; 2],
+                    pivot: [0.5; 2],
+                    uv_min: [0.0; 2],
+                    uv_max: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    order: 0,
+                    flip_x: false,
+                    flip_y: false,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                SpriteAnimation2D {
+                    frames: (0..3)
+                        .map(|index| SpriteFrame2D {
+                            uv_min: [index as f32 / 3.0, 0.0],
+                            uv_max: [(index + 1) as f32 / 3.0, 1.0],
+                        })
+                        .collect(),
+                    fps: 4.0,
+                    speed: 1.0,
+                    looping: true,
+                    playing: true,
+                    events: Vec::new(),
+                },
+            )
+            .unwrap();
+        let mut animation = Scene2dAnimation::build(&scene).unwrap();
+        animation.step(&mut scene, 0.5).unwrap();
+        let id = ObjectId("sprite".into());
+        let saved = animation
+            .checkpoint(|node| (node == owner).then(|| id.clone()), 65536)
+            .unwrap();
+        let json = Scene2dAnimation::checkpoint_json(&saved, 65536).unwrap();
+        let parsed = Scene2dAnimation::checkpoint_from_json(&json, 65536).unwrap();
+        let mut restored = Scene2dAnimation::build(&scene).unwrap();
+        restored
+            .restore(&scene, &parsed, |key| (key == &id).then_some(owner), 256)
+            .unwrap();
+        assert_eq!(restored.frame_index(owner), Some(2));
+    }
+    #[test]
+    fn animation_playback_can_be_paused_scrubbed_and_restarted() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                Sprite2D {
+                    texture: "atlas".into(),
+                    size: [1.0; 2],
+                    pivot: [0.5; 2],
+                    uv_min: [0.0; 2],
+                    uv_max: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    order: 0,
+                    flip_x: false,
+                    flip_y: false,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                SpriteAnimation2D {
+                    frames: (0..3)
+                        .map(|index| SpriteFrame2D {
+                            uv_min: [index as f32 / 3.0, 0.0],
+                            uv_max: [(index + 1) as f32 / 3.0, 1.0],
+                        })
+                        .collect(),
+                    fps: 4.0,
+                    speed: 1.0,
+                    looping: true,
+                    playing: true,
+                    events: Vec::new(),
+                },
+            )
+            .unwrap();
+        let mut animation = Scene2dAnimation::build(&scene).unwrap();
+        assert!(animation.set_frame(&mut scene, owner, 2).unwrap());
+        assert_eq!(animation.frame_index(owner), Some(2));
+        assert!(animation.set_playing(&mut scene, owner, false).unwrap());
+        animation.step(&mut scene, 1.0).unwrap();
+        assert_eq!(animation.frame_index(owner), Some(2));
+        assert!(animation.restart(&mut scene, owner).unwrap());
+        assert_eq!(animation.frame_index(owner), Some(0));
+        assert!(animation.set_frame(&mut scene, owner, 3).is_err());
+    }
+    #[test]
+    fn animation_speed_scales_elapsed_and_can_be_changed() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                Sprite2D {
+                    texture: "atlas".into(),
+                    size: [1.0; 2],
+                    pivot: [0.5; 2],
+                    uv_min: [0.0; 2],
+                    uv_max: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    order: 0,
+                    flip_x: false,
+                    flip_y: false,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                SpriteAnimation2D {
+                    frames: (0..3)
+                        .map(|index| SpriteFrame2D {
+                            uv_min: [index as f32 / 3.0, 0.0],
+                            uv_max: [(index + 1) as f32 / 3.0, 1.0],
+                        })
+                        .collect(),
+                    fps: 4.0,
+                    speed: 1.0,
+                    looping: true,
+                    playing: true,
+                    events: Vec::new(),
+                },
+            )
+            .unwrap();
+        let mut animation = Scene2dAnimation::build(&scene).unwrap();
+        assert!(animation.set_speed(&mut scene, owner, 2.0).unwrap());
+        animation.step(&mut scene, 0.25).unwrap();
+        assert_eq!(animation.frame_index(owner), Some(2));
+        assert!(animation.set_speed(&mut scene, owner, -1.0).is_err());
+    }
+    #[test]
+    fn animation_events_fire_when_the_frame_is_entered() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                Sprite2D {
+                    texture: "atlas".into(),
+                    size: [1.0; 2],
+                    pivot: [0.5; 2],
+                    uv_min: [0.0; 2],
+                    uv_max: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    order: 0,
+                    flip_x: false,
+                    flip_y: false,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                SpriteAnimation2D {
+                    frames: (0..3)
+                        .map(|index| SpriteFrame2D {
+                            uv_min: [index as f32 / 3.0, 0.0],
+                            uv_max: [(index + 1) as f32 / 3.0, 1.0],
+                        })
+                        .collect(),
+                    fps: 4.0,
+                    speed: 1.0,
+                    looping: true,
+                    playing: true,
+                    events: vec![SpriteAnimationEvent {
+                        frame: 2,
+                        name: "jump".into(),
+                    }],
+                },
+            )
+            .unwrap();
+        let mut animation = Scene2dAnimation::build(&scene).unwrap();
+        animation.step(&mut scene, 0.5).unwrap();
+        let events = animation.take_events();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].name, "jump");
+        assert_eq!(events[0].owner, owner);
+        assert!((0.0..=1.0).contains(&events[0].phase));
+        animation.step(&mut scene, 0.01).unwrap();
+        assert!(animation.take_events().is_empty());
+        animation.step(&mut scene, 0.25).unwrap();
+        assert!(animation.take_events().is_empty());
+        animation.step(&mut scene, 0.5).unwrap();
+        assert_eq!(animation.take_events().len(), 1);
     }
 }

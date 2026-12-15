@@ -11,6 +11,7 @@ pub(crate) use rigid_pair::{
     sweep_rigid_pair,
 };
 mod gap;
+pub(crate) use gap::lower as gap_lower;
 type PointBoxes = [[[f64; 2]; 3]; 8];
 
 /// Final stored-pose gate after grounding/relocation and scene narrowing.
@@ -238,6 +239,7 @@ struct ProjectedAdvance<'a> {
     second: &'a physics::rigid_motion::RigidMotion,
     duration: f64,
     reserve: f64,
+    spin_travel: f64,
     rotating_step: Option<&'a dyn Fn(f64, DVec3, f64) -> f64>,
 }
 
@@ -324,7 +326,7 @@ fn advance_with_enclosures(
                     if let Some(step) = projection.rotating_step {
                         let axis = if relative.dot(axis) < 0. { -axis } else { axis };
                         obstacle_next = obstacle_next.max(step(time, axis, gap));
-                        // The polynomial projection cache is for translation only.
+                        // A rotating second frame needs time-dependent projections.
                     } else {
                         let bound = if let Some((_, bound)) =
                             projected_bounds.iter().find(|(cached, _)| *cached == axis)
@@ -338,6 +340,11 @@ fn advance_with_enclosures(
                                 projection.duration,
                             )
                             .unwrap_or(f64::INFINITY);
+                            let bound = if projection.spin_travel == 0. {
+                                bound
+                            } else {
+                                (bound + projection.spin_travel).next_up()
+                            };
                             projected_bounds.push((axis, bound));
                             bound
                         };

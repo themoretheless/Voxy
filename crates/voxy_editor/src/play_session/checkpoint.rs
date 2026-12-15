@@ -8,11 +8,14 @@ use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use voxy_animation::{AnimationClip, PropertyClip};
 use voxy_gameplay::{
-    AngularMotionCheckpoint, CharacterPhysicsCheckpoint, GameplayCheckpointLimits, Scene2dPhysics,
-    Scene2dPhysicsCheckpoint, SceneLiquidCheckpoint, SceneLiquidCheckpointLimits,
-    SceneLiquidWireLimits, UiActionCheckpoint, UiActionCheckpointLimits,
-    UiActionCheckpointRegistry,
+    AngularMotionCheckpoint, CharacterPhysicsCheckpoint, GameplayCheckpointLimits,
+    Scene2dAnimation, Scene2dAnimationCheckpoint, Scene2dPhysics, Scene2dPhysicsCheckpoint,
+    Scene3dPhysics, Scene3dPhysicsCheckpoint, SceneDecalsCheckpoint, SceneLiquidCheckpoint,
+    SceneLiquidCheckpointLimits, SceneLiquidWireLimits, UiActionCheckpoint,
+    UiActionCheckpointLimits, UiActionCheckpointRegistry,
 };
+#[cfg(test)]
+use voxy_input::Control;
 use voxy_model::ModelAsset;
 use voxy_scene::{
     BehaviorCheckpointRegistry, ComponentRegistry, LoadedScene, SceneCheckpointView,
@@ -23,12 +26,15 @@ type Error = Box<dyn std::error::Error>;
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct PlayCheckpointLimits {
     pub core: GameplayCheckpointLimits,
+    pub portable_simulation: Option<voxy_scene::SimulationLimits>,
     pub max_angular_motions: usize,
     pub max_optical_materials: usize,
     pub ui: UiActionCheckpointLimits,
     pub liquid: SceneLiquidCheckpointLimits,
     pub liquid_wire: SceneLiquidWireLimits,
 }
+use voxy_player::desktop::{DesktopKeys, SavedKeyMapping};
+
 #[allow(dead_code)]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,11 +57,30 @@ pub(crate) struct PlaySessionCheckpoint {
     physics: Option<CharacterPhysicsCheckpoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     physics_2d: Option<Scene2dPhysicsCheckpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    animation_2d: Option<Scene2dAnimationCheckpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    physics_3d: Option<Scene3dPhysicsCheckpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    decals: Option<SceneDecalsCheckpoint>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    key_map: Vec<SavedKeyMapping>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     triggers: Vec<[voxy_scene::ObjectId; 2]>,
     input: String,
     ui: Option<UiActionCheckpoint>,
 }
+fn checkpoint_animation_2d(
+    animation: Option<&Scene2dAnimation>,
+    identify: impl Fn(voxy_scene::NodeId) -> Option<voxy_scene::ObjectId>,
+    max_bytes: usize,
+) -> Result<Option<Scene2dAnimationCheckpoint>, voxy_gameplay::GameplayError> {
+    animation
+        .filter(|animation| !animation.is_empty())
+        .map(|animation| animation.checkpoint(identify, max_bytes))
+        .transpose()
+}
+
 /// One fresh scene and its matching PlaySession. Host must stage all outer owners
 /// before moving this unit into App. Dropping a failed candidate does not touch live state.
 #[allow(dead_code)]
@@ -69,6 +94,7 @@ pub(crate) struct PreparedPlaySession {
 impl PlaySession {
     #[expect(
         clippy::too_many_arguments,
+        clippy::too_many_lines,
         reason = "predates the function-size ratchet (docs/PLAN.md R1)"
     )]
     pub(crate) fn checkpoint(
@@ -81,9 +107,6 @@ impl PlaySession {
         identify_clip: impl Fn(&Arc<AnimationClip>, Option<&Arc<PropertyClip>>) -> Option<String>,
         limits: PlayCheckpointLimits,
     ) -> Result<PlaySessionCheckpoint, Error> {
-        // Exhaustive: new runtime fields must receive a deliberate save decision.
-        // Instant is a host frame-pacing epoch, rebased after loading; the actual
-        // simulation accumulator/presentation clock is saved in SceneSimulation.
         let Self {
             playing,
             simulation_time: _,
@@ -97,9 +120,17 @@ impl PlaySession {
             liquid,
             physics,
             physics_2d,
+            animation_2d,
+            particles: _,
+            decals,
+            physics_3d,
             player_input,
+            key_map,
             ui_actions,
         } = self;
+        let bindings = voxy_gameplay::extend_checkpoint_identity_bindings(scene)?;
+        let extended = SceneCheckpointView::new(scene.graph, bindings)?;
+        let scene = &extended;
         let (version, authoring, saved_scene, idle_scene) = match (playing, simulation) {
             (Some(authoring), Some(simulation)) => (
                 1,
@@ -111,6 +142,24 @@ impl PlaySession {
             _ => return Err("inconsistent Play lifecycle checkpoint".into()),
         };
         let identify = |node| scene.identity(node).cloned();
+        let (saved_physics_2d, saved_physics_3d) =
+            checkpoint_body_solvers(physics_2d.as_ref(), physics_3d.as_ref(), &identify)?;
+        let saved_animation_2d =
+            checkpoint_animation_2d(animation_2d.as_ref(), identify, limits.core.max_bytes)?;
+        let saved_decals = if playing.is_some() {
+            decals
+                .as_ref()
+                .map(|decals| {
+                    decals.checkpoint(
+                        scene.graph,
+                        |node| scene.identity(node).cloned(),
+                        limits.core.max_bytes,
+                    )
+                })
+                .transpose()?
+        } else {
+            None
+        };
         let saved = PlaySessionCheckpoint {
             version,
             compatibility: compatibility.into(),
@@ -149,10 +198,11 @@ impl PlaySession {
                 .as_ref()
                 .map(|physics| physics.checkpoint(scene.graph, identify))
                 .transpose()?,
-            physics_2d: physics_2d
-                .as_ref()
-                .map(|physics| physics.checkpoint(identify))
-                .transpose()?,
+            physics_2d: saved_physics_2d,
+            animation_2d: saved_animation_2d,
+            physics_3d: saved_physics_3d,
+            decals: saved_decals,
+            key_map: key_map.checkpoint(),
             triggers: triggers
                 .as_ref()
                 .map(|tracker| tracker.checkpoint(scene))
@@ -187,6 +237,11 @@ impl PlaySessionCheckpoint {
             || self.triggers.len() > voxy_gameplay::MAX_TRIGGER_PAIRS
             || !self.camera.valid()
             || (self.liquid.is_none() && !self.optics.is_empty())
+            || (self.version == 2 && self.decals.is_some())
+            || self
+                .decals
+                .as_ref()
+                .is_some_and(|decals| decals.validate().is_err())
         {
             return Err("invalid Play checkpoint envelope".into());
         }
@@ -237,10 +292,16 @@ impl PlaySessionCheckpoint {
         }
         let (scene, simulation) = match (&self.scene, &self.idle_scene) {
             (Some(saved), None) => {
+                // Only profiles explicitly admitted by the host are eligible.
+                // A later editor save retains the exact queue policy on reload.
+                let profile = limits
+                    .portable_simulation
+                    .filter(|portable| portable.max_commands == saved.command_capacity())
+                    .unwrap_or(limits.core.simulation);
                 let (scene, simulation) = saved.prepare(
                     registry,
                     behaviors,
-                    limits.core.simulation,
+                    profile,
                     limits.core.scene_capacity,
                     limits.core.max_bytes,
                 )?;
@@ -331,9 +392,31 @@ impl PlaySessionCheckpoint {
             Some(saved) => {
                 let mut physics = Scene2dPhysics::build(&scene.graph, 256)?;
                 physics.restore(saved, |id| scene.resolve(id))?;
+                physics.validate_scene_positions(&scene.graph)?;
                 Some(physics)
             }
             None => None,
+        };
+        let mut animation_2d = Scene2dAnimation::build(&scene.graph)?;
+        if let Some(saved) = &self.animation_2d {
+            animation_2d.restore(&scene.graph, saved, |id| scene.resolve(id), 256)?;
+        }
+        let physics_3d = match &self.physics_3d {
+            Some(saved) => {
+                let mut physics =
+                    Scene3dPhysics::build_with_joints(&scene.graph, 512, |id| scene.resolve(id))?;
+                physics.restore(saved, |id| scene.resolve(id))?;
+                physics.validate_scene_positions(&scene.graph)?;
+                Some(physics)
+            }
+            None => None,
+        };
+        let key_map = DesktopKeys::restore(&self.key_map, &player_input)?;
+        let decals = match &self.decals {
+            Some(saved) => {
+                voxy_gameplay::SceneDecals::restore(&scene.graph, saved, |id| scene.resolve(id))?
+            }
+            None => voxy_gameplay::SceneDecals::build(&scene.graph)?,
         };
         Ok(PreparedPlaySession {
             camera: self.camera.clone(),
@@ -350,12 +433,38 @@ impl PlaySessionCheckpoint {
                 liquid,
                 physics,
                 physics_2d,
+                animation_2d: Some(animation_2d),
+                particles: Some(voxy_gameplay::ParticleSystem::build(&scene.graph, 4096)?),
+                decals: Some(decals),
+                physics_3d,
                 player_input,
+                key_map,
                 ui_actions,
             },
             scene,
         })
     }
+}
+
+fn checkpoint_body_solvers(
+    physics_2d: Option<&Scene2dPhysics>,
+    physics_3d: Option<&Scene3dPhysics>,
+    identify: &impl Fn(voxy_scene::NodeId) -> Option<voxy_scene::ObjectId>,
+) -> Result<
+    (
+        Option<Scene2dPhysicsCheckpoint>,
+        Option<Scene3dPhysicsCheckpoint>,
+    ),
+    Error,
+> {
+    Ok((
+        physics_2d
+            .map(|physics| physics.checkpoint(identify))
+            .transpose()?,
+        physics_3d
+            .map(|physics| physics.checkpoint(identify))
+            .transpose()?,
+    ))
 }
 
 #[cfg(test)]
@@ -365,6 +474,7 @@ pub(crate) mod tests {
     use winit::{event::ElementState, keyboard::KeyCode};
     pub(crate) fn limits() -> PlayCheckpointLimits {
         PlayCheckpointLimits {
+            portable_simulation: None,
             core: GameplayCheckpointLimits {
                 simulation: voxy_scene::SimulationLimits {
                     fixed_step: 1. / 120.,
@@ -636,7 +746,12 @@ pub(crate) mod tests {
             liquid: Some(liquid),
             physics: Some(CharacterPhysics::new(&scene.graph, 8, 8)),
             physics_2d: None,
+            animation_2d: None,
+            particles: None,
+            decals: Some(voxy_gameplay::SceneDecals::build(&scene.graph).unwrap()),
+            physics_3d: None,
             player_input: voxy_gameplay::player_input().unwrap(),
+            key_map: super::default_key_map(),
             ui_actions: Some(ui),
         };
         (
@@ -715,6 +830,13 @@ pub(crate) mod tests {
         let (mut original, model) = fixture(&registry);
         original.play.playing = None;
         original.play.simulation = None;
+        original.play.key_map.insert(
+            winit::keyboard::KeyCode::KeyQ as u32,
+            Control {
+                device: 0,
+                code: 999,
+            },
+        );
         let saved = capture(&original, &model, &registry);
         let json = saved.to_json(limits().core.max_bytes).unwrap();
         let decoded = PlaySessionCheckpoint::from_json(&json, limits().core.max_bytes).unwrap();
@@ -759,6 +881,15 @@ pub(crate) mod tests {
             .unwrap();
         assert!(restored.play.playing.is_none());
         assert!(restored.play.simulation.is_none());
+        assert_eq!(
+            restored
+                .play
+                .key_map
+                .bindings()
+                .get(&(winit::keyboard::KeyCode::KeyQ as u32))
+                .map(|control| control.code),
+            Some(999)
+        );
         assert_eq!(
             capture(&restored, &model, &registry)
                 .to_json(limits().core.max_bytes)
@@ -1260,6 +1391,7 @@ pub(crate) mod tests {
                     spatial: false,
                     near: 1.,
                     far: 5.,
+                    reverb_send: 1.0,
                 },
             )
             .unwrap();
@@ -2782,5 +2914,272 @@ pub(crate) mod tests {
             .unwrap();
         app.stop_workers().unwrap();
         std::fs::remove_dir_all(target_root).unwrap();
+    }
+    #[test]
+    fn animation_2d_checkpoint_round_trips_through_editor_helper() {
+        use voxy_gameplay::{Scene2dAnimation, Sprite2D, SpriteAnimation2D, SpriteFrame2D};
+
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                Sprite2D {
+                    texture: "atlas".into(),
+                    size: [1.0; 2],
+                    pivot: [0.5; 2],
+                    uv_min: [0.0; 2],
+                    uv_max: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    order: 0,
+                    flip_x: false,
+                    flip_y: false,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                SpriteAnimation2D {
+                    frames: (0..3)
+                        .map(|index| SpriteFrame2D {
+                            uv_min: [index as f32 / 3.0, 0.0],
+                            uv_max: [(index + 1) as f32 / 3.0, 1.0],
+                        })
+                        .collect(),
+                    fps: 4.0,
+                    speed: 1.0,
+                    looping: true,
+                    playing: true,
+                    events: Vec::new(),
+                },
+            )
+            .unwrap();
+        let mut animation = Scene2dAnimation::build(&scene).unwrap();
+        animation.step(&mut scene, 0.5).unwrap();
+        let saved = checkpoint_animation_2d(
+            Some(&animation),
+            |node| (node == owner).then(|| ObjectId("sprite".into())),
+            65536,
+        )
+        .unwrap()
+        .unwrap();
+        let mut restored = Scene2dAnimation::build(&scene).unwrap();
+        restored
+            .restore(&scene, &saved, |id| (id.0 == "sprite").then_some(owner), 8)
+            .unwrap();
+        assert_eq!(restored.frame_index(owner), Some(2));
+    }
+
+    fn decal_fixture(registry: &ComponentRegistry) -> (PreparedPlaySession, Arc<ModelAsset>) {
+        let (mut original, model) = fixture(registry);
+        let button = original.scene.resolve(&ObjectId("button".into())).unwrap();
+        let source = original.scene.resolve(&ObjectId("source".into())).unwrap();
+        original
+            .scene
+            .graph
+            .insert_component(
+                button,
+                voxy_gameplay::Decal3D {
+                    size: [1.0, 1.0],
+                    color: [1.0; 4],
+                    lifetime: Some(2.0),
+                    fade: true,
+                },
+            )
+            .unwrap();
+        original
+            .scene
+            .graph
+            .insert_component(
+                source,
+                voxy_gameplay::TriggerDecal3D {
+                    decal: voxy_gameplay::Decal3D {
+                        size: [1.0, 1.0],
+                        color: [0.5; 4],
+                        lifetime: Some(1.0),
+                        fade: true,
+                    },
+                    despawn_on_exit: true,
+                },
+            )
+            .unwrap();
+        original.play.playing = Some(original.scene.capture(registry).unwrap());
+        let mut decals = voxy_gameplay::SceneDecals::build(&original.scene.graph).unwrap();
+        decals.step(0.5);
+        let runtime = decals
+            .spawn_triggered(
+                &mut original.scene.graph,
+                source,
+                Transform::default(),
+                voxy_gameplay::Decal3D {
+                    size: [1.0, 1.0],
+                    color: [1.0; 4],
+                    lifetime: Some(1.0),
+                    fade: true,
+                },
+            )
+            .unwrap();
+        assert!(original.scene.identity(runtime).is_none());
+        original.play.decals = Some(decals);
+        (original, model)
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers mid-fade timers, runtime trigger decal identity, expiry and revival"
+    )]
+    fn play_checkpoint_preserves_decal_timers_and_runtime_trigger_bindings() {
+        let (registry, behaviors, ui) = codecs();
+        let (mut original, model) = decal_fixture(&registry);
+        let saved = capture(&original, &model, &registry);
+        let json = saved.to_json(limits().core.max_bytes).unwrap();
+        let decoded = PlaySessionCheckpoint::from_json(&json, limits().core.max_bytes).unwrap();
+        let mut resumed = decoded
+            .prepare(
+                "test/project/resources/adapter-v1",
+                &registry,
+                &behaviors,
+                &ui,
+                |key| (key == "model-v1").then(|| model.clone()),
+                |_| None,
+                limits(),
+            )
+            .unwrap();
+        let resumed_button = resumed.scene.resolve(&ObjectId("button".into())).unwrap();
+        let resumed_source = resumed.scene.resolve(&ObjectId("source".into())).unwrap();
+        let resumed_runtime = resumed
+            .scene
+            .resolve(&ObjectId("runtime-decal-000000".into()))
+            .unwrap();
+        let restored = resumed.play.decals.as_ref().unwrap();
+        assert_eq!(restored.len(), 2);
+        assert!((restored.remaining(resumed_button).unwrap() - 1.5).abs() < 1e-6);
+        assert!((restored.remaining(resumed_runtime).unwrap() - 1.0).abs() < 1e-6);
+        assert!((restored.alpha(resumed_button) - 0.75).abs() < 1e-6);
+        assert_eq!(
+            capture(&original, &model, &registry)
+                .to_json(limits().core.max_bytes)
+                .unwrap(),
+            capture(&resumed, &model, &registry)
+                .to_json(limits().core.max_bytes)
+                .unwrap()
+        );
+        for game in [&mut original, &mut resumed] {
+            let decals = game.play.decals.as_mut().unwrap();
+            decals.step(0.6);
+            decals.sync(&game.scene.graph).unwrap();
+        }
+        let resumed_decals = resumed.play.decals.as_ref().unwrap();
+        assert!((resumed_decals.remaining(resumed_button).unwrap() - 0.9).abs() < 1e-6);
+        assert!((resumed_decals.remaining(resumed_runtime).unwrap() - 0.4).abs() < 1e-6);
+        assert_eq!(
+            capture(&original, &model, &registry)
+                .to_json(limits().core.max_bytes)
+                .unwrap(),
+            capture(&resumed, &model, &registry)
+                .to_json(limits().core.max_bytes)
+                .unwrap()
+        );
+        // The rebuilt trigger binding still despawns the restored runtime decal.
+        let original_source = original.scene.resolve(&ObjectId("source".into())).unwrap();
+        assert_eq!(
+            original
+                .play
+                .decals
+                .as_mut()
+                .unwrap()
+                .remove_triggered(&mut original.scene.graph, original_source)
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            resumed
+                .play
+                .decals
+                .as_mut()
+                .unwrap()
+                .remove_triggered(&mut resumed.scene.graph, resumed_source)
+                .unwrap(),
+            1
+        );
+        assert!(
+            resumed
+                .scene
+                .graph
+                .component::<voxy_gameplay::Decal3D>(resumed_runtime)
+                .is_err()
+        );
+        for game in [&mut original, &mut resumed] {
+            let decals = game.play.decals.as_mut().unwrap();
+            decals.step(1.0);
+            decals.sync(&game.scene.graph).unwrap();
+            assert!(decals.is_empty());
+        }
+        // A descriptor replacement revives the suppressed decal after restore.
+        resumed
+            .scene
+            .graph
+            .insert_component(
+                resumed_button,
+                voxy_gameplay::Decal3D {
+                    size: [2.0, 2.0],
+                    color: [0.25; 4],
+                    lifetime: Some(3.0),
+                    fade: true,
+                },
+            )
+            .unwrap();
+        let decals = resumed.play.decals.as_mut().unwrap();
+        decals.sync(&resumed.scene.graph).unwrap();
+        assert_eq!(decals.len(), 1);
+        assert_eq!(decals.remaining(resumed_button), Some(3.0));
+    }
+
+    #[test]
+    fn legacy_play_checkpoint_without_decals_rebuilds_descriptors() {
+        let (registry, behaviors, ui) = codecs();
+        let (original, model) = decal_fixture(&registry);
+        let saved = capture(&original, &model, &registry);
+        let json = saved.to_json(limits().core.max_bytes).unwrap();
+        let mut legacy_json: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy_json
+            .as_object_mut()
+            .unwrap()
+            .remove("decals")
+            .unwrap();
+        let legacy = PlaySessionCheckpoint::from_json(
+            &serde_json::to_string(&legacy_json).unwrap(),
+            limits().core.max_bytes,
+        )
+        .unwrap();
+        let mut resumed = legacy
+            .prepare(
+                "test/project/resources/adapter-v1",
+                &registry,
+                &behaviors,
+                &ui,
+                |key| (key == "model-v1").then(|| model.clone()),
+                |_| None,
+                limits(),
+            )
+            .unwrap();
+        let button = resumed.scene.resolve(&ObjectId("button".into())).unwrap();
+        let source = resumed.scene.resolve(&ObjectId("source".into())).unwrap();
+        let runtime = resumed
+            .scene
+            .resolve(&ObjectId("runtime-decal-000000".into()))
+            .unwrap();
+        let decals = resumed.play.decals.as_mut().unwrap();
+        assert_eq!(decals.remaining(button), Some(2.0));
+        assert_eq!(decals.remaining(runtime), Some(1.0));
+        assert_eq!(
+            decals
+                .remove_triggered(&mut resumed.scene.graph, source)
+                .unwrap(),
+            0
+        );
     }
 }

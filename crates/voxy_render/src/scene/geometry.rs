@@ -317,7 +317,7 @@ impl SceneMesh {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 #[doc(hidden)]
 pub struct NormalCache {
     pub(super) gpu_prefix_dirty: bool,

@@ -123,6 +123,10 @@ impl From<TextWire> for voxy_gameplay::UiText {
 struct Label {
     owner: ObjectId,
     origin: [u32; 2],
+    #[serde(default)]
+    align_offset: u32,
+    #[serde(default)]
+    valign_offset: u32,
     clip: [u32; 4],
     source: TextWire,
     run: usize,
@@ -167,6 +171,8 @@ pub(crate) fn encode(
             let PreparedUiText {
                 owner,
                 origin,
+                align_offset,
+                valign_offset,
                 clip,
                 source,
                 run,
@@ -187,6 +193,8 @@ pub(crate) fn encode(
             Ok(Label {
                 owner,
                 origin: origin.map(f32::to_bits),
+                align_offset: align_offset.to_bits(),
+                valign_offset: valign_offset.to_bits(),
                 clip: clip.map(f32::to_bits),
                 source: source.into(),
                 run: index,
@@ -478,9 +486,16 @@ fn decode_inner_with_runs(
                 {
                     return Err(invalid("invalid accepted UI label"));
                 }
+                let align_offset = f32::from_bits(label.align_offset);
+                let valign_offset = f32::from_bits(label.valign_offset);
+                if !align_offset.is_finite() || !valign_offset.is_finite() {
+                    return Err(invalid("invalid accepted UI alignment"));
+                }
                 runs.push(PreparedUiText {
                     owner,
                     origin,
+                    align_offset,
+                    valign_offset,
                     clip,
                     source,
                     run,

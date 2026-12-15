@@ -92,7 +92,7 @@ impl App {
                         ..Default::default()
                     });
                 let frame = if self.play.playing.is_some() || self.standalone {
-                    self.play.animations.frame(node, model)
+                    self.playing_frame(node, model)
                 } else {
                     self.preview_animation_frame(node, model, &settings)
                 };
@@ -221,7 +221,7 @@ impl App {
             return Ok(());
         }
         if let Some(window) = &self.window
-            && self.panels.is_some()
+            && self.editor_panels_visible()
         {
             let point = cursor / window.scale_factor() as f32;
             let size = viewport / window.scale_factor() as f32;
@@ -248,11 +248,16 @@ impl App {
                 }
                 return result;
             }
-            if point.x < 150.0_f32.min(size.x * 0.25)
-                || point.x >= size.x - 180.0_f32.min(size.x * 0.3)
+            let (left, right) = panels::side_widths(size);
+            if point.x < left
+                || point.x >= size.x - right
+                || point.y < self.editor_toolbar_height(size)
             {
                 return Ok(());
             }
+        }
+        if self.designing_ui() && self.field.is_some() {
+            self.commit_ui_field()?;
         }
         self.field = None;
         self.parenting = None;
@@ -260,6 +265,9 @@ impl App {
         if self.play.playing.is_some() || self.standalone {
             self.game_ui_pointer(cursor, viewport, true)?;
             return Ok(());
+        }
+        if self.designing_ui() {
+            return self.press_ui_canvas(cursor, viewport);
         }
         let Some((cursor, viewport, viewport_origin)) = self.view_pointer(cursor, viewport)? else {
             return Ok(());
@@ -391,6 +399,8 @@ impl App {
     }
 
     pub(crate) fn preview_drag(&mut self, cursor: Vec2) -> Result<(), Box<dyn std::error::Error>> {
+        self.preview_ui_drag(cursor);
+        self.continue_lighting_color_drag(cursor)?;
         self.trace.pending |= self.drag.is_some();
         let Some(drag) = self.drag.as_ref() else {
             return Ok(());
@@ -512,6 +522,8 @@ impl App {
     }
 
     pub(crate) fn finish_drag(&mut self, commit: bool) -> Result<(), Box<dyn std::error::Error>> {
+        self.finish_ui_drag(commit)?;
+        self.finish_lighting_color_drag(commit)?;
         let Some(drag) = self.drag.take() else {
             return Ok(());
         };

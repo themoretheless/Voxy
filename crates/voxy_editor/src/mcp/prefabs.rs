@@ -1,11 +1,12 @@
 //! Non-destructive prefab authoring tools preserving instances and overrides.
 
 use super::projects_assets::open_scene_session;
-use super::state::{EngineState, MAX_DOC_BYTES, ProjectSession, ToolOutcome, resolve_project_rel};
+use super::state::{
+    EngineState, MAX_DOC_BYTES, ProjectSession, ToolOutcome, read_bounded, resolve_project_rel,
+};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 use voxy_mcp::{ToolAnnotations, ToolDef};
 use voxy_scene::{
@@ -111,6 +112,9 @@ pub(crate) fn dispatch(
     name: &str,
     arguments: Value,
 ) -> Result<ToolOutcome, String> {
+    if name != "prefab_scene_get" {
+        state.require_project()?.require_clean_sources()?;
+    }
     match name {
         "prefab_scene_get" => prefab_scene_get(state, arguments),
         "prefab_instance_add" => prefab_instance_add(state, arguments),
@@ -161,9 +165,10 @@ fn resolve_prefab_asset(
     let source = asset_map
         .get(asset_id)
         .ok_or_else(|| DocumentError::Invalid(format!("unknown prefab asset {asset_id}")))?;
-    let text = fs::read_to_string(root.join(source))
-        .map_err(|e| DocumentError::Invalid(format!("read prefab {asset_id}: {e}")))?;
-    PrefabSceneDocument::from_json_migrated(&text, registry).map(|(doc, _)| doc)
+    let path = resolve_project_rel(root, source, true).map_err(DocumentError::Invalid)?;
+    read_prefab_scene_file_migrated(&path, MAX_DOC_BYTES, registry)
+        .map(|(doc, _)| doc)
+        .map_err(|e| DocumentError::Invalid(format!("read prefab {asset_id}: {e}")))
 }
 
 fn save_and_refresh(
@@ -172,12 +177,34 @@ fn save_and_refresh(
     doc: &PrefabSceneDocument,
 ) -> Result<(), String> {
     let registry = state.registry.clone();
-    let original_scene = fs::read(target_path)
+    // Prefab tools edit the disk source directly. Never drop a session's
+    // unsaved edits or another editor's journal when rebuilding the scene.
+    let _lock = crate::autosave::JournalRevision::default().lock(target_path)?;
+    let original_scene = read_bounded(target_path, MAX_DOC_BYTES)
         .map_err(|error| format!("read scene for rollback {}: {error}", target_path.display()))?;
     let (descriptor_path, scene_rel) = {
         let session = state.require_project()?;
+        if session.scene_path == target_path {
+            session.require_resolved_journal()?;
+            if session.dirty() || session.disk_bytes != original_scene {
+                return Err(
+                    "scene has unsaved or external edits, reopen before editing prefabs".into(),
+                );
+            }
+        }
         let root = session.project.root.clone();
         let asset_map = asset_source_map(session);
+        let expanded = doc
+            .expand(&registry, crate::scene_limits::PREFABS, |asset_id| {
+                resolve_prefab_asset(&root, &asset_map, &registry, asset_id)
+            })
+            .map_err(|error| format!("prefab expansion failed: {error}"))?;
+        crate::authoring_validate::validate_candidate(
+            &expanded.document,
+            &registry,
+            Some(&session.project.assets),
+        )
+        .map_err(|error| format!("prefab authoring validation failed: {error}"))?;
         save_prefab_scene_file(
             target_path,
             doc,
@@ -187,7 +214,6 @@ fn save_and_refresh(
             |asset_id| resolve_prefab_asset(&root, &asset_map, &registry, asset_id),
         )
         .map_err(|e| format!("save prefab scene: {e}"))?;
-        let _ = crate::autosave::remove_journal(target_path);
         (
             session.project.descriptor_path.clone(),
             session.scene_rel.clone(),
@@ -205,7 +231,6 @@ fn save_and_refresh(
                 .map_err(|error| rollback_scene_error(target_path, &original_scene, error))?;
         state.project = Some(refreshed);
     }
-    let _ = crate::autosave::remove_journal(target_path);
     Ok(())
 }
 
@@ -404,6 +429,8 @@ fn prefab_instance_apply(state: &mut EngineState, arguments: Value) -> Result<To
         .ok_or_else(|| format!("unknown prefab asset `{asset_id}`"))?
         .clone();
     let prefab_path = resolve_project_rel(&root, &prefab_rel, true)?;
+    let _prefab = crate::autosave::JournalRevision::default().lock(&prefab_path)?;
+    state.require_project()?.require_clean_sources()?;
     let prefab_doc =
         resolve_prefab_asset(&root, &asset_map, &registry, &asset_id).map_err(|e| e.to_string())?;
     let (updated_prefab, retained) = prefab_doc
@@ -416,19 +443,23 @@ fn prefab_instance_apply(state: &mut EngineState, arguments: Value) -> Result<To
         )
         .map_err(|e| e.to_string())?;
     doc.instances[inst_idx].overrides = retained;
-    doc.expand(&registry, crate::scene_limits::PREFABS, |dep| {
-        if dep == asset_id {
-            Ok(updated_prefab.clone())
-        } else {
-            resolve_prefab_asset(&root, &asset_map, &registry, dep)
-        }
-    })
-    .map_err(|e| format!("preview scene after prefab apply failed: {e}"))?;
+    let preview = doc
+        .expand(&registry, crate::scene_limits::PREFABS, |dep| {
+            if dep == asset_id {
+                Ok(updated_prefab.clone())
+            } else {
+                resolve_prefab_asset(&root, &asset_map, &registry, dep)
+            }
+        })
+        .map_err(|e| format!("preview scene after prefab apply failed: {e}"))?;
+    let assets = state.require_project()?.project.assets.clone();
+    crate::authoring_validate::validate_candidate(&preview.document, &registry, Some(&assets))
+        .map_err(|error| format!("prefab authoring validation failed: {error}"))?;
     let preview_scene_bytes = serde_json::to_vec_pretty(&doc).map_err(|e| e.to_string())?;
     if preview_scene_bytes.len() > MAX_DOC_BYTES {
         return Err("scene exceeds document byte budget after prefab apply".to_owned());
     }
-    let original_prefab = std::fs::read(&prefab_path)
+    let original_prefab = read_bounded(&prefab_path, MAX_DOC_BYTES)
         .map_err(|e| format!("read prefab asset `{asset_id}` for rollback: {e}"))?;
     save_prefab_scene_file(
         &prefab_path,

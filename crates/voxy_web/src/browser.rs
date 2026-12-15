@@ -1,9 +1,25 @@
+mod game;
+
 use glam::{Mat4, Quat, Vec3};
 use voxy_render::{
     SceneCamera, SceneDraw, SceneGeometry, SceneMesh, SceneProjection, SceneRenderer, SceneTexture,
     SceneTransform, SceneVertex,
 };
 use wasm_bindgen::prelude::*;
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_namespace = console, js_name = error)]
+    fn report_panic(message: &str);
+}
+
+/// Opt-in browser diagnostics for unrecoverable WASM panics. Install this
+/// only in a standalone page that owns the runtime's global panic hook.
+#[wasm_bindgen]
+pub fn install_game_diagnostics() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| std::panic::set_hook(Box::new(|info| report_panic(&info.to_string()))));
+}
 
 pub(crate) fn error(error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&error.to_string())
@@ -48,6 +64,7 @@ pub struct WebEngine {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     scene: SceneRenderer,
+    project_scene: Option<std::rc::Rc<SceneRenderer>>,
     mesh: SceneGeometry,
     overlay: SceneGeometry,
     texture: SceneTexture,
@@ -72,17 +89,19 @@ pub struct WebEngine {
     device_failure: std::sync::Arc<std::sync::Mutex<Option<String>>>,
 }
 
-#[wasm_bindgen]
-impl WebEngine {
-    /// Creates a strict WebGPU or WebGL renderer, or automatically detects WebGPU.
-    /// # Errors
-    /// Returns initialization diagnostics for unavailable APIs or invalid GPU resources.
-    pub async fn create(
-        canvas: web_sys::HtmlCanvasElement,
-        backend: String,
-    ) -> Result<WebEngine, JsValue> {
+struct BrowserGpu {
+    surface: wgpu::Surface<'static>,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    config: wgpu::SurfaceConfiguration,
+    backend: String,
+    device_failure: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+}
+
+impl BrowserGpu {
+    async fn open(canvas: &web_sys::HtmlCanvasElement, backend: &str) -> Result<Self, JsValue> {
         let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-        descriptor.backends = match backend.as_str() {
+        descriptor.backends = match backend {
             "webgl" => wgpu::Backends::GL,
             "webgpu" => wgpu::Backends::BROWSER_WEBGPU,
             "auto" => wgpu::Backends::BROWSER_WEBGPU | wgpu::Backends::GL,
@@ -131,60 +150,97 @@ impl WebEngine {
             config.view_formats = vec![render_format];
         }
         surface.configure(&device, &config);
-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let scene = SceneRenderer::new(&device, render_format);
-        let vertices = [
-            [-1.0, -0.8, 0.0],
-            [1.0, -0.8, 0.0],
-            [0.0, 1.0, 0.0],
-            [0.0, 0.0, 1.2],
-        ]
-        .into_iter()
-        .enumerate()
-        .map(|(index, position)| SceneVertex {
-            position,
-            uv: match index {
-                0 => [0.0, 1.0],
-                1 => [1.0, 1.0],
-                2 => [0.5, 0.0],
-                _ => [0.5, 0.5],
-            },
-            color: match index {
-                0 => [1.0, 0.3, 0.15, 1.0],
-                1 => [0.2, 0.8, 1.0, 1.0],
-                2 => [0.4, 1.0, 0.3, 1.0],
-                _ => [1.0, 0.8, 0.2, 1.0],
-            },
+        Ok(Self {
+            surface,
+            device,
+            queue,
+            config,
+            backend,
+            device_failure,
         })
-        .collect();
-        let mesh = scene
-            .upload_mesh(
-                &device,
-                &SceneMesh::new(vertices, vec![0, 1, 2, 0, 3, 1, 1, 3, 2, 2, 3, 0])
-                    .map_err(error)?,
-            )
-            .map_err(error)?;
-        let overlay = scene
-            .upload_mesh(&device, &SceneMesh::quad([0.2, 0.7, 1.0, 0.65]))
-            .map_err(error)?;
-        let material_image = voxy_render::ImageAsset::decode(
-            include_bytes!("../assets/tint.png"),
-            voxy_render::ImageLimits::default(),
+    }
+}
+
+fn initial_scene(
+    scene: &SceneRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) -> Result<(SceneGeometry, SceneGeometry, SceneTexture), JsValue> {
+    let vertices = [
+        [-1.0, -0.8, 0.0],
+        [1.0, -0.8, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 0.0, 1.2],
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, position)| SceneVertex {
+        position,
+        uv: match index {
+            0 => [0.0, 1.0],
+            1 => [1.0, 1.0],
+            2 => [0.5, 0.0],
+            _ => [0.5, 0.5],
+        },
+        color: match index {
+            0 => [1.0, 0.3, 0.15, 1.0],
+            1 => [0.2, 0.8, 1.0, 1.0],
+            2 => [0.4, 1.0, 0.3, 1.0],
+            _ => [1.0, 0.8, 0.2, 1.0],
+        },
+    })
+    .collect();
+    let mesh = scene
+        .upload_mesh(
+            device,
+            &SceneMesh::new(vertices, vec![0, 1, 2, 0, 3, 1, 1, 3, 2, 2, 3, 0]).map_err(error)?,
         )
         .map_err(error)?;
-        let texture = scene
-            .upload_image_mips(
-                &device,
-                &queue,
-                &material_image.mip_chain(),
-                voxy_render::TextureSampling {
-                    min_filter: voxy_render::TextureFilter::Linear,
-                    mag_filter: voxy_render::TextureFilter::Linear,
-                    anisotropy: 4,
-                    ..voxy_render::TextureSampling::default()
-                },
-            )
-            .map_err(error)?;
+    let overlay = scene
+        .upload_mesh(device, &SceneMesh::quad([0.2, 0.7, 1.0, 0.65]))
+        .map_err(error)?;
+    let material_image = voxy_render::ImageAsset::decode(
+        include_bytes!("../assets/tint.png"),
+        voxy_render::ImageLimits::default(),
+    )
+    .map_err(error)?;
+    let texture = scene
+        .upload_image_mips(
+            device,
+            queue,
+            &material_image.mip_chain(),
+            voxy_render::TextureSampling {
+                min_filter: voxy_render::TextureFilter::Linear,
+                mag_filter: voxy_render::TextureFilter::Linear,
+                anisotropy: 4,
+                ..voxy_render::TextureSampling::default()
+            },
+        )
+        .map_err(error)?;
+    Ok((mesh, overlay, texture))
+}
+
+#[wasm_bindgen]
+impl WebEngine {
+    /// Creates a strict WebGPU or WebGL renderer, or automatically detects WebGPU.
+    /// # Errors
+    /// Returns initialization diagnostics for unavailable APIs or invalid GPU resources.
+    pub async fn create(
+        canvas: web_sys::HtmlCanvasElement,
+        backend: String,
+    ) -> Result<WebEngine, JsValue> {
+        let BrowserGpu {
+            surface,
+            device,
+            queue,
+            config,
+            backend,
+            device_failure,
+        } = BrowserGpu::open(&canvas, &backend).await?;
+        let render_format = config.format.add_srgb_suffix();
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let scene = SceneRenderer::new(&device, render_format);
+        let (mesh, overlay, texture) = initial_scene(&scene, &device, &queue)?;
         let transform = scene
             .create_transform(&device, Mat4::IDENTITY)
             .map_err(error)?;
@@ -209,6 +265,7 @@ impl WebEngine {
         };
         Ok(Self {
             project_game: None,
+            project_scene: None,
             canvas,
             surface,
             device,
@@ -329,7 +386,7 @@ impl WebEngine {
     pub fn temporal_guide_checks(&mut self) -> Result<u32, JsValue> {
         self.animated_hdr
             .as_mut()
-            .map_or(Ok(0), |hdr| hdr.poll_guide_checks())
+            .map_or(Ok(0), super::animated_scene::HdrScene::poll_guide_checks)
     }
     /// Number of sampled moving surfaces checked against CPU reprojection.
     pub fn temporal_moving_checks(&self) -> u32 {
@@ -971,144 +1028,6 @@ impl WebEngine {
             .and_then(|failure| failure.clone())
     }
 
-    /// # Errors
-    /// Rejects invalid packages or unsupported project resources and components.
-    pub fn load_project_package(&mut self, bytes: &[u8]) -> Result<(), JsValue> {
-        let candidate =
-            super::project_game::ProjectGame::load(bytes, &self.scene, &self.device, &self.queue)?;
-        self.project_game = Some(candidate);
-        Ok(())
-    }
-
-    /// Moves the running project onto this engine's device after its resources are ready.
-    ///
-    /// # Errors
-    /// Rejects a destination that already has a project, a missing source game or a failed upload.
-    pub async fn recover_project_game_from(
-        &mut self,
-        previous: &mut WebEngine,
-    ) -> Result<(), JsValue> {
-        if self.project_game.is_some() {
-            return Err(error("recovery destination already has a game"));
-        }
-        if let Some(failure) = self.device_failure() {
-            return Err(error(failure));
-        }
-        let game = previous
-            .project_game
-            .as_ref()
-            .ok_or_else(|| error("no project game"))?;
-        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let graphics = game.rebuild_graphics(&self.scene, &self.device, &self.queue);
-        if let Some(failure) = scope.pop().await {
-            return Err(error(failure));
-        }
-        let graphics = graphics?;
-        if let Some(failure) = self.device_failure() {
-            return Err(error(failure));
-        }
-        let mut game = previous
-            .project_game
-            .take()
-            .ok_or_else(|| error("no project game"))?;
-        game.install_graphics(graphics);
-        self.project_game = Some(game);
-        Ok(())
-    }
-
-    /// Dispatches a physical key edge to the shared project action map.
-    /// Returns whether the key is bound.
-    ///
-    /// # Errors
-    /// Rejects missing games or invalid input events.
-    pub fn project_game_key(&mut self, code: &str, pressed: bool) -> Result<bool, JsValue> {
-        self.project_game
-            .as_mut()
-            .ok_or_else(|| error("no project game"))?
-            .key(code, pressed)
-    }
-
-    /// Samples independent gamepad axes and jump for the running project.
-    /// # Errors
-    /// Rejects missing games and axes outside the finite range [-1, 1].
-    pub fn sample_project_gamepad(&mut self, x: f32, z: f32, jump: bool) -> Result<(), JsValue> {
-        self.project_game
-            .as_mut()
-            .ok_or_else(|| error("no project game"))?
-            .gamepad(x, z, jump)
-    }
-
-    /// Clears held controls and pending presses on loss of game focus.
-    pub fn set_project_game_focus(&mut self, focused: bool) {
-        if let Some(game) = &mut self.project_game {
-            game.focus(focused);
-        }
-    }
-
-    /// # Errors
-    /// Rejects missing games, excessive tick counts and invalid scene updates.
-    pub fn step_project_game(&mut self, ticks: u32) -> Result<(), JsValue> {
-        self.project_game
-            .as_mut()
-            .ok_or_else(|| error("no project game"))?
-            .step(ticks)
-    }
-
-    /// Advances a project presentation frame using the shared fixed-step clock.
-    /// Returns the number of completed simulation ticks.
-    /// # Errors
-    /// Rejects missing games, invalid elapsed time or invalid scene updates.
-    pub fn advance_project_frame(&mut self, elapsed: f64) -> Result<u32, JsValue> {
-        self.project_game
-            .as_mut()
-            .ok_or_else(|| error("no project game"))?
-            .advance(elapsed)
-    }
-
-    /// Transitions an animated project object using an authored playback descriptor.
-    /// # Errors
-    /// Rejects unknown owners, clips and invalid or unsupported settings.
-    pub fn transition_project_animation(
-        &mut self,
-        owner: &str,
-        settings_json: &str,
-    ) -> Result<(), JsValue> {
-        self.project_game
-            .as_mut()
-            .ok_or_else(|| error("no project game"))?
-            .transition_animation(owner, settings_json)
-    }
-
-    /// Drains committed animation events as JSON, or returns no value if empty.
-    /// # Errors
-    /// Rejects missing projects and serialization failures.
-    pub fn take_project_animation_events(&mut self) -> Result<Option<String>, JsValue> {
-        self.project_game
-            .as_mut()
-            .ok_or_else(|| error("no project game"))?
-            .take_animation_events()
-    }
-
-    /// Returns the current project camera target in world coordinates.
-    /// # Errors
-    /// Rejects calls without a loaded project.
-    pub fn project_camera_target(&self) -> Result<Vec<f32>, JsValue> {
-        Ok(self
-            .project_game
-            .as_ref()
-            .ok_or_else(|| error("no project game"))?
-            .camera_target())
-    }
-
-    /// # Errors
-    /// Rejects missing games and scene capture errors.
-    pub fn project_game_state(&self) -> Result<String, JsValue> {
-        self.project_game
-            .as_ref()
-            .ok_or_else(|| error("no project game"))?
-            .state()
-    }
-
     /// Draws one animation frame; returns false for a temporary surface event.
     /// # Errors
     /// Returns diagnostics for invalid sizes, matrices or surface validation errors.
@@ -1122,35 +1041,12 @@ impl WebEngine {
         if width == 0 || height == 0 {
             return Ok(false);
         }
-        if width > self.device.limits().max_texture_dimension_2d
-            || height > self.device.limits().max_texture_dimension_2d
-        {
-            return Err(error("canvas exceeds device texture limits"));
-        }
-        if width != self.config.width || height != self.config.height {
-            self.canvas.set_width(width);
-            self.canvas.set_height(height);
-            self.config.width = width;
-            self.config.height = height;
-            self.surface.configure(&self.device, &self.config);
-            self.depth = create_depth(&self.device, width, height);
-        }
+        self.resize_surface(width, height)?;
         if self.project_game.is_none() {
             self.update_scene_camera(seconds, width, height)?;
         }
-        let frame = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface.configure(&self.device, &self.config);
-                return Ok(false);
-            }
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                return Ok(false);
-            }
-            wgpu::CurrentSurfaceTexture::Validation => {
-                return Err(error("surface validation failed"));
-            }
+        let Some(frame) = self.acquire_frame()? else {
+            return Ok(false);
         };
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
             format: Some(self.config.format.add_srgb_suffix()),
@@ -1160,13 +1056,20 @@ impl WebEngine {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         if let Some(game) = &mut self.project_game {
-            let draws = game.draws(
-                &self.queue,
+            game.encode(
+                super::project_game::Gpu {
+                    renderer: self
+                        .project_scene
+                        .as_ref()
+                        .ok_or_else(|| error("missing project renderer"))?,
+                    device: &self.device,
+                    queue: &self.queue,
+                },
                 &mut encoder,
+                &view,
+                &self.depth,
                 glam::Vec2::new(width as f32, height as f32),
             )?;
-            self.scene
-                .encode(&mut encoder, &view, &self.depth, wgpu::Color::BLACK, &draws);
             self.queue.submit([encoder.finish()]);
             game.commit_draws();
             self.queue.present(frame);
@@ -1203,7 +1106,6 @@ impl WebEngine {
             &mut encoder,
             (&view, &self.depth),
             &draws,
-            [width, height],
             animated_pose.as_ref(),
         )?;
         self.queue.submit([encoder.finish()]);
@@ -1252,6 +1154,41 @@ fn create_depth(device: &wgpu::Device, width: u32, height: u32) -> wgpu::Texture
 }
 
 impl WebEngine {
+    fn resize_surface(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
+        if width > self.device.limits().max_texture_dimension_2d
+            || height > self.device.limits().max_texture_dimension_2d
+        {
+            return Err(error("canvas exceeds device texture limits"));
+        }
+        if width != self.config.width || height != self.config.height {
+            self.canvas.set_width(width);
+            self.canvas.set_height(height);
+            self.config.width = width;
+            self.config.height = height;
+            self.surface.configure(&self.device, &self.config);
+            self.depth = create_depth(&self.device, width, height);
+        }
+        Ok(())
+    }
+
+    fn acquire_frame(&self) -> Result<Option<wgpu::SurfaceTexture>, JsValue> {
+        let frame = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+                self.surface.configure(&self.device, &self.config);
+                return Ok(None);
+            }
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+                return Ok(None);
+            }
+            wgpu::CurrentSurfaceTexture::Validation => {
+                return Err(error("surface validation failed"));
+            }
+        };
+        Ok(Some(frame))
+    }
+
     fn prepare_animated_pose(
         &self,
         seconds: f32,
@@ -1419,10 +1356,10 @@ fn encode_scene(
     encoder: &mut wgpu::CommandEncoder,
     views: (&wgpu::TextureView, &wgpu::TextureView),
     draws: &[SceneDraw<'_>; 2],
-    size: [u32; 2],
     pose: Option<&voxy_render::PreparedSkinnedFrame>,
 ) -> Result<(), JsValue> {
     let (view, depth) = views;
+    let size = [view.texture().width(), view.texture().height()];
     if let Some(hdr) = hdr {
         hdr.encode(device, encoder, (view, depth), size, &draws[0], pose)
             .map_err(error)?;

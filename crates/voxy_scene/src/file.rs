@@ -147,18 +147,20 @@ pub(crate) fn write_text(path: &Path, text: &str) -> Result<(), SceneFileError> 
             Err(error) => return Err(io(error)),
         }
     }
-    let (mut temporary, mut file) = created.ok_or_else(|| {
-        io(std::io::Error::new(
-            std::io::ErrorKind::AlreadyExists,
-            "temporary scene filename collisions",
-        ))
-    })?;
-    file.write_all(text.as_bytes()).map_err(io)?;
-    if let Some(permissions) = permissions {
-        file.set_permissions(permissions).map_err(io)?;
-    }
-    file.sync_all().map_err(io)?;
-    drop(file);
+    let mut temporary = {
+        let (temporary, mut file) = created.ok_or_else(|| {
+            io(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "temporary scene filename collisions",
+            ))
+        })?;
+        file.write_all(text.as_bytes()).map_err(io)?;
+        if let Some(permissions) = permissions {
+            file.set_permissions(permissions).map_err(io)?;
+        }
+        file.sync_all().map_err(io)?;
+        temporary
+    };
     fs::rename(&temporary.path, path).map_err(io)?;
     temporary.committed = true;
     #[cfg(unix)]

@@ -116,6 +116,8 @@ struct Fade {
     source: String,
     time: u64,
     elapsed: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    elapsed_residual: Option<u64>,
     duration: u64,
     pose: Option<PoseCheckpoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -200,6 +202,8 @@ impl Animator {
                     source: key(&t.source)?,
                     time: t.source_time.to_bits(),
                     elapsed: t.elapsed.to_bits(),
+                    elapsed_residual: (t.elapsed_residual != 0.)
+                        .then(|| t.elapsed_residual.to_bits()),
                     duration: t.duration.to_bits(),
                     pose: t.source_pose.as_ref().map(|p| p.checkpoint()),
                     pose_key: None,
@@ -383,11 +387,14 @@ impl AnimatorCheckpoint {
             let source = assets[&f.source].0.clone();
             let time = f64::from_bits(f.time);
             let elapsed = f64::from_bits(f.elapsed);
+            let elapsed_residual = f64::from_bits(f.elapsed_residual.unwrap_or_default());
             let duration = f64::from_bits(f.duration);
             if !time.is_finite()
                 || time < 0.
                 || time > f64::from(source.duration)
                 || !elapsed.is_finite()
+                || !elapsed_residual.is_finite()
+                || elapsed + elapsed_residual != elapsed
                 || elapsed < 0.
                 || !duration.is_finite()
                 || duration <= 0.
@@ -415,6 +422,7 @@ impl AnimatorCheckpoint {
                 source,
                 source_time: time,
                 elapsed,
+                elapsed_residual,
                 duration,
                 source_pose: pose,
                 source_properties: properties,

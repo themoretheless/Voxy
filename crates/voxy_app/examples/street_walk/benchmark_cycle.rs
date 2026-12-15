@@ -52,6 +52,12 @@ pub fn minimum_120_presented_fps(
         && frames_within_budget(frame_seconds)
 }
 
+/// The source BVH currently contains undeformed vertices. With active plant_sway
+/// the raster and ray sources are distinct, even when both use complete meshes.
+pub fn trees_match_static_source([wood, leaves]: [usize; 2], wind: [f32; 2]) -> bool {
+    wood == 16 && leaves == wood && wind[0].hypot(wind[1]) <= 0.05
+}
+
 /// Qualifies the live display and ray work of one presented Original Street frame.
 pub fn hdr_world_frame(
     actual_headroom: Option<f32>,
@@ -123,6 +129,16 @@ pub fn compare_cycle_p99_ms(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exact_source_requires_both_tree_parts_and_matching_deformation() {
+        assert!(trees_match_static_source([16, 16], [0., 0.]));
+        assert!(!trees_match_static_source([15, 15], [0., 0.]));
+        assert!(!trees_match_static_source([0, 0], [0., 0.]));
+        assert!(!trees_match_static_source([16, 15], [0., 0.]));
+        assert!(!trees_match_static_source([16, 16], [8., 3.]));
+        assert!(!trees_match_static_source([16, 16], [0.04, 0.04]));
+    }
     #[test]
     fn hdr_world_frames_require_live_edr_and_fresh_native_resolution_rays() {
         let native = (1920, 1080);

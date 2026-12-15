@@ -7,6 +7,7 @@ pub use frame_loop::{
 };
 mod streaming;
 mod terrain_archive;
+pub mod terrain_session;
 pub use streaming::{
     PersistenceError, RebuildBatchOutcome, RebuildSubmitError, RebuildWorkerPool, WorldPersistence,
     apply_wal_recovery,

@@ -650,10 +650,7 @@ fn reference_rig_gpu_acceptance(
         wgpu::TextureFormat::Rgba8Unorm
     };
     let mut renderer = SceneRenderer::new(&device, color_format);
-    pollster::block_on(
-        renderer.reload_shader(&device, include_str!("../../voxy_editor/src/material.wgsl")),
-    )
-    .unwrap();
+    pollster::block_on(renderer.reload_shader(&device, voxy_render::LAMBERT_SCENE_SHADER)).unwrap();
     let transform = renderer.create_transform(&device, Mat4::IDENTITY).unwrap();
     transform
         .update_scene_material(
@@ -1038,10 +1035,7 @@ fn gpu_skin_normals_follow_inverse_transpose_and_keep_last_good() {
     let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let mut renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-    pollster::block_on(
-        renderer.reload_shader(&device, include_str!("../../voxy_editor/src/material.wgsl")),
-    )
-    .unwrap();
+    pollster::block_on(renderer.reload_shader(&device, voxy_render::LAMBERT_SCENE_SHADER)).unwrap();
     let skinner = SceneSkinner::new(&renderer).unwrap();
     let normal = glam::Vec3::ONE.normalize();
     let mesh = voxy_render::SkinnedMesh::new(

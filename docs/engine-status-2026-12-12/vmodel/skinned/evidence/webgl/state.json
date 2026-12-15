@@ -1,0 +1,110 @@
+{
+  "package": "browser-skinned-vmodel.vpak",
+  "status": "browser-skinned-vmodel.vpak",
+  "backend": "Gl",
+  "ticks": 35,
+  "firstTicks": 11,
+  "cameraTarget": [
+    0,
+    0,
+    0
+  ],
+  "models": [
+    {
+      "id": "vmodel-far",
+      "model": "mesh"
+    },
+    {
+      "id": "vmodel-near",
+      "model": "mesh"
+    }
+  ],
+  "objectIds": [
+    "camera",
+    "sun",
+    "vmodel-far",
+    "vmodel-near"
+  ],
+  "lod": {
+    "instances": [
+      {
+        "asset": "mesh",
+        "desired": 1,
+        "level_errors_px": [
+          0,
+          0.7796089777707431
+        ],
+        "object": "vmodel-far",
+        "resident": [
+          true,
+          true
+        ],
+        "selected": 1
+      },
+      {
+        "asset": "mesh",
+        "desired": 0,
+        "level_errors_px": [
+          0,
+          6.113810861176212
+        ],
+        "object": "vmodel-near",
+        "resident": [
+          true,
+          false
+        ],
+        "selected": 0
+      }
+    ],
+    "policy": {
+      "hysteresis": 0.15,
+      "target_pixels": 1
+    }
+  },
+  "lodFirst": {
+    "instances": [
+      {
+        "asset": "mesh",
+        "desired": 1,
+        "level_errors_px": [
+          0,
+          0.7796089777707431
+        ],
+        "object": "vmodel-far",
+        "resident": [
+          true,
+          true
+        ],
+        "selected": 1
+      },
+      {
+        "asset": "mesh",
+        "desired": 0,
+        "level_errors_px": [
+          0,
+          6.113810861176212
+        ],
+        "object": "vmodel-near",
+        "resident": [
+          true,
+          false
+        ],
+        "selected": 0
+      }
+    ],
+    "policy": {
+      "hysteresis": 0.15,
+      "target_pixels": 1
+    }
+  },
+  "posedCapture": "capture-posed.png",
+  "poseMoved": true,
+  "canvas": {
+    "backingWidth": 1280,
+    "backingHeight": 699,
+    "cssWidth": 1280,
+    "cssHeight": 699,
+    "devicePixelRatio": 1
+  },
+  "capture": "capture.png"
+}

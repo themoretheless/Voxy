@@ -69,6 +69,24 @@ fn coordinated_barrier_freezes_game_draw_and_retains_input_until_resume() {
     app.stop_workers().unwrap();
 }
 #[test]
+fn play_debug_commands_cannot_mutate_a_frozen_restore() {
+    let mut app = app();
+    app.toggle_play().unwrap();
+    app.set_play_paused(true).unwrap();
+    app.begin_restore_barrier(8 * 1024 * 1024).unwrap();
+    ready(&mut app);
+    let tick = app.play.simulation_ticks;
+    assert!(app.step_paused_play().is_err());
+    assert!(app.set_play_paused(false).is_err());
+    assert!(app.play_paused);
+    assert_eq!(app.play.simulation_ticks, tick);
+    release(&mut app);
+    app.step_paused_play().unwrap();
+    assert_eq!(app.play.simulation_ticks, tick + 1);
+    app.toggle_play().unwrap();
+    app.stop_workers().unwrap();
+}
+#[test]
 fn focus_loss_and_regain_during_restore_release_controls_after_the_barrier() {
     let mut app = app();
     app.toggle_play().unwrap();
@@ -182,6 +200,7 @@ fn offline_audio_owner_freezes_with_game_and_keeps_exact_snapshot_during_draw() 
                 spatial: false,
                 near: 1.,
                 far: 5.,
+                reverb_send: 1.0,
             },
         )
         .unwrap();

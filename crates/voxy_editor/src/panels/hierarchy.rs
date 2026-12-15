@@ -6,7 +6,7 @@ use glam::Vec2;
 use voxy_render::SpriteBatch;
 use voxy_scene::{ObjectId, SceneDocument};
 
-use super::{Action, Panels};
+use super::{Action, Panels, chrome, commands, icons};
 use crate::InspectorMode;
 
 pub(crate) fn hierarchy_order(document: &SceneDocument) -> Vec<(usize, u16)> {
@@ -60,23 +60,40 @@ fn matching_hierarchy(document: &SceneDocument, query: &str) -> Vec<(usize, u16)
 }
 
 impl Panels {
+    fn project_tools(&self, label: Option<&str>, empty: bool) -> Vec<(&'static str, Action, bool)> {
+        let mut tools = Vec::with_capacity(4);
+        let ready = label == Some("Build saved game");
+        if label.is_some() {
+            if !empty || self.resource_notice.is_some() {
+                tools.push(("Add cube", Action::AddCube, ready));
+            }
+            #[cfg(feature = "project-browser")]
+            tools.push(("Import model…", Action::ImportModel, ready));
+        }
+        let editing = !self.designing_ui;
+        tools.push(("Add decal", Action::AddDecal, editing));
+        tools.push(("Trigger decal", Action::TriggerDecal, editing && !empty));
+        tools
+    }
+
     pub(super) fn build_resource_notice(
         &mut self,
         batch: &mut SpriteBatch,
         left: f32,
         rx: f32,
         size: Vec2,
+        top: f32,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let Some(notice) = self.resource_notice.clone() else {
             return Ok(());
         };
         let width = rx - left - 16.0;
-        if width <= 0.0 || size.y < 80.0 {
+        if width <= 0.0 || size.y < top + 80.0 {
             return Ok(());
         }
         Self::solid(
             batch,
-            [left + 8.0, 8.0, width, 68.0],
+            [left + 8.0, top + 8.0, width, 68.0],
             size,
             [0.22, 0.12, 0.06, 1.0],
         )?;
@@ -84,12 +101,12 @@ impl Panels {
             self.text(
                 batch,
                 text,
-                Vec2::new(left + 16.0, 27.0 + row as f32 * 20.0),
+                Vec2::new(left + 16.0, top + 27.0 + row as f32 * 20.0),
                 width - 16.0,
                 size,
             )?;
         }
-        if notice.retry && !notice.editing && size.y >= 108.0 {
+        if notice.retry && !notice.editing && size.y >= top + 108.0 {
             let x = left
                 + 8.0
                 + if notice.relink {
@@ -99,20 +116,20 @@ impl Panels {
                 };
             let remaining = left + 8.0 + width - x;
             if remaining >= 120.0 {
-                let rect = [x, 80.0, remaining.min(200.0), 24.0];
+                let rect = [x, top + 80.0, remaining.min(200.0), 24.0];
                 Self::solid(batch, rect, size, [0.16, 0.28, 0.42, 1.0])?;
                 self.text(
                     batch,
                     "Retry import",
-                    Vec2::new(x + 8.0, 97.0),
+                    Vec2::new(x + 8.0, top + 97.0),
                     rect[2] - 16.0,
                     size,
                 )?;
                 self.regions.push((rect, Action::RetryModel));
             }
         }
-        if notice.relink && size.y >= 108.0 {
-            let rect = [left + 8.0, 80.0, width.min(240.0), 24.0];
+        if notice.relink && size.y >= top + 108.0 {
+            let rect = [left + 8.0, top + 80.0, width.min(240.0), 24.0];
             Self::solid(batch, rect, size, [0.16, 0.28, 0.42, 1.0])?;
             self.text(
                 batch,
@@ -134,11 +151,11 @@ impl Panels {
                 },
             ));
         }
-        if (notice.recovery || notice.discard_recovery) && size.y >= 108.0 {
+        if (notice.recovery || notice.discard_recovery) && size.y >= top + 108.0 {
             let mut x = left + 8.0;
             if notice.recovery {
                 let recover_w = width.min(180.0);
-                let rect = [x, 80.0, recover_w, 24.0];
+                let rect = [x, top + 80.0, recover_w, 24.0];
                 Self::solid(batch, rect, size, [0.16, 0.36, 0.24, 1.0])?;
                 self.text(
                     batch,
@@ -153,7 +170,7 @@ impl Panels {
             if notice.discard_recovery {
                 let remaining = (left + 8.0 + width - x).min(140.0);
                 if remaining >= 72.0 {
-                    let rect = [x, 80.0, remaining, 24.0];
+                    let rect = [x, top + 80.0, remaining, 24.0];
                     Self::solid(batch, rect, size, [0.34, 0.18, 0.18, 1.0])?;
                     self.text(
                         batch,
@@ -192,14 +209,46 @@ impl Panels {
     ) -> Result<(), Box<dyn std::error::Error>> {
         let build_label = self.build_label.filter(|_| !playing);
         let run_label = self.package_run_label.filter(|_| !playing);
-        let toolbar_height =
-            264.0 + 24.0 * (u8::from(build_label.is_some()) + u8::from(run_label.is_some())) as f32;
+        let extra = self.project_tools(build_label, document.objects.is_empty());
+        let project_bar = self.project_bar_height(size, left, playing);
+        let ui_tools = self.designing_ui && project_bar.is_some();
+        let toolbar_height = if ui_tools {
+            132.
+        } else if playing && self.load_status.is_none() {
+            154.
+        } else {
+            project_bar.unwrap_or(
+                264.0
+                    + 24.0
+                        * (u8::from(build_label.is_some())
+                            + u8::from(run_label.is_some())
+                            + extra.len() as u8) as f32,
+            )
+        };
         let search = self.hierarchy_search.as_deref().filter(|_| !playing);
-        let order = matching_hierarchy(document, search.unwrap_or_default());
-        if search.is_some() && order.is_empty() {
-            self.text(batch, "No matches", Vec2::new(8.0, 55.0), left - 12.0, size)?;
+        let mut order = matching_hierarchy(document, search.unwrap_or_default());
+        if self.designing_ui {
+            order.retain(|(index, _)| {
+                document.objects[*index]
+                    .components
+                    .contains_key(crate::ui_design::ELEMENT)
+            });
         }
-        let scroll = if search.is_some() {
+        let (origin, row_height) = if project_bar.is_some() {
+            (commands::TREE_ORIGIN, commands::TREE_ROW)
+        } else {
+            (38., 24.)
+        };
+        if search.is_some() && order.is_empty() {
+            self.text(
+                batch,
+                "No matches",
+                Vec2::new(12.0, origin + 17.),
+                left - 12.0,
+                size,
+            )?;
+        }
+        let scroll = if search.is_some() || self.designing_ui {
             scroll.min(order.len().saturating_sub(1))
         } else {
             scroll
@@ -207,33 +256,63 @@ impl Panels {
         for (row, (index, depth)) in order
             .into_iter()
             .skip(scroll)
-            .take(((size.y - toolbar_height - 41.0) / 24.0).max(0.0) as usize)
+            .take(((size.y - toolbar_height - origin - 3.) / row_height).max(0.0) as usize)
             .enumerate()
         {
             let object = &document.objects[index];
-            let y = 38.0 + row as f32 * 24.0;
-            let x = 8.0 + (f32::from(depth) * 8.0).min(40.0);
+            let y = origin + row as f32 * row_height;
+            let mut x = 13.0 + (f32::from(depth) * 8.0).min(40.0);
             if index == selected || self.extra_selected.contains(&index) {
                 Self::solid(
                     batch,
-                    [4.0, y, left - 8.0, 23.0],
+                    [4.0, y, left - 8.0, row_height - 1.],
                     size,
                     if index == selected {
-                        [0.16, 0.28, 0.42, 1.0]
+                        chrome::SELECTED
                     } else {
-                        [0.11, 0.21, 0.32, 1.0]
+                        chrome::OUTLINE
                     },
                 )?;
+            }
+            if index == selected {
+                Self::solid(batch, [4., y, 2., row_height - 1.], size, chrome::MINT)?;
+            }
+            if project_bar.is_some() || (playing && left >= 192.) {
+                let icon = if object.components.contains_key("editor.camera.v1") {
+                    icons::CAMERA
+                } else if object
+                    .components
+                    .contains_key(crate::lighting_fields::LIGHT)
+                {
+                    icons::LIGHT
+                } else if object.components.contains_key("editor.model.v1") {
+                    icons::CUBE
+                } else {
+                    icons::OBJECT
+                };
+                self.label(
+                    batch,
+                    icon,
+                    Vec2::new(x, y + 19.),
+                    18.,
+                    size,
+                    if index == selected {
+                        chrome::MINT
+                    } else {
+                        chrome::MUTED
+                    },
+                )?;
+                x += 24.;
             }
             self.text(
                 batch,
                 &format!("{}{}", if object.active { "" } else { "- " }, object.name),
-                Vec2::new(x, y + 17.0),
+                Vec2::new(x, y + row_height * 0.5 + 5.),
                 left - x - 4.0,
                 size,
             )?;
             self.regions.push((
-                [4.0, y, left - 8.0, 23.0],
+                [4.0, y, left - 8.0, row_height - 1.],
                 if let Some(request) = self.follow_pick {
                     Action::FollowTargetChoice(crate::camera_authoring::choice_token(
                         request, &object.id,
@@ -242,6 +321,56 @@ impl Panels {
                     Action::Select(index)
                 },
             ));
+        }
+        if ui_tools {
+            let selected_ui = document
+                .objects
+                .get(selected)
+                .is_some_and(|o| o.components.contains_key(crate::ui_design::ELEMENT));
+            return self.ui_tools(batch, size, left, selected_ui);
+        }
+        if project_bar.is_some() {
+            return self.project_bar(
+                batch,
+                size,
+                [left, toolbar_height],
+                !document.objects.is_empty(),
+                parenting,
+                prefab_label,
+            );
+        }
+        // Keep progress and cancellation together, clear of authoring actions.
+        // The lower rail is reserved independently of the project and window mode.
+        if let Some(status) = self.load_status {
+            let y = (size.y - 144.).max(38.);
+            self.text(
+                batch,
+                status.label,
+                Vec2::new(13., y + 16.),
+                left - 17.,
+                size,
+            )?;
+            let rect = [4., y + 24., left - 8., 23.];
+            let label = if status.cancellable {
+                "Cancel load (Esc)"
+            } else {
+                "Please wait…"
+            };
+            self.toolbar_button(
+                batch,
+                size,
+                rect,
+                label,
+                Action::CancelLoad,
+                status.cancellable,
+            )?;
+            if status.cancellable {
+                self.regions.push((rect, Action::CancelLoad));
+            }
+            return Ok(());
+        }
+        if playing {
+            return self.stop_controls(batch, size, left);
         }
         for (row, label, action) in [
             (
@@ -263,16 +392,10 @@ impl Panels {
                 },
                 Action::Parent,
             ),
-            (
-                3,
-                if playing { "Stop (F6)" } else { "Play (F6)" },
-                Action::Play,
-            ),
+            (3, "Play (F6)", Action::Play),
             (
                 4,
-                if let Some(status) = self.load_status {
-                    status.label
-                } else if inspector == InspectorMode::ImportSettings {
+                if inspector == InspectorMode::ImportSettings {
                     "Save settings (F5)"
                 } else {
                     "Save (F5)"
@@ -281,20 +404,12 @@ impl Panels {
             ),
             (
                 5,
-                if self.load_status.is_some_and(|status| status.cancellable) {
-                    "Cancel load (Esc)"
-                } else if self.load_status.is_some() {
-                    "Please wait..."
-                } else if inspector == InspectorMode::ImportSettings {
+                if inspector == InspectorMode::ImportSettings {
                     "Reload settings (F9)"
                 } else {
                     "Load (F9)"
                 },
-                if self.load_status.is_some() {
-                    Action::CancelLoad
-                } else {
-                    Action::Load
-                },
+                Action::Load,
             ),
             (6, "Revert instance", Action::RevertPrefab),
             (7, "Apply to prefab", Action::ApplyPrefab),
@@ -303,28 +418,51 @@ impl Panels {
             (10, "Create prefab", Action::CreatePrefab),
         ] {
             let y = size.y - toolbar_height + row as f32 * 24.0;
-            self.text(batch, label, Vec2::new(10.0, y + 17.0), left - 16.0, size)?;
-            let enabled = match (row, self.load_status) {
-                (4, Some(_)) => false,
-                (5, Some(status)) => status.cancellable,
-                _ => true,
-            };
+            let rect = [4., y, left - 8., 23.];
+            self.toolbar_button(
+                batch,
+                size,
+                rect,
+                label,
+                action,
+                !playing || action == Action::Play,
+            )?;
+            self.regions.push((rect, action));
+        }
+        for (row, (label, action, enabled)) in extra.into_iter().enumerate() {
+            let y = size.y - toolbar_height + 264. + row as f32 * 24.;
+            let rect = [4., y, left - 8., 23.];
+            self.toolbar_button(batch, size, rect, label, action, enabled)?;
             if enabled {
-                self.regions.push(([4.0, y, left - 8.0, 23.0], action));
+                self.regions.push((rect, action));
             }
         }
         if let Some(label) = build_label {
             let y = size.y - if run_label.is_some() { 48.0 } else { 24.0 };
-            self.text(batch, label, Vec2::new(10.0, y + 17.0), left - 16.0, size)?;
-            if label == "Build saved game" && self.load_status.is_none() {
+            self.toolbar_button(
+                batch,
+                size,
+                [4., y, left - 8., 23.],
+                label,
+                Action::BuildGame,
+                true,
+            )?;
+            if label == "Build saved game" {
                 self.regions
                     .push(([4.0, y, left - 8.0, 23.0], Action::BuildGame));
             }
         }
         if let Some(label) = run_label {
             let y = size.y - 24.0;
-            self.text(batch, label, Vec2::new(10.0, y + 17.0), left - 16.0, size)?;
-            if label == "Run built game" && self.load_status.is_none() {
+            self.toolbar_button(
+                batch,
+                size,
+                [4., y, left - 8., 23.],
+                label,
+                Action::RunBuiltGame,
+                true,
+            )?;
+            if label == "Run built game" {
                 self.regions
                     .push(([4.0, y, left - 8.0, 23.0], Action::RunBuiltGame));
             }

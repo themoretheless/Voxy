@@ -812,6 +812,7 @@ pub enum RendererError {
     RequestAdapter(wgpu::RequestAdapterError),
     RequestDevice(wgpu::RequestDeviceError),
     UnsupportedSurface,
+    OffscreenWait(String),
     FrameIdExhausted,
     /// A native/temporal consumer failed after scene submission, before present.
     TemporalConsumer(String),

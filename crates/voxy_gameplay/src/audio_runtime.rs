@@ -1,14 +1,234 @@
 //! Scene-to-mixer ownership bridge. No device callback or asset registry here.
+//! Spatial sources with a listener combine pan/linear distance gain with a
+//! scene-static occlusion gain from the extraction snapshot and a low-pass formed by
+//! the lower of the distance-dependent ISO 9613-1 air-absorption cutoff and the
+//! occlusion muffle cutoff. Air absorption bypasses inside `near`, but occlusion
+//! muffle still applies to occluded near sources, so only unoccluded near-field
+//! output stays an exact bit-identical bypass. Occlusion is derived during
+//! `extract_scene_audio` from authored scene geometry and is not stored in
+//! checkpoint wires (the next `synchronize` re-derives it). Scene reverb from
+//! the selected active [`crate::AudioReverb`] zone is applied post-mix through
+//! the mixer's bounded stereo reverb: containing zones win, otherwise
+//! falloff-expanded candidates blend wet by normalized outside distance. Wet
+//! `0`, no candidate (or at/beyond falloff), or no listener is an exact dry
+//! bypass.
+//! Directional cones from [`crate::AudioCone`] multiply the spatial channel gains
+//! by a cone gain before the occlusion gain (the product is commutative; the
+//! muffle cutoff still uses occlusion alone). Cone gain follows the snapshot
+//! source forward axis (local `-Z`), interpolating with smoothstep between the
+//! inner and outer angles; a missing cone, degenerate forward, non-spatial
+//! source, listenerless source, or `outer_cone_degrees >= 360` stays at `1.0`.
+//! Cone and occlusion are derived from scene geometry at `synchronize`.
+//! Spatial sources with an active listener also derive a signed Woodworth
+//! interaural time delay: `azimuth = atan2(dot(delta, right), sqrt(max(|delta|^2 -
+//! dot(delta, right)^2, 0)))` (positive = source to the listener's right), then
+//! `woodworth_itd_seconds(azimuth, 0.0875, atmospheric_speed_of_sound_m_s(T))`.
+//! Positive ITD means the right ear leads (left ear delayed by
+//! `d = min(|itd| * rate, round(0.001*rate))` samples, linearly interpolated
+//! between adjacent taps; zero/exact integer taps stay bit-exact legacy);
+//! negative ITD delays the right ear. The same geometry derives head-shadow
+//! strength `|azimuth|/(pi/2)` (0 center/front/back, 1 at ±90°): the far ear
+//! (left for positive ITD, right for negative) gets a one-pole filter whose
+//! cutoff falls from 20 kHz to 1.5 kHz while the near ear is untouched, applied
+//! after fractional ITD and before gain/dry/wet routing. Center, front, back,
+//! coincident, non-spatial and listenerless geometry derive exact zero ITD and
+//! zero head shadow and keep the legacy bit-exact mixer path. Both cues are
+//! derived on every sync and local `set_source_spatial`/`set_source_range`;
+//! changing geometry or atmosphere retunes delays/shadow without restarting
+//! voices or moving their cursors. A non-looping voice with active ITD stays
+//! alive for a `ceil(d)` bounded drain tail at clip end; enabling looping during
+//! that drain cancels the tail and restarts the loop at cursor 0 (keeping delay
+//! and head-shadow history), while setting ITD to zero mid-drain cancels the
+//! silent tail and releases the voice immediately. Retuning a draining voice
+//! keeps `max(remaining, ceil(new d))` drain frames. The drain count is ITD-only:
+//! residual far-ear head-shadow IIR state is truncated at release (looping keeps
+//! it). Mixer checkpoints persist
+//! per-voice ITD, per-ear delay history, head-shadow strength/far-ear/filter
+//! memory and an optional drain counter (legacy wires default to zero/empty).
+//! Elapsed-time synchronizations (`synchronize_at` / `synchronize_published_at`)
+//! additionally derive source and listener velocities from position deltas and
+//! apply acoustic Doppler to spatial source voices:
+//! `velocity = (new_position - old_position) / elapsed_seconds` (each component
+//! clamped to `+/- 1e6 m/s`), then `compute_doppler_pitch_shift` with 343 m/s
+//! clamps radial speeds to `+/- 0.9 * c` and returns a factor in `[0.25, 4.0]`.
+//! The mixer speed is `clamp(base_pitch * doppler, 0.25..=4.0)`; base pitch is
+//! the authored/user pitch set through `set_source_pitch`, and velocities are
+//! derived, never authored. Audio checkpoints persist the minimal motion
+//! baseline (previous source/listener positions plus derived velocity and
+//! Doppler state) so restored continuation matches uninterrupted playback;
+//! legacy wires without it start with zero baseline/unit Doppler. The
+//! non-elapsed `synchronize` / `synchronize_published` variants keep their
+//! historical no-Doppler behavior.
+//! A newly spawned source has zero source velocity, but a listener that already
+//! existed and moved still contributes its own velocity. Listener identity is
+//! not tracked: swapping the active listener or teleporting it between syncs is
+//! positional motion from the previous listener position, bounded for that
+//! frame by the velocity/Doppler clamps. Removing and re-adding a source between
+//! syncs on the same owner similarly uses its previous position; a sync while
+//! the source is absent clears that baseline. There is no separate teleport
+//! detector. The position/listener baseline is committed only after the whole
+//! apply loop succeeds: preflight failures leave state untouched, while
+//! post-preflight mixer errors may leave earlier apply steps applied without
+//! advancing the baseline.
 use crate::GameplayError;
-use crate::{AudioSource, SceneAudioSnapshot};
+use crate::{
+    AudioCone, AudioListenerSnapshot, AudioSource, SceneAudioSnapshot, compute_doppler_pitch_shift,
+};
 use std::collections::{HashMap, HashSet};
-use voxy_audio::{AudioError, Clip, Mixer, VoiceId, spatial_gains};
+use voxy_audio::{
+    AudioError, Clip, Mixer, ReverbSettings, VoiceId, air_absorption_lowpass_cutoff_hz_at,
+    directional_cone_gain, occlusion_muffle_cutoff_hz, spatial_gains,
+};
 use voxy_scene::NodeId;
 #[derive(Debug)]
 struct SourceVoice {
     descriptor: AudioSource,
     voice: Option<VoiceId>,
     revision: u64,
+    paused_override: bool,
+    occlusion_gain: f32,
+    forward: Option<[f32; 3]>,
+    cone: Option<AudioCone>,
+    cone_gain: f32,
+    /// Authored/user pitch; checkpointed instead of the Doppler-multiplied speed.
+    base_pitch: f32,
+    /// Last Doppler multiplier (`1.0` without an elapsed-time sync or motion).
+    doppler_pitch: f32,
+    /// Derived world-space velocity in m/s; zero for the first/invalid/spawn sync.
+    velocity: [f32; 3],
+}
+
+/// Upper bound for the spatial low-pass cutoff as a fraction of the mixer rate.
+/// Keeps the cutoff strictly below Nyquist even when a host uses a low rate; at
+/// the 48 kHz default the acoustic helper's 20 kHz ceiling is already lower.
+const SPATIAL_LOWPASS_NYQUIST_RATIO: f32 = 0.45;
+
+/// Acoustic speed of sound used by [`compute_doppler_pitch_shift`] (m/s).
+const DOPPLER_SPEED_OF_SOUND_M_S: f32 = 343.0;
+
+/// Per-axis bound for derived velocities (m/s). Teleports and tiny elapsed
+/// intervals saturate at this finite magnitude before the helper's radial
+/// `+/- 0.9c` clamp, instead of overflowing to nonfinite values (which the
+/// helper treats as "no shift").
+const DOPPLER_VELOCITY_LIMIT_M_S: f64 = 1_000_000.0;
+
+fn effective_pitch(base_pitch: f32, doppler_pitch: f32) -> f32 {
+    (base_pitch * doppler_pitch).clamp(0.25, 4.0)
+}
+
+/// Derives velocity from two world positions over valid elapsed time. Missing or
+/// nonfinite positions, and invalid elapsed time, yield zero; components are
+/// clamped to [`DOPPLER_VELOCITY_LIMIT_M_S`] so teleports stay finite and
+/// saturate at the Doppler bounds.
+fn derive_velocity(old: [f32; 3], new: [f32; 3], elapsed_seconds: f64) -> [f32; 3] {
+    if !elapsed_seconds.is_finite()
+        || elapsed_seconds <= 0.0
+        || !old.iter().chain(new.iter()).all(|value| value.is_finite())
+    {
+        return [0.0; 3];
+    }
+    std::array::from_fn(|axis| {
+        ((f64::from(new[axis]) - f64::from(old[axis])) / elapsed_seconds)
+            .clamp(-DOPPLER_VELOCITY_LIMIT_M_S, DOPPLER_VELOCITY_LIMIT_M_S) as f32
+    })
+}
+
+/// Computes stereo gains, the optional combined low-pass cutoff, the
+/// directional cone gain, the signed Woodworth ITD seconds, and the
+/// head-shadow strength for one source.
+/// Spatial gains include the snapshot's
+/// scene-static occlusion gain and are multiplied by the cone gain first; the
+/// cutoff is the lower of the air-absorption cutoff (which bypasses inside
+/// `near`) and the occlusion muffle cutoff (which applies even inside `near`
+/// when occluded and depends on occlusion alone, not on the cone). Non-spatial
+/// sources and spatial sources without a listener bypass the low-pass, keep
+/// unity occlusion and cone gain, and derive zero ITD; missing positions keep
+/// the historical zero-gain spatial fallback. Spatial sources with a listener
+/// derive ITD from the listener right axis, source delta and listener
+/// temperature (Woodworth, 0.0875 m head radius); center/front/back geometry is
+/// exact zero. Head-shadow strength is `|azimuth|/(pi/2)` (0 at center/front/
+/// back, 1 at ±90°); non-spatial/listenerless sources derive zero.
+#[derive(Clone, Copy)]
+struct SpatialRouteInput {
+    listener: Option<AudioListenerSnapshot>,
+    position: Option<[f32; 3]>,
+    forward: Option<[f32; 3]>,
+    cone: Option<AudioCone>,
+    spatial: bool,
+    near: f32,
+    far: f32,
+    occlusion_gain: f32,
+    rate: u32,
+}
+fn spatial_route(
+    input: SpatialRouteInput,
+) -> Result<([f32; 2], Option<f32>, f32, f32, f32), GameplayError> {
+    let SpatialRouteInput {
+        listener,
+        position,
+        forward,
+        cone,
+        spatial,
+        near,
+        far,
+        occlusion_gain,
+        rate,
+    } = input;
+    if !spatial {
+        return Ok(([1.0; 2], None, 1.0, 0.0, 0.0));
+    }
+    let Some((listener, position)) = listener.zip(position) else {
+        return Ok(([0.0; 2], None, 1.0, 0.0, 0.0));
+    };
+    let cone_gain = match (forward, cone) {
+        (Some(forward), Some(cone)) => directional_cone_gain(
+            position,
+            forward,
+            listener.position,
+            cone.inner_cone_degrees,
+            cone.outer_cone_degrees,
+            cone.outer_gain,
+        ),
+        _ => 1.0,
+    };
+    let gains = spatial_gains(listener.position, listener.right, position, near, far)?;
+    let gains = [
+        gains[0] * cone_gain * occlusion_gain,
+        gains[1] * cone_gain * occlusion_gain,
+    ];
+    let air_cutoff = air_absorption_lowpass_cutoff_hz_at(
+        listener.position,
+        position,
+        near,
+        listener.temperature_c,
+        listener.humidity_percent,
+        listener.pressure_kpa,
+    )?;
+    let muffle_cutoff = occlusion_muffle_cutoff_hz(occlusion_gain)?;
+    let cutoff = match (air_cutoff, muffle_cutoff) {
+        (Some(air), Some(muffle)) => Some(air.min(muffle)),
+        (Some(cutoff), None) | (None, Some(cutoff)) => Some(cutoff),
+        (None, None) => None,
+    }
+    .map(|hz| hz.min(rate as f32 * SPATIAL_LOWPASS_NYQUIST_RATIO));
+    let itd = crate::source_itd_seconds(
+        listener.position,
+        listener.right,
+        position,
+        listener.temperature_c,
+    );
+    let head_shadow =
+        crate::source_head_shadow_strength(listener.position, listener.right, position);
+    Ok((gains, cutoff, cone_gain, itd, head_shadow))
+}
+fn validate_snapshot_reverb(
+    reverb: Option<ReverbSettings>,
+    rate: u32,
+) -> Result<(), GameplayError> {
+    if reverb.is_some_and(|settings| !settings.valid_for_rate(rate)) {
+        return Err("invalid audio reverb settings".into());
+    }
+    Ok(())
 }
 #[derive(Debug)]
 pub struct SceneAudioRuntime {
@@ -18,6 +238,9 @@ pub struct SceneAudioRuntime {
     capacity: usize,
     buses: usize,
     authored_buses: HashSet<usize>,
+    listener: Option<AudioListenerSnapshot>,
+    positions: HashMap<NodeId, [f32; 3]>,
+    listener_velocity: [f32; 3],
 }
 impl SceneAudioRuntime {
     /// # Errors
@@ -30,6 +253,9 @@ impl SceneAudioRuntime {
             capacity,
             buses,
             authored_buses: HashSet::new(),
+            listener: None,
+            positions: HashMap::new(),
+            listener_velocity: [0.0; 3],
         })
     }
     /// Reconciles scene owners against existing voices. Resolution and geometry
@@ -45,45 +271,165 @@ impl SceneAudioRuntime {
     ) -> Result<(), GameplayError> {
         self.synchronize_published(snapshot, |_| Ok(0), resolve)
     }
+    /// Elapsed-time variant of [`Self::synchronize`] with acoustic Doppler.
+    ///
+    /// `elapsed_seconds` is the wall/simulation time since the previous
+    /// successful synchronization. For each source and listener that existed at
+    /// that previous synchronization, the derived velocity is `(new - old) /
+    /// elapsed_seconds` in world m/s; components are clamped to `+/- 1e6 m/s` so
+    /// teleports saturate instead of overflowing. Spatial sources with a listener
+    /// then use
+    /// `compute_doppler_pitch_shift(source_pos, source_vel, listener_pos,
+    /// listener_vel, 343.0)`; the helper clamps radial speeds to `+/- 0.9c` and
+    /// returns a factor in `[0.25, 4.0]`. The effective mixer speed is
+    /// `clamp(base_pitch * doppler, 0.25..=4.0)`.
+    ///
+    /// First synchronization produces zero source/listener velocities and unit
+    /// Doppler. A newly spawned source (no previous position) has zero source
+    /// velocity; a listener that existed previously still contributes its derived
+    /// velocity. Missing listener, non-spatial sources, and zero/negative/
+    /// nonfinite `elapsed_seconds` produce unit Doppler (zero derived velocities
+    /// for invalid elapsed time). There is no separate teleport detector: large
+    /// position jumps over short intervals saturate at the velocity/Doppler
+    /// bounds.
+    ///
+    /// The previous-position/listener baseline is committed only after the whole
+    /// apply loop succeeds. Preflight/validation failures leave the baseline,
+    /// listener and voices untouched; a post-preflight mixer apply error may
+    /// leave earlier apply steps applied, but never advances the baseline.
+    /// Velocity is derived, never authored; [`SceneAudioCheckpoint`] persists the
+    /// minimal motion baseline and derived Doppler state so restored continuation
+    /// matches uninterrupted playback (legacy wires without it start at zero
+    /// baseline/unit Doppler).
+    ///
+    /// Listener identity is not tracked: swapping the active listener or
+    /// teleporting it between syncs is treated as positional motion from the
+    /// previous listener position, clamped for that frame by the velocity/Doppler
+    /// bounds. Removing and re-adding a source between syncs on the same owner
+    /// likewise uses its previous position; a sync while the source is absent
+    /// clears that baseline so the re-added source starts with zero velocity.
+    /// # Errors
+    /// Same as [`Self::synchronize`].
+    pub fn synchronize_at(
+        &mut self,
+        snapshot: &SceneAudioSnapshot,
+        elapsed_seconds: f64,
+        resolve: impl FnMut(&str) -> Result<Clip, GameplayError>,
+    ) -> Result<(), GameplayError> {
+        self.synchronize_published_at(snapshot, elapsed_seconds, |_| Ok(0), resolve)
+    }
     /// Uses immutable publication revisions from the caller's existing asset owner.
     /// A changed revision restarts the source with the newly published clip. Gain,
     /// motion and activity changes keep the cursor; completed one-shots restart
-    /// only for a new publication or playback identity.
+    /// only for a new publication or playback identity. Spatial sources with a
+    /// listener apply the snapshot's cone gain and scene-static occlusion gain,
+    /// and retune the combined air-absorption and occlusion-muffle low-pass from
+    /// the snapshot geometry. Cone and occlusion changes are derived here from
+    /// the snapshot and never restart voices.
+    ///
+    /// This is the non-Doppler variant: it behaves like the historical
+    /// implementation, resetting the Doppler multiplier to `1.0` and setting the
+    /// effective speed to each source's base pitch. It still records current
+    /// positions/listener as the baseline for a subsequent elapsed-time sync.
     /// # Errors
     /// Publication lookup and clip/geometry errors preserve all existing voices.
     pub fn synchronize_published(
         &mut self,
         snapshot: &SceneAudioSnapshot,
+        revision: impl FnMut(&str) -> Result<u64, GameplayError>,
+        resolve: impl FnMut(&str) -> Result<Clip, GameplayError>,
+    ) -> Result<(), GameplayError> {
+        self.synchronize_published_inner(snapshot, None, revision, resolve)
+    }
+    /// Elapsed-time variant of [`Self::synchronize_published`] with acoustic
+    /// Doppler. See [`Self::synchronize_at`] for velocity derivation, formula,
+    /// bounds and invalid-time semantics.
+    /// # Errors
+    /// Same as [`Self::synchronize_published`].
+    pub fn synchronize_published_at(
+        &mut self,
+        snapshot: &SceneAudioSnapshot,
+        elapsed_seconds: f64,
+        revision: impl FnMut(&str) -> Result<u64, GameplayError>,
+        resolve: impl FnMut(&str) -> Result<Clip, GameplayError>,
+    ) -> Result<(), GameplayError> {
+        self.synchronize_published_inner(snapshot, Some(elapsed_seconds), revision, resolve)
+    }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "atomic pre-flight and apply ordering across sources, buses, cone/occlusion, Doppler and reverb"
+    )]
+    fn synchronize_published_inner(
+        &mut self,
+        snapshot: &SceneAudioSnapshot,
+        elapsed_seconds: Option<f64>,
         mut revision: impl FnMut(&str) -> Result<u64, GameplayError>,
         mut resolve: impl FnMut(&str) -> Result<Clip, GameplayError>,
     ) -> Result<(), GameplayError> {
         if snapshot.sources.len() > self.capacity {
             return Err("scene audio capacity exceeded".into());
         }
+        validate_snapshot_reverb(snapshot.reverb, self.rate)?;
+        if snapshot.listener.is_some_and(|listener| !listener.valid()) {
+            return Err("invalid audio listener atmosphere".into());
+        }
+        let speed_of_sound_m_s = snapshot
+            .listener
+            .map_or(DOPPLER_SPEED_OF_SOUND_M_S, |listener| {
+                crate::atmospheric_speed_of_sound_m_s(listener.temperature_c)
+            });
+        let previous_listener = self.listener;
+        let valid_elapsed = elapsed_seconds.filter(|dt| dt.is_finite() && *dt > 0.0);
+        let listener_velocity = match (valid_elapsed, previous_listener, snapshot.listener) {
+            (Some(dt), Some(old), Some(new)) => derive_velocity(old.position, new.position, dt),
+            _ => [0.0; 3],
+        };
         let authored_buses = self.validate_buses(snapshot)?;
         let mut owners = HashSet::new();
         let mut prepared = Vec::with_capacity(snapshot.sources.len());
         for source in &snapshot.sources {
             let d = &source.descriptor;
-            if !owners.insert(source.owner) || !d.valid() || usize::from(d.bus) >= self.buses {
+            if !owners.insert(source.owner)
+                || !d.valid()
+                || source.cone.is_some_and(|cone| !cone.valid())
+                || !source.occlusion_gain.is_finite()
+                || !(0.0..=1.0).contains(&source.occlusion_gain)
+                || !source.reverb_send.is_finite()
+                || !(0.0..=1.0).contains(&source.reverb_send)
+                || usize::from(d.bus) >= self.buses
+            {
                 return Err("invalid or duplicate scene audio source".into());
             }
-            let gains = if d.spatial {
-                snapshot
-                    .listener
-                    .map(|listener| {
-                        spatial_gains(
-                            listener.position,
-                            listener.right,
-                            source.position,
-                            d.near,
-                            d.far,
-                        )
-                    })
-                    .transpose()?
-                    .unwrap_or([0.; 2])
+            let (gains, lowpass, cone_gain, itd, head_shadow) = spatial_route(SpatialRouteInput {
+                listener: snapshot.listener,
+                position: Some(source.position),
+                forward: source.forward,
+                cone: source.cone,
+                spatial: d.spatial,
+                near: d.near,
+                far: d.far,
+                occlusion_gain: source.occlusion_gain,
+                rate: self.rate,
+            })?;
+            let source_velocity = match (valid_elapsed, self.positions.get(&source.owner).copied())
+            {
+                (Some(dt), Some(old_position)) => {
+                    derive_velocity(old_position, source.position, dt)
+                }
+                _ => [0.0; 3],
+            };
+            let doppler_pitch = if d.spatial {
+                snapshot.listener.map_or(1.0, |listener| {
+                    compute_doppler_pitch_shift(
+                        source.position,
+                        source_velocity,
+                        listener.position,
+                        listener_velocity,
+                        speed_of_sound_m_s,
+                    )
+                })
             } else {
-                [1.; 2]
+                1.0
             };
             let published_revision = revision(&d.asset)?;
             let replace = self.sources.get(&source.owner).is_none_or(|old| {
@@ -101,12 +447,38 @@ impl SceneAudioRuntime {
             } else {
                 None
             };
-            prepared.push((source, gains, clip, published_revision));
+            prepared.push((
+                source,
+                gains,
+                lowpass,
+                cone_gain,
+                itd,
+                head_shadow,
+                clip,
+                published_revision,
+                source_velocity,
+                doppler_pitch,
+            ));
         }
         self.apply_buses(snapshot, authored_buses)?;
         self.remove_absent_sources(&owners)?;
-        for (source, gains, clip, published_revision) in prepared {
+        self.mixer.set_reverb(snapshot.reverb)?;
+        for (
+            source,
+            gains,
+            lowpass,
+            cone_gain,
+            itd,
+            head_shadow,
+            clip,
+            published_revision,
+            source_velocity,
+            doppler_pitch,
+        ) in prepared
+        {
+            let inherited_base_pitch = self.sources.get(&source.owner).map(|old| old.base_pitch);
             if let Some(clip) = clip {
+                let base_pitch = inherited_base_pitch.unwrap_or(1.0);
                 if let Some(old) = self.sources.remove(&source.owner) {
                     self.stop_voice(old.voice)?;
                 }
@@ -120,6 +492,14 @@ impl SceneAudioRuntime {
                         descriptor: d.clone(),
                         voice: Some(voice),
                         revision: published_revision,
+                        paused_override: false,
+                        occlusion_gain: source.occlusion_gain,
+                        forward: source.forward,
+                        cone: source.cone,
+                        cone_gain,
+                        base_pitch,
+                        doppler_pitch: 1.0,
+                        velocity: [0.0; 3],
                     },
                 );
             }
@@ -127,10 +507,14 @@ impl SceneAudioRuntime {
                 .sources
                 .get_mut(&source.owner)
                 .ok_or("missing prepared audio source")?;
+            entry.doppler_pitch = doppler_pitch;
+            entry.velocity = source_velocity;
             if let Some(voice) = entry.voice {
                 match self.mixer.pause(
                     voice,
-                    !source.active || (source.descriptor.spatial && snapshot.listener.is_none()),
+                    entry.paused_override
+                        || !source.active
+                        || (source.descriptor.spatial && snapshot.listener.is_none()),
                 ) {
                     Err(AudioError::InvalidVoice) => entry.voice = None,
                     Err(e) => return Err(e.into()),
@@ -138,10 +522,42 @@ impl SceneAudioRuntime {
                         self.mixer
                             .ramp_voice_gain(voice, source.descriptor.gain, 0)?;
                         self.mixer.ramp_channel_gains(voice, gains, 0)?;
+                        if self.mixer.voice_lowpass(voice) != lowpass {
+                            self.mixer.set_voice_lowpass(voice, lowpass)?;
+                        }
+                        if self.mixer.voice_itd(voice) != Some(itd) {
+                            self.mixer.set_voice_itd(voice, itd)?;
+                        }
+                        if self.mixer.head_shadow(voice) != Some(head_shadow) {
+                            self.mixer.set_voice_head_shadow(voice, head_shadow)?;
+                        }
+                        let effective = effective_pitch(entry.base_pitch, entry.doppler_pitch);
+                        if self.mixer.speed(voice) != Some(effective) {
+                            self.mixer.set_speed(voice, effective)?;
+                        }
+                        let send = source.reverb_send;
+                        if self.mixer.reverb_send(voice) != Some(send) {
+                            self.mixer.set_reverb_send(voice, send)?;
+                        }
                     }
                 }
             }
             entry.descriptor = source.descriptor.clone();
+            entry.descriptor.reverb_send = source.reverb_send;
+            entry.occlusion_gain = source.occlusion_gain;
+            entry.forward = source.forward;
+            entry.cone = source.cone;
+            entry.cone_gain = cone_gain;
+        }
+        // Commit the previous-position/listener baseline only after the entire
+        // apply loop succeeds. Preflight errors leave all state untouched;
+        // post-preflight mixer errors may leave earlier apply steps applied, but
+        // never advance the baseline used by the next elapsed-time sync.
+        self.listener = snapshot.listener;
+        self.listener_velocity = listener_velocity;
+        self.positions.clear();
+        for source in &snapshot.sources {
+            self.positions.insert(source.owner, source.position);
         }
         Ok(())
     }
@@ -196,6 +612,468 @@ impl SceneAudioRuntime {
             Some(Err(e)) => Err(e.into()),
         }
     }
+    /// Changes looping for one active source without restarting it. Enabling
+    /// looping while a non-looping ITD voice is in its drain tail cancels the
+    /// tail, restarts the loop at cursor 0 and keeps ITD delay history; the
+    /// descriptor and mixer looping state agree and checkpoint invariants hold.
+    /// # Errors
+    /// Rejects mixer failures for valid voices.
+    pub fn set_source_looping(
+        &mut self,
+        owner: NodeId,
+        looping: bool,
+    ) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        if let Some(voice) = entry.voice {
+            self.mixer
+                .set_looping(voice, looping)
+                .map_err(|error| error.to_string())?;
+        }
+        entry.descriptor.looping = looping;
+        Ok(true)
+    }
+
+    /// Returns whether one active source loops.
+    #[must_use]
+    pub fn source_looping(&self, owner: NodeId) -> Option<bool> {
+        let voice = self.sources.get(&owner)?.voice?;
+        self.mixer.looping(voice)
+    }
+
+    /// Changes the base/user pitch for one active source.
+    ///
+    /// The base pitch is independent of the Doppler multiplier derived by
+    /// [`Self::synchronize_at`]/[`Self::synchronize_published_at`]. The effective
+    /// mixer speed becomes `clamp(base_pitch * doppler, 0.25..=4.0)`, applied
+    /// without restarting the voice. The base pitch persists while the source
+    /// owner remains active (including across publication replacement), is saved
+    /// in checkpoints, and resets to `1.0` when the source is removed/re-added.
+    ///
+    /// Returns `Ok(false)` without changing the base pitch when the owner is
+    /// absent or has no active mixer voice (for example after
+    /// [`Self::stop_source`], until a publication change creates a new voice).
+    /// The mixer speed is applied before the base pitch is stored, so a mixer
+    /// failure leaves both the base pitch and effective speed unchanged.
+    /// # Errors
+    /// Rejects nonfinite base pitches outside `0.25..=4` or mixer failures.
+    pub fn set_source_pitch(&mut self, owner: NodeId, speed: f32) -> Result<bool, GameplayError> {
+        if !speed.is_finite() || !(0.25..=4.0).contains(&speed) {
+            return Err("source pitch must be within 0.25..=4".into());
+        }
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        let Some(voice) = entry.voice else {
+            return Ok(false);
+        };
+        let effective = effective_pitch(speed, entry.doppler_pitch);
+        self.mixer
+            .set_speed(voice, effective)
+            .map_err(|error| error.to_string())?;
+        entry.base_pitch = speed;
+        Ok(true)
+    }
+
+    /// Effective playback speed of one active source: base pitch multiplied by
+    /// the last Doppler multiplier and clamped to `0.25..=4.0`. Without Doppler
+    /// this equals the value set by [`Self::set_source_pitch`] (default `1.0`).
+    /// Use [`Self::source_base_pitch`] for the authored/user pitch and
+    /// [`Self::source_doppler_pitch`] for the Doppler multiplier.
+    #[must_use]
+    pub fn source_pitch(&self, owner: NodeId) -> Option<f32> {
+        let voice = self.sources.get(&owner)?.voice?;
+        self.mixer.speed(voice)
+    }
+
+    /// Authored/user base pitch of one active source (default `1.0`), excluding
+    /// Doppler; this is the value saved by checkpoints.
+    #[must_use]
+    pub fn source_base_pitch(&self, owner: NodeId) -> Option<f32> {
+        self.sources.get(&owner).map(|entry| entry.base_pitch)
+    }
+
+    /// Last Doppler multiplier of one active source (`1.0` before any
+    /// elapsed-time sync, while stationary, or for non-spatial/listenerless
+    /// sources).
+    #[must_use]
+    pub fn source_doppler_pitch(&self, owner: NodeId) -> Option<f32> {
+        self.sources.get(&owner).map(|entry| entry.doppler_pitch)
+    }
+
+    /// Derived world-space velocity of one active source in m/s, as computed by
+    /// the most recent synchronization; zero for the first/spawn/invalid-dt sync.
+    #[must_use]
+    pub fn source_velocity(&self, owner: NodeId) -> Option<[f32; 3]> {
+        self.sources.get(&owner).map(|entry| entry.velocity)
+    }
+
+    /// Derived world-space velocity of the active listener in m/s from the most
+    /// recent synchronization, or `None` when there is no listener. Zero for the
+    /// first sync, invalid elapsed time, or a listener that just appeared.
+    #[must_use]
+    pub fn listener_velocity(&self) -> Option<[f32; 3]> {
+        self.listener.map(|_| self.listener_velocity)
+    }
+
+    /// Sets the per-source post-mix reverb send in `[0, 1]` for one active source
+    /// without restarting it. Dry bus output is unaffected; `1.0` is the legacy
+    /// full send and `0.0` removes the source from the wet input (existing shared
+    /// reverb tail is unaffected). Returns `Ok(false)` when the owner is absent.
+    /// # Errors
+    /// Rejects nonfinite/out-of-range sends or mixer failures.
+    pub fn set_source_reverb_send(
+        &mut self,
+        owner: NodeId,
+        send: f32,
+    ) -> Result<bool, GameplayError> {
+        if !send.is_finite() || !(0.0..=1.0).contains(&send) {
+            return Err("audio reverb send must be 0..1".into());
+        }
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        if let Some(voice) = entry.voice {
+            self.mixer
+                .set_reverb_send(voice, send)
+                .map_err(|error| error.to_string())?;
+        }
+        entry.descriptor.reverb_send = send;
+        Ok(true)
+    }
+
+    /// Per-source post-mix reverb send, or `None` when the owner is absent.
+    #[must_use]
+    pub fn source_reverb_send(&self, owner: NodeId) -> Option<f32> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.reverb_send)
+    }
+
+    /// Derived signed Woodworth ITD seconds for one active source, or `None`
+    /// when the owner/voice is absent. Positive means the source is to the
+    /// listener's right (right ear leads, left ear delayed); center/front/back,
+    /// non-spatial and listenerless sources report `0.0`.
+    #[must_use]
+    pub fn source_itd(&self, owner: NodeId) -> Option<f32> {
+        let entry = self.sources.get(&owner)?;
+        let voice = entry.voice?;
+        self.mixer.voice_itd(voice)
+    }
+
+    /// Derived head-shadow strength in `[0, 1]` for one active source, or `None`
+    /// when the owner/voice is absent. `0` for center/front/back, non-spatial
+    /// and listenerless sources; `1` at ±90°.
+    #[must_use]
+    pub fn source_head_shadow(&self, owner: NodeId) -> Option<f32> {
+        let entry = self.sources.get(&owner)?;
+        let voice = entry.voice?;
+        self.mixer.head_shadow(voice)
+    }
+
+    /// Seeks one active source to a wall-clock time in seconds.
+    /// # Errors
+    /// Rejects invalid times or mixer failures.
+    pub fn seek_source(&mut self, owner: NodeId, seconds: f64) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        let Some(voice) = entry.voice else {
+            return Ok(false);
+        };
+        self.mixer
+            .seek_seconds(voice, seconds)
+            .map_err(|error| error.to_string())?;
+        Ok(true)
+    }
+
+    /// Returns the current cursor time of one active source.
+    #[must_use]
+    pub fn source_time(&self, owner: NodeId) -> Option<f32> {
+        let voice = self.sources.get(&owner)?.voice?;
+        self.mixer.voice_time(voice)
+    }
+
+    /// Whether one active source is paused.
+    #[must_use]
+    pub fn source_paused(&self, owner: NodeId) -> Option<bool> {
+        self.sources.get(&owner).map(|entry| entry.paused_override)
+    }
+
+    /// Current gain of one active source.
+    #[must_use]
+    pub fn source_gain(&self, owner: NodeId) -> Option<f32> {
+        self.sources.get(&owner).map(|entry| entry.descriptor.gain)
+    }
+
+    /// Current spatial flag of one active source.
+    #[must_use]
+    pub fn source_spatial(&self, owner: NodeId) -> Option<bool> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.spatial)
+    }
+
+    /// Current near/far range of one active source.
+    #[must_use]
+    pub fn source_range(&self, owner: NodeId) -> Option<(f32, f32)> {
+        self.sources
+            .get(&owner)
+            .map(|entry| (entry.descriptor.near, entry.descriptor.far))
+    }
+
+    /// Current combined air-absorption and occlusion-muffle low-pass cutoff of one
+    /// active source in Hz, or `None` when bypassed (non-spatial, no listener, or
+    /// unoccluded inside `near`). Restored checkpoints keep their saved cutoff and
+    /// filter history until the next `synchronize` re-derives it.
+    #[must_use]
+    pub fn source_lowpass(&self, owner: NodeId) -> Option<f32> {
+        let voice = self.sources.get(&owner)?.voice?;
+        self.mixer.voice_lowpass(voice)
+    }
+
+    /// Scene-static occlusion gain of one active source from the latest snapshot
+    /// in `[0, 1]`. Restored checkpoints report `1.0` until the next `synchronize`
+    /// re-derives occlusion from scene geometry.
+    #[must_use]
+    pub fn source_occlusion(&self, owner: NodeId) -> Option<f32> {
+        self.sources.get(&owner).map(|entry| entry.occlusion_gain)
+    }
+
+    /// Directional cone gain of one source from the latest snapshot in `[0, 1]`.
+    /// `1.0` for a missing cone/forward, non-spatial source, listenerless
+    /// source, or `outer_cone_degrees >= 360`. Restored checkpoints report `1.0`
+    /// until the next `synchronize` re-derives the forward axis and cone from
+    /// scene geometry (saved channel gains still carry the last applied gain).
+    #[must_use]
+    pub fn source_cone_gain(&self, owner: NodeId) -> Option<f32> {
+        self.sources.get(&owner).map(|entry| entry.cone_gain)
+    }
+
+    /// Current post-mix reverb settings installed in the mixer, or `None` when
+    /// bypassed. Restored checkpoints keep their saved reverb state/config until
+    /// the next `synchronize` re-derives it from the scene.
+    #[must_use]
+    pub fn reverb(&self) -> Option<ReverbSettings> {
+        self.mixer.reverb()
+    }
+
+    /// Routes one active source to another mixer bus.
+    /// # Errors
+    /// Rejects invalid buses or mixer failures.
+    pub fn set_source_bus(&mut self, owner: NodeId, bus: usize) -> Result<bool, GameplayError> {
+        if bus >= self.buses {
+            return Err("invalid audio bus".into());
+        }
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        if let Some(voice) = entry.voice {
+            self.mixer
+                .set_voice_bus(voice, bus)
+                .map_err(|error| error.to_string())?;
+        }
+        entry.descriptor.bus = u16::try_from(bus).unwrap_or(u16::MAX);
+        Ok(true)
+    }
+
+    /// Current bus of one active source.
+    #[must_use]
+    pub fn source_bus(&self, owner: NodeId) -> Option<usize> {
+        let voice = self.sources.get(&owner)?.voice?;
+        self.mixer.voice_bus(voice)
+    }
+
+    /// Ramps one active source gain over output frames.
+    /// # Errors
+    /// Rejects invalid gains or mixer failures.
+    pub fn ramp_source_gain(
+        &mut self,
+        owner: NodeId,
+        gain: f32,
+        frames: u32,
+    ) -> Result<bool, GameplayError> {
+        if !gain.is_finite() || !(0.0..=1.0).contains(&gain) {
+            return Err("invalid audio source gain".into());
+        }
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        if let Some(voice) = entry.voice {
+            self.mixer
+                .ramp_voice_gain(voice, gain, frames)
+                .map_err(|error| error.to_string())?;
+        }
+        entry.descriptor.gain = gain;
+        Ok(true)
+    }
+
+    /// Ramps one active source gain over wall-clock seconds.
+    /// # Errors
+    /// Rejects invalid gains/times or mixer failures.
+    pub fn fade_source_gain(
+        &mut self,
+        owner: NodeId,
+        gain: f32,
+        seconds: f32,
+    ) -> Result<bool, GameplayError> {
+        if !seconds.is_finite() || seconds < 0.0 {
+            return Err("invalid audio fade duration".into());
+        }
+        let frames = (seconds * self.rate as f32).round().max(0.0) as u32;
+        self.ramp_source_gain(owner, gain, frames)
+    }
+
+    /// Enables or disables spatial routing for one active source, reapplying
+    /// stereo gains, the latest snapshot's cone and occlusion gains, and the
+    /// combined air-absorption/occlusion-muffle low-pass and signed Woodworth
+    /// ITD and head-shadow strength for the current geometry. A locally enabled source uses its stored snapshot forward,
+    /// cone, and occlusion until the next `synchronize` re-derives them; a
+    /// restored checkpoint has no stored forward/cone until that sync, so cone
+    /// gain is `1.0` in the meantime.
+    /// # Errors
+    /// Rejects mixer failures for valid voices.
+    pub fn set_source_spatial(
+        &mut self,
+        owner: NodeId,
+        spatial: bool,
+    ) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        entry.descriptor.spatial = spatial;
+        let (channel_gains, lowpass, cone_gain, itd, head_shadow) =
+            spatial_route(SpatialRouteInput {
+                listener: self.listener,
+                position: self.positions.get(&owner).copied(),
+                forward: entry.forward,
+                cone: entry.cone,
+                spatial,
+                near: entry.descriptor.near,
+                far: entry.descriptor.far,
+                occlusion_gain: entry.occlusion_gain,
+                rate: self.rate,
+            })?;
+        entry.cone_gain = cone_gain;
+        if let Some(voice) = entry.voice {
+            self.mixer
+                .ramp_channel_gains(voice, channel_gains, 0)
+                .map_err(|error| error.to_string())?;
+            if self.mixer.voice_lowpass(voice) != lowpass {
+                self.mixer.set_voice_lowpass(voice, lowpass)?;
+            }
+            if self.mixer.voice_itd(voice) != Some(itd) {
+                self.mixer.set_voice_itd(voice, itd)?;
+            }
+            if self.mixer.head_shadow(voice) != Some(head_shadow) {
+                self.mixer.set_voice_head_shadow(voice, head_shadow)?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Changes spatial near/far range for one active source and re-applies gains,
+    /// the latest snapshot's cone and occlusion gains, the combined
+    /// air-absorption and occlusion-muffle low-pass, the derived signed
+    /// Woodworth ITD and the head-shadow strength.
+    /// # Errors
+    /// Rejects invalid ranges or mixer failures.
+    pub fn set_source_range(
+        &mut self,
+        owner: NodeId,
+        near: f32,
+        far: f32,
+    ) -> Result<bool, GameplayError> {
+        if !near.is_finite() || !far.is_finite() || near < 0.0 || far <= near {
+            return Err("invalid audio source range".into());
+        }
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        entry.descriptor.near = near;
+        entry.descriptor.far = far;
+        let (channel_gains, lowpass, cone_gain, itd, head_shadow) =
+            spatial_route(SpatialRouteInput {
+                listener: self.listener,
+                position: self.positions.get(&owner).copied(),
+                forward: entry.forward,
+                cone: entry.cone,
+                spatial: entry.descriptor.spatial,
+                near,
+                far,
+                occlusion_gain: entry.occlusion_gain,
+                rate: self.rate,
+            })?;
+        entry.cone_gain = cone_gain;
+        if let Some(voice) = entry.voice {
+            self.mixer
+                .ramp_channel_gains(voice, channel_gains, 0)
+                .map_err(|error| error.to_string())?;
+            if self.mixer.voice_lowpass(voice) != lowpass {
+                self.mixer.set_voice_lowpass(voice, lowpass)?;
+            }
+            if self.mixer.voice_itd(voice) != Some(itd) {
+                self.mixer.set_voice_itd(voice, itd)?;
+            }
+            if self.mixer.head_shadow(voice) != Some(head_shadow) {
+                self.mixer.set_voice_head_shadow(voice, head_shadow)?;
+            }
+        }
+        Ok(true)
+    }
+
+    /// Changes one active source gain without restarting its voice.
+    /// # Errors
+    /// Rejects gains outside `0..=1` or mixer failures.
+    pub fn set_source_gain(&mut self, owner: NodeId, gain: f32) -> Result<bool, GameplayError> {
+        if !gain.is_finite() || !(0.0..=1.0).contains(&gain) {
+            return Err("invalid audio source gain".into());
+        }
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        if let Some(voice) = entry.voice {
+            self.mixer.ramp_voice_gain(voice, gain, 0)?;
+        }
+        entry.descriptor.gain = gain;
+        Ok(true)
+    }
+
+    /// Pauses or resumes one source without dropping its cursor.
+    /// # Errors
+    /// Rejects mixer failures.
+    pub fn set_source_paused(
+        &mut self,
+        owner: NodeId,
+        paused: bool,
+    ) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        if let Some(voice) = entry.voice {
+            self.mixer.pause(voice, paused)?;
+        }
+        entry.paused_override = paused;
+        Ok(true)
+    }
+
+    /// Stops and drops the voice for one source; the source stays silent until
+    /// its publication identity changes.
+    /// # Errors
+    /// Rejects mixer failures for valid voices.
+    pub fn stop_source(&mut self, owner: NodeId) -> Result<bool, GameplayError> {
+        let voice = {
+            let Some(entry) = self.sources.get_mut(&owner) else {
+                return Ok(false);
+            };
+            entry.paused_override = false;
+            entry.voice.take()
+        };
+        self.stop_voice(voice)?;
+        Ok(true)
+    }
+
     pub fn render(&mut self, output: &mut [[f32; 2]]) {
         self.mixer.render(output);
     }
@@ -203,6 +1081,26 @@ impl SceneAudioRuntime {
     /// Rejects invalid bus/gain.
     pub fn set_bus_gain(&mut self, bus: usize, gain: f32) -> Result<(), AudioError> {
         self.mixer.set_bus_gain(bus, gain)
+    }
+
+    /// Current authored bus gain.
+    #[must_use]
+    pub fn bus_gain(&self, bus: usize) -> Option<f32> {
+        self.mixer.bus_gain(bus)
+    }
+
+    /// Ramps a bus gain over output frames.
+    /// # Errors
+    /// Rejects invalid bus/gain.
+    pub fn ramp_bus_gain(
+        &mut self,
+        bus: usize,
+        gain: f32,
+        frames: u32,
+    ) -> Result<(), GameplayError> {
+        self.mixer
+            .ramp_bus_gain(bus, gain, frames)
+            .map_err(GameplayError::from)
     }
     pub fn stop(&mut self) {
         let entries = std::mem::take(&mut self.sources);
@@ -214,9 +1112,359 @@ impl SceneAudioRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AudioListener, AudioSource, extract_scene_audio};
+    use crate::BoxCollider;
+    use crate::{AudioCone, AudioListener, AudioReverb, AudioSource, extract_scene_audio};
     use glam::Vec3;
+    use voxy_audio::{
+        OCCLUSION_MUFFLE_FLOOR_CUTOFF_HZ, OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ, ReverbSettings,
+    };
     use voxy_scene::{SceneGraph, Transform};
+    fn spatial_sine_clip(hz: f32, frames: usize) -> Clip {
+        Clip::new(
+            48_000,
+            (0..frames)
+                .map(|i| {
+                    let sample = (i as f32 * std::f32::consts::TAU * hz / 48_000.0).sin() * 0.5;
+                    [sample, sample]
+                })
+                .collect(),
+        )
+        .unwrap()
+    }
+    fn channel_rms(frames: &[[f32; 2]], channel: usize) -> f32 {
+        let sum: f64 = frames
+            .iter()
+            .map(|frame| f64::from(frame[channel]).powi(2))
+            .sum();
+        (sum / frames.len() as f64).sqrt() as f32
+    }
+    fn steady_right_rms(runtime: &mut SceneAudioRuntime, frames: usize) -> f32 {
+        let mut output = vec![[0.0; 2]; frames * 2];
+        runtime.render(&mut output);
+        channel_rms(&output[frames..], 1)
+    }
+    fn spatial_fixture(
+        position: Vec3,
+        near: f32,
+        far: f32,
+        spatial: bool,
+        with_listener: bool,
+        clip: Clip,
+    ) -> (SceneAudioRuntime, NodeId) {
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        if with_listener {
+            scene
+                .insert_component(listener, AudioListener::default())
+                .unwrap();
+        }
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: position,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial,
+                    near,
+                    far,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        (runtime, owner)
+    }
+    fn doppler_clip() -> Clip {
+        Clip::new(48_000, vec![[0.25; 2]; 48_000]).unwrap()
+    }
+    fn doppler_source(spatial: bool) -> AudioSource {
+        AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 0.8,
+            looping: true,
+            spatial,
+            near: 1.0,
+            far: 100.0,
+            reverb_send: 1.0,
+        }
+    }
+    fn doppler_scene(
+        source_position: Vec3,
+        listener_position: Vec3,
+        spatial: bool,
+    ) -> (SceneGraph, NodeId, NodeId) {
+        let mut scene = SceneGraph::new(2);
+        let listener = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: listener_position,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: source_position,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(owner, doppler_source(spatial))
+            .unwrap();
+        (scene, owner, listener)
+    }
+    fn move_audio_node(scene: &mut SceneGraph, node: NodeId, translation: Vec3) {
+        scene
+            .set_local(
+                node,
+                Transform {
+                    translation,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+    }
+    fn sync_at_scene(
+        runtime: &mut SceneAudioRuntime,
+        scene: &SceneGraph,
+        elapsed_seconds: f64,
+        clip: &Clip,
+    ) {
+        runtime
+            .synchronize_at(
+                &extract_scene_audio(scene, 1).unwrap(),
+                elapsed_seconds,
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+    }
+    fn sample_bits(frames: &[[f32; 2]]) -> Vec<u32> {
+        frames
+            .iter()
+            .flatten()
+            .map(|sample| sample.to_bits())
+            .collect()
+    }
+    fn walled_fixture(
+        position: Vec3,
+        walls: &[Vec3],
+        spatial: bool,
+        clip: Clip,
+    ) -> (SceneAudioRuntime, NodeId) {
+        let mut scene = SceneGraph::new(walls.len() + 2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: position,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial,
+                    near: 1.0,
+                    far: 10.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        for &wall_position in walls {
+            let wall = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: wall_position,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    wall,
+                    BoxCollider {
+                        half_extents: [0.1, 1.0, 1.0],
+                    },
+                )
+                .unwrap();
+        }
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        (runtime, owner)
+    }
+    fn reverb_fixture(
+        reverb: Option<AudioReverb>,
+        spatial: bool,
+        clip: Clip,
+    ) -> (SceneAudioRuntime, NodeId) {
+        let mut scene = SceneGraph::new(4);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: false,
+                    spatial,
+                    near: 1.0,
+                    far: 10.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        if let Some(descriptor) = reverb {
+            let node = scene.spawn(None, Transform::default()).unwrap();
+            scene.insert_component(node, descriptor).unwrap();
+        }
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        (runtime, owner)
+    }
+    fn listener_at_angle(degrees: f32) -> Vec3 {
+        let radians = degrees.to_radians();
+        Vec3::new(radians.sin() * 2.0, 0.0, -radians.cos() * 2.0)
+    }
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::fn_params_excessive_bools,
+        reason = "maps the scene dimensions and toggles for cone routing scenarios"
+    )]
+    fn cone_fixture(
+        angle_degrees: f32,
+        cone: Option<AudioCone>,
+        spatial: bool,
+        with_listener: bool,
+        wall_at_midpoint: bool,
+        reverb: Option<AudioReverb>,
+        clip: Clip,
+        looping: bool,
+    ) -> (SceneAudioRuntime, NodeId) {
+        let mut scene = SceneGraph::new(6);
+        let mut listener_position = None;
+        if with_listener {
+            let position = listener_at_angle(angle_degrees);
+            listener_position = Some(position);
+            let listener = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: position,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(listener, AudioListener::default())
+                .unwrap();
+        }
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping,
+                    spatial,
+                    near: 1.0,
+                    far: 10.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        if let Some(cone) = cone {
+            scene.insert_component(owner, cone).unwrap();
+        }
+        if wall_at_midpoint && let Some(position) = listener_position {
+            let wall = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: position * 0.5,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    wall,
+                    BoxCollider {
+                        half_extents: [0.15; 3],
+                    },
+                )
+                .unwrap();
+        }
+        if let Some(descriptor) = reverb {
+            let node = scene.spawn(None, Transform::default()).unwrap();
+            scene.insert_component(node, descriptor).unwrap();
+        }
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        (runtime, owner)
+    }
     #[test]
     fn authored_bus_changes_preserve_cursor_and_failed_preflight_preserves_gain() {
         let mut scene = SceneGraph::new(3);
@@ -235,6 +1483,7 @@ mod tests {
                     spatial: false,
                     near: 1.,
                     far: 5.,
+                    reverb_send: 1.0,
                 },
             )
             .unwrap();
@@ -296,6 +1545,7 @@ mod tests {
                     spatial: false,
                     near: 1.,
                     far: 5.,
+                    reverb_send: 1.0,
                 },
             )
             .unwrap();
@@ -364,6 +1614,7 @@ mod tests {
             spatial: true,
             near: 1.,
             far: 5.,
+            reverb_send: 1.0,
         };
         scene.insert_component(owner, descriptor.clone()).unwrap();
         let clip = Clip::new(48000, vec![[0.5; 2], [0.25; 2]]).unwrap();
@@ -432,6 +1683,3247 @@ mod tests {
             .unwrap();
         assert!(runtime.sources.is_empty());
         runtime.stop();
+    }
+    #[test]
+    fn source_gain_pause_and_stop_control_the_voice() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: false,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let clip = Clip::new(48000, vec![[1.0; 2], [1.0; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48000, 1, 1).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        runtime
+            .synchronize_published(&snapshot, |_| Ok(1), |_| Ok(clip.clone()))
+            .unwrap();
+        let mut output = [[0.0; 2]; 1];
+        runtime.render(&mut output);
+        assert!(output[0][0] > 0.5);
+        assert!(runtime.set_source_gain(owner, 0.25).unwrap());
+        runtime.render(&mut output);
+        assert!((output[0][0] - 0.25).abs() < 1e-6);
+        assert!(runtime.set_source_paused(owner, true).unwrap());
+        runtime.render(&mut output);
+        assert_eq!(output[0][0], 0.0);
+        assert!(runtime.set_source_paused(owner, false).unwrap());
+        runtime.render(&mut output);
+        assert!(runtime.stop_source(owner).unwrap());
+        runtime.render(&mut output);
+        assert_eq!(output[0][0], 0.0);
+    }
+    #[test]
+    fn source_seek_moves_the_voice_cursor() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: false,
+                    spatial: false,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let clip = Clip::new(48000, vec![[0.1; 2], [0.2; 2], [0.3; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48000, 1, 1).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        runtime
+            .synchronize_published(&snapshot, |_| Ok(1), |_| Ok(clip.clone()))
+            .unwrap();
+        let seconds = 2.0 / 48000.0;
+        assert!(runtime.seek_source(owner, seconds).unwrap());
+        assert!((runtime.source_time(owner).unwrap() - seconds as f32).abs() < 1e-6);
+        let mut output = [[0.0; 2]; 1];
+        runtime.render(&mut output);
+        assert!((output[0][0] - 0.3).abs() < 1e-6);
+        assert!(runtime.seek_source(owner, -1.0).is_err());
+    }
+    #[test]
+    fn source_looping_toggle_restarts_at_end() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: false,
+                    spatial: false,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let clip = Clip::new(48000, vec![[0.1; 2], [0.2; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48000, 1, 1).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        runtime
+            .synchronize_published(&snapshot, |_| Ok(1), |_| Ok(clip.clone()))
+            .unwrap();
+        assert!(runtime.set_source_looping(owner, true).unwrap());
+        assert_eq!(runtime.source_looping(owner), Some(true));
+        let mut output = [[0.0; 2]; 3];
+        runtime.render(&mut output);
+        assert!((output[0][0] - 0.1).abs() < 1e-6);
+        assert!((output[1][0] - 0.2).abs() < 1e-6);
+        assert!((output[2][0] - 0.1).abs() < 1e-6);
+    }
+    #[test]
+    fn source_pitch_advances_the_voice_faster() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: false,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let clip = Clip::new(48000, vec![[0.1; 2], [0.2; 2], [0.3; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48000, 1, 1).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        runtime
+            .synchronize_published(&snapshot, |_| Ok(1), |_| Ok(clip.clone()))
+            .unwrap();
+        assert!(runtime.set_source_pitch(owner, 2.0).unwrap());
+        assert_eq!(runtime.source_pitch(owner), Some(2.0));
+        let mut output = [[0.0; 2]; 2];
+        runtime.render(&mut output);
+        assert!((output[0][0] - 0.1).abs() < 1e-6);
+        assert!((output[1][0] - 0.3).abs() < 1e-6);
+        assert!(runtime.set_source_pitch(owner, 0.1).is_err());
+    }
+    #[test]
+    fn doppler_source_approach_recede_and_stationary_update_without_restart() {
+        let clip = doppler_clip();
+        let (mut scene, owner, _) = doppler_scene(Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, true);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        // First elapsed sync establishes the baseline with zero derived velocity.
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        assert_eq!(runtime.source_doppler_pitch(owner), Some(1.0));
+        assert_eq!(runtime.source_velocity(owner), Some([0.0; 3]));
+        assert_eq!(runtime.source_pitch(owner), Some(1.0));
+        let initial_time = runtime.source_time(owner).unwrap();
+        // Approaching: 10 -> 5 m in 0.1 s gives -50 m/s along +X toward origin.
+        move_audio_node(&mut scene, owner, Vec3::new(5.0, 0.0, 0.0));
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        let approaching = runtime.source_doppler_pitch(owner).unwrap();
+        let expected_approach = crate::compute_doppler_pitch_shift(
+            [5.0, 0.0, 0.0],
+            [-50.0, 0.0, 0.0],
+            [0.0; 3],
+            [0.0; 3],
+            343.0,
+        );
+        assert!((approaching - expected_approach).abs() < 1e-6);
+        assert!(approaching > 1.0);
+        assert_eq!(runtime.source_velocity(owner), Some([-50.0, 0.0, 0.0]));
+        assert_eq!(runtime.source_time(owner), Some(initial_time));
+        runtime.render(&mut [[0.0; 2]; 480]);
+        let approaching_time = runtime.source_time(owner).unwrap();
+        let advanced = approaching_time - initial_time;
+        let expected = 480.0 * approaching / 48_000.0;
+        assert!(
+            (advanced - expected).abs() < 1e-4,
+            "{advanced} vs {expected}"
+        );
+        assert!(advanced > 480.0 / 48_000.0);
+        // Receding: 5 -> 10 m in 0.1 s gives +50 m/s away from the listener.
+        move_audio_node(&mut scene, owner, Vec3::new(10.0, 0.0, 0.0));
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        let receding = runtime.source_doppler_pitch(owner).unwrap();
+        let expected_recede = crate::compute_doppler_pitch_shift(
+            [10.0, 0.0, 0.0],
+            [50.0, 0.0, 0.0],
+            [0.0; 3],
+            [0.0; 3],
+            343.0,
+        );
+        assert!((receding - expected_recede).abs() < 1e-6);
+        assert!(receding < 1.0);
+        assert_eq!(runtime.source_velocity(owner), Some([50.0, 0.0, 0.0]));
+        assert_eq!(runtime.source_time(owner), Some(approaching_time));
+        runtime.render(&mut [[0.0; 2]; 480]);
+        let receding_time = runtime.source_time(owner).unwrap();
+        let advanced = receding_time - approaching_time;
+        let expected = 480.0 * receding / 48_000.0;
+        assert!(
+            (advanced - expected).abs() < 1e-4,
+            "{advanced} vs {expected}"
+        );
+        assert!(advanced < 480.0 / 48_000.0);
+        // The historical non-Doppler variant resets Doppler to unit without
+        // restarting the voice and records the current position as baseline.
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime.source_doppler_pitch(owner), Some(1.0));
+        assert_eq!(runtime.source_velocity(owner), Some([0.0; 3]));
+        assert_eq!(runtime.source_pitch(owner), Some(1.0));
+        assert_eq!(runtime.source_time(owner), Some(receding_time));
+        // Stationary sync restores unit Doppler while preserving the cursor.
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        assert_eq!(runtime.source_doppler_pitch(owner), Some(1.0));
+        assert_eq!(runtime.source_velocity(owner), Some([0.0; 3]));
+        assert_eq!(runtime.source_pitch(owner), Some(1.0));
+        assert_eq!(runtime.source_time(owner), Some(receding_time));
+        runtime.render(&mut [[0.0; 2]; 480]);
+        let stationary_advanced = runtime.source_time(owner).unwrap() - receding_time;
+        assert!((stationary_advanced - 480.0 / 48_000.0).abs() < 1e-4);
+    }
+    #[test]
+    fn doppler_listener_motion_invalid_dt_and_non_spatial_bypass() {
+        let clip = doppler_clip();
+        let (mut scene, owner, listener) =
+            doppler_scene(Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, true);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        assert_eq!(runtime.source_doppler_pitch(owner), Some(1.0));
+        assert_eq!(runtime.listener_velocity(), Some([0.0; 3]));
+        // Listener moves toward the source: 0 -> 2 m in 0.1 s (+20 m/s) => pitch up.
+        move_audio_node(&mut scene, listener, Vec3::new(2.0, 0.0, 0.0));
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        assert_eq!(runtime.source_velocity(owner), Some([0.0; 3]));
+        assert_eq!(runtime.listener_velocity(), Some([20.0, 0.0, 0.0]));
+        let toward = runtime.source_doppler_pitch(owner).unwrap();
+        let expected = crate::compute_doppler_pitch_shift(
+            [10.0, 0.0, 0.0],
+            [0.0; 3],
+            [2.0, 0.0, 0.0],
+            [20.0, 0.0, 0.0],
+            343.0,
+        );
+        assert!((toward - expected).abs() < 1e-6);
+        assert!(toward > 1.0);
+        // Listener reverses and moves away: 2 -> -2 m in 0.1 s (-40 m/s) => pitch down.
+        move_audio_node(&mut scene, listener, Vec3::new(-2.0, 0.0, 0.0));
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        assert_eq!(runtime.listener_velocity(), Some([-40.0, 0.0, 0.0]));
+        let away = runtime.source_doppler_pitch(owner).unwrap();
+        let expected = crate::compute_doppler_pitch_shift(
+            [10.0, 0.0, 0.0],
+            [0.0; 3],
+            [-2.0, 0.0, 0.0],
+            [-40.0, 0.0, 0.0],
+            343.0,
+        );
+        assert!((away - expected).abs() < 1e-6);
+        assert!(away < 1.0);
+        // Zero/negative/nonfinite elapsed time: zero velocities and no shift.
+        for (index, dt) in [0.0_f64, -0.1, f64::NAN, f64::INFINITY]
+            .into_iter()
+            .enumerate()
+        {
+            let x = 5.0 - index as f32;
+            move_audio_node(&mut scene, owner, Vec3::new(x, 0.0, 0.0));
+            sync_at_scene(&mut runtime, &scene, dt, &clip);
+            assert_eq!(runtime.source_doppler_pitch(owner), Some(1.0), "dt {dt}");
+            assert_eq!(runtime.source_velocity(owner), Some([0.0; 3]), "dt {dt}");
+            assert_eq!(runtime.listener_velocity(), Some([0.0; 3]), "dt {dt}");
+            assert_eq!(runtime.source_pitch(owner), Some(1.0), "dt {dt}");
+        }
+        // A following valid elapsed sync derives motion from the last baseline.
+        move_audio_node(&mut scene, owner, Vec3::new(1.0, 0.0, 0.0));
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        assert!(runtime.source_doppler_pitch(owner).unwrap() > 1.0);
+        // Non-spatial sources derive velocities but never apply Doppler.
+        let (mut scene, owner, listener) =
+            doppler_scene(Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, false);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        move_audio_node(&mut scene, owner, Vec3::new(4.0, 0.0, 0.0));
+        move_audio_node(&mut scene, listener, Vec3::new(1.0, 0.0, 0.0));
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        assert_eq!(runtime.source_doppler_pitch(owner), Some(1.0));
+        assert_eq!(runtime.source_pitch(owner), Some(1.0));
+        assert_eq!(runtime.source_velocity(owner), Some([-60.0, 0.0, 0.0]));
+        assert_eq!(runtime.listener_velocity(), Some([10.0, 0.0, 0.0]));
+    }
+    #[test]
+    fn doppler_stationary_path_is_bit_identical_to_non_doppler_sync() {
+        let clip = spatial_sine_clip(440.0, 48_000);
+        let (scene, owner, _) = doppler_scene(Vec3::new(3.0, 0.0, 0.0), Vec3::ZERO, true);
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        let mut doppler = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        let mut control = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        for (block, frames) in [1usize, 7, 31, 0].into_iter().enumerate() {
+            doppler
+                .synchronize_published_at(&snapshot, 1.0 / 60.0, |_| Ok(7), |_| Ok(clip.clone()))
+                .unwrap();
+            control
+                .synchronize_published(&snapshot, |_| Ok(7), |_| Ok(clip.clone()))
+                .unwrap();
+            let mut a = vec![[0.0; 2]; frames];
+            let mut b = a.clone();
+            doppler.render(&mut a);
+            control.render(&mut b);
+            assert_eq!(sample_bits(&a), sample_bits(&b), "block {block}");
+        }
+        assert_eq!(doppler.source_doppler_pitch(owner), Some(1.0));
+        assert_eq!(doppler.source_pitch(owner), Some(1.0));
+    }
+    #[test]
+    fn doppler_teleport_saturates_velocity_and_pitch_bounds() {
+        let clip = doppler_clip();
+        // Approaching teleport saturates at the component and factor clamps.
+        let (mut scene, owner, _) = doppler_scene(Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, true);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        move_audio_node(&mut scene, owner, Vec3::new(1.0, 0.0, 0.0));
+        sync_at_scene(&mut runtime, &scene, 1e-9, &clip);
+        assert_eq!(
+            runtime.source_velocity(owner),
+            Some([-1_000_000.0, 0.0, 0.0])
+        );
+        assert_eq!(runtime.source_doppler_pitch(owner), Some(4.0));
+        assert_eq!(runtime.source_pitch(owner), Some(4.0));
+        // Receding listener teleport saturates at the lower factor clamp.
+        let (mut scene, owner, listener) =
+            doppler_scene(Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, true);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        move_audio_node(&mut scene, listener, Vec3::new(-1000.0, 0.0, 0.0));
+        sync_at_scene(&mut runtime, &scene, 1e-9, &clip);
+        assert_eq!(runtime.listener_velocity(), Some([-1_000_000.0, 0.0, 0.0]));
+        assert_eq!(runtime.source_velocity(owner), Some([0.0; 3]));
+        assert_eq!(runtime.source_doppler_pitch(owner), Some(0.25));
+        assert_eq!(runtime.source_pitch(owner), Some(0.25));
+    }
+    #[test]
+    fn doppler_base_pitch_composes_clamps_and_keeps_cursor_continuity() {
+        let clip = doppler_clip();
+        let (mut scene, owner, _) = doppler_scene(Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, true);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        move_audio_node(&mut scene, owner, Vec3::new(5.0, 0.0, 0.0));
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        let doppler = runtime.source_doppler_pitch(owner).unwrap();
+        let expected_doppler = crate::compute_doppler_pitch_shift(
+            [5.0, 0.0, 0.0],
+            [-50.0, 0.0, 0.0],
+            [0.0; 3],
+            [0.0; 3],
+            343.0,
+        );
+        assert!((doppler - expected_doppler).abs() < 1e-6);
+        // Base 2.0 composes with Doppler: effective = clamp(2 * doppler, 0.25..=4).
+        let before = runtime.source_time(owner).unwrap();
+        assert!(runtime.set_source_pitch(owner, 2.0).unwrap());
+        assert_eq!(runtime.source_base_pitch(owner), Some(2.0));
+        assert_eq!(runtime.source_doppler_pitch(owner), Some(doppler));
+        let expected_effective = (2.0 * doppler).clamp(0.25, 4.0);
+        assert_eq!(runtime.source_pitch(owner), Some(expected_effective));
+        runtime.render(&mut [[0.0; 2]; 480]);
+        let advanced = runtime.source_time(owner).unwrap() - before;
+        let expected = 480.0 * expected_effective / 48_000.0;
+        assert!(
+            (advanced - expected).abs() < 1e-4,
+            "{advanced} vs {expected}"
+        );
+        // Base 4.0 with approaching Doppler clamps to the top speed.
+        assert!(runtime.set_source_pitch(owner, 4.0).unwrap());
+        assert_eq!(runtime.source_base_pitch(owner), Some(4.0));
+        assert_eq!(runtime.source_pitch(owner), Some(4.0));
+        // Receding teleport leaves base 0.25 composed below the minimum clamp.
+        move_audio_node(&mut scene, owner, Vec3::new(100.0, 0.0, 0.0));
+        sync_at_scene(&mut runtime, &scene, 0.01, &clip);
+        let receding = runtime.source_doppler_pitch(owner).unwrap();
+        assert!(receding < 1.0);
+        assert!(runtime.set_source_pitch(owner, 0.25).unwrap());
+        assert_eq!(runtime.source_base_pitch(owner), Some(0.25));
+        assert_eq!(runtime.source_pitch(owner), Some(0.25));
+        assert_eq!(runtime.source_doppler_pitch(owner), Some(receding));
+        for invalid in [0.1_f32, 4.1, f32::NAN, f32::INFINITY] {
+            assert!(runtime.set_source_pitch(owner, invalid).is_err());
+        }
+        assert_eq!(runtime.source_base_pitch(owner), Some(0.25));
+        // Stationary sync resets Doppler to 1 but retains the base pitch.
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        assert_eq!(runtime.source_doppler_pitch(owner), Some(1.0));
+        assert_eq!(runtime.source_pitch(owner), Some(0.25));
+        assert_eq!(runtime.source_base_pitch(owner), Some(0.25));
+    }
+    #[test]
+    fn doppler_source_removal_and_readd_resets_velocity_and_base_pitch() {
+        let clip = doppler_clip();
+        let (mut scene, owner, _) = doppler_scene(Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, true);
+        let source = doppler_source(true);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        move_audio_node(&mut scene, owner, Vec3::new(5.0, 0.0, 0.0));
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        assert!(runtime.source_doppler_pitch(owner).unwrap() > 1.0);
+        assert!(runtime.set_source_pitch(owner, 2.0).unwrap());
+        // Removing the source drops its position baseline and base pitch.
+        scene.remove_component::<AudioSource>(owner).unwrap();
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        assert_eq!(runtime.source_doppler_pitch(owner), None);
+        assert_eq!(runtime.source_pitch(owner), None);
+        // Re-adding the same owner is a spawn: no previous position, no shift,
+        // and the base pitch resets to 1.0.
+        scene.insert_component(owner, source).unwrap();
+        move_audio_node(&mut scene, owner, Vec3::new(4.0, 0.0, 0.0));
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        assert_eq!(runtime.source_velocity(owner), Some([0.0; 3]));
+        assert_eq!(runtime.source_doppler_pitch(owner), Some(1.0));
+        assert_eq!(runtime.source_pitch(owner), Some(1.0));
+        assert_eq!(runtime.source_base_pitch(owner), Some(1.0));
+        // Motion after the spawn baseline derives Doppler again.
+        move_audio_node(&mut scene, owner, Vec3::new(3.0, 0.0, 0.0));
+        sync_at_scene(&mut runtime, &scene, 0.1, &clip);
+        assert!(runtime.source_doppler_pitch(owner).unwrap() > 1.0);
+        // Removing and re-adding the component *between* syncs keeps the previous
+        // source position, so the jump is positional motion rather than a spawn.
+        scene.remove_component::<AudioSource>(owner).unwrap();
+        scene.insert_component(owner, doppler_source(true)).unwrap();
+        move_audio_node(&mut scene, owner, Vec3::new(100.0, 0.0, 0.0));
+        sync_at_scene(&mut runtime, &scene, 0.01, &clip);
+        assert_eq!(runtime.source_velocity(owner), Some([9700.0, 0.0, 0.0]));
+        assert!(runtime.source_doppler_pitch(owner).unwrap() < 1.0);
+    }
+    #[test]
+    fn elapsed_sync_preflight_failure_preserves_baseline_and_voice() {
+        let clip = doppler_clip();
+        let (mut scene, owner, listener) =
+            doppler_scene(Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, true);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        let snapshot0 = extract_scene_audio(&scene, 1).unwrap();
+        runtime
+            .synchronize_published(&snapshot0, |_| Ok(1), |_| Ok(clip.clone()))
+            .unwrap();
+        let baseline_time = runtime.source_time(owner).unwrap();
+        // Move both endpoints, then force a preflight error with a new revision
+        // whose clip resolution fails before any apply step runs.
+        move_audio_node(&mut scene, owner, Vec3::new(5.0, 0.0, 0.0));
+        move_audio_node(&mut scene, listener, Vec3::new(2.0, 0.0, 0.0));
+        let snapshot1 = extract_scene_audio(&scene, 1).unwrap();
+        assert!(
+            runtime
+                .synchronize_published_at(&snapshot1, 0.1, |_| Ok(2), |_| Err("missing".into()))
+                .is_err()
+        );
+        assert_eq!(runtime.source_velocity(owner), Some([0.0; 3]));
+        assert_eq!(runtime.listener_velocity(), Some([0.0; 3]));
+        assert_eq!(runtime.source_doppler_pitch(owner), Some(1.0));
+        assert_eq!(runtime.source_time(owner), Some(baseline_time));
+        // The failed sync did not advance the baseline, so the next successful
+        // elapsed sync derives motion from the previous successful positions.
+        runtime
+            .synchronize_published_at(&snapshot1, 0.1, |_| Ok(2), |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_velocity(owner), Some([-50.0, 0.0, 0.0]));
+        assert_eq!(runtime.listener_velocity(), Some([20.0, 0.0, 0.0]));
+        assert!(runtime.source_doppler_pitch(owner).unwrap() > 1.0);
+    }
+    #[test]
+    fn source_pitch_update_is_atomic_and_voice_none_retains_base() {
+        let clip = doppler_clip();
+        let (scene, owner, _) = doppler_scene(Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, true);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        runtime
+            .synchronize_published(&snapshot, |_| Ok(1), |_| Ok(clip.clone()))
+            .unwrap();
+        assert!(runtime.set_source_pitch(owner, 1.5).unwrap());
+        assert_eq!(runtime.source_base_pitch(owner), Some(1.5));
+        assert_eq!(runtime.source_pitch(owner), Some(1.5));
+        // Owner present but voice stopped: Ok(false), base pitch retained.
+        assert!(runtime.stop_source(owner).unwrap());
+        assert!(!runtime.set_source_pitch(owner, 2.5).unwrap());
+        assert_eq!(runtime.source_base_pitch(owner), Some(1.5));
+        assert_eq!(runtime.source_pitch(owner), None);
+        // A publication replacement creates a new voice using the retained base.
+        runtime
+            .synchronize_published(&snapshot, |_| Ok(2), |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_base_pitch(owner), Some(1.5));
+        assert_eq!(runtime.source_pitch(owner), Some(1.5));
+        // Force a stale voice reference so mixer.set_speed fails; the base pitch
+        // and mixer state must both remain unchanged.
+        let voice = runtime.sources.get(&owner).unwrap().voice.unwrap();
+        runtime.mixer.stop(voice).unwrap();
+        assert_eq!(runtime.source_pitch(owner), None);
+        assert!(runtime.set_source_pitch(owner, 3.0).is_err());
+        assert_eq!(runtime.source_base_pitch(owner), Some(1.5));
+        assert_eq!(runtime.source_pitch(owner), None);
+        // Absent owners also return Ok(false) without any state to update.
+        let mut absent = SceneGraph::new(1);
+        let missing = absent.spawn(None, Transform::default()).unwrap();
+        assert!(!runtime.set_source_pitch(missing, 2.0).unwrap());
+        assert_eq!(runtime.source_base_pitch(missing), None);
+        assert_eq!(runtime.source_pitch(missing), None);
+    }
+    #[test]
+    fn source_range_reapplies_spatial_attenuation() {
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: true,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let clip = Clip::new(48000, vec![[0.5; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48000, 1, 1).unwrap();
+        runtime
+            .synchronize_published(
+                &extract_scene_audio(&scene, 1).unwrap(),
+                |_| Ok(1),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        assert!(runtime.set_source_range(owner, 1.0, 3.0).unwrap());
+        // The source is outside `near`, so the air-absorption low-pass adds a brief
+        // startup transient that settles to unity DC gain; 128 frames reach steady state
+        // while the 0.5 range attenuation still controls the level.
+        let mut output = [[0.0; 2]; 128];
+        runtime.render(&mut output);
+        let steady = output[127];
+        assert!(steady[0].abs() < 1e-6);
+        assert!((steady[1] - 0.25).abs() < 1e-5);
+        assert!(runtime.set_source_range(owner, 1.0, 1.0).is_err());
+    }
+    #[test]
+    fn source_spatial_toggle_routes_channels() {
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: false,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let clip = Clip::new(48000, vec![[0.5; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48000, 1, 1).unwrap();
+        runtime
+            .synchronize_published(
+                &extract_scene_audio(&scene, 1).unwrap(),
+                |_| Ok(1),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        assert!(runtime.set_source_spatial(owner, true).unwrap());
+        // At 2 m the air-absorption low-pass settles to unity DC gain after its startup
+        // transient; the 0.75 range attenuation still places the steady right level at 0.375.
+        let mut output = [[0.0; 2]; 128];
+        runtime.render(&mut output);
+        let steady = output[127];
+        assert!(steady[0].abs() < 1e-6);
+        assert!((steady[1] - 0.375).abs() < 1e-5);
+        assert!(runtime.set_source_spatial(owner, false).unwrap());
+        let mut output = [[0.0; 2]; 1];
+        runtime.render(&mut output);
+        assert!((output[0][0] - 0.5).abs() < 1e-6);
+        assert!((output[0][1] - 0.5).abs() < 1e-6);
+    }
+    #[test]
+    fn bus_gain_ramp_is_visible_to_the_runtime() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: false,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let clip = Clip::new(48000, vec![[0.5; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48000, 1, 1).unwrap();
+        runtime
+            .synchronize_published(
+                &extract_scene_audio(&scene, 1).unwrap(),
+                |_| Ok(1),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        assert_eq!(runtime.bus_gain(0), Some(1.0));
+        runtime.ramp_bus_gain(0, 0.0, 2).unwrap();
+        let mut output = [[0.0; 2]; 2];
+        runtime.render(&mut output);
+        assert!((output[0][0] - 0.25).abs() < 1e-6);
+        assert!((output[1][0] - 0.0).abs() < 1e-6);
+        assert!(runtime.ramp_bus_gain(9, 0.0, 0).is_err());
+    }
+    #[test]
+    fn source_gain_ramp_interpolates_output() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: false,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let clip = Clip::new(48000, vec![[0.5; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48000, 1, 1).unwrap();
+        runtime
+            .synchronize_published(
+                &extract_scene_audio(&scene, 1).unwrap(),
+                |_| Ok(1),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        runtime.ramp_source_gain(owner, 0.0, 2).unwrap();
+        let mut output = [[0.0; 2]; 2];
+        runtime.render(&mut output);
+        assert!((output[0][0] - 0.25).abs() < 1e-6);
+        assert!(output[1][0].abs() < 1e-6);
+        assert!(runtime.ramp_source_gain(owner, 2.0, 0).is_err());
+    }
+    #[test]
+    fn source_gain_fade_uses_wall_clock_frame_count() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: false,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let clip = Clip::new(48000, vec![[0.5; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48000, 1, 1).unwrap();
+        runtime
+            .synchronize_published(
+                &extract_scene_audio(&scene, 1).unwrap(),
+                |_| Ok(1),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        runtime.fade_source_gain(owner, 0.0, 2.0 / 48000.0).unwrap();
+        let mut output = [[0.0; 2]; 2];
+        runtime.render(&mut output);
+        assert!((output[0][0] - 0.25).abs() < 1e-6);
+        assert!(output[1][0].abs() < 1e-6);
+        assert!(runtime.fade_source_gain(owner, 1.0, -1.0).is_err());
+    }
+    #[test]
+    fn source_bus_route_changes_output_bus() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: false,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let clip = Clip::new(48000, vec![[0.5; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48000, 1, 2).unwrap();
+        runtime
+            .synchronize_published(
+                &extract_scene_audio(&scene, 1).unwrap(),
+                |_| Ok(1),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        runtime.set_bus_gain(1, 0.0).unwrap();
+        assert!(runtime.set_source_bus(owner, 1).unwrap());
+        assert_eq!(runtime.source_bus(owner), Some(1));
+        let mut output = [[0.0; 2]; 1];
+        runtime.render(&mut output);
+        assert!(output[0][0].abs() < 1e-6);
+        assert!(runtime.set_source_bus(owner, 9).is_err());
+    }
+    #[test]
+    fn source_setter_getters_reflect_runtime_state() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: false,
+                    spatial: false,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let clip = Clip::new(48000, vec![[0.5; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48000, 1, 1).unwrap();
+        runtime
+            .synchronize_published(
+                &extract_scene_audio(&scene, 1).unwrap(),
+                |_| Ok(1),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        assert_eq!(runtime.source_gain(owner), Some(1.0));
+        runtime.set_source_gain(owner, 0.25).unwrap();
+        assert_eq!(runtime.source_gain(owner), Some(0.25));
+        runtime.set_source_spatial(owner, true).unwrap();
+        assert_eq!(runtime.source_spatial(owner), Some(true));
+        runtime.set_source_paused(owner, true).unwrap();
+        assert_eq!(runtime.source_paused(owner), Some(true));
+        runtime.set_source_paused(owner, false).unwrap();
+        assert_eq!(runtime.source_paused(owner), Some(false));
+        runtime.set_source_range(owner, 2.0, 8.0).unwrap();
+        assert_eq!(runtime.source_range(owner), Some((2.0, 8.0)));
+    }
+    #[test]
+    fn near_source_bypasses_air_absorption_lowpass_exactly() {
+        let (mut runtime, owner) = spatial_fixture(
+            Vec3::X,
+            1.0,
+            5.0,
+            true,
+            true,
+            Clip::new(48_000, vec![[0.25; 2]]).unwrap(),
+        );
+        assert_eq!(runtime.source_lowpass(owner), None);
+        let mut output = [[0.0; 2]; 8];
+        runtime.render(&mut output);
+        assert_eq!(output, [[0.0, 0.25]; 8]);
+        let (mut silent, owner) = spatial_fixture(
+            Vec3::X * 2.0,
+            1.0,
+            5.0,
+            true,
+            false,
+            Clip::new(48_000, vec![[0.25; 2]]).unwrap(),
+        );
+        assert_eq!(silent.source_lowpass(owner), None);
+        silent.render(&mut output);
+        assert_eq!(output, [[0.0; 2]; 8]);
+    }
+    #[test]
+    fn distant_spatial_source_attenuates_high_frequencies_and_keeps_pan() {
+        let distance = 100.0_f32;
+        let (near, far) = (1.0_f32, 200.0_f32);
+        let attenuation = (far - distance) / (far - near);
+        let (mut low, low_owner) = spatial_fixture(
+            Vec3::X * distance,
+            near,
+            far,
+            true,
+            true,
+            spatial_sine_clip(100.0, 4_800),
+        );
+        let (mut high, high_owner) = spatial_fixture(
+            Vec3::X * distance,
+            near,
+            far,
+            true,
+            true,
+            spatial_sine_clip(8_000.0, 4_800),
+        );
+        let cutoff = low.source_lowpass(low_owner).unwrap();
+        assert_eq!(cutoff, high.source_lowpass(high_owner).unwrap());
+        assert!((3_900.0..4_100.0).contains(&cutoff), "cutoff {cutoff}");
+        let mut low_out = vec![[0.0; 2]; 9_600];
+        let mut high_out = vec![[0.0; 2]; 9_600];
+        low.render(&mut low_out);
+        high.render(&mut high_out);
+        let expected = 0.5 / std::f32::consts::SQRT_2 * attenuation;
+        let low_rms = channel_rms(&low_out[4_800..], 1);
+        let high_rms = channel_rms(&high_out[4_800..], 1);
+        assert!(
+            (low_rms / expected - 1.0).abs() < 0.02,
+            "low {low_rms} expected {expected}"
+        );
+        assert!(
+            high_rms < expected * 0.4,
+            "high {high_rms} expected {expected}"
+        );
+        assert!(
+            high_rms > expected * 0.05,
+            "high filter must not silence: {high_rms}"
+        );
+        assert!(low_out[4_800..].iter().all(|f| f[0].abs() < 1e-6));
+        assert!(high_out[4_800..].iter().all(|f| f[0].abs() < 1e-6));
+    }
+    #[test]
+    fn non_spatial_and_listenerless_sources_bypass_lowpass() {
+        let clip = Clip::new(48_000, vec![[0.2, 0.4]]).unwrap();
+        let (mut non_spatial, owner) =
+            spatial_fixture(Vec3::X * 100.0, 1.0, 200.0, false, true, clip.clone());
+        assert_eq!(non_spatial.source_lowpass(owner), None);
+        let mut output = [[0.0; 2]; 4];
+        non_spatial.render(&mut output);
+        assert_eq!(output, [[0.2, 0.4]; 4]);
+        let (mut no_listener, owner) =
+            spatial_fixture(Vec3::X * 100.0, 1.0, 200.0, true, false, clip);
+        assert_eq!(no_listener.source_lowpass(owner), None);
+        no_listener.render(&mut output);
+        assert_eq!(output, [[0.0; 2]; 4]);
+    }
+    #[test]
+    fn spatial_geometry_and_range_changes_recompute_lowpass() {
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let descriptor = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 1.0,
+            looping: true,
+            spatial: true,
+            near: 1.0,
+            far: 5.0,
+            reverb_send: 1.0,
+        };
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let clip = Clip::new(48_000, vec![[0.25; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let two_m = runtime.source_lowpass(owner).unwrap();
+        assert!((11_600.0..11_800.0).contains(&two_m), "2 m cutoff {two_m}");
+        // Moving the source through synchronize updates cutoff and range gain.
+        scene
+            .set_local(
+                owner,
+                Transform {
+                    translation: Vec3::X * 100.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    far: 200.0,
+                    ..descriptor.clone()
+                },
+            )
+            .unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let hundred_m = runtime.source_lowpass(owner).unwrap();
+        assert!((3_900.0..4_100.0).contains(&hundred_m));
+        assert!(hundred_m < two_m);
+        let attenuation = (200.0 - 100.0) / (200.0 - 1.0);
+        let mut output = vec![[0.0; 2]; 128];
+        runtime.render(&mut output);
+        assert!(output[127][0].abs() < 1e-6);
+        assert!((output[127][1] - 0.25 * attenuation).abs() < 1e-4);
+        // Extending near across the distance bypasses the low-pass and restores unity gain.
+        assert!(runtime.set_source_range(owner, 100.0, 200.0).unwrap());
+        assert_eq!(runtime.source_lowpass(owner), None);
+        let mut output = [[0.0; 2]; 4];
+        runtime.render(&mut output);
+        assert!(
+            output
+                .iter()
+                .all(|f| f[0].abs() < 1e-6 && (f[1] - 0.25).abs() < 1e-6)
+        );
+        // Shrinking near re-arms the filter; disabling spatial bypasses pan and filter.
+        assert!(runtime.set_source_range(owner, 1.0, 200.0).unwrap());
+        assert_eq!(runtime.source_lowpass(owner), Some(hundred_m));
+        assert!(runtime.set_source_spatial(owner, false).unwrap());
+        assert_eq!(runtime.source_lowpass(owner), None);
+        runtime.render(&mut output);
+        assert!(
+            output
+                .iter()
+                .all(|f| (f[0] - 0.25).abs() < 1e-6 && (f[1] - 0.25).abs() < 1e-6)
+        );
+        assert!(runtime.set_source_spatial(owner, true).unwrap());
+        assert_eq!(runtime.source_lowpass(owner), Some(hundred_m));
+    }
+    #[test]
+    fn listener_motion_recomputes_lowpass() {
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 100.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: true,
+                    near: 1.0,
+                    far: 200.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let clip = Clip::new(48_000, vec![[0.25; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let hundred_m = runtime.source_lowpass(owner).unwrap();
+        assert!((3_900.0..4_100.0).contains(&hundred_m));
+        // A co-located listener moves the source inside `near` and bypasses.
+        scene
+            .set_local(
+                listener,
+                Transform {
+                    translation: Vec3::X * 100.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime.source_lowpass(owner), None);
+        // A 50 m separation retunes the cutoff between 4 kHz and 5 kHz.
+        scene
+            .set_local(
+                listener,
+                Transform {
+                    translation: Vec3::X * 50.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let fifty_m = runtime.source_lowpass(owner).unwrap();
+        assert!(
+            (4_900.0..5_100.0).contains(&fifty_m),
+            "50 m cutoff {fifty_m}"
+        );
+    }
+    #[test]
+    fn static_walls_scale_spatial_gains_and_keep_pan_and_lowpass() {
+        let source = Vec3::X * 4.0;
+        let clip = Clip::new(48_000, vec![[0.25; 2]]).unwrap();
+        let attenuation = (10.0_f32 - 4.0) / (10.0 - 1.0);
+        let render_steady = |walls: &[Vec3]| {
+            let (mut runtime, owner) = walled_fixture(source, walls, true, clip.clone());
+            let occlusion = runtime.source_occlusion(owner).unwrap();
+            let cutoff = runtime.source_lowpass(owner).unwrap();
+            let mut output = vec![[0.0; 2]; 128];
+            runtime.render(&mut output);
+            (occlusion, cutoff, output)
+        };
+        let (clear_occ, clear_cutoff, clear) = render_steady(&[]);
+        assert_eq!(clear_occ, 1.0);
+        assert!((9_700.0..9_900.0).contains(&clear_cutoff));
+        let (one_occ, one_cutoff, one) = render_steady(&[Vec3::X * 2.0]);
+        assert_eq!(one_occ, 0.5);
+        // Occlusion muffle (2400 Hz) is lower than the 4 m air-absorption cutoff.
+        assert_eq!(one_cutoff, OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ);
+        assert!(one_cutoff < clear_cutoff);
+        let (two_occ, two_cutoff, two) = render_steady(&[Vec3::X * 1.5, Vec3::X * 2.5]);
+        assert_eq!(two_occ, 0.25);
+        assert_eq!(two_cutoff, 1_200.0);
+        assert!(two_cutoff < one_cutoff);
+        let (behind_occ, behind_cutoff, behind) = render_steady(&[Vec3::X * 6.0]);
+        assert_eq!(behind_occ, 1.0);
+        // A wall behind the source neither occludes nor muffles.
+        assert_eq!(behind_cutoff, clear_cutoff);
+        let expected = |occlusion: f32| 0.25 * attenuation * occlusion;
+        assert!(clear[127][0].abs() < 1e-6 && clear[127][1] > 0.0);
+        assert!((clear[127][1] - expected(clear_occ)).abs() < 1e-5);
+        assert!((one[127][1] - expected(one_occ)).abs() < 1e-5);
+        assert!((two[127][1] - expected(two_occ)).abs() < 1e-5);
+        assert_eq!(behind, clear);
+        assert!(one[127][1] < clear[127][1] && two[127][1] < one[127][1]);
+        assert!(one[127][0].abs() < 1e-6 && two[127][0].abs() < 1e-6);
+    }
+    #[test]
+    fn occlusion_preserves_off_axis_pan_and_lowpass() {
+        let source = Vec3::new(3.0, 0.0, 4.0);
+        let wall = Vec3::new(1.5, 0.0, 2.0);
+        let clip = Clip::new(48_000, vec![[0.25; 2]]).unwrap();
+        let (mut runtime, owner) = walled_fixture(source, &[wall], true, clip);
+        assert_eq!(runtime.source_occlusion(owner), Some(0.5));
+        let cutoff = runtime.source_lowpass(owner).unwrap();
+        assert_eq!(cutoff, OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ);
+        let mut output = vec![[0.0; 2]; 128];
+        runtime.render(&mut output);
+        let steady = output[127];
+        let distance = 5.0_f32;
+        let attenuation = (10.0 - distance) / (10.0 - 1.0);
+        let right_gain = ((1.0 + 0.6) * 0.5_f32).sqrt() * attenuation * 0.5;
+        let left_gain = ((1.0 - 0.6) * 0.5_f32).sqrt() * attenuation * 0.5;
+        assert!((steady[1] - 0.25 * right_gain).abs() < 1e-5);
+        assert!((steady[0] - 0.25 * left_gain).abs() < 1e-5);
+        assert!((steady[1] / steady[0] - 2.0).abs() < 1e-5);
+    }
+    #[test]
+    fn occluded_near_source_muffles_while_clear_near_stays_exact() {
+        let clip = Clip::new(48_000, vec![[0.25; 2]]).unwrap();
+        let source = Vec3::X * 0.75;
+        let (mut clear, clear_owner) = walled_fixture(source, &[], true, clip.clone());
+        assert_eq!(clear.source_occlusion(clear_owner), Some(1.0));
+        assert_eq!(clear.source_lowpass(clear_owner), None);
+        let mut output = [[0.0; 2]; 8];
+        clear.render(&mut output);
+        assert_eq!(output, [[0.0, 0.25]; 8]);
+        // Occlusion muffle applies inside `near`, where air absorption bypasses.
+        let (mut occluded, owner) = walled_fixture(source, &[Vec3::X * 0.3], true, clip);
+        assert_eq!(occluded.source_occlusion(owner), Some(0.5));
+        assert_eq!(
+            occluded.source_lowpass(owner),
+            Some(OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ)
+        );
+        let mut output = vec![[0.0; 2]; 512];
+        occluded.render(&mut output);
+        assert!(output[511][0].abs() < 1e-6);
+        assert!((output[511][1] - 0.125).abs() < 1e-5);
+    }
+    #[test]
+    fn occluded_sources_attenuate_high_frequencies_against_clear() {
+        let near_source = Vec3::X * 0.75;
+        let (mut clear_near, _) =
+            walled_fixture(near_source, &[], true, spatial_sine_clip(8_000.0, 4_800));
+        let (mut occluded_near, _) = walled_fixture(
+            near_source,
+            &[Vec3::X * 0.3],
+            true,
+            spatial_sine_clip(8_000.0, 4_800),
+        );
+        let clear_near_rms = steady_right_rms(&mut clear_near, 4_800);
+        let occluded_near_rms = steady_right_rms(&mut occluded_near, 4_800);
+        assert!(occluded_near_rms < clear_near_rms * 0.15);
+        assert!(occluded_near_rms > clear_near_rms * 0.005);
+        let far_source = Vec3::X * 4.0;
+        let (mut clear_far, _) =
+            walled_fixture(far_source, &[], true, spatial_sine_clip(8_000.0, 4_800));
+        let (mut one_wall, _) = walled_fixture(
+            far_source,
+            &[Vec3::X * 2.0],
+            true,
+            spatial_sine_clip(8_000.0, 4_800),
+        );
+        let (mut two_walls, _) = walled_fixture(
+            far_source,
+            &[Vec3::X * 1.5, Vec3::X * 2.5],
+            true,
+            spatial_sine_clip(8_000.0, 4_800),
+        );
+        let clear_far_rms = steady_right_rms(&mut clear_far, 4_800);
+        let one_rms = steady_right_rms(&mut one_wall, 4_800);
+        let two_rms = steady_right_rms(&mut two_walls, 4_800);
+        assert!(one_rms < clear_far_rms * 0.15);
+        assert!(two_rms < one_rms * 0.3);
+        assert!(two_rms > 0.0);
+    }
+    #[test]
+    fn three_and_four_surfaces_clamp_to_muffle_floor() {
+        let clip = Clip::new(48_000, vec![[0.25; 2]]).unwrap();
+        for (walls, occlusion) in [
+            (vec![Vec3::X * 1.0, Vec3::X * 2.0, Vec3::X * 3.0], 0.125),
+            (
+                vec![Vec3::X * 1.0, Vec3::X * 2.0, Vec3::X * 3.0, Vec3::X * 4.0],
+                0.0625,
+            ),
+        ] {
+            let (runtime, owner) = walled_fixture(Vec3::X * 6.0, &walls, true, clip.clone());
+            assert_eq!(runtime.source_occlusion(owner), Some(occlusion));
+            assert_eq!(
+                runtime.source_lowpass(owner),
+                Some(OCCLUSION_MUFFLE_FLOOR_CUTOFF_HZ)
+            );
+        }
+    }
+    #[test]
+    fn far_occluded_source_keeps_lower_air_absorption_cutoff() {
+        let clip = Clip::new(48_000, vec![[0.25; 2]]).unwrap();
+        let (runtime, owner) = walled_fixture(Vec3::X * 1_000.0, &[Vec3::X * 500.0], true, clip);
+        assert_eq!(runtime.source_occlusion(owner), Some(0.5));
+        let cutoff = runtime.source_lowpass(owner).unwrap();
+        assert!(
+            (700.0..750.0).contains(&cutoff),
+            "air cutoff should win at 1 km: {cutoff}"
+        );
+        assert!(cutoff < OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ);
+    }
+    #[test]
+    fn scene_reverb_adds_tail_for_spatial_and_non_spatial_sources() {
+        let impulse = Clip::new(48_000, vec![[0.5; 2]]).unwrap();
+        let descriptor = AudioReverb {
+            room_size: [6.0, 3.0, 5.0],
+            absorption: 0.4,
+            wet: 0.6,
+            damping: 0.0,
+            pre_delay: 0.0,
+            falloff: 0.0,
+        };
+        let expected = descriptor.settings().unwrap();
+        for spatial in [false, true] {
+            let (mut dry, _) = reverb_fixture(None, spatial, impulse.clone());
+            let (mut wet, _) = reverb_fixture(Some(descriptor), spatial, impulse.clone());
+            assert_eq!(dry.reverb(), None);
+            assert_eq!(wet.reverb(), Some(expected));
+            let mut dry_out = vec![[0.0; 2]; 4_800];
+            let mut wet_out = vec![[0.0; 2]; 4_800];
+            dry.render(&mut dry_out);
+            wet.render(&mut wet_out);
+            assert_eq!(wet_out[0], dry_out[0]);
+            let dry_tail = channel_rms(&dry_out[1_000..], 0) + channel_rms(&dry_out[1_000..], 1);
+            let wet_tail = channel_rms(&wet_out[1_000..], 0) + channel_rms(&wet_out[1_000..], 1);
+            assert_eq!(dry_tail, 0.0);
+            assert!(wet_tail > 1e-4, "spatial {spatial} tail {wet_tail}");
+        }
+    }
+    #[test]
+    fn wet_zero_scene_reverb_is_exact_bypass() {
+        let impulse = Clip::new(48_000, vec![[0.5; 2]]).unwrap();
+        let zero = AudioReverb {
+            wet: 0.0,
+            ..AudioReverb::default()
+        };
+        let (mut dry, _) = reverb_fixture(None, false, impulse.clone());
+        let (mut wet, _) = reverb_fixture(Some(zero), false, impulse.clone());
+        assert_eq!(wet.reverb(), Some(zero.settings().unwrap()));
+        let mut dry_out = vec![[0.0; 2]; 2_400];
+        let mut wet_out = vec![[0.0; 2]; 2_400];
+        dry.render(&mut dry_out);
+        wet.render(&mut wet_out);
+        assert_eq!(wet_out, dry_out);
+    }
+    #[test]
+    fn reverb_config_changes_keep_voice_cursor_without_restart() {
+        let mut scene = SceneGraph::new(4);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: true,
+                    near: 1.0,
+                    far: 10.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let reverb_node = scene.spawn(None, Transform::default()).unwrap();
+        let initial = AudioReverb {
+            room_size: [4.0, 3.0, 5.0],
+            absorption: 0.4,
+            wet: 0.3,
+            damping: 0.1,
+            pre_delay: 0.0,
+            falloff: 0.0,
+        };
+        scene.insert_component(reverb_node, initial).unwrap();
+        let clip = spatial_sine_clip(440.0, 4_800);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime.reverb(), Some(initial.settings().unwrap()));
+        let mut output = vec![[0.0; 2]; 240];
+        runtime.render(&mut output);
+        let time_after_first = runtime.source_time(owner).unwrap();
+        assert!(time_after_first > 0.0);
+        let updated = AudioReverb {
+            room_size: [8.0, 4.0, 10.0],
+            absorption: 0.6,
+            wet: 0.8,
+            damping: 0.7,
+            pre_delay: 0.02,
+            falloff: 1.5,
+        };
+        scene.insert_component(reverb_node, updated).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                panic!("reverb change must not restart voice")
+            })
+            .unwrap();
+        assert_eq!(runtime.reverb(), Some(updated.settings().unwrap()));
+        assert_eq!(runtime.reverb().unwrap().pre_delay, updated.pre_delay);
+        assert_eq!(runtime.source_time(owner), Some(time_after_first));
+        runtime.render(&mut output);
+        let time_after_second = runtime.source_time(owner).unwrap();
+        assert!(time_after_second > time_after_first);
+        assert!((time_after_second - time_after_first - 240.0 / 48_000.0).abs() < 1e-4);
+        scene.remove_subtree(reverb_node).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                panic!("reverb removal must not restart voice")
+            })
+            .unwrap();
+        assert_eq!(runtime.reverb(), None);
+        assert_eq!(runtime.source_time(owner), Some(time_after_second));
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates all snapshot reverb fields including pre-delay bounds"
+    )]
+    fn invalid_snapshot_reverb_is_rejected() {
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: false,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(snapshot.reverb, None);
+        let clip = Clip::new(48_000, vec![[0.5; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        for invalid in [
+            ReverbSettings {
+                rt60_seconds: f32::NAN,
+                wet: 0.5,
+                damping: 0.0,
+                pre_delay: 0.0,
+            },
+            ReverbSettings {
+                rt60_seconds: voxy_audio::REVERB_MAX_RT60_SECONDS * 2.0,
+                wet: 0.5,
+                damping: 0.0,
+                pre_delay: 0.0,
+            },
+            ReverbSettings {
+                rt60_seconds: 0.5,
+                wet: 1.5,
+                damping: 0.0,
+                pre_delay: 0.0,
+            },
+            ReverbSettings {
+                rt60_seconds: 0.5,
+                wet: 0.5,
+                damping: f32::NAN,
+                pre_delay: 0.0,
+            },
+            ReverbSettings {
+                rt60_seconds: 0.5,
+                wet: 0.5,
+                damping: 1.5,
+                pre_delay: 0.0,
+            },
+            ReverbSettings {
+                rt60_seconds: 0.5,
+                wet: 0.5,
+                damping: 0.0,
+                pre_delay: f32::NAN,
+            },
+            ReverbSettings {
+                rt60_seconds: 0.5,
+                wet: 0.5,
+                damping: 0.0,
+                pre_delay: -0.1,
+            },
+            ReverbSettings {
+                rt60_seconds: 0.5,
+                wet: 0.5,
+                damping: 0.0,
+                pre_delay: 0.26,
+            },
+        ] {
+            let mut broken = snapshot.clone();
+            broken.reverb = Some(invalid);
+            assert!(runtime.synchronize(&broken, |_| Ok(clip.clone())).is_err());
+        }
+        assert_eq!(runtime.reverb(), None);
+        let mut valid = snapshot;
+        let settings = ReverbSettings {
+            rt60_seconds: 0.5,
+            wet: 0.5,
+            damping: 0.5,
+            pre_delay: 0.02,
+        };
+        valid.reverb = Some(settings);
+        runtime.synchronize(&valid, |_| Ok(clip.clone())).unwrap();
+        assert_eq!(runtime.reverb(), Some(settings));
+    }
+    #[test]
+    fn reverb_zones_recompute_selection_on_listener_motion_without_restart() {
+        let mut scene = SceneGraph::new(5);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: false,
+                    near: 1.0,
+                    far: 10.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let a = AudioReverb {
+            room_size: [8.0, 3.0, 10.0],
+            absorption: 0.3,
+            wet: 0.25,
+            damping: 0.0,
+            pre_delay: 0.0,
+            falloff: 0.0,
+        };
+        let b = AudioReverb {
+            room_size: [4.0, 3.0, 5.0],
+            absorption: 0.5,
+            wet: 0.7,
+            damping: 0.5,
+            pre_delay: 0.0,
+            falloff: 0.0,
+        };
+        let zone_a = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(zone_a, a).unwrap();
+        let zone_b = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(5.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(zone_b, b).unwrap();
+        let clip = Clip::new(48_000, vec![[0.5; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let mut output = vec![[0.0; 2]; 120];
+        runtime.render(&mut output);
+        let time = runtime.source_time(owner).unwrap();
+        assert_eq!(runtime.reverb(), Some(a.settings().unwrap()));
+        // 3.5 is inside both zones; the smaller zone B wins even though A is
+        // active and was spawned first.
+        scene
+            .set_local(
+                listener,
+                Transform {
+                    translation: Vec3::new(3.5, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                panic!("zone selection change must not restart voice")
+            })
+            .unwrap();
+        assert_eq!(runtime.reverb(), Some(b.settings().unwrap()));
+        assert_eq!(runtime.source_time(owner), Some(time));
+        runtime.render(&mut output);
+        let time = runtime.source_time(owner).unwrap();
+        // 10.0 is outside both zones; no listener-containing zone means no reverb.
+        scene
+            .set_local(
+                listener,
+                Transform {
+                    translation: Vec3::new(10.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                panic!("zone selection change must not restart voice")
+            })
+            .unwrap();
+        assert_eq!(runtime.reverb(), None);
+        assert_eq!(runtime.source_time(owner), Some(time));
+    }
+    #[test]
+    fn reverb_falloff_runtime_blends_and_updates_without_restart() {
+        let mut scene = SceneGraph::new(3);
+        let listener = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(5.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: false,
+                    near: 1.0,
+                    far: 10.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let zone = scene.spawn(None, Transform::default()).unwrap();
+        let descriptor = AudioReverb {
+            room_size: [8.0, 3.0, 10.0],
+            absorption: 0.3,
+            wet: 0.8,
+            damping: 0.0,
+            pre_delay: 0.01,
+            falloff: 2.0,
+        };
+        scene.insert_component(zone, descriptor).unwrap();
+        let clip = Clip::new(48_000, vec![[0.25; 2]; 48_000]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        let outside = snapshot.reverb.expect("falloff blend");
+        assert!((outside.wet - 0.4).abs() < 1e-6, "{outside:?}");
+        assert_eq!(outside.pre_delay, 0.01);
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.reverb(), Some(outside));
+        runtime.render(&mut [[0.0; 2]; 480]);
+        let time = runtime.source_time(owner).unwrap();
+        // Move inside the room: full wet, same cursor.
+        scene.set_local(listener, Transform::default()).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                panic!("falloff/inside change must not restart voice")
+            })
+            .unwrap();
+        assert_eq!(runtime.reverb(), Some(descriptor.settings().unwrap()));
+        assert_eq!(runtime.source_time(owner), Some(time));
+        // At x=6 the Euclidean outside distance equals falloff (t=1): dry None.
+        scene
+            .set_local(
+                listener,
+                Transform {
+                    translation: Vec3::new(6.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                panic!("falloff boundary change must not restart voice")
+            })
+            .unwrap();
+        assert_eq!(runtime.reverb(), None);
+        // x=5.5 => t=0.75, smoothstep=0.84375, weight=0.15625, wet=0.125.
+        scene
+            .set_local(
+                listener,
+                Transform {
+                    translation: Vec3::new(5.5, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                panic!("falloff blend change must not restart voice")
+            })
+            .unwrap();
+        let blend = runtime.reverb().expect("falloff blend");
+        assert!((blend.wet - 0.125).abs() < 1e-6, "{blend:?}");
+        assert_eq!(blend.pre_delay, 0.01);
+        assert_eq!(runtime.source_time(owner), Some(time));
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers runtime send application, dry-only send=0, local/sync changes, removal/readd and validation"
+    )]
+    fn reverb_send_runtime_scales_wet_and_updates_without_restart() {
+        let build = |send: f32, with_reverb: bool| -> (SceneGraph, NodeId, NodeId) {
+            let mut scene = SceneGraph::new(3);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(listener, AudioListener::default())
+                .unwrap();
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 1.0,
+                        looping: true,
+                        spatial: false,
+                        near: 1.0,
+                        far: 10.0,
+                        reverb_send: send,
+                    },
+                )
+                .unwrap();
+            let zone = scene.spawn(None, Transform::default()).unwrap();
+            if with_reverb {
+                scene
+                    .insert_component(
+                        zone,
+                        AudioReverb {
+                            room_size: [8.0, 3.0, 10.0],
+                            absorption: 0.3,
+                            wet: 0.8,
+                            damping: 0.0,
+                            pre_delay: 0.0,
+                            falloff: 0.0,
+                        },
+                    )
+                    .unwrap();
+            }
+            (scene, owner, zone)
+        };
+        let clip = Clip::new(48_000, vec![[0.25; 2]; 48_000]).unwrap();
+        let bits = |out: &[[f32; 2]]| -> Vec<u32> {
+            out.iter()
+                .flatten()
+                .map(|sample| sample.to_bits())
+                .collect()
+        };
+        // send=0 on a fresh runtime is an exact dry-only path.
+        let (scene_zero, owner_zero, _) = build(0.0, true);
+        let (scene_dry, _, _) = build(0.0, false);
+        let mut runtime_zero = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime_zero
+            .synchronize(&extract_scene_audio(&scene_zero, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime_zero.source_reverb_send(owner_zero), Some(0.0));
+        let mut runtime_dry = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime_dry
+            .synchronize(&extract_scene_audio(&scene_dry, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let mut zero_out = vec![[0.0; 2]; 3_000];
+        let mut dry_out = vec![[0.0; 2]; 3_000];
+        runtime_zero.render(&mut zero_out);
+        runtime_dry.render(&mut dry_out);
+        assert_eq!(bits(&zero_out), bits(&dry_out));
+        // Default/full send applies through sync and local setter without restart.
+        let (mut scene, owner, _) = build(1.0, true);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let full_send = runtime.source_reverb_send(owner);
+        assert_eq!(full_send, Some(1.0));
+        let voice = runtime.sources.get(&owner).unwrap().voice.unwrap();
+        assert_eq!(runtime.mixer.reverb_send(voice), Some(1.0));
+        runtime.render(&mut [[0.0; 2]; 480]);
+        let time = runtime.source_time(owner).unwrap();
+        // Local change applies without restarting or moving the cursor.
+        assert!(runtime.set_source_reverb_send(owner, 0.5).unwrap());
+        assert_eq!(runtime.source_reverb_send(owner), Some(0.5));
+        assert_eq!(runtime.mixer.reverb_send(voice), Some(0.5));
+        assert_eq!(runtime.source_time(owner), Some(time));
+        for invalid in [f32::NAN, -0.1, 1.1] {
+            assert!(runtime.set_source_reverb_send(owner, invalid).is_err());
+        }
+        assert_eq!(runtime.source_reverb_send(owner), Some(0.5));
+        // Sync-driven descriptor change also updates without restart.
+        let mut source = scene
+            .component::<AudioSource>(owner)
+            .unwrap()
+            .unwrap()
+            .clone();
+        source.reverb_send = 0.25;
+        scene.insert_component(owner, source.clone()).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                panic!("send change must not restart voice")
+            })
+            .unwrap();
+        assert_eq!(runtime.source_reverb_send(owner), Some(0.25));
+        assert_eq!(runtime.mixer.reverb_send(voice), Some(0.25));
+        assert_eq!(runtime.source_time(owner), Some(time));
+        // Removal/readd applies the new descriptor send.
+        scene.remove_component::<AudioSource>(owner).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                panic!("removal must not resolve a clip")
+            })
+            .unwrap();
+        assert_eq!(runtime.source_reverb_send(owner), None);
+        source.reverb_send = 0.75;
+        scene.insert_component(owner, source).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime.source_reverb_send(owner), Some(0.75));
+        let readded_voice = runtime.sources.get(&owner).unwrap().voice.unwrap();
+        assert_eq!(runtime.mixer.reverb_send(readded_voice), Some(0.75));
+        // Absent owner requests are no-ops.
+        let mut empty = SceneGraph::new(1);
+        let missing = empty.spawn(None, Transform::default()).unwrap();
+        assert!(!runtime.set_source_reverb_send(missing, 0.5).unwrap());
+        assert_eq!(runtime.source_reverb_send(missing), None);
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers atmosphere-driven cutoff retune, Doppler speed changes and elapsed motion across hot/cold listeners"
+    )]
+    fn atmosphere_retunes_absorption_and_doppler_without_restart() {
+        let build = |atmosphere: AudioListener| -> (SceneGraph, NodeId) {
+            let mut scene = SceneGraph::new(2);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene.insert_component(listener, atmosphere).unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new(10.0, 0.0, 0.0),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 1.0,
+                        looping: true,
+                        spatial: true,
+                        near: 1.0,
+                        far: 100.0,
+                        reverb_send: 1.0,
+                    },
+                )
+                .unwrap();
+            (scene, owner)
+        };
+        let clip = Clip::new(48_000, vec![[0.25; 2]; 48_000]).unwrap();
+        let default_listener = AudioListener::default();
+        let default_cutoff = air_absorption_lowpass_cutoff_hz_at(
+            [0.0; 3],
+            [10.0, 0.0, 0.0],
+            1.0,
+            20.0,
+            50.0,
+            101.325,
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(
+            default_cutoff.to_bits(),
+            voxy_audio::air_absorption_lowpass_cutoff_hz([0.0; 3], [10.0, 0.0, 0.0], 1.0)
+                .unwrap()
+                .unwrap()
+                .to_bits()
+        );
+        // Compare default vs hot vs cold atmosphere Doppler for identical motion.
+        let mut dopplers = Vec::new();
+        let mut receding_dopplers = Vec::new();
+        for temperature in [20.0_f32, 40.0, -20.0] {
+            let atmosphere = AudioListener {
+                temperature_c: temperature,
+                ..default_listener
+            };
+            let (mut scene, owner) = build(atmosphere);
+            let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+            runtime
+                .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                    Ok(clip.clone())
+                })
+                .unwrap();
+            let cutoff = runtime.source_lowpass(owner).unwrap();
+            let expected_cutoff = air_absorption_lowpass_cutoff_hz_at(
+                [0.0; 3],
+                [10.0, 0.0, 0.0],
+                1.0,
+                temperature,
+                50.0,
+                101.325,
+            )
+            .unwrap()
+            .unwrap();
+            assert!(
+                (cutoff - expected_cutoff).abs() < 1e-4,
+                "{cutoff} vs {expected_cutoff}"
+            );
+            // Move source 10 -> 9 m in 0.1 s: radial approach velocity 10 m/s.
+            scene
+                .set_local(
+                    owner,
+                    Transform {
+                        translation: Vec3::new(9.0, 0.0, 0.0),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            runtime
+                .synchronize_at(&extract_scene_audio(&scene, 1).unwrap(), 0.1, |_| {
+                    Ok(clip.clone())
+                })
+                .unwrap();
+            let speed = crate::atmospheric_speed_of_sound_m_s(temperature);
+            let expected_doppler = crate::compute_doppler_pitch_shift(
+                [9.0, 0.0, 0.0],
+                [-10.0, 0.0, 0.0],
+                [0.0; 3],
+                [0.0; 3],
+                speed,
+            );
+            let doppler = runtime.source_doppler_pitch(owner).unwrap();
+            assert!((doppler - expected_doppler).abs() < 1e-6);
+            dopplers.push(doppler);
+            // Move back 9 -> 10 m in 0.1 s: radial receding velocity 10 m/s.
+            scene
+                .set_local(
+                    owner,
+                    Transform {
+                        translation: Vec3::new(10.0, 0.0, 0.0),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            runtime
+                .synchronize_at(&extract_scene_audio(&scene, 1).unwrap(), 0.1, |_| {
+                    Ok(clip.clone())
+                })
+                .unwrap();
+            let expected_receding = crate::compute_doppler_pitch_shift(
+                [10.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [0.0; 3],
+                [0.0; 3],
+                speed,
+            );
+            let receding = runtime.source_doppler_pitch(owner).unwrap();
+            assert!((receding - expected_receding).abs() < 1e-6);
+            assert!(receding < 1.0);
+            receding_dopplers.push(receding);
+        }
+        assert_eq!(
+            dopplers[0],
+            crate::compute_doppler_pitch_shift(
+                [9.0, 0.0, 0.0],
+                [-10.0, 0.0, 0.0],
+                [0.0; 3],
+                [0.0; 3],
+                343.0,
+            )
+        );
+        assert_ne!(dopplers[0], dopplers[1]);
+        assert_ne!(dopplers[0], dopplers[2]);
+        assert_eq!(
+            receding_dopplers[0],
+            crate::compute_doppler_pitch_shift(
+                [10.0, 0.0, 0.0],
+                [10.0, 0.0, 0.0],
+                [0.0; 3],
+                [0.0; 3],
+                343.0,
+            )
+        );
+        assert_ne!(receding_dopplers[0], receding_dopplers[1]);
+        assert_ne!(receding_dopplers[0], receding_dopplers[2]);
+        // Changing atmosphere on a live runtime retunes cutoff/Doppler with no
+        // voice restart and preserves the cursor.
+        let (mut scene, owner) = build(default_listener);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime.source_lowpass(owner), Some(default_cutoff));
+        runtime.render(&mut [[0.0; 2]; 240]);
+        let time = runtime.source_time(owner).unwrap();
+        let listener = scene
+            .components::<AudioListener>()
+            .next()
+            .map(|(node, _)| node)
+            .unwrap();
+        let dry_air = AudioListener {
+            temperature_c: 40.0,
+            humidity_percent: 10.0,
+            pressure_kpa: 80.0,
+        };
+        scene.insert_component(listener, dry_air).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                panic!("atmosphere change must not restart voice")
+            })
+            .unwrap();
+        let expected_cutoff =
+            air_absorption_lowpass_cutoff_hz_at([0.0; 3], [10.0, 0.0, 0.0], 1.0, 40.0, 10.0, 80.0)
+                .unwrap()
+                .unwrap();
+        assert_eq!(runtime.source_lowpass(owner), Some(expected_cutoff));
+        assert_ne!(expected_cutoff, default_cutoff);
+        assert_eq!(runtime.source_time(owner), Some(time));
+        scene
+            .set_local(
+                owner,
+                Transform {
+                    translation: Vec3::new(9.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        runtime
+            .synchronize_at(&extract_scene_audio(&scene, 1).unwrap(), 0.1, |_| {
+                panic!("atmosphere/motion change must not restart voice")
+            })
+            .unwrap();
+        let expected_doppler = crate::compute_doppler_pitch_shift(
+            [9.0, 0.0, 0.0],
+            [-10.0, 0.0, 0.0],
+            [0.0; 3],
+            [0.0; 3],
+            crate::atmospheric_speed_of_sound_m_s(40.0),
+        );
+        assert!((runtime.source_doppler_pitch(owner).unwrap() - expected_doppler).abs() < 1e-6);
+        assert_eq!(runtime.source_time(owner), Some(time));
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers left/right/front/back/center runtime impulse localization, atmosphere delay scaling and pan alignment"
+    )]
+    fn itd_runtime_impulse_localization_signs_and_center() {
+        let impulse = {
+            let mut frames = vec![[0.0; 2]; 64];
+            frames[0] = [0.75, 0.75];
+            Clip::new(48_000, frames).unwrap()
+        };
+        let fixture = |position: Vec3, atmosphere: AudioListener| -> (SceneAudioRuntime, NodeId) {
+            let mut scene = SceneGraph::new(2);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene.insert_component(listener, atmosphere).unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: position,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 1.0,
+                        looping: false,
+                        spatial: true,
+                        near: 8.0,
+                        far: 20.0,
+                        reverb_send: 1.0,
+                    },
+                )
+                .unwrap();
+            let snapshot = extract_scene_audio(&scene, 1).unwrap();
+            let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+            runtime
+                .synchronize(&snapshot, |_| Ok(impulse.clone()))
+                .unwrap();
+            (runtime, owner)
+        };
+        let first_nonzero = |frames: &[[f32; 2]], channel: usize| -> Option<usize> {
+            frames.iter().position(|frame| frame[channel] != 0.0)
+        };
+        let fractional_delay = |itd: f32| -> f32 {
+            let raw = (itd.abs() * 48_000.0)
+                .min((voxy_audio::MAX_INTERAURAL_DELAY_SECONDS * 48_000.0).round());
+            let nearest = raw.round();
+            if (raw - nearest).abs() <= 1e-4 {
+                nearest
+            } else {
+                raw
+            }
+        };
+        let right_front = Vec3::new(5.0, 0.0, -5.0);
+        let left_front = Vec3::new(-5.0, 0.0, -5.0);
+        // Source front-right: azimuth +pi/4, strength 0.5, positive fractional
+        // ITD; right gain > left, the near right ear leads untouched on frame 0,
+        // and the far left ear is delayed (floor/ceil taps) and head-shadow
+        // filtered, so its first nonzero sample is at floor(delay).
+        let (mut runtime, owner) = fixture(right_front, AudioListener::default());
+        let itd = runtime.source_itd(owner).unwrap();
+        let expected_itd =
+            crate::source_itd_seconds([0.0; 3], [1.0, 0.0, 0.0], [5.0, 0.0, -5.0], 20.0);
+        assert_eq!(itd.to_bits(), expected_itd.to_bits());
+        assert!(itd > 0.0);
+        let delay = fractional_delay(itd);
+        let base = delay.floor() as usize;
+        assert!(base > 0);
+        let head_shadow = runtime.source_head_shadow(owner).unwrap();
+        assert!((head_shadow - 0.5).abs() < 1e-6);
+        assert_eq!(
+            head_shadow.to_bits(),
+            crate::source_head_shadow_strength([0.0; 3], [1.0, 0.0, 0.0], [5.0, 0.0, -5.0])
+                .to_bits()
+        );
+        let gains =
+            voxy_audio::spatial_gains([0.0; 3], [1.0, 0.0, 0.0], [5.0, 0.0, -5.0], 8.0, 20.0)
+                .unwrap();
+        assert!(
+            gains[1] > gains[0],
+            "spatial_gains right gain must exceed left"
+        );
+        let mut out = vec![[0.0; 2]; 64];
+        runtime.render(&mut out);
+        let far_alpha = {
+            let cutoff = voxy_audio::head_shadow_cutoff_hz(head_shadow).min(48_000.0 * 0.45);
+            let omega = 2.0 * std::f64::consts::PI * f64::from(cutoff) / 48_000.0;
+            1.0 - (-omega).exp()
+        };
+        assert_eq!(first_nonzero(&out, 1), Some(0));
+        assert_eq!(first_nonzero(&out, 0), Some(base));
+        assert!(delay.fract() > 0.0);
+        assert!((out[0][1] - 0.75 * gains[1]).abs() < 1e-6);
+        assert!(out[1..].iter().all(|frame| frame[1] == 0.0));
+        assert!(out[..base].iter().all(|frame| frame[0] == 0.0));
+        let far_input_at_base = (1.0 - delay.fract()) * 0.75;
+        let expected_far = ((far_alpha * f64::from(far_input_at_base)) as f32) * gains[0];
+        assert!((out[base][0] - expected_far).abs() < 1e-6);
+        // Source front-left mirrors it: negative fractional ITD, left gain >
+        // right, near left ear leads untouched and far right is delayed/filtered.
+        let (mut runtime, owner) = fixture(left_front, AudioListener::default());
+        let itd = runtime.source_itd(owner).unwrap();
+        assert!(itd < 0.0);
+        let delay = fractional_delay(itd);
+        let base = delay.floor() as usize;
+        assert_eq!(
+            runtime.source_head_shadow(owner).unwrap().to_bits(),
+            head_shadow.to_bits()
+        );
+        let gains =
+            voxy_audio::spatial_gains([0.0; 3], [1.0, 0.0, 0.0], [-5.0, 0.0, -5.0], 8.0, 20.0)
+                .unwrap();
+        assert!(gains[0] > gains[1]);
+        let mut out = vec![[0.0; 2]; 64];
+        runtime.render(&mut out);
+        assert_eq!(first_nonzero(&out, 0), Some(0));
+        assert_eq!(first_nonzero(&out, 1), Some(base));
+        assert!((out[0][0] - 0.75 * gains[0]).abs() < 1e-6);
+        assert!(out[1..].iter().all(|frame| frame[0] == 0.0));
+        assert!(out[..base].iter().all(|frame| frame[1] == 0.0));
+        let expected_far = ((far_alpha * f64::from(far_input_at_base)) as f32) * gains[1];
+        assert!((out[base][1] - expected_far).abs() < 1e-6);
+        // Front, back and coincident sources have azimuth 0, exact zero ITD and
+        // arrive at both ears on frame 0 (no delay, equal-power pan).
+        for position in [
+            Vec3::new(0.0, 0.0, -5.0),
+            Vec3::new(0.0, 0.0, 5.0),
+            Vec3::ZERO,
+        ] {
+            let (mut runtime, owner) = fixture(position, AudioListener::default());
+            assert_eq!(runtime.source_itd(owner), Some(0.0));
+            assert_eq!(runtime.source_head_shadow(owner), Some(0.0));
+            assert_eq!(
+                runtime.source_itd(owner).unwrap().to_bits(),
+                0.0_f32.to_bits()
+            );
+            let mut out = vec![[0.0; 2]; 64];
+            runtime.render(&mut out);
+            assert_eq!(first_nonzero(&out, 0), Some(0));
+            assert_eq!(first_nonzero(&out, 1), Some(0));
+            assert_eq!(out[0][0], out[0][1]);
+            assert!(out[1..].iter().all(|frame| *frame == [0.0; 2]));
+        }
+        // Listener atmosphere changes Woodworth's speed of sound without a
+        // restart while head-shadow strength stays geometry-derived (0.5):
+        // 60 degC shortens the 45-degree delay (floor 18 -> 17) and -50 degC
+        // lengthens it (floor 18 -> 20).
+        for (temperature, expected_base) in [(60.0_f32, 17_usize), (-50.0, 20)] {
+            let atmosphere = AudioListener {
+                temperature_c: temperature,
+                ..AudioListener::default()
+            };
+            let (mut runtime, owner) = fixture(right_front, atmosphere);
+            let itd = runtime.source_itd(owner).unwrap();
+            let expected =
+                crate::source_itd_seconds([0.0; 3], [1.0, 0.0, 0.0], [5.0, 0.0, -5.0], temperature);
+            assert_eq!(itd.to_bits(), expected.to_bits());
+            assert_eq!(fractional_delay(itd).floor() as usize, expected_base);
+            assert_eq!(runtime.source_head_shadow(owner), Some(0.5));
+            let mut out = vec![[0.0; 2]; 64];
+            runtime.render(&mut out);
+            assert_eq!(first_nonzero(&out, 1), Some(0));
+            assert_eq!(first_nonzero(&out, 0), Some(expected_base));
+        }
+    }
+    #[test]
+    fn head_shadow_runtime_attenuates_far_hf_monotonically_with_azimuth() {
+        let clip = spatial_sine_clip(9_000.0, 4_800);
+        let fixture = |angle_degrees: f32| -> (SceneAudioRuntime, NodeId) {
+            let radians = angle_degrees.to_radians();
+            let position = Vec3::new(radians.sin() * 10.0, 0.0, -radians.cos() * 10.0);
+            let mut scene = SceneGraph::new(2);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(listener, AudioListener::default())
+                .unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: position,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 1.0,
+                        looping: true,
+                        spatial: true,
+                        // Distance 10 m equals `near`, so air absorption is
+                        // bypassed and only pan + head shadow shape the ears.
+                        near: 10.0,
+                        far: 20.0,
+                        reverb_send: 1.0,
+                    },
+                )
+                .unwrap();
+            let snapshot = extract_scene_audio(&scene, 1).unwrap();
+            let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+            runtime
+                .synchronize(&snapshot, |_| Ok(clip.clone()))
+                .unwrap();
+            (runtime, owner)
+        };
+        let mut previous_far = f32::INFINITY;
+        let mut previous_strength = -1.0_f32;
+        for angle_degrees in [0.0_f32, 15.0, 30.0, 45.0, 60.0, 75.0] {
+            let (mut runtime, owner) = fixture(angle_degrees);
+            let radians = angle_degrees.to_radians();
+            let expected_strength = crate::source_head_shadow_strength(
+                [0.0; 3],
+                [1.0, 0.0, 0.0],
+                [radians.sin() * 10.0, 0.0, -radians.cos() * 10.0],
+            );
+            let strength = runtime.source_head_shadow(owner).unwrap();
+            assert_eq!(strength.to_bits(), expected_strength.to_bits());
+            assert!(
+                strength > previous_strength,
+                "strength must rise with azimuth: {angle_degrees} deg: {strength}"
+            );
+            assert!((strength - angle_degrees / 90.0).abs() < 1e-5);
+            let mut out = vec![[0.0; 2]; 4_800];
+            runtime.render(&mut out);
+            let far = channel_rms(&out[2_400..], 0);
+            let near = channel_rms(&out[2_400..], 1);
+            assert!(
+                far < previous_far,
+                "far 9 kHz RMS must fall with azimuth: {angle_degrees} deg: {far} !< {previous_far}"
+            );
+            if angle_degrees == 0.0 {
+                // Center: zero strength, equal-power pan, no head shadow.
+                assert_eq!(strength, 0.0);
+                assert!((far - near).abs() < 1e-5, "{far} vs {near}");
+            } else {
+                assert!(
+                    far < near,
+                    "far ear must be quieter than near: {far} vs {near}"
+                );
+            }
+            previous_far = far;
+            previous_strength = strength;
+        }
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers source crossing, atmosphere retune, local spatial/range overrides, removal/readd and cursor preservation"
+    )]
+    fn itd_runtime_crossing_and_local_overrides_without_restart() {
+        let clip = spatial_sine_clip(440.0, 4_800);
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let source = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 1.0,
+            looping: true,
+            spatial: true,
+            near: 8.0,
+            far: 20.0,
+            reverb_send: 1.0,
+        };
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(5.0, 0.0, -5.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(owner, source.clone()).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let itd_right = runtime.source_itd(owner).unwrap();
+        assert!(itd_right > 0.0);
+        let head_shadow_right = runtime.source_head_shadow(owner).unwrap();
+        assert_eq!(
+            head_shadow_right.to_bits(),
+            crate::source_head_shadow_strength([0.0; 3], [1.0, 0.0, 0.0], [5.0, 0.0, -5.0])
+                .to_bits()
+        );
+        assert!((head_shadow_right - 0.5).abs() < 1e-6);
+        runtime.render(&mut [[0.0; 2]; 240]);
+        let time = runtime.source_time(owner).unwrap();
+        let sync = |runtime: &mut SceneAudioRuntime, scene: &SceneGraph| {
+            runtime
+                .synchronize(&extract_scene_audio(scene, 1).unwrap(), |_| {
+                    panic!("ITD geometry/atmosphere changes must not restart voices")
+                })
+                .unwrap();
+        };
+        // Narrower lateral angle lowers head-shadow strength (no restart/cursor loss).
+        move_audio_node(&mut scene, owner, Vec3::new(5.0, 0.0, -10.0));
+        sync(&mut runtime, &scene);
+        let narrowed = runtime.source_head_shadow(owner).unwrap();
+        assert_eq!(
+            narrowed.to_bits(),
+            crate::source_head_shadow_strength([0.0; 3], [1.0, 0.0, 0.0], [5.0, 0.0, -10.0])
+                .to_bits()
+        );
+        assert!(narrowed < head_shadow_right && narrowed > 0.2);
+        assert_eq!(runtime.source_time(owner), Some(time));
+        runtime.render(&mut [[0.0; 2]; 120]);
+        let time = runtime.source_time(owner).unwrap();
+        // Right -> front (center) -> left crossing without restart or cursor loss.
+        move_audio_node(&mut scene, owner, Vec3::new(0.0, 0.0, -5.0));
+        sync(&mut runtime, &scene);
+        assert_eq!(runtime.source_itd(owner), Some(0.0));
+        assert_eq!(runtime.source_head_shadow(owner), Some(0.0));
+        assert_eq!(runtime.source_head_shadow(owner), Some(0.0));
+        assert_eq!(runtime.source_time(owner), Some(time));
+        runtime.render(&mut [[0.0; 2]; 120]);
+        let time = runtime.source_time(owner).unwrap();
+        assert!(time > 0.0);
+        move_audio_node(&mut scene, owner, Vec3::new(-5.0, 0.0, -5.0));
+        sync(&mut runtime, &scene);
+        let itd_left = runtime.source_itd(owner).unwrap();
+        assert!(itd_left < 0.0);
+        assert_eq!(
+            runtime.source_head_shadow(owner).unwrap().to_bits(),
+            head_shadow_right.to_bits()
+        );
+        assert_eq!(runtime.source_time(owner), Some(time));
+        runtime.render(&mut [[0.0; 2]; 120]);
+        let time = runtime.source_time(owner).unwrap();
+        // Hot atmosphere shrinks ITD magnitude without restarting.
+        scene
+            .insert_component(
+                listener,
+                AudioListener {
+                    temperature_c: 60.0,
+                    ..AudioListener::default()
+                },
+            )
+            .unwrap();
+        sync(&mut runtime, &scene);
+        let hot_left = runtime.source_itd(owner).unwrap();
+        assert!(hot_left < 0.0 && hot_left.abs() < itd_left.abs());
+        assert_eq!(
+            hot_left.to_bits(),
+            crate::source_itd_seconds([0.0; 3], [1.0, 0.0, 0.0], [-5.0, 0.0, -5.0], 60.0).to_bits()
+        );
+        // Head shadow is geometry-only: atmosphere retune leaves it unchanged.
+        assert_eq!(
+            runtime.source_head_shadow(owner).unwrap().to_bits(),
+            head_shadow_right.to_bits()
+        );
+        assert_eq!(runtime.source_time(owner), Some(time));
+        // Local spatial override clears/re-derives ITD; range changes leave it
+        // unchanged; neither restarts the voice or moves the cursor.
+        assert!(runtime.set_source_spatial(owner, false).unwrap());
+        assert_eq!(runtime.source_itd(owner), Some(0.0));
+        assert_eq!(runtime.source_head_shadow(owner), Some(0.0));
+        assert_eq!(runtime.source_time(owner), Some(time));
+        assert!(runtime.set_source_spatial(owner, true).unwrap());
+        assert_eq!(
+            runtime.source_itd(owner).unwrap().to_bits(),
+            hot_left.to_bits()
+        );
+        assert_eq!(
+            runtime.source_head_shadow(owner).unwrap().to_bits(),
+            head_shadow_right.to_bits()
+        );
+        assert_eq!(runtime.source_time(owner), Some(time));
+        assert!(runtime.set_source_range(owner, 8.0, 20.0).unwrap());
+        assert_eq!(
+            runtime.source_itd(owner).unwrap().to_bits(),
+            hot_left.to_bits()
+        );
+        assert_eq!(
+            runtime.source_head_shadow(owner).unwrap().to_bits(),
+            head_shadow_right.to_bits()
+        );
+        assert_eq!(runtime.source_time(owner), Some(time));
+        assert!(runtime.set_source_range(owner, 1.0, 20.0).unwrap());
+        assert_eq!(
+            runtime.source_itd(owner).unwrap().to_bits(),
+            hot_left.to_bits()
+        );
+        assert_eq!(
+            runtime.source_head_shadow(owner).unwrap().to_bits(),
+            head_shadow_right.to_bits()
+        );
+        assert_eq!(runtime.source_time(owner), Some(time));
+        runtime.render(&mut [[0.0; 2]; 120]);
+        let time = runtime.source_time(owner).unwrap();
+        // Remove/readd derives ITD for the new voice and cursor position.
+        scene.remove_component::<AudioSource>(owner).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                panic!("removal must not resolve a clip")
+            })
+            .unwrap();
+        assert_eq!(runtime.source_itd(owner), None);
+        assert_eq!(runtime.source_head_shadow(owner), None);
+        move_audio_node(&mut scene, owner, Vec3::new(5.0, 0.0, -5.0));
+        scene.insert_component(owner, source).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let readded = runtime.source_itd(owner).unwrap();
+        assert!(readded > 0.0);
+        assert_eq!(
+            readded.to_bits(),
+            crate::source_itd_seconds([0.0; 3], [1.0, 0.0, 0.0], [5.0, 0.0, -5.0], 60.0).to_bits()
+        );
+        assert_eq!(
+            runtime.source_head_shadow(owner).unwrap().to_bits(),
+            head_shadow_right.to_bits()
+        );
+        assert!(runtime.source_time(owner).unwrap() < time);
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers non-spatial and listenerless zero ITD, zero delay memory/checkpoint wire, and listener add"
+    )]
+    fn itd_non_spatial_listenerless_and_legacy_zero() {
+        let impulse = {
+            let mut frames = vec![[0.0; 2]; 32];
+            frames[0] = [0.75, 0.75];
+            Clip::new(48_000, frames).unwrap()
+        };
+        // Non-spatial source at an off-axis position: exact zero ITD and no
+        // delay memory, with the impulse at both ears on frame 0.
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(5.0, 0.0, -5.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: false,
+                    near: 1.0,
+                    far: 20.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(impulse.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime.source_itd(owner), Some(0.0));
+        let mut out = vec![[0.0; 2]; 32];
+        runtime.render(&mut out);
+        assert_eq!(out[0], [0.75, 0.75]);
+        assert!(out[1..].iter().all(|frame| *frame == [0.0; 2]));
+        let saved = runtime
+            .checkpoint(
+                |node| (node == owner).then(|| voxy_scene::ObjectId("source".into())),
+                |_| Some("tone".into()),
+                65_536,
+            )
+            .unwrap()
+            .to_json(65_536)
+            .unwrap();
+        let wire: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(wire["mixer"]["voices"][0]["itd"], 0);
+        assert!(wire["mixer"]["voices"][0].get("itd_delay").is_none());
+        assert_eq!(wire["mixer"]["voices"][0]["head_shadow"], 0);
+        assert!(wire["mixer"]["voices"][0].get("head_shadow_side").is_none());
+        assert!(
+            wire["mixer"]["voices"][0]
+                .get("head_shadow_state")
+                .is_none()
+        );
+        // Spatial source without a listener: paused, zero ITD, no delay memory;
+        // adding the listener derives ITD and plays.
+        let mut scene = SceneGraph::new(2);
+        let source = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(5.0, 0.0, -5.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                source,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: false,
+                    spatial: true,
+                    near: 8.0,
+                    far: 20.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(impulse.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime.source_itd(source), Some(0.0));
+        assert_eq!(runtime.source_head_shadow(source), Some(0.0));
+        let mut silent = vec![[1.0; 2]; 8];
+        runtime.render(&mut silent);
+        assert!(silent.iter().all(|frame| *frame == [0.0; 2]));
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                panic!("adding a listener must not restart the paused voice")
+            })
+            .unwrap();
+        let itd = runtime.source_itd(source).unwrap();
+        assert!(itd > 0.0);
+        assert_eq!(
+            runtime.source_head_shadow(source).unwrap().to_bits(),
+            crate::source_head_shadow_strength([0.0; 3], [1.0, 0.0, 0.0], [5.0, 0.0, -5.0])
+                .to_bits()
+        );
+        let mut out = vec![[0.0; 2]; 32];
+        runtime.render(&mut out);
+        assert!(out.iter().flatten().any(|sample| *sample != 0.0));
+    }
+    #[test]
+    fn directional_cone_runtime_gain_follows_inner_outer_and_smoothstep() {
+        let impulse = Clip::new(48_000, vec![[0.5; 2]]).unwrap();
+        let cone = AudioCone {
+            inner_cone_degrees: 30.0,
+            outer_cone_degrees: 90.0,
+            outer_gain: 0.25,
+        };
+        for (angle, expected) in [
+            (0.0, 1.0),
+            (30.0, 1.0),
+            (60.0, 0.625),
+            (90.0, 0.25),
+            (120.0, 0.25),
+        ] {
+            let (mut wet, owner) = cone_fixture(
+                angle,
+                Some(cone),
+                true,
+                true,
+                false,
+                None,
+                impulse.clone(),
+                false,
+            );
+            let (mut dry, _) =
+                cone_fixture(angle, None, true, true, false, None, impulse.clone(), false);
+            assert!(
+                (wet.source_cone_gain(owner).unwrap() - expected).abs() < 1e-5,
+                "{angle}"
+            );
+            let mut wet_out = [[0.0; 2]; 16];
+            let mut dry_out = [[0.0; 2]; 16];
+            wet.render(&mut wet_out);
+            dry.render(&mut dry_out);
+            let left_ratio = wet_out[0][0] / dry_out[0][0];
+            assert!(
+                (left_ratio - expected).abs() < 1e-4,
+                "{angle}: {left_ratio}"
+            );
+            if dry_out[0][1].abs() > 1e-9 {
+                let right_ratio = wet_out[0][1] / dry_out[0][1];
+                assert!(
+                    (right_ratio - left_ratio).abs() < 1e-4,
+                    "{angle}: {right_ratio} vs {left_ratio}"
+                );
+            }
+        }
+        let full = AudioCone {
+            inner_cone_degrees: 30.0,
+            outer_cone_degrees: 360.0,
+            outer_gain: 0.25,
+        };
+        let (mut wet, owner) = cone_fixture(
+            180.0,
+            Some(full),
+            true,
+            true,
+            false,
+            None,
+            impulse.clone(),
+            false,
+        );
+        let (mut dry, _) = cone_fixture(180.0, None, true, true, false, None, impulse, false);
+        assert_eq!(wet.source_cone_gain(owner), Some(1.0));
+        let mut wet_out = [[0.0; 2]; 16];
+        let mut dry_out = [[0.0; 2]; 16];
+        wet.render(&mut wet_out);
+        dry.render(&mut dry_out);
+        assert_eq!(wet_out, dry_out);
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "combines cone, occlusion, air low-pass and reverb routing in one fixture"
+    )]
+    fn directional_cone_combines_with_occlusion_air_lowpass_and_reverb() {
+        let impulse = Clip::new(48_000, vec![[0.5; 2]]).unwrap();
+        let cone = AudioCone {
+            inner_cone_degrees: 30.0,
+            outer_cone_degrees: 90.0,
+            outer_gain: 0.25,
+        };
+        let expected_cone = 0.625_f32;
+        let (mut clear, clear_owner) =
+            cone_fixture(60.0, None, true, true, false, None, impulse.clone(), false);
+        let (mut clear_coned, clear_coned_owner) = cone_fixture(
+            60.0,
+            Some(cone),
+            true,
+            true,
+            false,
+            None,
+            impulse.clone(),
+            false,
+        );
+        let (mut occluded, occluded_owner) =
+            cone_fixture(60.0, None, true, true, true, None, impulse.clone(), false);
+        let (mut coned, coned_owner) = cone_fixture(
+            60.0,
+            Some(cone),
+            true,
+            true,
+            true,
+            None,
+            impulse.clone(),
+            false,
+        );
+        let reverb = AudioReverb {
+            room_size: [6.0, 3.0, 5.0],
+            absorption: 0.4,
+            wet: 0.5,
+            damping: 0.0,
+            pre_delay: 0.0,
+            falloff: 0.0,
+        };
+        let (mut reverbed, reverbed_owner) = cone_fixture(
+            60.0,
+            Some(cone),
+            true,
+            true,
+            true,
+            Some(reverb),
+            impulse,
+            false,
+        );
+        assert_eq!(clear.source_occlusion(clear_owner), Some(1.0));
+        assert_eq!(clear_coned.source_occlusion(clear_coned_owner), Some(1.0));
+        assert_eq!(occluded.source_occlusion(occluded_owner), Some(0.5));
+        assert_eq!(coned.source_occlusion(coned_owner), Some(0.5));
+        assert_eq!(reverbed.source_occlusion(reverbed_owner), Some(0.5));
+        assert!(
+            (clear_coned.source_cone_gain(clear_coned_owner).unwrap() - expected_cone).abs() < 1e-5
+        );
+        assert!((coned.source_cone_gain(coned_owner).unwrap() - expected_cone).abs() < 1e-5);
+        assert!((reverbed.source_cone_gain(reverbed_owner).unwrap() - expected_cone).abs() < 1e-5);
+        // Cone never changes the occlusion/air low-pass; occlusion does.
+        assert_eq!(
+            clear.source_lowpass(clear_owner),
+            clear_coned.source_lowpass(clear_coned_owner)
+        );
+        assert_eq!(
+            occluded.source_lowpass(occluded_owner),
+            coned.source_lowpass(coned_owner)
+        );
+        assert_eq!(
+            coned.source_lowpass(coned_owner),
+            reverbed.source_lowpass(reverbed_owner)
+        );
+        let clear_cutoff = clear.source_lowpass(clear_owner).unwrap();
+        let occluded_cutoff = coned.source_lowpass(coned_owner).unwrap();
+        assert!(
+            occluded_cutoff < clear_cutoff,
+            "{occluded_cutoff} !< {clear_cutoff}"
+        );
+        // The source at the origin is on the +60-degree listener's left
+        // (lateral delta is negative), so the left ear leads at frame 0 and the
+        // ITD-delayed right ear carries the same impulse at the rounded
+        // Woodworth delay (captured before the one-shot voice finishes).
+        let itd = clear.source_itd(clear_owner).unwrap();
+        assert!(itd < 0.0);
+        let delayed_right = (itd.abs() * 48_000.0).round() as usize;
+        assert!(delayed_right > 0);
+        let mut clear_out = vec![[0.0; 2]; 4_800];
+        let mut clear_coned_out = vec![[0.0; 2]; 4_800];
+        let mut occluded_out = vec![[0.0; 2]; 4_800];
+        let mut coned_out = vec![[0.0; 2]; 4_800];
+        let mut reverbed_out = vec![[0.0; 2]; 4_800];
+        clear.render(&mut clear_out);
+        clear_coned.render(&mut clear_coned_out);
+        occluded.render(&mut occluded_out);
+        coned.render(&mut coned_out);
+        reverbed.render(&mut reverbed_out);
+        // Pan and cone/occlusion scaling are preserved on both ears at their
+        // arrival frames.
+        let clear_left = clear_out[0][0];
+        let clear_right = clear_out[delayed_right][1];
+        assert_eq!(clear_out[0][1], 0.0);
+        assert_eq!(clear_out[delayed_right][0], 0.0);
+        assert!(clear_left.abs() > 1e-6 && clear_right.abs() > 1e-6);
+        assert!((clear_coned_out[0][0] / clear_left - expected_cone).abs() < 1e-4);
+        assert!((clear_coned_out[delayed_right][1] / clear_right - expected_cone).abs() < 1e-4);
+        assert!((coned_out[0][0] / occluded_out[0][0] - expected_cone).abs() < 1e-4);
+        assert!(
+            (coned_out[delayed_right][1] / occluded_out[delayed_right][1] - expected_cone).abs()
+                < 1e-4
+        );
+        // Reverb is post-mix: the dry first frame equals the no-reverb cone path,
+        // while the wet tail appears after the impulse.
+        assert_eq!(reverbed_out[0], coned_out[0]);
+        assert_eq!(reverbed.reverb(), Some(reverb.settings().unwrap()));
+        let dry_tail = channel_rms(&coned_out[100..], 0) + channel_rms(&coned_out[100..], 1);
+        let wet_tail = channel_rms(&reverbed_out[100..], 0) + channel_rms(&reverbed_out[100..], 1);
+        assert!(dry_tail < 1e-3, "{dry_tail}");
+        assert!(wet_tail > dry_tail * 10.0, "{wet_tail} vs {dry_tail}");
+        assert!(wet_tail > 1e-5, "{wet_tail}");
+    }
+    #[test]
+    fn directional_cone_reapplies_on_local_spatial_and_range_overrides() {
+        let clip = spatial_sine_clip(440.0, 4_800);
+        let cone = AudioCone {
+            inner_cone_degrees: 30.0,
+            outer_cone_degrees: 90.0,
+            outer_gain: 0.25,
+        };
+        let (mut runtime, owner) =
+            cone_fixture(180.0, Some(cone), true, true, false, None, clip, true);
+        assert!((runtime.source_cone_gain(owner).unwrap() - 0.25).abs() < 1e-5);
+        let mut output = vec![[0.0; 2]; 240];
+        runtime.render(&mut output);
+        let time = runtime.source_time(owner).unwrap();
+        assert!(output.iter().flatten().any(|sample| sample.abs() > 1e-4));
+        assert!(runtime.set_source_spatial(owner, false).unwrap());
+        assert_eq!(runtime.source_cone_gain(owner), Some(1.0));
+        assert_eq!(runtime.source_spatial(owner), Some(false));
+        runtime.render(&mut output);
+        assert!(runtime.set_source_spatial(owner, true).unwrap());
+        assert!((runtime.source_cone_gain(owner).unwrap() - 0.25).abs() < 1e-5);
+        assert!(runtime.source_time(owner).unwrap() > time);
+        assert!(runtime.set_source_range(owner, 2.0, 10.0).unwrap());
+        assert_eq!(runtime.source_range(owner), Some((2.0, 10.0)));
+        assert!((runtime.source_cone_gain(owner).unwrap() - 0.25).abs() < 1e-5);
+        runtime.render(&mut output);
+        assert!(runtime.source_time(owner).unwrap() > time);
+    }
+    #[test]
+    fn directional_cone_ignores_non_spatial_and_listenerless_sources() {
+        let impulse = Clip::new(48_000, vec![[0.5; 2]]).unwrap();
+        let cone = AudioCone {
+            inner_cone_degrees: 30.0,
+            outer_cone_degrees: 90.0,
+            outer_gain: 0.25,
+        };
+        let (mut non_spatial, owner) = cone_fixture(
+            180.0,
+            Some(cone),
+            false,
+            true,
+            false,
+            None,
+            impulse.clone(),
+            false,
+        );
+        let (mut non_spatial_control, _) = cone_fixture(
+            180.0,
+            None,
+            false,
+            true,
+            false,
+            None,
+            impulse.clone(),
+            false,
+        );
+        assert_eq!(non_spatial.source_cone_gain(owner), Some(1.0));
+        let mut a = [[0.0; 2]; 16];
+        let mut b = [[0.0; 2]; 16];
+        non_spatial.render(&mut a);
+        non_spatial_control.render(&mut b);
+        assert_eq!(a, b);
+        let (mut listenerless, owner) = cone_fixture(
+            180.0,
+            Some(cone),
+            true,
+            false,
+            false,
+            None,
+            impulse.clone(),
+            true,
+        );
+        let (mut listenerless_control, _) =
+            cone_fixture(180.0, None, true, false, false, None, impulse, true);
+        assert_eq!(listenerless.source_cone_gain(owner), Some(1.0));
+        let mut a = [[0.0; 2]; 16];
+        let mut b = [[0.0; 2]; 16];
+        listenerless.render(&mut a);
+        listenerless_control.render(&mut b);
+        assert_eq!(a, b);
+    }
+    #[test]
+    fn directional_cone_invalid_forward_falls_back_and_invalid_cone_rejects() {
+        let mut scene = SceneGraph::new(3);
+        let listener = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(0.0, 0.0, 2.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let source = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                source,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: true,
+                    near: 1.0,
+                    far: 10.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let cone = AudioCone {
+            inner_cone_degrees: 30.0,
+            outer_cone_degrees: 90.0,
+            outer_gain: 0.25,
+        };
+        scene.insert_component(source, cone).unwrap();
+        let clip = spatial_sine_clip(440.0, 4_800);
+        let mut snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(snapshot.sources[0].cone, Some(cone));
+        assert_eq!(snapshot.sources[0].forward, Some([0.0, 0.0, -1.0]));
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert!((runtime.source_cone_gain(source).unwrap() - 0.25).abs() < 1e-5);
+        for forward in [
+            None,
+            Some([0.0, 0.0, 0.0]),
+            Some([f32::NAN, 0.0, -1.0]),
+            Some([f32::INFINITY, 0.0, 0.0]),
+        ] {
+            snapshot.sources[0].forward = forward;
+            runtime
+                .synchronize(&snapshot, |_| Ok(clip.clone()))
+                .unwrap();
+            assert_eq!(runtime.source_cone_gain(source), Some(1.0), "{forward:?}");
+        }
+        let mut output = vec![[0.0; 2]; 240];
+        runtime.render(&mut output);
+        assert!(output.iter().flatten().any(|sample| sample.abs() > 1e-4));
+        snapshot.sources[0].cone = Some(AudioCone {
+            inner_cone_degrees: 181.0,
+            outer_cone_degrees: 180.0,
+            outer_gain: 0.5,
+        });
+        assert!(
+            runtime
+                .synchronize(&snapshot, |_| Ok(clip.clone()))
+                .is_err()
+        );
+        assert_eq!(runtime.source_cone_gain(source), Some(1.0));
+    }
+    #[test]
+    fn directional_cone_and_occlusion_recompute_without_restarting_voice() {
+        let mut scene = SceneGraph::new(5);
+        let listener = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(0.0, 0.0, 2.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: true,
+                    near: 1.0,
+                    far: 10.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let cone = AudioCone {
+            inner_cone_degrees: 30.0,
+            outer_cone_degrees: 90.0,
+            outer_gain: 0.25,
+        };
+        scene.insert_component(owner, cone).unwrap();
+        let wall = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(0.0, 0.0, 1.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                wall,
+                BoxCollider {
+                    half_extents: [0.5, 0.5, 0.1],
+                },
+            )
+            .unwrap();
+        let clip = spatial_sine_clip(440.0, 4_800);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert!((runtime.source_cone_gain(owner).unwrap() - 0.25).abs() < 1e-5);
+        assert_eq!(runtime.source_occlusion(owner), Some(0.5));
+        let mut output = vec![[0.0; 2]; 240];
+        runtime.render(&mut output);
+        let time = runtime.source_time(owner).unwrap();
+        assert!(output.iter().flatten().any(|sample| sample.abs() > 1e-4));
+        scene
+            .set_local(
+                owner,
+                Transform {
+                    rotation: glam::Quat::from_rotation_y(std::f32::consts::PI),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                panic!("cone change must not restart voice")
+            })
+            .unwrap();
+        assert_eq!(runtime.source_cone_gain(owner), Some(1.0));
+        assert_eq!(runtime.source_occlusion(owner), Some(0.5));
+        assert_eq!(runtime.source_time(owner), Some(time));
+        runtime.render(&mut output);
+        scene.remove_subtree(wall).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                panic!("wall change must not restart voice")
+            })
+            .unwrap();
+        assert_eq!(runtime.source_occlusion(owner), Some(1.0));
+        assert_eq!(runtime.source_cone_gain(owner), Some(1.0));
+        assert!(runtime.source_time(owner).unwrap() > time);
+    }
+    #[test]
+    fn non_spatial_source_is_unaffected_by_walls() {
+        let clip = Clip::new(48_000, vec![[0.2, 0.4]]).unwrap();
+        let (mut runtime, owner) = walled_fixture(Vec3::X * 4.0, &[Vec3::X * 2.0], false, clip);
+        assert_eq!(runtime.source_occlusion(owner), Some(1.0));
+        assert_eq!(runtime.source_lowpass(owner), None);
+        let mut output = [[0.0; 2]; 4];
+        runtime.render(&mut output);
+        assert_eq!(output, [[0.2, 0.4]; 4]);
+    }
+    #[test]
+    fn malformed_collider_falls_back_to_unity_occlusion_in_runtime() {
+        let mut scene = SceneGraph::new(3);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 4.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: true,
+                    near: 1.0,
+                    far: 10.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let wall = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                wall,
+                BoxCollider {
+                    half_extents: [0.0, 1.0, 1.0],
+                },
+            )
+            .unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(snapshot.sources[0].occlusion_gain, 1.0);
+        let clip = Clip::new(48_000, vec![[0.25; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_occlusion(owner), Some(1.0));
+        let mut output = vec![[0.0; 2]; 128];
+        runtime.render(&mut output);
+        let attenuation = (10.0 - 4.0) / (10.0 - 1.0);
+        assert!((output[127][1] - 0.25 * attenuation).abs() < 1e-5);
+    }
+    #[test]
+    fn range_and_spatial_overrides_preserve_snapshot_occlusion() {
+        let clip = Clip::new(48_000, vec![[0.25; 2]]).unwrap();
+        let (mut runtime, owner) = walled_fixture(Vec3::X * 4.0, &[Vec3::X * 2.0], true, clip);
+        assert_eq!(runtime.source_occlusion(owner), Some(0.5));
+        let muffle = runtime.source_lowpass(owner).unwrap();
+        assert_eq!(muffle, OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ);
+        assert!(runtime.set_source_range(owner, 1.0, 5.0).unwrap());
+        assert_eq!(runtime.source_occlusion(owner), Some(0.5));
+        assert_eq!(runtime.source_lowpass(owner), Some(muffle));
+        let mut output = vec![[0.0; 2]; 128];
+        runtime.render(&mut output);
+        assert!((output[127][1] - 0.25 * 0.25 * 0.5).abs() < 1e-5);
+        assert!(runtime.set_source_spatial(owner, false).unwrap());
+        assert_eq!(runtime.source_occlusion(owner), Some(0.5));
+        assert_eq!(runtime.source_lowpass(owner), None);
+        let mut output = [[0.0; 2]; 4];
+        runtime.render(&mut output);
+        assert_eq!(output, [[0.25, 0.25]; 4]);
+        assert!(runtime.set_source_spatial(owner, true).unwrap());
+        assert_eq!(runtime.source_lowpass(owner), Some(muffle));
+        let mut output = vec![[0.0; 2]; 128];
+        runtime.render(&mut output);
+        assert!((output[127][1] - 0.25 * 0.25 * 0.5).abs() < 1e-5);
+    }
+    #[test]
+    fn snapshot_occlusion_recomputes_when_walls_change() {
+        let mut scene = SceneGraph::new(3);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 4.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: true,
+                    near: 1.0,
+                    far: 10.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let wall = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                wall,
+                BoxCollider {
+                    half_extents: [0.1, 1.0, 1.0],
+                },
+            )
+            .unwrap();
+        let clip = Clip::new(48_000, vec![[0.25; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        let attenuation = (10.0 - 4.0) / (10.0 - 1.0);
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime.source_occlusion(owner), Some(0.5));
+        assert_eq!(
+            runtime.source_lowpass(owner),
+            Some(OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ)
+        );
+        let mut with_wall = vec![[0.0; 2]; 128];
+        runtime.render(&mut with_wall);
+        assert!((with_wall[127][1] - 0.25 * attenuation * 0.5).abs() < 1e-5);
+        scene.remove_subtree(wall).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime.source_occlusion(owner), Some(1.0));
+        let air_cutoff = runtime.source_lowpass(owner).unwrap();
+        assert!(
+            (9_700.0..9_900.0).contains(&air_cutoff),
+            "air cutoff {air_cutoff}"
+        );
+        let mut without_wall = vec![[0.0; 2]; 128];
+        runtime.render(&mut without_wall);
+        assert!((without_wall[127][1] - 0.25 * attenuation).abs() < 1e-5);
+        assert!(without_wall[127][1] > with_wall[127][1] * 1.9);
+    }
+    #[test]
+    fn invalid_snapshot_occlusion_gain_is_rejected() {
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let source = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 4.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                source,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: true,
+                    near: 1.0,
+                    far: 10.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        let clip = Clip::new(48_000, vec![[0.25; 2]]).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        for invalid in [f32::NAN, f32::INFINITY, -0.1, 1.5] {
+            let mut broken = snapshot.clone();
+            broken.sources[0].occlusion_gain = invalid;
+            assert!(runtime.synchronize(&broken, |_| Ok(clip.clone())).is_err());
+        }
+        assert_eq!(runtime.source_occlusion(source), Some(1.0));
     }
 }
 

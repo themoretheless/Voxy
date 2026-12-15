@@ -1,7 +1,11 @@
 //! General scene presentation without voxel/skinning resource requirements.
 #[path = "command_buffer.rs"]
 pub mod command_buffer;
+mod display;
+pub use display::{DisplayTimestamps, LiveDisplay};
 mod temporal;
+mod timing;
+pub use timing::{FrameTimestampBatch, FrameTimestamps};
 
 pub use temporal::TemporalFrame;
 use temporal::{MotionTarget, create_motion_texture, create_temporal_color};
@@ -119,6 +123,56 @@ impl SceneSurface {
     where
         T: Into<wgpu::SurfaceTarget<'static>>,
     {
+        Self::new_with_features(
+            target,
+            width,
+            height,
+            options,
+            instance,
+            output,
+            wgpu::Features::empty(),
+        )
+        .await
+    }
+
+    /// Use the usual adapter selection but require native GPU timing for a
+    /// diagnostic run. Normal windows never request the optional feature.
+    /// # Errors
+    /// Returns initialization errors, including unsupported pass timestamps.
+    pub async fn new_with_timestamps<T>(
+        target: T,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, RendererError>
+    where
+        T: Into<wgpu::SurfaceTarget<'static>>,
+    {
+        let options = GraphicsOptions::default();
+        let instance = options.create_instance();
+        Self::new_with_features(
+            target,
+            width,
+            height,
+            options,
+            instance,
+            SurfaceOutput::Sdr,
+            wgpu::Features::TIMESTAMP_QUERY,
+        )
+        .await
+    }
+
+    async fn new_with_features<T>(
+        target: T,
+        width: u32,
+        height: u32,
+        options: GraphicsOptions,
+        instance: wgpu::Instance,
+        output: SurfaceOutput,
+        features: wgpu::Features,
+    ) -> Result<Self, RendererError>
+    where
+        T: Into<wgpu::SurfaceTarget<'static>>,
+    {
         let surface = instance
             .create_surface(target)
             .map_err(RendererError::CreateSurface)?;
@@ -136,7 +190,7 @@ impl SceneSurface {
             adapter,
             width,
             height,
-            wgpu::Features::empty(),
+            features,
             output,
             wgpu::ExperimentalFeatures::default(),
         )
@@ -548,6 +602,12 @@ impl SceneSurface {
         self.state = SurfaceState::Active;
         Ok(())
     }
+    /// Sample count used for world geometry before composition with single-sample UI.
+    #[must_use]
+    pub fn scene_sample_count(&self) -> u32 {
+        if self.msaa.is_some() { 4 } else { 1 }
+    }
+
     #[must_use]
     pub fn create_scene_renderer(&self) -> SceneRenderer {
         if self.msaa.is_some() {
@@ -742,6 +802,12 @@ impl SceneSurface {
         (self.config.width, self.config.height)
     }
 
+    /// The presentation mode selected on this surface, after any fallback.
+    #[must_use]
+    pub const fn configured_present_mode(&self) -> wgpu::PresentMode {
+        self.config.present_mode
+    }
+
     /// Presents disjoint scene views and full-window overlays in one acquisition.
     /// Geometry/textures may be shared; each view owns its camera transforms.
     /// Uses the custom-frame lifecycle: skipped acquisition encodes nothing and
@@ -754,6 +820,35 @@ impl SceneSurface {
         scene: &SceneRenderer,
         views: &[crate::SceneView<'_>],
         overlays: &[SceneDraw<'_>],
+    ) -> Result<RenderOutcome, RendererError> {
+        self.render_scene_views_timed(scene, views, overlays, None)
+    }
+
+    /// Measure from the first world pass through the last overlay, excluding
+    /// surface acquisition and transfer of the resolved timestamps.
+    /// # Errors
+    /// Reports the same encoding and surface errors as render_scene_views.
+    pub fn render_scene_views_timed(
+        &mut self,
+        scene: &SceneRenderer,
+        views: &[crate::SceneView<'_>],
+        overlays: &[SceneDraw<'_>],
+        timing: Option<FrameTimestamps<'_>>,
+    ) -> Result<RenderOutcome, RendererError> {
+        self.render_scene_views_with_shadows(scene, views, overlays, &[], timing)
+    }
+
+    /// Rasterize the active shadow maps in the same submission as the scene.
+    /// Optional GPU timing begins at the first depth pass and ends after UI.
+    /// # Errors
+    /// Reports invalid shadow draws, view attachments and surface failures.
+    pub fn render_scene_views_with_shadows(
+        &mut self,
+        scene: &SceneRenderer,
+        views: &[crate::SceneView<'_>],
+        overlays: &[SceneDraw<'_>],
+        shadows: &[crate::ShadowPass<'_>],
+        timing: Option<FrameTimestamps<'_>>,
     ) -> Result<RenderOutcome, RendererError> {
         let has_xray = views
             .iter()
@@ -796,11 +891,13 @@ impl SceneSurface {
             (None, false, self.xray_depth_view.clone())
         };
         self.render_custom(|encoder, output| {
+            let timing = crate::shadow_map::encode_shadow_passes(encoder, shadows, timing)
+                .map_err(RendererError::Scene)?;
             let (color, world_depth) = color_depth
                 .as_ref()
                 .map_or((output, &depth), |(color, depth)| (color, depth));
             scene
-                .encode_view_frame_targets(
+                .encode_view_frame_timed(
                     encoder,
                     crate::SceneViewTargets {
                         color,
@@ -812,6 +909,7 @@ impl SceneSurface {
                     wgpu::Color::BLACK,
                     views,
                     overlays,
+                    timing,
                 )
                 .map_err(RendererError::Scene)
         })
@@ -826,6 +924,20 @@ impl SceneSurface {
         views: &[crate::SceneView<'_>],
         fluids: &[(usize, &crate::ScreenSpaceFluidRenderer)],
         overlays: &[SceneDraw<'_>],
+    ) -> Result<RenderOutcome, RendererError> {
+        self.render_scene_views_with_fluids_and_shadows(scene, views, fluids, overlays, &[])
+    }
+
+    /// Render the same opaque directional sources before fluid composition.
+    /// # Errors
+    /// Rejects invalid shadow draws and incompatible optical views.
+    pub fn render_scene_views_with_fluids_and_shadows(
+        &mut self,
+        scene: &SceneRenderer,
+        views: &[crate::SceneView<'_>],
+        fluids: &[(usize, &crate::ScreenSpaceFluidRenderer)],
+        overlays: &[SceneDraw<'_>],
+        shadows: &[crate::ShadowPass<'_>],
     ) -> Result<RenderOutcome, RendererError> {
         if self.msaa.is_some()
             || fluids.iter().enumerate().any(|(i, (index, fluid))| {
@@ -853,6 +965,8 @@ impl SceneSurface {
         let xray = self.xray_depth_view.clone();
         let depth = self.depth_view.clone();
         self.render_custom(|encoder, output| {
+            crate::shadow_map::encode_shadow_passes(encoder, shadows, None)
+                .map_err(RendererError::Scene)?;
             scene
                 .encode_view_frame_with_fluids(
                     encoder,

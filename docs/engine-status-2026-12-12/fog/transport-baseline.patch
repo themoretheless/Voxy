@@ -1,0 +1,29 @@
+--- a/crates/voxy_render/src/droplet_extinction_scene.wgsl
++++ b/crates/voxy_render/src/droplet_extinction_scene.wgsl
+@@ -29,5 +29,4 @@
+ fn scene_word(i: u32) -> u32 { return words[i]; }
+ fn scene_segment_tau(start: vec3f, end: vec3f) -> f32 {
+-    if words[3] != 1u { return optical_depth_segment(start, end); }
+-    return single_cell_tau(start, end);
++    return optical_depth_segment(start, end);
+ }
+--- a/crates/voxy_render/src/scene_fog/optics.wgsl
++++ b/crates/voxy_render/src/scene_fog/optics.wgsl
+@@ -96,8 +96,7 @@
+     let shadow_distance=2.0*length(extent);
+     var prefix_tau=0.0;var scattered=0.0;
+-    // Two adjacent intervals share their endpoint and the entire light ray.
+-    var begin = entry;
+-    var shadow_a = scene_segment_tau(begin, begin + toward_light * shadow_distance);
+     for (var i=0u;i<samples;i+=1u) {
++        let begin=entry+span*(f32(i)/f32(samples));
++        let shadow_a=scene_segment_tau(begin,begin+toward_light*shadow_distance);
+         let finish=entry+span*(f32(i+1u)/f32(samples));
+         let tau = scene_segment_tau(begin, finish);
+@@ -109,6 +108,4 @@
+         scattered+=solid_visibility((begin+finish)*0.5)*tau*ratio*exp(-minimum);
+         prefix_tau+=tau;
+-        begin = finish;
+-        shadow_a = shadow_b;
+     }
+     return irradiance*(albedo*phase)*scattered;

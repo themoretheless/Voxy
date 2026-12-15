@@ -18,6 +18,39 @@ pub(super) struct GpuDraw {
     pub(super) geometry: SceneGeometry,
     pub(super) texture: Option<Arc<SceneTexture>>,
 }
+/// A tooltip must be laid out again after a resize or an observed font update,
+/// even if its owner, string and anchor are unchanged.
+#[derive(Debug)]
+pub(super) struct TooltipFrame {
+    pub(super) view: voxy_gameplay::UiTooltipView,
+    viewport: [f32; 2],
+    fonts: std::sync::Weak<voxy_assets::ImportedAsset<ui_text::UiTextPreparation>>,
+}
+
+impl PartialEq for TooltipFrame {
+    fn eq(&self, other: &Self) -> bool {
+        self.fonts.ptr_eq(&other.fonts)
+            && self.viewport == other.viewport
+            && self.view == other.view
+    }
+}
+
+/// Ties a dynamic draw list to a single font revision without retaining it.
+#[derive(Debug)]
+pub(super) struct RuntimeFrame {
+    pub(super) snapshot: SceneUiSnapshot,
+    caret: Option<(NodeId, usize, Option<(usize, usize)>)>,
+    fonts: std::sync::Weak<voxy_assets::ImportedAsset<ui_text::UiTextPreparation>>,
+}
+
+impl PartialEq for RuntimeFrame {
+    fn eq(&self, other: &Self) -> bool {
+        self.fonts.ptr_eq(&other.fonts)
+            && self.caret == other.caret
+            && self.snapshot == other.snapshot
+    }
+}
+
 #[derive(Debug, Default)]
 pub(super) struct UiLive {
     attempted: Option<SceneUiSnapshot>,
@@ -62,6 +95,36 @@ impl UiLive {
             .then_some(self.published.as_ref())
             .flatten()
     }
+    pub(super) fn runtime_frame(
+        &self,
+        input: &crate::game_ui_input::GameUiInput,
+    ) -> Option<RuntimeFrame> {
+        let layout = self.focus_snapshot()?;
+        let fonts = self.published_text.as_ref()?;
+        let snapshot = input.runtime_frame(layout)?;
+        let caret = snapshot.elements.iter().find_map(|e| {
+            let (cursor, range) = input.text_caret_state(e.owner)?;
+            Some((e.owner, cursor, range))
+        });
+        Some(RuntimeFrame {
+            snapshot,
+            caret,
+            fonts: Arc::downgrade(fonts),
+        })
+    }
+
+    pub(super) fn tooltip_frame(
+        &self,
+        view: &voxy_gameplay::UiTooltipView,
+        viewport: [f32; 2],
+    ) -> Option<TooltipFrame> {
+        Some(TooltipFrame {
+            view: view.clone(),
+            viewport,
+            fonts: Arc::downgrade(self.presented_text.as_ref()?),
+        })
+    }
+
     pub(super) fn presented_text(&self) -> Option<&ui_text::UiTextPreparation> {
         self.presented_text.as_ref().map(|text| text.value())
     }
@@ -209,7 +272,9 @@ impl UiLive {
                 }
                 let staged = (|| {
                     let prepared = completion.result.map_err(|failed| failed.error)?;
-                    let meshes = ui_draw::build(&snapshot, &prepared.value().runs)?;
+                    let mut mesh_snapshot = snapshot.clone();
+                    crate::app::ui_scrollbar::append_elements(&mut mesh_snapshot, scene);
+                    let meshes = ui_draw::build(&mesh_snapshot, &prepared.value().runs)?;
                     let candidate = stage_upload_on(renderer, device, queue, cache, &meshes)?;
                     self.sources
                         .as_mut()
@@ -281,7 +346,7 @@ fn stage_upload_on<'a>(
     cache: &'a mut super::gpu_model::ResidencyCache,
     meshes: &[ui_draw::UiDrawMesh],
 ) -> Result<PendingUpload<'a>, Box<dyn std::error::Error>> {
-    let mut candidate = cache.fork_for_upload();
+    let mut candidate = cache.fork_for_ui();
     let draws = upload_into(renderer, device, queue, &mut candidate, meshes)?;
     Ok(PendingUpload {
         target: cache,
@@ -564,12 +629,23 @@ mod accepted_text_tests {
         assert!(ui.presented_text.is_none());
         ui.frame_presented();
         assert!(Arc::ptr_eq(ui.presented_text.as_ref().unwrap(), &first));
+        let tip = voxy_gameplay::UiTooltipView {
+            owner: layout.elements[0].owner,
+            font: "interface".into(),
+            text: "Open".into(),
+            anchor: [0., 0., 10., 10.],
+        };
+        let first_tip = ui.tooltip_frame(&tip, [100.; 2]);
+        assert!(first_tip.is_some());
+        assert_ne!(first_tip, ui.tooltip_frame(&tip, [90., 100.]));
         ui.published_text = Some(second.clone());
+        assert_eq!(first_tip, ui.tooltip_frame(&tip, [100.; 2]));
         assert_eq!(ui.presented.as_ref(), Some(&layout));
         assert!(Arc::ptr_eq(ui.presented_text.as_ref().unwrap(), &first));
         assert_eq!(Arc::strong_count(&first), 2);
         ui.frame_presented();
         assert!(Arc::ptr_eq(ui.presented_text.as_ref().unwrap(), &second));
+        assert_ne!(first_tip, ui.tooltip_frame(&tip, [100.; 2]));
         assert_eq!(Arc::strong_count(&first), 1);
         assert!(ui.close().is_empty());
         assert!(ui.published_text.is_none());

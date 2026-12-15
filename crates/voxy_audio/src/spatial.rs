@@ -55,6 +55,95 @@ pub fn spatial_gains(
     ])
 }
 
+/// Angular tolerance (degrees) that keeps exact inner/outer boundary cases from
+/// slipping into interpolation because of rotation or `acos` rounding.
+const CONE_BOUNDARY_EPSILON_DEGREES: f64 = 1.0e-4;
+
+/// Directional cone gain in `[0, 1]` for a spatial source.
+///
+/// `forward` is the source's world-space facing axis (the audio scenes use the
+/// source node's local `-Z` axis; any finite nonzero vector is normalized here).
+/// The angle is measured between `forward` and the direction from
+/// `source_position` to `listener_position`:
+///
+/// - `angle <= inner_degrees` → `1.0`
+/// - `angle >= outer_degrees` → `outer_gain`
+/// - between them: smoothstep interpolation over `t = (angle - inner) / (outer - inner)`,
+///   `smooth = t²(3 - 2t)`, `gain = 1 + (outer_gain - 1) · smooth`.
+///
+/// `outer_degrees >= 360` is always a full sphere (`1.0`). Coincident positions,
+/// nonfinite or degenerate forwards, or invalid cone parameters fall back to
+/// `1.0` so invalid snapshot geometry never silences a source unexpectedly.
+#[must_use]
+pub fn directional_cone_gain(
+    source_position: [f32; 3],
+    forward: [f32; 3],
+    listener_position: [f32; 3],
+    inner_degrees: f32,
+    outer_degrees: f32,
+    outer_gain: f32,
+) -> f32 {
+    if source_position
+        .iter()
+        .chain(&forward)
+        .chain(&listener_position)
+        .any(|value| !value.is_finite())
+        || !inner_degrees.is_finite()
+        || !outer_degrees.is_finite()
+        || !outer_gain.is_finite()
+        || !(0.0..=360.0).contains(&inner_degrees)
+        || !(inner_degrees..=360.0).contains(&outer_degrees)
+        || !(0.0..=1.0).contains(&outer_gain)
+    {
+        return 1.0;
+    }
+    if outer_degrees >= 360.0 {
+        return 1.0;
+    }
+    let forward = forward.map(f64::from);
+    let forward_length = forward
+        .iter()
+        .map(|value| value * value)
+        .sum::<f64>()
+        .sqrt();
+    let direction = std::array::from_fn::<_, 3, _>(|axis| {
+        f64::from(listener_position[axis]) - f64::from(source_position[axis])
+    });
+    let distance = direction
+        .iter()
+        .map(|value| value * value)
+        .sum::<f64>()
+        .sqrt();
+    if !forward_length.is_finite()
+        || forward_length <= 1.0e-12
+        || !distance.is_finite()
+        || distance <= 1.0e-9
+    {
+        return 1.0;
+    }
+    let cosine = direction
+        .iter()
+        .zip(forward)
+        .map(|(direction, forward)| direction * forward)
+        .sum::<f64>()
+        / (distance * forward_length);
+    let angle = cosine.clamp(-1.0, 1.0).acos().to_degrees();
+    if !angle.is_finite() {
+        return 1.0;
+    }
+    let inner = f64::from(inner_degrees);
+    let outer = f64::from(outer_degrees);
+    if angle <= inner + CONE_BOUNDARY_EPSILON_DEGREES {
+        return 1.0;
+    }
+    if angle >= outer - CONE_BOUNDARY_EPSILON_DEGREES {
+        return outer_gain;
+    }
+    let t = ((angle - inner) / (outer - inner)).clamp(0.0, 1.0);
+    let smooth = t * t * (3.0 - 2.0 * t);
+    (1.0 + (f64::from(outer_gain) - 1.0) * smooth) as f32
+}
+
 /// Estimates room reverberation decay time $RT_{60}$ (in seconds) using the Eyring–Norris
 /// acoustic formula (falling back to Sabine in the low-absorption limit):
 ///
@@ -183,14 +272,74 @@ where
     Ok(10.0_f64.powf(-total_db_loss / 20.0).clamp(0.0, 1.0) as f32)
 }
 
-/// Computes the ISO 9613-1 atmospheric sound absorption coefficient $\alpha$ in $\text{dB/m}$
-/// at 1 atm standard pressure from acoustic `frequency_hz`, ambient `temp_celsius`, and
-/// `relative_humidity_pct` $\in [0, 100]$.
+/// Reference atmospheric pressure for ISO 9613-1 air absorption (kPa).
+pub const AIR_ABSORPTION_REFERENCE_PRESSURE_KPA: f32 = 101.325;
+/// Minimum authored listener temperature in °C.
+pub const ATMOSPHERE_MIN_TEMPERATURE_C: f32 = -50.0;
+/// Maximum authored listener temperature in °C.
+pub const ATMOSPHERE_MAX_TEMPERATURE_C: f32 = 60.0;
+/// Minimum authored listener relative humidity in percent.
+pub const ATMOSPHERE_MIN_HUMIDITY_PERCENT: f32 = 0.0;
+/// Maximum authored listener relative humidity in percent.
+pub const ATMOSPHERE_MAX_HUMIDITY_PERCENT: f32 = 100.0;
+/// Minimum authored listener atmospheric pressure in kPa.
+pub const ATMOSPHERE_MIN_PRESSURE_KPA: f32 = 50.0;
+/// Maximum authored listener atmospheric pressure in kPa.
+pub const ATMOSPHERE_MAX_PRESSURE_KPA: f32 = 110.0;
+
+/// Whether listener atmosphere values are finite and within the authored bounds.
 #[must_use]
-pub fn iso9613_air_absorption_db_per_m(
+pub fn atmosphere_valid(temperature_c: f32, humidity_percent: f32, pressure_kpa: f32) -> bool {
+    temperature_c.is_finite()
+        && (ATMOSPHERE_MIN_TEMPERATURE_C..=ATMOSPHERE_MAX_TEMPERATURE_C).contains(&temperature_c)
+        && humidity_percent.is_finite()
+        && (ATMOSPHERE_MIN_HUMIDITY_PERCENT..=ATMOSPHERE_MAX_HUMIDITY_PERCENT)
+            .contains(&humidity_percent)
+        && pressure_kpa.is_finite()
+        && (ATMOSPHERE_MIN_PRESSURE_KPA..=ATMOSPHERE_MAX_PRESSURE_KPA).contains(&pressure_kpa)
+}
+
+/// Head-shadow strength at ±90° azimuth (far ear maximally shadowed).
+pub const MAX_HEAD_SHADOW_STRENGTH: f32 = 1.0;
+/// Far-ear one-pole cutoff at center/front/back (`strength == 0`, bypassed).
+pub const HEAD_SHADOW_MAX_CUTOFF_HZ: f32 = 20_000.0;
+/// Far-ear one-pole cutoff at ±90° (`strength == 1`).
+pub const HEAD_SHADOW_MIN_CUTOFF_HZ: f32 = 1_500.0;
+/// Far-ear side code for a positive ITD / source on the listener's right.
+pub const HEAD_SHADOW_FAR_LEFT: u8 = 1;
+/// Far-ear side code for a negative ITD / source on the listener's left.
+pub const HEAD_SHADOW_FAR_RIGHT: u8 = 2;
+
+/// Head-shadow far-ear one-pole cutoff for `strength` in `[0, 1]`:
+/// `cutoff = 20000 + (1500 - 20000) * strength` (20 kHz at center, 1.5 kHz at
+/// ±90°). Nonfinite input returns the unshadowed 20 kHz endpoint; out-of-range
+/// finite values are clamped.
+#[must_use]
+pub fn head_shadow_cutoff_hz(strength: f32) -> f32 {
+    if !strength.is_finite() {
+        return HEAD_SHADOW_MAX_CUTOFF_HZ;
+    }
+    let strength = strength.clamp(0.0, MAX_HEAD_SHADOW_STRENGTH);
+    HEAD_SHADOW_MAX_CUTOFF_HZ + (HEAD_SHADOW_MIN_CUTOFF_HZ - HEAD_SHADOW_MAX_CUTOFF_HZ) * strength
+}
+
+/// Computes the ISO 9613-1 atmospheric sound absorption coefficient $\alpha$ in $\text{dB/m}$
+/// from acoustic `frequency_hz`, ambient `temp_celsius`, `relative_humidity_pct`
+/// $\in [0, 100]$, and local atmospheric `pressure_kpa` (50..=110 kPa), with the
+/// standard reference pressure [`AIR_ABSORPTION_REFERENCE_PRESSURE_KPA`].
+///
+/// Pressure scaling follows ISO 9613-1 Annex B: the water-vapour molar
+/// concentration is `h = h_r · (p_sat/p_ref) / (p/p_ref)`, oxygen/nitrogen
+/// relaxation frequencies scale with `p/p_ref`, and the classical absorption
+/// term scales with `p_ref/p`. At the reference pressure (101.325 kPa) the
+/// operations reduce exactly to the legacy 1-atm formula, so default conditions
+/// are bit-identical.
+#[must_use]
+pub fn iso9613_air_absorption_db_per_m_at(
     frequency_hz: f32,
     temp_celsius: f32,
     relative_humidity_pct: f32,
+    pressure_kpa: f32,
 ) -> Option<f32> {
     if !frequency_hz.is_finite()
         || frequency_hz <= 0.0
@@ -198,6 +347,8 @@ pub fn iso9613_air_absorption_db_per_m(
         || !(-60.0..=80.0).contains(&temp_celsius)
         || !relative_humidity_pct.is_finite()
         || !(0.0..=100.0).contains(&relative_humidity_pct)
+        || !pressure_kpa.is_finite()
+        || !(ATMOSPHERE_MIN_PRESSURE_KPA..=ATMOSPHERE_MAX_PRESSURE_KPA).contains(&pressure_kpa)
     {
         return None;
     }
@@ -208,16 +359,170 @@ pub fn iso9613_air_absorption_db_per_m(
     let rel_t = t_k / t_ref;
     let h_rel = f64::from(relative_humidity_pct.clamp(1.0, 100.0));
     let p_sat_ratio = 10.0_f64.powf(-6.8346 * (t_triple / t_k).powf(1.261) + 4.6151);
-    let h = h_rel * p_sat_ratio;
-    let fr_o = 24.0 + 4.04e4 * h * ((0.02 + h) / (0.391 + h));
-    let fr_n =
-        rel_t.powf(-0.5) * (9.0 + 280.0 * h * (-4.170 * (rel_t.powf(-1.0 / 3.0) - 1.0)).exp());
-    let term_classical = 1.84e-11 * rel_t.sqrt();
+    let pressure_ratio = f64::from(pressure_kpa) / f64::from(AIR_ABSORPTION_REFERENCE_PRESSURE_KPA);
+    let h = h_rel * p_sat_ratio / pressure_ratio;
+    let fr_o = pressure_ratio * (24.0 + 4.04e4 * h * ((0.02 + h) / (0.391 + h)));
+    let fr_n = pressure_ratio
+        * rel_t.powf(-0.5)
+        * (9.0 + 280.0 * h * (-4.170 * (rel_t.powf(-1.0 / 3.0) - 1.0)).exp());
+    let term_classical = 1.84e-11 / pressure_ratio * rel_t.sqrt();
     let term_o = 0.01275 * (-2239.1 / t_k).exp() / (fr_o + (f * f) / fr_o);
     let term_n = 0.1068 * (-3352.0 / t_k).exp() / (fr_n + (f * f) / fr_n);
     let alpha_db_m = 8.686 * f * f * (term_classical + rel_t.powf(-2.5) * (term_o + term_n));
     let out = alpha_db_m.max(0.0) as f32;
     out.is_finite().then_some(out)
+}
+
+/// Legacy 1-atm ISO 9613-1 absorption wrapper at
+/// [`AIR_ABSORPTION_REFERENCE_PRESSURE_KPA`] (101.325 kPa); bit-identical to
+/// [`iso9613_air_absorption_db_per_m_at`] with the reference pressure.
+#[must_use]
+pub fn iso9613_air_absorption_db_per_m(
+    frequency_hz: f32,
+    temp_celsius: f32,
+    relative_humidity_pct: f32,
+) -> Option<f32> {
+    iso9613_air_absorption_db_per_m_at(
+        frequency_hz,
+        temp_celsius,
+        relative_humidity_pct,
+        AIR_ABSORPTION_REFERENCE_PRESSURE_KPA,
+    )
+}
+
+/// Reference frequency used to anchor the air-absorption low-pass mapping.
+pub const AIR_ABSORPTION_REFERENCE_HZ: f32 = 4_000.0;
+/// Reference ambient temperature for the air-absorption low-pass mapping in °C.
+pub const AIR_ABSORPTION_REFERENCE_TEMP_C: f32 = 20.0;
+/// Reference relative humidity for the air-absorption low-pass mapping in percent.
+pub const AIR_ABSORPTION_REFERENCE_RH_PCT: f32 = 50.0;
+/// Lowest cutoff returned by [`air_absorption_lowpass_cutoff_hz`] (far-field floor).
+pub const AIR_ABSORPTION_MIN_CUTOFF_HZ: f32 = 500.0;
+/// Highest cutoff returned by [`air_absorption_lowpass_cutoff_hz`] (near-field ceiling).
+pub const AIR_ABSORPTION_MAX_CUTOFF_HZ: f32 = 20_000.0;
+/// Muffle cutoff for one blocking occlusion surface at 2400 Hz.
+pub const OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ: f32 = 2_400.0;
+/// Lower bound of the occlusion muffle cutoff at 600 Hz.
+pub const OCCLUSION_MUFFLE_FLOOR_CUTOFF_HZ: f32 = 600.0;
+
+/// Computes a distance-dependent low-pass cutoff for air absorption from
+/// ISO 9613-1 atmospheric attenuation at authored listener atmosphere
+/// (`temp_celsius`, `relative_humidity_pct`, `pressure_kpa`) anchored to 4 kHz.
+///
+/// The 4 kHz attenuation over `distance` is $A(d) = \alpha_{4\,\text{kHz}} d$ dB, where
+/// $\alpha_{4\,\text{kHz}}$ comes from [`iso9613_air_absorption_db_per_m_at`] at the
+/// listener atmosphere. The cutoff is chosen so a 2nd-order Butterworth low-pass
+/// ($|H(f)|^2 = 1 / (1 + (f/f_c)^4)$) has the same attenuation at 4 kHz:
+///
+/// $$f_c(d) = \frac{4000}{\left(10^{A(d)/10} - 1\right)^{1/4}}$$
+///
+/// The result is clamped to `[AIR_ABSORPTION_MIN_CUTOFF_HZ, AIR_ABSORPTION_MAX_CUTOFF_HZ]`
+/// (500 Hz..=20 kHz): the floor models a fully muffled far field and the ceiling
+/// bounds the near-field cutoff. Distances at or inside `near` bypass the filter
+/// (`Ok(None)`), preserving exact near-field output. The digital biquad used by the
+/// mixer approximates the continuous-time response through the usual bilinear
+/// transform, so the 4 kHz anchor is matched within transform warping error. At
+/// the reference atmosphere (20 °C, 50 %, 101.325 kPa) this is bit-identical to
+/// the historical fixed-condition mapping.
+///
+/// # Errors
+///
+/// Returns [`AudioError::InvalidSpatial`] if either position is nonfinite, `near`
+/// is nonfinite or negative, or the atmosphere is outside the authored bounds.
+pub fn air_absorption_lowpass_cutoff_hz_at(
+    listener: [f32; 3],
+    source: [f32; 3],
+    near: f32,
+    temperature_c: f32,
+    humidity_percent: f32,
+    pressure_kpa: f32,
+) -> Result<Option<f32>, AudioError> {
+    if listener.iter().chain(&source).any(|x| !x.is_finite())
+        || !near.is_finite()
+        || near < 0.0
+        || !atmosphere_valid(temperature_c, humidity_percent, pressure_kpa)
+    {
+        return Err(AudioError::InvalidSpatial);
+    }
+    let delta = std::array::from_fn::<_, 3, _>(|i| f64::from(source[i]) - f64::from(listener[i]));
+    let distance = delta.iter().map(|x| x * x).sum::<f64>().sqrt();
+    if distance <= f64::from(near) {
+        return Ok(None);
+    }
+    let Some(alpha_ref) = iso9613_air_absorption_db_per_m_at(
+        AIR_ABSORPTION_REFERENCE_HZ,
+        temperature_c,
+        humidity_percent,
+        pressure_kpa,
+    ) else {
+        return Ok(None);
+    };
+    // exp_m1 keeps small attenuations accurate instead of cancelling in 10^(A/10) - 1.
+    let ratio = (f64::from(alpha_ref) * distance * std::f64::consts::LN_10 / 10.0).exp_m1();
+    let cutoff = if ratio > 0.0 {
+        f64::from(AIR_ABSORPTION_REFERENCE_HZ) / ratio.powf(0.25)
+    } else {
+        f64::INFINITY
+    };
+    Ok(Some((cutoff as f32).clamp(
+        AIR_ABSORPTION_MIN_CUTOFF_HZ,
+        AIR_ABSORPTION_MAX_CUTOFF_HZ,
+    )))
+}
+/// Legacy fixed-condition air-absorption cutoff wrapper (20 °C, 50 % relative
+/// humidity, 101.325 kPa); bit-identical to
+/// [`air_absorption_lowpass_cutoff_hz_at`] at the reference atmosphere.
+///
+/// # Errors
+///
+/// Returns [`AudioError::InvalidSpatial`] if either position is nonfinite or
+/// `near` is nonfinite or negative.
+pub fn air_absorption_lowpass_cutoff_hz(
+    listener: [f32; 3],
+    source: [f32; 3],
+    near: f32,
+) -> Result<Option<f32>, AudioError> {
+    air_absorption_lowpass_cutoff_hz_at(
+        listener,
+        source,
+        near,
+        AIR_ABSORPTION_REFERENCE_TEMP_C,
+        AIR_ABSORPTION_REFERENCE_RH_PCT,
+        AIR_ABSORPTION_REFERENCE_PRESSURE_KPA,
+    )
+}
+
+/// Computes the occlusion muffle low-pass cutoff in Hz for a scene-static
+/// `occlusion_gain` in `[0, 1]`.
+///
+/// Scene occlusion attenuates each blocking surface by `0.5`, so `gain = 0.5^s`
+/// for `s` blocking surfaces. The muffle cutoff is 2400 Hz for one surface and
+/// halves for each additional surface, clamped to `[600 Hz, 2400 Hz]`:
+///
+/// $$f_c(g) = \operatorname{clamp}(4800 \cdot g,\ 600,\ 2400)$$
+///
+/// which yields 2400 Hz at `0.5`, 1200 Hz at `0.25`, and the 600 Hz floor from
+/// `0.125` (three surfaces) onward. A gain of exactly `1.0` (clear line of sight)
+/// returns `Ok(None)` so unoccluded near-field sources stay a bit-exact bypass;
+/// unlike air absorption, an occluded source keeps its muffle cutoff inside
+/// `near`.
+///
+/// # Errors
+///
+/// Returns [`AudioError::InvalidSpatial`] if `occlusion_gain` is nonfinite or
+/// outside `[0, 1]`.
+pub fn occlusion_muffle_cutoff_hz(occlusion_gain: f32) -> Result<Option<f32>, AudioError> {
+    if !occlusion_gain.is_finite() || !(0.0..=1.0).contains(&occlusion_gain) {
+        return Err(AudioError::InvalidSpatial);
+    }
+    if occlusion_gain == 1.0 {
+        return Ok(None);
+    }
+    let cutoff = (OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ * 2.0 * occlusion_gain).clamp(
+        OCCLUSION_MUFFLE_FLOOR_CUTOFF_HZ,
+        OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ,
+    );
+    Ok(Some(cutoff))
 }
 
 /// Computes normalized 2nd-order Butterworth low-pass biquad filter coefficients
@@ -305,5 +610,369 @@ mod tests {
         let dc_gain = (coeffs[0] + coeffs[1] + coeffs[2]) / (1.0 + coeffs[3] + coeffs[4]);
         assert!((dc_gain - 1.0).abs() < 1e-5);
         assert!(biquad_lowpass_butterworth_coeffs(25_000.0, 48_000.0).is_none());
+    }
+
+    fn magnitude_at([b0, b1, b2, a1, a2]: [f32; 5], frequency_hz: f32, rate_hz: f32) -> f32 {
+        let w = 2.0 * std::f64::consts::PI * f64::from(frequency_hz) / f64::from(rate_hz);
+        let (sin_w, cos_w) = w.sin_cos();
+        let (sin_2w, cos_2w) = (2.0 * w).sin_cos();
+        let num_re = f64::from(b0) + f64::from(b1) * cos_w + f64::from(b2) * cos_2w;
+        let num_im = -f64::from(b1) * sin_w - f64::from(b2) * sin_2w;
+        let den_re = 1.0 + f64::from(a1) * cos_w + f64::from(a2) * cos_2w;
+        let den_im = -f64::from(a1) * sin_w - f64::from(a2) * sin_2w;
+        ((num_re * num_re + num_im * num_im) / (den_re * den_re + den_im * den_im)).sqrt() as f32
+    }
+
+    #[test]
+    fn air_absorption_cutoff_bypasses_near_and_decreases_with_distance() {
+        let listener = [0.0; 3];
+        let near = 1.0;
+        assert_eq!(
+            air_absorption_lowpass_cutoff_hz(listener, listener, near),
+            Ok(None)
+        );
+        assert_eq!(
+            air_absorption_lowpass_cutoff_hz(listener, [0.5, 0.0, 0.0], near),
+            Ok(None)
+        );
+        assert_eq!(
+            air_absorption_lowpass_cutoff_hz(listener, [near, 0.0, 0.0], near),
+            Ok(None)
+        );
+        let distances = [
+            1.01, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 5000.0, 100_000.0,
+        ];
+        let mut previous = f32::INFINITY;
+        let mut saw_floor = false;
+        for distance in distances {
+            let cutoff = air_absorption_lowpass_cutoff_hz(listener, [distance, 0.0, 0.0], near)
+                .unwrap()
+                .unwrap();
+            assert!(
+                (AIR_ABSORPTION_MIN_CUTOFF_HZ..=AIR_ABSORPTION_MAX_CUTOFF_HZ).contains(&cutoff),
+                "distance {distance}: cutoff {cutoff}"
+            );
+            assert!(
+                cutoff <= previous,
+                "distance {distance}: {cutoff} > {previous}"
+            );
+            if cutoff == AIR_ABSORPTION_MIN_CUTOFF_HZ {
+                saw_floor = true;
+            } else {
+                assert!(
+                    !saw_floor,
+                    "cutoff rose after reaching the floor at {distance}"
+                );
+                assert!(
+                    cutoff < previous,
+                    "distance {distance}: {cutoff} not below {previous}"
+                );
+            }
+            previous = cutoff;
+        }
+        assert!(saw_floor);
+    }
+
+    #[test]
+    fn air_absorption_cutoff_matches_iso_reference_and_clamps() {
+        let alpha_4k = iso9613_air_absorption_db_per_m(
+            AIR_ABSORPTION_REFERENCE_HZ,
+            AIR_ABSORPTION_REFERENCE_TEMP_C,
+            AIR_ABSORPTION_REFERENCE_RH_PCT,
+        )
+        .unwrap();
+        let distance = 100.0_f32;
+        let listener = [0.0; 3];
+        let cutoff = air_absorption_lowpass_cutoff_hz(listener, [distance, 0.0, 0.0], 1.0)
+            .unwrap()
+            .unwrap();
+        // At 100 m the 4 kHz air loss is ~2.97 dB, so the Butterworth cutoff sits near 4 kHz.
+        assert!((3_900.0..4_100.0).contains(&cutoff), "cutoff {cutoff}");
+        let coeffs = biquad_lowpass_butterworth_coeffs(cutoff, 48_000.0).unwrap();
+        let gain_db = 20.0 * magnitude_at(coeffs, AIR_ABSORPTION_REFERENCE_HZ, 48_000.0).log10();
+        let expected_db = -alpha_4k * distance;
+        assert!(
+            (gain_db - expected_db).abs() < 0.05,
+            "biquad at 4 kHz {gain_db} dB vs ISO {expected_db} dB"
+        );
+
+        let floor = air_absorption_lowpass_cutoff_hz(listener, [5_000.0, 0.0, 0.0], 1.0)
+            .unwrap()
+            .unwrap();
+        assert_eq!(floor, AIR_ABSORPTION_MIN_CUTOFF_HZ);
+        let huge = air_absorption_lowpass_cutoff_hz(listener, [1.0e12, 0.0, 0.0], 1.0)
+            .unwrap()
+            .unwrap();
+        assert_eq!(huge, AIR_ABSORPTION_MIN_CUTOFF_HZ);
+        // With near = 0 any positive distance is outside the near field; a very close
+        // source clamps to the ceiling instead of returning an unbounded cutoff.
+        let ceiling = air_absorption_lowpass_cutoff_hz(listener, [0.01, 0.0, 0.0], 0.0)
+            .unwrap()
+            .unwrap();
+        assert_eq!(ceiling, AIR_ABSORPTION_MAX_CUTOFF_HZ);
+        assert_eq!(
+            air_absorption_lowpass_cutoff_hz(listener, listener, 0.0),
+            Ok(None)
+        );
+    }
+
+    #[test]
+    fn air_absorption_cutoff_rejects_nonfinite_inputs() {
+        let origin = [0.0; 3];
+        for (listener, source, near) in [
+            ([f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], 1.0),
+            (origin, [1.0, f32::INFINITY, 0.0], 1.0),
+            (origin, [2.0, 0.0, 0.0], f32::NAN),
+            (origin, [2.0, 0.0, 0.0], f32::INFINITY),
+            (origin, [2.0, 0.0, 0.0], -0.1),
+        ] {
+            assert_eq!(
+                air_absorption_lowpass_cutoff_hz(listener, source, near),
+                Err(AudioError::InvalidSpatial)
+            );
+        }
+    }
+
+    #[test]
+    fn air_absorption_atmosphere_is_default_bit_exact_and_physical() {
+        for (frequency, temperature, humidity) in [
+            (125.0_f32, 20.0_f32, 50.0_f32),
+            (1_000.0, 20.0, 50.0),
+            (4_000.0, 20.0, 50.0),
+            (8_000.0, 20.0, 50.0),
+            (4_000.0, -10.0, 20.0),
+            (4_000.0, 35.0, 80.0),
+        ] {
+            let legacy = iso9613_air_absorption_db_per_m(frequency, temperature, humidity).unwrap();
+            let explicit = iso9613_air_absorption_db_per_m_at(
+                frequency,
+                temperature,
+                humidity,
+                AIR_ABSORPTION_REFERENCE_PRESSURE_KPA,
+            )
+            .unwrap();
+            assert_eq!(legacy.to_bits(), explicit.to_bits());
+            let legacy_cutoff =
+                air_absorption_lowpass_cutoff_hz([0.0; 3], [100.0, 0.0, 0.0], 1.0).unwrap();
+            let explicit_cutoff = air_absorption_lowpass_cutoff_hz_at(
+                [0.0; 3],
+                [100.0, 0.0, 0.0],
+                1.0,
+                AIR_ABSORPTION_REFERENCE_TEMP_C,
+                AIR_ABSORPTION_REFERENCE_RH_PCT,
+                AIR_ABSORPTION_REFERENCE_PRESSURE_KPA,
+            )
+            .unwrap();
+            assert_eq!(
+                legacy_cutoff.map(f32::to_bits),
+                explicit_cutoff.map(f32::to_bits)
+            );
+        }
+        let alpha = |temperature, humidity, pressure| -> f32 {
+            iso9613_air_absorption_db_per_m_at(4_000.0, temperature, humidity, pressure).unwrap()
+        };
+        // At the 4 kHz anchor: 10 % RH dry air, 110 kPa, 0 °C and 40 °C all
+        // raise absorption versus their comparison points (temperature is
+        // non-monotonic over the full range); 90 % humidity and 80 kPa lower it.
+        assert!(alpha(20.0, 10.0, 101.325) > alpha(20.0, 50.0, 101.325));
+        assert!(alpha(20.0, 90.0, 101.325) < alpha(20.0, 50.0, 101.325));
+        assert!(alpha(0.0, 50.0, 101.325) > alpha(20.0, 50.0, 101.325));
+        assert!(alpha(40.0, 50.0, 101.325) < alpha(20.0, 50.0, 101.325));
+        // Over the full authored range these are not monotonic: absorption at
+        // 4 kHz falls toward the very cold and very humid ends, and 0 % RH is
+        // clamped to 1 % by ISO 9613-1.
+        assert!(alpha(-50.0, 50.0, 101.325) < alpha(0.0, 50.0, 101.325));
+        assert!(alpha(60.0, 50.0, 101.325) > alpha(40.0, 50.0, 101.325));
+        assert!(alpha(20.0, 0.0, 101.325) < alpha(20.0, 10.0, 101.325));
+        assert!(alpha(20.0, 50.0, 110.0) > alpha(20.0, 50.0, 101.325));
+        assert!(alpha(20.0, 50.0, 80.0) < alpha(20.0, 50.0, 101.325));
+        assert!(alpha(20.0, 50.0, 50.0) < alpha(20.0, 50.0, 101.325));
+        let cutoff = |temperature, humidity, pressure| -> f32 {
+            air_absorption_lowpass_cutoff_hz_at(
+                [0.0; 3],
+                [100.0, 0.0, 0.0],
+                1.0,
+                temperature,
+                humidity,
+                pressure,
+            )
+            .unwrap()
+            .unwrap()
+        };
+        assert!(cutoff(20.0, 10.0, 101.325) < cutoff(20.0, 50.0, 101.325));
+        assert!(cutoff(20.0, 90.0, 101.325) > cutoff(20.0, 50.0, 101.325));
+        assert!(cutoff(0.0, 50.0, 101.325) < cutoff(20.0, 50.0, 101.325));
+        assert!(cutoff(40.0, 50.0, 101.325) > cutoff(20.0, 50.0, 101.325));
+        assert!(cutoff(20.0, 50.0, 110.0) < cutoff(20.0, 50.0, 101.325));
+        assert!(cutoff(20.0, 50.0, 80.0) > cutoff(20.0, 50.0, 101.325));
+        assert!(atmosphere_valid(20.0, 50.0, 101.325));
+        assert!(atmosphere_valid(-50.0, 0.0, 50.0));
+        assert!(atmosphere_valid(60.0, 100.0, 110.0));
+        for (temperature, humidity, pressure) in [
+            (f32::NAN, 50.0, 101.325),
+            (61.0, 50.0, 101.325),
+            (-51.0, 50.0, 101.325),
+            (20.0, -1.0, 101.325),
+            (20.0, 101.0, 101.325),
+            (20.0, 50.0, 49.9),
+            (20.0, 50.0, 110.1),
+            (20.0, 50.0, f32::INFINITY),
+        ] {
+            assert!(!atmosphere_valid(temperature, humidity, pressure));
+            assert_eq!(
+                air_absorption_lowpass_cutoff_hz_at(
+                    [0.0; 3],
+                    [5.0, 0.0, 0.0],
+                    1.0,
+                    temperature,
+                    humidity,
+                    pressure,
+                ),
+                Err(AudioError::InvalidSpatial)
+            );
+        }
+        assert_eq!(
+            iso9613_air_absorption_db_per_m_at(4_000.0, 20.0, 50.0, 49.0),
+            None
+        );
+        assert_eq!(
+            iso9613_air_absorption_db_per_m_at(4_000.0, 20.0, 50.0, f32::NAN),
+            None
+        );
+    }
+
+    #[test]
+    fn occlusion_muffle_cutoff_maps_surfaces_to_bounded_cutoffs() {
+        assert_eq!(occlusion_muffle_cutoff_hz(1.0), Ok(None));
+        let one = occlusion_muffle_cutoff_hz(0.5).unwrap().unwrap();
+        let two = occlusion_muffle_cutoff_hz(0.25).unwrap().unwrap();
+        let three = occlusion_muffle_cutoff_hz(0.125).unwrap().unwrap();
+        let four = occlusion_muffle_cutoff_hz(0.0625).unwrap().unwrap();
+        assert_eq!(one, OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ);
+        assert_eq!(two, 1_200.0);
+        assert_eq!(three, OCCLUSION_MUFFLE_FLOOR_CUTOFF_HZ);
+        assert_eq!(four, OCCLUSION_MUFFLE_FLOOR_CUTOFF_HZ);
+        assert!(two < one);
+        assert!(three <= two && four <= three);
+        assert_eq!(
+            occlusion_muffle_cutoff_hz(0.0),
+            Ok(Some(OCCLUSION_MUFFLE_FLOOR_CUTOFF_HZ))
+        );
+        for gain in [0.75, 0.4, 0.3, 0.2, 0.1] {
+            let cutoff = occlusion_muffle_cutoff_hz(gain).unwrap().unwrap();
+            assert!(
+                (OCCLUSION_MUFFLE_FLOOR_CUTOFF_HZ..=OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ)
+                    .contains(&cutoff)
+            );
+        }
+        for invalid in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -0.01, 1.01] {
+            assert_eq!(
+                occlusion_muffle_cutoff_hz(invalid),
+                Err(AudioError::InvalidSpatial)
+            );
+        }
+    }
+
+    #[test]
+    fn directional_cone_gain_interpolates_and_handles_boundaries() {
+        let source = [0.0, 0.0, 0.0];
+        let forward = [0.0, 0.0, -1.0];
+        let listener_at = |degrees: f32| {
+            let radians = degrees.to_radians();
+            [radians.sin() * 2.0, 0.0, -radians.cos() * 2.0]
+        };
+        assert_eq!(
+            directional_cone_gain(source, forward, listener_at(0.0), 30.0, 90.0, 0.25),
+            1.0
+        );
+        assert_eq!(
+            directional_cone_gain(source, forward, listener_at(30.0), 30.0, 90.0, 0.25),
+            1.0
+        );
+        assert_eq!(
+            directional_cone_gain(source, forward, listener_at(90.0), 30.0, 90.0, 0.25),
+            0.25
+        );
+        assert_eq!(
+            directional_cone_gain(source, forward, listener_at(120.0), 30.0, 90.0, 0.25),
+            0.25
+        );
+        // Midpoint: t = 0.5, smoothstep = 0.5, gain = 1 + (0.25 - 1) * 0.5.
+        let midpoint = directional_cone_gain(source, forward, listener_at(60.0), 30.0, 90.0, 0.25);
+        assert!((midpoint - 0.625).abs() < 1e-5, "{midpoint}");
+        // Quarter: t = 0.25, smoothstep = 0.15625.
+        let quarter = directional_cone_gain(source, forward, listener_at(45.0), 30.0, 90.0, 0.25);
+        assert!((quarter - (1.0 - 0.75 * 0.15625)).abs() < 1e-5, "{quarter}");
+        // Outer 360° is a full sphere even directly behind the source.
+        assert_eq!(
+            directional_cone_gain(source, forward, listener_at(180.0), 30.0, 360.0, 0.1),
+            1.0
+        );
+        // Equal inner/outer is a step at the boundary.
+        assert_eq!(
+            directional_cone_gain(source, forward, listener_at(60.0), 60.0, 60.0, 0.25),
+            1.0
+        );
+        assert_eq!(
+            directional_cone_gain(source, forward, listener_at(61.0), 60.0, 60.0, 0.25),
+            0.25
+        );
+        let scaled = directional_cone_gain(
+            [0.0; 3],
+            [0.0, 0.0, -8.0],
+            listener_at(60.0),
+            30.0,
+            90.0,
+            0.25,
+        );
+        assert!((scaled - 0.625).abs() < 1e-5, "{scaled}");
+    }
+
+    #[test]
+    fn directional_cone_gain_fallbacks_are_full_sphere() {
+        let source = [0.0, 0.0, 0.0];
+        let forward = [0.0, 0.0, -1.0];
+        let listener = [2.0, 0.0, 0.0];
+        for (source, forward, listener, inner, outer, gain) in [
+            (source, [0.0; 3], listener, 0.0, 90.0, 0.0),
+            (source, [f32::NAN, 0.0, -1.0], listener, 0.0, 90.0, 0.0),
+            (source, forward, source, 0.0, 90.0, 0.0),
+            ([f32::NAN, 0.0, 0.0], forward, listener, 0.0, 90.0, 0.0),
+            (source, forward, listener, f32::NAN, 90.0, 0.0),
+            (source, forward, listener, 120.0, 60.0, 0.0),
+            (source, forward, listener, 0.0, 90.0, 1.5),
+            (source, forward, listener, 0.0, 361.0, 0.0),
+        ] {
+            assert_eq!(
+                directional_cone_gain(source, forward, listener, inner, outer, gain),
+                1.0
+            );
+        }
+    }
+
+    #[test]
+    fn head_shadow_cutoff_maps_strength_linearly_and_clamps() {
+        assert_eq!(head_shadow_cutoff_hz(0.0), HEAD_SHADOW_MAX_CUTOFF_HZ);
+        assert_eq!(head_shadow_cutoff_hz(1.0), HEAD_SHADOW_MIN_CUTOFF_HZ);
+        assert!((head_shadow_cutoff_hz(0.5) - 10_750.0).abs() < 1e-3);
+        let mut previous = f32::INFINITY;
+        for step in 0..=10 {
+            let strength = step as f32 / 10.0;
+            let cutoff = head_shadow_cutoff_hz(strength);
+            assert!(
+                cutoff < previous,
+                "strength {strength}: {cutoff} !< {previous}"
+            );
+            previous = cutoff;
+        }
+        assert_eq!(head_shadow_cutoff_hz(-1.0), HEAD_SHADOW_MAX_CUTOFF_HZ);
+        assert_eq!(head_shadow_cutoff_hz(2.0), HEAD_SHADOW_MIN_CUTOFF_HZ);
+        assert_eq!(head_shadow_cutoff_hz(f32::NAN), HEAD_SHADOW_MAX_CUTOFF_HZ);
+        assert_eq!(
+            head_shadow_cutoff_hz(f32::INFINITY),
+            HEAD_SHADOW_MAX_CUTOFF_HZ
+        );
+        assert_eq!(MAX_HEAD_SHADOW_STRENGTH, 1.0);
+        assert_eq!((HEAD_SHADOW_FAR_LEFT, HEAD_SHADOW_FAR_RIGHT), (1, 2));
     }
 }

@@ -139,6 +139,9 @@ impl WorldRayQueryJob {
         }
         Ok(self.input.clone())
     }
+    pub fn source_table_bytes(&self) -> u64 {
+        self._hierarchy.size()
+    }
     pub(crate) fn source_material_words(&self) -> &wgpu::Buffer {
         &self._hierarchy
     }

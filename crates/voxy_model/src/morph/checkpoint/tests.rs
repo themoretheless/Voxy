@@ -3,6 +3,7 @@ use crate::morph::tests::{primitive, targets};
 
 fn metadata(mut primitive: ModelPrimitive) -> ModelPrimitive {
     primitive.color = [-0., f32::from_bits(1), 0.75, 1.];
+    primitive.material = "bark".to_owned();
     primitive.base_color_texture = Some(ModelTexture {
         image: 37,
         sampling: TextureSampling {
@@ -97,9 +98,9 @@ fn malformed_headers_streams_enums_quotas_and_types_reject_without_changing_sour
     );
     let source_size = u64::from_le_bytes(record.as_bytes()[50..58].try_into().unwrap()) as usize;
     // body kind + geometry kind + geometry length + native geometry + color +
-    // texture flag/image/sampler/anisotropy/use_mips.
+    // texture flag/image/sampler/anisotropy/use_mips + material key length/bytes.
     let texture = 58 + source_size + 16;
-    let target_count = texture + 1 + 8 + 5 + 2 + 1;
+    let target_count = texture + 1 + 8 + 5 + 2 + 1 + 8 + metadata(primitive(false)).material.len();
     for (offset, replacement) in [
         (texture, vec![2]),
         (texture + 1 + 8, vec![255]),
@@ -342,4 +343,133 @@ fn imported_gltf_morph_sources_rebuild_after_original_buffers_are_dropped() {
             }
         }
     }
+}
+
+fn assert_texture_eq(left: Option<ModelTexture>, right: Option<ModelTexture>) {
+    match (left, right) {
+        (None, None) => {}
+        (Some(left), Some(right)) => {
+            assert_eq!(left.image, right.image);
+            assert_eq!(left.sampling, right.sampling);
+            assert_eq!(left.use_mips, right.use_mips);
+        }
+        _ => panic!("texture presence differs"),
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one legacy fixture covers primitive/morph restore, upgrade, tamper and mislabeled magic"
+)]
+fn legacy_pre_material_archives_restore_default_material_and_reject_tamper() {
+    let limits = MorphArchiveLimits::default();
+    let source = metadata(primitive(false));
+    let record = source.checkpoint(limits).unwrap();
+    let legacy = legacy_archive(record.as_bytes()).unwrap();
+    assert_eq!(&legacy[..8], LEGACY_MAGIC);
+    assert_eq!(&record.as_bytes()[..8], MAGIC);
+    let source_size = u64::from_le_bytes(record.as_bytes()[50..58].try_into().unwrap()) as usize;
+    // Pre-material primitive layout ends after the sampler fields: no material length/key.
+    assert_eq!(
+        legacy.len(),
+        HEADER + 1 + 1 + 8 + source_size + 16 + 1 + 8 + 5 + 2 + 1
+    );
+    assert_eq!(
+        legacy.len() + 8 + source.material.len(),
+        record.as_bytes().len()
+    );
+    let restored = ModelPrimitiveCheckpoint::from_bytes(&legacy, limits)
+        .unwrap()
+        .prepare(limits)
+        .unwrap();
+    assert_eq!(restored.material, crate::DEFAULT_MATERIAL_KEY);
+    assert_eq!(restored.color, source.color);
+    assert_texture_eq(restored.base_color_texture, source.base_color_texture);
+    match (&restored.geometry, &source.geometry) {
+        (ModelGeometry::Static(restored), ModelGeometry::Static(source)) => {
+            assert_eq!(restored.checkpoint(), source.checkpoint());
+        }
+        _ => panic!("legacy primitive fixture must stay static"),
+    }
+    // Re-encoding upgrades to the current format while keeping the default key.
+    let upgraded = restored.checkpoint(limits).unwrap();
+    assert_eq!(&upgraded.as_bytes()[..8], MAGIC);
+    let upgraded_restored = upgraded.prepare(limits).unwrap();
+    assert_eq!(upgraded_restored.material, restored.material);
+    assert_eq!(upgraded_restored.checkpoint(limits).unwrap(), upgraded);
+
+    let original = MorphGeometry::new(metadata(primitive(true)), targets(), 9).unwrap();
+    let record = original.checkpoint(limits).unwrap();
+    let legacy_morph = legacy_archive(record.as_bytes()).unwrap();
+    assert_eq!(&legacy_morph[..8], LEGACY_MAGIC);
+    let restored = MorphGeometryCheckpoint::from_bytes(&legacy_morph, limits)
+        .unwrap()
+        .prepare(limits)
+        .unwrap();
+    assert_eq!(restored.source.material, crate::DEFAULT_MATERIAL_KEY);
+    assert_eq!(restored.source.color, original.source.color);
+    assert_texture_eq(
+        restored.source.base_color_texture,
+        original.source.base_color_texture,
+    );
+    assert_eq!(restored.targets().len(), original.targets().len());
+    for frame in 0..120 {
+        let weights = [frame as f32 / 59. - 1., 1. - frame as f32 / 31.];
+        let words = |values: Vec<[f64; 3]>| {
+            values
+                .into_iter()
+                .map(|v| v.map(f64::to_bits))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            words(original.positions64(&weights).unwrap()),
+            words(restored.positions64(&weights).unwrap())
+        );
+    }
+    // Re-sealed legacy tampering keeps a valid envelope but prepare must reject it.
+    let source_size = u64::from_le_bytes(record.as_bytes()[50..58].try_into().unwrap()) as usize;
+    let texture = 58 + source_size + 16;
+    let target_count = texture + 1 + 8 + 5 + 2 + 1;
+    for (offset, replacement) in [
+        (49, vec![2]),
+        (texture, vec![2]),
+        (texture + 1 + 8, vec![255]),
+        (target_count, u64::MAX.to_le_bytes().to_vec()),
+        (target_count + 8, vec![2]),
+        (target_count + 9, u64::MAX.to_le_bytes().to_vec()),
+        (target_count + 17, f32::NAN.to_bits().to_le_bytes().to_vec()),
+    ] {
+        let mut bytes = legacy_morph.clone();
+        bytes[offset..offset + replacement.len()].copy_from_slice(&replacement);
+        seal(&mut bytes);
+        assert!(
+            MorphGeometryCheckpoint::from_bytes(&bytes, limits).is_ok(),
+            "envelope must stay valid at offset {offset}"
+        );
+        assert!(
+            MorphGeometryCheckpoint::from_bytes(&bytes, limits)
+                .unwrap()
+                .prepare(limits)
+                .is_err(),
+            "legacy tamper accepted at offset {offset}"
+        );
+    }
+    // Mislabeled magic rejects both mismatched layouts: old body under new magic.
+    let mut new_magic_old_primitive = legacy.clone();
+    new_magic_old_primitive[..8].copy_from_slice(MAGIC);
+    assert!(
+        ModelPrimitiveCheckpoint::from_bytes(&new_magic_old_primitive, limits)
+            .unwrap()
+            .prepare(limits)
+            .is_err()
+    );
+    let mut new_magic_old_morph = legacy_morph.clone();
+    new_magic_old_morph[..8].copy_from_slice(MAGIC);
+    assert!(
+        MorphGeometryCheckpoint::from_bytes(&new_magic_old_morph, limits)
+            .unwrap()
+            .prepare(limits)
+            .is_err()
+    );
 }

@@ -334,6 +334,80 @@ impl SceneCamera {
     }
 }
 
+impl SceneCamera {
+    /// Collect stable source indices for the standard (non-jittered) projection.
+    /// Pass world-space bounding spheres with any animation or jitter margin
+    /// already included. The archive SIMD path uses unnormalised clip planes.
+    pub fn visible_spheres(self, spheres: &[(Vec3, f32)]) -> Result<Vec<usize>, crate::SceneError> {
+        use crate::SceneError;
+        use glam::Vec4;
+        if spheres
+            .iter()
+            .any(|(c, r)| !c.is_finite() || !r.is_finite() || *r < 0.)
+        {
+            return Err(SceneError::InvalidGeometry);
+        }
+        let vp = self
+            .view_projection()
+            .map_err(|_| SceneError::InvalidTransform)?;
+        let [x, y, z, w] = vp.transpose().to_cols_array_2d().map(Vec4::from_array);
+        let planes = [w + x, w - x, w + y, w - y, z, w - z].map(|p| (p, p.truncate().length()));
+        if planes
+            .iter()
+            .any(|(p, n)| !p.is_finite() || !n.is_finite() || *n == 0.)
+        {
+            return Err(SceneError::InvalidTransform);
+        }
+        // Avoid ambiguous comparisons (infinity minus infinity) in the SIMD
+        // dot product for extreme but finite inputs. Keep the whole batch.
+        let bound = planes
+            .iter()
+            .map(|(p, n)| p.abs().max_element().max(*n))
+            .fold(1., f32::max);
+        let limit = (f32::MAX / 8.) / bound;
+        if limit < 1.
+            || spheres
+                .iter()
+                .any(|(c, r)| c.abs().max_element().max(*r) > limit)
+        {
+            return Ok((0..spheres.len()).collect());
+        }
+        let mut out = Vec::new();
+        crate::archive_frustum::ArchiveFrustumGroups::new(spheres).collect(&planes, &mut out);
+        Ok(out)
+    }
+}
+
+#[test]
+fn scene_sphere_selection_keeps_tangent_and_rejects_bad_bounds() {
+    let cam = crate::SceneCamera {
+        eye: Vec3::ZERO,
+        target: Vec3::NEG_Z,
+        up: Vec3::Y,
+        projection: crate::SceneProjection::Orthographic {
+            left: -1.,
+            right: 1.,
+            top: 1.,
+            bottom: -1.,
+            near: 0.,
+            far: 2.,
+        },
+    };
+    assert_eq!(
+        cam.visible_spheres(&[
+            (Vec3::NEG_Z, 0.),
+            (Vec3::new(1.5, 0., -1.), 0.5),
+            (Vec3::new(1.6, 0., -1.), 0.5),
+            (Vec3::Z, 0.),
+            (-3. * Vec3::Z, 0.)
+        ])
+        .unwrap(),
+        [0, 1]
+    );
+    assert!(cam.visible_spheres(&[(Vec3::ZERO, -0.1)]).is_err());
+    assert!(cam.visible_spheres(&[(Vec3::NAN, 1.)]).is_err());
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

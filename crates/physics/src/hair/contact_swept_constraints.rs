@@ -8,6 +8,47 @@ fn point(points: &[V], segment: usize, fraction: f64) -> V {
         mul(points[segment + 1], fraction),
     )
 }
+
+/// Staging a prescribed root can take one segment through another before
+/// their free endpoints have been solved. An endpoint normal from the far
+/// side then demands the very crossing the continuous cuts must prevent.
+/// Keep the feature and tangent plane, but choose its starting side only
+/// when that plane separated the same two material points by a full diameter.
+pub(super) fn orient_staged_root_contacts(
+    rods: &[HairRod],
+    start: &[HairRod],
+    pairs: &mut [StrandResponse],
+    radius: f64,
+) {
+    if rods.len() != start.len() {
+        return; // Component admission owns shape errors.
+    }
+    for pair in pairs {
+        let (a, i, s) = pair.a;
+        let (b, j, t) = pair.b;
+        if i != 0 && j != 0 {
+            continue;
+        }
+        // Later Newton corrections may slide around an endpoint. Restrict this
+        // operation to prescribed motion, never an already solved trajectory.
+        let moved = |r: usize, segment: usize| {
+            let free = segment.max(1)..=segment + 1;
+            rods[r].x.get(free.clone()) != start[r].x.get(free)
+        };
+        if moved(a, i) || moved(b, j) {
+            continue;
+        }
+        let delta = |state: &[HairRod]| sub(point(&state[a].x, i, s), point(&state[b].x, j, t));
+        let staged = delta(rods);
+        if len(staged) < 2. * radius - 1e-10
+            && dot(staged, pair.normal) > 0.
+            && dot(delta(start), pair.normal) <= -2. * radius
+        {
+            pair.normal = mul(pair.normal, -1.);
+        }
+    }
+}
+
 fn add_cut(
     constraints: &mut Vec<Constraint>,
     rods: &[HairRod],

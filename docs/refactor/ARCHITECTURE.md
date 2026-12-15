@@ -82,6 +82,9 @@ pub trait SceneDemo: std::fmt::Debug {
 `circulation`, `respiration`, `secondary_motion`, `spatial_bounds`, `tissue_surface` теперь живут в `physics_bio` и
 `physics_astro`; в `physics` добавился модуль `constitutive`. Действующий список слоёв: `LAYERS` в
 `crates/voxy_depgraph/tests/physics_modules.rs`.
+В этом списке `linear_3d` и адаптеры геометрических примитивов занимают общий слой.
+Функции шага отдельных фигур вызывают общий решатель, который оперирует типами этих
+фигур. Математический слой ниже них и не может зависеть от решателя или фигур.
 
 Модуль импортирует только из строк выше себя:
 

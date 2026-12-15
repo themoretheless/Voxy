@@ -23,6 +23,8 @@ pub use planar_capture::{
     PLANAR_REFLECTION_ROUGH_SHADER, PLANAR_REFLECTION_SURFACE_SHADER, PlanarReflectionCapture,
     planar_reflection_pbr_clip_shader,
 };
+mod camera_depth;
+pub use camera_depth::SceneDepthBounds;
 mod camera_lod;
 pub use camera_lod::{SceneLodBounds, screen_space_geometric_error_px};
 mod certified_lod;
@@ -74,7 +76,7 @@ pub use imported_environment::{ImportedEnvironment, ImportedEnvironmentError};
 mod hdr_probe;
 pub use hdr_probe::HdrPixelProbe;
 mod surface_capture;
-pub use surface_capture::SurfaceFrameCapture;
+pub use surface_capture::{SurfaceFrameCapture, screenshot_png};
 mod hdr_asset;
 pub use hdr_asset::{HdrImageAsset, HdrImageError, linear_to_pq_st2084, pq_st2084_to_linear};
 mod image_asset;
@@ -134,6 +136,7 @@ mod reflection;
 mod render_graph;
 mod renderer;
 mod scene;
+pub mod scene_fog;
 pub use fluid_screen::{
     FluidDepthFilter, FluidDiagnostic, FluidRenderFilmTriangle, FluidRenderParticle,
     ScreenSpaceFluidRenderer,
@@ -160,7 +163,8 @@ pub use material::{
     conductor_fresnel_complex_rgb, slope_variance_to_roughness,
 };
 pub use renderer::{
-    CameraView, GpuQuad, RenderOutcome, Renderer, RendererError, SkinnedMotionOutput, SurfaceState,
+    CameraView, GpuQuad, PreparedLitWindow, RenderOutcome, Renderer, RendererError,
+    SkinnedMotionOutput, SurfaceState,
 };
 mod pose_admission_profile;
 mod pose_family_bound;
@@ -184,11 +188,12 @@ pub use skinned_lod_gpu::{SkinnedLodGpuError, SkinnedLodResidency};
 pub use skinned_motion::{PreparedSkinnedFrame, SkinnedMotionFrame, SkinnedMotionHistory};
 
 pub use scene::{
-    DEFAULT_SCENE_SHADER, PreparedSceneEnvironment, SceneDepthMode, SceneDraw, SceneError,
-    SceneGeometry, SceneInstanceBatch, SceneInstanceData, SceneInstancedDraw, SceneInstancer,
-    SceneLodGeometry, SceneLodHistory, SceneMesh, SceneRenderer, SceneShaderError, SceneSkinError,
-    SceneSkinInstance, SceneSkinLodLevel, SceneSkinPose, SceneSkinSource, SceneSkinner,
-    SceneTexture, SceneTransform, SceneVertex, SceneView, SceneViewTargets,
+    DEFAULT_SCENE_SHADER, LAMBERT_SCENE_SHADER, PreparedSceneEnvironment, SceneDepthMode,
+    SceneDraw, SceneError, SceneGeometry, SceneInstanceBatch, SceneInstanceData,
+    SceneInstancedDraw, SceneInstancer, SceneLodGeometry, SceneLodHistory, SceneMesh,
+    SceneRenderer, SceneShaderError, SceneSkinError, SceneSkinInstance, SceneSkinLodLevel,
+    SceneSkinPose, SceneSkinSource, SceneSkinner, SceneTexture, SceneTransform, SceneVertex,
+    SceneView, SceneViewTargets, smooth_normals,
 };
 
 pub use camera::{InvalidSceneCamera, OrbitView, SceneCamera, SceneProjection};
@@ -200,7 +205,9 @@ pub use voxy_gpu_core::{
 pub use xr::{XrFov, XrMotionHistory, XrView, XrViewError};
 
 pub use sprite::{Sprite, SpriteBatch, SpriteBatchError};
+mod ui_overlay;
 pub use tilemap::{Tile, TileMap, TileMapError, TileMapView};
+pub use ui_overlay::{LabelAtlas, LabelGlyph, UiTextDraw, upload_ui_label, upload_ui_rects};
 
 pub use depth_motion::DepthMotionPass;
 pub use direct_lighting::{
@@ -250,7 +257,10 @@ pub use image_asset::{ImageAsset, ImageAssetError, ImageLimits};
 pub use motion::{InvalidMotionMatrix, MOTION_SCENE_SHADER, MotionHistory, MotionMatrices};
 pub use obj::{ObjAsset, ObjError, ObjLimits};
 pub use scene::{TextureFilter, TextureSampling, TextureWrap};
-pub use surface::{SceneSurface, SurfaceOutput, TemporalFrame};
+pub use surface::{
+    DisplayTimestamps, FrameTimestampBatch, FrameTimestamps, LiveDisplay, SceneSurface,
+    SurfaceOutput, TemporalFrame,
+};
 
 pub use frame_generation::{
     FrameGenerationCapabilities, FrameGenerationError, FrameGenerationMode,
@@ -288,9 +298,12 @@ pub const TEXTURED_POINT_LIGHT_SHADER: &str = include_str!("scene_point_light.wg
 
 mod shadow_map;
 pub use shadow_map::{
-    ShadowDraw, ShadowDrawMask, ShadowMap, contact_hardening_shadow_bias, snap_cascade_ortho_bounds,
+    ShadowDraw, ShadowDrawMask, ShadowMap, ShadowPass, ShadowTransform,
+    contact_hardening_shadow_bias, encode_shadow_passes, snap_cascade_ortho_bounds,
 };
 
+mod shadow_camera;
+pub use shadow_camera::{DirectionalShadowCamera, OpaqueShadowCaster};
 mod shadow_visibility;
 pub use shadow_visibility::{
     ShadowFilter, ShadowSettings, pcss_penumbra_filter_radius, practical_cascade_splits,

@@ -63,6 +63,14 @@ pub(crate) struct HdrScene {
     pub(crate) material: [f32; 2],
     pub(crate) reflector_material: [f32; 2],
 }
+struct Guides {
+    motion: voxy_render::RasterMotionPass,
+    previous_depth: voxy_render::PreviousDepthPass,
+    cameras: [glam::Mat4; 2],
+    vertices: Vec<voxy_render::PreviousPositionVertex>,
+    reset: bool,
+}
+
 impl HdrScene {
     pub(crate) fn enable_temporal_guides(&mut self, enabled: bool) {
         self.temporal_guides_enabled = enabled;
@@ -82,20 +90,20 @@ impl HdrScene {
         }
     }
     pub(crate) fn poll_guide_checks(&mut self) -> Result<u32, wasm_bindgen::JsValue> {
-        if let Some(probe) = &mut self.color_probe {
-            if let Some((checked, rejected, blended)) = probe.poll()? {
-                self.color_checks += checked;
-                self.depth_rejections += rejected;
-                self.color_blends += blended;
-                self.color_probe = None;
-            }
+        if let Some(probe) = &mut self.color_probe
+            && let Some((checked, rejected, blended)) = probe.poll()?
+        {
+            self.color_checks += checked;
+            self.depth_rejections += rejected;
+            self.color_blends += blended;
+            self.color_probe = None;
         }
-        if let Some(probe) = &mut self.guide_probe {
-            if let Some((checked, moving)) = probe.poll()? {
-                self.guide_checks += checked;
-                self.guide_moving += moving;
-                self.guide_probe = None;
-            }
+        if let Some(probe) = &mut self.guide_probe
+            && let Some((checked, moving)) = probe.poll()?
+        {
+            self.guide_checks += checked;
+            self.guide_moving += moving;
+            self.guide_probe = None;
         }
         Ok(self.guide_checks)
     }
@@ -128,18 +136,8 @@ impl HdrScene {
         self.invalidate_temporal();
         Ok(())
     }
-    pub(crate) async fn new(
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        format: wgpu::TextureFormat,
-        width: u32,
-        height: u32,
-    ) -> Result<Self, JsError> {
-        let mut renderer =
-            voxy_render::SceneRenderer::new(device, wgpu::TextureFormat::Rgba16Float);
-        let shadow =
-            voxy_render::ShadowMap::new(device, 1024, 1024).map_err(|e| JsError(e.to_string()))?;
-        let shadow_camera = voxy_render::SceneCamera {
+    fn shadow_camera() -> Result<glam::Mat4, JsError> {
+        voxy_render::SceneCamera {
             eye: glam::Vec3::new(1.5, 1.0, 2.5),
             target: glam::Vec3::ZERO,
             up: glam::Vec3::Y,
@@ -151,7 +149,21 @@ impl HdrScene {
             },
         }
         .view_projection()
-        .map_err(|e| JsError(e.to_string()))?;
+        .map_err(|e| JsError(e.to_string()))
+    }
+
+    pub(crate) async fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+    ) -> Result<Self, JsError> {
+        let mut renderer =
+            voxy_render::SceneRenderer::new(device, wgpu::TextureFormat::Rgba16Float);
+        let shadow =
+            voxy_render::ShadowMap::new(device, 1024, 1024).map_err(|e| JsError(e.to_string()))?;
+        let shadow_camera = Self::shadow_camera()?;
         renderer
             .enable_shadowed_point_light(
                 device,
@@ -372,16 +384,14 @@ impl HdrScene {
             .ok_or_else(|| JsError("exposure must be finite and positive".into()))?;
         Ok(())
     }
-    pub(crate) fn encode(
+    fn encode_geometry(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
-        views: (&wgpu::TextureView, &wgpu::TextureView),
+        depth: &wgpu::TextureView,
         size: [u32; 2],
         draw: &voxy_render::SceneDraw<'_>,
-        pose: Option<&voxy_render::PreparedSkinnedFrame>,
     ) -> Result<(), JsError> {
-        let (output, depth) = views;
         if self.target.texture().width() != size[0] || self.target.texture().height() != size[1] {
             self.previous_camera = None;
             self.target = voxy_render::ProcessedColorTarget::new(device, size[0], size[1], true)
@@ -450,130 +460,179 @@ impl HdrScene {
                 overlay: false,
             }],
         );
-        let mut resolved = None;
-        if self.temporal_guides_enabled {
-            let pose = pose.ok_or_else(|| JsError("missing temporal skeletal pose".into()))?;
-            let mut vertices = pose.motion().vertices.clone();
-            let receiver = plane_mesh([1.0; 4], -0.5)?;
-            for index in receiver.indices() {
-                let current = receiver.vertices()[*index as usize].position;
-                vertices.push(voxy_render::PreviousPositionVertex {
-                    current,
-                    previous: current,
-                });
+        Ok(())
+    }
+
+    fn encode_guides(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        depth: &wgpu::TextureView,
+        pose: &voxy_render::PreparedSkinnedFrame,
+    ) -> Result<Guides, JsError> {
+        let mut vertices = pose.motion().vertices.clone();
+        let receiver = plane_mesh([1.0; 4], -0.5)?;
+        for index in receiver.indices() {
+            let current = receiver.vertices()[*index as usize].position;
+            vertices.push(voxy_render::PreviousPositionVertex {
+                current,
+                previous: current,
+            });
+        }
+        let cameras = [
+            self.camera.get(),
+            self.previous_camera.unwrap_or(self.camera.get()),
+        ];
+        let reset = self.previous_camera.is_none() || !pose.motion().history_valid;
+        let motion = match self.motion.take() {
+            Some(previous) => {
+                previous.next_frame_reusing(device, depth.texture(), cameras, &vertices, reset)
             }
-            let cameras = [
-                self.camera.get(),
-                self.previous_camera.unwrap_or(self.camera.get()),
-            ];
-            let reset = self.previous_camera.is_none() || !pose.motion().history_valid;
-            let motion = match self.motion.take() {
-                Some(previous) => {
-                    previous.next_frame_reusing(device, depth.texture(), cameras, &vertices, reset)
-                }
-                None => voxy_render::RasterMotionPass::new(
+            None => voxy_render::RasterMotionPass::new(
+                device,
+                depth.texture(),
+                cameras,
+                &vertices,
+                reset,
+            ),
+        }
+        .map_err(|e| JsError(e.to_string()))?;
+        let previous_depth = match self.previous_depth.take() {
+            Some(previous) => {
+                previous.next_frame_reusing(device, depth.texture(), cameras, &vertices)
+            }
+            None => {
+                voxy_render::PreviousDepthPass::new(device, depth.texture(), cameras, &vertices)
+            }
+        }
+        .map_err(|e| JsError(e.to_string()))?;
+        motion.encode(encoder);
+        previous_depth.encode(encoder);
+        if self.guide_probe.is_none() && [0, 30, 60, 120].contains(&self.guide_frames) {
+            self.guide_probe = Some(
+                super::temporal_guides_probe::GuideProbe::encode(
                     device,
-                    depth.texture(),
+                    encoder,
+                    motion.output(),
+                    previous_depth.output(),
                     cameras,
                     &vertices,
                     reset,
-                ),
-            }
+                )
+                .map_err(|e| JsError(format!("{e:?}")))?,
+            );
+        }
+        Ok(Guides {
+            motion,
+            previous_depth,
+            cameras,
+            vertices,
+            reset,
+        })
+    }
+
+    fn resolve_temporal(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        depth: &wgpu::TextureView,
+        size: [u32; 2],
+        guides: Guides,
+    ) -> Result<voxy_render::TemporalResolveFrame, JsError> {
+        let Guides {
+            motion,
+            previous_depth,
+            cameras,
+            vertices,
+            reset,
+        } = guides;
+        if self.temporal.is_none() {
+            self.probe = Some(voxy_render::HdrPixelProbe::new(device));
+            self.temporal_probe = Some(voxy_render::HdrPixelProbe::new(device));
+            self.temporal = Some((
+                voxy_render::TemporalResolve::new(device).map_err(|e| JsError(e.to_string()))?,
+                voxy_render::TemporalHistory::new(device, size[0], size[1])
+                    .map_err(|e| JsError(e.to_string()))?,
+            ));
+        }
+        let (resolver, history) = self
+            .temporal
+            .as_mut()
+            .ok_or_else(|| JsError("missing temporal history".into()))?;
+        history
+            .resize(size[0], size[1])
             .map_err(|e| JsError(e.to_string()))?;
-            let previous_depth = match self.previous_depth.take() {
-                Some(previous) => {
-                    previous.next_frame_reusing(device, depth.texture(), cameras, &vertices)
-                }
-                None => {
-                    voxy_render::PreviousDepthPass::new(device, depth.texture(), cameras, &vertices)
-                }
-            }
+        history
+            .encode_depth_attachment(encoder, depth.texture())
             .map_err(|e| JsError(e.to_string()))?;
-            motion.encode(encoder);
-            previous_depth.encode(encoder);
-            if self.guide_probe.is_none() && [0, 30, 60, 120].contains(&self.guide_frames) {
-                self.guide_probe = Some(
-                    super::temporal_guides_probe::GuideProbe::encode(
-                        device,
-                        encoder,
+        let frame = history
+            .prepare_resolve(
+                resolver,
+                self.target.texture(),
+                motion.output(),
+                previous_depth.output(),
+                voxy_render::TemporalResolveOptions {
+                    history_weight: 0.85,
+                    depth_tolerance: 0.001,
+                    reset_history: reset,
+                },
+                true,
+            )
+            .map_err(|e| JsError(e.to_string()))?;
+        frame.encode(encoder);
+        if self.color_probe.is_none() && [0, 30, 60, 120].contains(&self.guide_frames) {
+            let pipeline = self
+                .color_pipeline
+                .get_or_insert_with(|| super::temporal_color_probe::pipeline(device));
+            let pixels =
+                super::temporal_guides_probe::sample_pixels(size, cameras[0], &vertices, 0.5);
+            self.color_probe = Some(
+                super::temporal_color_probe::ColorProbe::encode(
+                    device,
+                    encoder,
+                    pipeline,
+                    [
+                        self.target.texture(),
                         motion.output(),
                         previous_depth.output(),
-                        cameras,
-                        &vertices,
-                        reset,
-                    )
-                    .map_err(|e| JsError(format!("{e:?}")))?,
-                );
-            }
-            if self.temporal.is_none() {
-                self.probe = Some(voxy_render::HdrPixelProbe::new(device));
-                self.temporal_probe = Some(voxy_render::HdrPixelProbe::new(device));
-                self.temporal = Some((
-                    voxy_render::TemporalResolve::new(device)
-                        .map_err(|e| JsError(e.to_string()))?,
-                    voxy_render::TemporalHistory::new(device, size[0], size[1])
-                        .map_err(|e| JsError(e.to_string()))?,
-                ));
-            }
-            let (resolver, history) = self
-                .temporal
-                .as_mut()
-                .ok_or_else(|| JsError("missing temporal history".into()))?;
-            history
-                .resize(size[0], size[1])
-                .map_err(|e| JsError(e.to_string()))?;
-            history
-                .encode_depth_attachment(encoder, depth.texture())
-                .map_err(|e| JsError(e.to_string()))?;
-            let frame = history
-                .prepare_resolve(
-                    resolver,
-                    self.target.texture(),
-                    motion.output(),
-                    previous_depth.output(),
-                    voxy_render::TemporalResolveOptions {
-                        history_weight: 0.85,
-                        depth_tolerance: 0.001,
-                        reset_history: reset,
-                    },
-                    true,
+                        history.color(),
+                        history.depth(),
+                        frame.output(),
+                    ],
+                    &pixels,
+                    reset || !history.valid(),
                 )
-                .map_err(|e| JsError(e.to_string()))?;
-            frame.encode(encoder);
-            if self.color_probe.is_none() && [0, 30, 60, 120].contains(&self.guide_frames) {
-                let pipeline = self
-                    .color_pipeline
-                    .get_or_insert_with(|| super::temporal_color_probe::pipeline(device));
-                let pixels =
-                    super::temporal_guides_probe::sample_pixels(size, cameras[0], &vertices, 0.5);
-                self.color_probe = Some(
-                    super::temporal_color_probe::ColorProbe::encode(
-                        device,
-                        encoder,
-                        pipeline,
-                        [
-                            self.target.texture(),
-                            motion.output(),
-                            previous_depth.output(),
-                            history.color(),
-                            history.depth(),
-                            frame.output(),
-                        ],
-                        &pixels,
-                        reset || !history.valid(),
-                    )
-                    .map_err(|e| JsError(format!("{e:?}")))?,
-                );
-            }
-            if let Some(probe) = &mut self.temporal_probe {
-                probe
-                    .encode(encoder, frame.output(), size[0] / 2, size[1] / 2)
-                    .map_err(|e| JsError(e.to_string()))?;
-            }
-            resolved = Some(frame);
-            self.motion = Some(motion);
-            self.previous_depth = Some(previous_depth);
+                .map_err(|e| JsError(format!("{e:?}")))?,
+            );
         }
+        if let Some(probe) = &mut self.temporal_probe {
+            probe
+                .encode(encoder, frame.output(), size[0] / 2, size[1] / 2)
+                .map_err(|e| JsError(e.to_string()))?;
+        }
+        self.motion = Some(motion);
+        self.previous_depth = Some(previous_depth);
+        Ok(frame)
+    }
+
+    pub(crate) fn encode(
+        &mut self,
+        device: &wgpu::Device,
+        encoder: &mut wgpu::CommandEncoder,
+        views: (&wgpu::TextureView, &wgpu::TextureView),
+        size: [u32; 2],
+        draw: &voxy_render::SceneDraw<'_>,
+        pose: Option<&voxy_render::PreparedSkinnedFrame>,
+    ) -> Result<(), JsError> {
+        let (output, depth) = views;
+        self.encode_geometry(device, encoder, depth, size, draw)?;
+        let resolved = if self.temporal_guides_enabled {
+            let pose = pose.ok_or_else(|| JsError("missing temporal skeletal pose".into()))?;
+            let guides = self.encode_guides(device, encoder, depth, pose)?;
+            Some(self.resolve_temporal(device, encoder, depth, size, guides)?)
+        } else {
+            None
+        };
         if let Some(probe) = &mut self.probe {
             probe
                 .encode(encoder, self.target.texture(), size[0] / 2, size[1] / 2)

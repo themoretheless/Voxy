@@ -1,19 +1,17 @@
 //! Built-in native CPU/GPU frame-time attribution and VRAM residency profiler for `voxy_editor`.
 
 use crate::frame_attribution::DomainTimingUs;
-use crate::panels::Panels;
 use crate::{App, ModelGraphics};
-use glam::Vec2;
 use serde::{Deserialize, Serialize};
-use voxy_render::SpriteBatch;
-
-const FRAME_BUDGET_US: u64 = 8_333;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfilerSnapshot {
     pub frames_recorded: u64,
+    /// Legacy reciprocal CPU work rate. Actual frame clocks are in presentation.
     pub fps_x10: u32,
+    #[serde(default)]
+    pub presentation: crate::PresentationSnapshot,
     pub dominant_domain: String,
     pub mean: DomainTimingUs,
     pub p95_total_us: u64,
@@ -27,6 +25,8 @@ pub struct ProfilerSnapshot {
     pub scene_objects: usize,
     pub render_instances: usize,
     pub simulation_ticks: u64,
+    #[serde(default)]
+    pub play_paused: bool,
 }
 
 impl App {
@@ -50,6 +50,7 @@ impl App {
         ProfilerSnapshot {
             frames_recorded: attr.frames_recorded,
             fps_x10,
+            presentation: self.live_pacing.snapshot(),
             dominant_domain: attr.dominant_domain,
             mean: attr.mean,
             p95_total_us: attr.p95.total_cpu_us,
@@ -63,151 +64,17 @@ impl App {
             scene_objects: self.instances.len(),
             render_instances: self.extraction.instances().len(),
             simulation_ticks: self.play.simulation_ticks,
+            play_paused: self.play_paused,
         }
     }
-}
-
-impl Panels {
-    pub(crate) fn build_profiler_page(
-        &self,
-        batch: &mut SpriteBatch,
-        snap: &ProfilerSnapshot,
-        rx: f32,
-        right: f32,
-        size: Vec2,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        let bar_w = (right - 12.0).max(24.0);
-        let fps_whole = snap.fps_x10 / 10;
-        let fps_frac = snap.fps_x10 % 10;
-        let p99_ms = snap.p99_total_us as f64 / 1000.0;
-        let mean_ms = snap.mean.total_cpu_us as f64 / 1000.0;
-
-        let health_color = if snap.p99_total_us <= FRAME_BUDGET_US {
-            [0.18, 0.55, 0.30, 1.0]
-        } else if snap.p99_total_us <= FRAME_BUDGET_US * 2 {
-            [0.62, 0.45, 0.14, 1.0]
-        } else {
-            [0.62, 0.20, 0.20, 1.0]
-        };
-        draw_bar(
-            batch,
-            [rx + 6.0, 114.0, bar_w, 16.0],
-            snap.p99_total_us,
-            FRAME_BUDGET_US,
-            health_color,
-            size,
-        )?;
-        self.text(
-            batch,
-            &format!("FPS {fps_whole}.{fps_frac} | avg {mean_ms:.2}ms p99 {p99_ms:.2}ms"),
-            Vec2::new(rx + 8.0, 126.0),
-            bar_w - 4.0,
-            size,
-        )?;
-
-        let domains = [
-            ("Phys", snap.mean.physics_motion_us),
-            ("Anim", snap.mean.animation_us),
-            ("Trig", snap.mean.triggers_behaviors_us),
-            ("Aud", snap.mean.audio_us),
-            ("Extr", snap.mean.scene_extraction_us),
-            ("UI", snap.mean.ui_layout_us),
-            ("Subm", snap.mean.render_submit_us),
-            ("Acq", snap.mean.surface_acquire_us),
-            ("IO", snap.mean.asset_io_poll_us),
-        ];
-        let denom = snap.mean.total_cpu_us.max(1);
-        for (i, (name, us)) in domains.into_iter().enumerate() {
-            let y = 136.0 + i as f32 * 18.0;
-            draw_bar(
-                batch,
-                [rx + 6.0, y, bar_w, 15.0],
-                us,
-                denom,
-                [0.16, 0.32, 0.48, 1.0],
-                size,
-            )?;
-            self.text(
-                batch,
-                &format!("{name}: {:.2} ms", us as f64 / 1000.0),
-                Vec2::new(rx + 8.0, y + 12.0),
-                bar_w - 4.0,
-                size,
-            )?;
-        }
-
-        let geo_mb = snap.gpu_geometry_live_bytes as f64 / (1024.0 * 1024.0);
-        let geo_lim_mb = snap.gpu_geometry_budget_bytes as f64 / (1024.0 * 1024.0);
-        draw_bar(
-            batch,
-            [rx + 6.0, 302.0, bar_w, 16.0],
-            snap.gpu_geometry_live_bytes,
-            snap.gpu_geometry_budget_bytes.max(1),
-            [0.24, 0.30, 0.46, 1.0],
-            size,
-        )?;
-        self.text(
-            batch,
-            &format!("GPU Geo: {geo_mb:.1}/{geo_lim_mb:.0} MiB"),
-            Vec2::new(rx + 8.0, 314.0),
-            bar_w - 4.0,
-            size,
-        )?;
-
-        let img_mb = snap.gpu_image_live_bytes as f64 / (1024.0 * 1024.0);
-        let img_lim_mb = snap.gpu_image_budget_bytes as f64 / (1024.0 * 1024.0);
-        draw_bar(
-            batch,
-            [rx + 6.0, 322.0, bar_w, 16.0],
-            snap.gpu_image_live_bytes,
-            snap.gpu_image_budget_bytes.max(1),
-            [0.28, 0.24, 0.46, 1.0],
-            size,
-        )?;
-        self.text(
-            batch,
-            &format!(
-                "GPU Tex: {img_mb:.1}/{img_lim_mb:.0} MiB ({} mdl)",
-                snap.gpu_resident_models
-            ),
-            Vec2::new(rx + 8.0, 334.0),
-            bar_w - 4.0,
-            size,
-        )?;
-        Ok(())
-    }
-}
-
-fn draw_bar(
-    batch: &mut SpriteBatch,
-    rect: [f32; 4],
-    value: u64,
-    limit: u64,
-    fill_color: [f32; 4],
-    size: Vec2,
-) -> Result<(), Box<dyn std::error::Error>> {
-    Panels::solid(batch, rect, size, [0.11, 0.14, 0.18, 1.0])?;
-    let ratio = if limit == 0 {
-        0.0
-    } else {
-        (value as f32 / limit as f32).clamp(0.0, 1.0)
-    };
-    if ratio > 0.0 {
-        Panels::solid(
-            batch,
-            [rect[0], rect[1], (rect[2] * ratio).max(2.0), rect[3]],
-            size,
-            fill_color,
-        )?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::InspectorMode;
-    use crate::panels::Action;
+    use crate::panels::{Action, Panels};
+    use glam::Vec2;
     use winit::keyboard::KeyCode;
 
     fn render_panels(app: &App, panels: &mut Panels, playing: bool) {
@@ -293,6 +160,27 @@ mod tests {
         assert_eq!(app.inspector, InspectorMode::Transform);
         app.edit_key(KeyCode::F3).unwrap();
         assert_eq!(app.inspector, InspectorMode::Profiler);
+
+        for (action, paused, ticks) in [
+            (Action::PausePlay, true, 0),
+            (Action::StepPlay, true, 1),
+            (Action::PausePlay, false, 1),
+        ] {
+            panels.profiler = Some(app.capture_profiler_snapshot());
+            render_panels(&app, &mut panels, true);
+            assert_eq!(
+                panels.regions.iter().any(|(_, a)| *a == Action::StepPlay),
+                app.play_paused
+            );
+            let (rect, _) = *panels.regions.iter().find(|(_, a)| *a == action).unwrap();
+            let hit = panels
+                .hit(Vec2::new(rect[0] + rect[2] * 0.5, rect[1] + 10.))
+                .unwrap();
+            assert_eq!(hit, action);
+            app.panel_action(hit).unwrap();
+            assert_eq!(app.play_paused, paused);
+            assert_eq!(app.play.simulation_ticks, ticks);
+        }
 
         app.stop_workers().unwrap();
         drop(app);

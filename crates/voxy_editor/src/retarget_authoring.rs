@@ -307,6 +307,9 @@ impl App {
         &mut self,
         slot: u8,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        if self.inspector == InspectorMode::Lighting {
+            return self.apply_lighting_color_preset(slot);
+        }
         if self.play.playing.is_some() {
             return Err("stop Play before editing material or light color".into());
         }
@@ -327,8 +330,10 @@ impl App {
             .component::<voxy_scene::FogVolume>(node)?
             .copied()
         {
-            fog.single_scattering_albedo =
-                ((preset[0] + preset[1] + preset[2]) / 3.0).clamp(0.0, 1.0);
+            fog.single_scattering_albedo = *crate::fog_fields::ALBEDO
+                .get(usize::from(slot))
+                .ok_or("unknown fog albedo preset")?;
+            fog.validate()?;
             self.scene.insert_component(node, fog)?;
         } else if self
             .scene

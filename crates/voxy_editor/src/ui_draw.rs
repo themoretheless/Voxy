@@ -7,6 +7,31 @@ use voxy_render::{SceneMesh, Sprite, SpriteBatch};
 use voxy_scene::NodeId;
 use voxy_text::TextRun;
 
+// Both the renderer and non-visual layout diagnostics use this crop.
+pub(super) fn glyph_geometry(
+    rect: [f32; 4],
+    label: &PreparedUiText,
+    glyph: &voxy_text::PlacedGlyph,
+    clip: [f32; 4],
+) -> Option<[Vec2; 4]> {
+    let origin = Vec2::new(rect[0] + label.align_offset, rect[1] + label.valign_offset)
+        + Vec2::from_array(glyph.origin);
+    let size = Vec2::new(glyph.region.size[0] as f32, glyph.region.size[1] as f32);
+    if size.min_element() <= 0.0 {
+        return None;
+    }
+    // Intersect in the glyph's local [0,1] domain. A roundtrip via
+    // (origin + size) - origin can exceed size at fractional origins,
+    // rejecting a fully visible glyph or changing its atlas endpoints.
+    let crop_min = ((Vec2::new(clip[0], clip[1]) - origin) / size).max(Vec2::ZERO);
+    let crop_max =
+        ((Vec2::new(clip[0] + clip[2], clip[1] + clip[3]) - origin) / size).min(Vec2::ONE);
+    if (crop_max - crop_min).min_element() <= 0.0 {
+        return None;
+    }
+    Some([origin, size, crop_min, crop_max])
+}
+
 #[derive(Debug)]
 pub(super) struct UiDrawMesh {
     pub(super) owner: NodeId,
@@ -59,7 +84,19 @@ fn element_mesh(
     clip: [f32; 4],
     viewport: Vec2,
 ) -> Result<Option<SceneMesh>, EditorError> {
-    let mut batch = SpriteBatch::new(3);
+    let overlays =
+        element
+            .control
+            .zip(element.control_state)
+            .map_or_else(Vec::new, |(control, state)| {
+                control_overlay_rects(
+                    control,
+                    state,
+                    element.indicator_clip(clip),
+                    element.enabled,
+                )
+            });
+    let mut batch = SpriteBatch::new(1 + overlays.len());
     let mut has_geometry = false;
     if element.descriptor.color[3] > 0.0 {
         batch.push(Sprite::from_logical_rect(
@@ -70,19 +107,17 @@ fn element_mesh(
         )?)?;
         has_geometry = true;
     }
-    if let (Some(control), Some(state)) = (element.control, element.control_state) {
-        for (rect, color) in control_overlay_rects(control, state, clip, element.enabled) {
-            if color[3] <= 0.0 {
-                continue;
-            }
-            batch.push(Sprite::from_logical_rect(
-                Vec2::new(rect[0], rect[1]),
-                Vec2::new(rect[2], rect[3]),
-                viewport,
-                color,
-            )?)?;
-            has_geometry = true;
+    for (rect, color) in overlays {
+        if color[3] <= 0.0 {
+            continue;
         }
+        batch.push(Sprite::from_logical_rect(
+            Vec2::new(rect[0], rect[1]),
+            Vec2::new(rect[2], rect[3]),
+            viewport,
+            color,
+        )?)?;
+        has_geometry = true;
     }
     if has_geometry {
         Ok(Some(batch.mesh()?))
@@ -125,7 +160,11 @@ pub(super) fn build(
         {
             return Err("missing prepared UI text owner".into());
         }
-        if let Some(label) = labels.get(&element.owner) {
+        // A synthetic caret or scrollbar shares its owner's ID, not its label.
+        if element.descriptor.text.is_some()
+            && let Some(label) = labels.get(&element.owner)
+        {
+            let clip = element.text_clip().ok_or("missing UI label clip")?;
             let dimensions = label.run.atlas().dimensions();
             if dimensions.iter().any(|value| *value == 0 || *value > 16384) {
                 return Err("invalid UI atlas dimensions".into());
@@ -133,21 +172,11 @@ pub(super) fn build(
             let mut batch = SpriteBatch::new(8192);
             let mut visible = 0_usize;
             for glyph in label.run.glyphs() {
-                let origin =
-                    Vec2::new(element.rect[0], element.rect[1]) + Vec2::from_array(glyph.origin);
-                let size = Vec2::new(glyph.region.size[0] as f32, glyph.region.size[1] as f32);
-                if size.min_element() <= 0.0 {
+                let Some([origin, size, crop_min, crop_max]) =
+                    glyph_geometry(element.rect, label, glyph, clip)
+                else {
                     continue;
-                }
-                // Intersect in the glyph's local [0,1] domain. A roundtrip via
-                // (origin + size) - origin can exceed size at fractional origins,
-                // rejecting a fully visible glyph or changing its atlas endpoints.
-                let crop_min = ((Vec2::new(clip[0], clip[1]) - origin) / size).max(Vec2::ZERO);
-                let crop_max = ((Vec2::new(clip[0] + clip[2], clip[1] + clip[3]) - origin) / size)
-                    .min(Vec2::ONE);
-                if (crop_max - crop_min).min_element() <= 0.0 {
-                    continue;
-                }
+                };
                 let mut sprite = Sprite::from_logical_rect(
                     origin,
                     size,
@@ -217,6 +246,36 @@ mod tests {
     use super::*;
     use voxy_gameplay::{UiControl, UiElement, UiText};
     use voxy_scene::{SceneGraph, Transform};
+    #[test]
+    fn full_tab_bar_and_dropdown_draw_on_the_authored_background() {
+        for (control, layers) in [
+            (UiControl::tab_bar(3, 64).unwrap(), 65),
+            (UiControl::dropdown(1, 3).unwrap(), 4),
+        ] {
+            let mut scene = SceneGraph::new(1);
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    UiElement {
+                        origin: [0.; 2],
+                        size: [1.; 2],
+                        color: [0.1, 0.2, 0.3, 1.],
+                        layer: 0,
+                        enabled: true,
+                        action: None,
+                        text: None,
+                    },
+                )
+                .unwrap();
+            scene.insert_component(owner, control).unwrap();
+            let snapshot = voxy_gameplay::extract_scene_ui(&scene, [1024., 80.], 1).unwrap();
+            let draws = build(&snapshot, &[]).unwrap();
+            assert_eq!(draws.len(), 1);
+            assert_eq!(draws[0].mesh.vertices().len(), layers * 4);
+        }
+    }
+
     #[test]
     fn control_state_adds_checkbox_and_slider_geometry() {
         let ui = |color: [f32; 4]| UiElement {
@@ -370,6 +429,15 @@ mod tests {
         assert_eq!(draws.len(), 1);
         assert_eq!(draws[0].owner, owner);
         assert_eq!(draws[0].mesh.indices().len(), 6);
+        let mut with_caret = snapshot.clone();
+        let mut caret = with_caret.elements[0].clone();
+        caret.descriptor.text = None;
+        caret.descriptor.color = [0.8; 4];
+        with_caret.elements.push(caret);
+        let painted = build(&with_caret, &labels).unwrap();
+        assert_eq!(painted.len(), 2);
+        assert!(painted[0].atlas.is_some());
+        assert!(painted[1].atlas.is_none());
         for vertex in draws[0].mesh.vertices() {
             assert!(vertex.position[0] >= -0.50001 && vertex.position[0] <= -0.39999);
             assert!((0.0..=1.0).contains(&vertex.uv[0]) && (0.0..=1.0).contains(&vertex.uv[1]));

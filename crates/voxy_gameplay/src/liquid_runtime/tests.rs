@@ -1,3 +1,4 @@
+mod river;
 use super::*;
 use crate::LiquidPulse;
 use voxy_scene::Transform;

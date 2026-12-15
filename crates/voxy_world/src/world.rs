@@ -104,6 +104,7 @@ pub struct CommitReceipt {
 pub struct WorldLimits {
     pub max_writes_per_transaction: usize,
     pub max_chunks_per_transaction: usize,
+    /// A zero cap only allows generated, unedited chunks to be discarded.
     pub max_unloaded_revisions: usize,
 }
 
@@ -213,7 +214,7 @@ impl World {
 
     fn install_generated(&mut self, generated: GeneratedChunk, revision: ChunkRevision) {
         self.unavailable.remove(&generated.pos);
-        self.unloaded_revisions.remove(&generated.pos);
+        debug_assert!(!self.unloaded_revisions.contains_key(&generated.pos));
         self.chunks.insert(
             generated.pos,
             ChunkSlot {
@@ -230,6 +231,9 @@ impl World {
     /// Rejects missing chunks and revisions that cannot advance on restoration.
     pub fn unload_chunk(&mut self, pos: ChunkPos) -> Result<ChunkSnapshot, CommitError> {
         self.validate_unload(pos)?;
+        if self.limits.max_unloaded_revisions == 0 {
+            return Err(CommitError::UnloadDisabled(pos));
+        }
         Ok(self.remove_resident_chunk(pos))
     }
 
@@ -246,23 +250,17 @@ impl World {
 
     fn remove_resident_chunk(&mut self, pos: ChunkPos) -> ChunkSnapshot {
         let slot = self.chunks.remove(&pos).expect("validated resident chunk");
-        let max_unloaded = self.limits.max_unloaded_revisions.max(1);
-        if !self.unloaded_revisions.contains_key(&pos) {
-            while self.unloaded_revisions.len() >= max_unloaded {
-                let Some(oldest) = self.unloaded_order.pop_front() else {
-                    break;
-                };
-                if self.unloaded_revisions.remove(&oldest).is_some() {
-                    break;
-                }
-            }
+        // Each live marker owns exactly one FIFO entry. Restoring or
+        // forgetting a revision retires that entry before its next unload.
+        if self.unloaded_order.len() == self.limits.max_unloaded_revisions {
+            let oldest = self
+                .unloaded_order
+                .pop_front()
+                .expect("nonzero unload quota");
+            self.unloaded_revisions.remove(&oldest);
         }
         self.unloaded_revisions.insert(pos, slot.revision);
         self.unloaded_order.push_back(pos);
-        if self.unloaded_order.len() > max_unloaded.saturating_mul(2) {
-            self.unloaded_order
-                .retain(|candidate| self.unloaded_revisions.contains_key(candidate));
-        }
         ChunkSnapshot {
             pos,
             revision: slot.revision,
@@ -273,7 +271,11 @@ impl World {
     /// Drops any unloaded-revision marker for `pos` (e.g., when an external session archive
     /// evicts its oldest slot under disk budget so the chunk reverts to procedural generation).
     pub fn forget_unloaded_revision(&mut self, pos: ChunkPos) -> bool {
-        self.unloaded_revisions.remove(&pos).is_some()
+        if self.unloaded_revisions.remove(&pos).is_none() {
+            return false;
+        }
+        self.unloaded_order.retain(|candidate| *candidate != pos);
+        true
     }
 
     /// Revision that an evicted snapshot must match to be restored.
@@ -326,7 +328,7 @@ impl World {
                 data: Arc::clone(&snapshot.data),
             },
         );
-        self.unloaded_revisions.remove(&snapshot.pos);
+        self.forget_unloaded_revision(snapshot.pos);
     }
 
     /// Changes residency as a single batch and returns the evicted data in input order.
@@ -378,6 +380,11 @@ impl World {
         }
         for &pos in evict {
             self.validate_unload(pos)?;
+            if self.limits.max_unloaded_revisions == 0
+                && !(discard_generated && self.chunks[&pos].regenerable)
+            {
+                return Err(CommitError::UnloadDisabled(pos));
+            }
         }
         let revisions = restore
             .iter()
@@ -401,6 +408,11 @@ impl World {
         } else {
             self.generated_revision
         };
+        // Return slots to the quota before staging fresh evictions. All
+        // positions are distinct and all revisions have already been checked.
+        for (chunk, revision) in restore.iter().zip(revisions) {
+            self.install_restored(chunk, revision);
+        }
         let mut evicted = Vec::new();
         for &pos in evict {
             if discard_generated && self.chunks[&pos].regenerable {
@@ -410,9 +422,6 @@ impl World {
             }
         }
         self.generated_revision = generated_revision;
-        for (chunk, revision) in restore.iter().zip(revisions) {
-            self.install_restored(chunk, revision);
-        }
         for chunk in generate {
             self.install_generated(chunk, generated_revision);
         }
@@ -447,7 +456,7 @@ impl World {
             let next = seq.checked_add(1).ok_or(CommitError::CommitIdOverflow)?;
             self.next_commit = self.next_commit.max(next);
         }
-        self.unloaded_revisions.remove(&snapshot.pos);
+        self.forget_unloaded_revision(snapshot.pos);
         self.chunks.insert(
             snapshot.pos,
             ChunkSlot {
@@ -712,6 +721,7 @@ pub enum CommitError {
     ChunkNotLoaded(ChunkPos),
     ChunkAlreadyLoaded(ChunkPos),
     ChunkRequiresRestore(ChunkPos),
+    UnloadDisabled(ChunkPos),
     UnknownBlock(BlockStateId),
     RevisionConflict {
         pos: ChunkPos,
@@ -888,6 +898,83 @@ mod tests {
         ));
         world.restore_chunk(&current).unwrap();
         assert_eq!(world.sample(pos), Sample::Loaded(stone));
+    }
+
+    #[test]
+    fn repeated_restore_never_exhausts_order_or_evicts_a_new_revision_first() {
+        let (mut world, _, recent) = setup();
+        world.limits.max_unloaded_revisions = 2;
+        let older = ChunkPos { x: -1, ..recent };
+        let newest = ChunkPos { x: -2, ..recent };
+        for pos in [older, newest] {
+            world
+                .insert_generated(GeneratedChunk {
+                    pos,
+                    data: ChunkData::uniform(BlockStateId::AIR),
+                })
+                .unwrap();
+        }
+        for _ in 0..20 {
+            let snapshot = world.unload_chunk(recent).unwrap();
+            world.restore_chunk(&snapshot).unwrap();
+        }
+        assert!(world.unloaded_order.len() <= 2);
+        world.unload_chunk(older).unwrap();
+        let latest = world.unload_chunk(recent).unwrap();
+        world.unload_chunk(newest).unwrap();
+        assert!(world.unloaded_chunk_revision(older).is_none());
+        world.restore_chunk(&latest).unwrap();
+        assert!(world.forget_unloaded_revision(newest));
+        assert!(world.unloaded_order.is_empty());
+    }
+
+    #[test]
+    fn replacing_a_full_window_releases_restored_marker_before_evicting() {
+        let (mut world, _, a) = setup();
+        let b = ChunkPos { x: -1, ..a };
+        let c = ChunkPos { x: -2, ..a };
+        for pos in [b, c] {
+            world
+                .insert_generated(GeneratedChunk {
+                    pos,
+                    data: ChunkData::uniform(BlockStateId::AIR),
+                })
+                .unwrap();
+        }
+        world.limits.max_unloaded_revisions = 2;
+        let kept = world.unload_chunk(a).unwrap();
+        let returning = world.unload_chunk(b).unwrap();
+        world
+            .replace_resident_chunks(&[c], &[returning], vec![])
+            .unwrap();
+        world.restore_chunk(&kept).unwrap();
+        assert!(world.unloaded_chunk_revision(c).is_some());
+    }
+
+    #[test]
+    fn zero_unload_quota_preserves_the_resident_edit() {
+        let (mut world, stone, pos) = setup();
+        world.limits.max_unloaded_revisions = 0;
+        world
+            .commit(EditTxn {
+                source: EditSource::Player(1),
+                expected: vec![],
+                writes: vec![VoxelWrite {
+                    pos: VoxelPos { x: 0, y: 2, z: 0 },
+                    block: stone,
+                }],
+            })
+            .unwrap();
+        assert!(matches!(
+            world.unload_chunk(pos),
+            Err(CommitError::UnloadDisabled(_))
+        ));
+        assert!(matches!(
+            world.replace_resident_generated_chunks(&[pos], &[], vec![]),
+            Err(CommitError::UnloadDisabled(_))
+        ));
+        assert!(world.chunk(pos).is_some());
+        assert!(world.unloaded_order.is_empty());
     }
 
     #[test]

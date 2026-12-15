@@ -150,6 +150,56 @@ impl SceneLiquidRuntime {
     }
 }
 impl SceneLiquidCheckpoint {
+    /// Decode and admit a portable game liquid state with identical work
+    /// and allocation limits on both desktop hosts.
+    pub fn restore_game(
+        bytes: &[u8],
+        scene: &voxy_scene::LoadedScene,
+        byte_limit: usize,
+        capacity: usize,
+    ) -> Result<SceneLiquidRuntime, GameplayError> {
+        use physics::liquid::*;
+        let wire = LiquidWireLimits {
+            max_bytes: byte_limit,
+            max_allocation_bytes: byte_limit.saturating_mul(2),
+            max_values: byte_limit / 8,
+        };
+        let saved = SceneLiquidCheckpoint::from_bytes(
+            bytes,
+            SceneLiquidWireLimits {
+                max_bytes: wire.max_bytes,
+                max_allocation_bytes: wire.max_allocation_bytes,
+                max_values: wire.max_values,
+                liquid: wire,
+            },
+        )?;
+        let cfg = Config::default();
+        saved.prepare(
+            &scene.graph,
+            |id| scene.resolve(id),
+            SceneLiquidCheckpointLimits {
+                liquid: LiquidStateCheckpointLimits {
+                    core: LiquidCheckpointLimits {
+                        max_particles: cfg.max_particles,
+                        max_materials: 128,
+                        max_pairs: cfg.max_pairs,
+                        max_neighbor_checks: cfg.max_neighbor_checks,
+                        max_substeps: cfg.max_substeps,
+                    },
+                    max_boundary_samples: 65536,
+                    max_interfaces: 16384,
+                    max_species: 128,
+                    max_name_bytes: 65536,
+                    max_reaction_attempts: 1_000_000,
+                },
+                max_sources: capacity,
+                max_bodies: 128,
+                max_pulses_per_source: 4096,
+                max_binding_entries: 65536,
+            },
+        )
+    }
+
     /// Rebinds a complete independent owner into an already restored scene.
     /// Source and body order are retained even when fresh handles sort differently.
     #[expect(

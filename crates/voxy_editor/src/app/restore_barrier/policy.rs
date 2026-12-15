@@ -66,6 +66,7 @@ impl EditorSavePolicy {
             compatibility: "voxy-editor-desktop-v1".into(),
             resources,
             play: crate::play_session::checkpoint::PlayCheckpointLimits {
+                portable_simulation: Some(voxy_player::desktop::save::SIMULATION),
                 core: voxy_gameplay::GameplayCheckpointLimits {
                     simulation: scene_limits::SIMULATION,
                     scene_capacity: scene_limits::OBJECTS,

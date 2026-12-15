@@ -4,6 +4,24 @@ use voxy_assets::{
     AssetId, SourceDependenciesCheckpoint, SourceFingerprint, SourcePollerCheckpoint,
     SourceReadsCheckpoint,
 };
+/// Hash the exact wire payload after enforcing the enclosing byte budget.
+pub(crate) fn envelope<T: Serialize>(
+    state: &T,
+    magic: [u8; 8],
+    max_bytes: usize,
+) -> Result<Vec<u8>, EditorError> {
+    let limit = max_bytes
+        .checked_sub(40)
+        .ok_or("checkpoint header exceeds policy")?;
+    let body =
+        voxy_assets::serialize_compact_json_bounded(state, limit).map_err(|e| e.to_string())?;
+    let mut bytes = Vec::with_capacity(40 + body.len());
+    bytes.extend_from_slice(&magic);
+    bytes.extend_from_slice(blake3::hash(body.as_bytes()).as_bytes());
+    bytes.extend_from_slice(body.as_bytes());
+    Ok(bytes)
+}
+
 pub(super) mod ids {
     use super::*;
     pub fn serialize<S: serde::Serializer>(ids: &[AssetId], s: S) -> Result<S::Ok, S::Error> {
@@ -52,6 +70,11 @@ pub(super) mod sources {
         max_outputs: usize,
         max_edges: usize,
         outputs: Vec<(String, Vec<String>, Vec<String>)>,
+        // Version 2 keeps absent optional watches out of `attempted`. Omitted when
+        // empty so checkpoints without optional watches keep the legacy byte shape;
+        // legacy version-1 payloads default this list to empty.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        optional: Vec<(String, Vec<String>)>,
     }
     pub fn serialize<S: serde::Serializer>(
         state: &SourceDependenciesCheckpoint,
@@ -72,6 +95,17 @@ pub(super) mod sources {
                     )
                 })
                 .collect(),
+            optional: state
+                .outputs
+                .iter()
+                .filter(|r| !r.optional.is_empty())
+                .map(|r| {
+                    (
+                        r.output.0.clone(),
+                        r.optional.iter().map(|id| id.0.clone()).collect(),
+                    )
+                })
+                .collect(),
         }
         .serialize(s)
     }
@@ -79,19 +113,33 @@ pub(super) mod sources {
         d: D,
     ) -> Result<SourceDependenciesCheckpoint, D::Error> {
         let w = Wire::deserialize(d)?;
+        let mut outputs: Vec<SourceReadsCheckpoint> = w
+            .outputs
+            .into_iter()
+            .map(|(output, published, attempted)| SourceReadsCheckpoint {
+                output: AssetId(output),
+                published: published.into_iter().map(AssetId).collect(),
+                attempted: attempted.into_iter().map(AssetId).collect(),
+                optional: Vec::new(),
+            })
+            .collect();
+        let mut seen = std::collections::BTreeSet::new();
+        for (output, optional) in w.optional {
+            if !seen.insert(output.clone()) {
+                return Err(serde::de::Error::custom("duplicate optional watch output"));
+            }
+            let Some(entry) = outputs.iter_mut().find(|entry| entry.output.0 == output) else {
+                return Err(serde::de::Error::custom(
+                    "optional watch for unknown output",
+                ));
+            };
+            entry.optional = optional.into_iter().map(AssetId).collect();
+        }
         Ok(SourceDependenciesCheckpoint {
             version: w.version,
             max_outputs: w.max_outputs,
             max_edges: w.max_edges,
-            outputs: w
-                .outputs
-                .into_iter()
-                .map(|(output, published, attempted)| SourceReadsCheckpoint {
-                    output: AssetId(output),
-                    published: published.into_iter().map(AssetId).collect(),
-                    attempted: attempted.into_iter().map(AssetId).collect(),
-                })
-                .collect(),
+            outputs,
         })
     }
 }
@@ -246,6 +294,124 @@ impl From<CatalogWire> for AssetCatalogCheckpoint {
                     },
                 })
                 .collect(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(serde::Serialize, serde::Deserialize)]
+    struct SourcesWrap {
+        #[serde(with = "super::sources")]
+        sources: SourceDependenciesCheckpoint,
+    }
+
+    fn id(name: &str) -> AssetId {
+        AssetId(name.into())
+    }
+
+    #[test]
+    fn source_wire_persists_optional_watches_and_reads_legacy_outputs() {
+        let state = SourceDependenciesCheckpoint {
+            version: 2,
+            max_outputs: 2,
+            max_edges: 8,
+            outputs: vec![SourceReadsCheckpoint {
+                output: id("mesh"),
+                published: vec![id("mesh.gltf")],
+                attempted: vec![id("failed.bin")],
+                optional: vec![id("mesh.gltf.import.json")],
+            }],
+        };
+        let json = serde_json::to_vec(&SourcesWrap {
+            sources: state.clone(),
+        })
+        .unwrap();
+        let parsed: SourcesWrap = serde_json::from_slice(&json).unwrap();
+        assert_eq!(parsed.sources, state);
+        let mut restored = parsed.sources.prepare(2, 8).unwrap();
+        assert_eq!(
+            restored.source_ids(),
+            vec![
+                id("failed.bin"),
+                id("mesh.gltf"),
+                id("mesh.gltf.import.json")
+            ]
+        );
+        assert_eq!(
+            restored.affected([id("mesh.gltf.import.json")]),
+            vec![id("mesh")]
+        );
+        let mut failed = voxy_assets::ImportInputs::new(1, 4);
+        let _ = failed.read(id("mesh.gltf"), |_, _| Err("missing".into()));
+        restored
+            .record(id("mesh"), &failed, voxy_assets::ImportOutcome::Failed)
+            .unwrap();
+        assert_eq!(
+            restored.affected([id("mesh.gltf.import.json")]),
+            vec![id("mesh")]
+        );
+        // Legacy version-1 payloads (three-tuples, no optional field) load unchanged.
+        let legacy = br#"{"sources":{"version":1,"max_outputs":2,"max_edges":8,"outputs":[["mesh",["mesh.gltf"],["mesh.gltf.import.json"]]]}}"#;
+        let parsed: SourcesWrap = serde_json::from_slice(legacy).unwrap();
+        assert_eq!(parsed.sources.version, 1);
+        assert_eq!(
+            parsed.sources.outputs[0].attempted,
+            vec![id("mesh.gltf.import.json")]
+        );
+        assert!(parsed.sources.outputs[0].optional.is_empty());
+        let mut legacy_restored = parsed.sources.prepare(2, 8).unwrap();
+        assert_eq!(
+            legacy_restored.source_ids(),
+            vec![id("mesh.gltf"), id("mesh.gltf.import.json")]
+        );
+        assert_eq!(
+            legacy_restored.affected([id("mesh.gltf.import.json")]),
+            vec![id("mesh")]
+        );
+        let mut legacy_failed = voxy_assets::ImportInputs::new(1, 4);
+        let _ = legacy_failed.read(id("mesh.gltf"), |_, _| Err("missing".into()));
+        legacy_restored
+            .record(
+                id("mesh"),
+                &legacy_failed,
+                voxy_assets::ImportOutcome::Failed,
+            )
+            .unwrap();
+        assert!(
+            legacy_restored
+                .affected([id("mesh.gltf.import.json")])
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn source_wire_omits_empty_optional_and_rejects_invalid_entries() {
+        let state = SourceDependenciesCheckpoint {
+            version: 2,
+            max_outputs: 1,
+            max_edges: 4,
+            outputs: vec![SourceReadsCheckpoint {
+                output: id("mesh"),
+                published: vec![id("mesh.gltf")],
+                attempted: vec![],
+                optional: vec![],
+            }],
+        };
+        let json = String::from_utf8(serde_json::to_vec(&SourcesWrap { sources: state }).unwrap())
+            .unwrap();
+        assert!(
+            !json.contains("optional"),
+            "empty optional list must preserve legacy bytes: {json}"
+        );
+        let malformed = [
+            br#"{"sources":{"version":2,"max_outputs":2,"max_edges":8,"outputs":[["mesh",[],[]]],"optional":[["other",["x"]]]}}"#.as_slice(),
+            br#"{"sources":{"version":2,"max_outputs":2,"max_edges":8,"outputs":[["mesh",[],[]]],"optional":[["mesh",["a"]],["mesh",["b"]]]}}"#.as_slice(),
+        ];
+        for bad in malformed {
+            assert!(serde_json::from_slice::<SourcesWrap>(bad).is_err());
         }
     }
 }

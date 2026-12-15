@@ -42,6 +42,16 @@ impl AssetSourceProvider {
         }
     }
 
+    /// Reads an optional source. Only a missing entry permits a default.
+    /// # Errors
+    /// Invalid paths, unreadable sources and exceeded limits fail as in [Self::read].
+    pub fn read_optional(&self, id: &AssetId, limit: usize) -> Result<Option<Vec<u8>>, String> {
+        match self {
+            Self::Directory(files) => files.read_optional(id, limit),
+            Self::Package(package) => package.read_optional(id, limit),
+        }
+    }
+
     /// Computes or returns the validated BLAKE3 digest of `id` within `limit` bytes.
     /// # Errors
     /// Propagates the underlying `FileInputs::fingerprint` or `ResourcePackage::fingerprint` error.
@@ -74,7 +84,16 @@ impl FileInputs {
     /// # Errors
     /// Rejects non-normal paths, escaping symlinks, non-files, IO and byte limits.
     pub fn read(&self, id: &AssetId, limit: usize) -> Result<Vec<u8>, String> {
-        let file = self.open_bounded(id, limit)?;
+        self.read_optional(id, limit)?
+            .ok_or_else(|| format!("missing source {}", id.0))
+    }
+    /// Reads an optional file with the same admission checks as [Self::read].
+    /// # Errors
+    /// Only a missing directory entry is optional. Broken links and IO errors fail.
+    pub fn read_optional(&self, id: &AssetId, limit: usize) -> Result<Option<Vec<u8>>, String> {
+        let Some(file) = self.open_bounded(id, limit)? else {
+            return Ok(None);
+        };
         let read_limit = u64::try_from(limit)
             .map_err(|e| e.to_string())?
             .checked_add(1)
@@ -86,7 +105,7 @@ impl FileInputs {
         if bytes.len() > limit {
             return Err("input byte limit exceeded".into());
         }
-        Ok(bytes)
+        Ok(Some(bytes))
     }
     /// Hashes all file bytes with a fixed 64 KiB scratch buffer. The byte budget
     /// is enforced both against opened-file metadata and while reading, so a
@@ -95,7 +114,9 @@ impl FileInputs {
     /// # Errors
     /// Reports the same path, IO and byte-limit errors as `read`.
     pub fn fingerprint(&self, id: &AssetId, limit: usize) -> Result<[u8; 32], String> {
-        let file = self.open_bounded(id, limit)?;
+        let file = self
+            .open_bounded(id, limit)?
+            .ok_or_else(|| format!("missing source {}", id.0))?;
         let read_limit = u64::try_from(limit)
             .map_err(|e| e.to_string())?
             .checked_add(1)
@@ -119,7 +140,7 @@ impl FileInputs {
             hash.update(&scratch[..count]);
         }
     }
-    fn open_bounded(&self, id: &AssetId, limit: usize) -> Result<File, String> {
+    fn open_bounded(&self, id: &AssetId, limit: usize) -> Result<Option<File>, String> {
         let relative = Path::new(&id.0);
         if id.0.is_empty()
             || relative
@@ -128,11 +149,19 @@ impl FileInputs {
         {
             return Err("input must be a normal relative path".into());
         }
-        let path = self
-            .root
-            .join(relative)
-            .canonicalize()
-            .map_err(|e| e.to_string())?;
+        let candidate = self.root.join(relative);
+        let path = match candidate.canonicalize() {
+            Ok(path) => path,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::NotFound
+                    && candidate
+                        .symlink_metadata()
+                        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound) =>
+            {
+                return Ok(None);
+            }
+            Err(error) => return Err(error.to_string()),
+        };
         if !path.starts_with(&self.root) {
             return Err("input escapes source root".into());
         }
@@ -144,7 +173,7 @@ impl FileInputs {
         if metadata.len() > u64::try_from(limit).map_err(|e| e.to_string())? {
             return Err("input byte limit exceeded".into());
         }
-        Ok(file)
+        Ok(Some(file))
     }
 }
 #[cfg(test)]
@@ -169,6 +198,16 @@ mod tests {
         std::os::unix::fs::symlink("inside", root.join("local-link")).unwrap();
         std::os::unix::fs::symlink("../outside", root.join("escape-link")).unwrap();
         let provider = FileInputs::new(&root).unwrap();
+        std::os::unix::fs::symlink("missing", root.join("broken-link")).unwrap();
+        assert_eq!(
+            provider
+                .read_optional(&AssetId("missing".into()), 1)
+                .unwrap(),
+            None
+        );
+        for path in ["broken-link", "escape-link", "../outside"] {
+            assert!(provider.read_optional(&AssetId(path.into()), 1).is_err());
+        }
         assert_eq!(
             provider.read(&AssetId("local-link".into()), 1).unwrap(),
             vec![1]

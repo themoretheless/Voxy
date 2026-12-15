@@ -5,7 +5,10 @@ use crate::{
 };
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "CI Linux runners have no GPU adapter")]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "Linux adapter checks run via tools/test_linux_gpu.py"
+)]
 #[expect(
     clippy::too_many_lines,
     reason = "predates the function-size ratchet (docs/PLAN.md R1)"
@@ -128,7 +131,10 @@ fn fibre_scatter_preserves_draw_streams_and_neighbouring_geometry() {
 }
 
 #[test]
-#[cfg_attr(target_os = "linux", ignore = "CI Linux runners have no GPU adapter")]
+#[cfg_attr(
+    target_os = "linux",
+    ignore = "Linux adapter checks run via tools/test_linux_gpu.py"
+)]
 fn fibre_director_scatter_tracks_pose_and_preserves_neighbours() {
     pollster::block_on(async {
         let instance = GraphicsOptions::default().create_instance();

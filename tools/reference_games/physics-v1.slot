@@ -1,0 +1,951 @@
+VOXYSAV1Ã_Ør³/¾¬ç¨ˆME±ß,Ÿî™FˆØ'ý±§Ý{
+  "project": [
+    215,
+    102,
+    119,
+    95,
+    132,
+    154,
+    243,
+    137,
+    242,
+    250,
+    194,
+    169,
+    130,
+    10,
+    52,
+    73,
+    105,
+    196,
+    250,
+    167,
+    48,
+    37,
+    197,
+    156,
+    68,
+    202,
+    109,
+    97,
+    155,
+    183,
+    128,
+    158
+  ],
+  "scene_path": "main.scene.json",
+  "scene": {
+    "version": 1,
+    "scene": {
+      "version": 1,
+      "objects": [
+        {
+          "id": "box",
+          "parent": null,
+          "name": "box",
+          "active": true,
+          "translation": [
+            -2.0,
+            2.583075,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.rigid-body-3d.v1": {
+              "friction": 0.5,
+              "mass": 1.0,
+              "restitution": 0.0,
+              "size": [
+                1.0,
+                1.0,
+                1.0
+              ]
+            }
+          }
+        },
+        {
+          "id": "capsule",
+          "parent": null,
+          "name": "capsule",
+          "active": true,
+          "translation": [
+            2.0,
+            2.583075,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.rigid-capsule-3d.v1": {
+              "friction": 0.5,
+              "half_height": 0.5,
+              "mass": 1.0,
+              "radius": 0.25,
+              "restitution": 0.0
+            }
+          }
+        },
+        {
+          "id": "flat",
+          "parent": null,
+          "name": "flat",
+          "active": true,
+          "translation": [
+            4.0,
+            2.583075,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.rigid-body-2d.v1": {
+              "friction": 0.5,
+              "mass": 1.0,
+              "restitution": 0.0,
+              "size": [
+                1.0,
+                1.0
+              ]
+            }
+          }
+        },
+        {
+          "id": "floor",
+          "parent": null,
+          "name": "floor",
+          "active": true,
+          "translation": [
+            0.0,
+            -0.5,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.static-body-3d.v1": {
+              "friction": 0.0,
+              "restitution": 0.0,
+              "size": [
+                32.0,
+                1.0,
+                20.0
+              ]
+            }
+          }
+        },
+        {
+          "id": "ground",
+          "parent": null,
+          "name": "ground",
+          "active": true,
+          "translation": [
+            0.0,
+            -0.5,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.static-body-2d.v1": {
+              "friction": 0.0,
+              "restitution": 0.0,
+              "size": [
+                32.0,
+                1.0
+              ]
+            }
+          }
+        },
+        {
+          "id": "sphere",
+          "parent": null,
+          "name": "sphere",
+          "active": true,
+          "translation": [
+            0.0,
+            2.583075,
+            0.0
+          ],
+          "rotation": [
+            0.0,
+            0.0,
+            0.0,
+            1.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "components": {
+            "game.rigid-sphere-3d.v1": {
+              "friction": 0.5,
+              "mass": 1.0,
+              "radius": 0.5,
+              "restitution": 0.0
+            }
+          }
+        }
+      ]
+    },
+    "allocation": {
+      "version": 1,
+      "capacity": 4096,
+      "structure_revision": 6,
+      "slots": [
+        {
+          "generation": 0,
+          "owner": "floor",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "ground",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "box",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "sphere",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "capsule",
+          "children": []
+        },
+        {
+          "generation": 0,
+          "owner": "flat",
+          "children": []
+        }
+      ],
+      "free": [],
+      "retired_ids": []
+    },
+    "presentation": {
+      "version": 1,
+      "clock": [
+        1,
+        4580461061010952465,
+        4607182418800017408,
+        4607182418800017408,
+        0,
+        0,
+        4607182418800017408,
+        0,
+        0,
+        8
+      ],
+      "alpha": 0,
+      "previous": [
+        {
+          "owner": "box",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3221225472,
+            1076381719,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "capsule",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1073741824,
+            1076381719,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "flat",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1082130432,
+            1076381719,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "floor",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            3204448256,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "ground",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            3204448256,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "sphere",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            1076381719,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        }
+      ],
+      "current": [
+        {
+          "owner": "box",
+          "parent": null,
+          "active": true,
+          "translation": [
+            3221225472,
+            1076187418,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "capsule",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1073741824,
+            1076187418,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "flat",
+          "parent": null,
+          "active": true,
+          "translation": [
+            1082130432,
+            1076187418,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "floor",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            3204448256,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "ground",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            3204448256,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        },
+        {
+          "owner": "sphere",
+          "parent": null,
+          "active": true,
+          "translation": [
+            0,
+            1076187418,
+            0
+          ],
+          "rotation": [
+            0,
+            0,
+            0,
+            1065353216
+          ],
+          "scale": [
+            1065353216,
+            1065353216,
+            1065353216
+          ]
+        }
+      ]
+    },
+    "behaviors": {
+      "version": 1,
+      "entries": []
+    },
+    "commands": {
+      "version": 1,
+      "capacity": 256,
+      "scene_capacity": 4096,
+      "commands": [],
+      "spawned": []
+    },
+    "max_behaviors": 128
+  },
+  "physics": null,
+  "physics_2d": {
+    "version": 1,
+    "bodies": [
+      {
+        "owner": "flat",
+        "velocity": [
+          0.0,
+          -2.7795
+        ],
+        "sleeping": false
+      }
+    ]
+  },
+  "animation_2d": {
+    "version": 1,
+    "entries": []
+  },
+  "physics_3d": {
+    "version": 1,
+    "bodies": [
+      {
+        "owner": "box",
+        "velocity": [
+          0.0,
+          -2.7795,
+          0.0
+        ],
+        "sleeping": false
+      }
+    ],
+    "spheres": [
+      {
+        "owner": "sphere",
+        "velocity": [
+          0.0,
+          -2.7795,
+          0.0
+        ],
+        "sleeping": false
+      }
+    ],
+    "capsules": [
+      {
+        "owner": "capsule",
+        "velocity": [
+          0.0,
+          -2.7795,
+          0.0
+        ],
+        "sleeping": false
+      }
+    ]
+  },
+  "liquid": null,
+  "angular": {
+    "version": 1,
+    "capacity": 4096
+  },
+  "key_map": [
+    {
+      "key": 19,
+      "device": 0,
+      "code": 1
+    },
+    {
+      "key": 22,
+      "device": 0,
+      "code": 2
+    },
+    {
+      "key": 37,
+      "device": 0,
+      "code": 4
+    },
+    {
+      "key": 41,
+      "device": 0,
+      "code": 3
+    },
+    {
+      "key": 62,
+      "device": 0,
+      "code": 5
+    },
+    {
+      "key": 79,
+      "device": 0,
+      "code": 4
+    },
+    {
+      "key": 80,
+      "device": 0,
+      "code": 1
+    },
+    {
+      "key": 81,
+      "device": 0,
+      "code": 2
+    },
+    {
+      "key": 82,
+      "device": 0,
+      "code": 3
+    }
+  ],
+  "input": "{\"version\":1,\"focused\":true,\"actions\":[{\"name\":\"jump\",\"bindings\":[[0,5,1065353216],[1,3,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"look_x\",\"bindings\":[[1,4,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"look_y\",\"bindings\":[[1,5,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"move_x\",\"bindings\":[[0,1,3212836864],[0,2,1065353216],[1,1,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"move_z\",\"bindings\":[[0,3,3212836864],[0,4,1065353216],[1,2,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"ui_activate\",\"bindings\":[[1,3,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"ui_down\",\"bindings\":[[1,18,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"ui_left\",\"bindings\":[[1,19,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"ui_right\",\"bindings\":[[1,20,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"ui_toggle_nav\",\"bindings\":[[1,16,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false},{\"name\":\"ui_up\",\"bindings\":[[1,17,1065353216]],\"dead_zone_bits\":0,\"value_bits\":0,\"held\":false,\"pressed\":false,\"released\":false}],\"controls\":[]}",
+  "triggers": [],
+  "events": [],
+  "ui": {
+    "version": 1,
+    "capacity": 128,
+    "next": 1,
+    "viewport": [
+      1148190720,
+      1141309440
+    ],
+    "elements": [],
+    "pointer": {
+      "position": null,
+      "captured": null,
+      "held": false
+    },
+    "focus": {
+      "focused": null,
+      "pressed": null,
+      "held": false
+    }
+  },
+  "activation_keys": 0,
+  "actions": {
+    "version": 1,
+    "event_capacity": 128,
+    "handler_capacity": 128,
+    "command_capacity": 128,
+    "handlers": [
+      [
+        "voxy.scene.switch",
+        {
+          "schema": "voxy.scene.switch.v1",
+          "payload": []
+        }
+      ],
+      [
+        "voxy.ui.hide",
+        {
+          "schema": "voxy.ui.hide.v1",
+          "payload": []
+        }
+      ],
+      [
+        "voxy.voxel.edit",
+        {
+          "schema": "voxy.voxel.edit.v1",
+          "payload": []
+        }
+      ]
+    ],
+    "events": []
+  },
+  "pending_scene": null,
+  "audio": {
+    "version": 1,
+    "mixer": {
+      "version": 1,
+      "serial": 0,
+      "rate": 48000,
+      "voices": [
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null,
+        null
+      ],
+      "buses": [
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        },
+        {
+          "current": 4607182418800017408,
+          "target": 4607182418800017408,
+          "remaining": 0
+        }
+      ]
+    },
+    "sources": [],
+    "authored_buses": []
+  },
+  "rms": 0,
+  "samples": 27200,
+  "animation_time": 1049694482,
+  "ticks": 17,
+  "transitions": 0,
+  "camera": null,
+  "authored_view": null
+}

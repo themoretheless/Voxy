@@ -1,5 +1,5 @@
 //! Project and legacy model entry points share the same game initialization/check.
-use crate::{App, AudioOutputMode, ComponentRegistry, Duration, EventLoop, Instant, ViewportMode};
+use crate::{App, AudioOutputMode, ComponentRegistry, Duration, Instant, ViewportMode};
 use std::path::Path;
 
 /// Open a project in the editor, native game, or headless game-check mode.
@@ -50,6 +50,7 @@ pub fn run_project_with_package_player(
         crate::GameHost::new(crate::editor_component_registry()?),
         Some(player),
         None,
+        None,
     )
 }
 
@@ -58,7 +59,7 @@ pub(super) fn run_project_host(
     mode: ViewportMode,
     host: crate::GameHost,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    run_project_host_with_player(path, mode, host, None, None)
+    run_project_host_with_player(path, mode, host, None, None, None)
 }
 
 pub(super) fn run_packaged_project_host(
@@ -67,7 +68,24 @@ pub(super) fn run_packaged_project_host(
     host: crate::GameHost,
     archive: std::sync::Arc<voxy_assets::ResourcePackage>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    run_project_host_with_player(path, mode, host, None, Some(archive))
+    run_project_host_with_player(path, mode, host, None, Some(archive), None)
+}
+
+pub(super) fn run_compiled_editor(
+    path: &Path,
+    factory: crate::GameHostFactory,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let exe = std::env::current_exe()?;
+    let revision = crate::desktop_bundle::fingerprint(&exe)?;
+    let compiled = crate::editor_build::CompiledHost { factory, revision };
+    run_project_host_with_player(
+        path,
+        ViewportMode::Interactive,
+        factory()?,
+        Some(exe),
+        None,
+        Some(compiled),
+    )
 }
 
 fn run_project_host_with_player(
@@ -76,6 +94,7 @@ fn run_project_host_with_player(
     host: crate::GameHost,
     player: Option<std::path::PathBuf>,
     model_package: Option<std::sync::Arc<voxy_assets::ResourcePackage>>,
+    compiled: Option<crate::editor_build::CompiledHost>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if !matches!(
         mode,
@@ -92,6 +111,7 @@ fn run_project_host_with_player(
         None => App::from_project_with_model_package(path, host.components, None)?,
     };
     app.build.player = player;
+    app.build.compiled = compiled;
     app.ui_action_setup = host.ui_actions;
     app.behavior_setup = host.behaviors;
     app.behavior_checkpoints = host.behavior_checkpoints;
@@ -101,7 +121,7 @@ fn run_project_host_with_player(
     }
     let result: Result<(), Box<dyn std::error::Error>> = (|| {
         if !prepare_game(&mut app, mode)? {
-            EventLoop::new()?.run_app(&mut app)?;
+            voxy_player::desktop::event_loop()?.run_app(&mut app)?;
         }
         if let Some(error) = app.error.take() {
             return Err(error.into());

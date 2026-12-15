@@ -1,0 +1,137 @@
+{
+  "builds": [
+    {
+      "sha256": "63dd6e818a3f7844d9eac9bb90c0374d210a4769b29922b902c0711b58e8e1d7",
+      "adapter": "Apple M4 Max",
+      "backend": "Metal",
+      "exact_workers": 128,
+      "node_reciprocal": false,
+      "seed": 1448040537,
+      "trees": [
+        16,
+        16
+      ]
+    },
+    {
+      "sha256": "8ba2bfd2e59c8ee6ce632ad34feda7da3f574be15cb0dd08c2150b661f38ffb7",
+      "adapter": "Apple M4 Max",
+      "backend": "Metal",
+      "exact_workers": 128,
+      "node_reciprocal": true,
+      "seed": 1448040537,
+      "trees": [
+        16,
+        16
+      ]
+    }
+  ],
+  "pairs": 35,
+  "warmup_pairs": 1,
+  "settings": {
+    "VOXY_STREET_WORLD_RAY_FRAME": "1",
+    "VOXY_STREET_COMPUTE_GI": "1",
+    "VOXY_STREET_COMPUTE_SSR": "1",
+    "VOXY_STREET_PAIRED_DDA": "1",
+    "VOXY_STREET_AA": "temporal",
+    "VOXY_STREET_RENDER_SCALE": "1",
+    "VOXY_STREET_FAST_SHADING": "0",
+    "VOXY_STREET_WORLD_RAY_TILE_WIDTH": "64",
+    "VOXY_STREET_WORLD_RAY_TILE_HEIGHT": "16",
+    "VOXY_STREET_MATERIALS": "assets/environments/original-street/materials"
+  },
+  "results": {
+    "open.bin": {
+      "sha256": "a3bb8377b9fb6420ce5cf50a9c112515cfbdad1e21aef0dbc120727c64b981ac",
+      "input": "960a028e649bc93a0e2c42d7a8bb5559ef43f02c9fdc16722bf455c62069ba43",
+      "output": "0c98a84d553aa700c1e9ba6ca9ebdab97083ed297e62b94997d9e4335c201cb7",
+      "rays": 230,
+      "states": [
+        0,
+        230,
+        0,
+        0
+      ],
+      "median_ms": [
+        62.501042000000005,
+        35.634792
+      ],
+      "p99_ms": [
+        74.46391600000001,
+        59.97525
+      ],
+      "median_percent": -42.98528334935601,
+      "p99_percent": -19.457297948176677,
+      "candidate_wins": 35
+    },
+    "real-rays.bin": {
+      "sha256": "3490b22ccd2b374afdb9348d03e904a065de4cc284d32ce0c2407fee631eca10",
+      "input": "760762b043d09309fae1ae302b3630da43be2a7c1eb47a2d10e11d969294c270",
+      "output": "10146801deb3b8b8d3a3616457dd046591f2f73d4b560127d57b2b06977ce47e",
+      "rays": 1024,
+      "states": [
+        174,
+        804,
+        46,
+        0
+      ],
+      "median_ms": [
+        76.888833,
+        40.503499999999995
+      ],
+      "p99_ms": [
+        98.24695899999999,
+        57.049459
+      ],
+      "median_percent": -47.321999281742265,
+      "p99_percent": -41.93259559311143,
+      "candidate_wins": 35
+    },
+    "trees.bin": {
+      "sha256": "4e72e353d0c2c220a311d798888efeb63d1a5c215efac27718b9bd01335c81f7",
+      "input": "0e8d3d23bbde939d46fa4b2442d36b1dfedbb4be2b86e5748375be2f028b18a0",
+      "output": "3ae03fc927556ae162422b05bfee1e08e95fd843c322972e4362c84708e80851",
+      "rays": 32,
+      "states": [
+        0,
+        6,
+        26,
+        0
+      ],
+      "median_ms": [
+        105.33075,
+        51.092
+      ],
+      "p99_ms": [
+        120.856666,
+        58.512875
+      ],
+      "median_percent": -51.49374707765776,
+      "p99_percent": -51.58490057966682,
+      "candidate_wins": 35
+    },
+    "win-groups-auto.bin": {
+      "sha256": "3ae190c0327892a223adb632a3f6c3dc367ad0b0a846cbef198ff53ca76193a9",
+      "input": "3a62bbb2b64879fdccd198019b6cf44f54131de20d899e95f3bb13b0d4779f5c",
+      "output": "6fa1f04a69cc85ab0a6831738975ab0b10b867ae538c7c972253007bd547c75b",
+      "rays": 1024,
+      "states": [
+        273,
+        693,
+        58,
+        0
+      ],
+      "median_ms": [
+        75.93720900000001,
+        42.386125
+      ],
+      "p99_ms": [
+        90.44191599999999,
+        56.355125
+      ],
+      "median_percent": -44.18266676090242,
+      "p99_percent": -37.68915178665608,
+      "candidate_wins": 35
+    }
+  },
+  "fps_qualified": false
+}

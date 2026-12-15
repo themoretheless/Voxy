@@ -15,6 +15,7 @@ pub(crate) enum Barrier {
 #[serde(deny_unknown_fields)]
 pub(crate) struct ModelResourcesCheckpoint {
     version: u32,
+    #[serde(with = "crate::checkpoint_bytes")]
     catalog: Vec<u8>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     preview_models: Vec<usize>,
@@ -284,20 +285,7 @@ fn validate_animation_resources(
 }
 
 pub(crate) mod play;
-fn envelope<T: serde::Serialize>(
-    state: &T,
-    magic: [u8; 8],
-    max_bytes: usize,
-) -> Result<Vec<u8>, EditorError> {
-    let body = serde_json::to_vec(state)?;
-    if body.len().checked_add(40).is_none_or(|n| n > max_bytes) {
-        return Err("model resource archive exceeds policy".into());
-    }
-    let mut bytes = magic.to_vec();
-    bytes.extend_from_slice(blake3::hash(&body).as_bytes());
-    bytes.extend_from_slice(&body);
-    Ok(bytes)
-}
+use crate::asset_checkpoint_wire::envelope;
 fn decode_envelope<T: serde::de::DeserializeOwned>(
     bytes: &[u8],
     magic: [u8; 8],

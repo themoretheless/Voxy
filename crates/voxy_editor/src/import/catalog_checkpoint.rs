@@ -24,6 +24,7 @@ struct Record {
     catalog: wire::CatalogWire,
     #[serde(with = "wire::sources")]
     sources: SourceDependenciesCheckpoint,
+    #[serde(with = "crate::checkpoint_bytes")]
     publications: Vec<u8>,
     #[serde(default, skip_serializing_if = "zero")]
     retained: usize,
@@ -120,32 +121,25 @@ pub(crate) fn capture_with_retained(
         return Err(bad());
     }
     publications.extend(retained.iter().cloned());
-    let body = serde_json::to_vec(&Record {
-        version: 1,
-        catalog: saved.try_into()?,
-        sources,
-        retained: retained.len(),
-        publications: publication_checkpoint::capture_with_sources(
-            &publications,
-            models,
-            clips,
-            properties,
-            limits.assets,
-            limits.inputs,
-            limits.max_bytes,
-        )?,
-    })?;
-    if body
-        .len()
-        .checked_add(40)
-        .is_none_or(|n| n > limits.max_bytes)
-    {
-        return Err(bad());
-    }
-    let mut bytes = b"VOXYEIC1".to_vec();
-    bytes.extend_from_slice(blake3::hash(&body).as_bytes());
-    bytes.extend_from_slice(&body);
-    Ok(bytes)
+    crate::asset_checkpoint_wire::envelope(
+        &Record {
+            version: 1,
+            catalog: saved.try_into()?,
+            sources,
+            retained: retained.len(),
+            publications: publication_checkpoint::capture_with_sources(
+                &publications,
+                models,
+                clips,
+                properties,
+                limits.assets,
+                limits.inputs,
+                limits.max_bytes,
+            )?,
+        },
+        *b"VOXYEIC1",
+        limits.max_bytes,
+    )
 }
 pub(crate) fn prepare(bytes: &[u8], limits: Limits) -> Result<Prepared, EditorError> {
     if bytes.len() < 40 || bytes.len() > limits.max_bytes || &bytes[..8] != b"VOXYEIC1" {

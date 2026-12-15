@@ -12,10 +12,36 @@ pub(crate) struct PlayResourcesCheckpoint {
     version: u32,
     resources: ModelResourcesCheckpoint,
     play: PlaySessionCheckpoint,
+    /// Optional game-only projection captured under the same resource fence.
+    /// Regular editor snapshots may contain changes absent from a built game.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) portable: Option<Box<voxy_player::desktop::save::Slot<crate::EditorCamera>>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scenes: Option<PlayScenes>,
     gpu: Option<crate::gpu_source_bindings::GpuSourceBindings>,
     accepted_frames: Option<crate::animated_models::checkpoint::AcceptedFrames>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     shared_frames: Vec<(voxy_scene::ObjectId, voxy_scene::ObjectId)>,
+}
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PlayScenes {
+    active: Option<String>,
+    pending: Option<String>,
+}
+impl PlayScenes {
+    fn capture(app: &App) -> Option<Self> {
+        app.play.playing.as_ref().map(|_| Self {
+            active: app
+                .active_play_scene
+                .as_ref()
+                .map(|s| s.as_str().to_owned()),
+            pending: app
+                .pending_play_scene_transition
+                .as_ref()
+                .map(|s| s.as_str().to_owned()),
+        })
+    }
 }
 pub(crate) struct PreparedPlayResources {
     pub resources: PreparedModelResources,
@@ -31,6 +57,26 @@ pub(crate) struct PlayGpuSources {
     pub preview_shared_gpu_owner: Option<voxy_scene::ObjectId>,
 }
 impl App {
+    /// A portable archive can originate before a window exists. Retain the
+    /// actual catalog publications for the first draw in the destination.
+    /// No animated frame has been accepted by a renderer at this boundary.
+    fn portable_model_sources(
+        &self,
+    ) -> Result<crate::gpu_source_bindings::LiveSources, EditorError> {
+        let mut models = Vec::new();
+        for id in self.required_gpu_assets() {
+            let publication = self
+                .catalog
+                .snapshot(&id)
+                .ok_or_else(|| format!("missing portable model publication for {}", id.0))?;
+            models.push((id, publication));
+        }
+        Ok(crate::gpu_source_bindings::LiveSources {
+            models,
+            owners: Vec::new(),
+        })
+    }
+
     /// Original Arc identities determine joins; equal values alone never do.
     pub(crate) fn shared_render_frame_roles(
         &self,
@@ -121,6 +167,9 @@ impl App {
                 gpu.shared_frames,
                 gpu.preview_shared_gpu_owner,
             ),
+            None if self.portable.is_some() && self.graphics.is_none() => {
+                (Some(self.portable_model_sources()?), None, Vec::new(), None)
+            }
             None => (None, None, Vec::new(), None),
         };
         let gpu = live
@@ -186,6 +235,13 @@ impl App {
             version: 1,
             resources: saved_resources,
             play,
+            scenes: PlayScenes::capture(self),
+            portable: self
+                .portable
+                .as_ref()
+                .map(|_| self.portable_slot().map(Box::new))
+                .transpose()
+                .map_err(|e| e.to_string())?,
             gpu,
             accepted_frames,
             shared_frames,
@@ -194,7 +250,68 @@ impl App {
         Ok(saved)
     }
 }
+fn restore_graphs(
+    game: &mut PreparedPlaySession,
+    resources: &PreparedModelResources,
+    gpu: Option<&crate::gpu_source_bindings::PreparedBindings>,
+) -> Result<(), EditorError> {
+    // Rebuild the palette before a paused archive can be drawn. A zero
+    // step restores leaf clocks and pending triggers without taking edges.
+    if game.play.playing.is_some()
+        && game
+            .scene
+            .graph
+            .components::<crate::ModelAnimationGraph>()
+            .next()
+            .is_some()
+    {
+        let mut models = BTreeMap::new();
+        for (node, _) in game.scene.graph.components::<crate::ModelAnimationGraph>() {
+            let instance = game
+                .scene
+                .graph
+                .component::<crate::ModelInstance>(node)?
+                .ok_or("Graph checkpoint has no model owner.")?;
+            let id = &instance.asset;
+            let asset = gpu
+                .and_then(|g| g.models.get(id).cloned())
+                .or_else(|| resources.resources.catalog.snapshot(id))
+                .ok_or("Missing graph checkpoint asset.")?;
+            let model = asset
+                .value()
+                .animated
+                .clone()
+                .ok_or("Missing checkpoint rig.")?;
+            models.insert(id.clone(), model);
+        }
+        crate::graph_binding::bind(&mut game.scene.graph, &models)?;
+    }
+    Ok(())
+}
+
 impl PlayResourcesCheckpoint {
+    // Older portable editor files only stored the route inside the nested
+    // game save. Require agreement whenever both participants declare it.
+    pub(crate) fn scenes(&self) -> Result<(Option<SourcePath>, Option<SourcePath>), EditorError> {
+        let (active, pending) = match (&self.scenes, self.portable.as_deref()) {
+            (Some(scenes), portable) => {
+                if portable.is_some_and(|slot| {
+                    scenes.active.as_ref() != Some(&slot.scene_path)
+                        || scenes.pending != slot.pending_scene
+                }) {
+                    return Err("editor and player scene paths differ".into());
+                }
+                (scenes.active.clone(), scenes.pending.clone())
+            }
+            (None, Some(slot)) => (Some(slot.scene_path.clone()), slot.pending_scene.clone()),
+            (None, None) => (None, None),
+        };
+        Ok((
+            active.map(SourcePath::new).transpose()?,
+            pending.map(SourcePath::new).transpose()?,
+        ))
+    }
+
     pub(crate) fn to_bytes(&self, max: usize) -> Result<Vec<u8>, EditorError> {
         if self.version != 1 {
             return Err("unsupported Play resource version".into());
@@ -266,6 +383,7 @@ impl PlayResourcesCheckpoint {
         if gpu.is_none() && !resources.resources.retained.is_empty() {
             return Err("Play retained GPU publications have no roles".into());
         }
+        restore_graphs(&mut game, &resources, gpu.as_ref())?;
         let accepted_frames = self
             .accepted_frames
             .as_ref()
@@ -496,7 +614,12 @@ impl App {
             liquid,
             physics,
             physics_2d: _,
+            animation_2d: _,
+            particles: _,
+            decals: _,
+            physics_3d: _,
             player_input,
+            key_map: _,
             ui_actions,
         } = &self.play;
         if playing.is_some() || simulation.is_some() {

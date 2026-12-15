@@ -1,0 +1,499 @@
+//! Host bindings for the portable desktop save format.
+use super::*;
+use std::{error::Error, path::Path};
+use voxy_gameplay::*;
+use voxy_player::desktop::{
+    DesktopKeys, SavedKeyMapping,
+    save::{self, LIMIT, prepare_physics_2d, prepare_physics_3d, restore_events, ui_limits},
+};
+use voxy_scene::ObjectId;
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+type Slot = save::Slot<OrbitView>;
+type SavedFollow = save::SavedFollow<OrbitView>;
+
+pub(super) fn project_key(project: &LoadedPlayerProject, scene_path: &str) -> Result<[u8; 32]> {
+    save::project_key(
+        &project.descriptor,
+        &project.assets,
+        &project.provider,
+        scene_path,
+        |raw, read| {
+            voxy_model::import_project_gltf::<Box<dyn Error>>(raw, read)?;
+            Ok(())
+        },
+    )
+}
+
+type RestoredWorld = (
+    Scene2dPhysics,
+    Scene3dPhysics,
+    BTreeMap<String, voxy_text::TextFont>,
+    DesktopKeys,
+);
+
+fn prepare_restored_world(
+    project: &LoadedPlayerProject,
+    physics_2d: Option<&Scene2dPhysicsCheckpoint>,
+    physics_3d: Option<&Scene3dPhysicsCheckpoint>,
+    key_map: &[SavedKeyMapping],
+    input: &InputMap,
+) -> Result<RestoredWorld> {
+    Ok((
+        prepare_physics_2d(&project.loaded, physics_2d)?,
+        prepare_physics_3d(&project.loaded, physics_3d)?,
+        load_ui_fonts(project)?,
+        DesktopKeys::restore(key_map, input)?,
+    ))
+}
+
+fn capture(runtime: &StandaloneRuntime) -> Result<Slot> {
+    let resource_revision = runtime
+        .resource_revision
+        .ok_or("save slot was not enabled")?;
+    if project_key(&runtime.project, &runtime.project.active_scene_path)? != resource_revision {
+        return Err("project resources changed since the scene was loaded".into());
+    }
+    let loaded = &runtime.project.loaded;
+    let graph = &loaded.graph;
+    let view = runtime.portable_view()?;
+    let id = |node| loaded.reserved_identity(node).cloned();
+    let mut events = Vec::with_capacity(runtime.trigger_events.len());
+    for event in &runtime.trigger_events {
+        events.push((
+            id(event.trigger).ok_or("missing trigger identity")?,
+            id(event.collider).ok_or("missing collider identity")?,
+            event.phase == TriggerPhase::Enter,
+        ));
+    }
+    let audio = runtime.audio_runtime.checkpoint(
+        id,
+        |clip| {
+            runtime
+                .audio_clips
+                .iter()
+                .find(|(_, other)| clip.shares_pcm(other))
+                .map(|(name, _)| name.clone())
+        },
+        LIMIT,
+    )?;
+    let liquid = runtime
+        .liquid
+        .as_ref()
+        .map(|liquid| liquid.checkpoint(graph, id)?.to_bytes(LIMIT))
+        .transpose()?;
+    let decals = runtime
+        .decals
+        .checkpoint(graph, |node| view.identity(node).cloned(), LIMIT)?;
+    Ok(Slot {
+        project: resource_revision,
+        scene_path: runtime.project.active_scene_path.clone(),
+        scene: runtime
+            .simulation
+            .checkpoint_view(&view, &runtime.registry, LIMIT)?,
+        physics: runtime
+            .physics
+            .as_ref()
+            .map(|p| p.checkpoint(graph, id))
+            .transpose()?,
+        physics_2d: Some(runtime.physics_2d.checkpoint(id)?),
+        animation_2d: Some(runtime.animation_2d.checkpoint(id, LIMIT)?),
+        animation_3d: runtime.animations.capture_portable(
+            graph,
+            id,
+            &runtime.models.revisions,
+            LIMIT,
+        )?,
+        physics_3d: Some(runtime.physics_3d.checkpoint(id)?),
+        decals: Some(decals),
+        angular: runtime.angular.checkpoint(),
+        key_map: runtime.key_map.checkpoint(),
+        liquid,
+        input: encode_input_checkpoint(&runtime.input.checkpoint(), LIMIT, 128, 128)?,
+        triggers: runtime.triggers.checkpoint(&loaded.checkpoint_view())?,
+        events,
+        ui: runtime.ui.checkpoint(id, LIMIT)?,
+        activation_keys: runtime.activation_keys,
+        actions: runtime.ui_actions.checkpoint(graph, id, ui_limits())?,
+        pending_scene: runtime.pending_scene_load.clone(),
+        audio,
+        rms: runtime.audio_rms.to_bits(),
+        samples: runtime.audio_samples,
+        animation_time: runtime.animation_time.to_bits(),
+        ticks: runtime.ticks,
+        transitions: runtime.scene_transitions,
+        camera: runtime.follow.as_ref().map(|c| SavedFollow {
+            descriptor: c.descriptor.clone(),
+            smoother: c.smoother.checkpoint(),
+            view: c.view.clone(),
+        }),
+        authored_view: runtime.authored_view.clone(),
+    })
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "checkpoint restore pipeline; every participant is ordered and fallible"
+)]
+fn prepare(
+    slot: Slot,
+    mut project: LoadedPlayerProject,
+    registry: ComponentRegistry,
+) -> Result<StandaloneRuntime> {
+    if slot.project != project_key(&project, &slot.scene_path)? {
+        return Err("checkpoint project or resource revision mismatch".into());
+    }
+    let authored = project.load_scene(&slot.scene_path, &registry)?;
+    let clips = load_scene_audio_clips(
+        &project.provider,
+        &project.assets,
+        &authored.graph,
+        AUDIO_RATE,
+    )?;
+    let (loaded, simulation) = slot.scene.prepare(
+        &registry,
+        &Default::default(),
+        simulation_limits(),
+        SCENE_CAPACITY,
+        LIMIT,
+    )?;
+    let graph = &loaded.graph;
+    let resolve = |id: &ObjectId| loaded.reserved_node(id);
+    let mut physics = init_character_physics(graph)?;
+    match (&mut physics, slot.physics) {
+        (Some(p), Some(saved)) => p.restore_checkpoint(graph, &saved, resolve)?,
+        (None, None) => {}
+        _ => return Err("checkpoint physics owner mismatch".into()),
+    }
+    let angular = slot.angular.prepare(graph, SCENE_CAPACITY)?;
+    let liquid = slot
+        .liquid
+        .map(|bytes| SceneLiquidCheckpoint::restore_game(&bytes, &loaded, LIMIT, SCENE_CAPACITY))
+        .transpose()?;
+    if let Some(liquid) = &liquid {
+        validate_game_descriptors_with_liquid_runtime(graph, 128, liquid)?;
+    } else {
+        validate_game_descriptors(graph, 128)?;
+    }
+    let triggers = TriggerTracker::from_checkpoint(&loaded, &slot.triggers)?;
+    let trigger_events = restore_events(&loaded, slot.events)?;
+    let ui = slot
+        .ui
+        .prepare_historical(&loaded.checkpoint_view(), 128, LIMIT)?;
+    let ui_actions = voxy_player::builtin_ui_action_checkpoint_registry().prepare(
+        graph,
+        &slot.actions,
+        resolve,
+        ui_limits(),
+    )?;
+    let mut input = voxy_gameplay::player_input_with_gamepad()?;
+    input.restore_checkpoint(&decode_input_checkpoint(&slot.input, LIMIT, 128, 128)?)?;
+    let audio_runtime = slot.audio.prepare(
+        graph,
+        resolve,
+        |k| clips.get(k).cloned(),
+        SceneAudioCheckpointLimits {
+            sample_rate: AUDIO_RATE,
+            max_sources: 128,
+            max_buses: 16,
+            max_bytes: LIMIT,
+        },
+    )?;
+    let audio_rms = f64::from_bits(slot.rms);
+    let follow = prepare_follow(&loaded, slot.camera, slot.authored_view.as_ref())?;
+    let joint_targets = collect_joint_targets(&loaded);
+    let mut animation_2d = Scene2dAnimation::build(&loaded.graph)?;
+    if let Some(saved) = &slot.animation_2d {
+        animation_2d.restore(&loaded.graph, saved, resolve, 256)?;
+    }
+    let particles = ParticleSystem::build(&loaded.graph, 4096)?;
+    let decals = match &slot.decals {
+        Some(saved) => {
+            voxy_gameplay::SceneDecals::restore(&loaded.graph, saved, |id| loaded.resolve(id))?
+        }
+        None => voxy_gameplay::SceneDecals::build(&loaded.graph)?,
+    };
+    project.active_scene_path = slot.scene_path;
+    super::super::loader::models::ModelResources::check_slot(&authored, &loaded)?;
+    project.loaded = loaded;
+    let models = super::super::loader::models::ModelResources::load(&mut project)?;
+    let animations = voxy_model_runtime::AnimationRuntime::restore_portable(
+        &project.loaded.graph,
+        |id| project.loaded.reserved_node(id),
+        &models.revisions,
+        slot.animation_3d.as_deref(),
+        LIMIT,
+    )?;
+    let secondary_follow = FollowState::from_loaded_secondary(&project.loaded)?;
+    let (physics_2d, physics_3d, ui_fonts, key_map) = prepare_restored_world(
+        &project,
+        slot.physics_2d.as_ref(),
+        slot.physics_3d.as_ref(),
+        &slot.key_map,
+        &input,
+    )?;
+    Ok(StandaloneRuntime {
+        registry,
+        project,
+        target: std::path::PathBuf::new(),
+        resource_revision: Some(slot.project),
+        simulation,
+        animation_time: f32::from_bits(slot.animation_time),
+        models,
+        animations,
+        physics,
+        physics_2d,
+        animation_2d,
+        particles,
+        decals,
+        camera_shake: CameraShake::default(),
+        physics_3d,
+        angular,
+        liquid,
+        triggers,
+        trigger_events,
+        ui,
+        activation_keys: slot.activation_keys,
+        rebind_overlay: None,
+        ui_fonts,
+        controls_font: load_controls_font()?,
+        ui_actions,
+        pending_scene_load: slot.pending_scene,
+        input,
+        key_map,
+        audio_clips: clips,
+        audio_runtime,
+        audio_rms,
+        audio_samples: slot.samples,
+        audio_fade_in: 0,
+        // Device output is owned by the running window, not by a slot: a restored
+        // session starts a fresh queue timeline.
+        pending_pcm: Vec::new(),
+        backlog_warned: false,
+        ticks: slot.ticks,
+        scene_transitions: slot.transitions,
+        render_worlds: Default::default(),
+        follow,
+        secondary_follow,
+        authored_view: slot.authored_view,
+        joint_targets,
+    })
+}
+
+fn prepare_follow(
+    loaded: &LoadedScene,
+    camera: Option<SavedFollow>,
+    authored_view: Option<&voxy_render::OrbitView>,
+) -> Result<Option<FollowState>> {
+    if authored_view.is_some_and(|view| !view.valid()) {
+        return Err("invalid saved camera".into());
+    }
+    restore_follow(loaded, camera)
+}
+
+fn restore_follow(
+    loaded: &LoadedScene,
+    camera: Option<SavedFollow>,
+) -> Result<Option<FollowState>> {
+    let Some(camera) = camera else {
+        return Ok(None);
+    };
+    if !camera.descriptor.valid() || !camera.view.valid() {
+        return Err("invalid saved follow camera".into());
+    }
+    let target = loaded
+        .resolve(&camera.descriptor.target)
+        .ok_or("missing saved follow target")?;
+    let (owner, actual) =
+        select_follow_camera(&loaded.graph)?.ok_or("missing saved active follow camera")?;
+    if actual != camera.descriptor {
+        return Err("incompatible saved follow camera".into());
+    }
+    Ok(Some(FollowState {
+        owner,
+        target,
+        descriptor: camera.descriptor,
+        smoother: camera.smoother.prepare()?,
+        view: camera.view,
+    }))
+}
+
+impl StandaloneRuntime {
+    fn portable_view(&self) -> Result<voxy_scene::SceneCheckpointView<'_>> {
+        let loaded = &self.project.loaded;
+        let base = loaded.checkpoint_view();
+        let bindings = voxy_gameplay::extend_checkpoint_identity_bindings(&base)?;
+        Ok(
+            voxy_scene::SceneCheckpointView::new(&loaded.graph, bindings)?
+                .with_component_mirror::<voxy_model_runtime::ModelInstance, String>(|model, id| {
+                &model.asset.0 == id
+            })?,
+        )
+    }
+
+    /// Capture the same durable scene used in saves and replay observations.
+    pub fn capture_scene(&self) -> Result<voxy_scene::SceneDocument> {
+        Ok(self.portable_view()?.capture(&self.registry)?)
+    }
+
+    /// Serializes the complete accepted frame into the versioned checkpoint
+    /// envelope used by files and named slots.
+    pub fn save_bytes(&self) -> Result<Vec<u8>> {
+        capture(self)?.encode()
+    }
+
+    pub fn save(&self, path: &Path) -> Result<()> {
+        let bytes = self.save_bytes()?;
+        voxy_assets::save_atomic_file(path, &bytes, LIMIT)?;
+        Ok(())
+    }
+
+    /// Opens one checkpoint envelope without consulting the filesystem.
+    pub fn load_bytes(
+        bytes: &[u8],
+        project: LoadedPlayerProject,
+        registry: ComponentRegistry,
+    ) -> Result<Self> {
+        prepare(Slot::decode(bytes)?, project, registry)
+    }
+
+    pub fn load(
+        path: &Path,
+        project: LoadedPlayerProject,
+        registry: ComponentRegistry,
+    ) -> Result<Self> {
+        let bytes = voxy_player::desktop::slots::read_game_file(path)?;
+        Self::load_bytes(&bytes, project, registry)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers slot roundtrip, trigger binding and legacy absence in one native fixture"
+    )]
+    fn native_slot_roundtrip_preserves_decal_timers_trigger_bindings_and_legacy_absence()
+    -> std::result::Result<(), Box<dyn Error>> {
+        let target = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/reference-3d-action");
+        let registry = crate::loader::build_player_registry()?;
+        let mut project = LoadedPlayerProject::open(&target, &registry)?;
+        let nodes: Vec<_> = project
+            .loaded
+            .graph
+            .nodes()
+            .filter_map(|(node, _, _)| {
+                project
+                    .loaded
+                    .reserved_identity(node)
+                    .cloned()
+                    .map(|id| (node, id))
+            })
+            .collect();
+        assert!(nodes.len() >= 2);
+        let (decal_owner, decal_id) = nodes[0].clone();
+        let (trigger_owner, trigger_id) = nodes[1].clone();
+        project.loaded.graph.insert_component(
+            decal_owner,
+            Decal3D {
+                size: [1.0, 1.0],
+                color: [1.0; 4],
+                lifetime: Some(2.0),
+                fade: true,
+            },
+        )?;
+        project.loaded.graph.insert_component(
+            trigger_owner,
+            TriggerDecal3D {
+                decal: Decal3D {
+                    size: [1.0, 1.0],
+                    color: [0.5; 4],
+                    lifetime: Some(1.0),
+                    fade: true,
+                },
+                despawn_on_exit: true,
+            },
+        )?;
+        let mut runtime = StandaloneRuntime::start(registry, project, true)?;
+        runtime.target = target;
+        runtime.decals.spawn_triggered(
+            &mut runtime.project.loaded.graph,
+            trigger_owner,
+            voxy_scene::Transform::default(),
+            Decal3D {
+                size: [1.0, 1.0],
+                color: [1.0; 4],
+                lifetime: Some(1.0),
+                fade: true,
+            },
+        )?;
+        runtime.decals.step(0.5);
+        let bytes = runtime.save_bytes()?;
+        let mut reloaded = runtime.reloaded_slot_bytes(&bytes)?;
+        let restored_owner = reloaded
+            .project
+            .loaded
+            .resolve(&decal_id)
+            .ok_or("missing restored decal owner")?;
+        let restored_trigger = reloaded
+            .project
+            .loaded
+            .resolve(&trigger_id)
+            .ok_or("missing restored trigger owner")?;
+        let restored_runtime = reloaded
+            .project
+            .loaded
+            .resolve(&ObjectId("runtime-decal-000000".into()))
+            .ok_or("missing restored runtime decal")?;
+        assert!((reloaded.decals.remaining(restored_owner).unwrap() - 1.5).abs() < 1e-6);
+        assert!((reloaded.decals.remaining(restored_runtime).unwrap() - 0.5).abs() < 1e-6);
+        assert!((reloaded.decals.alpha(restored_owner) - 0.75).abs() < 1e-6);
+        assert_eq!(reloaded.decals.len(), 2);
+        assert_eq!(
+            reloaded
+                .decals
+                .remove_triggered(&mut reloaded.project.loaded.graph, restored_trigger)?,
+            1
+        );
+        assert!(
+            reloaded
+                .project
+                .loaded
+                .graph
+                .component::<Decal3D>(restored_runtime)
+                .is_err()
+        );
+        let mut legacy_value = serde_json::to_value(Slot::decode(&bytes)?)?;
+        legacy_value.as_object_mut().unwrap().remove("decals");
+        let legacy_bytes = serde_json::from_value::<Slot>(legacy_value)?.encode()?;
+        let mut legacy = runtime.reloaded_slot_bytes(&legacy_bytes)?;
+        let legacy_owner = legacy
+            .project
+            .loaded
+            .resolve(&decal_id)
+            .ok_or("missing legacy decal owner")?;
+        let legacy_trigger = legacy
+            .project
+            .loaded
+            .resolve(&trigger_id)
+            .ok_or("missing legacy trigger owner")?;
+        let legacy_runtime = legacy
+            .project
+            .loaded
+            .resolve(&ObjectId("runtime-decal-000000".into()))
+            .ok_or("missing legacy runtime decal")?;
+        assert_eq!(legacy.decals.remaining(legacy_owner), Some(2.0));
+        assert_eq!(legacy.decals.remaining(legacy_runtime), Some(1.0));
+        assert_eq!(
+            legacy
+                .decals
+                .remove_triggered(&mut legacy.project.loaded.graph, legacy_trigger)?,
+            0
+        );
+        Ok(())
+    }
+}

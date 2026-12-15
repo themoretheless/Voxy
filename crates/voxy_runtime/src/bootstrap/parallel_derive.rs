@@ -36,6 +36,7 @@ const FACE_HALO_INDICES: [usize; 6] = [
 pub(super) struct DeriveContext<'a> {
     pub(super) registry: &'a Arc<BlockRegistry>,
     pub(super) derivation_epoch: u64,
+    pub(super) lighting_budget: LightingBudget,
     pub(super) token: &'a CancelToken,
 }
 
@@ -48,14 +49,14 @@ fn halo_position(pos: ChunkPos, index: usize) -> Option<ChunkPos> {
     })
 }
 
-fn halo_snapshots(
+pub(super) fn halo_snapshots(
     pos: ChunkPos,
     fetch: &impl Fn(ChunkPos) -> Option<ChunkSnapshot>,
 ) -> [Option<ChunkSnapshot>; 26] {
     std::array::from_fn(|index| halo_position(pos, index).and_then(fetch))
 }
 
-fn mesh_stamp_from_halo(
+pub(super) fn mesh_stamp_from_halo(
     center: ChunkRevision,
     halo: &[Option<ChunkSnapshot>; 26],
     epoch: u64,
@@ -68,6 +69,27 @@ fn mesh_stamp_from_halo(
         registry_epoch: 1,
         mesher_epoch: epoch,
     }
+}
+
+fn light_matches(chunk: &BootstrapChunk, stamp: &MeshStamp) -> bool {
+    let light = &chunk.light.stamp;
+    light.center == stamp.center
+        && light.faces == FACE_HALO_INDICES.map(|i| stamp.halo[i])
+        && light.registry_epoch == stamp.registry_epoch
+        && light.lighting_epoch == stamp.mesher_epoch
+}
+
+pub(super) fn matches_world(chunk: &BootstrapChunk, world: &voxy_world::World, epoch: u64) -> bool {
+    let Some(center) = world.chunk(chunk.pos) else {
+        return false;
+    };
+    let neighbors = halo_snapshots(chunk.pos, &|p| world.chunk(p));
+    let stamp = mesh_stamp_from_halo(center.revision, &neighbors, epoch);
+    light_matches(chunk, &stamp)
+        && chunk
+            .local_mesh_stamp
+            .as_ref()
+            .is_none_or(|cached| *cached == stamp)
 }
 
 fn derive_chunk_with_halo(
@@ -95,7 +117,7 @@ fn derive_chunk_with_halo(
                 lighting_epoch: ctx.derivation_epoch,
             },
         },
-        LightingBudget::default(),
+        ctx.lighting_budget,
         ctx.token,
         light_scratch,
     )?;
@@ -231,11 +253,12 @@ pub(super) fn derive_window_reusing(
             && let Some(previous) = &chunk.local_mesh_stamp
             && previous.center == stamp.center
             && previous.halo == stamp.halo
+            && chunk.pos == pos
             && previous.registry_epoch == stamp.registry_epoch
+            && light_matches(chunk, previous)
         {
             let mut chunk = chunk.clone();
-            chunk.local_mesh_stamp = Some(stamp);
-            chunk.light.stamp.lighting_epoch = ctx.derivation_epoch;
+            chunk.assign_derivation_epoch(ctx.derivation_epoch);
             return Ok((chunk, true));
         }
         let chunk = derive_chunk_with_halo(pos, center, neighbors, stamp, ctx, scratch)?;

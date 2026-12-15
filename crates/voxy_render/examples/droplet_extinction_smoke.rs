@@ -1,4 +1,6 @@
 //! Physical GPU extinction readback against the native f64 cell reference.
+#[path = "droplet_extinction_smoke/fragment.rs"]
+mod fragment;
 use physics::liquid::*;
 use voxy_render::{
     ComputeProgram, DROPLET_EXTINCTION_SHADER, DropletExtinctionComputeInput, ExtinctionGridView,
@@ -342,25 +344,26 @@ fn verify_rendered_scene(
     let color_read = buffer();
     let depth_read = buffer();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    let draws = [
+        SceneDraw {
+            geometry: &back,
+            texture: &checker,
+            transform: &transform,
+            overlay: false,
+        },
+        SceneDraw {
+            geometry: &front,
+            texture: &white,
+            transform: &transform,
+            overlay: false,
+        },
+    ];
     renderer.encode(
         &mut encoder,
         &color.create_view(&Default::default()),
         &depth.create_view(&Default::default()),
         wgpu::Color::BLACK,
-        &[
-            SceneDraw {
-                geometry: &back,
-                texture: &checker,
-                transform: &transform,
-                overlay: false,
-            },
-            SceneDraw {
-                geometry: &front,
-                texture: &white,
-                transform: &transform,
-                overlay: false,
-            },
-        ],
+        &draws,
     );
     for (texture, buffer, aspect) in [
         (&color, &color_read, wgpu::TextureAspect::All),
@@ -738,6 +741,7 @@ fn verify_rendered_scene(
         "EXTINCTION RENDERED SCENE PASS pixels={} unchanged_foreground_pixels={foreground} attenuated_background_pixels={attenuated} maximum_rgb_error={maximum_error:.17e}",
         outputs.len()
     );
+    fragment::compare(device, queue, camera, &depth, &draws)?;
     Ok(())
 }
 

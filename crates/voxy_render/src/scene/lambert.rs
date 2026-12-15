@@ -1,0 +1,155 @@
+//! Optional directional visibility for the editor and standalone Lambert material.
+use super::{SceneRenderer, SceneShaderError};
+use crate::{
+    ShadowMap, ShadowSettings,
+    shadow_visibility::{ShadowBindings, directional_shader},
+};
+use std::sync::Arc;
+
+const DIRECT: &str =
+    "let illumination = (0.2 + abs(dot(normal, direction)) * in.light.w) * in.light_color.rgb;";
+const SHADOWED: &str = "var illumination = vec3<f32>(0.2) * in.light_color.rgb;
+    if in.light.w > 0.0 {
+        illumination += abs(dot(normal, direction)) * in.light.w * shadow_visibility(in.world_position) * in.light_color.rgb;
+    }";
+
+fn shader(material: &str, backend: wgpu::Backend) -> Result<String, SceneShaderError> {
+    if material.matches(DIRECT).count() != 1 {
+        return Err(SceneShaderError(
+            "expected the directional Lambert material".into(),
+        ));
+    }
+    let mut shader = material.replacen(DIRECT, SHADOWED, 1);
+    shader.push_str(&directional_shader(backend));
+    Ok(shader)
+}
+
+impl SceneRenderer {
+    /// Construct the built-in Lambert pipeline with an immutable shadow map
+    /// binding. Browser project loading is synchronous and cannot block on a
+    /// native pipeline validation future.
+    ///
+    /// # Errors
+    /// Rejects a foreign map or invalid projection before creating pipelines.
+    pub fn new_shadowed_lambert(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        map: &ShadowMap,
+        settings: ShadowSettings,
+    ) -> Result<Self, SceneShaderError> {
+        let binding = ShadowBindings::new(device, map, settings)
+            .map_err(|err| SceneShaderError(err.to_string()))?;
+        let source = shader(super::LAMBERT_SCENE_SHADER, device.adapter_info().backend)?;
+        Ok(Self::new_builtin(
+            device,
+            format,
+            false,
+            &source,
+            Some(binding),
+        ))
+    }
+
+    /// Attach one shared shadow or one per viewport in draw order. Pass the
+    /// same unmodified Lambert material and None to restore the unshadowed path.
+    /// A new immutable uniform snapshot preserves already recorded frames.
+    /// Projection changes reuse the existing pipeline and binding layout.
+    ///
+    /// # Errors
+    /// Rejects absent or foreign resources, incompatible materials, invalid
+    /// projections, and failed shader compilation before publishing changes.
+    pub async fn set_lambert_shadows(
+        &mut self,
+        material: &str,
+        shadows: Option<(&[Arc<ShadowMap>], ShadowSettings)>,
+    ) -> Result<(), SceneShaderError> {
+        if shadows.is_none() && self.shadow.is_none() {
+            return Ok(());
+        }
+        if self.environment.is_some() || self.lighting_revision == u64::MAX {
+            return Err(SceneShaderError(
+                "incompatible Lambert lighting state".into(),
+            ));
+        }
+        let source = shader(material, self.device.adapter_info().backend)?;
+        if self.shader_source
+            != if self.shadow.is_some() {
+                &source
+            } else {
+                material
+            }
+        {
+            return Err(SceneShaderError(
+                "active scene uses another material".into(),
+            ));
+        }
+        let (candidate, source) = if let Some((maps, settings)) = shadows {
+            let (first, rest) = maps
+                .split_first()
+                .ok_or_else(|| SceneShaderError("missing directional shadow map".into()))?;
+            let mut binding = if let Some(existing) = &self.shadow {
+                existing.snapshot(&self.device, first, settings)
+            } else {
+                ShadowBindings::new(&self.device, first, settings)
+            }
+            .map_err(|e| SceneShaderError(e.to_string()))?;
+            for map in rest {
+                binding
+                    .add_view(&self.device, map)
+                    .map_err(|e| SceneShaderError(e.to_string()))?;
+            }
+            (Some(binding), source)
+        } else {
+            (None, material.to_owned())
+        };
+        let pipelines = self
+            .prepare_scene_pipelines(&source, candidate.as_ref().map(|b| &b.layout), None)
+            .await?;
+        self.install_scene_pipelines(source, pipelines);
+        self.shadow = candidate;
+        self.lighting_revision += 1;
+        Ok(())
+    }
+}
+
+#[test]
+fn shadow_material_translates_to_gles_300_with_explicit_comparison_taps() {
+    let shader = shader(super::LAMBERT_SCENE_SHADER, wgpu::Backend::Gl).unwrap();
+    assert!(!shader.contains("textureLoad(shadow_depth"));
+    crate::depth_sample::assert_glsl_shadow_fragment(&shader);
+}
+
+#[cfg(test)]
+fn validate_wgsl(name: &str, source: &str) {
+    use naga::{front::wgsl, valid};
+    let module = wgsl::parse_str(source).unwrap_or_else(|error| panic!("{name}: {error:?}"));
+    valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all())
+        .validate(&module)
+        .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+}
+
+#[test]
+fn shadow_material_applies_authored_light_color_only_when_lit() {
+    let shadowed = shader(super::LAMBERT_SCENE_SHADER, wgpu::Backend::Vulkan).unwrap();
+    assert!(shadowed.contains("in.light_color.rgb"));
+    assert!(shadowed.contains("var illumination = vec3<f32>(0.2) * in.light_color.rgb;"));
+    assert!(!shadowed.contains("let illumination = (0.2"));
+    validate_wgsl("lambert", super::LAMBERT_SCENE_SHADER);
+    validate_wgsl("shadowed lambert", &shadowed);
+}
+
+#[test]
+fn shared_transform_layout_shaders_validate_with_light_color_uniform() {
+    // The extended 272-byte transform uniform keeps the old prefix; every
+    // shader sharing the transform bind group layout must still validate.
+    for (name, source) in [
+        ("default", super::DEFAULT_SCENE_SHADER),
+        ("point light", crate::TEXTURED_POINT_LIGHT_SHADER),
+        ("motion", crate::MOTION_SCENE_SHADER),
+        ("planar clip", crate::PLANAR_REFLECTION_CLIP_SHADER),
+        ("planar rough", crate::PLANAR_REFLECTION_ROUGH_SHADER),
+        ("planar fresnel", crate::PLANAR_REFLECTION_FRESNEL_SHADER),
+        ("planar surface", crate::PLANAR_REFLECTION_SURFACE_SHADER),
+    ] {
+        validate_wgsl(name, source);
+    }
+}

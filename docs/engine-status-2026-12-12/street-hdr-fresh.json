@@ -1,0 +1,849 @@
+{
+  "audits": [
+    {
+      "complete_motion_cycles": 0,
+      "completed_render_ms": [
+        100.660042,
+        144811.461,
+        145466.715875,
+        145927.22574999998
+      ],
+      "frames": 4,
+      "full_collision_triangles": 2523884,
+      "gpu_gi_samples": {
+        "samples_including_probe_bake": 1118,
+        "last2": [
+          [
+            11.836084,
+            0.12520799999999999
+          ],
+          [
+            7.349416,
+            127799.215833
+          ]
+        ],
+        "all_sha256_json": "560cb0893964267048a18d0026090e6a8cb05b2177fedc42a037ad82950b8191"
+      },
+      "gpu_samples_drained": true,
+      "gpu_ssr_samples": {
+        "samples_including_probe_bake": 1118,
+        "last2": [
+          5.112458,
+          17400.424457999998
+        ],
+        "all_sha256_json": "b8ca401babb7cef73270bc45605d5c4b6a8bc45b656fff4def0cb7ad0f510d24"
+      },
+      "internal_resolution": [
+        1920,
+        1080
+      ],
+      "last_completed_render_ms": 145927.22574999998,
+      "metal_compute_max_threads_requested": 0,
+      "minimum_120_presented_fps_passed": false,
+      "output_resolution": [
+        1920,
+        1080
+      ],
+      "paired_dda_lazy_cell_bounds": false,
+      "paired_dda_tile_edge_cache": false,
+      "paired_dda_touch_guard": false,
+      "qualification": "integration_audit_only",
+      "rendered_state_blake3": "74a7311d95dd4e80221b61e9966af4fdf071ef5bf09a6b2f1e834bcfed1eae15",
+      "replay_state_schema": "camera-weather-water-v2",
+      "simulation_clock": "fixed_30_step_batch",
+      "simulation_steps": 120,
+      "software_traversal_work": {
+        "diagnostic_only": true,
+        "exact_fallback_queued_records": 92,
+        "excluded": "certificate counters omit the first ray in each encode and all hardware work; fallback counter measures queued rays only",
+        "fps_qualified": false,
+        "maximum_nodes": 3705,
+        "maximum_triangles": 620,
+        "raw_words": [
+          12429360,
+          0,
+          1101043153,
+          0,
+          142805245,
+          0,
+          5623097,
+          0,
+          3751350,
+          0,
+          3705,
+          620,
+          92,
+          0
+        ],
+        "records_with_nodes": 5623097,
+        "records_with_triangles": 3751350,
+        "sampled_records": 12429360,
+        "scope": "combined GI/SSR, cumulative job lifetime, software certificate only",
+        "timing_includes_diagnostic_overhead": true,
+        "triangle_tests": 142805245,
+        "visited_nodes": 1101043153
+      },
+      "source_simplified": false,
+      "spawn_pool": false,
+      "water_render_stats": {
+        "body_draws": 530,
+        "drawn_frames": 530,
+        "last_drawn_bodies": 1,
+        "last_submitted_time_bits": 1065353216,
+        "registered_bodies": 1,
+        "ripple_encoded_seconds": 0.0,
+        "ripple_encoded_ticks": 0,
+        "ripple_pending_seconds": 0.0,
+        "ripple_requested_seconds": 0.0,
+        "ripple_tick_rate": 240,
+        "simulation_seconds": 1.0,
+        "simulation_time_bits": 1065353216,
+        "wave_seed": 1
+      },
+      "world_frame_enabled": true,
+      "world_query_encoded_frames": 3,
+      "world_ray_consumer_sorted": false,
+      "world_ray_software": false,
+      "world_regions": 4080
+    },
+    {
+      "complete_motion_cycles": 0,
+      "completed_render_ms": [
+        107.970125,
+        81252.18979199999,
+        81032.154666,
+        80471.2155
+      ],
+      "frames": 4,
+      "full_collision_triangles": 2523884,
+      "gpu_gi_samples": {
+        "samples_including_probe_bake": 1118,
+        "last2": [
+          [
+            5.920249999999999,
+            0.250458
+          ],
+          [
+            6.383,
+            70107.048417
+          ]
+        ],
+        "all_sha256_json": "4f7254dae95a6dca58e377ebc2d921853b23a52b84a7140b322d7cc22530b7db"
+      },
+      "gpu_samples_drained": true,
+      "gpu_ssr_samples": {
+        "samples_including_probe_bake": 1118,
+        "last2": [
+          7.133292,
+          10755.903124999999
+        ],
+        "all_sha256_json": "6c49a01bb60285d1209e17602d20007f2ffd21a15a145fc2d35338275c8bc301"
+      },
+      "internal_resolution": [
+        1920,
+        1080
+      ],
+      "last_completed_render_ms": 80471.2155,
+      "metal_compute_max_threads_requested": 0,
+      "minimum_120_presented_fps_passed": false,
+      "output_resolution": [
+        1920,
+        1080
+      ],
+      "paired_dda_lazy_cell_bounds": false,
+      "paired_dda_tile_edge_cache": false,
+      "paired_dda_touch_guard": false,
+      "qualification": "integration_audit_only",
+      "rendered_state_blake3": "74a7311d95dd4e80221b61e9966af4fdf071ef5bf09a6b2f1e834bcfed1eae15",
+      "replay_state_schema": "camera-weather-water-v2",
+      "simulation_clock": "fixed_30_step_batch",
+      "simulation_steps": 120,
+      "software_traversal_work": {
+        "diagnostic_only": true,
+        "exact_fallback_queued_records": 92,
+        "excluded": "certificate counters omit the first ray in each encode and all hardware work; fallback counter measures queued rays only",
+        "fps_qualified": false,
+        "maximum_nodes": 3705,
+        "maximum_triangles": 620,
+        "raw_words": [
+          12429360,
+          0,
+          1101046099,
+          0,
+          142806923,
+          0,
+          5623097,
+          0,
+          3751350,
+          0,
+          3705,
+          620,
+          92,
+          0
+        ],
+        "records_with_nodes": 5623097,
+        "records_with_triangles": 3751350,
+        "sampled_records": 12429360,
+        "scope": "combined GI/SSR, cumulative job lifetime, software certificate only",
+        "timing_includes_diagnostic_overhead": true,
+        "triangle_tests": 142806923,
+        "visited_nodes": 1101046099
+      },
+      "source_simplified": false,
+      "spawn_pool": false,
+      "water_render_stats": {
+        "body_draws": 530,
+        "drawn_frames": 530,
+        "last_drawn_bodies": 1,
+        "last_submitted_time_bits": 1065353216,
+        "registered_bodies": 1,
+        "ripple_encoded_seconds": 0.0,
+        "ripple_encoded_ticks": 0,
+        "ripple_pending_seconds": 0.0,
+        "ripple_requested_seconds": 0.0,
+        "ripple_tick_rate": 240,
+        "simulation_seconds": 1.0,
+        "simulation_time_bits": 1065353216,
+        "wave_seed": 1
+      },
+      "world_frame_enabled": true,
+      "world_query_encoded_frames": 3,
+      "world_ray_consumer_sorted": false,
+      "world_ray_software": false,
+      "world_regions": 4080
+    }
+  ],
+  "frames": [
+    {
+      "index": 1,
+      "probes": {
+        "channels": 65536,
+        "changed": 29,
+        "max_abs": 0.0001220703125
+      },
+      "probe_blake3": [
+        "3c06268f1a2f5bc6ee23abe45acf060c734c888594c3463e8198dc2d2616ceb5",
+        "3cd36f6c8779464a983701aa5575744e26f6606914744c24393101bb49a4aad5"
+      ],
+      "stages": {
+        "actual-gi": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "e920b25bca7c23debd98446332da23b0a30d88bcc2f99aa02440121f19e95bb9",
+            "e920b25bca7c23debd98446332da23b0a30d88bcc2f99aa02440121f19e95bb9"
+          ],
+          "same_metadata": true
+        },
+        "actual-normal-guide": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "5854e37175d7b1ed6d60db56cab78fabdb8324e48f252d185acb34e5601357b3",
+            "5854e37175d7b1ed6d60db56cab78fabdb8324e48f252d185acb34e5601357b3"
+          ],
+          "same_metadata": true
+        },
+        "actual-ssr": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "e920b25bca7c23debd98446332da23b0a30d88bcc2f99aa02440121f19e95bb9",
+            "e920b25bca7c23debd98446332da23b0a30d88bcc2f99aa02440121f19e95bb9"
+          ],
+          "same_metadata": true
+        },
+        "actual-world-guide": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "acbe2de495f95b46457a0ec64e5fc7dd1021e56f12c66a9d7fb2d2589f754d3b",
+            "acbe2de495f95b46457a0ec64e5fc7dd1021e56f12c66a9d7fb2d2589f754d3b"
+          ],
+          "same_metadata": true
+        },
+        "display-before-downsample": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "b458bc4951948fed8aa2723af303ace3b212e2003cfcecc1ba97f09731ec1c5e",
+            "b458bc4951948fed8aa2723af303ace3b212e2003cfcecc1ba97f09731ec1c5e"
+          ],
+          "same_metadata": true
+        },
+        "expected-depth": {
+          "channels": 2073600,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 8294400,
+          "blake3": [
+            "100e288435ad8eab2dfa1657d4191b28898707b35bf513dac79147ec35f9f8bb",
+            "100e288435ad8eab2dfa1657d4191b28898707b35bf513dac79147ec35f9f8bb"
+          ],
+          "same_metadata": true
+        },
+        "final-output": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 16588800,
+          "blake3": [
+            "82159b3c3c75cd5d89ac43341fbde8ae9c59720d56e56dd18f3cf43cb372255b",
+            "82159b3c3c75cd5d89ac43341fbde8ae9c59720d56e56dd18f3cf43cb372255b"
+          ],
+          "same_metadata": true
+        },
+        "motion": {
+          "channels": 4147200,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 8294400,
+          "blake3": [
+            "3850d97c106a88d394b240806f0fc5a73a6314a9cb5c0d8bb4c5433e051a9c93",
+            "3850d97c106a88d394b240806f0fc5a73a6314a9cb5c0d8bb4c5433e051a9c93"
+          ],
+          "same_metadata": true
+        },
+        "scene-before-taa": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 16588800,
+          "blake3": [
+            "74a54f95ad124d9b586d73bb25ba018997a519b7daa1de6614ef859b24c75d86",
+            "74a54f95ad124d9b586d73bb25ba018997a519b7daa1de6614ef859b24c75d86"
+          ],
+          "same_metadata": true
+        },
+        "taa-current": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 16588800,
+          "blake3": [
+            "2d5f14558526988253d1b032315ef66e030da756431e28ef5f389fd0a60a9b09",
+            "2d5f14558526988253d1b032315ef66e030da756431e28ef5f389fd0a60a9b09"
+          ],
+          "same_metadata": true
+        },
+        "taa-previous": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 16588800,
+          "blake3": [
+            "2b39351a252d7ef93dd6c7dede648258186bb9ac335e8963eb6549ad44876d5e",
+            "2b39351a252d7ef93dd6c7dede648258186bb9ac335e8963eb6549ad44876d5e"
+          ],
+          "same_metadata": true
+        },
+        "temporal-bloom": {
+          "channels": 2073600,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 8294400,
+          "blake3": [
+            "26bc75664550d5b0ccbbc9214177ce3e88defe92cae66b2a994608e40287de4f",
+            "26bc75664550d5b0ccbbc9214177ce3e88defe92cae66b2a994608e40287de4f"
+          ],
+          "same_metadata": true
+        }
+      },
+      "metadata_diff": [
+        "irradiance_probe_coefficients"
+      ],
+      "uniforms": 163,
+      "uniform_bytes_equal": true,
+      "uniforms_sha256": [
+        "9114053f7ad38c39f9fbe01bff34287fce772cf3aa20f85abce8ca8b1a6efb96",
+        "9114053f7ad38c39f9fbe01bff34287fce772cf3aa20f85abce8ca8b1a6efb96"
+      ],
+      "identical": false
+    },
+    {
+      "index": 2,
+      "probes": {
+        "channels": 65536,
+        "changed": 29,
+        "max_abs": 0.0001220703125
+      },
+      "probe_blake3": [
+        "3c06268f1a2f5bc6ee23abe45acf060c734c888594c3463e8198dc2d2616ceb5",
+        "3cd36f6c8779464a983701aa5575744e26f6606914744c24393101bb49a4aad5"
+      ],
+      "stages": {
+        "actual-gi": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "218b64e1c58f48ce4c54e70bcb690e9e32b3407981a91eccb0cad954d0a86ef8",
+            "218b64e1c58f48ce4c54e70bcb690e9e32b3407981a91eccb0cad954d0a86ef8"
+          ],
+          "same_metadata": true
+        },
+        "actual-normal-guide": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "a28eeb0a4be27ff7a72972e967cc02ec14a31ab4fb40a6373902f810da5db4d1",
+            "a28eeb0a4be27ff7a72972e967cc02ec14a31ab4fb40a6373902f810da5db4d1"
+          ],
+          "same_metadata": true
+        },
+        "actual-ssr": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "1b0e7c2e25591d5dae6968f58e0c88e94f1c0b9073a54ab1d23556000048a46a",
+            "1b0e7c2e25591d5dae6968f58e0c88e94f1c0b9073a54ab1d23556000048a46a"
+          ],
+          "same_metadata": true
+        },
+        "actual-world-guide": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "691f13b0a2a49c5662bdbb9572d0ac3ba2a4c38091036d9a4531a1336e0df3ff",
+            "691f13b0a2a49c5662bdbb9572d0ac3ba2a4c38091036d9a4531a1336e0df3ff"
+          ],
+          "same_metadata": true
+        },
+        "display-before-downsample": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "fe3db14b3f308583f60571a24bd19cba9f312a4b03731e3d5a65b1a24002ef8e",
+            "fe3db14b3f308583f60571a24bd19cba9f312a4b03731e3d5a65b1a24002ef8e"
+          ],
+          "same_metadata": true
+        },
+        "expected-depth": {
+          "channels": 2073600,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 8294400,
+          "blake3": [
+            "607b2695f9c6625e3001520d1f770d89775ef807c386b616fab0f49d472b1819",
+            "607b2695f9c6625e3001520d1f770d89775ef807c386b616fab0f49d472b1819"
+          ],
+          "same_metadata": true
+        },
+        "final-output": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 16588800,
+          "blake3": [
+            "00c11cd2bee5b4213ec727805150d741dade7f5f121d570d7a1a9c9d8ea37c73",
+            "00c11cd2bee5b4213ec727805150d741dade7f5f121d570d7a1a9c9d8ea37c73"
+          ],
+          "same_metadata": true
+        },
+        "motion": {
+          "channels": 4147200,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 8294400,
+          "blake3": [
+            "3e819488df9a2ade02dc6febd16247f2ee7f939f3d311bd6ca9874e0d5a4b7d4",
+            "3e819488df9a2ade02dc6febd16247f2ee7f939f3d311bd6ca9874e0d5a4b7d4"
+          ],
+          "same_metadata": true
+        },
+        "scene-before-taa": {
+          "channels": 8294400,
+          "changed": 4,
+          "max_abs": 6.103515625e-05,
+          "bytes": 16588800,
+          "blake3": [
+            "5f23998aaa12d1d1abb9ba91bb2674b398a2a21b8548db5ec395c6831cf34189",
+            "a8fd230fecc8d64c11a9bda5dadd54e69eb7d0c2207a1c4b01d9d11fa51a5a15"
+          ],
+          "same_metadata": false
+        },
+        "taa-current": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 16588800,
+          "blake3": [
+            "38340eae6fdb5d5987041762c4ac710fd5bb80f8fcc0fbfc66b6c4640962e35b",
+            "38340eae6fdb5d5987041762c4ac710fd5bb80f8fcc0fbfc66b6c4640962e35b"
+          ],
+          "same_metadata": true
+        },
+        "taa-previous": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 16588800,
+          "blake3": [
+            "2d5f14558526988253d1b032315ef66e030da756431e28ef5f389fd0a60a9b09",
+            "2d5f14558526988253d1b032315ef66e030da756431e28ef5f389fd0a60a9b09"
+          ],
+          "same_metadata": true
+        },
+        "temporal-bloom": {
+          "channels": 2073600,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 8294400,
+          "blake3": [
+            "8939d1043588c8f0ca9ef81ab3fbde14e477b99a9b520805010d1e29d88d200d",
+            "8939d1043588c8f0ca9ef81ab3fbde14e477b99a9b520805010d1e29d88d200d"
+          ],
+          "same_metadata": true
+        }
+      },
+      "metadata_diff": [
+        "irradiance_probe_coefficients"
+      ],
+      "uniforms": 163,
+      "uniform_bytes_equal": true,
+      "uniforms_sha256": [
+        "1710e2ef05d9ad0b908a64c9c50d0f812323787cc310a083b2eda0d93f3333df",
+        "1710e2ef05d9ad0b908a64c9c50d0f812323787cc310a083b2eda0d93f3333df"
+      ],
+      "identical": false
+    },
+    {
+      "index": 3,
+      "probes": {
+        "channels": 65536,
+        "changed": 29,
+        "max_abs": 0.0001220703125
+      },
+      "probe_blake3": [
+        "3c06268f1a2f5bc6ee23abe45acf060c734c888594c3463e8198dc2d2616ceb5",
+        "3cd36f6c8779464a983701aa5575744e26f6606914744c24393101bb49a4aad5"
+      ],
+      "stages": {
+        "actual-gi": {
+          "channels": 8294400,
+          "changed": 3,
+          "max_abs": 0.018310546875,
+          "bytes": 33177600,
+          "blake3": [
+            "c907e7e08a0b1e44a232275d2b09b94daca713fdcc4fff83a8c340c055dc7661",
+            "0dd3c5d258f3e42f207ec0e01dff572d4ae75d23bf313a55c8919315cbe8a811"
+          ],
+          "same_metadata": false
+        },
+        "actual-normal-guide": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "492da2c7a7b845c0a1a5db29a542b38f7f3b25f8bcd7a4e2bf3c76383929b2cb",
+            "492da2c7a7b845c0a1a5db29a542b38f7f3b25f8bcd7a4e2bf3c76383929b2cb"
+          ],
+          "same_metadata": true
+        },
+        "actual-ssr": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "9913d163bb20c4fce8c9a001bb905c6f8e845017b21ee8bebf589cd79c34d8c9",
+            "9913d163bb20c4fce8c9a001bb905c6f8e845017b21ee8bebf589cd79c34d8c9"
+          ],
+          "same_metadata": true
+        },
+        "actual-world-guide": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "2ca72a3e4a5cd1231e7ebe75f00ee69b8c3241a24add64d884e6971830602b07",
+            "2ca72a3e4a5cd1231e7ebe75f00ee69b8c3241a24add64d884e6971830602b07"
+          ],
+          "same_metadata": true
+        },
+        "display-before-downsample": {
+          "channels": 8294400,
+          "changed": 30,
+          "max_abs": 0.000213623046875,
+          "bytes": 33177600,
+          "blake3": [
+            "7b6754b84e66689a847407d26511213c9c0f095b17aaf5fcfb53b96351e31a62",
+            "a1abc81ad884620bda48a608fdbf56a7f7eae9ea88199d02787692abb4729f78"
+          ],
+          "same_metadata": false
+        },
+        "expected-depth": {
+          "channels": 2073600,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 8294400,
+          "blake3": [
+            "b03fba6cdc39561abaaa0727b8fd68fa09555d84955d46cec376eaea94d73218",
+            "b03fba6cdc39561abaaa0727b8fd68fa09555d84955d46cec376eaea94d73218"
+          ],
+          "same_metadata": true
+        },
+        "final-output": {
+          "channels": 8294400,
+          "changed": 30,
+          "max_abs": 0.000213623046875,
+          "bytes": 16588800,
+          "blake3": [
+            "f430a71ac28e93023efe77e311a94fd00aeaa0ef1995b89c603d9ae03b897563",
+            "8444abbaf21a6df804e4e8e0d28070c226359ff0c73f84faf6a73053c2dac1d0"
+          ],
+          "same_metadata": false
+        },
+        "motion": {
+          "channels": 4147200,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 8294400,
+          "blake3": [
+            "df77452761a07923cc79ce10b1c3c3d9c11a391c501771e821dc922ad311c078",
+            "df77452761a07923cc79ce10b1c3c3d9c11a391c501771e821dc922ad311c078"
+          ],
+          "same_metadata": true
+        },
+        "scene-before-taa": {
+          "channels": 8294400,
+          "changed": 10,
+          "max_abs": 0.00054931640625,
+          "bytes": 16588800,
+          "blake3": [
+            "3e6ef3c242e87766e2f0e43bf7c4a561490d81d0b12d0c3bb222797bb62ad785",
+            "4ac14c0fb5979afabc9aaa2ac2ab1f38cdabb361545a909b9468872a36b43c71"
+          ],
+          "same_metadata": false
+        },
+        "taa-current": {
+          "channels": 8294400,
+          "changed": 16,
+          "max_abs": 0.0001678466796875,
+          "bytes": 16588800,
+          "blake3": [
+            "d9fc73e44cf3b2716e937e3ce33d7dac59ef5392f73da1822408503ced05ca86",
+            "025b74b7f35694c1127ff872f96159066548bdff1d737468cd209fea84822f33"
+          ],
+          "same_metadata": false
+        },
+        "taa-previous": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 16588800,
+          "blake3": [
+            "38340eae6fdb5d5987041762c4ac710fd5bb80f8fcc0fbfc66b6c4640962e35b",
+            "38340eae6fdb5d5987041762c4ac710fd5bb80f8fcc0fbfc66b6c4640962e35b"
+          ],
+          "same_metadata": true
+        },
+        "temporal-bloom": {
+          "channels": 2073600,
+          "changed": 50,
+          "max_abs": 0.000244140625,
+          "bytes": 8294400,
+          "blake3": [
+            "fbcdbbfcc4f9a543a6264c0c610c525c00285815d2fdd395f5c96a8cf8a4e5ce",
+            "3dc87e0b8afed936afda693ff118310d85d5104292e256652759cdeec8f17f6b"
+          ],
+          "same_metadata": false
+        }
+      },
+      "metadata_diff": [
+        "irradiance_probe_coefficients"
+      ],
+      "uniforms": 163,
+      "uniform_bytes_equal": true,
+      "uniforms_sha256": [
+        "d6fbdfd367f6ad50c76269769880fbc5efeb3339e5aa808d656154a9f5fdd97e",
+        "d6fbdfd367f6ad50c76269769880fbc5efeb3339e5aa808d656154a9f5fdd97e"
+      ],
+      "identical": false
+    },
+    {
+      "index": 4,
+      "probes": {
+        "channels": 65536,
+        "changed": 29,
+        "max_abs": 0.0001220703125
+      },
+      "probe_blake3": [
+        "3c06268f1a2f5bc6ee23abe45acf060c734c888594c3463e8198dc2d2616ceb5",
+        "3cd36f6c8779464a983701aa5575744e26f6606914744c24393101bb49a4aad5"
+      ],
+      "stages": {
+        "actual-gi": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "12f1a8c2aa4b2942e97f43f634d3b2ef0b815c03aea6cf2cd2abb092ffd9acf0",
+            "12f1a8c2aa4b2942e97f43f634d3b2ef0b815c03aea6cf2cd2abb092ffd9acf0"
+          ],
+          "same_metadata": true
+        },
+        "actual-normal-guide": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "c92a92b8ce5ebd42defdc345a6152d3ffa58634b396bfe86aa9cc52d47d5b3af",
+            "c92a92b8ce5ebd42defdc345a6152d3ffa58634b396bfe86aa9cc52d47d5b3af"
+          ],
+          "same_metadata": true
+        },
+        "actual-ssr": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "b60362e8ab77e199ffb2236fa0ffbc04a975cd2d895636f9eb5d8c4c330c42dd",
+            "b60362e8ab77e199ffb2236fa0ffbc04a975cd2d895636f9eb5d8c4c330c42dd"
+          ],
+          "same_metadata": true
+        },
+        "actual-world-guide": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 33177600,
+          "blake3": [
+            "0b837fb9e4675bd94e05ea57ae44695fa5ac1946675287c307e8ed9b5eed031c",
+            "0b837fb9e4675bd94e05ea57ae44695fa5ac1946675287c307e8ed9b5eed031c"
+          ],
+          "same_metadata": true
+        },
+        "display-before-downsample": {
+          "channels": 8294400,
+          "changed": 6,
+          "max_abs": 6.103515625e-05,
+          "bytes": 33177600,
+          "blake3": [
+            "126f90ff54ed1f4227c281840584319c339995fc932090f290927c8e23205028",
+            "99832d8f3e657c26da0e9fe396b3d279d93966949b1c732c4e4d3eb7b7892758"
+          ],
+          "same_metadata": false
+        },
+        "expected-depth": {
+          "channels": 2073600,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 8294400,
+          "blake3": [
+            "4e6806a7ffa53e3f8e99a41d1d23a3ea054124015caa014158533a3bb6756834",
+            "4e6806a7ffa53e3f8e99a41d1d23a3ea054124015caa014158533a3bb6756834"
+          ],
+          "same_metadata": true
+        },
+        "final-output": {
+          "channels": 8294400,
+          "changed": 6,
+          "max_abs": 6.103515625e-05,
+          "bytes": 16588800,
+          "blake3": [
+            "f7e86e0515ae42dd763b3f570349047416db9d74b19694e6db316b1972d763f4",
+            "085c7dd77637cb1e10cb9dc8af1e8c5b68ce95350cac2edd211dd6ba1b4d9c51"
+          ],
+          "same_metadata": false
+        },
+        "motion": {
+          "channels": 4147200,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 8294400,
+          "blake3": [
+            "2877926c88d0c2d86da41ecdb6d1b9fe075bf3f3747e40131372c7e53aeedddc",
+            "2877926c88d0c2d86da41ecdb6d1b9fe075bf3f3747e40131372c7e53aeedddc"
+          ],
+          "same_metadata": true
+        },
+        "scene-before-taa": {
+          "channels": 8294400,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 16588800,
+          "blake3": [
+            "6d3ede61c73cf3ec2c1600c323298d9abbdc45c7c1617fadc37e46d2748191cd",
+            "6d3ede61c73cf3ec2c1600c323298d9abbdc45c7c1617fadc37e46d2748191cd"
+          ],
+          "same_metadata": true
+        },
+        "taa-current": {
+          "channels": 8294400,
+          "changed": 5,
+          "max_abs": 6.103515625e-05,
+          "bytes": 16588800,
+          "blake3": [
+            "1e706314a3db2a41135916e2c96205afbffea68a8b7d1aedaa17f929ca3f4c46",
+            "bdad2f9b5b0065a37e29015245485561971ac74bb92160b1c536fbbeedebd542"
+          ],
+          "same_metadata": false
+        },
+        "taa-previous": {
+          "channels": 8294400,
+          "changed": 16,
+          "max_abs": 0.0001678466796875,
+          "bytes": 16588800,
+          "blake3": [
+            "d9fc73e44cf3b2716e937e3ce33d7dac59ef5392f73da1822408503ced05ca86",
+            "025b74b7f35694c1127ff872f96159066548bdff1d737468cd209fea84822f33"
+          ],
+          "same_metadata": false
+        },
+        "temporal-bloom": {
+          "channels": 2073600,
+          "changed": 0,
+          "max_abs": 0.0,
+          "bytes": 8294400,
+          "blake3": [
+            "7d571593e6b439772da34ea3760fe9a708bc3ef45b6d76d66bd795873a4bc467",
+            "7d571593e6b439772da34ea3760fe9a708bc3ef45b6d76d66bd795873a4bc467"
+          ],
+          "same_metadata": true
+        }
+      },
+      "metadata_diff": [
+        "irradiance_probe_coefficients"
+      ],
+      "uniforms": 163,
+      "uniform_bytes_equal": true,
+      "uniforms_sha256": [
+        "5320149d5c5c42d5e1f21e09edad11453ff0fffdd560430b1ecec218d316417f",
+        "5320149d5c5c42d5e1f21e09edad11453ff0fffdd560430b1ecec218d316417f"
+      ],
+      "identical": false
+    }
+  ],
+  "same_replay": true,
+  "identical": false,
+  "query_frame_median_ms": [
+    145466.715875,
+    81032.154666
+  ],
+  "fps_qualified": false
+}

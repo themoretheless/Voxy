@@ -168,7 +168,7 @@ impl<T> ImportedAsset<T> {
             return Err(InputError::Capacity);
         }
         if let Some(error) = &self.inputs.rejected {
-            return Err(error.clone());
+            return Err(error.as_ref().clone());
         }
         let mut records = Vec::new();
         for (id, input) in &self.inputs.observations {

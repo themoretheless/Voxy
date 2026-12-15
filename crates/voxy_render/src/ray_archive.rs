@@ -100,7 +100,7 @@ impl RayScene {
         meshes: &[ArchiveMeshSource],
         padding: f32,
     ) -> Result<Self, RaySceneError> {
-        Self::from_archive_candidates_impl(device, meshes, padding, false)
+        Self::from_archive_candidates_impl(device, meshes, padding, None)
     }
     /// Retain the same original source/native geometry with a conservative
     /// hierarchy over groups of at most eight stable source primitives.
@@ -110,7 +110,33 @@ impl RayScene {
         meshes: &[ArchiveMeshSource],
         padding: f32,
     ) -> Result<Self, RaySceneError> {
-        Self::from_archive_candidates_impl(device, meshes, padding, true)
+        Self::from_archive_candidates_impl(device, meshes, padding, Some(8))
+    }
+    /// Prefer binary leaves of two or four primitives when the complete
+    /// hierarchy and material binding fit. Returns the selected leaf width.
+    pub fn from_archive_candidates_with_bounded_primitive_groups(
+        device: &wgpu::Device,
+        meshes: &[ArchiveMeshSource],
+        padding: f32,
+        materials: usize,
+        preferred: usize,
+    ) -> Result<(Self, usize), RaySceneError> {
+        if !matches!(preferred, 2 | 4 | 8) {
+            return Err(RaySceneError::InvalidGeometry);
+        }
+        let limits = device.limits();
+        let width = crate::world_nearest_bvh::bounded_width(
+            meshes,
+            materials,
+            preferred,
+            limits.max_buffer_size,
+            limits.max_storage_buffer_binding_size,
+            crate::ComputeMemoryBudget::for_device(device).max_bytes(),
+        );
+        Ok((
+            Self::from_archive_candidates_impl(device, meshes, padding, Some(width))?,
+            width,
+        ))
     }
     #[expect(
         clippy::too_many_lines,
@@ -120,7 +146,7 @@ impl RayScene {
         device: &wgpu::Device,
         meshes: &[ArchiveMeshSource],
         padding: f32,
-        primitive_groups: bool,
+        primitive_groups: Option<usize>,
     ) -> Result<Self, RaySceneError> {
         if !device
             .features()
@@ -330,8 +356,8 @@ impl RayScene {
                 }
             }
             let masks = vec![255u32; instance_mesh.len()];
-            let hierarchy = if primitive_groups {
-                crate::world_nearest_bvh::pack_groups(meshes, &masks)
+            let hierarchy = if let Some(width) = primitive_groups {
+                crate::world_nearest_bvh::pack_groups(meshes, &masks, width)
             } else {
                 crate::world_nearest_bvh::pack(meshes, &masks)
             }

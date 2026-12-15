@@ -4,12 +4,32 @@ import json
 import unittest
 from pathlib import Path
 import tempfile
-from audit_engine_readiness import INVENTORY, validate
+import subprocess
+if __package__:
+    from .audit_engine_readiness import INVENTORY, fingerprint, validate
+else:
+    from audit_engine_readiness import INVENTORY, fingerprint, validate
 
 
 class InventoryTests(unittest.TestCase):
     def setUp(self):
         self.data = json.loads(INVENTORY.read_text())
+
+    def test_fingerprint_covers_live_sources_and_ignores_generated_output(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "init", "--quiet", str(root)], check=True)
+            names = {"Cargo.toml", "crates/runtime/src/draw.wgsl", "vendor/wgpu-hal/src/surface.rs",
+                     "native/display.mm", "web/game.html", "web/game-loader.mjs",
+                     "tools/audit_engine_readiness.py", "mobile/android/build.py"}
+            for name in names | {"web/pkg/output.js", "target/debug/demo", "docs/run.md"}:
+                target = root / name
+                target.parent.mkdir(exist_ok=True, parents=True)
+                target.write_text(name)
+            before = fingerprint(root)
+            self.assertEqual(set(before["files"]), names)
+            (root / "vendor/wgpu-hal/src/surface.rs").write_text("changed")
+            self.assertNotEqual(before["sha256"], fingerprint(root)["sha256"])
 
     def test_current_inventory(self):
         validate(self.data)

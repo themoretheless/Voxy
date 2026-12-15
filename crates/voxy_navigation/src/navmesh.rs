@@ -7,12 +7,27 @@ use crate::NavigationError;
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::{BTreeMap, BinaryHeap};
 
-const MAX_POLYGON_VERTICES: usize = 16;
+/// Maximum convex polygon vertices accepted by [`NavPolygon`] and [`NavMesh`].
+pub const MAX_POLYGON_VERTICES: usize = 16;
+/// Maximum explicit links per polygon accepted by [`NavMesh::add_link`].
+pub const MAX_LINKS_PER_POLYGON: usize = 4;
 const EPSILON: f32 = 1e-4;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NavPolygon {
     pub vertices: Vec<[f32; 3]>,
+}
+
+impl NavPolygon {
+    /// Validates vertex count, finiteness, convexity, planarity and winding once.
+    /// # Errors
+    /// Rejects polygons outside 3..=16 vertices or non-convex/non-coplanar/degenerate faces.
+    pub fn new(vertices: Vec<[f32; 3]>) -> Result<Self, NavigationError> {
+        let validated = validate_polygon(Self { vertices })?;
+        Ok(Self {
+            vertices: validated.vertices,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -119,7 +134,7 @@ impl NavMesh {
         {
             return Err(NavigationError::InvalidLink);
         }
-        if self.links.len() >= self.polygons.len().saturating_mul(4) {
+        if self.links.len() >= self.polygons.len().saturating_mul(MAX_LINKS_PER_POLYGON) {
             return Err(NavigationError::Capacity);
         }
         self.links.push(link);
@@ -464,6 +479,32 @@ mod tests {
                 bidirectional: false,
             })
             .is_err()
+        );
+    }
+
+    #[test]
+    fn polygon_constructor_exposes_shared_geometry_validation() {
+        let quad = quad([0.0, 0.0, 0.0], [1.0, 0.0, 1.0]);
+        assert_eq!(NavPolygon::new(quad.vertices.clone()).unwrap(), quad);
+        let mut concave = quad.clone();
+        concave.vertices[2] = [0.25, 0.0, 0.25];
+        assert_eq!(
+            NavPolygon::new(concave.vertices),
+            Err(NavigationError::InvalidCell)
+        );
+        let mut too_many = quad.clone();
+        too_many.vertices = (0..=MAX_POLYGON_VERTICES)
+            .map(|index| [index as f32, 0.0, 0.0])
+            .collect();
+        assert_eq!(
+            NavPolygon::new(too_many.vertices),
+            Err(NavigationError::InvalidCell)
+        );
+        let mut non_coplanar = quad.vertices;
+        non_coplanar[2][1] = 1.0;
+        assert_eq!(
+            NavPolygon::new(non_coplanar),
+            Err(NavigationError::InvalidCell)
         );
     }
 }

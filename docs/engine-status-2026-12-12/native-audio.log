@@ -1,0 +1,17 @@
+running 13 tests
+test app::model_reload::gpu_app_tests::offscreen_native_archive_preserves_pcm_when_loading_offline_and_back ... ok
+test app::model_reload::gpu_app_tests::offscreen_native_editor_file_commits_scene_ui_input_and_audio_together ... ok
+test app::model_reload::gpu_app_tests::offscreen_native_playback_loads_idle_scene_and_retires_output_atomically ... ok
+test audio_session::checkpoint::tests::audio_session_load_publishes_candidate_and_failed_load_keeps_live_playback ... ok
+test audio_session::checkpoint::tests::frozen_audio_publication_retains_owner_on_discard_and_releases_old_fence_on_commit ... ok
+test audio_session::checkpoint::tests::missing_optional_output_imports_offline_and_reconnects_only_for_live_audio ... ok
+test audio_session::checkpoint::tests::native_idle_capture_cancel_and_load_preserve_mode_without_starting_a_device ... ok
+test audio_session::checkpoint::tests::native_session_automatically_reconnects_after_injected_failure ... ok
+test audio_session::checkpoint::tests::native_startup_requires_source_checkpoint_and_host_authorization ... ok
+test audio_session::checkpoint::tests::offline_preparation_never_satisfies_required_native_output_or_survives_cancel ... ok
+test audio_session::checkpoint::tests::pending_device_slot_preserves_logical_source_and_cancels_without_hardware ... ok
+test audio_session::checkpoint::tests::physical_native_session_save_cancel_resume_and_closed_load_admission ... ok
+test desktop_bundle::tests::installed_notices_are_optional_bounded_and_never_overwritten ... ok
+
+test result: ok. 13 passed; 0 failed; 0 ignored; 0 measured; 574 filtered out; finished in 81.64s
+

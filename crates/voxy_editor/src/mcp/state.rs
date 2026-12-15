@@ -15,6 +15,8 @@ pub(crate) const SCENE_CAPACITY: usize = scene_limits::OBJECTS;
 #[derive(Debug)]
 pub(crate) struct ProjectSession {
     pub project: OpenProject,
+    pub authoring: crate::prefab_authoring::AuthoringProject,
+    pub observed: voxy_assets::ImportedAsset<voxy_player::AuthoredScene>,
     pub scene_path: PathBuf,
     pub scene_rel: PathBuf,
     pub history: SceneHistory,
@@ -23,11 +25,29 @@ pub(crate) struct ProjectSession {
     pub is_prefab_composed: bool,
     pub revision: u64,
     pub camera_override: Option<EditorCamera>,
+    pub journal: crate::autosave::JournalRevision,
     pub pending_autosave: Option<crate::autosave::PendingCrashRecovery>,
     pub autosave_error: Option<String>,
 }
 
 impl ProjectSession {
+    pub fn require_resolved_journal(&self) -> Result<(), String> {
+        if self.pending_autosave.is_some() || self.autosave_error.is_some() {
+            return Err("recover or discard the pending autosave before editing".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn require_clean_sources(&self) -> Result<(), String> {
+        self.require_resolved_journal()?;
+        if self.dirty() {
+            return Err("save or undo the active scene changes first".into());
+        }
+        self.authoring
+            .validate(&self.observed)
+            .map_err(|e| e.to_string())
+    }
+
     pub(crate) fn current_scene(&self) -> &SceneDocument {
         self.history.current()
     }
@@ -70,10 +90,10 @@ impl std::fmt::Debug for HeadlessGpu {
 pub(crate) struct EngineState {
     pub registry: Arc<ComponentRegistry>,
     pub project: Option<ProjectSession>,
+    pub terrain: Option<super::world::Document>,
     pub play: Option<Arc<PlayWorker>>,
     pub latest_render: Option<RenderedFrame>,
     pub gpu: Option<HeadlessGpu>,
-    pub capture_seq: u64,
 }
 
 impl EngineState {
@@ -81,10 +101,10 @@ impl EngineState {
         Self {
             registry,
             project: None,
+            terrain: None,
             play: None,
             latest_render: None,
             gpu: None,
-            capture_seq: 0,
         }
     }
 

@@ -17,9 +17,12 @@ use crate::{SkinnedMesh, SkinnedUploadError};
 use std::sync::Arc;
 mod bodycam_capture;
 mod camera_math;
+mod packed_window;
+pub use packed_window::PreparedLitWindow;
 #[path = "resident_frame_timing.rs"]
 mod resident_frame_timing;
 mod skinned_lod;
+mod target;
 
 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
 use camera_math::PhotorealCameraUniform;
@@ -40,7 +43,7 @@ pub struct Renderer {
     pose_timing: Option<(crate::RenderPoseProfile, std::time::Duration)>,
     profile_acquire: std::time::Duration,
     profile_gpu: [Option<f64>; 4],
-    surface: wgpu::Surface<'static>,
+    surface: target::Target,
     adapter: wgpu::Adapter,
     readback_pool: crate::ComputeReadbackPool,
     compute_memory_budget: crate::ComputeMemoryBudget,
@@ -149,10 +152,6 @@ impl Renderer {
     /// Instance backend policy must match `options`; its display must match target.
     /// # Errors
     /// Reports unavailable surfaces, adapters, devices and renderer capabilities.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
-    )]
     pub async fn new_with_instance<T>(
         target: T,
         width: u32,
@@ -166,11 +165,25 @@ impl Renderer {
         let surface = instance
             .create_surface(target)
             .map_err(RendererError::CreateSurface)?;
+        Self::initialize(Some(surface), width, height, options, instance).await
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
+    )]
+    async fn initialize(
+        surface: Option<wgpu::Surface<'static>>,
+        width: u32,
+        height: u32,
+        options: crate::GraphicsOptions,
+        instance: wgpu::Instance,
+    ) -> Result<Self, RendererError> {
         let adapter = instance
             .request_adapter(&wgpu::RequestAdapterOptions {
                 power_preference: options.power_preference,
                 force_fallback_adapter: options.force_fallback_adapter,
-                compatible_surface: Some(&surface),
+                compatible_surface: surface.as_ref(),
                 apply_limit_buckets: false,
             })
             .await
@@ -204,17 +217,8 @@ impl Renderer {
         device.set_device_lost_callback(move |reason, message| {
             let _ = failure_callback.set(format!("{reason:?}: {message}"));
         });
-        let mut config = surface
-            .get_default_config(&adapter, width.max(1), height.max(1))
-            .ok_or(RendererError::UnsupportedSurface)?;
-        if let Some(mode) = options.present.mode()
-            && surface
-                .get_capabilities(&adapter)
-                .present_modes
-                .contains(&mode)
-        {
-            config.present_mode = mode;
-        }
+        let config =
+            target::Target::configuration(surface.as_ref(), &adapter, width, height, options)?;
         // This device is still private to initialization, so error scopes cannot
         // capture another caller's resource operations. Unsupported shader/limit
         // combinations and allocations must return errors rather than panic.
@@ -223,9 +227,9 @@ impl Renderer {
         let state = if width == 0 || height == 0 {
             SurfaceState::Suspended
         } else {
-            surface.configure(&device, &config);
             SurfaceState::Active
         };
+        let surface = target::Target::new(surface, &device, &config, state == SurfaceState::Active);
         let camera_layout = create_camera_layout(&device);
         let material_layout = create_material_layout(&device);
         let pipeline = create_pipeline(&device, config.format, &camera_layout, &material_layout);
@@ -508,6 +512,34 @@ impl Renderer {
         camera_anchor: ChunkPos,
         vegetation: Option<crate::NativeVegetationWindow>,
     ) -> Result<(), Box<dyn std::error::Error>> {
+        let prepared = self.prepare_vegetation(vegetation)?;
+        self.upload_lit_chunks(chunks, camera_anchor)?;
+        self.publish_vegetation(prepared);
+        Ok(())
+    }
+
+    /// Publish an already packed snapshot, updating origins for the current camera.
+    pub fn upload_prepared_lit_window(
+        &mut self,
+        mut packed: PreparedLitWindow,
+        camera_anchor: ChunkPos,
+        vegetation: Option<crate::NativeVegetationWindow>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        self.check_device()?;
+        packed.reanchor(camera_anchor)?;
+        let prepared = self.prepare_vegetation(vegetation)?;
+        self.publish_packed(packed);
+        self.publish_vegetation(prepared);
+        Ok(())
+    }
+
+    fn prepare_vegetation(
+        &self,
+        vegetation: Option<crate::NativeVegetationWindow>,
+    ) -> Result<
+        Option<crate::native_vegetation::PreparedVegetationWindow>,
+        Box<dyn std::error::Error>,
+    > {
         let prepared = vegetation
             .map(|window| {
                 self.native_vegetation
@@ -518,14 +550,18 @@ impl Renderer {
                     .prepare_window(&self.device, window)
             })
             .transpose()?;
-        self.upload_lit_chunks(chunks, camera_anchor)?;
+        Ok(prepared)
+    }
+    fn publish_vegetation(
+        &mut self,
+        prepared: Option<crate::native_vegetation::PreparedVegetationWindow>,
+    ) {
         if let Some(prepared) = prepared {
             self.native_vegetation
                 .as_mut()
                 .expect("prepared native vegetation")
                 .publish_window(prepared);
         }
-        Ok(())
     }
 
     /// Bytes submitted by the last successful chunk upload, including chunk metadata.
@@ -595,181 +631,17 @@ impl Renderer {
         Ok(true)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
-    )]
     fn upload_chunk_data(
         &mut self,
         chunks: &[(ChunkPos, &ChunkMesh, Option<&[u8]>)],
         camera_anchor: ChunkPos,
     ) -> Result<(), RendererError> {
         self.check_device()?;
-        if chunks.len() > 1024 {
-            return Err(RendererError::TooManyChunks(chunks.len()));
-        }
-        let quad_count: usize = chunks.iter().map(|(_, mesh, _)| mesh.quad_count()).sum();
-        let quad_count = u32::try_from(quad_count).map_err(|_| RendererError::MeshTooLarge)?;
-        let reserve = |mesh: &ChunkMesh, light: Option<&[u8]>| {
-            if light.is_some() {
-                (mesh.quad_count() / 4).clamp(16, 64)
-            } else {
-                0
-            }
-        };
-        let extra: usize = chunks
-            .iter()
-            .map(|(_, mesh, light)| reserve(mesh, *light))
-            .sum();
-        let packed_count = quad_count as usize;
-        // Give editable chunks room to grow only within an allocation size
-        // that the packed mesh already requires (or has already allocated).
-        let allocation = self
-            .quad_capacity
-            .max(packed_count.max(1).next_power_of_two());
-        let padded =
-            packed_count + extra <= allocation && u32::try_from(packed_count + extra).is_ok();
-        let mut quads = Vec::with_capacity(if padded {
-            packed_count + extra
-        } else {
-            packed_count
-        });
-        let mut metadata = Vec::with_capacity(chunks.len().max(1));
-        let mut light_words =
-            Vec::with_capacity((chunks.len() * voxy_core::CHUNK_VOLUME / 4).max(1));
-        let mut chunk_draws = Vec::with_capacity(chunks.len());
-        let mut slots = BTreeMap::new();
-        for &(pos, mesh, light) in chunks {
-            let relative_origin = relative_chunk_origin(pos, camera_anchor)?;
-            let slot = u16::try_from(metadata.len())
-                .map_err(|_| RendererError::TooManyChunks(chunks.len()))?;
-            let light_word_offset =
-                u32::try_from(light_words.len()).map_err(|_| RendererError::LightDataTooLarge)?;
-            pack_light_words(light, &mut light_words)?;
-            metadata.push(ChunkMeta {
-                relative_origin,
-                light_info: [light_word_offset, 0, 0, 0],
-            });
-            let opaque_start =
-                u32::try_from(quads.len()).map_err(|_| RendererError::MeshTooLarge)?;
-            quads.extend(
-                mesh.opaque
-                    .iter()
-                    .copied()
-                    .map(|quad| GpuQuad::from(quad).with_chunk_slot(slot)),
-            );
-            let cutout_start =
-                u32::try_from(quads.len()).map_err(|_| RendererError::MeshTooLarge)?;
-            quads.extend(
-                mesh.cutout
-                    .iter()
-                    .copied()
-                    .map(|quad| GpuQuad::from(quad).with_chunk_slot(slot)),
-            );
-            let translucent_start =
-                u32::try_from(quads.len()).map_err(|_| RendererError::MeshTooLarge)?;
-            quads.extend(
-                mesh.translucent
-                    .iter()
-                    .copied()
-                    .map(|quad| GpuQuad::from(quad).with_chunk_slot(slot)),
-            );
-            let end = u32::try_from(quads.len()).map_err(|_| RendererError::MeshTooLarge)?;
-            if padded {
-                quads.resize(quads.len() + reserve(mesh, light), GpuQuad::zeroed());
-            }
-            let slot_end = u32::try_from(quads.len()).map_err(|_| RendererError::MeshTooLarge)?;
-            slots.insert(
-                pos,
-                ResidentChunkSlot {
-                    index: chunk_draws.len(),
-                    start: opaque_start,
-                    end: slot_end,
-                    light_word_offset,
-                },
-            );
-            chunk_draws.push(pipelines::ChunkLayerDraws {
-                origin: relative_origin,
-                opaque: opaque_start..cutout_start,
-                cutout: cutout_start..translucent_start,
-                translucent: translucent_start..end,
-            });
-        }
-        if metadata.is_empty() {
-            metadata.push(ChunkMeta::zeroed());
-        }
-        if light_words.is_empty() {
-            light_words.push(u32::from_le_bytes([0xf0; 4]));
-        }
-        let mut camera_bindings_changed = pipelines::write_or_grow_buffer(
-            &self.device,
-            &self.queue,
-            &mut self.chunk_meta_buffer,
-            &mut self.chunk_meta_capacity,
-            &metadata,
-            wgpu::BufferUsages::STORAGE,
-            "Voxy chunk metadata",
-        );
-        camera_bindings_changed |= pipelines::write_or_grow_buffer(
-            &self.device,
-            &self.queue,
-            &mut self.light_buffer,
-            &mut self.light_words_capacity,
-            &light_words,
-            wgpu::BufferUsages::STORAGE,
-            "Voxy resident packed light",
-        );
-        pipelines::write_or_grow_buffer(
-            &self.device,
-            &self.queue,
-            &mut self.quad_buffer,
-            &mut self.quad_capacity,
-            &quads,
-            wgpu::BufferUsages::VERTEX,
-            "Voxy resident chunk quads",
-        );
-        if camera_bindings_changed {
-            self.camera_bind_group = create_camera_bind_group(
-                &self.device,
-                &self.camera_layout,
-                &self.camera_buffer,
-                &self.chunk_meta_buffer,
-                &self.light_buffer,
-            );
-            self.photoreal_camera_bind_group = create_camera_bind_group(
-                &self.device,
-                &self.photoreal_camera_layout,
-                &self.photoreal_camera_buffer,
-                &self.chunk_meta_buffer,
-                &self.light_buffer,
-            );
-            if let Some(shared) = &mut self.shared_camera {
-                shared.refresh(
-                    &self.device,
-                    &self.camera_layout,
-                    &self.chunk_meta_buffer,
-                    &self.light_buffer,
-                );
-            }
-            if let Some(shared) = &mut self.shared_photoreal_camera {
-                shared.refresh(
-                    &self.device,
-                    &self.photoreal_camera_layout,
-                    &self.chunk_meta_buffer,
-                    &self.light_buffer,
-                );
-            }
-        }
-        self.chunk_upload_bytes = size_of_val(quads.as_slice())
-            + size_of_val(light_words.as_slice())
-            + size_of_val(metadata.as_slice());
-        self.quad_count = quad_count;
-        self.chunk_draws = chunk_draws;
-        self.resident_chunk_slots = slots;
-        if self.resident_camera_anchor != camera_anchor {
-            self.reset_skinned_motion();
-            self.resident_camera_anchor = camera_anchor;
-        }
+        self.publish_packed(PreparedLitWindow::pack(
+            chunks,
+            camera_anchor,
+            self.quad_capacity,
+        )?);
         Ok(())
     }
 
@@ -1156,7 +1028,7 @@ impl Renderer {
             .checked_add(1)
             .ok_or(RendererError::FrameIdExhausted)?;
         let acquire_start = std::time::Instant::now();
-        let acquired = self.surface.get_current_texture();
+        let acquired = self.surface.get_current_texture()?;
         self.profile_acquire = acquire_start.elapsed();
         let (frame, suboptimal) = match acquired {
             wgpu::CurrentSurfaceTexture::Success(frame) => (frame, false),
@@ -1224,7 +1096,21 @@ impl Renderer {
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
     ) {
-        self.encode_resident_voxels_to_targets(encoder, view, &self.depth_view, true);
+        self.encode_resident_voxels_to_targets(
+            encoder,
+            view,
+            &self.depth_view,
+            true,
+            self.resident_voxel_timestamps(),
+            self.vegetation_timestamps(),
+        );
+    }
+
+    /// Timestamp pair for the primary voxel pass when profiling is enabled.
+    pub(crate) fn resident_voxel_timestamps(&self) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        self.frame_timing
+            .as_ref()
+            .and_then(|timing| timing.writes(0))
     }
 
     #[expect(
@@ -1237,6 +1123,8 @@ impl Renderer {
         view: &wgpu::TextureView,
         depth_view: &wgpu::TextureView,
         clear: bool,
+        voxel_timestamp_writes: Option<wgpu::RenderPassTimestampWrites<'_>>,
+        vegetation_timestamps: [Option<wgpu::RenderPassTimestampWrites<'_>>; 3],
     ) {
         let camera_group = self.shared_camera.as_ref().map_or_else(
             || self.camera_bind_group.clone(),
@@ -1281,10 +1169,7 @@ impl Renderer {
                     }),
                     stencil_ops: None,
                 }),
-                timestamp_writes: self
-                    .frame_timing
-                    .as_ref()
-                    .and_then(|timing| timing.writes(0)),
+                timestamp_writes: voxel_timestamp_writes,
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
@@ -1343,7 +1228,7 @@ impl Renderer {
                 camera_view_projection(self.config.width, self.config.height, self.camera),
                 self.camera.eye,
                 false,
-                self.vegetation_timestamps(),
+                vegetation_timestamps,
             );
         }
     }

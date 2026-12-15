@@ -12,8 +12,9 @@ cargo build -p voxy_editor --example scene_mcp
 target/debug/examples/scene_mcp /absolute/path/to/project.voxy
 ```
 
-Проектная `.codex/config.toml` подключает `voxy_scene` к сцене AirPods.
-`codex mcp get voxy_scene --json` проверяет чтение конфигурации.
+Клиент подключает `voxy_scene` записью `[mcp_servers.voxy_scene]` в своём
+конфиге; пример ниже. `codex mcp get voxy_scene --json` проверяет чтение
+конфигурации.
 После добавления конфигурации перезапустите подключение MCP в клиенте.
 Если текущий чат уже зафиксировал инструменты при старте, понадобится новый
 сеанс. Сервер не может сам добавить свои инструменты в уже работающий чат.
@@ -96,7 +97,7 @@ CAS: конкурирующие писатели в один файл не по�
 
 ## Проверяемый рендер
 
-Рендер использует `SceneRenderer` и `voxy_editor/src/material.wgsl` — общий
+Рендер использует `SceneRenderer` и `voxy_render/src/scene/material.wgsl` — общий
 код с `procedural_preview`. Поддерживаются локальные OBJ, иерархия активности,
 трансформации, opaque tint, lit/unlit и перспективная/ортографическая камера.
 Требуется ровно одна активная камера без legacy-режима. Другие компоненты

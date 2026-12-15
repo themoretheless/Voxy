@@ -1,4 +1,4 @@
-import {writeFileSync} from 'node:fs';
+import {projectBrowser} from './project-browser.mjs';
 import {basename, resolve} from 'node:path';
 import assert from 'node:assert/strict';
 
@@ -7,51 +7,20 @@ const events = mode === "events";
 const transition = mode === "transition";
 const retargetRoot = mode === "retarget-root";
 const rotatedBasis = mode === "root-basis" || retargetRoot;
-const rigidRoot = mode === "rigid-root";
-const freeFade = mode === "rigid-fade-free";
-const rigidFade = mode === "rigid-fade" || freeFade;
+const retargetRigid = mode === "retarget-rigid";
+const rigidRoot = mode === "rigid-root" || retargetRigid;
+const mappedFade = mode === "retarget-fade" || mode === "retarget-fade-free";
+const freeFade = mode === "rigid-fade-free" || mode === "retarget-fade-free";
+const rigidFade = mode === "rigid-fade" || freeFade || mappedFade;
 const rootMotion = mode === "root-motion" || rotatedBasis || rigidRoot;
 assert.ok(port && url && fixture && screenshot,
-  'Usage: node project-animation.mjs CDP_PORT GAME_URL ANIMATED_VPAK SCREENSHOT_PREFIX [events|budget|transition|root-motion|root-basis|retarget-root|rigid-root|rigid-fade|rigid-fade-free]');
+  'Usage: node project-animation.mjs CDP_PORT|webkit|firefox GAME_URL ANIMATED_VPAK SCREENSHOT_PREFIX [events|budget|transition|root-motion|root-basis|retarget-root|rigid-root|retarget-rigid|rigid-fade|rigid-fade-free|retarget-fade|retarget-fade-free]');
 const packageName = basename(fixture);
 const moduleUrl = new URL('pkg/voxy_web.js', url).href;
-const targets = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json();
-const page = targets.find(target => target.type === 'page');
-assert.ok(page?.webSocketDebuggerUrl, 'Launch Chrome with a blank tab and CDP enabled');
-const ws = new WebSocket(page.webSocketDebuggerUrl);
-await new Promise(resolve => ws.addEventListener('open', resolve, {once:true}));
-let id = 0;
-const waiting = new Map();
-const errors = [];
-ws.addEventListener('message', event => {
-  const m = JSON.parse(event.data);
-  if (m.id) { waiting.get(m.id)?.(m); waiting.delete(m.id); }
-  if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails);
-});
-async function send(method, params = {}) {
-  const seq = ++id;
-  const p = new Promise(resolve => waiting.set(seq, resolve));
-  ws.send(JSON.stringify({id:seq, method, params}));
-  const reply = await p;
-  assert.equal(reply.error, undefined, JSON.stringify(reply.error));
-  return reply.result;
-}
-async function evaluate(expression) {
-  const result = await send('Runtime.evaluate', {expression,awaitPromise:true,returnByValue:true});
-  assert.equal(result.exceptionDetails, undefined, JSON.stringify(result.exceptionDetails));
-  return result.result.value;
-}
-async function waitFor(expression) {
-  for (let attempt = 0; attempt < 120; attempt++) {
-    if (await evaluate(expression)) return;
-    await new Promise(resolve => setTimeout(resolve, 250));
-  }
-  throw Error('Timed out: ' + await evaluate("document.querySelector('#status')?.textContent"));
-}
+const browser = await projectBrowser(port);
+const {errors, evaluate, waitFor} = browser;
 try {
-  await send('Runtime.enable');
-  await send('Page.enable');
-  const {identifier} = await send('Page.addScriptToEvaluateOnNewDocument', {source: `
+  await browser.open(url, `
     (() => {
       const frames = new Map();
       let next = 0;
@@ -66,11 +35,7 @@ try {
           for (const frame of ready) frame(time);
         }
       };
-    })();`});
-  await send('Page.navigate', {url});
-  await send('Page.bringToFront');
-  await waitFor("document.querySelector('#package')?.disabled === false");
-  await send('Page.removeScriptToEvaluateOnNewDocument', {identifier});
+    })();`);
   await evaluate(`(async () => {
     const {WebEngine} = await import(${JSON.stringify(moduleUrl)});
     const step = WebEngine.prototype.advance_project_frame;
@@ -96,21 +61,18 @@ try {
     };
     return true;
   })()`);
-  const {root} = await send('DOM.getDocument');
-  const {nodeId} = await send('DOM.querySelector', {nodeId: root.nodeId, selector: '#package'});
-  await send('DOM.setFileInputFiles', {nodeId, files: [resolve(fixture)]});
+  await browser.load(resolve(fixture));
   await waitFor(`document.querySelector('#status').textContent === ${JSON.stringify(packageName)}`);
   assert.equal(await evaluate("document.activeElement.id"), "game");
   await evaluate('driveFrames(1)');
+  assert.equal(await evaluate('window.testCharacter.engine.backend()'), 'BrowserWebGpu');
 
   async function capture(label) {
     const rect = await evaluate(`(() => {
       const r = document.querySelector('canvas').getBoundingClientRect();
       return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1};
     })()`);
-    const {data} = await send('Page.captureScreenshot', {clip:rect});
-    writeFileSync(screenshot + '-' + label + '.png', Buffer.from(data, 'base64'));
-    return data;
+    return browser.capture(screenshot + '-' + label + '.png', rect);
   }
 
   if (mode === "budget") {
@@ -171,7 +133,8 @@ try {
     const player = scene => scene.objects.find(object => object.id === 'player');
     const request = `window.testCharacter.engine.transition_project_animation('player', JSON.stringify({
       clip: null, clip_name: 'alternate', speed: 1, transition_seconds: .5,
-      root_motion_bone: 'root', root_motion_axes: [false,false,true], root_motion_rotation: true,
+      root_motion_bone: ${JSON.stringify(mappedFade ? 'sourceHip' : 'root')},
+      root_motion_axes: [false,false,true], root_motion_rotation: true,
       events: [{name:'before-wall',phase:0.07},{name:'beyond-wall',phase:0.7}],
     }))`;
     assert.match(await evaluate(`(() => { try { ${request}; } catch (error) { return String(error); } })()`),
@@ -257,7 +220,7 @@ try {
         const engine = window.testCharacter.engine;
         const descriptor = {
           clip: null, clip_name: 'move', speed: 1, transition_seconds: .25,
-          root_motion_bone: 'root', root_motion_axes: [false,false,true], root_motion_rotation: true,
+          root_motion_bone: ${JSON.stringify(retargetRigid ? 'sourceHip' : 'root')}, root_motion_axes: [false,false,true], root_motion_rotation: true,
         };
         let rejected = null;
         try { engine.transition_project_animation('player', JSON.stringify({...descriptor, root_motion_axes: [true,false,false]})); }
@@ -274,7 +237,7 @@ try {
       assert.deepEqual(await scene(), snapshots[120]);
       await evaluate(`window.testCharacter.engine.transition_project_animation('player', JSON.stringify({
         clip: null, clip_name: 'move', speed: 1, transition_seconds: 0,
-        root_motion_bone: 'root', root_motion_axes: [false,false,true], root_motion_rotation: true,
+        root_motion_bone: ${JSON.stringify(retargetRigid ? 'sourceHip' : 'root')}, root_motion_axes: [false,false,true], root_motion_rotation: true,
       }))`);
       await evaluate('driveFrames(12)');
       assert.deepEqual(await scene(), snapshots[120]);
@@ -406,4 +369,4 @@ try {
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({fixture:packageName,ticks:24,delta,recoveredExact:true},null,2));
   }
-} finally { ws.close(); }
+} finally { await browser.close(); }

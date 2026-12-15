@@ -1,0 +1,107 @@
+--- a/crates/voxy_gameplay/src/behaviors.rs
++++ b/crates/voxy_gameplay/src/behaviors.rs
+@@ -16,7 +16,7 @@
+     // SIMD f32 quaternions use different reduction and division orders on
+     // ARM and x86. A one-bit difference survives into the next checkpoint
+     // and its presentation history. Round once at the scene boundary.
+-    fn advance(self, rotation: Quat, delta: f64) -> Quat {
++    fn rotation_step(self, delta: f64) -> DQuat {
+         let mut angle = self.radians_per_second * delta;
+         if angle.abs() >= std::f64::consts::PI {
+             angle = angle.rem_euclid(std::f64::consts::TAU);
+@@ -26,7 +26,10 @@
+         }
+         let (sine, cosine) = libm::sincos(0.5 * angle);
+         let v = Vec3::from_array(self.axis).as_dvec3().normalize() * sine;
+-        let step = DQuat::from_xyzw(v.x, v.y, v.z, cosine);
++        DQuat::from_xyzw(v.x, v.y, v.z, cosine)
++    }
++
++    fn rotate(rotation: Quat, step: DQuat) -> Quat {
+         (step * rotation.as_dquat()).normalize().as_quat()
+     }
+ 
+@@ -51,7 +54,7 @@
+             return; // CharacterPhysics is the sole pose writer for this owner.
+         }
+         if let Ok(mut local) = scene.local(owner) {
+-            local.rotation = self.advance(local.rotation, delta);
++            local.rotation = Self::rotate(local.rotation, self.rotation_step(delta));
+             scene
+                 .set_local(owner, local)
+                 .expect("validated authored angular motion");
+@@ -84,6 +87,10 @@
+     staging: Vec<(NodeId, AngularMotion, bool)>,
+     capacity: usize,
+     edits: Vec<(NodeId, voxy_scene::Transform)>,
++    // Only the authored step is reusable. The current pose may have been
++    // changed by a different system since the previous tick.
++    steps: Vec<(NodeId, DQuat)>,
++    step_duration: Option<f64>,
+ }
+ impl AngularMotionBatch {
+     /// # Errors
+@@ -105,6 +112,8 @@
+             structure_revision: scene.structure_revision(),
+             staging: Vec::with_capacity(motions.len()),
+             capacity,
++            steps: Vec::with_capacity(motions.len()),
++            step_duration: None,
+             motions,
+             edits,
+         })
+@@ -134,6 +143,7 @@
+         }
+         std::mem::swap(&mut self.motions, &mut self.staging);
+         self.structure_revision = revision;
++        self.step_duration = None;
+         Ok(())
+     }
+     /// # Errors
+@@ -144,14 +154,20 @@
+             return Err("invalid angular motion scene/tick".into());
+         }
+         self.reconcile(scene)?;
++        if self.step_duration != Some(delta) {
++            self.steps.clear();
++            for &(owner, motion, skip) in &self.motions {
++                if !skip {
++                    self.steps.push((owner, motion.rotation_step(delta)));
++                }
++            }
++            self.step_duration = Some(delta);
++        }
+         self.edits.clear();
+-        for (owner, motion, skip) in &self.motions {
+-            if *skip {
+-                continue;
+-            }
+-            let mut local = scene.local(*owner)?;
+-            local.rotation = motion.advance(local.rotation, delta);
+-            self.edits.push((*owner, local));
++        for &(owner, step) in &self.steps {
++            let mut local = scene.local(owner)?;
++            local.rotation = AngularMotion::rotate(local.rotation, step);
++            self.edits.push((owner, local));
+         }
+         scene.set_locals(&self.edits).map_err(GameplayError::from)
+     }
+--- a/crates/voxy_gameplay/src/angular_checkpoint.rs
++++ b/crates/voxy_gameplay/src/angular_checkpoint.rs
+@@ -1,5 +1,6 @@
+ //! Angular batch continuation policy. Pose/history belongs to the saved scene;
+-//! motions/staging/edits are scratch, overwritten before every fixed-step use.
++//! Prepared rotations depend on active descriptors and the fixed tick length.
++//! Rebuild them from the restored scene on the first admitted tick.
+ use super::*;
+ #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+ #[serde(deny_unknown_fields)]
+@@ -39,6 +40,8 @@
+             motions: Vec::new(),
+             staging: Vec::new(),
+             edits: Vec::new(),
++            steps: Vec::new(),
++            step_duration: None,
+         })
+     }
+ }

@@ -79,6 +79,37 @@ impl PcmPump {
     pub fn pending_frames(&self) -> usize {
         self.block.len() - self.cursor
     }
+    /// For real-time simulation only. Keep the device queue bounded and
+    /// advance past missed frames when the live queue fills. A frozen queue
+    /// still preserves the exact pending suffix for checkpoint or recovery.
+    pub fn pump_realtime(
+        &mut self,
+        sender: &OutputSender,
+        budget: usize,
+        mut render: impl FnMut(&mut [[f32; 2]]),
+    ) -> PumpReport {
+        if budget > 0 && sender.is_frozen() {
+            return PumpReport {
+                submitted: 0,
+                stop: Some(SubmitError::Full),
+            };
+        }
+        let report = self.pump(sender, budget, &mut render);
+        if report.stop == Some(SubmitError::Full) && !sender.is_frozen() {
+            let mut skip = budget - report.submitted;
+            while skip != 0 {
+                if self.pending_frames() == 0 {
+                    render(&mut self.block);
+                    self.cursor = 0;
+                }
+                let count = skip.min(self.pending_frames());
+                self.cursor += count;
+                skip -= count;
+            }
+        }
+        report
+    }
+
     /// Submits at most `budget` frames, never waiting on the output queue.
     /// A zero budget does not render or advance playback. Rate matching remains
     /// the caller's responsibility when constructing the mixer/device pair.
@@ -277,5 +308,83 @@ mod batch_tests {
                 assert_eq!(old_clock, new_clock);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod live_tests {
+    use super::*;
+
+    #[test]
+    fn live_queue_drops_only_overflow_and_keeps_mixer_on_timeline() {
+        let (sender, receiver) = crate::queue::output_queue(1).unwrap();
+        let mut pump = PcmPump::new(4).unwrap();
+        let mut cursor = 0_u16;
+        let mut render = |block: &mut [[f32; 2]]| {
+            for frame in block {
+                *frame = [f32::from(cursor) / 16.; 2];
+                cursor += 1;
+            }
+        };
+        let report = pump.pump_realtime(&sender, 9, &mut render);
+        assert_eq!(report.stop, Some(SubmitError::Full));
+        assert_eq!(report.submitted, 1);
+        assert_eq!(receiver.recv().unwrap(), [0.; 2]);
+        assert_eq!(pump.pending_frames(), 3);
+        let frozen = sender.freeze_queue().unwrap();
+        let before = pump.checkpoint();
+        assert_eq!(pump.pump_realtime(&sender, 9, &mut render).submitted, 0);
+        assert_eq!(pump.checkpoint(), before);
+        drop(frozen);
+        assert_eq!(pump.pump_realtime(&sender, 1, &mut render).submitted, 1);
+        assert_eq!(receiver.recv().unwrap(), [9. / 16.; 2]);
+    }
+
+    #[test]
+    fn disconnected_callback_recovers_queue_then_pending_pump_prefix() {
+        let (sender, receiver) = crate::queue::output_queue(2).unwrap();
+        let connection = crate::OutputConnection::for_test_queue(44_100, sender.clone());
+        let mut pump = PcmPump::new(4).unwrap();
+        assert_eq!(
+            pump.pump(&sender, 4, |block| {
+                block.copy_from_slice(&[[0.; 2], [0.25; 2], [0.5; 2], [0.75; 2]]);
+            })
+            .submitted,
+            2
+        );
+        drop(receiver);
+        assert!(sender.freeze_queue().is_err());
+        let mut gate = sender.freeze_for_recovery().unwrap();
+        let limits = crate::OutputCheckpointLimits {
+            max_bytes: 512,
+            max_queue_frames: 2,
+            max_pump_frames: 4,
+            sample_rate: 44_100,
+        };
+        let saved = crate::OutputCheckpoint::capture(&connection, &mut gate, &pump, limits)
+            .unwrap()
+            .unwrap();
+        let mut offline = saved.prepare_offline(limits).unwrap();
+        assert_eq!(offline.discard_frames(1), 1);
+        let (next, next_rx) = crate::queue::output_queue(2).unwrap();
+        let next_conn = crate::OutputConnection::for_test_queue(44_100, next.clone());
+        let mut resume = offline.checkpoint().prepare(limits).unwrap();
+        let mut target = PcmPump::new(4).unwrap();
+        assert!(resume.publish(&connection, &mut gate, &mut target).is_err());
+        let mut next_gate = next.freeze_queue().unwrap();
+        resume
+            .publish(&next_conn, &mut next_gate, &mut target)
+            .unwrap()
+            .unwrap();
+        drop(next_gate);
+        assert_eq!(next_rx.recv().unwrap(), [0.25; 2]);
+        assert_eq!(
+            target
+                .pump(&next, 2, |_| panic!("rendered saved prefix twice"))
+                .submitted,
+            2
+        );
+        assert_eq!(next_rx.recv().unwrap(), [0.5; 2]);
+        assert_eq!(next_rx.recv().unwrap(), [0.75; 2]);
     }
 }

@@ -73,6 +73,7 @@ fn offscreen_app_sampler_reload_keeps_cpu_gpu_atomic_and_recovers_failed_source(
             light_owner,
             DirectionalLight {
                 direction: [1., 1., 1.],
+                color: [1.; 3],
                 intensity: 4.,
             },
         )
@@ -1429,6 +1430,7 @@ fn qualify_editor_file_install(running: bool, with_text: bool, audio_mode: Edito
                     spatial: false,
                     near: 1.,
                     far: 5.,
+                    reverb_send: 1.0,
                 },
             )
             .unwrap();
@@ -2638,6 +2640,7 @@ fn qualify_native_editor_file_transition(active_to_idle: bool, native_to_offline
                 spatial: false,
                 near: 1.,
                 far: 5.,
+                reverb_send: 1.0,
             },
         )
         .unwrap();
@@ -2680,7 +2683,16 @@ fn qualify_native_editor_file_transition(active_to_idle: bool, native_to_offline
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
         let _ = scene_pixels(&mut app);
-        if app.ui_live.ready() && !app.graphics.as_ref().unwrap().ui_draws.is_empty() {
+        // The interface and the imported GLB are published by independent workers.
+        // Capture both from the first complete frame within the original deadline.
+        let graphics = app.graphics.as_ref().unwrap();
+        if app.ui_live.ready()
+            && !graphics.ui_draws.is_empty()
+            && graphics
+                .animated_models
+                .geometries(app.instances[0])
+                .is_some()
+        {
             break;
         }
         assert!(Instant::now() < deadline);
@@ -3224,4 +3236,354 @@ fn qualify_native_editor_file_transition(active_to_idle: bool, native_to_offline
     println!(
         "NATIVE EDITOR save/cancel/two source-free loads/120-frame continuations/Stop/idle-save-load PASS"
     );
+}
+
+#[test]
+#[ignore = "requires a real GPU for simultaneous model and UI uploads"]
+fn external_gltf_reload_survives_concurrent_ui_publications() {
+    let instance = voxy_render::GraphicsOptions::default().create_instance();
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    assert_ne!(adapter.get_info().device_type, wgpu::DeviceType::Cpu);
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let temp = crate::project_prefab_tests::Temp::new();
+    let root = temp.0.join("game");
+    let project = project::create(&root, "Concurrent uploads").unwrap();
+    write_external_gltf(&root);
+    let paint = |red: u8| {
+        image::RgbaImage::from_pixel(2, 2, image::Rgba([red, 10, 20, 255]))
+            .save(root.join("paint.png"))
+            .unwrap();
+    };
+    paint(1);
+    let mut app = App::from_project(&project).unwrap();
+    app.edit_key(KeyCode::KeyD).unwrap();
+    let id = AssetId("assembly.gltf".into());
+    await_state(&mut app, |app| app.catalog.snapshot(&id).is_some());
+    app.graphics = Some(
+        Graphics::new(
+            adapter,
+            device.clone(),
+            queue.clone(),
+            SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm),
+            None,
+            None,
+            (256 * 1024 * 1024, 256 * 1024 * 1024),
+        )
+        .unwrap(),
+    );
+    await_state(&mut app, |app| {
+        app.graphics.as_ref().unwrap().models.contains_key(&id)
+    });
+    let old = app.catalog.snapshot(&id).unwrap();
+    let old_texture = texture(&app, &id);
+    let document = app.authoring_document().unwrap();
+    paint(250);
+    await_state(&mut app, |app| app.pending_model.is_some());
+    let mut ui = Vec::new();
+    while app.pending_model.is_some() {
+        assert!(ui.len() < 10);
+        let image = voxy_render::ImageAsset::from_rgba(
+            1,
+            1,
+            vec![0, 100, ui.len() as u8, 255],
+            Default::default(),
+        )
+        .unwrap();
+        let g = app.graphics.as_mut().unwrap();
+        let ring = crate::ui_draw::FocusRing {
+            owner: app.instances[0],
+            viewport: [320., 240.],
+            clip: [2., 2., 20., 20.],
+        };
+        g.ui_focus = crate::ui_live::upload_on(
+            &g.renderer,
+            &device,
+            &queue,
+            &mut g.residency_cache,
+            &[ring.mesh().unwrap()],
+        )
+        .unwrap();
+        ui.push((
+            g.residency_cache
+                .get_or_upload_on(&g.renderer, &device, &queue, &image)
+                .unwrap(),
+            image,
+        ));
+        app.poll_pending_model().unwrap();
+    }
+    let new = app.catalog.snapshot(&id).unwrap();
+    assert!(!Arc::ptr_eq(&old, &new), "{:?}", app.catalog.status(&id));
+    assert!(!Arc::ptr_eq(&old_texture, &texture(&app, &id)));
+    assert_eq!(document, app.authoring_document().unwrap());
+    let g = app.graphics.as_mut().unwrap();
+    assert!(Arc::ptr_eq(
+        &new,
+        g.models[&id].publication.as_ref().unwrap()
+    ));
+    assert_eq!(g.residency_cache.geometry_live, g.geometry_bytes());
+    for (original, image) in ui {
+        let cached = g
+            .residency_cache
+            .get_or_upload_on(&g.renderer, &device, &queue, &image)
+            .unwrap();
+        assert!(Arc::ptr_eq(&original, &cached));
+    }
+    app.stop_workers().unwrap();
+}
+
+fn write_external_gltf(root: &std::path::Path) {
+    let bytes = include_bytes!("../../../examples/scene3d/assembly.glb");
+    let n = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let mut spec: serde_json::Value = serde_json::from_slice(&bytes[20..20 + n]).unwrap();
+    let binary = &bytes[28 + n..];
+    spec["buffers"][0]["uri"] = "positions.bin".into();
+    spec["images"][0] = serde_json::json!({"uri":"paint.png"});
+    std::fs::write(root.join("positions.bin"), binary).unwrap();
+    std::fs::write(root.join("assembly.gltf"), spec.to_string()).unwrap();
+    std::fs::write(
+        root.join("assets.json"),
+        br#"{"version":1,"assets":[{"asset":"assembly.gltf","source":"assembly.gltf"}]}"#,
+    )
+    .unwrap();
+}
+
+fn write_single_cube_gltf(root: &std::path::Path) {
+    let bytes = include_bytes!("../../../examples/scene3d/assembly.glb");
+    let json_length = u32::from_le_bytes(bytes[12..16].try_into().unwrap()) as usize;
+    let mut spec: serde_json::Value = serde_json::from_slice(&bytes[20..20 + json_length]).unwrap();
+    let binary = &bytes[28 + json_length..];
+    spec["nodes"] = serde_json::json!([
+        {"name": "Root", "children": [1]},
+        {"name": "Cube", "mesh": 0, "translation": [0, -0.35, 0.5], "scale": [0.1, 0.1, 0.1]}
+    ]);
+    spec["scenes"] = serde_json::json!([{"nodes": [0]}]);
+    spec["scene"] = 0.into();
+    spec["buffers"][0]["uri"] = "positions.bin".into();
+    spec["images"][0] = serde_json::json!({"uri": "paint.png"});
+    std::fs::write(root.join("assembly.gltf"), spec.to_string()).unwrap();
+    std::fs::write(root.join("positions.bin"), binary).unwrap();
+    write_graph_paint(root, [40, 200, 60, 255]);
+}
+
+fn write_graph_paint(root: &std::path::Path, rgba: [u8; 4]) {
+    image::RgbaImage::from_pixel(2, 2, image::Rgba(rgba))
+        .save(root.join("paint.png"))
+        .unwrap();
+}
+
+fn write_prefab_graph(root: &std::path::Path) {
+    write_single_cube_gltf(root);
+    let prefab = |x: f32| {
+        serde_json::json!({
+            "version": 1,
+            "objects": [{
+                "id": "root",
+                "parent": null,
+                "name": "Model",
+                "active": true,
+                "translation": [x, 0.5, 0.0],
+                "rotation": [0, 0, 0, 1],
+                "scale": [2, 2, 2],
+                "components": {
+                    "editor.model.v1": "assembly",
+                    "editor.model-part.v1": {"node": 1}
+                }
+            }]
+        })
+    };
+    std::fs::write(root.join("left.prefab"), prefab(-0.8).to_string()).unwrap();
+    std::fs::write(root.join("right.prefab"), prefab(0.8).to_string()).unwrap();
+    std::fs::write(
+        root.join("assets.json"),
+        br#"{"version":1,"assets":[{"asset":"assembly","source":"assembly.gltf"},{"asset":"left","source":"left.prefab"},{"asset":"right","source":"right.prefab"}]}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("main.scene.json"),
+        br#"{"version":1,"objects":[],"instances":[{"id":"left","asset":"left","parent":null,"overrides":{}},{"id":"right","asset":"right","parent":null,"overrides":{}}]}"#,
+    )
+    .unwrap();
+}
+
+fn prefab_model_instances(app: &App) -> Vec<(voxy_scene::NodeId, AssetId)> {
+    app.scene
+        .components::<ModelInstance>()
+        .map(|(node, model)| (node, model.asset.clone()))
+        .collect()
+}
+
+fn half_lit_pixels(pixels: &[u8], left: bool) -> usize {
+    let width = 128_usize;
+    let columns = if left { 0..width / 2 } else { width / 2..width };
+    let mut count = 0;
+    for row in pixels.chunks_exact(width * 4) {
+        for column in columns.clone() {
+            let offset = column * 4;
+            if row[offset..offset + 3] != [0, 0, 0] {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+fn half_changed(before: &[u8], after: &[u8], left: bool) -> bool {
+    let width = 128_usize;
+    let columns = if left { 0..width / 2 } else { width / 2..width };
+    before
+        .chunks_exact(width * 4)
+        .zip(after.chunks_exact(width * 4))
+        .any(|(old_row, new_row)| {
+            columns.clone().any(|column| {
+                let offset = column * 4;
+                old_row[offset..offset + 3] != new_row[offset..offset + 3]
+            })
+        })
+}
+
+fn offset_graph_positions(root: &std::path::Path) {
+    let mut bytes = std::fs::read(root.join("positions.bin")).unwrap();
+    for index in 0..24 {
+        let start = index * 12;
+        let value = f32::from_le_bytes(bytes[start..start + 4].try_into().unwrap());
+        bytes[start..start + 4].copy_from_slice(&(value + 0.2).to_le_bytes());
+    }
+    std::fs::write(root.join("positions.bin"), bytes).unwrap();
+}
+
+fn attach_prefab_graph_gpu(
+    app: &mut App,
+    adapter: wgpu::Adapter,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    id: &AssetId,
+) {
+    app.camera.legacy = false;
+    app.camera.perspective = false;
+    app.camera.target = Vec3::new(0., 0., 0.5);
+    app.camera.distance = 3.;
+    app.scene
+        .insert_component(
+            app.instances[0],
+            DirectionalLight {
+                direction: [0.4, -0.7, -0.6],
+                color: [1.; 3],
+                intensity: 3.,
+            },
+        )
+        .unwrap();
+    await_state(app, |app| app.catalog.snapshot(id).is_some());
+    app.graphics = Some(
+        Graphics::new(
+            adapter,
+            device.clone(),
+            queue.clone(),
+            SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm),
+            None,
+            None,
+            (256 * 1024 * 1024, 256 * 1024 * 1024),
+        )
+        .unwrap(),
+    );
+    await_state(app, |app| {
+        app.graphics.as_ref().unwrap().models.contains_key(id) && app.pending_model.is_none()
+    });
+}
+
+fn assert_gpu_publication(
+    app: &App,
+    id: &AssetId,
+    expected: &Arc<ImportedAsset<import::EditorAsset>>,
+) {
+    assert!(Arc::ptr_eq(
+        expected,
+        app.graphics.as_ref().unwrap().models[id]
+            .publication
+            .as_ref()
+            .unwrap()
+    ));
+}
+
+#[test]
+#[ignore = "requires a real GPU; prefab model graph hot reload and pixels"]
+fn offscreen_prefab_model_graph_reload_publishes_pixels_and_recovers() {
+    let instance = voxy_render::GraphicsOptions::default().create_instance();
+    let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+    assert_ne!(adapter.get_info().device_type, wgpu::DeviceType::Cpu);
+    println!("PREFAB GRAPH GPU {:?}", adapter.get_info());
+    let (device, queue) = pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    let temp = crate::project_prefab_tests::Temp::new();
+    let root = temp.0.join("game");
+    let project = project::create(&root, "Prefab graph reload").unwrap();
+    write_prefab_graph(&root);
+    let mut app = App::from_project(&project).unwrap();
+    let id = AssetId("assembly".into());
+    attach_prefab_graph_gpu(&mut app, adapter, device.clone(), queue.clone(), &id);
+    let initial = app.catalog.snapshot(&id).unwrap();
+    let initial_texture = texture(&app, &id);
+    let initial_pixels = scene_pixels(&mut app);
+    assert!(half_lit_pixels(&initial_pixels, true) > 8);
+    assert!(half_lit_pixels(&initial_pixels, false) > 8);
+    let instances = prefab_model_instances(&app);
+    assert_eq!(instances.len(), 2);
+    assert!(instances.iter().all(|(_, asset)| asset == &id));
+    // Shared external image edit reloads the prefab model and changes both instances' pixels.
+    write_graph_paint(&root, [220, 40, 30, 255]);
+    await_state(&mut app, |app| {
+        !Arc::ptr_eq(&initial, &app.catalog.snapshot(&id).unwrap())
+    });
+    let image_published = app.catalog.snapshot(&id).unwrap();
+    assert_gpu_publication(&app, &id, &image_published);
+    let image_pixels = scene_pixels(&mut app);
+    assert!(
+        initial_pixels != image_pixels,
+        "shared image reload did not change rendered pixels"
+    );
+    assert!(half_changed(&initial_pixels, &image_pixels, true));
+    assert!(half_changed(&initial_pixels, &image_pixels, false));
+    assert!(!Arc::ptr_eq(&initial_texture, &texture(&app, &id)));
+    // External buffer edit propagates to the GPU publication and rendered pixels.
+    offset_graph_positions(&root);
+    await_state(&mut app, |app| {
+        !Arc::ptr_eq(&image_published, &app.catalog.snapshot(&id).unwrap())
+    });
+    let mesh_published = app.catalog.snapshot(&id).unwrap();
+    let mesh_pixels = scene_pixels(&mut app);
+    assert!(
+        image_pixels != mesh_pixels,
+        "external buffer reload did not change rendered pixels"
+    );
+    assert_gpu_publication(&app, &id, &mesh_published);
+    // An invalid candidate preserves CPU/GPU last-good publications, pixels and prefab links.
+    std::fs::write(root.join("paint.png"), b"not a png").unwrap();
+    await_state(&mut app, |app| {
+        matches!(
+            app.catalog.status(&id),
+            Some(voxy_assets::AssetStatus::Failed(_))
+        )
+    });
+    assert!(Arc::ptr_eq(
+        &mesh_published,
+        &app.catalog.snapshot(&id).unwrap()
+    ));
+    assert_gpu_publication(&app, &id, &mesh_published);
+    assert_eq!(mesh_pixels, scene_pixels(&mut app));
+    assert_eq!(prefab_model_instances(&app).len(), 2);
+    // Repairing the shared image recovers with a fresh publication and pixels.
+    write_graph_paint(&root, [30, 60, 220, 255]);
+    await_state(&mut app, |app| {
+        !Arc::ptr_eq(&mesh_published, &app.catalog.snapshot(&id).unwrap())
+    });
+    let repaired = app.catalog.snapshot(&id).unwrap();
+    assert_gpu_publication(&app, &id, &repaired);
+    let repaired_pixels = scene_pixels(&mut app);
+    assert!(
+        mesh_pixels != repaired_pixels,
+        "repaired image did not change rendered pixels"
+    );
+    assert_eq!(prefab_model_instances(&app).len(), 2);
+    assert_eq!(app.catalog.pending(), 0);
+    app.stop_workers().unwrap();
+    assert!(pollster::block_on(scope.pop()).is_none());
 }

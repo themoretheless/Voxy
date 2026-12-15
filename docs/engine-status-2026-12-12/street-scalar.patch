@@ -1,0 +1,126 @@
+--- a/crates/voxy_render/src/world_triangle_pair.wgsl
++++ b/crates/voxy_render/src/world_triangle_pair.wgsl
+@@ -28,36 +28,10 @@
+  let v=projection_add_scalar(a,b);if !wi_finite(v)||!wi_normal_or_zero(v)||v==0. {return wi_bad();}
+  let lo=wi_down(v);let hi=wi_up(v);return WorldInterval(lo,hi,select(0u,1u,wi_normal_or_zero(lo)&&wi_normal_or_zero(hi)));
+ }
+-// Check source bits before arithmetic, including inputs with a stale validity flag.
+-fn wi_admit(v:vec2<f32>)->vec2<bool> {
+- let m=bitcast<vec2<u32>>(v)&vec2<u32>(0x7fffffffu);
+- return (m==vec2<u32>(0u))|((m>=vec2<u32>(0x01000000u))&(m<vec2<u32>(0x7f000000u)));
+-}
+-// Each lane uses the same rounded operation as wi_add_endpoint. Zero
+-// operands preserve the other operand (including signed zero). Exact
+-// cancellation is zero; a nonzero sum flushed to zero is inconclusive.
+ fn wi_add(a:WorldInterval,b:WorldInterval)->WorldInterval {
+  if a.valid==0u||b.valid==0u {return wi_bad();}
+- let left=vec2<f32>(a.lo,a.hi);
+- let right=vec2<f32>(b.lo,b.hi);
+- let valid=wi_admit(left)&wi_admit(right);
+- let zero=vec2<f32>(0.);
+- let x=select(zero,left,valid);
+- let y=select(zero,right,valid);
+- let bits=bitcast<vec2<u32>>(fma(x,vec2<f32>(1.),y));
+- let m=bits&vec2<u32>(0x7fffffffu);
+- let trivial=(x==zero)|(y==zero)|(x== -y);
+- // Both outward neighbours must also pass wi_normal_bits, even though
+- // only the low bound of lane 0 and the high bound of lane 1 are used.
+- let interior=(m>vec2<u32>(0x01000000u))&(m<vec2<u32>(0x7effffffu));
+- let normal=(m>=vec2<u32>(0x01000000u))&(m<vec2<u32>(0x7f000000u));
+- let negative=bits>=vec2<u32>(0x80000000u);
+- // Moving down increments the bits of a negative float. Lane 1 moves up.
+- let increment=negative!=vec2<bool>(false,true);
+- let rounded=bitcast<vec2<f32>>(select(bits-vec2<u32>(1u),bits+vec2<u32>(1u),increment));
+- let exact=select(select(zero,x,y==zero),y,x==zero);
+- let v=select(select(zero,rounded,normal),exact,trivial);
+- return WorldInterval(v.x,v.y,select(0u,1u,all(valid&(trivial|interior))));
++ let low=wi_add_endpoint(a.lo,b.lo);let high=wi_add_endpoint(a.hi,b.hi);
++ return WorldInterval(low.lo,high.hi,low.valid&high.valid);
+ }
+ fn wi_sub(a:WorldInterval,b:WorldInterval)->WorldInterval {return wi_add(a,wi_neg(b));}
+ fn wi_mul_endpoint(a:f32,b:f32)->WorldInterval {
+@@ -66,26 +40,10 @@
+  let v=projection_mul_scalar(a,b);if !wi_finite(v)||!wi_normal_or_zero(v)||v==0. {return wi_bad();}
+  let lo=wi_down(v);let hi=wi_up(v);return WorldInterval(lo,hi,select(0u,1u,wi_normal_or_zero(lo)&&wi_normal_or_zero(hi)));
+ }
+-// Form the four corner products together. Outward rounding is monotone
+-// on the admitted domain, so round just the minimum and maximum. A bad
+-// corner invalidates the whole interval even when it is not an extremum.
+ fn wi_mul(a:WorldInterval,b:WorldInterval)->WorldInterval {
+  if a.valid==0u||b.valid==0u {return wi_bad();}
+- let left=vec2<f32>(a.lo,a.hi);
+- let right=vec2<f32>(b.lo,b.hi);
+- let valid=wi_admit(left).xxyy&wi_admit(right).xyxy;
+- let x=select(vec4<f32>(0.),left.xxyy,valid);
+- let y=select(vec4<f32>(0.),right.xyxy,valid);
+- let p=fma(x,y,vec4<f32>(0.));
+- let m=bitcast<vec4<u32>>(p)&vec4<u32>(0x7fffffffu);
+- let zero=(x==vec4<f32>(0.))|(y==vec4<f32>(0.));
+- let interior=(m>vec4<u32>(0x01000000u))&(m<vec4<u32>(0x7effffffu));
+- let normal=(m>=vec4<u32>(0x01000000u))&(m<vec4<u32>(0x7f000000u));
+- let v=select(vec4<f32>(0.),p,normal);
+- let lo=min(min(v.x,v.y),min(v.z,v.w));
+- let hi=max(max(v.x,v.y),max(v.z,v.w));
+- return WorldInterval(select(wi_down(lo),0.,lo==0.),select(wi_up(hi),0.,hi==0.),
+-                      select(0u,1u,all(valid&(zero|interior))));
++ let p=wi_mul_endpoint(a.lo,b.lo);let q=wi_mul_endpoint(a.lo,b.hi);let r=wi_mul_endpoint(a.hi,b.lo);let s=wi_mul_endpoint(a.hi,b.hi);
++ return WorldInterval(min(min(p.lo,q.lo),min(r.lo,s.lo)),max(max(p.hi,q.hi),max(r.hi,s.hi)),p.valid&q.valid&r.valid&s.valid);
+ }
+ fn wi_pair(p:vec2<f32>)->WorldInterval {return wi_add(wi_scalar(p.x),wi_scalar(p.y));}
+ fn wi_vec(p:WorldPair3)->WorldInterval3 {return WorldInterval3(wi_pair(p.x),wi_pair(p.y),wi_pair(p.z));}
+--- a/crates/voxy_app/examples/street_walk/world_ray_lighting.rs
++++ b/crates/voxy_app/examples/street_walk/world_ray_lighting.rs
+@@ -179,12 +179,8 @@
+                 == Ok("1"),
+             traversal_work_stats: std::env::var("VOXY_STREET_WORLD_RAY_WORK_STATS").as_deref()
+                 == Ok("1"),
+-            node_reciprocal: use_node_reciprocal(
+-                tree_instances,
+-                width,
+-                cfg!(all(target_os = "macos", target_arch = "aarch64")) && !software_requested(),
+-                std::env::var_os("VOXY_STREET_WORLD_RAY_NODE_RECIPROCAL").as_deref(),
+-            ),
++            node_reciprocal: std::env::var("VOXY_STREET_WORLD_RAY_NODE_RECIPROCAL").as_deref()
++                == Ok("1"),
+             native_source_witness: !hit_position
+                 && std::env::var("VOXY_STREET_WORLD_RAY_NATIVE_SOURCE_WITNESS").as_deref()
+                     == Ok("1"),
+@@ -332,19 +328,6 @@
+     Ok(())
+ }
+ 
+-// The cached reciprocal retains the outward proof and falls back on
+-// uncertain axes. Limit automatic selection to the measured tree layout.
+-fn use_node_reciprocal(
+-    [wood, leaves]: [usize; 2],
+-    width: usize,
+-    apple_native: bool,
+-    configured: Option<&std::ffi::OsStr>,
+-) -> bool {
+-    configured.map_or(apple_native && width == 2 && wood > 0 && leaves > 0, |v| {
+-        v == "1"
+-    })
+-}
+-
+ // A whole-crown leaf would test every source triangle for a ray touching
+ // that tree's box. Groups retain source IDs and bound the leaf to eight.
+ fn grouped_source(
+@@ -362,17 +345,7 @@
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{grouped_source, use_node_reciprocal};
+-
+-    #[test]
+-    fn automatic_reciprocal_is_scoped_and_can_be_disabled() {
+-        assert!(use_node_reciprocal([16, 16], 2, true, None));
+-        assert!(!use_node_reciprocal([16, 16], 2, false, None));
+-        assert!(!use_node_reciprocal([16, 0], 2, true, None));
+-        assert!(!use_node_reciprocal([16, 16], 8, true, None));
+-        assert!(!use_node_reciprocal([16, 16], 2, true, Some("0".as_ref())));
+-        assert!(use_node_reciprocal([0, 0], 0, false, Some("1".as_ref())));
+-    }
++    use super::grouped_source;
+ 
+     #[test]
+     fn tree_geometry_selects_groups_unless_explicitly_overridden() {

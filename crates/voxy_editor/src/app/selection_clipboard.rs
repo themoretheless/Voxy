@@ -138,9 +138,89 @@ impl App {
         Ok(roots)
     }
 
-    pub(crate) fn selected_subtree_duplicate_needed(
-        &self,
-    ) -> Result<bool, Box<dyn std::error::Error>> {
+    /// Select the new instance and consume its ID only after validation.
+    /// A single-owner component (an audio bus, for example) may reject a copy.
+    pub(super) fn duplicate_or_create(
+        &mut self,
+        node: Option<NodeId>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if !self.instances.is_empty() && self.selected_subtree_duplicate_needed()? {
+            return self.duplicate_selected_subtrees();
+        }
+        if self.instances.len() >= scene_limits::OBJECTS {
+            return Ok(());
+        }
+        let mut local = node
+            .map(|node| self.scene.local(node))
+            .transpose()?
+            .unwrap_or(Transform {
+                translation: Vec3::new(0.0, 0.0, 0.5),
+                ..Transform::default()
+            });
+        if node.is_some() {
+            local.translation.x += 0.15;
+        }
+        let next = self
+            .authoring
+            .next_object_id
+            .checked_add(1)
+            .ok_or("object identity exhausted")?;
+        let parent = node
+            .map(|node| self.scene.parent(node))
+            .transpose()?
+            .flatten();
+        let duplicate = self.scene.spawn(parent, local)?;
+        let prepared = (|| -> Result<(), Box<dyn std::error::Error>> {
+            let model = node
+                .and_then(|node| self.scene.component::<ModelInstance>(node).ok().flatten())
+                .map(|model| model.asset.clone())
+                .or_else(|| {
+                    if node.is_none() {
+                        self.id.clone().or_else(|| self.available.first().cloned())
+                    } else {
+                        None
+                    }
+                });
+            let is_model = model.is_some();
+            if let Some(asset) = model {
+                self.scene
+                    .insert_component(duplicate, ModelInstance { asset })?;
+            }
+            if let Some(source) = node {
+                self.authoring
+                    .authoring_project
+                    .registry
+                    .copy_registered_components(&mut self.scene, source, duplicate)?;
+                self.scene
+                    .set_active(duplicate, self.scene.active_self(source)?)?;
+            }
+            self.scene.set_name(
+                duplicate,
+                format!(
+                    "{} {}",
+                    if is_model { "Model" } else { "Object" },
+                    self.authoring.next_object_id
+                ),
+            )?;
+            self.instances.push(duplicate);
+            self.object_ids.push(ObjectId(format!(
+                "{}-{}",
+                if is_model { "model" } else { "object" },
+                self.authoring.next_object_id
+            )));
+            Ok(())
+        })();
+        if let Err(error) = prepared {
+            self.restore_authoring()?;
+            return Err(error);
+        }
+        self.commit_authoring()?;
+        self.authoring.next_object_id = next;
+        self.select_only(self.instances.len() - 1);
+        self.update_edit_title();
+        Ok(())
+    }
+    fn selected_subtree_duplicate_needed(&self) -> Result<bool, Box<dyn std::error::Error>> {
         if !self.extra_selected.is_empty() {
             return Ok(true);
         }
@@ -306,6 +386,11 @@ impl App {
         let cmd = self.modifiers.super_key() || self.modifiers.control_key();
         if cmd {
             match key {
+                #[cfg(feature = "project-browser")]
+                KeyCode::KeyG if self.build_label().is_some() => {
+                    self.project_tool(crate::panels::Tool::AnimationGraph)?;
+                    return Ok(true);
+                }
                 KeyCode::KeyC => {
                     self.copy_selection()?;
                     self.panel_cache = None;

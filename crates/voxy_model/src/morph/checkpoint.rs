@@ -27,7 +27,17 @@ pub struct ModelPrimitiveCheckpoint(Vec<u8>);
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MorphGeometryCheckpoint(Vec<u8>);
 const HEADER: usize = 48;
-const MAGIC: &[u8; 8] = b"VOXYMRP1";
+/// Current primitive/morph archive magic: the primitive payload ends with a
+/// length-prefixed material key.
+const MAGIC: &[u8; 8] = b"VOXYMRP2";
+/// Pre-material archive magic (`VOXYMRP1`): the primitive payload has no material
+/// suffix and restores with [`crate::DEFAULT_MATERIAL_KEY`].
+const LEGACY_MAGIC: &[u8; 8] = b"VOXYMRP1";
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ArchiveFormat {
+    Legacy,
+    Material,
+}
 fn bad() -> ModelError {
     fail("invalid morph resource archive")
 }
@@ -89,14 +99,16 @@ impl Writer {
         self.put(&u64::try_from(v).map_err(|_| capacity())?.to_le_bytes())
     }
     fn finish(self) -> Result<Vec<u8>, ModelError> {
-        let mut bytes =
-            Vec::with_capacity(HEADER.checked_add(self.bytes.len()).ok_or_else(capacity)?);
-        bytes.extend_from_slice(MAGIC);
-        bytes.extend_from_slice(&(self.bytes.len() as u64).to_le_bytes());
-        bytes.extend_from_slice(blake3::hash(&self.bytes).as_bytes());
-        bytes.extend_from_slice(&self.bytes);
-        Ok(bytes)
+        seal(*MAGIC, &self.bytes)
     }
+}
+fn seal(magic: [u8; 8], body: &[u8]) -> Result<Vec<u8>, ModelError> {
+    let mut bytes = Vec::with_capacity(HEADER.checked_add(body.len()).ok_or_else(capacity)?);
+    bytes.extend_from_slice(&magic);
+    bytes.extend_from_slice(&(body.len() as u64).to_le_bytes());
+    bytes.extend_from_slice(blake3::hash(body).as_bytes());
+    bytes.extend_from_slice(body);
+    Ok(bytes)
 }
 struct Reader<'a> {
     bytes: &'a [u8],
@@ -126,22 +138,112 @@ impl<'a> Reader<'a> {
         }
     }
 }
-fn body(bytes: &[u8], limits: MorphArchiveLimits, kind: u8) -> Result<&[u8], ModelError> {
+fn envelope(
+    bytes: &[u8],
+    limits: MorphArchiveLimits,
+) -> Result<(ArchiveFormat, &[u8]), ModelError> {
     if bytes.len() > limits.max_bytes {
         return Err(capacity());
     }
     let mut r = Reader { bytes, offset: 0 };
-    if r.take(8)? != MAGIC {
+    let magic = r.take(8)?;
+    let format = if magic == MAGIC {
+        ArchiveFormat::Material
+    } else if magic == LEGACY_MAGIC {
+        ArchiveFormat::Legacy
+    } else {
         return Err(bad());
-    }
+    };
     let n = r.count()?;
     let digest = r.take(32)?;
     let body = r.take(n)?;
     r.done()?;
-    if body.first() != Some(&kind) || blake3::hash(body).as_bytes() != digest {
+    if blake3::hash(body).as_bytes() != digest {
         return Err(bad());
     }
-    Ok(&body[1..])
+    Ok((format, body))
+}
+fn body(
+    bytes: &[u8],
+    limits: MorphArchiveLimits,
+    kind: u8,
+) -> Result<(ArchiveFormat, &[u8]), ModelError> {
+    let (format, body) = envelope(bytes, limits)?;
+    if body.first() != Some(&kind) {
+        return Err(bad());
+    }
+    Ok((format, &body[1..]))
+}
+/// Re-encodes a legacy pre-material archive (`VOXYMRP1`) into the current
+/// material-keyed format, returning `None` for bytes that are not legacy archives.
+pub(crate) fn upgrade_legacy(
+    bytes: &[u8],
+    limits: MorphArchiveLimits,
+) -> Result<Option<Vec<u8>>, ModelError> {
+    if !bytes.starts_with(LEGACY_MAGIC.as_slice()) {
+        return Ok(None);
+    }
+    let (format, body) = envelope(bytes, limits)?;
+    if format != ArchiveFormat::Legacy {
+        return Ok(None);
+    }
+    let kind = *body.first().ok_or_else(bad)?;
+    match kind {
+        0 => {
+            let restored = ModelPrimitiveCheckpoint::from_bytes(bytes, limits)?.prepare(limits)?;
+            Ok(Some(restored.checkpoint(limits)?.as_bytes().to_vec()))
+        }
+        1 => {
+            let restored = MorphGeometryCheckpoint::from_bytes(bytes, limits)?.prepare(limits)?;
+            Ok(Some(restored.checkpoint(limits)?.as_bytes().to_vec()))
+        }
+        _ => Err(bad()),
+    }
+}
+/// Test-only: rewrites a current primitive/morph archive to the legacy pre-material
+/// layout (`VOXYMRP1` without the material suffix), keeping the envelope re-sealed.
+#[cfg(test)]
+pub(crate) fn legacy_archive(bytes: &[u8]) -> Result<Vec<u8>, ModelError> {
+    let limits = MorphArchiveLimits::default();
+    let (format, body) = envelope(bytes, limits)?;
+    if format != ArchiveFormat::Material {
+        return Err(bad());
+    }
+    let kind = *body.first().ok_or_else(bad)?;
+    if kind > 1 {
+        return Err(bad());
+    }
+    let payload = &body[1..];
+    let mut r = Reader {
+        bytes: payload,
+        offset: 0,
+    };
+    let _geometry_kind = r.byte()?;
+    let geometry_len = r.count()?;
+    let _geometry = r.take(geometry_len)?;
+    let _color = r.take(16)?;
+    match r.byte()? {
+        0 => {}
+        1 => {
+            let _image = r.count()?;
+            let _sampler = r.take(5)?;
+            let _anisotropy = r.take(2)?;
+            let _use_mips = r.byte()?;
+        }
+        _ => return Err(bad()),
+    }
+    let material_start = r.offset;
+    let material_len = r.count()?;
+    let material = r.take(material_len)?;
+    if !crate::is_valid_material_key(std::str::from_utf8(material).map_err(|_| bad())?) {
+        return Err(bad());
+    }
+    let material_end = r.offset;
+    let mut legacy_body = Vec::with_capacity(body.len() - (material_end - material_start));
+    legacy_body.push(kind);
+    legacy_body.extend_from_slice(&payload[..material_start]);
+    legacy_body.extend_from_slice(&payload[material_end..]);
+    seal(*LEGACY_MAGIC, &legacy_body)
 }
 fn writer(limits: MorphArchiveLimits, kind: u8) -> Result<Writer, ModelError> {
     let mut w = Writer {
@@ -166,7 +268,11 @@ fn write_primitive(
         geometry,
         color,
         base_color_texture,
+        material,
     } = source;
+    if !crate::is_valid_material_key(material) {
+        return Err(fail("invalid primitive material key"));
+    }
     let (kind, data) = match geometry {
         ModelGeometry::Static(mesh) => (
             0,
@@ -213,11 +319,14 @@ fn write_primitive(
         w.put(&anisotropy.to_le_bytes())?;
         w.byte(u8::from(*use_mips))?;
     }
+    w.count(material.len())?;
+    w.put(material.as_bytes())?;
     Ok(())
 }
 fn read_primitive(
     r: &mut Reader<'_>,
     limits: MorphArchiveLimits,
+    format: ArchiveFormat,
 ) -> Result<ModelPrimitive, ModelError> {
     let kind = r.byte()?;
     let len = r.count()?;
@@ -274,10 +383,27 @@ fn read_primitive(
         }
         _ => return Err(bad()),
     };
+    let material = match format {
+        ArchiveFormat::Material => {
+            let material_len = r.count()?;
+            if material_len > crate::MAX_MATERIAL_KEY_BYTES {
+                return Err(bad());
+            }
+            let material = std::str::from_utf8(r.take(material_len)?)
+                .map_err(|_| bad())?
+                .to_owned();
+            if !crate::is_valid_material_key(&material) {
+                return Err(bad());
+            }
+            material
+        }
+        ArchiveFormat::Legacy => crate::DEFAULT_MATERIAL_KEY.to_owned(),
+    };
     Ok(ModelPrimitive {
         geometry,
         color,
         base_color_texture,
+        material,
     })
 }
 impl ModelPrimitive {
@@ -301,11 +427,12 @@ impl ModelPrimitiveCheckpoint {
         &self.0
     }
     pub fn prepare(&self, limits: MorphArchiveLimits) -> Result<ModelPrimitive, ModelError> {
+        let (format, payload) = body(&self.0, limits, 0)?;
         let mut r = Reader {
-            bytes: body(&self.0, limits, 0)?,
+            bytes: payload,
             offset: 0,
         };
-        let result = read_primitive(&mut r, limits)?;
+        let result = read_primitive(&mut r, limits, format)?;
         r.done()?;
         Ok(result)
     }
@@ -360,11 +487,12 @@ impl MorphGeometryCheckpoint {
         &self.0
     }
     pub fn prepare(&self, limits: MorphArchiveLimits) -> Result<MorphGeometry, ModelError> {
+        let (format, payload) = body(&self.0, limits, 1)?;
         let mut r = Reader {
-            bytes: body(&self.0, limits, 1)?,
+            bytes: payload,
             offset: 0,
         };
-        let source = read_primitive(&mut r, limits)?;
+        let source = read_primitive(&mut r, limits, format)?;
         let vertices = match &source.geometry {
             ModelGeometry::Static(mesh) => mesh.vertices().len(),
             ModelGeometry::Skinned(mesh) => mesh.vertices().len(),

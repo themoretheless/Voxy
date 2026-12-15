@@ -904,6 +904,7 @@ fn cpu_fallback_supports_mixed_primitives_and_removal() {
         geometry: ModelGeometry::Static(bind[0].clone()),
         color: [1.; 4],
         base_color_texture: None,
+        material: voxy_model::DEFAULT_MATERIAL_KEY.into(),
     });
     let model = Arc::new(model);
     let mut runtime = FrameFixture {

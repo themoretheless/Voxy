@@ -52,6 +52,22 @@ fn host() -> Result<GameHost, Box<dyn std::error::Error>> {
 fn object<'a>(scene: &'a voxy_scene::SceneDocument, name: &str) -> &'a voxy_scene::SceneObject {
     scene.objects.iter().find(|o| o.id.0 == name).unwrap()
 }
+#[test]
+fn editor_stop_restores_startup_after_leaving_it() -> Result<(), Box<dyn std::error::Error>> {
+    let path =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/reference-interactive-scene");
+    let mut game = HeadlessGame::play_project(&path, GameHost::new(editor_component_registry()?))?;
+    let original = game.snapshot()?;
+    assert!(!game.app.standalone);
+    game.transition_scene("closeup.scene.json")?;
+    assert_eq!(game.active_scene_path(), Some("closeup.scene.json"));
+    assert_ne!(game.snapshot()?, original);
+    game.app.toggle_play()?;
+    assert_eq!(game.snapshot()?, original);
+    assert!(game.app.play.playing.is_none());
+    game.stop()
+}
+
 fn replay(
     game: &mut HeadlessGame,
 ) -> Result<(voxy_scene::SceneDocument, (u64, f32), f32), Box<dyn std::error::Error>> {
@@ -116,7 +132,9 @@ fn project_play_standalone_and_source_free_package_share_interactive_replay()
     standalone.stop()?;
     let output = temp.0.join("interactive.vpak");
     export_project_package_with_host(&path, &output, host()?)?;
+    assert!(path.parent().unwrap().join(".voxy-cache").is_dir());
     std::fs::remove_dir_all(path.parent().unwrap())?;
+    let archive = std::fs::read(&output)?;
     let mut packaged = HeadlessGame::open_package(&output, host()?)?;
     assert_eq!(
         packaged.app.authoring.authoring_project.root(),
@@ -125,6 +143,10 @@ fn project_play_standalone_and_source_free_package_share_interactive_replay()
     assert!(packaged.app.authoring.scene_path.is_none());
     assert_eq!(replay(&mut packaged)?, expected);
     packaged.stop()?;
+    // A package can live in the sealed Resources directory of a signed app.
+    // Decoding its audio must leave the installation byte-for-byte intact.
+    assert_eq!(std::fs::read(&output)?, archive);
+    assert_eq!(std::fs::read_dir(&temp.0)?.count(), 1);
     Ok(())
 }
 #[test]
@@ -159,7 +181,7 @@ fn character_replication_checkpoint_continues_an_airborne_player()
     let checkpoint =
         voxy_gameplay::CharacterPhysicsCheckpoint::from_json(&encoded, 64 * 1024, 128)?;
     physics.restore_checkpoint(&scene.graph, &checkpoint, |id| scene.resolve(id))?;
-    let mut input = voxy_gameplay::player_input()?;
+    let mut input = voxy_gameplay::player_input_with_gamepad()?;
     input.restore_checkpoint(&saved.input)?;
     let player = scene
         .resolve(&voxy_scene::ObjectId("player".into()))
@@ -340,14 +362,14 @@ fn gameplay_input_checkpoint_keeps_quick_jump_and_following_simulation()
     original.key(KeyCode::Space, true)?;
     original.key(KeyCode::Space, false)?;
     let saved = original.input_checkpoint();
-    let encoded = voxy_gameplay::encode_input_checkpoint(&saved, 65536, 131, 5)?;
+    let encoded = voxy_gameplay::encode_input_checkpoint(&saved, 65536, 131, 16)?;
     let input_file = temp.0.join("input-checkpoint.json");
     std::fs::write(&input_file, encoded)?;
     let decoded = voxy_gameplay::decode_input_checkpoint(
         &std::fs::read_to_string(input_file)?,
         65536,
         131,
-        5,
+        16,
     )?;
     resumed.set_focused(false);
     resumed.restore_input_checkpoint(&decoded)?;
@@ -373,4 +395,577 @@ fn gameplay_input_checkpoint_keeps_quick_jump_and_following_simulation()
     assert!(peak > start + 0.03, "quick jump was lost");
     original.stop()?;
     resumed.stop()
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one headless route covers caret editing, IME, budget rejection and Escape"
+)]
+fn headless_text_input_routes_native_caret_editing_and_ime()
+-> Result<(), Box<dyn std::error::Error>> {
+    let temp = Temp::new();
+    let path = crate::project::create(&temp.0.join("ui-input"), "Headless Text")?;
+    let scene = serde_json::json!({
+        "version": 1,
+        "objects": [{
+            "id": "field",
+            "parent": null,
+            "name": "Field",
+            "active": true,
+            "translation": [0.0, 0.0, 0.0],
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+            "scale": [1.0, 1.0, 1.0],
+            "components": {
+                "game.ui-element.v1": {
+                    "origin": [0.1, 0.1],
+                    "size": [0.5, 0.1],
+                    "color": [0.0, 0.0, 0.0, 1.0],
+                    "layer": 1,
+                    "enabled": true,
+                    "text": {
+                        "font": "interface",
+                        "content": "PLAYER",
+                        "size": 24.0,
+                        "color": [1.0, 1.0, 1.0, 1.0]
+                    }
+                },
+                "game.ui-text-input.v1": { "text": "AB", "max_bytes": 64 }
+            }
+        }]
+    });
+    std::fs::write(
+        path.parent().unwrap().join("main.scene.json"),
+        serde_json::to_vec(&scene)?,
+    )?;
+    let mut game = HeadlessGame::open_project(&path, host()?)?;
+    let inspect = |game: &HeadlessGame| -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        let layout = crate::ui_probe::Layout::application(&game.app, [1280.0, 720.0])?;
+        let query = crate::ui_probe::Query {
+            node_id: Some("field".into()),
+            ..Default::default()
+        };
+        layout.inspect(&query, &game.app.authoring.authoring_project, None)
+    };
+    let before = inspect(&game)?;
+    let node = &before["nodes"][0];
+    assert_eq!(node["role"], "text_input");
+    assert_eq!(node["text"]["content"], "AB");
+    assert_eq!(node["focused"], false);
+    let point = node["clickPoint"].as_array().ok_or("missing clickPoint")?;
+    let point = [
+        point[0].as_f64().ok_or("x")? as f32,
+        point[1].as_f64().ok_or("y")? as f32,
+    ];
+    game.pointer(point, [1280.0, 720.0], true)?;
+    game.pointer(point, [1280.0, 720.0], false)?;
+    let focused = inspect(&game)?;
+    assert_eq!(focused["nodes"][0]["focused"], true);
+    assert_eq!(focused["nodes"][0]["textCursorByte"], 2);
+    assert_eq!(focused["focusedId"], "field");
+    // Plain key() now follows native text-first routing for a focused field.
+    game.key(KeyCode::ArrowLeft, true)?;
+    game.key(KeyCode::ArrowLeft, false)?;
+    assert_eq!(inspect(&game)?["nodes"][0]["textCursorByte"], 1);
+    game.key(KeyCode::Home, true)?;
+    game.key(KeyCode::Home, false)?;
+    assert_eq!(inspect(&game)?["nodes"][0]["textCursorByte"], 0);
+    game.key(KeyCode::End, true)?;
+    game.key(KeyCode::End, false)?;
+    assert_eq!(inspect(&game)?["nodes"][0]["textCursorByte"], 2);
+    // A key with native event text inserts at the caret.
+    game.text_key(KeyCode::KeyA, true, Some("x"))?;
+    game.text_key(KeyCode::KeyA, false, Some("x"))?;
+    let typed = inspect(&game)?;
+    assert_eq!(typed["nodes"][0]["text"]["content"], "ABx");
+    assert_eq!(typed["nodes"][0]["textCursorByte"], 3);
+    // Keyless text uses the same IME insertion path as native composition.
+    assert!(game.ime("!")?);
+    assert_eq!(inspect(&game)?["nodes"][0]["text"]["content"], "ABx!");
+    game.key(KeyCode::Backspace, true)?;
+    game.key(KeyCode::Backspace, false)?;
+    let trimmed = inspect(&game)?;
+    assert_eq!(trimmed["nodes"][0]["text"]["content"], "ABx");
+    assert_eq!(trimmed["nodes"][0]["textCursorByte"], 3);
+    game.key(KeyCode::Home, true)?;
+    game.key(KeyCode::Home, false)?;
+    game.key(KeyCode::Delete, true)?;
+    game.key(KeyCode::Delete, false)?;
+    let deleted = inspect(&game)?;
+    assert_eq!(deleted["nodes"][0]["text"]["content"], "Bx");
+    assert_eq!(deleted["nodes"][0]["textCursorByte"], 0);
+    // Over-budget text is rejected explicitly and leaves the field untouched.
+    let oversized = "z".repeat(64);
+    let error = game.ime(&oversized).unwrap_err().to_string();
+    assert!(error.contains("budget"), "{error}");
+    assert_eq!(inspect(&game)?["nodes"][0]["text"]["content"], "Bx");
+    let error = game
+        .text_key(KeyCode::KeyA, true, Some(&oversized))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("budget"), "{error}");
+    assert_eq!(inspect(&game)?["nodes"][0]["text"]["content"], "Bx");
+    game.text_key(KeyCode::KeyA, false, Some(&oversized))?;
+    assert_eq!(inspect(&game)?["nodes"][0]["text"]["content"], "Bx");
+    game.key(KeyCode::Escape, true)?;
+    game.key(KeyCode::Escape, false)?;
+    assert!(!game.ime("q")?, "Escape must stop editing text");
+    game.stop()
+}
+
+fn text_field_project(
+    temp: &Temp,
+    name: &str,
+    text: &str,
+    size: f32,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let path = crate::project::create(&temp.0.join(name), name)?;
+    let scene = serde_json::json!({
+        "version": 1,
+        "objects": [{
+            "id": "field",
+            "parent": null,
+            "name": "Field",
+            "active": true,
+            "translation": [0.0, 0.0, 0.0],
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+            "scale": [1.0, 1.0, 1.0],
+            "components": {
+                "game.ui-element.v1": {
+                    "origin": [0.1, 0.1],
+                    "size": [0.5, 0.1],
+                    "color": [0.0, 0.0, 0.0, 1.0],
+                    "layer": 1,
+                    "enabled": true,
+                    "text": {
+                        "font": "interface",
+                        "content": "PLAYER",
+                        "size": size,
+                        "color": [1.0, 1.0, 1.0, 1.0]
+                    }
+                },
+                "game.ui-text-input.v1": { "text": text, "max_bytes": 64 },
+                "game.ui-text-alignment.v1": { "align": "start", "vertical": "center" },
+                "game.ui-accessibility.v1": {
+                    "role": "text_input",
+                    "label": "Field",
+                    "description": "",
+                    "hidden": false
+                }
+            }
+        }]
+    });
+    std::fs::write(
+        path.parent().unwrap().join("main.scene.json"),
+        serde_json::to_vec(&scene)?,
+    )?;
+    Ok(path)
+}
+
+fn inspect_text_field(
+    game: &HeadlessGame,
+) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+    let layout = crate::ui_probe::Layout::application(&game.app, [1280.0, 720.0])?;
+    let query = crate::ui_probe::Query {
+        node_id: Some("field".into()),
+        measure_text: Some(false),
+        ..Default::default()
+    };
+    layout.inspect(&query, &game.app.authoring.authoring_project, None)
+}
+
+fn text_field_state(
+    game: &HeadlessGame,
+) -> Result<(String, usize, Option<Vec<usize>>), Box<dyn std::error::Error>> {
+    let report = inspect_text_field(game)?;
+    let node = &report["nodes"][0];
+    let text = node["text"]["content"].as_str().unwrap_or("").to_owned();
+    let cursor = node["textCursorByte"].as_u64().unwrap_or(0) as usize;
+    let selection = node["selectionBytes"].as_array().map(|values| {
+        values
+            .iter()
+            .filter_map(|value| value.as_u64().map(|v| v as usize))
+            .collect()
+    });
+    Ok((text, cursor, selection))
+}
+
+#[test]
+fn headless_text_modifiers_select_copy_cut_paste() -> Result<(), Box<dyn std::error::Error>> {
+    let temp = Temp::new();
+    let path = text_field_project(&temp, "text-modifiers", "hello world", 24.0)?;
+    let mut game = HeadlessGame::open_project(&path, host()?)?;
+    let initial = inspect_text_field(&game)?;
+    let point = initial["nodes"][0]["clickPoint"]
+        .as_array()
+        .ok_or("missing clickPoint")?;
+    let point = [
+        point[0].as_f64().ok_or("x")? as f32,
+        point[1].as_f64().ok_or("y")? as f32,
+    ];
+    game.pointer(point, [1280.0, 720.0], true)?;
+    game.pointer(point, [1280.0, 720.0], false)?;
+    assert_eq!(
+        text_field_state(&game)?,
+        ("hello world".to_owned(), 11, None)
+    );
+
+    // Shift+Arrow/Home extend and then select a range.
+    game.set_modifiers(true, false);
+    game.key(KeyCode::ArrowLeft, true)?;
+    game.key(KeyCode::ArrowLeft, false)?;
+    assert_eq!(
+        text_field_state(&game)?,
+        ("hello world".to_owned(), 10, Some(vec![10, 11]))
+    );
+    game.key(KeyCode::Home, true)?;
+    game.key(KeyCode::Home, false)?;
+    assert_eq!(
+        text_field_state(&game)?,
+        ("hello world".to_owned(), 0, Some(vec![0, 11]))
+    );
+
+    // Ctrl+A/C/X/V use the internal headless clipboard.
+    game.set_modifiers(false, true);
+    game.key(KeyCode::KeyA, true)?;
+    game.key(KeyCode::KeyA, false)?;
+    assert_eq!(
+        text_field_state(&game)?,
+        ("hello world".to_owned(), 11, Some(vec![0, 11]))
+    );
+    game.key(KeyCode::KeyC, true)?;
+    game.key(KeyCode::KeyC, false)?;
+    assert_eq!(
+        text_field_state(&game)?,
+        ("hello world".to_owned(), 11, Some(vec![0, 11]))
+    );
+    // Paste without a cut in between proves Ctrl+C updated the internal
+    // headless clipboard; IME replacement then restores the original text.
+    game.key(KeyCode::End, true)?;
+    game.key(KeyCode::End, false)?;
+    assert_eq!(
+        text_field_state(&game)?,
+        ("hello world".to_owned(), 11, None)
+    );
+    game.key(KeyCode::KeyV, true)?;
+    game.key(KeyCode::KeyV, false)?;
+    assert_eq!(
+        text_field_state(&game)?,
+        ("hello worldhello world".to_owned(), 22, None)
+    );
+    // IME replacement of the select-all selection restores the text.
+    game.key(KeyCode::KeyA, true)?;
+    game.key(KeyCode::KeyA, false)?;
+    assert_eq!(
+        text_field_state(&game)?,
+        ("hello worldhello world".to_owned(), 22, Some(vec![0, 22]))
+    );
+    game.ime("hello world")?;
+    assert_eq!(
+        text_field_state(&game)?,
+        ("hello world".to_owned(), 11, None)
+    );
+    game.key(KeyCode::KeyA, true)?;
+    game.key(KeyCode::KeyA, false)?;
+    assert_eq!(
+        text_field_state(&game)?,
+        ("hello world".to_owned(), 11, Some(vec![0, 11]))
+    );
+    game.key(KeyCode::KeyX, true)?;
+    game.key(KeyCode::KeyX, false)?;
+    assert_eq!(text_field_state(&game)?, (String::new(), 0, None));
+    game.key(KeyCode::KeyV, true)?;
+    game.key(KeyCode::KeyV, false)?;
+    assert_eq!(
+        text_field_state(&game)?,
+        ("hello world".to_owned(), 11, None)
+    );
+
+    // Focus loss clears modifiers: Home must not extend a selection afterwards.
+    game.set_modifiers(true, false);
+    game.set_focused(false);
+    game.set_focused(true);
+    game.pointer(point, [1280.0, 720.0], true)?;
+    game.pointer(point, [1280.0, 720.0], false)?;
+    game.key(KeyCode::Home, true)?;
+    game.key(KeyCode::Home, false)?;
+    assert_eq!(
+        text_field_state(&game)?,
+        ("hello world".to_owned(), 0, None)
+    );
+    game.stop()
+}
+
+#[test]
+fn headless_text_modifiers_word_movement_and_deletion() -> Result<(), Box<dyn std::error::Error>> {
+    let temp = Temp::new();
+    let path = text_field_project(&temp, "text-word-movement", "hello world", 24.0)?;
+    let mut game = HeadlessGame::open_project(&path, host()?)?;
+    let initial = inspect_text_field(&game)?;
+    let point = initial["nodes"][0]["clickPoint"]
+        .as_array()
+        .ok_or("missing clickPoint")?;
+    let point = [
+        point[0].as_f64().ok_or("x")? as f32,
+        point[1].as_f64().ok_or("y")? as f32,
+    ];
+    game.pointer(point, [1280.0, 720.0], true)?;
+    game.pointer(point, [1280.0, 720.0], false)?;
+    assert_eq!(
+        text_field_state(&game)?,
+        ("hello world".to_owned(), 11, None)
+    );
+    game.set_modifiers(false, true);
+    for (key, expected) in [
+        (KeyCode::ArrowLeft, 6),
+        (KeyCode::ArrowLeft, 0),
+        (KeyCode::ArrowRight, 5),
+        (KeyCode::ArrowRight, 11),
+    ] {
+        game.key(key, true)?;
+        game.key(key, false)?;
+        assert_eq!(
+            text_field_state(&game)?,
+            ("hello world".to_owned(), expected, None)
+        );
+    }
+    game.key(KeyCode::Backspace, true)?;
+    game.key(KeyCode::Backspace, false)?;
+    assert_eq!(text_field_state(&game)?, ("hello ".to_owned(), 6, None));
+    game.key(KeyCode::Home, true)?;
+    game.key(KeyCode::Home, false)?;
+    game.key(KeyCode::Delete, true)?;
+    game.key(KeyCode::Delete, false)?;
+    assert_eq!(text_field_state(&game)?, (" ".to_owned(), 0, None));
+    game.stop()
+}
+
+#[test]
+fn headless_click_to_caret_uses_rendered_glyph_boundaries() -> Result<(), Box<dyn std::error::Error>>
+{
+    let temp = Temp::new();
+    let path = text_field_project(&temp, "click-caret", "ABCD", 24.0)?;
+    let mut game = HeadlessGame::open_project(&path, host()?)?;
+    let inspect = |game: &HeadlessGame,
+                   measure: bool|
+     -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        let layout = crate::ui_probe::Layout::application(&game.app, [1280.0, 720.0])?;
+        let query = crate::ui_probe::Query {
+            node_id: Some("field".into()),
+            measure_text: Some(measure),
+            ..Default::default()
+        };
+        layout.inspect(&query, &game.app.authoring.authoring_project, None)
+    };
+    let report = inspect(&game, true)?;
+    let node = &report["nodes"][0];
+    let rect = node["rect"].as_array().ok_or("missing rect")?;
+    let advance = node["textMetrics"]["advance"][0]
+        .as_f64()
+        .ok_or("missing text advance")? as f32;
+    assert!(advance > 0.0, "expected shaped text advance");
+    let point = [
+        rect[0].as_f64().ok_or("x")? as f32 + advance * 0.5,
+        rect[1].as_f64().ok_or("y")? as f32 + rect[3].as_f64().ok_or("height")? as f32 * 0.5,
+    ];
+    game.pointer(point, [1280.0, 720.0], true)?;
+    game.pointer(point, [1280.0, 720.0], false)?;
+    let report = inspect(&game, false)?;
+    let node = &report["nodes"][0];
+    assert_eq!(
+        node["textCursorByte"], 2,
+        "point={point:?} advance={advance} node={node}"
+    );
+    assert!(node["selectionBytes"].is_null(), "selection node={node}");
+    assert_eq!(node["focused"], true, "focused node={node}");
+    game.text_key(KeyCode::KeyX, true, Some("x"))?;
+    game.text_key(KeyCode::KeyX, false, Some("x"))?;
+    let report = inspect(&game, false)?;
+    assert_eq!(report["nodes"][0]["text"]["content"], "ABxCD");
+    assert_eq!(report["nodes"][0]["textCursorByte"], 3);
+    game.stop()
+}
+
+#[test]
+fn headless_game_key_release_under_text_focus_does_not_stick()
+-> Result<(), Box<dyn std::error::Error>> {
+    let temp = Temp::new();
+    let path = temp.project();
+    let scene_path = path.parent().unwrap().join("main.scene.json");
+    let mut scene: serde_json::Value = serde_json::from_slice(&std::fs::read(&scene_path)?)?;
+    let dismiss = scene["objects"]
+        .as_array_mut()
+        .ok_or("objects")?
+        .iter_mut()
+        .find(|object| object["id"] == "dismiss")
+        .ok_or("dismiss")?;
+    dismiss["components"]["game.ui-element.v1"]
+        .as_object_mut()
+        .ok_or("ui element")?
+        .remove("action");
+    dismiss["components"]["game.ui-text-input.v1"] =
+        serde_json::json!({ "text": "ab", "max_bytes": 8 });
+    std::fs::write(&scene_path, serde_json::to_vec(&scene)?)?;
+    let mut game = HeadlessGame::open_project(&path, host()?)?;
+    let inspect = |game: &HeadlessGame| -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        let layout = crate::ui_probe::Layout::application(&game.app, [1280.0, 720.0])?;
+        let query = crate::ui_probe::Query {
+            node_id: Some("dismiss".into()),
+            measure_text: Some(false),
+            ..Default::default()
+        };
+        layout.inspect(&query, &game.app.authoring.authoring_project, None)
+    };
+    let initial = inspect(&game)?;
+    let point = initial["nodes"][0]["clickPoint"]
+        .as_array()
+        .ok_or("missing clickPoint")?;
+    let point = [
+        point[0].as_f64().ok_or("x")? as f32,
+        point[1].as_f64().ok_or("y")? as f32,
+    ];
+    game.pointer(point, [1280.0, 720.0], true)?;
+    game.pointer(point, [1280.0, 720.0], false)?;
+    let focused = inspect(&game)?;
+    assert_eq!(focused["nodes"][0]["focused"], true);
+    assert_eq!(focused["focusedId"], "dismiss");
+    // Text-editing keys still edit the field and never move the character.
+    let start = object(&game.snapshot()?, "player").translation;
+    game.key(KeyCode::ArrowLeft, true)?;
+    game.key(KeyCode::ArrowLeft, false)?;
+    game.key(KeyCode::Backspace, true)?;
+    game.key(KeyCode::Backspace, false)?;
+    assert_eq!(inspect(&game)?["nodes"][0]["textCursorByte"], 0);
+    for _ in 0..10 {
+        game.advance(1.0 / 60.0)?;
+    }
+    let after_edit = object(&game.snapshot()?, "player").translation;
+    assert!(
+        (after_edit[0] - start[0]).abs() < 1e-6 && (after_edit[2] - start[2]).abs() < 1e-6,
+        "text editing leaked into character movement"
+    );
+    // A key that falls through to gameplay while text is focused must still
+    // receive its release so movement stops instead of sticking.
+    game.text_key(KeyCode::KeyW, true, None)?;
+    for _ in 0..20 {
+        game.advance(1.0 / 60.0)?;
+    }
+    let moving = object(&game.snapshot()?, "player").translation;
+    let travelled =
+        ((moving[0] - after_edit[0]).powi(2) + (moving[2] - after_edit[2]).powi(2)).sqrt();
+    assert!(
+        travelled > 0.1,
+        "KeyW press under text focus did not move the player: {travelled}"
+    );
+    game.text_key(KeyCode::KeyW, false, None)?;
+    for _ in 0..20 {
+        game.advance(1.0 / 60.0)?;
+    }
+    let stopped = object(&game.snapshot()?, "player").translation;
+    let coast = ((stopped[0] - moving[0]).powi(2) + (stopped[2] - moving[2]).powi(2)).sqrt();
+    assert!(
+        coast < 0.02,
+        "KeyW release was swallowed under text focus; player coasted {coast}"
+    );
+    assert_eq!(inspect(&game)?["nodes"][0]["focused"], true);
+    game.stop()
+}
+
+#[test]
+fn headless_page_keys_scroll_focused_ui_container() -> Result<(), Box<dyn std::error::Error>> {
+    let temp = Temp::new();
+    let path = crate::project::create(&temp.0.join("page-scroll"), "Page Scroll")?;
+    let scene = serde_json::json!({
+        "version": 1,
+        "objects": [
+            {
+                "id": "scroll",
+                "parent": null,
+                "name": "Scroll",
+                "active": true,
+                "translation": [0.0, 0.0, 0.0],
+                "rotation": [0.0, 0.0, 0.0, 1.0],
+                "scale": [1.0, 1.0, 1.0],
+                "components": {
+                    "game.ui-element.v1": {
+                        "origin": [0.0, 0.0],
+                        "size": [0.5, 0.5],
+                        "color": [0.1, 0.1, 0.1, 1.0],
+                        "layer": 0,
+                        "enabled": true
+                    },
+                    "game.ui-scroll.v1": { "offset": [0.0, 0.0], "zoom": 1.0 }
+                }
+            },
+            {
+                "id": "item",
+                "parent": "scroll",
+                "name": "Item",
+                "active": true,
+                "translation": [0.0, 0.0, 0.0],
+                "rotation": [0.0, 0.0, 0.0, 1.0],
+                "scale": [1.0, 1.0, 1.0],
+                "components": {
+                    "game.ui-element.v1": {
+                        "origin": [0.0, 0.0],
+                        "size": [2.0, 2.0],
+                        "color": [1.0, 1.0, 1.0, 1.0],
+                        "layer": 0,
+                        "enabled": true
+                    },
+                    "game.ui-text-input.v1": { "text": "ab", "max_bytes": 16 }
+                }
+            }
+        ]
+    });
+    std::fs::write(
+        path.parent().unwrap().join("main.scene.json"),
+        serde_json::to_vec(&scene)?,
+    )?;
+    let mut game = HeadlessGame::open_project(&path, host()?)?;
+    let offset = |game: &HeadlessGame| -> Result<f64, Box<dyn std::error::Error>> {
+        let snapshot = game.snapshot()?;
+        let scroll = snapshot
+            .objects
+            .iter()
+            .find(|object| object.id.0 == "scroll")
+            .ok_or("missing scroll object")?;
+        let value = scroll
+            .components
+            .get("game.ui-scroll.v1")
+            .ok_or("missing scroll component")?;
+        value["offset"][1].as_f64().ok_or("missing offset".into())
+    };
+    assert_eq!(offset(&game)?, 0.0);
+    // Focus the oversized text field inside the scroll container.
+    game.pointer([50.0, 50.0], [1280.0, 720.0], true)?;
+    game.pointer([50.0, 50.0], [1280.0, 720.0], false)?;
+    game.text_key(KeyCode::PageDown, true, None)?;
+    game.text_key(KeyCode::PageDown, false, None)?;
+    let first = offset(&game)?;
+    assert!(first > 0.0, "PageDown did not scroll focused container");
+    // A release does not scroll again.
+    assert_eq!(offset(&game)?, first);
+    game.text_key(KeyCode::PageDown, true, None)?;
+    game.text_key(KeyCode::PageDown, false, None)?;
+    let second = offset(&game)?;
+    assert!(second >= first, "second PageDown moved backwards");
+    game.text_key(KeyCode::PageUp, true, None)?;
+    game.text_key(KeyCode::PageUp, false, None)?;
+    game.text_key(KeyCode::PageUp, true, None)?;
+    game.text_key(KeyCode::PageUp, false, None)?;
+    assert_eq!(offset(&game)?, 0.0, "PageUp did not restore the top");
+    // Escape clears text focus but not the focused owner; page keys still scroll
+    // the focused container. Without any focused owner they are ignored.
+    game.text_key(KeyCode::Escape, true, None)?;
+    game.text_key(KeyCode::Escape, false, None)?;
+    game.text_key(KeyCode::PageDown, true, None)?;
+    game.text_key(KeyCode::PageDown, false, None)?;
+    assert!(offset(&game)? > 0.0, "focused container stopped scrolling");
+    game.stop()?;
+    let mut idle = HeadlessGame::open_project(&path, host()?)?;
+    idle.text_key(KeyCode::PageDown, true, None)?;
+    idle.text_key(KeyCode::PageDown, false, None)?;
+    assert_eq!(offset(&idle)?, 0.0, "PageDown scrolled without focus");
+    idle.stop()
 }

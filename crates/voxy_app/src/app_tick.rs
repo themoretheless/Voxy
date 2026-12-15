@@ -879,6 +879,9 @@ impl VoxyApp {
             event_loop.exit();
             return;
         };
+        if let Some(pool) = &mut self.rebuild_pool {
+            pool.cancel_pending();
+        }
         self.derivation_epoch = next_epoch;
         self.rebuild_pending = Some(next_epoch);
         self.start_rebuild();
@@ -934,7 +937,15 @@ impl VoxyApp {
         &mut self,
         outcome: voxy_runtime::RebuildBatchOutcome,
     ) -> Result<Option<Vec<ChunkPos>>, voxy_runtime::BootstrapError> {
-        if outcome.derivation_epoch != self.derivation_epoch {
+        let inputs_changed = (outcome.derivation_epoch == self.derivation_epoch)
+            && self.world.as_ref().is_some_and(|world| {
+                outcome.result.as_ref().is_ok_and(|chunks| {
+                    chunks
+                        .iter()
+                        .any(|c| !c.matches_world(world, self.derivation_epoch))
+                })
+            });
+        if outcome.derivation_epoch != self.derivation_epoch || inputs_changed {
             self.dirty_chunks.extend(outcome.positions);
             self.rebuild_pending = Some(self.derivation_epoch);
             return Ok(None);
@@ -1439,6 +1450,37 @@ mod rebuild_publication_tests {
         };
         assert_eq!(app.accept_rebuild(same_data).unwrap(), Some(Vec::new()));
         assert_eq!(app.derived_chunks.get(&position), Some(&restamped));
+    }
+
+    #[test]
+    fn matching_ticket_cannot_publish_a_batch_with_one_stale_light_face() {
+        let scene = build_procedural_scene(19, 1).unwrap();
+        let mut app = VoxyApp {
+            world: Some(scene.world),
+            derivation_epoch: 7,
+            ..Default::default()
+        };
+        let positions = vec![scene.chunks[0].pos, scene.chunks[1].pos];
+        let mut chunks =
+            voxy_runtime::rebuild_bootstrap_chunks(app.world.as_ref().unwrap(), &positions, 7)
+                .unwrap();
+        assert!(
+            chunks
+                .iter()
+                .all(|c| c.matches_world(app.world.as_ref().unwrap(), 7))
+        );
+        let old = chunks[1].light.stamp.faces[0].unwrap();
+        chunks[1].light.stamp.faces[0] = old.checked_next();
+        let outcome = voxy_runtime::RebuildBatchOutcome {
+            derivation_epoch: 7,
+            positions: positions.clone(),
+            duration: Duration::ZERO,
+            result: Ok(chunks),
+        };
+        assert_eq!(app.accept_rebuild(outcome).unwrap(), None);
+        assert!(app.derived_chunks.is_empty());
+        assert_eq!(app.dirty_chunks.len(), 2);
+        assert_eq!(app.rebuild_pending, Some(7));
     }
 
     #[test]

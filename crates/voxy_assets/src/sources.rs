@@ -10,10 +10,18 @@ pub enum ImportOutcome {
 struct Reads {
     published: BTreeSet<AssetId>,
     attempted: BTreeSet<AssetId>,
+    /// Absent optional probes: watched for creation but not required inputs.
+    optional: BTreeSet<AssetId>,
 }
 impl Reads {
+    fn watched(&self) -> impl Iterator<Item = &AssetId> {
+        self.published
+            .iter()
+            .chain(&self.attempted)
+            .chain(&self.optional)
+    }
     fn count(&self) -> usize {
-        self.published.union(&self.attempted).count()
+        self.watched().collect::<BTreeSet<_>>().len()
     }
 }
 /// A single owner records accepted import outcomes after ticket validation.
@@ -41,7 +49,8 @@ impl SourceDependencies {
             max_edges,
         }
     }
-    /// Records every observed source, including missing/failed reads.
+    /// Records every observed source, including missing/failed reads and absent
+    /// optional probes watched for creation.
     /// Call only for the current attempt: this index does not validate tickets.
     /// # Errors
     /// Rejects invalid output IDs and capacity overflow without changing mappings.
@@ -78,9 +87,9 @@ impl SourceDependencies {
             .outputs
             .iter()
             .filter(|(id, _)| *id != output)
-            .flat_map(|(_, reads)| reads.published.union(&reads.attempted).cloned())
+            .flat_map(|(_, reads)| reads.watched().cloned())
             .collect();
-        sources.extend(replacement.published.union(&replacement.attempted).cloned());
+        sources.extend(replacement.watched().cloned());
         sources.extend(required_source.cloned());
         if sources.len() > max_sources {
             return Err(DependencyError::Capacity);
@@ -100,19 +109,23 @@ impl SourceDependencies {
             return Err(DependencyError::Capacity);
         }
         let observed: BTreeSet<_> = inputs.observations().keys().cloned().collect();
+        let optional: BTreeSet<_> = inputs.optional_watches().iter().cloned().collect();
         let replacement = match outcome {
             ImportOutcome::Published => Reads {
                 published: observed,
                 attempted: BTreeSet::new(),
+                optional,
             },
-            ImportOutcome::Failed => Reads {
-                published: self
-                    .outputs
-                    .get(output)
-                    .map(|r| r.published.clone())
-                    .unwrap_or_default(),
-                attempted: observed,
-            },
+            ImportOutcome::Failed => {
+                let retained = self.outputs.get(output);
+                let mut optional = retained.map(|r| r.optional.clone()).unwrap_or_default();
+                optional.extend(inputs.optional_watches().iter().cloned());
+                Reads {
+                    published: retained.map(|r| r.published.clone()).unwrap_or_default(),
+                    attempted: observed,
+                    optional,
+                }
+            }
         };
         let existing = self.outputs.get(output).map_or(0, Reads::count);
         let total: usize = self.outputs.values().map(Reads::count).sum();
@@ -128,20 +141,17 @@ impl SourceDependencies {
         let changed: BTreeSet<_> = changed.into_iter().collect();
         self.outputs
             .iter()
-            .filter(|(_, r)| {
-                r.published
-                    .union(&r.attempted)
-                    .any(|id| changed.contains(id))
-            })
+            .filter(|(_, r)| r.watched().any(|id| changed.contains(id)))
             .map(|(id, _)| id.clone())
             .collect()
     }
-    /// Sorted distinct sources, including failed reads from current attempts.
+    /// Sorted distinct sources, including failed reads from current attempts and
+    /// absent optional probes.
     #[must_use]
     pub fn source_ids(&self) -> Vec<AssetId> {
         self.outputs
             .values()
-            .flat_map(|r| r.published.union(&r.attempted).cloned())
+            .flat_map(|r| r.watched().cloned())
             .collect::<BTreeSet<_>>()
             .into_iter()
             .collect()
@@ -321,6 +331,120 @@ mod tests {
         );
         assert_eq!(index.source_ids(), vec![id("old"), id("shared")]);
         assert_eq!(index.change_token(), token);
+    }
+    #[test]
+    fn optional_absent_watches_invalidate_count_once_and_obey_capacity() {
+        let mut watched = ImportInputs::new(2, 4);
+        watched.read(id("model.obj"), |_, _| Ok(vec![1])).unwrap();
+        watched
+            .probe_optional(id("model.obj.import.json"), |_, _| Ok(None))
+            .unwrap();
+        let mut index = SourceDependencies::new(2, 4);
+        index
+            .record(id("mesh"), &watched, ImportOutcome::Published)
+            .unwrap();
+        assert_eq!(
+            index.affected([id("model.obj.import.json")]),
+            vec![id("mesh")]
+        );
+        assert_eq!(
+            index.source_ids(),
+            vec![id("model.obj"), id("model.obj.import.json")]
+        );
+        index
+            .check_record_sources(&id("mesh"), &watched, ImportOutcome::Published, 2, None)
+            .unwrap();
+        assert_eq!(
+            index.check_record_sources(&id("mesh"), &watched, ImportOutcome::Published, 1, None),
+            Err(DependencyError::Capacity)
+        );
+        // A second publication replaces the optional watch set.
+        index
+            .record(
+                id("mesh"),
+                &inputs("replacement.obj", false),
+                ImportOutcome::Published,
+            )
+            .unwrap();
+        assert!(index.affected([id("model.obj.import.json")]).is_empty());
+        assert_eq!(index.source_ids(), vec![id("replacement.obj")]);
+    }
+    #[test]
+    fn failed_attempts_retain_previous_optional_watches_until_recording_succeeds() {
+        let mut published = ImportInputs::new(2, 4);
+        published.read(id("mesh.gltf"), |_, _| Ok(vec![1])).unwrap();
+        published
+            .probe_optional(id("mesh.gltf.import.json"), |_, _| Ok(None))
+            .unwrap();
+        let mut index = SourceDependencies::new(1, 8);
+        index
+            .record(id("mesh"), &published, ImportOutcome::Published)
+            .unwrap();
+        let mut failed = ImportInputs::new(3, 4);
+        failed.read(id("mesh.gltf"), |_, _| Ok(vec![1])).unwrap();
+        let _ = failed.read(id("missing.bin"), |_, _| Err("missing".into()));
+        failed
+            .probe_optional(id("new.bin.import.json"), |_, _| Ok(None))
+            .unwrap();
+        index
+            .record(id("mesh"), &failed, ImportOutcome::Failed)
+            .unwrap();
+        assert_eq!(
+            index.source_ids(),
+            vec![
+                id("mesh.gltf"),
+                id("mesh.gltf.import.json"),
+                id("missing.bin"),
+                id("new.bin.import.json")
+            ]
+        );
+        assert_eq!(
+            index.affected([id("mesh.gltf.import.json")]),
+            vec![id("mesh")]
+        );
+        let mut recovered = ImportInputs::new(2, 4);
+        recovered.read(id("mesh.gltf"), |_, _| Ok(vec![2])).unwrap();
+        index
+            .record(id("mesh"), &recovered, ImportOutcome::Published)
+            .unwrap();
+        assert_eq!(index.source_ids(), vec![id("mesh.gltf")]);
+        for removed in [
+            "mesh.gltf.import.json",
+            "missing.bin",
+            "new.bin.import.json",
+        ] {
+            assert!(index.affected([id(removed)]).is_empty());
+        }
+    }
+    #[test]
+    fn shared_sources_count_once_and_route_to_sorted_dependent_models() {
+        let mut first = ImportInputs::new(3, 8);
+        first.read(id("a.gltf"), |_, _| Ok(vec![1])).unwrap();
+        first.read(id("shared.png"), |_, _| Ok(vec![2])).unwrap();
+        first.read(id("manifest"), |_, _| Ok(vec![3])).unwrap();
+        let mut second = ImportInputs::new(3, 8);
+        second.read(id("b.gltf"), |_, _| Ok(vec![4])).unwrap();
+        second.read(id("shared.png"), |_, _| Ok(vec![2])).unwrap();
+        second.read(id("manifest"), |_, _| Ok(vec![3])).unwrap();
+        let mut index = SourceDependencies::new(2, 6);
+        index
+            .record(id("b"), &second, ImportOutcome::Published)
+            .unwrap();
+        index
+            .check_record_sources(&id("a"), &first, ImportOutcome::Published, 4, None)
+            .unwrap();
+        assert_eq!(
+            index.check_record_sources(&id("a"), &first, ImportOutcome::Published, 3, None),
+            Err(DependencyError::Capacity)
+        );
+        index
+            .record(id("a"), &first, ImportOutcome::Published)
+            .unwrap();
+        assert_eq!(index.source_ids().len(), 4);
+        assert_eq!(
+            index.affected([id("shared.png"), id("manifest"), id("shared.png")]),
+            vec![id("a"), id("b")]
+        );
     }
 }
 

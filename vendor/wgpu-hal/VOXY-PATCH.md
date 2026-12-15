@@ -13,3 +13,8 @@ Runtime changes relative to upstream:
    with `#pragma STDC FP_CONTRACT OFF`, while any stage may explicitly override
    the policy via pipeline-override constant `WGPU_METAL_PRECISE_MATH` (`> 0`
    forces precise math, `< 0` forces fast math, `0` or omitted keeps default).
+3. `src/metal/{mod,surface}.rs` and `Cargo.toml` enable presentation feedback
+   on macOS 10.15.4 or newer. A surface can record one fixed-length qualification
+   run or tagged frames for the live profiler. The latter arms one drawable at
+   a time. Completion callbacks only read the host timestamp and try to send
+   a numbered event into a bounded queue. Zero denotes a dropped drawable.

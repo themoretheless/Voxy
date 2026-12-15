@@ -12,6 +12,7 @@ pub(super) struct FrameStyles {
     pub materials: HashMap<NodeId, SceneMaterial>,
     pub parts: HashMap<NodeId, u32>,
     pub ui_owners: HashSet<NodeId>,
+    pub fog_issue: Option<&'static str>,
     pub fog: Vec<(NodeId, voxy_scene::FogVolume, voxy_scene::FogBounds)>,
 }
 impl FrameStyles {
@@ -39,10 +40,7 @@ impl FrameStyles {
         if !camera.valid() {
             return Err("invalid presentation camera".into());
         }
-        let selected_light = scene
-            .active_components::<DirectionalLight>()
-            .next()
-            .map(|(owner, light)| (owner, *light));
+        let selected_light = DirectionalLight::active(scene);
         let light = selected_light.map(|(_, light)| light);
         if light.is_some_and(|light| !light.valid()) {
             return Err("invalid presentation light".into());
@@ -109,14 +107,22 @@ impl FrameStyles {
             }
             ui_owners.insert(owner);
         }
+        // A legacy identity transform has no eye or inverse projection for
+        // integrating the medium. Use the same orbit parameters as the player
+        // without inserting a camera into the authored scene.
+        let mut camera = camera.clone();
+        if !fog.is_empty() {
+            camera.legacy = false;
+        }
         Ok(Self {
-            camera: camera.clone(),
+            camera,
             light,
             shadow,
             casters,
             materials,
             parts,
             ui_owners,
+            fog_issue: None,
             fog,
         })
     }
@@ -299,6 +305,15 @@ mod tests {
         };
         let first = capture(&mut scene, 1).unwrap();
         assert_eq!(first.fog[0].0, owner);
+        assert!(!first.camera.legacy);
+        assert!(
+            first
+                .camera
+                .scene_camera(glam::Vec2::new(1280., 800.))
+                .unwrap()
+                .is_some()
+        );
+        assert!(scene.components::<EditorCamera>().next().is_none());
         assert_eq!(first.fog[0].2.origin, [3., 4., 5.]);
         assert_eq!(first.fog[0].2.extent, [2., 1., 1.]);
         extraction_schedule()
@@ -332,6 +347,7 @@ mod tests {
         assert_eq!(first.fog[0].1.extinction_m_inverse, 0.5);
         scene.set_active(root, false).unwrap();
         assert!(capture(&mut scene, 1).unwrap().fog.is_empty());
+        assert!(capture(&mut scene, 1).unwrap().camera.legacy);
         scene.set_active(root, true).unwrap();
         scene
             .component_mut::<FogVolume>(owner)

@@ -20,7 +20,7 @@ fn gpu_overlay_preserves_glyph_alpha_and_clip() {
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).unwrap();
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let mut renderer = voxy_render::SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-    pollster::block_on(renderer.reload_shader(&device, include_str!("../material.wgsl"))).unwrap();
+    pollster::block_on(renderer.reload_shader(&device, voxy_render::LAMBERT_SCENE_SHADER)).unwrap();
     let bytes = [
         "/System/Library/Fonts/Supplemental/Arial.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",

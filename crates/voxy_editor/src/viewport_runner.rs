@@ -7,7 +7,7 @@ use std::{
 };
 use voxy_assets::{AssetId, SourcePath};
 use voxy_scene::ComponentRegistry;
-use winit::{event_loop::EventLoop, keyboard::KeyCode};
+use winit::keyboard::KeyCode;
 
 use crate::{
     App, InputRecipe, ModelSource, ViewportMode, animation_smoke, gameplay_smoke, lod_smoke,
@@ -145,6 +145,10 @@ pub(crate) fn run_model_viewport_configured_registry(
         configured_app(source, scene_path, smoke)?
     };
     app.ui_action_setup = setup;
+    if smoke && std::env::var("VOXY_EDITOR_RELOAD_BENCHMARK").as_deref() == Ok("1") {
+        app.reload_frame_sample = Some(Instant::now());
+        app.reload_display = Some(crate::frame_pacing::ReloadDisplay::default());
+    }
     if matches!(
         mode,
         ViewportMode::Game | ViewportMode::GameCheck | ViewportMode::GameSmoke
@@ -210,7 +214,7 @@ pub(crate) fn run_model_viewport_configured_registry(
         .map(|node| app.scene.world_matrix(*node))
         .collect::<Result<_, _>>()?;
     let event_result = (|| {
-        EventLoop::new()?.run_app(&mut app)?;
+        voxy_player::desktop::event_loop()?.run_app(&mut app)?;
         Ok::<(), Box<dyn std::error::Error>>(())
     })();
     let cleanup = app.stop_workers();
@@ -222,6 +226,9 @@ pub(crate) fn run_model_viewport_configured_registry(
     if smoke {
         if !app.recovered {
             return Err("smoke closed before corrupt-file recovery".into());
+        }
+        if let Some(trace) = app.reload_display.take() {
+            trace.report(app.frames)?;
         }
         let before_drag = app.authoring_document()?;
         app.begin_drag(Vec2::splat(100.0), Vec2::new(640.0, 480.0))?;

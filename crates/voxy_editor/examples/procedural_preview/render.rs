@@ -68,7 +68,7 @@ pub fn render(
         pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))?;
     let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let mut renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-    pollster::block_on(renderer.reload_shader(&device, include_str!("../../src/material.wgsl")))?;
+    pollster::block_on(renderer.reload_shader(&device, voxy_render::LAMBERT_SCENE_SHADER))?;
     let white = renderer.upload_texture(&device, &queue, 1, 1, &[255; 4])?;
     let mut meshes = Vec::new();
     let mut transforms = Vec::new();

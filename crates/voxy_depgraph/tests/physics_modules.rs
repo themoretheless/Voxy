@@ -21,7 +21,16 @@ const LAYERS: &[&[&str]] = &[
         "positive_transport",
         "heat_exchange",
         "rotation",
+    ],
+    // Shape adapters and the mixed solver share one low-level geometry API.
+    // Mathematics stays independent of both sides.
+    &[
+        "linear_3d",
         "rigid_2d",
+        "capsule_3d",
+        "rigid_3d",
+        "sphere_3d",
+        "triangle_3d",
     ],
     &[
         "constitutive",

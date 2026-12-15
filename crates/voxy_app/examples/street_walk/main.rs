@@ -11,15 +11,15 @@ mod original;
 mod panel;
 mod probe_cache;
 mod ray_geometry_export;
+mod ray_replay;
 mod scene;
+mod watchdog;
+mod window_timing;
 mod world_ray_lighting;
 use glam::{DVec3, Vec2, Vec3};
 use std::{
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, OnceLock},
     time::Instant,
 };
 use voxy_render::archive_scene::ArchiveSceneRenderer;
@@ -32,6 +32,12 @@ use winit::{
     keyboard::{KeyCode, PhysicalKey},
     window::{CursorGrabMode, Window, WindowId},
 };
+struct PendingFrame {
+    done: Arc<OnceLock<Instant>>,
+    submitted_at: Instant,
+    render_start: Instant,
+}
+
 struct Gpu {
     surface: wgpu::Surface<'static>,
     adapter: wgpu::Adapter,
@@ -42,6 +48,7 @@ struct Gpu {
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
     renderer: ArchiveSceneRenderer,
+    tree_instances: [usize; 2],
     supersample: voxy_render::SupersampleResolve,
     offscreen: Option<wgpu::Texture>,
     /// Scene image when the settings panel takes a strip on the left; the
@@ -49,7 +56,7 @@ struct Gpu {
     scene_target: Option<wgpu::Texture>,
     panel_px: u32,
     bodycam: Option<voxy_render::BodycamPostProcess>,
-    pending_world_frame: Option<(Arc<AtomicBool>, Instant)>,
+    pending_world_frame: Option<PendingFrame>,
     warmup_submission_time: Option<Instant>,
 }
 /// Camera cycled with V: eye, orbit, chest bodycam, hand-held camcorder.
@@ -80,7 +87,9 @@ struct App {
     simulation_steps: u64,
     measure_simulation_steps: u64,
     measured_hdr_world_frames: usize,
+    measured_complete_source_frames: usize,
     measure_water_start: Option<serde_json::Value>,
+    probe_diagnostics: Option<serde_json::Value>,
     frames: u64,
     measure_start: Option<Instant>,
     measure_start_unix_seconds: Option<f64>,
@@ -97,6 +106,7 @@ struct App {
     hdr_check_dir: Option<PathBuf>,
     benchmark: f64,
     benchmark_complete: bool,
+    window_timing: window_timing::WindowTiming,
     world_ray_audit_frames: u64,
     world_ray_audit_complete: bool,
     gpu_wait_timeout: Option<std::time::Duration>,
@@ -174,22 +184,12 @@ fn apply_teleport_state(
 }
 impl App {
     fn write_interrupted_run(&self, phase: &str) {
-        let (report_var, default_report) = if self.benchmark > 0. && !self.benchmark_complete {
-            (
-                "VOXY_STREET_BENCHMARK_REPORT",
-                "/tmp/voxy-street-benchmark.json",
-            )
-        } else if self.world_ray_audit_frames > 0 && !self.world_ray_audit_complete {
-            (
-                "VOXY_STREET_WORLD_RAY_AUDIT_REPORT",
-                "/tmp/voxy-street-world-ray-audit.json",
-            )
-        } else {
+        let benchmark =
+            self.benchmark > 0. && !self.benchmark_complete && !self.window_timing.smoke_complete;
+        if !benchmark && (self.world_ray_audit_frames == 0 || self.world_ray_audit_complete) {
             return;
-        };
-        let path = std::env::var_os(report_var)
-            .map_or_else(|| PathBuf::from(default_report), PathBuf::from)
-            .with_extension("interrupted.json");
+        }
+        let path = watchdog::interrupted_path(benchmark);
         let diagnostic = serde_json::json!({
             "qualified": false,
             "measured_hdr_world_frames": self.measured_hdr_world_frames,
@@ -213,6 +213,8 @@ impl App {
                 "live_headroom": gpu.hdr_headroom,
             })),
             "world_ray_frame": self.gpu.as_ref().map(|gpu| gpu.renderer.world_ray_frame_enabled()),
+            "tree_instances_wood_leaves": self.gpu.as_ref().map(|gpu| gpu.tree_instances),
+            "wind": self.weather.wind,
             "world_ray_software": self.gpu.as_ref().map(|gpu| gpu.renderer.world_software_nearest_enabled()),
             "minimum_120_presented_fps_passed": false,
         });
@@ -348,7 +350,9 @@ impl App {
             simulation_steps: 0,
             measure_simulation_steps: 0,
             measured_hdr_world_frames: 0,
+            measured_complete_source_frames: 0,
             measure_water_start: None,
+            probe_diagnostics: None,
             frames: 0,
             measure_start: None,
             measure_start_unix_seconds: None,
@@ -366,6 +370,7 @@ impl App {
             offscreen_benchmark: args.iter().any(|a| a == "--offscreen-benchmark"),
             render_every_physics_step: args.iter().any(|a| a == "--offscreen-render-every-step"),
             benchmark_complete: false,
+            window_timing: Default::default(),
             world_ray_audit_frames: value("--world-ray-audit-frames")
                 .and_then(|s| s.parse().ok())
                 .unwrap_or(0),
@@ -479,6 +484,9 @@ impl App {
                     .with_resizable(false),
             )?,
         );
+        if !self.offscreen_benchmark {
+            voxy_player::desktop::placement::place_hidden(&window)?;
+        }
         window.request_redraw();
         self.pacer.update_monitor(&window, el);
         self.window = Some(window.clone());
@@ -692,6 +700,11 @@ impl App {
             ),
             headroom,
         )?;
+        let tree_instances = if self.original {
+            original::tree_instances(&scene)
+        } else {
+            [0; 2]
+        };
         self.collision = Some(scene.collision);
         let world_job = match world_ray_lighting::prepare(
             &device,
@@ -699,6 +712,7 @@ impl App {
             &scene.geometry,
             &scene.materials,
             scene.images.len(),
+            tree_instances,
             self.gpu_wait_timeout,
         ) {
             Ok(job) => job,
@@ -794,6 +808,7 @@ impl App {
             queue,
             config,
             renderer,
+            tree_instances,
             supersample,
             offscreen,
             scene_target,
@@ -803,8 +818,10 @@ impl App {
             warmup_submission_time: None,
         });
         self.last = Instant::now();
-        if !self.offscreen_benchmark && (self.probe_bake.is_none() || self.benchmark > 0.) {
-            window.set_visible(true);
+        if !self.offscreen_benchmark
+            && (self.probe_bake.is_none() || self.benchmark > 0.)
+            && voxy_player::desktop::placement::show(&window)?
+        {
             window.focus_window();
         }
         if !self.offscreen_benchmark {
@@ -875,6 +892,7 @@ impl App {
     fn rebuild_original(&mut self) -> Result<(), Box<dyn std::error::Error>> {
         let started = Instant::now();
         let mut scene = original::generate(self.original_seed, self.ageing)?;
+        let tree_instances = original::tree_instances(&scene);
         let (environment, sun, sun_colour) = materials::daylight()?;
         scene.sun = sun;
         scene.sun_colour = sun_colour;
@@ -896,6 +914,7 @@ impl App {
             &scene.geometry,
             &scene.materials,
             scene.images.len(),
+            tree_instances,
             self.gpu_wait_timeout,
         )?;
         let mut renderer = ArchiveSceneRenderer::new_with_environment(
@@ -933,6 +952,7 @@ impl App {
         ));
         let gpu = self.gpu.as_mut().ok_or("missing gpu")?;
         gpu.renderer = renderer;
+        gpu.tree_instances = tree_instances;
         gpu.bodycam = None;
         self.collision = Some(scene.collision);
         eprintln!(
@@ -998,6 +1018,10 @@ impl App {
                     bake.progress().1,
                     bake.elapsed_seconds()
                 );
+                if self.world_ray_audit_frames > 0 || self.benchmark > 0. {
+                    let renderer = &mut self.gpu.as_mut().ok_or("missing probe renderer")?.renderer;
+                    self.probe_diagnostics = Some(renderer.take_probe_diagnostics(&mut bake)?);
+                }
                 if let Some(path) = &self.probe_cache_path {
                     let renderer = &self.gpu.as_ref().ok_or("missing probe renderer")?.renderer;
                     let cache = renderer.read_irradiance_probe_cache(&bake)?;
@@ -1011,8 +1035,8 @@ impl App {
                 }
                 if !self.offscreen_benchmark
                     && let Some(window) = &self.window
+                    && voxy_player::desktop::placement::show(window)?
                 {
-                    window.set_visible(true);
                     window.focus_window();
                 }
             } else {
@@ -1039,10 +1063,11 @@ impl App {
         // A tiled world-ray frame can occupy many Metal command buffers.
         // Yield before acquiring the next surface or advancing its simulation.
         if let Some(gpu) = &mut self.gpu
-            && let Some((completed, submitted_at)) = &gpu.pending_world_frame
+            && let Some(pending) = &gpu.pending_world_frame
         {
             gpu.device.poll(wgpu::PollType::Poll)?;
-            if !completed.load(Ordering::Acquire) {
+            let submitted_at = pending.submitted_at;
+            let Some(&completed) = pending.done.get() else {
                 if self
                     .gpu_wait_timeout
                     .is_some_and(|budget| submitted_at.elapsed() >= budget)
@@ -1055,6 +1080,10 @@ impl App {
                     .into());
                 }
                 return Ok(());
+            };
+            if self.benchmark > 0. {
+                self.window_timing
+                    .completed(self.frames, pending.render_start, completed);
             }
             gpu.pending_world_frame = None;
             if let Some(submitted) = gpu.warmup_submission_time.take() {
@@ -1064,6 +1093,18 @@ impl App {
                     gpu.renderer.world_ray_query_encoded_frames(),
                     submitted.elapsed().as_secs_f64() * 1000.,
                 );
+            }
+            if self.window_timing.smoke_frames.map(u64::from) == Some(self.frames) {
+                let collision = self.collision.as_ref().ok_or("missing collision")?;
+                self.window_timing.save_smoke(
+                    gpu,
+                    self.simulation_steps,
+                    collision.triangle_count(),
+                    self.weather.wind,
+                )?;
+                self.finished = true;
+                el.exit();
+                return Ok(());
             }
         }
         let now = Instant::now();
@@ -1235,7 +1276,7 @@ impl App {
         // An offscreen target keeps the headroom selected at initialization.
         // Display notifications must not change its replay inputs mid-route.
         let sample_live_edr = self.benchmark > 0.
-            && self.frames >= 180
+            && (self.frames >= 180 || self.window_timing.smoke_frames.is_some())
             && self.original
             && gpu.renderer.world_ray_frame_enabled();
         let mut measured_headroom = None;
@@ -1426,6 +1467,30 @@ impl App {
             .as_ref()
             .map(|t| t.create_view(&Default::default()));
         let target_view = scene_view.as_ref().unwrap_or(&output_view);
+        let timed_world_frame =
+            self.gpu_wait_timeout.is_some() && gpu.renderer.world_ray_frame_enabled();
+        if timed_world_frame {
+            watchdog::begin(&serde_json::json!({
+                "phase": if self.measure_start.is_some() {"measurement"} else {"warmup"},
+                "frames": self.frames,
+                "attempted_frame": self.frames + 1,
+                "simulation_steps": self.simulation_steps,
+                "measured_hdr_world_frames": self.measured_hdr_world_frames,
+                "benchmark_complete": false,
+                "world_ray_audit_complete": false,
+                "world_ray_frame": true,
+                "world_ray_software": gpu.renderer.world_software_nearest_enabled(),
+                "tree_instances_wood_leaves": gpu.tree_instances,
+                "wind": self.weather.wind,
+                "display": {
+                    "resolution": [gpu.config.width, gpu.config.height],
+                    "internal_resolution": gpu.supersample.render_size(),
+                    "surface_format": format!("{:?}",gpu.config.format),
+                    "colour_space": format!("{:?}",gpu.config.color_space),
+                    "live_headroom": gpu.hdr_headroom
+                },
+            }));
+        }
         let submission = if let Some((fov, up)) = lens.filter(|_| self.aa_validation.is_none()) {
             let (width, height) = gpu.supersample.render_size();
             let post = gpu.bodycam.get_or_insert_with(|| {
@@ -1536,12 +1601,23 @@ impl App {
                     Err(error) => return Err(error.into()),
                 }
             }
+            if timed_world_frame {
+                watchdog::complete();
+            }
         } else if gpu.renderer.world_ray_frame_enabled() {
-            let completed = Arc::new(AtomicBool::new(false));
+            let completed = Arc::new(OnceLock::new());
             let signal = Arc::clone(&completed);
-            gpu.queue
-                .on_submitted_work_done(move || signal.store(true, Ordering::Release));
-            gpu.pending_world_frame = Some((completed, Instant::now()));
+            gpu.queue.on_submitted_work_done(move || {
+                if timed_world_frame {
+                    watchdog::complete();
+                }
+                let _ = signal.set(Instant::now());
+            });
+            gpu.pending_world_frame = Some(PendingFrame {
+                done: completed,
+                submitted_at: Instant::now(),
+                render_start,
+            });
         }
         let render_time = render_start.elapsed().as_secs_f64();
         self.frames += 1;
@@ -1635,6 +1711,7 @@ impl App {
                 .map(|seconds| seconds * 1000.)
                 .collect::<Vec<_>>()
                 .into();
+            report["probe_preparation"] = self.probe_diagnostics.take().into();
             report["water_render_stats"] = gpu
                 .renderer
                 .water_render_stats()
@@ -1883,6 +1960,10 @@ impl App {
             );
             gpu.renderer.reset_temporal_history();
         }
+        if self.benchmark > 0. && frame.is_some() {
+            self.window_timing
+                .begin_frame(gpu, self.frames, measured_headroom);
+        }
         let presented_at = frame.map(|frame| {
             gpu.queue.present(frame);
             Instant::now()
@@ -1984,6 +2065,7 @@ impl App {
         }
         if self.frames == 180 {
             self.measured_hdr_world_frames = 0;
+            self.measured_complete_source_frames = 0;
             self.measure_water_start = gpu.renderer.water_render_stats();
             self.skipped_acquires = 0;
             self.surface_reconfigures = 0;
@@ -2022,6 +2104,16 @@ impl App {
                         )
                     {
                         self.measured_hdr_world_frames += 1;
+                        // Each native tile needs both a diffuse and a reflection region.
+                        if benchmark_cycle::trees_match_static_source(
+                            gpu.tree_instances,
+                            self.weather.wind,
+                        ) && gpu.renderer.world_ray_frame_tiles().is_some_and(|tiles| {
+                            !tiles.is_empty()
+                                && gpu.renderer.world_ray_region_count() == 2 * tiles.len()
+                        }) {
+                            self.measured_complete_source_frames += 1;
+                        }
                     }
                 }
             }
@@ -2096,20 +2188,43 @@ impl App {
             let timing_valid = !correctness_capture_active
                 && !world_ray_diagnostics_active
                 && !crossover.is_some_and(voxy_render::archive_scene::RefineCrossover::mixed);
+            // Poll above drains the final queue completion, before the next
+            // event-loop iteration could observe it.
+            if let Some(pending) = gpu.pending_world_frame.take()
+                && let Some(&completed) = pending.done.get()
+            {
+                self.window_timing
+                    .completed(self.frames, pending.render_start, completed);
+            }
+            let window = (!self.offscreen_benchmark)
+                .then(|| self.window_timing.finish(n))
+                .transpose()?;
             let window_measurement_valid = timing_valid
                 && !self.offscreen_benchmark
                 && self.skipped_acquires == 0
                 && self.surface_reconfigures == 0;
-            let presented_120 = benchmark_cycle::minimum_120_presented_fps(
+            let host_120 = benchmark_cycle::minimum_120_presented_fps(
                 window_measurement_valid,
                 self.simulation_steps - self.measure_simulation_steps,
                 measure_seconds,
                 &self.durations,
             );
+            let presented_120 = host_120 && window.as_ref().is_some_and(|w| w.display_pass);
+            let world_120 = presented_120 && window.as_ref().is_some_and(|w| w.completion_pass);
             let mut report = serde_json::json!({"measurement_start_unix_seconds":self.measure_start_unix_seconds,"measurement_end_unix_seconds":measure_end_unix_seconds,"antialiasing":format!("{:?}",gpu.renderer.antialiasing()),"scene":if self.original{"Voxy Original Street"}else{"Bistro"},"measurement":if self.offscreen_benchmark{"completed_full_resolution_offscreen_frames"}else{"presented_window_frames"},"resolution":[gpu.config.width,gpu.config.height],"internal_resolution":[gpu.supersample.render_size().0,gpu.supersample.render_size().1],"present_mode":format!("{:?}",gpu.config.present_mode),"source_simplified":false,"camera_controlled":true,"motion_period_seconds":20,"measured_physics_steps":self.simulation_steps-self.measure_simulation_steps,"measured_simulation_seconds":(self.simulation_steps-self.measure_simulation_steps) as f64*DT,"complete_motion_cycles":(self.simulation_steps-self.measure_simulation_steps)/2400,"occluded_or_timed_out_acquires":self.skipped_acquires,"surface_reconfigures":self.surface_reconfigures,"sampled_frame_seconds":self.durations.iter().sum::<f64>(),"sampled_mean_fps":n as f64/self.durations.iter().sum::<f64>(),"window_measurement_valid":window_measurement_valid,"completed_offscreen_measurement_valid":self.offscreen_benchmark&&timing_valid,"frames":n,"seconds":measure_seconds,"mean_fps":n as f64/measure_seconds,"p50_ms":times[n/2]*1000.,"p95_ms":times[n*95/100]*1000.,"p99_ms":times[n*99/100]*1000.,"max_frame_ms":times[n-1]*1000.,"minimum_sampled_fps":1./times[n-1],"minimum_120_presented_fps_passed":presented_120,"full_collision_triangles":collision.triangle_count(),"feet":self.feet.to_array(),"grounded":self.grounded,"cpu_physics_mean_ms":self.physics_seconds.iter().sum::<f64>()/n as f64*1000.,"cpu_render_mean_ms":self.render_seconds.iter().sum::<f64>()/n as f64*1000.,"surface_acquire_mean_ms":self.acquire_seconds.iter().sum::<f64>()/n as f64*1000.,"gpu_samples":gpu.renderer.gpu_times_ms.len(),"gpu_shading_mean_ms":if gpu.renderer.gpu_shading_times_ms.is_empty(){None}else{Some([0usize,1].map(|i|gpu.renderer.gpu_shading_times_ms.iter().map(|v|v[i]).sum::<f64>()/gpu.renderer.gpu_shading_times_ms.len() as f64))},"gpu_mean_ms":if gpu.renderer.gpu_times_ms.is_empty(){None}else{Some(gpu.renderer.gpu_times_ms.iter().sum::<f64>()/gpu.renderer.gpu_times_ms.len() as f64)}});
+            if let Some(window) = window {
+                report["window_timing"] = window.report;
+                report["minimum_120_host_present_call_fps_passed"] = host_120.into();
+            }
             report["measured_hdr_world_frames"] = self.measured_hdr_world_frames.into();
+            report["measured_complete_source_frames"] = self.measured_complete_source_frames.into();
+            report["tree_instances_wood_leaves"] = gpu.tree_instances.into();
+            report["final_wind"] = self.weather.wind.into();
+            report["final_trees_match_static_source"] =
+                benchmark_cycle::trees_match_static_source(gpu.tree_instances, self.weather.wind)
+                    .into();
             report["minimum_120_hdr_1080p_world_ray_presented_fps_passed"] =
-                (presented_120 && self.measured_hdr_world_frames == n).into();
+                (world_120 && self.measured_complete_source_frames == n).into();
             report["samples_over_120hz_budget"] = self
                 .durations
                 .iter()
@@ -2138,6 +2253,7 @@ impl App {
             report["complete_120Hz_rendered_motion_cycles"] = rendered_cycle.complete_cycles.into();
             report["minimum_120_completed_frame_fps_passed"] =
                 rendered_cycle.minimum_120_completed_fps.into();
+            report["probe_preparation"] = self.probe_diagnostics.take().into();
             report["water_scope"] = serde_json::json!({"start":self.measure_water_start,"end":gpu.renderer.water_render_stats()});
             report["spawn_pool"] = self.spawn_pool.into();
             report["replay_state_schema"] = "camera-weather-water-v2".into();
@@ -2541,6 +2657,13 @@ impl ApplicationHandler for App {
         reason = "predates the function-size ratchet (docs/PLAN.md R1)"
     )]
     fn window_event(&mut self, el: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
+        if let Some(window) = &self.window
+            && let Err(error) = voxy_player::desktop::placement::on_event(window, &event)
+        {
+            self.failure = Some(error);
+            el.exit();
+            return;
+        }
         if self.offscreen_benchmark
             && matches!(
                 &event,
@@ -2792,7 +2915,7 @@ impl ApplicationHandler for App {
                 let pending_since = self.gpu.as_ref().and_then(|gpu| {
                     gpu.pending_world_frame
                         .as_ref()
-                        .map(|(_, submitted)| *submitted)
+                        .map(|pending| pending.submitted_at)
                 });
                 el.set_control_flow(self.pacer.control_flow_for_gpu(now, pending_since));
             }
@@ -2803,6 +2926,27 @@ fn configure_startup_options(
     app: &mut App,
     profile_enabled: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args();
+    if args.any(|s| s == "--window-smoke-frames") {
+        let frames: u32 = args
+            .next()
+            .ok_or("missing window smoke frame count")?
+            .parse()?;
+        if !(3..180).contains(&frames)
+            || !app.original
+            || app.offscreen_benchmark
+            || !app.benchmark.is_finite()
+            || app.benchmark <= 0.
+            || !world_ray_lighting::enabled()
+            || app.snapshot.is_some()
+            || app.aa_validation.is_some()
+            || app.control.is_some()
+            || app.world_ray_audit_frames > 0
+        {
+            return Err("--window-smoke-frames requires 3..179 warmup frames of an Original Street world-ray window benchmark".into());
+        }
+        app.window_timing.smoke_frames = Some(frames);
+    }
     if let Some(timeout) = std::env::var_os("VOXY_STREET_WORLD_RAY_GPU_TIMEOUT_MS") {
         if app.world_ray_audit_frames == 0 && !(app.benchmark > 0. && world_ray_lighting::enabled())
         {
@@ -2868,11 +3012,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Ok(());
     }
     world_ray_lighting::validate_configuration()?;
+    if std::env::args().any(|s| s == "--replay-world-input") {
+        return ray_replay::run();
+    }
+    if world_ray_lighting::enabled() && watchdog::supervise()? {
+        return Ok(());
+    }
     let profile = frame_profile::Profile::parse(std::env::args().skip(1), true)
         .map_err(std::io::Error::other)?;
     let mut event_builder = EventLoop::builder();
     #[cfg(target_os = "macos")]
-    if std::env::args().any(|a| a == "--offscreen-benchmark") {
+    if std::env::var_os("VOXY_TEST_DISPLAY").is_some()
+        || std::env::args().any(|a| a == "--offscreen-benchmark")
+    {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
         event_builder
             .with_activation_policy(ActivationPolicy::Accessory)
@@ -2901,7 +3053,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         return Err(e.into());
     }
-    if app.benchmark > 0. && !app.benchmark_complete {
+    if app.benchmark > 0. && !app.benchmark_complete && !app.window_timing.smoke_complete {
         return Err("street benchmark interrupted before complete report".into());
     }
     if app.world_ray_audit_frames > 0 && !app.world_ray_audit_complete {

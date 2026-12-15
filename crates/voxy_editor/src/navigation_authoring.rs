@@ -22,6 +22,55 @@ pub(crate) fn field_label(path: &str) -> &str {
     }
 }
 
+/// Schema-aware Components inspector labels. Existing grid destination labels
+/// remain unchanged; the other navigation schemas get human-readable names.
+pub(crate) fn schema_field_label<'a>(schema: &str, path: &'a str) -> Option<&'a str> {
+    match schema {
+        SCHEMA => Some(field_label(path)),
+        "game.nav-polygon.v1" => nav_polygon_field_label(path),
+        "game.nav-mesh-link.v1" => nav_mesh_link_field_label(path),
+        "game.npc-nav-mesh-destination.v1" => nav_destination_field_label(path),
+        _ => None,
+    }
+}
+
+fn nav_polygon_field_label(path: &str) -> Option<&'static str> {
+    let mut parts = path.strip_prefix("/vertices/")?.split('/');
+    parts.next()?.parse::<usize>().ok()?;
+    let axis = parts.next()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    match axis {
+        "0" => Some("Vertex X"),
+        "1" => Some("Vertex Y"),
+        "2" => Some("Vertex Z"),
+        _ => None,
+    }
+}
+
+fn nav_mesh_link_field_label(path: &str) -> Option<&'static str> {
+    Some(match path {
+        "/from" => "From polygon",
+        "/to" => "To polygon",
+        "/midpoint/0" => "Midpoint X",
+        "/midpoint/1" => "Midpoint Y",
+        "/midpoint/2" => "Midpoint Z",
+        "/cost" => "Link cost",
+        "/bidirectional" => "Bidirectional",
+        _ => return None,
+    })
+}
+
+fn nav_destination_field_label(path: &str) -> Option<&'static str> {
+    Some(match path {
+        "/goal/0" => "Goal X",
+        "/goal/1" => "Goal Y",
+        "/goal/2" => "Goal Z",
+        _ => return None,
+    })
+}
+
 impl App {
     pub(crate) fn toggle_npc_destination(
         &mut self,
@@ -74,5 +123,80 @@ impl App {
         self.commit_follow_document(document)?;
         self.inspector = crate::InspectorMode::Components(page);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn navigation_field_labels_are_schema_aware() {
+        for (path, label) in [
+            ("/goal/0", "Destination X"),
+            ("/goal/1", "Destination Z"),
+            ("/origin/0", "Region origin X"),
+            ("/origin/1", "Region origin Z"),
+            ("/cells/0", "Cells along X"),
+            ("/cells/1", "Cells along Z"),
+            ("/cell_size", "Cell size (m)"),
+            ("/floor_y/0", "Lowest floor Y"),
+            ("/floor_y/1", "Highest floor Y"),
+            ("/max_step_height", "Max step (m)"),
+            ("/max_slope_tan", "Max slope tangent"),
+            ("/min_clearance", "Headroom (m)"),
+        ] {
+            assert_eq!(field_label(path), label);
+            assert_eq!(schema_field_label(SCHEMA, path), Some(label));
+        }
+        assert_eq!(field_label("/unknown"), "/unknown");
+        assert_eq!(schema_field_label(SCHEMA, "/unknown"), Some("/unknown"));
+
+        for (path, label) in [
+            ("/vertices/0/0", "Vertex X"),
+            ("/vertices/0/1", "Vertex Y"),
+            ("/vertices/0/2", "Vertex Z"),
+            ("/vertices/15/2", "Vertex Z"),
+        ] {
+            assert_eq!(schema_field_label("game.nav-polygon.v1", path), Some(label));
+        }
+        for path in ["/vertices/0", "/vertices/x/0", "/vertices/0/3"] {
+            assert_eq!(schema_field_label("game.nav-polygon.v1", path), None);
+        }
+
+        for (path, label) in [
+            ("/from", "From polygon"),
+            ("/to", "To polygon"),
+            ("/midpoint/0", "Midpoint X"),
+            ("/midpoint/1", "Midpoint Y"),
+            ("/midpoint/2", "Midpoint Z"),
+            ("/cost", "Link cost"),
+            ("/bidirectional", "Bidirectional"),
+        ] {
+            assert_eq!(
+                schema_field_label("game.nav-mesh-link.v1", path),
+                Some(label)
+            );
+        }
+        assert_eq!(
+            schema_field_label("game.nav-mesh-link.v1", "/midpoint/3"),
+            None
+        );
+
+        for (path, label) in [
+            ("/goal/0", "Goal X"),
+            ("/goal/1", "Goal Y"),
+            ("/goal/2", "Goal Z"),
+        ] {
+            assert_eq!(
+                schema_field_label("game.npc-nav-mesh-destination.v1", path),
+                Some(label)
+            );
+        }
+        assert_eq!(
+            schema_field_label("game.npc-nav-mesh-destination.v1", "/goal/3"),
+            None
+        );
+        assert_eq!(schema_field_label("game.character.v1", "/goal/0"), None);
     }
 }

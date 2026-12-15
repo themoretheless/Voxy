@@ -350,6 +350,29 @@ impl AnimationClip {
         .clone()
     }
 
+    /// Parent-local translation over an absolute playback interval, including
+    /// whole loops. Uses the same authored curve as the animator.
+    /// # Errors
+    /// Rejects invalid clocks, unknown joints, cache exhaustion and overflow.
+    pub fn root_translation_delta(
+        &self,
+        joint: u16,
+        start: f64,
+        end: f64,
+    ) -> Result<Vec3, AnimationError> {
+        if !start.is_finite() || !end.is_finite() || start < 0. || end < start {
+            return Err(AnimationError::InvalidSampleTime);
+        }
+        let delta = self
+            .motion_curve(joint)?
+            .integral(start, end, 1., 1.)
+            .as_vec3();
+        if !delta.is_finite() {
+            return Err(AnimationError::NumericalOverflow);
+        }
+        Ok(delta)
+    }
+
     /// Shared composed rotation/translation coefficients for one motion joint.
     /// Translation masks are interval inputs, not separate compiled copies.
     /// # Errors
@@ -1155,14 +1178,9 @@ fn sample_quat_hinted(
         let from = &keys[upper - 1];
         let to = &keys[upper];
         let alpha = (time - from.time) / (to.time - from.time);
-        return from.value.slerp(to.value, alpha).normalize();
+        return crate::pose::interpolate_rotation(from.value, to.value, alpha);
     }
-    Quat::from_array(
-        precision::sample_rotation(keys, f64::from(time), fallback, mode, tangents)
-            .to_array()
-            .map(|v| v as f32),
-    )
-    .normalize()
+    precision::sample_rotation(keys, f64::from(time), fallback, mode, tangents).as_quat()
 }
 
 #[cfg(test)]

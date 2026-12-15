@@ -36,10 +36,12 @@ mod root_rotation;
 mod skeleton;
 mod soa;
 mod state_machine;
+mod state_machine_document;
 
 pub use anim_graph::{
-    ActiveWindow, AnimGraph, DEFAULT_EVENT_BUDGET, FloatInput, GraphDesc, GraphEvent, GraphFrame,
-    GraphNode, GraphPlayer, IkSolver, MAX_GRAPH_NODES, NodeId, ParamId, ParamValue, Vec3Input,
+    ActiveWindow, AnimGraph, ClipMachineClock, DEFAULT_EVENT_BUDGET, FloatInput, GraphDesc,
+    GraphEvent, GraphFrame, GraphNode, GraphPlayer, IkSolver, MAX_GRAPH_NODES, NodeId, ParamId,
+    ParamValue, Vec3Input,
 };
 pub(crate) use animator::Transition;
 pub use animator::{AnimationPhaseInterval, Animator, AnimatorFrame};
@@ -136,6 +138,10 @@ pub use soa::{
 pub use state_machine::{
     Condition, FadeCurve, MachineStatus, PhaseSync, StateId, StateMachine, StateMachineDesc,
     StateTransition,
+};
+pub use state_machine_document::{
+    ConditionDocument, CurveDocument, StateDocument, StateMachineDocument, SyncDocument,
+    TransitionDocument,
 };
 
 use std::fmt;

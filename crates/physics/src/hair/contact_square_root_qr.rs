@@ -137,11 +137,34 @@ impl<'a> EqualityQr<'a> {
             for _ in 0..2 {
                 for (j, basis) in self.q.iter().enumerate() {
                     let projection = if self.sparse_basis {
-                        accurate_products(self.q_supports[j].iter().map(|&i| (basis[i], v[i])))
+                        // The accepted basis is finite. An exactly zero
+                        // coordinate contributes neither product nor FMA
+                        // residual. Keep all subnormals in their original order.
+                        accurate_products(
+                            self.q_supports[j]
+                                .iter()
+                                .filter_map(|&i| (v[i] != 0.).then_some((basis[i], v[i]))),
+                        )
                     } else {
                         accurate_dot(basis, &v)
                     };
                     r[j] += projection;
+                    if self.sparse_basis {
+                        // No rounding of nonzero coordinates is possible for
+                        // a zero projection. The new column is still checked
+                        // in full for non-finite values below.
+                        if projection == 0. {
+                            continue;
+                        }
+                        // Dense updates vectorize better for broad supports.
+                        // Never mask a non-finite projection at a zero axis.
+                        if self.q_supports[j].len() < basis.len() / 4 && projection.is_finite() {
+                            for &i in &self.q_supports[j] {
+                                v[i] = (-projection).mul_add(basis[i], v[i]);
+                            }
+                            continue;
+                        }
+                    }
                     for (value, &axis) in v.iter_mut().zip(basis) {
                         *value = (-projection).mul_add(axis, *value);
                     }
@@ -1823,6 +1846,41 @@ mod tests {
             )
         );
     }
+    #[test]
+    fn sparse_projection_matches_dense_bits_through_disjoint_and_overlapping_updates() {
+        let mut columns = vec![vec![0.; 128]; 12];
+        for (i, col) in columns.iter_mut().enumerate() {
+            col[i * 8] = 1.;
+            col[i * 8 + 1] = -0.;
+            col[i * 8 + 2] = f64::from_bits(1);
+            col[i * 8 + 3] = -0.5;
+            if i % 3 != 0 {
+                col[(i - 1) * 8 + 3] = 0.25;
+            }
+            if i == 11 {
+                col[82..].fill(0.125);
+            }
+        }
+        let mut dense = EqualityQr::new(&columns);
+        let mut sparse = EqualityQr::new(&columns);
+        sparse.sparse_basis = true;
+        for order in [
+            (0..12).collect::<Vec<_>>(),
+            vec![0, 1, 4, 6, 10],
+            (0..12).rev().collect(),
+        ] {
+            let bounds = order
+                .iter()
+                .map(|&i| (i as f64 - 3.) * 1e-6)
+                .collect::<Vec<_>>();
+            let solve = |qr: &mut EqualityQr<'_>| {
+                let (x, y) = qr.solve(&order, &bounds, 1e-14).unwrap();
+                x.into_iter().chain(y).map(f64::to_bits).collect::<Vec<_>>()
+            };
+            assert_eq!(solve(&mut sparse), solve(&mut dense));
+        }
+    }
+
     #[test]
     fn active_prefix_reuse_matches_uncached_arithmetic_bitwise() {
         let columns = vec![

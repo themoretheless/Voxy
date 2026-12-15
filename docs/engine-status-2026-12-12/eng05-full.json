@@ -1,0 +1,1175 @@
+{
+  "device": "Apple M4 Max",
+  "backend": "Metal",
+  "benchmark_complete": false,
+  "world_ray_audit_complete": false,
+  "qualified": false,
+  "first_full_world_frame": true,
+  "history_steps": 30,
+  "world_frame_steps": 60,
+  "render_size": [
+    1920,
+    1080
+  ],
+  "tile": [
+    64,
+    16
+  ],
+  "trees": [
+    16,
+    16
+  ],
+  "runs": {
+    "b": {
+      "offscreen": true,
+      "history_ms": 91.873,
+      "probes_s": 92.107,
+      "source_s": 1.505,
+      "scheduling": {
+        "kind": "Nearest",
+        "nearest_queue_claim_width": 4,
+        "primitive_group_width": 2,
+        "primitive_groups": true,
+        "software_nearest": false,
+        "source_simplified": false,
+        "source_table_bytes": 192076692,
+        "wide_source_block_blake3": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "wide_source_near_first": false,
+        "wide_source_nodes": false
+      },
+      "first_input_sha256": "3490b22ccd2b374afdb9348d03e904a065de4cc284d32ce0c2407fee631eca10",
+      "first_input_matches_replay": true,
+      "visibility": {
+        "candidate_overflow": 0,
+        "invalid_ray_or_box": 0,
+        "overflow_with_unknown_hit": 0,
+        "records": 1024,
+        "states": [
+          174,
+          0,
+          0,
+          0,
+          0,
+          705,
+          145,
+          0
+        ],
+        "traversal_guard": 0,
+        "unclassified": 0
+      },
+      "work": {
+        "sampled_records": 1023,
+        "visited_nodes": 219537,
+        "triangle_tests": 26744,
+        "maximum_nodes": 1275,
+        "maximum_triangles": 320,
+        "exact_fallback_queued_records": 0
+      },
+      "submitted": 4080,
+      "confirmed": 4080,
+      "milestones_ms": [
+        [
+          1,
+          210.941
+        ],
+        [
+          256,
+          10992.824
+        ],
+        [
+          512,
+          23645.504
+        ],
+        [
+          768,
+          39542.944
+        ],
+        [
+          1024,
+          61500.998
+        ],
+        [
+          1280,
+          85705.278
+        ],
+        [
+          1536,
+          107021.104
+        ],
+        [
+          1792,
+          126038.536
+        ],
+        [
+          2040,
+          142692.703
+        ],
+        [
+          2048,
+          142816.737
+        ],
+        [
+          2304,
+          144473.895
+        ],
+        [
+          2560,
+          147040.883
+        ],
+        [
+          2816,
+          150156.816
+        ],
+        [
+          3072,
+          154748.126
+        ],
+        [
+          3328,
+          158976.1
+        ],
+        [
+          3584,
+          159526.624
+        ],
+        [
+          3840,
+          159812.306
+        ],
+        [
+          4080,
+          159994.105
+        ]
+      ],
+      "render_ms": 160435.177,
+      "stages_by_frame": [
+        {
+          "source_query_encodes_before_capture": 0,
+          "stages": [
+            {
+              "blake3": "6b201c72afbc52d86033bd80e4a49f0ec3e8927577233fe757cd576df6b75cdd",
+              "bytes": 16588800,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba16Float",
+              "stage": "scene-before-taa"
+            },
+            {
+              "blake3": "9aad2ef0ff5aacc528e0053236bea9bbfa86657612617e1afba34fb89466b5df",
+              "bytes": 16588800,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba16Float",
+              "stage": "taa-current"
+            },
+            {
+              "blake3": "2b39351a252d7ef93dd6c7dede648258186bb9ac335e8963eb6549ad44876d5e",
+              "bytes": 16588800,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba16Float",
+              "stage": "taa-previous"
+            },
+            {
+              "blake3": "3850d97c106a88d394b240806f0fc5a73a6314a9cb5c0d8bb4c5433e051a9c93",
+              "bytes": 8294400,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rg16Float",
+              "stage": "motion"
+            },
+            {
+              "blake3": "100e288435ad8eab2dfa1657d4191b28898707b35bf513dac79147ec35f9f8bb",
+              "bytes": 8294400,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "R32Float",
+              "stage": "expected-depth"
+            },
+            {
+              "blake3": "c25530d36cb288e73382ab5887f654c70c485c09303269ee28e1e1754c70acf2",
+              "bytes": 8294400,
+              "capture_format": "RGBA32Float bit words, row-major top-down",
+              "captured_channels": 4,
+              "finite_source_channels_preserved_exactly": true,
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                960,
+                540
+              ],
+              "source_format": "Rgba16Float",
+              "stage": "temporal-bloom",
+              "textureLoad_only": true
+            },
+            {
+              "blake3": "9c51e2b56af5e671d2a6f1b85cb29686e7a479a18e228eb1398414be221146a4",
+              "bytes": 33177600,
+              "capture_format": "RGBA32Float bit words, row-major top-down",
+              "captured_channels": 4,
+              "finite_source_channels_preserved_exactly": true,
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_format": "Rgba16Float",
+              "stage": "display-before-downsample",
+              "textureLoad_only": true
+            },
+            {
+              "blake3": "0ba28f468d0bc847953c4724b517e779fb0adacd848e337a03e0d202f4057ccb",
+              "bytes": 16588800,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba16Float",
+              "stage": "final-output"
+            },
+            {
+              "blake3": "e920b25bca7c23debd98446332da23b0a30d88bcc2f99aa02440121f19e95bb9",
+              "bytes": 33177600,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba32Float",
+              "stage": "actual-gi"
+            },
+            {
+              "blake3": "e920b25bca7c23debd98446332da23b0a30d88bcc2f99aa02440121f19e95bb9",
+              "bytes": 33177600,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba32Float",
+              "stage": "actual-ssr"
+            },
+            {
+              "blake3": "acbe2de495f95b46457a0ec64e5fc7dd1021e56f12c66a9d7fb2d2589f754d3b",
+              "bytes": 33177600,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba32Float",
+              "stage": "actual-world-guide"
+            },
+            {
+              "blake3": "7cda1089ee829843433661f1fb7d7ee2cbf5d61cba4259d9ad2f34e582859415",
+              "bytes": 33177600,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 180,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba32Float",
+              "stage": "actual-normal-guide"
+            }
+          ],
+          "scene_camera_uniform": {
+            "GPU_original_uniform_words": true,
+            "blake3": "29c60907874ac1d6b1cfc0e231137bbf4fb31a62da3d177bdfe8cf6f1179c9ad",
+            "bytes": 448
+          },
+          "irradiance_probe_coefficients": {
+            "blake3": "3d775a79ac8fa77acc989addf4279313a2b6348c08a445d1641a4d03c84d79cb",
+            "bytes": 262144,
+            "raw_saved": false,
+            "source_bits_preserved_exactly": true,
+            "source_buffer_usage_modified": false
+          }
+        },
+        {
+          "source_query_encodes_before_capture": 1,
+          "stages": [
+            {
+              "blake3": "28c5c2d62c9bc57956e23b043d00b0eb8f8f36eddee08107c4e480b2955c55dc",
+              "bytes": 16588800,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba16Float",
+              "stage": "scene-before-taa"
+            },
+            {
+              "blake3": "b9f45cc782ceb4f7ac30f76f1a925518b49090e65f06463a966fe90cce563d4a",
+              "bytes": 16588800,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba16Float",
+              "stage": "taa-current"
+            },
+            {
+              "blake3": "9aad2ef0ff5aacc528e0053236bea9bbfa86657612617e1afba34fb89466b5df",
+              "bytes": 16588800,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba16Float",
+              "stage": "taa-previous"
+            },
+            {
+              "blake3": "3e819488df9a2ade02dc6febd16247f2ee7f939f3d311bd6ca9874e0d5a4b7d4",
+              "bytes": 8294400,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rg16Float",
+              "stage": "motion"
+            },
+            {
+              "blake3": "607b2695f9c6625e3001520d1f770d89775ef807c386b616fab0f49d472b1819",
+              "bytes": 8294400,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "R32Float",
+              "stage": "expected-depth"
+            },
+            {
+              "blake3": "fdaf1615b5e6a3b774409d5ce07565328eaa1bfbd5302749590d50d3fb5f21c5",
+              "bytes": 8294400,
+              "capture_format": "RGBA32Float bit words, row-major top-down",
+              "captured_channels": 4,
+              "finite_source_channels_preserved_exactly": true,
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                960,
+                540
+              ],
+              "source_format": "Rgba16Float",
+              "stage": "temporal-bloom",
+              "textureLoad_only": true
+            },
+            {
+              "blake3": "51234847d99fffd84fa72ff30d8d7f8d509be76e47414db156ea48551a5d132e",
+              "bytes": 33177600,
+              "capture_format": "RGBA32Float bit words, row-major top-down",
+              "captured_channels": 4,
+              "finite_source_channels_preserved_exactly": true,
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_format": "Rgba16Float",
+              "stage": "display-before-downsample",
+              "textureLoad_only": true
+            },
+            {
+              "blake3": "e8241ec90946d4b51c9b5f256b8ce468933360fb8db44d24c6de09851a7f4f04",
+              "bytes": 16588800,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba16Float",
+              "stage": "final-output"
+            },
+            {
+              "blake3": "f2642885bf1cbd70ef6cd5c16fb908e6a9992dd89915b323b606b355975d6259",
+              "bytes": 33177600,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba32Float",
+              "stage": "actual-gi"
+            },
+            {
+              "blake3": "fb927079f10fe5b5d3eea3dcece9c7aea9c75d62d23fbb8b06c3507a5f3f59a9",
+              "bytes": 33177600,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba32Float",
+              "stage": "actual-ssr"
+            },
+            {
+              "blake3": "691f13b0a2a49c5662bdbb9572d0ac3ba2a4c38091036d9a4531a1336e0df3ff",
+              "bytes": 33177600,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba32Float",
+              "stage": "actual-world-guide"
+            },
+            {
+              "blake3": "0749f2849f4c4fd226ed7c7a40b3eb2426ee94d18813e0947236e8bb59ea1f90",
+              "bytes": 33177600,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 114,
+              "raw_saved": false,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba32Float",
+              "stage": "actual-normal-guide"
+            }
+          ],
+          "scene_camera_uniform": {
+            "GPU_original_uniform_words": true,
+            "blake3": "181ca6837e2d5716dcac4b7d1fe8610181fb6efd3794f546f3b018ab1390f543",
+            "bytes": 448
+          },
+          "irradiance_probe_coefficients": {
+            "blake3": "3d775a79ac8fa77acc989addf4279313a2b6348c08a445d1641a4d03c84d79cb",
+            "bytes": 262144,
+            "raw_saved": false,
+            "source_bits_preserved_exactly": true,
+            "source_buffer_usage_modified": false
+          }
+        }
+      ],
+      "binary_sha256": "e1f6a642a42ad4631fb7d79ba2a648e7fb88f741f9b1f680aac2e5d3120020f3"
+    },
+    "fixed": {
+      "offscreen": true,
+      "history_ms": 88.923,
+      "probes_s": 103.948,
+      "source_s": 3.298,
+      "scheduling": {
+        "kind": "Nearest",
+        "nearest_queue_claim_width": 4,
+        "primitive_group_width": 2,
+        "primitive_groups": true,
+        "software_nearest": false,
+        "source_simplified": false,
+        "source_table_bytes": 192076692,
+        "wide_source_block_blake3": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "wide_source_near_first": false,
+        "wide_source_nodes": false
+      },
+      "first_input_sha256": "3490b22ccd2b374afdb9348d03e904a065de4cc284d32ce0c2407fee631eca10",
+      "first_input_matches_replay": true,
+      "visibility": {
+        "candidate_overflow": 0,
+        "invalid_ray_or_box": 0,
+        "overflow_with_unknown_hit": 0,
+        "records": 1024,
+        "states": [
+          174,
+          0,
+          0,
+          0,
+          0,
+          705,
+          145,
+          0
+        ],
+        "traversal_guard": 0,
+        "unclassified": 0
+      },
+      "work": {
+        "sampled_records": 1023,
+        "visited_nodes": 219537,
+        "triangle_tests": 26744,
+        "maximum_nodes": 1275,
+        "maximum_triangles": 320,
+        "exact_fallback_queued_records": 0
+      },
+      "submitted": 4080,
+      "confirmed": 4080,
+      "milestones_ms": [
+        [
+          1,
+          121.44
+        ],
+        [
+          256,
+          10905.762
+        ],
+        [
+          512,
+          24513.682
+        ],
+        [
+          768,
+          41040.762
+        ],
+        [
+          1024,
+          61764.303
+        ],
+        [
+          1280,
+          81392.151
+        ],
+        [
+          1536,
+          102312.499
+        ],
+        [
+          1792,
+          123513.839
+        ],
+        [
+          2040,
+          143470.794
+        ],
+        [
+          2048,
+          143607.266
+        ],
+        [
+          2304,
+          145629.484
+        ],
+        [
+          2560,
+          148776.183
+        ],
+        [
+          2816,
+          152608.699
+        ],
+        [
+          3072,
+          158401.04
+        ],
+        [
+          3328,
+          163540.093
+        ],
+        [
+          3584,
+          164215.902
+        ],
+        [
+          3840,
+          164566.814
+        ],
+        [
+          4080,
+          164761.919
+        ]
+      ],
+      "render_ms": 164938.399,
+      "stages_by_frame": [
+        {
+          "source_query_encodes_before_capture": 0,
+          "stages": [
+            {
+              "blake3": "74a54f95ad124d9b586d73bb25ba018997a519b7daa1de6614ef859b24c75d86",
+              "bytes": 16588800,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba16Float",
+              "stage": "scene-before-taa"
+            },
+            {
+              "blake3": "2d5f14558526988253d1b032315ef66e030da756431e28ef5f389fd0a60a9b09",
+              "bytes": 16588800,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba16Float",
+              "stage": "taa-current"
+            },
+            {
+              "blake3": "2b39351a252d7ef93dd6c7dede648258186bb9ac335e8963eb6549ad44876d5e",
+              "bytes": 16588800,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba16Float",
+              "stage": "taa-previous"
+            },
+            {
+              "blake3": "3850d97c106a88d394b240806f0fc5a73a6314a9cb5c0d8bb4c5433e051a9c93",
+              "bytes": 8294400,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rg16Float",
+              "stage": "motion"
+            },
+            {
+              "blake3": "100e288435ad8eab2dfa1657d4191b28898707b35bf513dac79147ec35f9f8bb",
+              "bytes": 8294400,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "R32Float",
+              "stage": "expected-depth"
+            },
+            {
+              "blake3": "26bc75664550d5b0ccbbc9214177ce3e88defe92cae66b2a994608e40287de4f",
+              "bytes": 8294400,
+              "capture_format": "RGBA32Float bit words, row-major top-down",
+              "captured_channels": 4,
+              "finite_source_channels_preserved_exactly": true,
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                960,
+                540
+              ],
+              "source_format": "Rgba16Float",
+              "stage": "temporal-bloom",
+              "textureLoad_only": true
+            },
+            {
+              "blake3": "b458bc4951948fed8aa2723af303ace3b212e2003cfcecc1ba97f09731ec1c5e",
+              "bytes": 33177600,
+              "capture_format": "RGBA32Float bit words, row-major top-down",
+              "captured_channels": 4,
+              "finite_source_channels_preserved_exactly": true,
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_format": "Rgba16Float",
+              "stage": "display-before-downsample",
+              "textureLoad_only": true
+            },
+            {
+              "blake3": "a22199b588a025957002eb5d18413ecfb09d63d4792997b73c3d2e673cc36ab4",
+              "bytes": 16588800,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba16Float",
+              "stage": "final-output"
+            },
+            {
+              "blake3": "e920b25bca7c23debd98446332da23b0a30d88bcc2f99aa02440121f19e95bb9",
+              "bytes": 33177600,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba32Float",
+              "stage": "actual-gi"
+            },
+            {
+              "blake3": "e920b25bca7c23debd98446332da23b0a30d88bcc2f99aa02440121f19e95bb9",
+              "bytes": 33177600,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba32Float",
+              "stage": "actual-ssr"
+            },
+            {
+              "blake3": "acbe2de495f95b46457a0ec64e5fc7dd1021e56f12c66a9d7fb2d2589f754d3b",
+              "bytes": 33177600,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba32Float",
+              "stage": "actual-world-guide"
+            },
+            {
+              "blake3": "5854e37175d7b1ed6d60db56cab78fabdb8324e48f252d185acb34e5601357b3",
+              "bytes": 33177600,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba32Float",
+              "stage": "actual-normal-guide"
+            }
+          ],
+          "scene_camera_uniform": {
+            "GPU_original_uniform_words": true,
+            "blake3": "29c60907874ac1d6b1cfc0e231137bbf4fb31a62da3d177bdfe8cf6f1179c9ad",
+            "bytes": 448
+          },
+          "irradiance_probe_coefficients": {
+            "blake3": "0126f8ec699279e7c24801756fbc4374ec521bba26b7d679e1ac56bb8dfb33d4",
+            "bytes": 262144,
+            "raw_saved": true,
+            "source_bits_preserved_exactly": true,
+            "source_buffer_usage_modified": false
+          }
+        },
+        {
+          "source_query_encodes_before_capture": 1,
+          "stages": [
+            {
+              "blake3": "5f23998aaa12d1d1abb9ba91bb2674b398a2a21b8548db5ec395c6831cf34189",
+              "bytes": 16588800,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba16Float",
+              "stage": "scene-before-taa"
+            },
+            {
+              "blake3": "38340eae6fdb5d5987041762c4ac710fd5bb80f8fcc0fbfc66b6c4640962e35b",
+              "bytes": 16588800,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba16Float",
+              "stage": "taa-current"
+            },
+            {
+              "blake3": "2d5f14558526988253d1b032315ef66e030da756431e28ef5f389fd0a60a9b09",
+              "bytes": 16588800,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba16Float",
+              "stage": "taa-previous"
+            },
+            {
+              "blake3": "3e819488df9a2ade02dc6febd16247f2ee7f939f3d311bd6ca9874e0d5a4b7d4",
+              "bytes": 8294400,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rg16Float",
+              "stage": "motion"
+            },
+            {
+              "blake3": "607b2695f9c6625e3001520d1f770d89775ef807c386b616fab0f49d472b1819",
+              "bytes": 8294400,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "R32Float",
+              "stage": "expected-depth"
+            },
+            {
+              "blake3": "8939d1043588c8f0ca9ef81ab3fbde14e477b99a9b520805010d1e29d88d200d",
+              "bytes": 8294400,
+              "capture_format": "RGBA32Float bit words, row-major top-down",
+              "captured_channels": 4,
+              "finite_source_channels_preserved_exactly": true,
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                960,
+                540
+              ],
+              "source_format": "Rgba16Float",
+              "stage": "temporal-bloom",
+              "textureLoad_only": true
+            },
+            {
+              "blake3": "fe3db14b3f308583f60571a24bd19cba9f312a4b03731e3d5a65b1a24002ef8e",
+              "bytes": 33177600,
+              "capture_format": "RGBA32Float bit words, row-major top-down",
+              "captured_channels": 4,
+              "finite_source_channels_preserved_exactly": true,
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_format": "Rgba16Float",
+              "stage": "display-before-downsample",
+              "textureLoad_only": true
+            },
+            {
+              "blake3": "1bc2be7f2f5ff4c482983bd301a5858c163f0b49bfb57e16b43d46564633e619",
+              "bytes": 16588800,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba16Float",
+              "stage": "final-output"
+            },
+            {
+              "blake3": "218b64e1c58f48ce4c54e70bcb690e9e32b3407981a91eccb0cad954d0a86ef8",
+              "bytes": 33177600,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba32Float",
+              "stage": "actual-gi"
+            },
+            {
+              "blake3": "1b0e7c2e25591d5dae6968f58e0c88e94f1c0b9073a54ab1d23556000048a46a",
+              "bytes": 33177600,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba32Float",
+              "stage": "actual-ssr"
+            },
+            {
+              "blake3": "691f13b0a2a49c5662bdbb9572d0ac3ba2a4c38091036d9a4531a1336e0df3ff",
+              "bytes": 33177600,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba32Float",
+              "stage": "actual-world-guide"
+            },
+            {
+              "blake3": "a28eeb0a4be27ff7a72972e967cc02ec14a31ab4fb40a6373902f810da5db4d1",
+              "bytes": 33177600,
+              "capture_format": "native source bit words, row-major top-down, padding excluded",
+              "nonfinite_channels": 0,
+              "raw_saved": true,
+              "size": [
+                1920,
+                1080
+              ],
+              "source_bits_preserved_exactly": true,
+              "source_format": "Rgba32Float",
+              "stage": "actual-normal-guide"
+            }
+          ],
+          "scene_camera_uniform": {
+            "GPU_original_uniform_words": true,
+            "blake3": "181ca6837e2d5716dcac4b7d1fe8610181fb6efd3794f546f3b018ab1390f543",
+            "bytes": 448
+          },
+          "irradiance_probe_coefficients": {
+            "blake3": "0126f8ec699279e7c24801756fbc4374ec521bba26b7d679e1ac56bb8dfb33d4",
+            "bytes": 262144,
+            "raw_saved": true,
+            "source_bits_preserved_exactly": true,
+            "source_buffer_usage_modified": false
+          }
+        }
+      ],
+      "binary_sha256": "aa66d4750e1bb5dba4298ee3e8a846c04af443d380ce0ddd442edbccffe1e690"
+    }
+  },
+  "singular_normal_regression": {
+    "instances": 8,
+    "invalid_inverse": 8,
+    "nonfinite_pixels": 60,
+    "world_tolerance": 0.0001,
+    "source_matches": [
+      {
+        "mesh": 103,
+        "instance": 13,
+        "affected": 44,
+        "lo": [
+          -9.703895568847656,
+          0.0,
+          15.786018371582031
+        ],
+        "hi": [
+          -9.423894882202148,
+          2.299999952316284,
+          15.786018371582031
+        ],
+        "pattern": 2.0
+      },
+      {
+        "mesh": 139,
+        "instance": 13,
+        "affected": 16,
+        "lo": [
+          9.410889625549316,
+          0.0,
+          62.54417037963867
+        ],
+        "hi": [
+          9.690890312194824,
+          2.299999952316284,
+          62.54417037963867
+        ],
+        "pattern": 2.0
+      }
+    ],
+    "changed_pixels": 60,
+    "changed_only_invalid": true,
+    "max_length_error": 9.161237135568712e-08,
+    "all_finite": true,
+    "same_w": true,
+    "same_world": true,
+    "history_sources": {
+      "base": "11603288578ea320632111ea3fbbd0820f8eab9e78d72443d3132e1e7d7c85fa",
+      "fixed": "f15a17b0f7537603482dfa22f5e439552d77326a1b97d419a3cd9167dc5328d0"
+    }
+  },
+  "preview_sha256": "349c82c083c8ebb2ef2607c3fd87e997bf886cafb50e28810b3079b2cdc9d96c",
+  "output_rgb": {
+    "scene-before-taa": {
+      "peak": 7.22265625,
+      "pixels_with_positive_rgb": 2073600,
+      "above_one": 5683,
+      "sha256": "35ae675074be1f4515f5a547e2a1302d9f757207d250f0de950994c36539e5db"
+    },
+    "actual-gi": {
+      "peak": 4331.25,
+      "pixels_with_positive_rgb": 236363,
+      "above_one": 236363,
+      "sha256": "9627c01779d28eb9cb821099ff5a73bea5207852f8bfd7141c2a9bd03e0e4011"
+    },
+    "actual-ssr": {
+      "peak": 4010.15625,
+      "pixels_with_positive_rgb": 27833,
+      "above_one": 27833,
+      "sha256": "07ce03fd98de92878d28b8718a74e7b49eb15be563f1853bae8b41195301361d"
+    },
+    "final-output": {
+      "peak": 1.0,
+      "pixels_with_positive_rgb": 2073600,
+      "above_one": 0,
+      "sha256": "22a88bfc295329bd7ef0742123d481d4e1248a776365d3c16572b9744539c5e0"
+    }
+  }
+}

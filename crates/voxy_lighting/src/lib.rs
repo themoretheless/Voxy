@@ -588,6 +588,28 @@ mod tests {
         let mut scratch = LightingScratch::new();
         let mut neighbor_vols: [Option<&LightVolume>; 6] = [None; 6];
         neighbor_vols[FaceNeighbor::NegX.index()] = Some(&left_vol);
+        let old_face = right_snap.revision.checked_next();
+        for field in 0..4 {
+            let mut stale = left_vol.clone();
+            match field {
+                0 => stale.stamp.center = stale.stamp.center.checked_next().unwrap(),
+                1 => stale.stamp.faces[FaceNeighbor::PosX.index()] = old_face,
+                2 => stale.stamp.registry_epoch += 1,
+                _ => stale.stamp.lighting_epoch += 1,
+            }
+            let mut bad = neighbor_vols;
+            bad[FaceNeighbor::NegX.index()] = Some(&stale);
+            assert_eq!(
+                build_light_with_neighbor_volumes(
+                    &right_inp,
+                    &bad,
+                    LightingBudget::default(),
+                    &cancel,
+                    &mut scratch
+                ),
+                Err(LightingError::StampMismatch)
+            );
+        }
         let right_vol = build_light_with_neighbor_volumes(
             &right_inp,
             &neighbor_vols,

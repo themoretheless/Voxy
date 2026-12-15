@@ -298,6 +298,7 @@ pub(crate) struct PendingEditorInstallation {
     publication: crate::ui_live::PendingDetachedModelsUi,
 }
 pub(crate) struct ReadyEditorInstallation {
+    keep_authoring: bool,
     state: EditorInstallationState,
     publication: crate::ui_live::ReadyDetachedModelsUi,
 }
@@ -307,6 +308,7 @@ impl PendingEditorInstallation {
             .await
             .map_err(|rejected| rejected.ui.error)?;
         Ok(ReadyEditorInstallation {
+            keep_authoring: false,
             state: self.state,
             publication,
         })
@@ -320,6 +322,24 @@ impl PendingEditorInstallation {
     }
 }
 impl ReadyEditorInstallation {
+    /// A player save supplies the running game only. Compare both startup
+    /// documents before committing any GPU publication or audio handoff.
+    pub(super) fn retain_authoring(
+        &mut self,
+        app: &App,
+        digest: [u8; 32],
+    ) -> Result<(), EditorError> {
+        if self.state.game.play.playing.is_none()
+            || crate::autosave::state_digest(self.state.authoring.history.as_ref()) != Some(digest)
+            || crate::autosave::state_digest(app.authoring.history.as_ref()) != Some(digest)
+            || app.authoring.autosave.saved_content_digest != Some(digest)
+        {
+            return Err("saved project differs from the open editor scene".into());
+        }
+        self.keep_authoring = true;
+        Ok(())
+    }
+
     pub(crate) fn poll_audio_ready(
         &mut self,
         app: &mut App,
@@ -485,6 +505,13 @@ impl App {
             .filter(|_| game.resources.imports.is_some())
             .map(|package| game.resources.recipe.spawn_package_worker(package.clone()))
             .transpose()?;
+        let entering_play =
+            ready.keep_authoring && self.play.playing.is_none() && game.game.play.playing.is_some();
+        let entry_view = if entering_play {
+            self.capture_edit_view()
+        } else {
+            None
+        };
         let graphics = self
             .graphics
             .as_mut()
@@ -501,10 +528,6 @@ impl App {
             },
         )?;
         let (models, mut retired, committed_audio) = {
-            let (offline_audio, mut native_audio) = match audio {
-                PreparedCoordinatedAudio::Offline(audio) => (Some(audio), None),
-                PreparedCoordinatedAudio::Native(audio) => (None, Some(audio)),
-            };
             let identify = |node| {
                 bindings
                     .iter()
@@ -512,23 +535,31 @@ impl App {
                     .map(|(id, _)| id.clone())
             };
             enum Permit<'a, 'b, 'c> {
-                Offline(crate::audio_session::checkpoint::AudioPublicationPermit<'a>),
+                Offline(
+                    crate::audio_session::checkpoint::AudioPublicationPermit<'a>,
+                    Box<crate::audio_session::checkpoint::PreparedAudioSession>,
+                ),
                 Native(crate::audio_session::checkpoint::NativeAudioPublicationPermit<'a, 'b, 'c>),
             }
-            let audio_permit = match &mut native_audio {
-                Some(audio) => Permit::Native(
-                    self.audio
-                        .native_checkpoint_publication(
-                            audio,
-                            &game.game.scene.graph,
-                            &project,
-                            identify,
-                        )?
-                        .ok_or("native output publication is not quiescent")?,
-                ),
-                None => Permit::Offline(
+            let mut native_audio;
+            let audio_permit = match audio {
+                PreparedCoordinatedAudio::Native(candidate) => {
+                    native_audio = candidate;
+                    Permit::Native(
+                        self.audio
+                            .native_checkpoint_publication(
+                                &mut native_audio,
+                                &game.game.scene.graph,
+                                &project,
+                                identify,
+                            )?
+                            .ok_or("native output publication is not quiescent")?,
+                    )
+                }
+                PreparedCoordinatedAudio::Offline(candidate) => Permit::Offline(
                     self.audio
                         .checkpoint_publication_at_barrier(identify, max_audio)?,
+                    candidate,
                 ),
             };
             let ui_permit = self.ui_live.checkpoint_publication_at_barrier(graphics)?;
@@ -540,8 +571,8 @@ impl App {
             // borrow. No fallible operations or awaits occur below this point.
             let (models, retired) = publication.publish();
             let committed_audio = match audio_permit {
-                Permit::Offline(permit) => {
-                    permit.publish(*offline_audio.expect("admitted offline audio"));
+                Permit::Offline(permit, candidate) => {
+                    permit.publish(*candidate);
                     None
                 }
                 Permit::Native(permit) => Some(permit.publish()),
@@ -595,12 +626,24 @@ impl App {
         if let Some(metadata) = metadata {
             metadata.install(&mut restored_authoring);
         }
-        self.authoring = restored_authoring;
+        if ready.keep_authoring {
+            if entering_play {
+                self.edit_view = entry_view;
+            }
+            self.authoring.animation_preview = restored_authoring.animation_preview;
+            self.authoring.preview_seek = None;
+            self.authoring.authoring_project = restored_authoring.authoring_project;
+        } else {
+            self.edit_view = None;
+            self.authoring = restored_authoring;
+        }
         let old_scene = std::mem::replace(&mut self.scene, game.game.scene.graph);
         let old_play = std::mem::replace(&mut self.play, game.game.play);
         // Preparation/GPU wait time is not elapsed game time. Native saved
         // accumulators remain intact; only the unsaved host pacing epoch changes.
         self.play.simulation_time = Instant::now();
+        self.active_play_scene = outer.active_scene.take();
+        self.pending_play_scene_transition = outer.pending_scene.take();
         self.camera = game.game.camera;
         self.object_ids = object_ids;
         self.instances = instances;
@@ -662,6 +705,7 @@ impl App {
                 .unwrap_or_default(),
         );
         retired.extend(self.audio.take_retired_workers());
+        self.clear_play_pause();
         self.finish_restore_barrier();
         Ok(RetiredEditorCheckpoint {
             scene: old_scene,
@@ -791,7 +835,12 @@ mod retirement_tests {
                 liquid: None,
                 physics: None,
                 physics_2d: None,
+                animation_2d: None,
+                particles: None,
+                decals: None,
+                physics_3d: None,
                 player_input: voxy_gameplay::player_input().unwrap(),
+                key_map: crate::play_session::default_key_map(),
                 ui_actions: None,
             };
             let joined = Arc::new(AtomicUsize::new(0));

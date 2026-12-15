@@ -1,0 +1,259 @@
+{
+  "backend": "Apple M4 Max, Metal",
+  "material": "editor.directional-shadow.v1 enabled, 1024 PCF 3x3, bias=0.0005",
+  "scope": "Comparisons within each client. Player is sRGB 4x MSAA --ticks 1. Editor is linear RGBA8 1x on the authored camera before simulation. All PNG decoded to RGBA8. Bounds inclusive.",
+  "small_scene": {
+    "gpu_ms": [
+      0.050541,
+      1.568375,
+      0.357084,
+      0.32775,
+      0.329875,
+      0.384875,
+      0.55825,
+      0.490167,
+      0.031834
+    ],
+    "dimensions": [
+      32,
+      16
+    ],
+    "view_count": 2,
+    "checked_rgba8_pixels": 4608,
+    "max_per_channel_error_allowed": 1,
+    "gpu_ms_after_shared_binding": [
+      0.033084,
+      0.298209,
+      0.422209,
+      0.713292,
+      0.836,
+      1.64875,
+      0.19075,
+      0.307583,
+      0.012791
+    ]
+  },
+  "fixtures_sha256": {
+    "original": {
+      "main.scene.json": "0a10bf32eea90ef4a597c8ae7a79ceaeae69a6ebdc1c1acc8da7789bec48d0ef",
+      "prefabs/obstacle.prefab": "861173136b01487bc03fc750d6ae46b7348e36e7a6039c2aab24237a934c7ffc"
+    },
+    "unlit": {
+      "main.scene.json": "9b809460fabf4a8d68794111def287e1e8e0978375aab6063aac8a9f67a57666",
+      "prefabs/obstacle.prefab": "861173136b01487bc03fc750d6ae46b7348e36e7a6039c2aab24237a934c7ffc"
+    },
+    "lambert": {
+      "main.scene.json": "944365a038112efae5e9cd0a5c60a9056a977066b3f44dc7ac5c0e67180537ba",
+      "prefabs/obstacle.prefab": "861173136b01487bc03fc750d6ae46b7348e36e7a6039c2aab24237a934c7ffc"
+    },
+    "shadow": {
+      "main.scene.json": "9699cf8fe2cafac4e253d525de88b4a19416a19b3dd68afc46831071234e41da",
+      "prefabs/obstacle.prefab": "861173136b01487bc03fc750d6ae46b7348e36e7a6039c2aab24237a934c7ffc"
+    },
+    "prefab-only": {
+      "main.scene.json": "1b8b78181ddd2cbcb728aa765d0ff68f3fbd116e234d509ac6151d4696c245ba",
+      "prefabs/obstacle.prefab": "861173136b01487bc03fc750d6ae46b7348e36e7a6039c2aab24237a934c7ffc"
+    },
+    "no-casters": {
+      "main.scene.json": "1b8b78181ddd2cbcb728aa765d0ff68f3fbd116e234d509ac6151d4696c245ba",
+      "prefabs/obstacle.prefab": "2d4899ecf7203a2a3493a175155b34ca22a566c66bfb7b933e3208d2aed7d6ff"
+    },
+    "fog-lambert": {
+      "main.scene.json": "d613b123efb5bfff68ea87ee7cad75cb08b658f62c807df27beba125b68ee2b4",
+      "prefabs/obstacle.prefab": "861173136b01487bc03fc750d6ae46b7348e36e7a6039c2aab24237a934c7ffc"
+    },
+    "fog-shadow": {
+      "main.scene.json": "14007a1122f688fe395b54a34f52626372768320cfcb9002cb4126d556604b91",
+      "prefabs/obstacle.prefab": "861173136b01487bc03fc750d6ae46b7348e36e7a6039c2aab24237a934c7ffc"
+    }
+  },
+  "player": {
+    "profile": "release",
+    "png_sha256": {
+      "original": "aad9b9b8e691e114d9f49ba961141fce4341097be9f2713aebda9a13821195a9",
+      "unlit": "aad9b9b8e691e114d9f49ba961141fce4341097be9f2713aebda9a13821195a9",
+      "lambert": "a1f1b9ed7e88a9a39cad5c20c7389bb428b67b1849d94418128368a407532655",
+      "shadow": "2f036c7246f8b59abcdb67e0c78b4e43b13be544ffc38cda7d23f6e0c1599db4",
+      "prefab-only": "4aaa4c571edc55d99cfc4f5b3b678983538cd90f792c1e2058085c03dbdb4398",
+      "no-casters": "a1f1b9ed7e88a9a39cad5c20c7389bb428b67b1849d94418128368a407532655",
+      "fog-lambert": "a2b7834b93c91a29a6723aee5ca5edb9ddfb67b73275ee12c4bb2fce1ba26429",
+      "fog-shadow": "2bf367c901c3a07b40f0381a2cf85a92d68dfd8a97ea6280087f7777ac487f30"
+    },
+    "pairs": [
+      {
+        "before": "original",
+        "after": "unlit",
+        "width": 1920,
+        "height": 1080,
+        "changed": 0,
+        "lighter": 0,
+        "darker": 0,
+        "alpha": 0,
+        "peak_delta": 0,
+        "bounds_inclusive": null
+      },
+      {
+        "before": "lambert",
+        "after": "shadow",
+        "width": 1920,
+        "height": 1080,
+        "changed": 5698,
+        "lighter": 0,
+        "darker": 5698,
+        "alpha": 0,
+        "peak_delta": 83,
+        "bounds_inclusive": [
+          659,
+          438,
+          1146,
+          635
+        ]
+      },
+      {
+        "before": "lambert",
+        "after": "prefab-only",
+        "width": 1920,
+        "height": 1080,
+        "changed": 2264,
+        "lighter": 0,
+        "darker": 2264,
+        "alpha": 0,
+        "peak_delta": 83,
+        "bounds_inclusive": [
+          659,
+          438,
+          821,
+          479
+        ]
+      },
+      {
+        "before": "lambert",
+        "after": "no-casters",
+        "width": 1920,
+        "height": 1080,
+        "changed": 0,
+        "lighter": 0,
+        "darker": 0,
+        "alpha": 0,
+        "peak_delta": 0,
+        "bounds_inclusive": null
+      },
+      {
+        "before": "fog-lambert",
+        "after": "fog-shadow",
+        "width": 1920,
+        "height": 1080,
+        "changed": 5699,
+        "lighter": 0,
+        "darker": 5699,
+        "alpha": 0,
+        "peak_delta": 67,
+        "bounds_inclusive": [
+          659,
+          438,
+          1146,
+          635
+        ]
+      }
+    ]
+  },
+  "editor": {
+    "profile": "dev",
+    "png_sha256": {
+      "original": "21111d77f564c8c55970d3b2f5b9cdcafdc68f56352aed4ad5a8c9bca2af1875",
+      "unlit": "21111d77f564c8c55970d3b2f5b9cdcafdc68f56352aed4ad5a8c9bca2af1875",
+      "lambert": "1af18653322b23188fde1af011466a5dd91b860cb3b65e00033b40e2cd135f10",
+      "shadow": "1d3caedaffbf1861351b7b2eb26923e828fdfe4b476b3fb7ec17ada3c17ffe63",
+      "prefab-only": "8d3c8e540c79ca1d70896093d18849337f892ca15dc583f521fb3253ee567fb3",
+      "no-casters": "1af18653322b23188fde1af011466a5dd91b860cb3b65e00033b40e2cd135f10",
+      "fog-lambert": "3fde332f13406f21618aa7f83ad855e094fa8c7970af47158e1d028875ce0339",
+      "fog-shadow": "d34b9293200152703163a8d87ab3b35a98fba86b4392c8ca1c3ab665885d3109"
+    },
+    "pairs": [
+      {
+        "before": "original",
+        "after": "unlit",
+        "width": 1920,
+        "height": 1080,
+        "changed": 0,
+        "lighter": 0,
+        "darker": 0,
+        "alpha": 0,
+        "peak_delta": 0,
+        "bounds_inclusive": null
+      },
+      {
+        "before": "lambert",
+        "after": "shadow",
+        "width": 1920,
+        "height": 1080,
+        "changed": 5516,
+        "lighter": 0,
+        "darker": 5516,
+        "alpha": 0,
+        "peak_delta": 65,
+        "bounds_inclusive": [
+          658,
+          432,
+          1147,
+          625
+        ]
+      },
+      {
+        "before": "lambert",
+        "after": "prefab-only",
+        "width": 1920,
+        "height": 1080,
+        "changed": 2192,
+        "lighter": 0,
+        "darker": 2192,
+        "alpha": 0,
+        "peak_delta": 65,
+        "bounds_inclusive": [
+          658,
+          432,
+          821,
+          471
+        ]
+      },
+      {
+        "before": "lambert",
+        "after": "no-casters",
+        "width": 1920,
+        "height": 1080,
+        "changed": 0,
+        "lighter": 0,
+        "darker": 0,
+        "alpha": 0,
+        "peak_delta": 0,
+        "bounds_inclusive": null
+      },
+      {
+        "before": "fog-lambert",
+        "after": "fog-shadow",
+        "width": 1920,
+        "height": 1080,
+        "changed": 5516,
+        "lighter": 0,
+        "darker": 5516,
+        "alpha": 0,
+        "peak_delta": 47,
+        "bounds_inclusive": [
+          658,
+          432,
+          1147,
+          625
+        ]
+      }
+    ]
+  },
+  "editor_gpu_tests": {
+    "passed": 5,
+    "failed": 0,
+    "fog_shadow_static_px": 512,
+    "fog_shadow_skinned_px": 448,
+    "fog_control_pixels_each": 2560,
+    "budget_first_bytes": 2272,
+    "budget_replacement_bytes": 10608
+  }
+}

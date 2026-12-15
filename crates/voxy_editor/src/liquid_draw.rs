@@ -156,7 +156,8 @@ mod gpu_tests {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut renderer =
             voxy_render::SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
-        pollster::block_on(renderer.reload_shader(&device, include_str!("material.wgsl"))).unwrap();
+        pollster::block_on(renderer.reload_shader(&device, voxy_render::LAMBERT_SCENE_SHADER))
+            .unwrap();
         let texture = renderer
             .upload_texture(&device, &queue, 1, 1, &[255; 4])
             .unwrap();

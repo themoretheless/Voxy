@@ -69,3 +69,34 @@ pub(crate) fn sampler_binding_type(device: &wgpu::Device) -> wgpu::SamplerBindin
         wgpu::SamplerBindingType::NonFiltering
     }
 }
+
+#[cfg(test)]
+pub(crate) fn assert_glsl_shadow_fragment(shader: &str) {
+    use naga::{back::glsl, proc::BoundsCheckPolicies, valid};
+    let module = naga::front::wgsl::parse_str(shader).unwrap();
+    let info = valid::Validator::new(valid::ValidationFlags::all(), valid::Capabilities::all())
+        .validate(&module)
+        .unwrap();
+    let options = glsl::Options {
+        version: glsl::Version::new_gles(300),
+        ..Default::default()
+    };
+    let pipeline = glsl::PipelineOptions {
+        shader_stage: naga::ShaderStage::Fragment,
+        entry_point: "fs_main".into(),
+        multiview: None,
+    };
+    let mut output = String::new();
+    glsl::Writer::new(
+        &mut output,
+        &module,
+        &info,
+        &options,
+        &pipeline,
+        BoundsCheckPolicies::default(),
+    )
+    .unwrap()
+    .write()
+    .unwrap();
+    assert!(output.contains("sampler2DShadow"));
+}

@@ -43,6 +43,7 @@ fn source() -> (Vec<ImportedNode>, Vec<ImageAsset>) {
         },
         use_mips: true,
         geometry_key: Some((9, 3)),
+        material: "bark".into(),
     };
     let mut child = node.clone();
     child.name = "child".into();
@@ -140,6 +141,9 @@ fn invalid_hierarchy_transform_source_and_aggregate_limits_reject_without_live_c
     r.nodes[0].sampling.mip = Some(255);
     cases.push(r);
     let mut r = original.clone();
+    r.nodes[0].material = "bad/key".into();
+    cases.push(r);
+    let mut r = original.clone();
     r.version = 0;
     cases.push(r);
     let mut r = original.clone();
@@ -181,4 +185,38 @@ fn invalid_hierarchy_transform_source_and_aggregate_limits_reject_without_live_c
         .prepare(limits)
         .unwrap();
     assert!(empty.nodes.is_empty() && empty.images.is_empty());
+}
+
+#[test]
+fn legacy_node_checkpoint_without_material_restores_default_key() {
+    let limits = NodeCheckpointLimits::default();
+    let (nodes, images) = source();
+    let checkpoint = ImportedNodesCheckpoint::capture(&nodes, &images, limits).unwrap();
+    let mut value: serde_json::Value =
+        serde_json::from_str(&checkpoint.to_json(limits.max_bytes).unwrap()).unwrap();
+    for node in value["nodes"].as_array_mut().unwrap() {
+        node.as_object_mut().unwrap().remove("material");
+    }
+    let json = serde_json::to_string(&value).unwrap();
+    let restored = ImportedNodesCheckpoint::from_json(&json, limits.max_bytes)
+        .unwrap()
+        .prepare(limits)
+        .unwrap();
+    assert!(
+        restored
+            .nodes
+            .iter()
+            .all(|node| node.material == voxy_model::DEFAULT_MATERIAL_KEY)
+    );
+    let upgraded =
+        ImportedNodesCheckpoint::capture(&restored.nodes, &restored.images, limits).unwrap();
+    let upgraded_value: serde_json::Value =
+        serde_json::from_str(&upgraded.to_json(limits.max_bytes).unwrap()).unwrap();
+    assert!(
+        upgraded_value["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|node| node["material"] == voxy_model::DEFAULT_MATERIAL_KEY)
+    );
 }

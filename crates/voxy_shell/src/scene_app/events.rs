@@ -42,6 +42,8 @@ impl SceneApp {
                 aspect,
                 object_world,
             })
+        } else if self.rush.is_none() {
+            framing::cube_camera(aspect)
         } else {
             perspective_camera(Vec3::new(3.0, 2.0, 4.0), Vec3::ZERO, aspect, 100.0)
         }

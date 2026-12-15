@@ -1,0 +1,137 @@
+--- a/crates/voxy_render/src/scene_fog.rs
++++ b/crates/voxy_render/src/scene_fog.rs
+@@ -38,4 +38,5 @@
+
+ use crate::{
++    DropletExtinctionPass, DropletExtinctionFrame,
+     DirectionalScatteringOptions, DropletExtinctionSceneInput, ExtinctionGridView,
+     ProcessedColorTarget, RendererError, SceneCamera, SceneDraw, SceneRenderer, SceneView,
+@@ -106,5 +107,5 @@
+     pub grid: ExtinctionGridView<'a>,
+     pub scattering: Option<DirectionalScatteringOptions>,
+-    pub shadow_transport: Option<&'a FogTransport>,
++    pub shadow_transport: Option<&'a DropletExtinctionPass>,
+ }
+
+@@ -112,5 +113,5 @@
+ pub struct SceneFogPass {
+     renderer: SceneRenderer,
+-    transport: FogTransport,
++    transport: DropletExtinctionPass,
+     display: TextureBlit,
+     depth_resolve: Option<wgpu::RenderPipeline>,
+@@ -135,5 +136,5 @@
+         Ok(Self {
+             renderer,
+-            transport: FogTransport::create(device, None, None)
++            transport: DropletExtinctionPass::new(device)
+                 .await
+                 .map_err(error)?,
+@@ -229,5 +230,5 @@
+         targets: &FogTargets,
+         view: FogView<'_>,
+-    ) -> Result<FogFrame, RendererError> {
++    ) -> Result<DropletExtinctionFrame, RendererError> {
+         let [width, height] = targets.size();
+         if view.region[2..] != [width, height] || view.draws.iter().any(|d| d.overlay) {
+@@ -263,24 +264,32 @@
+         }
+         let limit = device.limits().max_storage_buffer_binding_size as usize;
+-        let input = DropletExtinctionSceneInput::for_display(
+-            view.grid,
+-            view.camera,
+-            [width, height],
+-            view.scattering,
+-            limit,
+-            MAX_CELL_VISITS,
+-        )
+-        .map_err(error)?;
+-        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
++        let mut input =
++            DropletExtinctionSceneInput::new(view.grid, view.camera, width, height, limit)
++                .map_err(error)?;
++        if let Some(scattering) = view.scattering {
++            input = input
++                .with_directional_scattering(scattering, limit, MAX_CELL_VISITS)
++                .map_err(error)?;
++        }
+         let frame = view
+             .shadow_transport
+             .unwrap_or(&self.transport)
+-            .encode(encoder, &input, targets);
+-        if let Some(e) = scope.pop().await {
+-            return Err(error(e));
+-        }
+-        let frame = frame.map_err(error)?;
++            .prepare(
++                &input,
++                targets.color.texture(),
++                targets.depth.texture(),
++                MAX_OUTPUT_BYTES,
++            )
++            .await
++            .map_err(error)?;
++        frame.encode(encoder).await.map_err(error)?;
+         self.display
+-            .encode_viewport(device, encoder, frame.output.view(), output, view.region)
++            .encode_viewport(
++                device,
++                encoder,
++                &frame.output().create_view(&Default::default()),
++                output,
++                view.region,
++            )
+             .map_err(RendererError::Scene)?;
+         Ok(frame)
+--- a/crates/voxy_render/src/droplet_extinction.rs
++++ b/crates/voxy_render/src/droplet_extinction.rs
+@@ -421,5 +421,48 @@
+         max_bytes: usize,
+     ) -> Result<Self, ComputeError> {
+-        Self::pack(grid, camera, width, height, max_bytes, true)
++        let count = (width as usize)
++            .checked_mul(height as usize)
++            .ok_or(ComputeError::InvalidBuffer)?;
++        let size = count
++            .checked_mul(48)
++            .and_then(|n| {
++                grid.extinction_m_inverse
++                    .len()
++                    .checked_mul(4)
++                    .and_then(|g| n.checked_add(g))
++            })
++            .and_then(|n| n.checked_add(136))
++            .ok_or(ComputeError::InvalidBuffer)?;
++        if count == 0 || size > max_bytes || size / 4 > u32::MAX as usize {
++            return Err(ComputeError::InvalidBuffer);
++        }
++        let inverse = camera
++            .view_projection()
++            .map_err(|_| ComputeError::InvalidBuffer)?
++            .inverse();
++        if !inverse.is_finite() {
++            return Err(ComputeError::InvalidBuffer);
++        }
++        let packed = DropletExtinctionCompositeInput::new(
++            grid,
++            &vec![([0.; 3], [0.; 3]); count],
++            &vec![[0.; 4]; count],
++            max_bytes - 88,
++        )?;
++        let mut words = packed.words;
++        let color_offset = packed.rays.words.len();
++        words.extend(inverse.to_cols_array().map(f32::to_bits));
++        words.extend(camera.eye.to_array().map(f32::to_bits));
++        words.push(match camera.projection {
++            crate::SceneProjection::Perspective { .. } => 0,
++            crate::SceneProjection::Orthographic { .. } => 1,
++        });
++        words.extend([width, height]);
++        Ok(Self {
++            words,
++            pixels: count,
++            color_offset,
++            size: [width, height],
++        })
+     }
+

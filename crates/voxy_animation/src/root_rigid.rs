@@ -110,7 +110,7 @@ fn power(
     }
     Ok(result)
 }
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Curve {
     translation: Arc<RootCurve>,
     rotation: RootRotationCurve,
@@ -124,6 +124,15 @@ struct Curve {
 #[derive(Clone, Debug)]
 pub struct RootRigidCurve(Arc<Curve>);
 impl RootRigidCurve {
+    // Retain one copy of the immutable channel data. Only the cheap curve
+    // header changes when an owner requests a portable receipt.
+    pub(crate) fn with_arc_math(mut self, math: crate::root_rotation::ArcMath) -> Self {
+        if math != crate::root_rotation::ArcMath::Native {
+            Arc::make_mut(&mut self.0).rotation.set_arc_math(math);
+        }
+        self
+    }
+
     pub(crate) fn asset_checkpoint_words(&self) -> [u64; 8] {
         // Links are reconstructed by the clip's own motion/rotation cache APIs;
         // all coefficient words are verified by those two source receipts.

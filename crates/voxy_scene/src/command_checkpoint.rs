@@ -61,6 +61,7 @@ enum SavedCommand {
     Spawn(Option<SavedNode>, TransformBits),
     SetLocal(SavedNode, TransformBits),
     SetActive(SavedNode, bool),
+    Activity(Vec<(SavedNode, bool)>),
     Reparent(SavedNode, Option<SavedNode>),
     Remove(SavedNode),
     Name(SavedNode, String),
@@ -78,6 +79,10 @@ pub struct SceneCommandsCheckpoint {
     spawned: Vec<(usize, SavedNode)>,
 }
 impl SceneCommandsCheckpoint {
+    pub(crate) const fn capacity(&self) -> usize {
+        self.capacity
+    }
+
     fn validate(
         &self,
         max_commands: usize,
@@ -88,9 +93,24 @@ impl SceneCommandsCheckpoint {
                 "unsupported version".into(),
             ));
         }
-        if self.commands.len() > max_commands
+        let mut used = 0_usize;
+        for cmd in &self.commands {
+            let cost = match cmd {
+                SavedCommand::Activity(changes) => changes.len(),
+                _ => 1,
+            };
+            if cost == 0 {
+                return Err(CommandCheckpointError::Invalid(
+                    "empty activity group".into(),
+                ));
+            }
+            used = used
+                .checked_add(cost)
+                .ok_or(CommandCheckpointError::Capacity)?;
+        }
+        if used > max_commands
             || self.spawned.len() > max_commands
-            || self.commands.len() > self.capacity
+            || used > self.capacity
             || self.spawned.len() > self.capacity
         {
             return Err(CommandCheckpointError::Capacity);
@@ -180,6 +200,12 @@ impl SceneCommands {
                 Queued::Scene(SceneCommand::SetActive(owner, active)) => {
                     SavedCommand::SetActive(node(*owner)?, *active)
                 }
+                Queued::Activity(changes) => SavedCommand::Activity(
+                    changes
+                        .iter()
+                        .map(|&(owner, active)| Ok((node(owner)?, active)))
+                        .collect::<Result<_, CommandCheckpointError>>()?,
+                ),
                 Queued::Scene(SceneCommand::Reparent(owner, parent)) => {
                     SavedCommand::Reparent(node(*owner)?, parent.map(&mut node).transpose()?)
                 }
@@ -275,6 +301,12 @@ impl SceneCommands {
                 SavedCommand::SetActive(owner, active) => {
                     Queued::Scene(SceneCommand::SetActive(node(owner)?, *active))
                 }
+                SavedCommand::Activity(changes) => Queued::Activity(
+                    changes
+                        .iter()
+                        .map(|(owner, active)| Ok((node(owner)?, *active)))
+                        .collect::<Result<_, CommandCheckpointError>>()?,
+                ),
                 SavedCommand::Reparent(owner, parent) => Queued::Scene(SceneCommand::Reparent(
                     node(owner)?,
                     parent.as_ref().map(&mut node).transpose()?,
@@ -321,6 +353,64 @@ mod tests {
          {"id":"child","parent":"root","name":"child","active":true,"translation":[0,1,0],"rotation":[0,0,0,1],"scale":[1,1,1],"components":{}}
         ]}"#).unwrap().load(&registry,8).unwrap();
         (registry, scene)
+    }
+    #[test]
+    fn activity_group_counts_targets_and_rejects_stale_owners_after_restore() {
+        let (registry, source) = fixture();
+        let root = source.resolve(&ObjectId("root".into())).unwrap();
+        let child = source.resolve(&ObjectId("child".into())).unwrap();
+        let mut staged = SceneCommands::new(&source.graph, 2);
+        staged
+            .set_active_group(&[(root, false), (child, false)])
+            .unwrap();
+        assert_eq!(
+            staged.push(SceneCommand::SetActive(root, true)),
+            Err(SceneGraphError::Capacity)
+        );
+        let mut short = SceneCommands::new(&source.graph, 1);
+        assert_eq!(short.append(&mut staged), Err(SceneGraphError::Capacity));
+        let mut queue = SceneCommands::new(&source.graph, 2);
+        queue.append(&mut staged).unwrap();
+        staged
+            .set_active_group(&[(child, true), (root, true)])
+            .unwrap();
+        let saved = queue
+            .checkpoint(
+                &source.graph,
+                &registry,
+                |node| source.identity(node).cloned(),
+                4096,
+            )
+            .unwrap();
+        let text = saved.to_json(2, 4096).unwrap();
+        assert!(SceneCommandsCheckpoint::from_json(&text, 1, 4096).is_err());
+        let saved = SceneCommandsCheckpoint::from_json(&text, 2, 4096).unwrap();
+        let (_, mut target) = fixture();
+        let mut restored = SceneCommands::new(&target.graph, 2);
+        restored
+            .restore_checkpoint(
+                &target.graph,
+                &registry,
+                &saved,
+                |id| target.resolve(id),
+                4096,
+            )
+            .unwrap();
+        let root = target.resolve(&ObjectId("root".into())).unwrap();
+        let child = target.resolve(&ObjectId("child".into())).unwrap();
+        assert_eq!(
+            restored.set_active_group(&[(root, false)]),
+            Err(SceneGraphError::Capacity)
+        );
+        target.graph.remove_subtree(child).unwrap();
+        assert_eq!(
+            restored.apply(&mut target.graph).unwrap(),
+            [Err(SceneGraphError::InvalidNode)]
+        );
+        assert!(target.graph.active_self(root).unwrap());
+        restored.set_active_group(&[(root, false)]).unwrap();
+        assert_eq!(restored.apply(&mut target.graph).unwrap(), [Ok(())]);
+        assert!(!target.graph.active_self(root).unwrap());
     }
     #[test]
     fn pending_queue_json_rebind_keeps_order_errors_components_and_spawn_journal() {

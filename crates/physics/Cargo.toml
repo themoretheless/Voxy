@@ -17,6 +17,7 @@ experimental-strand-fraction-reuse = []
 experimental-reusable-query-workers = ["dep:rayon"]
 
 [dependencies]
+libm.workspace = true
 serde.workspace = true
 num-bigint.workspace = true
 num-rational = "0.4"

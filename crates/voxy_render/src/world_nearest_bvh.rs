@@ -15,7 +15,20 @@ fn build(items: &mut [Item], nodes: &mut Vec<[u32; 8]>, depth: u32) -> Result<u3
 // SAH changes scheduling only: every original leaf and its outward bounds remain.
 // Twelve bins on each axis bound construction cost. Degenerate/nonfinite costs
 // and deep partitions use the balanced builder, retaining the GPU stack bound.
-fn sah_partition(items: &mut [Item]) -> Option<usize> {
+fn sah_partition(items: &mut [Item], ranges: [[f64; 2]; 3]) -> Option<usize> {
+    // For two finite boxes every separating axis has the same SAH cost.
+    // The bin search takes the first such axis, lower center first.
+    if items.len() == 2
+        && items
+            .iter()
+            .all(|item| item.bounds.iter().all(|v| v.is_finite()))
+    {
+        let axis = (0..3).find(|&axis| items[0].center[axis] != items[1].center[axis])?;
+        if items[0].center[axis] > items[1].center[axis] {
+            items.swap(0, 1);
+        }
+        return Some(1);
+    }
     const BINS: usize = 12;
     let empty = [
         f64::INFINITY,
@@ -38,14 +51,7 @@ fn sah_partition(items: &mut [Item]) -> Option<usize> {
     let mut best = None;
     let mut best_cost = f64::INFINITY;
     for axis in 0..3 {
-        let lo = items
-            .iter()
-            .map(|v| v.center[axis])
-            .fold(f64::INFINITY, f64::min);
-        let hi = items
-            .iter()
-            .map(|v| v.center[axis])
-            .fold(f64::NEG_INFINITY, f64::max);
+        let [lo, hi] = ranges[axis];
         if !lo.is_finite() || !hi.is_finite() || hi <= lo {
             continue;
         }
@@ -116,8 +122,13 @@ fn build_with_partition(
         f32::NEG_INFINITY,
         f32::NEG_INFINITY,
     ];
+    // Gather centroid ranges during the bounds scan. Both SAH and the
+    // balanced fallback need these same extrema.
+    let mut ranges = [[f64::INFINITY, f64::NEG_INFINITY]; 3];
     for item in items.iter() {
         for axis in 0..3 {
+            ranges[axis][0] = ranges[axis][0].min(item.center[axis]);
+            ranges[axis][1] = ranges[axis][1].max(item.center[axis]);
             bounds[axis] = bounds[axis].min(item.bounds[axis]);
             bounds[axis + 3] = bounds[axis + 3].max(item.bounds[axis + 3]);
         }
@@ -130,29 +141,22 @@ fn build_with_partition(
         node[6] = items[0].slot;
         node[7] = u32::MAX;
     } else {
-        let mut axis = 0;
-        let mut extent = -1.;
-        for candidate in 0..3 {
-            let lo = items
-                .iter()
-                .map(|v| v.center[candidate])
-                .fold(f64::INFINITY, f64::min);
-            let hi = items
-                .iter()
-                .map(|v| v.center[candidate])
-                .fold(f64::NEG_INFINITY, f64::max);
-            if hi - lo > extent {
-                axis = candidate;
-                extent = hi - lo;
-            }
-        }
         let selected = if sah && depth < 24 {
-            sah_partition(items)
+            sah_partition(items, ranges)
         } else {
             None
         };
         let mid = selected.unwrap_or(items.len() / 2);
         if selected.is_none() {
+            let mut axis = 0;
+            let mut extent = -1.;
+            for candidate in 0..3 {
+                let [lo, hi] = ranges[candidate];
+                if hi - lo > extent {
+                    axis = candidate;
+                    extent = hi - lo;
+                }
+            }
             items.select_nth_unstable_by(mid, |a, b| {
                 a.center[axis]
                     .total_cmp(&b.center[axis])
@@ -245,15 +249,81 @@ pub(super) fn pack(meshes: &[ArchiveMeshSource], active: &[u32]) -> Result<Vec<u
     Ok(words)
 }
 
+fn group_count(meshes: &[ArchiveMeshSource], width: usize) -> Option<usize> {
+    meshes.iter().try_fold(0usize, |total, mesh| {
+        let per_instance = (mesh.indices.len() / 3).div_ceil(width);
+        total.checked_add(per_instance.checked_mul(mesh.instances.len())?)
+    })
+}
+
+fn group_layout(groups: usize, instances: usize) -> Option<(usize, usize)> {
+    let nodes = groups.checked_mul(2)?.saturating_sub(1);
+    let words = instances
+        .checked_add(4)?
+        .checked_add(groups.checked_mul(3)?)?
+        .checked_add(nodes.checked_mul(8)?)?;
+    u32::try_from(words).ok()?;
+    Some((nodes, words))
+}
+
+// Limit the optional refinement to 192 MiB for the complete GPU binding.
+// Its two construction phases each use at most twice that in vector payloads.
+pub(super) fn bounded_width(
+    meshes: &[ArchiveMeshSource],
+    materials: usize,
+    preferred: usize,
+    buffer: u64,
+    binding: u64,
+    budget: u64,
+) -> usize {
+    // A configured pool shares space with other jobs and pending retirements.
+    // Preserve the previous reservation in that case.
+    if budget < u64::MAX - 3 {
+        return 8;
+    }
+    let cap = buffer.min(binding).min(192 << 20);
+    let fits = |width| -> Option<bool> {
+        let instances = meshes
+            .iter()
+            .try_fold(0usize, |n, m| n.checked_add(m.instances.len()))?;
+        let groups = group_count(meshes, width)?;
+        let (nodes, words) = group_layout(groups, instances)?;
+        let full = words
+            .checked_add(4)?
+            .checked_add(materials.checked_mul(24)?)?;
+        let build_bytes = groups
+            .checked_mul(size_of::<Item>() + 12)?
+            .checked_add(nodes.checked_mul(32)?)?;
+        Some(full.checked_mul(4)? as u64 <= cap && build_bytes <= 384 << 20)
+    };
+    [2, 4]
+        .into_iter()
+        .find(|&w| w >= preferred && fits(w) == Some(true))
+        .unwrap_or(8)
+}
+
 // Versioned leaf tag: MAX is an entire instance; MAX-1 indexes a descriptor
 // (stable instance, original first primitive, original primitive count). Derived
 // descriptors precede nodes; the node offset and material-table formula stay valid.
 pub(super) fn pack_groups(
     meshes: &[ArchiveMeshSource],
     active: &[u32],
+    width: usize,
 ) -> Result<Vec<u32>, &'static str> {
+    if !matches!(width, 2 | 4 | 8) {
+        return Err("invalid group width");
+    }
+    let groups = group_count(meshes, width).ok_or("group count overflow")?;
+    let (node_count, word_count) =
+        group_layout(groups, active.len()).ok_or("group layout overflow")?;
     let mut items = Vec::new();
+    items
+        .try_reserve_exact(groups)
+        .map_err(|_| "group allocation")?;
     let mut descriptors = Vec::<u32>::new();
+    descriptors
+        .try_reserve_exact(groups * 3)
+        .map_err(|_| "descriptor allocation")?;
     let mut slot = 0usize;
     for mesh in meshes {
         if mesh.indices.len() % 3 != 0 {
@@ -261,8 +331,8 @@ pub(super) fn pack_groups(
         }
         let primitives = mesh.indices.len() / 3;
         for instance in &mesh.instances {
-            for first in (0..primitives).step_by(8) {
-                let count = (primitives - first).min(8);
+            for first in (0..primitives).step_by(width) {
+                let count = (primitives - first).min(width);
                 let mut local = [[f32::INFINITY, f32::NEG_INFINITY]; 3];
                 for &index in &mesh.indices[first * 3..(first + count) * 3] {
                     let vertex = mesh
@@ -299,11 +369,15 @@ pub(super) fn pack_groups(
         return Err("source group owner mismatch");
     }
     let mut nodes = Vec::new();
+    nodes
+        .try_reserve_exact(node_count)
+        .map_err(|_| "node allocation")?;
     let root = if items.is_empty() {
         u32::MAX
     } else {
         build_with_partition(&mut items, &mut nodes, 0, true)?
     };
+    drop(items);
     if nodes.len() >= u32::MAX as usize - 1 {
         return Err("reserved source node tag");
     }
@@ -316,12 +390,16 @@ pub(super) fn pack_groups(
         .checked_add(active.len())
         .and_then(|n| n.checked_add(descriptors.len()))
         .ok_or("group offset overflow")?;
-    let mut words = vec![
+    let mut words = Vec::new();
+    words
+        .try_reserve_exact(word_count)
+        .map_err(|_| "table allocation")?;
+    words.extend([
         u32::try_from(active.len()).map_err(|_| "instance count overflow")?,
         u32::try_from(nodes.len()).map_err(|_| "node count overflow")?,
         u32::try_from(offset).map_err(|_| "node offset overflow")?,
         root,
-    ];
+    ]);
     words.extend_from_slice(active);
     words.extend(descriptors);
     words.extend_from_slice(bytemuck::cast_slice(&nodes));
@@ -414,31 +492,48 @@ mod tests {
         meshes[0].instances[0].world = [[0.; 4]; 4];
         meshes[0].instances[0].world[3][3] = 1.;
         meshes[0].vertices[0].position = [f32::from_bits(1), -f32::from_bits(1), -0.];
-        let words = pack_groups(&meshes, &vec![255; 64]).unwrap();
-        let begin = 4 + 64;
-        let end = words[2] as usize;
-        assert_eq!((end - begin) / 3, 64 * 3);
-        let mut covered = std::collections::BTreeSet::new();
-        for descriptor in words[begin..end].chunks_exact(3) {
-            assert!(descriptor[2] > 0 && descriptor[2] <= 8);
-            for primitive in descriptor[1]..descriptor[1] + descriptor[2] {
-                assert!(covered.insert((descriptor[0], primitive)));
+        for width in [8, 4, 2] {
+            let words = pack_groups(&meshes, &vec![255; 64], width).unwrap();
+            let bytes = ((words.len() + 4 + 24) * 4) as u64;
+            let select =
+                |buffer, binding, budget| bounded_width(&meshes, 1, 2, buffer, binding, budget);
+            assert_eq!(select(bytes, bytes, u64::MAX), width);
+            assert_eq!(select(bytes, bytes, bytes), 8);
+            if width != 8 {
+                assert_eq!(select(bytes - 1, bytes, u64::MAX), width * 2);
+                assert_eq!(select(bytes, bytes - 1, u64::MAX), width * 2);
             }
-        }
-        assert_eq!(
-            covered,
-            (0..64)
-                .flat_map(|slot| (0..17).map(move |p| (slot, p)))
-                .collect()
-        );
-        if let Some(path) = std::env::var_os("VOXY_SOURCE_GROUP_BOUND_DUMP") {
-            let source:Vec<_>=meshes.iter().map(|m|serde_json::json!({"positions":m.vertices.iter().map(|v|v.position.map(f32::to_bits)).collect::<Vec<_>>(),"indices":m.indices,"instances":m.instances.iter().map(|v|v.world.map(|r|r.map(f32::to_bits))).collect::<Vec<_>>()})).collect();
-            std::fs::write(
-                path,
-                serde_json::to_vec(&serde_json::json!({"meshes":source,"hierarchy":words}))
-                    .unwrap(),
-            )
-            .unwrap();
+            assert_eq!(
+                bounded_width(&meshes, usize::MAX, 2, u64::MAX, u64::MAX, u64::MAX),
+                8
+            );
+            let begin = 4 + 64;
+            let end = words[2] as usize;
+            assert_eq!((end - begin) / 3, 64 * 17usize.div_ceil(width));
+            let mut covered = std::collections::BTreeSet::new();
+            for descriptor in words[begin..end].chunks_exact(3) {
+                assert!(descriptor[2] > 0 && descriptor[2] <= width as u32);
+                for primitive in descriptor[1]..descriptor[1] + descriptor[2] {
+                    assert!(covered.insert((descriptor[0], primitive)));
+                }
+            }
+            assert_eq!(
+                covered,
+                (0..64)
+                    .flat_map(|slot| (0..17).map(move |p| (slot, p)))
+                    .collect()
+            );
+            if width == 8
+                && let Some(path) = std::env::var_os("VOXY_SOURCE_GROUP_BOUND_DUMP")
+            {
+                let source:Vec<_>=meshes.iter().map(|m|serde_json::json!({"positions":m.vertices.iter().map(|v|v.position.map(f32::to_bits)).collect::<Vec<_>>(),"indices":m.indices,"instances":m.instances.iter().map(|v|v.world.map(|r|r.map(f32::to_bits))).collect::<Vec<_>>()})).collect();
+                std::fs::write(
+                    path,
+                    serde_json::to_vec(&serde_json::json!({"meshes":source,"hierarchy":words}))
+                        .unwrap(),
+                )
+                .unwrap();
+            }
         }
     }
     #[test]
@@ -502,9 +597,26 @@ mod tests {
         for v in &mut degenerate {
             v.center = [0.; 3];
         }
-        assert!(sah_partition(&mut degenerate).is_none());
+        assert!(sah_partition(&mut degenerate, [[0.; 2]; 3]).is_none());
         // Deep nodes retain median partitioning, keeping a finite stack bound.
         build_with_partition(&mut items(), &mut Vec::new(), 24, true).unwrap();
+    }
+    #[test]
+    fn pair_partition_uses_the_first_separating_axis_and_keeps_degenerate_fallback() {
+        let item = |slot, center| Item {
+            slot,
+            bounds: [0., 0., 0., 1., 1., 1.],
+            center,
+        };
+        let mut items = [item(0, [0., 2., -5.]), item(1, [0., 1., 5.])];
+        let ranges = [[0., 0.], [1., 2.], [-5., 5.]];
+        assert_eq!(sah_partition(&mut items, ranges), Some(1));
+        assert_eq!([items[0].slot, items[1].slot], [1, 0]);
+        items[1].center = items[0].center;
+        assert_eq!(
+            sah_partition(&mut items, [[0., 0.], [1., 1.], [5., 5.]]),
+            None
+        );
     }
     #[test]
     fn invalid_depth_is_an_error_instead_of_a_truncated_tree() {

@@ -1,0 +1,885 @@
+{
+  "command": "python3 tools/benchmark_offscreen.py --player target/debug/voxy_player --reference <qualify> --output <dir> --cycles 10 --pairs 3",
+  "date": "2026-12-14",
+  "frames_per_run": 3600,
+  "mode": "offscreen",
+  "note": "Without a window; presented=0 and display=null. GPU and submission numbers are serial CPU-side intervals on this machine, which was not idle. Not evidence of display frequency. Submission-interval spikes are deterministic across repeats and tie to the 360-frame replay cycle with scene transitions.",
+  "profile_finding": {
+    "conclusion": "Rebuilding and uploading the UI text atlas (RGBA texture plus mesh) dominates CPU time when labels change; deterministic 25-42 ms prepare spikes repeat inside every 360-frame replay cycle. Scene transitions account for only 4 of 13 spikes per cycle.",
+    "next_experiment": "Reuse the UI label texture when the glyph atlas rasterization is unchanged; upload only the mesh, then re-measure the same 3600x3 series.",
+    "samples_in_build_ui_text_draw": 3078,
+    "samples_in_offscreen_submit": 3746,
+    "samples_in_prepare_draws": 3103,
+    "samples_in_upload_ui_label": 2937,
+    "samples_main_thread": 7491,
+    "tool": "/usr/bin/sample, 1 ms interval, main thread"
+  },
+  "raw": {
+    "capture": null,
+    "display": null,
+    "games": {
+      "atelier": {
+        "A": {
+          "max": 11.297583,
+          "p50": 0.53075,
+          "p95": 2.647083,
+          "p99": 5.433167
+        },
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "frames": 3600,
+        "input_sha256": "a76fe1d973007b4556740a0a3765db836bd0273679dbd2536cfc52603473a468",
+        "observations": 45,
+        "package_sha256": "c5fc6c6c6543b44bd80f61604be9046fdac4a3494d34cf0a714f7dd0c2f506e8",
+        "runs": [
+          {
+            "cpu_prepare_and_wait_ms": {
+              "max": 42.818916,
+              "mean": 1.419710501388889,
+              "p50": 0.076959,
+              "p95": 3.235375,
+              "p99": 40.960916
+            },
+            "cpu_submit_ms": {
+              "max": 0.502958,
+              "mean": 0.11344168111111114,
+              "p50": 0.10241600000000001,
+              "p95": 0.171792,
+              "p99": 0.33275
+            },
+            "cpu_update_ms": {
+              "max": 37.850666,
+              "mean": 0.9211447752777778,
+              "p50": 0.504333,
+              "p95": 0.597708,
+              "p99": 36.755791
+            },
+            "elapsed_ms": 8854.557874999999,
+            "gpu_over_budget": 2,
+            "gpu_scene_ms": {
+              "max": 11.297583,
+              "mean": 0.9375785111111105,
+              "p50": 0.53075,
+              "p95": 2.56025,
+              "p99": 5.433167
+            },
+            "name": "A1",
+            "submission_interval_ms": {
+              "max": 80.562875,
+              "mean": 2.459422164444445,
+              "p50": 0.6897500000000001,
+              "p95": 3.900458,
+              "p99": 78.09349999999999
+            },
+            "trace_sha256": "17b7eb0682e48187312be66bda88e4d18376537c9a1f122bda8891366d43bc7f"
+          },
+          {
+            "cpu_prepare_and_wait_ms": {
+              "max": 50.322709,
+              "mean": 1.4374502083333327,
+              "p50": 0.077166,
+              "p95": 2.730083,
+              "p99": 41.25875
+            },
+            "cpu_submit_ms": {
+              "max": 0.453,
+              "mean": 0.1145811855555554,
+              "p50": 0.101917,
+              "p95": 0.179292,
+              "p99": 0.32375
+            },
+            "cpu_update_ms": {
+              "max": 38.22975,
+              "mean": 0.9270565511111104,
+              "p50": 0.50225,
+              "p95": 0.601917,
+              "p99": 37.229959
+            },
+            "elapsed_ms": 8943.453916999999,
+            "gpu_over_budget": 2,
+            "gpu_scene_ms": {
+              "max": 8.583708,
+              "mean": 0.9438544741666651,
+              "p50": 0.532459,
+              "p95": 2.647083,
+              "p99": 5.258292
+            },
+            "name": "A2",
+            "submission_interval_ms": {
+              "max": 88.314083,
+              "mean": 2.4841231250000004,
+              "p50": 0.688542,
+              "p95": 3.397375,
+              "p99": 78.81833300000001
+            },
+            "trace_sha256": "c5237738ba0404a1b23fd8524ab77e0eb56534bd2389ab59aae8cda0e845c5e8"
+          },
+          {
+            "cpu_prepare_and_wait_ms": {
+              "max": 42.646541000000006,
+              "mean": 1.4287274899999995,
+              "p50": 0.076875,
+              "p95": 3.1826250000000003,
+              "p99": 40.823208
+            },
+            "cpu_submit_ms": {
+              "max": 0.453125,
+              "mean": 0.11646646972222213,
+              "p50": 0.104583,
+              "p95": 0.182625,
+              "p99": 0.335833
+            },
+            "cpu_update_ms": {
+              "max": 37.73775,
+              "mean": 0.9225179888888889,
+              "p50": 0.502167,
+              "p95": 0.6045,
+              "p99": 36.877667
+            },
+            "elapsed_ms": 8902.68875,
+            "gpu_over_budget": 6,
+            "gpu_scene_ms": {
+              "max": 13.008375,
+              "mean": 0.932016594722224,
+              "p50": 0.530209,
+              "p95": 2.671833,
+              "p99": 5.751583
+            },
+            "name": "A3",
+            "submission_interval_ms": {
+              "max": 80.66775,
+              "mean": 2.4728021063888894,
+              "p50": 0.688875,
+              "p95": 3.834125,
+              "p99": 78.03325
+            },
+            "trace_sha256": "208e99888ca78c7aa0f2839f94e082dc7d21da71b6c61a8ab458b24fbb750773"
+          }
+        ],
+        "state_sha256": "60e5165d93c46efa1aed18d33bb602c8cbd97125bb6035d04f0057a926553486",
+        "warmup": 360
+      },
+      "river-run": {
+        "A": {
+          "max": 8.023708,
+          "p50": 3.682084,
+          "p95": 5.719041,
+          "p99": 6.366792
+        },
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "frames": 3600,
+        "input_sha256": "8d2b1136937f14cd991afd34bdb3e4d66da1642d7497dd92ff05957d71373e4e",
+        "observations": 45,
+        "package_sha256": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+        "runs": [
+          {
+            "cpu_prepare_and_wait_ms": {
+              "max": 68.529084,
+              "mean": 1.7767544597222245,
+              "p50": 0.739125,
+              "p95": 2.883625,
+              "p99": 41.772208
+            },
+            "cpu_submit_ms": {
+              "max": 0.971792,
+              "mean": 0.36497815194444416,
+              "p50": 0.36666699999999997,
+              "p95": 0.481375,
+              "p99": 0.5682079999999999
+            },
+            "cpu_update_ms": {
+              "max": 40.856125,
+              "mean": 2.675177309166666,
+              "p50": 2.412083,
+              "p95": 3.3148750000000002,
+              "p99": 5.0315840000000005
+            },
+            "elapsed_ms": 17392.105417,
+            "gpu_over_budget": 0,
+            "gpu_scene_ms": {
+              "max": 8.023708,
+              "mean": 3.8092541575000007,
+              "p50": 3.662583,
+              "p95": 5.657166,
+              "p99": 6.312792
+            },
+            "name": "A1",
+            "submission_interval_ms": {
+              "max": 107.769542,
+              "mean": 4.829102349722212,
+              "p50": 3.704625,
+              "p95": 5.6245,
+              "p99": 45.266542
+            },
+            "trace_sha256": "eb0371d9abdbff09afca96dc3287a547beb90f14ac2fceac4100e2507115a79b"
+          },
+          {
+            "cpu_prepare_and_wait_ms": {
+              "max": 68.306917,
+              "mean": 1.9064450058333333,
+              "p50": 0.932666,
+              "p95": 3.144375,
+              "p99": 41.579167
+            },
+            "cpu_submit_ms": {
+              "max": 0.9430000000000001,
+              "mean": 0.36330397499999983,
+              "p50": 0.361917,
+              "p95": 0.472667,
+              "p99": 0.5711660000000001
+            },
+            "cpu_update_ms": {
+              "max": 42.674583000000005,
+              "mean": 2.6315209727777793,
+              "p50": 2.3655,
+              "p95": 3.181416,
+              "p99": 5.026166
+            },
+            "elapsed_ms": 17695.94875,
+            "gpu_over_budget": 0,
+            "gpu_scene_ms": {
+              "max": 7.881875,
+              "mean": 3.916017775277779,
+              "p50": 3.761125,
+              "p95": 5.808417,
+              "p99": 6.443667
+            },
+            "name": "A2",
+            "submission_interval_ms": {
+              "max": 107.277,
+              "mean": 4.9132362386111055,
+              "p50": 3.769333,
+              "p95": 5.826041,
+              "p99": 44.416791999999994
+            },
+            "trace_sha256": "3103ee12e97c5a6528fc9155d6fc100f6607c00deff33f5aa728e455354a3df7"
+          },
+          {
+            "cpu_prepare_and_wait_ms": {
+              "max": 61.747625,
+              "mean": 1.8604891427777777,
+              "p50": 0.9154159999999999,
+              "p95": 3.152459,
+              "p99": 41.348458
+            },
+            "cpu_submit_ms": {
+              "max": 0.8652500000000001,
+              "mean": 0.35682326777777845,
+              "p50": 0.35716600000000004,
+              "p95": 0.458083,
+              "p99": 0.544083
+            },
+            "cpu_update_ms": {
+              "max": 36.550166000000004,
+              "mean": 2.591904838333329,
+              "p50": 2.3548750000000003,
+              "p95": 3.119875,
+              "p99": 5.007000000000001
+            },
+            "elapsed_ms": 17361.686791,
+            "gpu_over_budget": 0,
+            "gpu_scene_ms": {
+              "max": 8.277709,
+              "mean": 3.8454389327777783,
+              "p50": 3.682084,
+              "p95": 5.719041,
+              "p99": 6.366792
+            },
+            "name": "A3",
+            "submission_interval_ms": {
+              "max": 97.9495,
+              "mean": 4.821029988333327,
+              "p50": 3.7085,
+              "p95": 5.742458,
+              "p99": 43.895125
+            },
+            "trace_sha256": "fb148ba723ebc533e0d56a233e2d09541b83a99758027e3d1850f974348ed48b"
+          }
+        ],
+        "state_sha256": "182a33f4532e3afdaf981ed8db31c0f00b5e50f3872d005e39f6f469dae55732",
+        "warmup": 360
+      },
+      "sky-relay": {
+        "A": {
+          "max": 11.884375,
+          "p50": 0.948125,
+          "p95": 3.68325,
+          "p99": 4.710375
+        },
+        "adapter": "Apple M4 Max",
+        "backend": "Metal",
+        "device_type": "IntegratedGpu",
+        "driver": "",
+        "driver_info": "",
+        "frames": 3600,
+        "input_sha256": "ee1aa178ce04fd82d8300451ab60391131b54f0aa1b7af0304a33fce13e89c01",
+        "observations": 45,
+        "package_sha256": "95f7f5bf80163525d87e1cdd9717194a1adf714551ee4951f3726b4315b79e89",
+        "runs": [
+          {
+            "cpu_prepare_and_wait_ms": {
+              "max": 44.061917,
+              "mean": 0.9271316494444443,
+              "p50": 0.144875,
+              "p95": 1.84975,
+              "p99": 24.237208
+            },
+            "cpu_submit_ms": {
+              "max": 0.501417,
+              "mean": 0.13719734249999987,
+              "p50": 0.12387499999999999,
+              "p95": 0.199042,
+              "p99": 0.258959
+            },
+            "cpu_update_ms": {
+              "max": 46.516208000000006,
+              "mean": 1.5205638713888894,
+              "p50": 1.220208,
+              "p95": 1.383875,
+              "p99": 1.535084
+            },
+            "elapsed_ms": 9337.597334,
+            "gpu_over_budget": 5,
+            "gpu_scene_ms": {
+              "max": 11.884375,
+              "mean": 1.4677297491666648,
+              "p50": 0.999458,
+              "p95": 3.494416,
+              "p99": 4.310166
+            },
+            "name": "A1",
+            "submission_interval_ms": {
+              "max": 90.80604100000001,
+              "mean": 2.5930777316666656,
+              "p50": 1.5115,
+              "p95": 3.243125,
+              "p99": 26.129292
+            },
+            "trace_sha256": "9ff5e6e13b58216ddf5f5472fcb1ccc3c1d9a7085b778a62c118136cb4f07050"
+          },
+          {
+            "cpu_prepare_and_wait_ms": {
+              "max": 48.199791999999995,
+              "mean": 0.9618974033333335,
+              "p50": 0.15537499999999999,
+              "p95": 1.734291,
+              "p99": 25.698249999999998
+            },
+            "cpu_submit_ms": {
+              "max": 1.201583,
+              "mean": 0.15218124722222226,
+              "p50": 0.13349999999999998,
+              "p95": 0.24266700000000002,
+              "p99": 0.41266600000000003
+            },
+            "cpu_update_ms": {
+              "max": 51.122084,
+              "mean": 1.599702542499998,
+              "p50": 1.248583,
+              "p95": 1.618125,
+              "p99": 3.0326250000000003
+            },
+            "elapsed_ms": 9801.677375000001,
+            "gpu_over_budget": 1,
+            "gpu_scene_ms": {
+              "max": 9.585125,
+              "mean": 1.4397691286111118,
+              "p50": 0.948125,
+              "p95": 3.68325,
+              "p99": 4.921375
+            },
+            "name": "A2",
+            "submission_interval_ms": {
+              "max": 98.309166,
+              "mean": 2.7224847338888907,
+              "p50": 1.57175,
+              "p95": 3.325458,
+              "p99": 28.204875
+            },
+            "trace_sha256": "c1e855e4fe9ed451d30100e6f6240f9e2dff273d88e538573e69d727658db665"
+          },
+          {
+            "cpu_prepare_and_wait_ms": {
+              "max": 45.647833,
+              "mean": 0.9459322905555556,
+              "p50": 0.146833,
+              "p95": 1.98875,
+              "p99": 24.109333
+            },
+            "cpu_submit_ms": {
+              "max": 0.524042,
+              "mean": 0.14104400972222214,
+              "p50": 0.12575,
+              "p95": 0.210083,
+              "p99": 0.262583
+            },
+            "cpu_update_ms": {
+              "max": 50.599083,
+              "mean": 1.5352943916666677,
+              "p50": 1.231,
+              "p95": 1.405667,
+              "p99": 1.7472500000000002
+            },
+            "elapsed_ms": 9472.379917,
+            "gpu_over_budget": 5,
+            "gpu_scene_ms": {
+              "max": 13.222666,
+              "mean": 1.4174749838888892,
+              "p50": 0.93475,
+              "p95": 3.964375,
+              "p99": 4.710375
+            },
+            "name": "A3",
+            "submission_interval_ms": {
+              "max": 96.45349999999999,
+              "mean": 2.6305279166666686,
+              "p50": 1.5234590000000001,
+              "p95": 3.421334,
+              "p99": 26.006417
+            },
+            "trace_sha256": "b0eb1a26688175e696178726d07b8d5725df15ed04c2273c8400eabb4c78727d"
+          }
+        ],
+        "state_sha256": "6aac62c5cbebd4d56fbe062728c5547be8b6a024cbc1a95fafd22080e10ea04e",
+        "warmup": 360
+      }
+    },
+    "mode": "offscreen",
+    "players_sha256": [
+      "80d6195f96dba0f66078d01d201d8bbefadad88a59b1929c4447c09f944a67f5"
+    ]
+  },
+  "reference": "qualify_desktop.py output /tmp/qualify-desktop-1214",
+  "runs_per_game": 3,
+  "spike_analysis": {
+    "note": "Spikes repeat at identical frames in all three repeats, inside every 360-frame replay cycle. CPU profiling attributes the prepare spikes to build_ui_text_draw/upload_ui_label (text atlas texture and mesh rebuild), not to scene transitions alone.",
+    "per_run": {
+      "atelier": [
+        {
+          "first_positions": [
+            6,
+            16,
+            24,
+            34,
+            42,
+            43,
+            50,
+            60,
+            61,
+            73,
+            74,
+            94
+          ],
+          "max_ms": 80.6,
+          "run": "A1",
+          "spikes_over_20ms": 130
+        },
+        {
+          "first_positions": [
+            6,
+            16,
+            24,
+            34,
+            42,
+            43,
+            50,
+            60,
+            61,
+            73,
+            74,
+            94
+          ],
+          "max_ms": 88.3,
+          "run": "A2",
+          "spikes_over_20ms": 130
+        },
+        {
+          "first_positions": [
+            6,
+            16,
+            24,
+            34,
+            42,
+            43,
+            50,
+            60,
+            61,
+            73,
+            74,
+            94
+          ],
+          "max_ms": 80.7,
+          "run": "A3",
+          "spikes_over_20ms": 130
+        }
+      ],
+      "river-run": [
+        {
+          "first_positions": [
+            124,
+            148,
+            156,
+            157,
+            168,
+            169,
+            484,
+            508,
+            516,
+            517,
+            528,
+            529
+          ],
+          "max_ms": 107.8,
+          "run": "A1",
+          "spikes_over_20ms": 60
+        },
+        {
+          "first_positions": [
+            124,
+            148,
+            156,
+            157,
+            168,
+            169,
+            484,
+            508,
+            516,
+            517,
+            528,
+            529
+          ],
+          "max_ms": 107.3,
+          "run": "A2",
+          "spikes_over_20ms": 60
+        },
+        {
+          "first_positions": [
+            124,
+            148,
+            156,
+            157,
+            168,
+            169,
+            484,
+            508,
+            516,
+            517,
+            528,
+            529
+          ],
+          "max_ms": 97.9,
+          "run": "A3",
+          "spikes_over_20ms": 60
+        }
+      ],
+      "sky-relay": [
+        {
+          "first_positions": [
+            32,
+            88,
+            170,
+            195,
+            200,
+            201,
+            205,
+            206,
+            392,
+            448,
+            530,
+            555
+          ],
+          "max_ms": 90.8,
+          "run": "A1",
+          "spikes_over_20ms": 80
+        },
+        {
+          "first_positions": [
+            32,
+            88,
+            170,
+            195,
+            200,
+            201,
+            205,
+            206,
+            392,
+            448,
+            530,
+            555
+          ],
+          "max_ms": 98.3,
+          "run": "A2",
+          "spikes_over_20ms": 80
+        },
+        {
+          "first_positions": [
+            32,
+            88,
+            170,
+            195,
+            200,
+            201,
+            205,
+            206,
+            392,
+            448,
+            530,
+            555
+          ],
+          "max_ms": 96.5,
+          "run": "A3",
+          "spikes_over_20ms": 80
+        }
+      ]
+    }
+  },
+  "summary": {
+    "atelier": {
+      "cpu_prepare_p99_ms": 40.960916,
+      "cpu_submit_p99_ms": 0.33275,
+      "cpu_update_p99_ms": 36.877667,
+      "elapsed_s": 8.90268875,
+      "frames": 3600,
+      "gpu_max_ms": 13.008375,
+      "gpu_over_budget_frames": 10,
+      "gpu_p50_ms": 0.53075,
+      "gpu_p99_ms": 5.433167,
+      "runs": 3,
+      "submission_interval_max_ms": 88.314083,
+      "submission_interval_p50_ms": 0.688875,
+      "submission_interval_p99_ms": 78.09349999999999,
+      "warmup": 360
+    },
+    "river-run": {
+      "cpu_prepare_p99_ms": 41.579167,
+      "cpu_submit_p99_ms": 0.5682079999999999,
+      "cpu_update_p99_ms": 5.026166,
+      "elapsed_s": 17.392105417,
+      "frames": 3600,
+      "gpu_max_ms": 8.277709,
+      "gpu_over_budget_frames": 0,
+      "gpu_p50_ms": 3.682084,
+      "gpu_p99_ms": 6.366792,
+      "runs": 3,
+      "submission_interval_max_ms": 107.769542,
+      "submission_interval_p50_ms": 3.7085,
+      "submission_interval_p99_ms": 44.416791999999994,
+      "warmup": 360
+    },
+    "sky-relay": {
+      "cpu_prepare_p99_ms": 24.237208,
+      "cpu_submit_p99_ms": 0.262583,
+      "cpu_update_p99_ms": 1.7472500000000002,
+      "elapsed_s": 9.472379917,
+      "frames": 3600,
+      "gpu_max_ms": 13.222666,
+      "gpu_over_budget_frames": 11,
+      "gpu_p50_ms": 0.948125,
+      "gpu_p99_ms": 4.710375,
+      "runs": 3,
+      "submission_interval_max_ms": 98.309166,
+      "submission_interval_p50_ms": 1.5234590000000001,
+      "submission_interval_p99_ms": 26.129292,
+      "warmup": 360
+    }
+  },
+  "ui_label_draw_cache": {
+    "call_statistics": {
+      "duplicate_uploads": 675,
+      "unique_draw_contents": 12,
+      "uploads": 687
+    },
+    "change": "SceneRenderer also caches complete UiTextDraw values (atlas texture and glyph mesh) keyed by an FNV-1a hash of dimensions, mask bytes, glyph placement and label transform; cache hits clone the existing GPU handles instead of creating resources",
+    "date": "2026-12-15",
+    "measurement": {
+      "a_b_pairs": 3,
+      "base_elapsed_ms": [
+        14070.2,
+        32323.3,
+        28509.4
+      ],
+      "base_spikes_over_20ms": [
+        51,
+        281,
+        234
+      ],
+      "median_elapsed_ms": {
+        "base": 28509.4,
+        "delta_percent": -18.8,
+        "new": 23152.3
+      },
+      "new_elapsed_ms": [
+        11878.7,
+        23152.3,
+        24142.8
+      ],
+      "new_spikes_over_20ms": [
+        75,
+        185,
+        178
+      ],
+      "note": "external load drifted strongly during the pairs (runs 11.9-32.3 s), so the median overstates the effect; mechanism saving is about 0.15 s per run (675 hits skip texture and mesh uploads of ~0.2 ms each)",
+      "order": [
+        "base",
+        "new",
+        "new",
+        "base",
+        "base",
+        "new"
+      ],
+      "pairs_favoring_new": "3 of 3",
+      "scenario": "atelier offscreen, 360 warmup + 3600 measured frames, same tape and slot directory"
+    },
+    "verification": "replay observations and slot state identical in all six runs; full workspace tests, fmt and clippy"
+  },
+  "ui_label_optimization": {
+    "change": "voxy_render::ui_overlay::upload_ui_label converts the 512x256 label atlas into RGBA with an explicit Vec fill instead of flat_map().collect()",
+    "date": "2026-12-14",
+    "earlier_measurement_on_quieter_machine": {
+      "base_elapsed_ms": 10930.7,
+      "delta_percent": -34.3,
+      "opt_elapsed_ms": 7186.3
+    },
+    "evidence_before": {
+      "instrumented_calls_atelier_3960_ticks": 687,
+      "main_thread_samples": 7491,
+      "rgba_conversion_ms_per_call_debug": [
+        5.48,
+        6.58
+      ],
+      "rgba_conversion_share": "almost all of each ~6 ms upload",
+      "samples_in_build_ui_text_draw": 3078,
+      "samples_in_upload_ui_label": 2937
+    },
+    "measurement": {
+      "a_b_pairs": 3,
+      "base_elapsed_ms": [
+        22339.6,
+        18423.1,
+        18925.8
+      ],
+      "base_prepare_p99_ms": [
+        92.2,
+        79.2,
+        81.5
+      ],
+      "base_spikes_over_20ms": [
+        177,
+        148,
+        150
+      ],
+      "load_note": "machine had heavy external load (load average about 130) during the pairs, so absolute times exceed the earlier idle series",
+      "median_elapsed_ms": {
+        "base": 18925.8,
+        "delta_percent": -10.2,
+        "opt": 16996.9
+      },
+      "median_prepare_p99_ms": {
+        "base": 81.5,
+        "delta_percent": -33.0,
+        "opt": 54.6
+      },
+      "opt_elapsed_ms": [
+        15032.4,
+        16996.9,
+        17970.6
+      ],
+      "opt_prepare_p99_ms": [
+        48.8,
+        54.6,
+        55.4
+      ],
+      "opt_spikes_over_20ms": [
+        131,
+        140,
+        162
+      ],
+      "order": [
+        "base",
+        "opt",
+        "opt",
+        "base",
+        "base",
+        "opt"
+      ],
+      "pairs_favoring_opt": "3 of 3",
+      "scenario": "atelier offscreen, 360 warmup + 3600 measured frames, same tape and slot directory"
+    },
+    "verification": "same replay and slot hashes, report schema unchanged, full workspace tests, fmt and clippy"
+  },
+  "ui_label_rgba_cache": {
+    "call_statistics": {
+      "atelier_3960_ticks_uploads": 687,
+      "conversion_median_us": 2891,
+      "duplicate_uploads": 675,
+      "mesh_median_us": 72,
+      "texture_median_us": 126,
+      "unique_atlas_contents": 12
+    },
+    "change": "SceneRenderer keeps a bounded 32-entry FIFO cache of converted RGBA label atlases keyed by an FNV-1a hash of dimensions and mask bytes; repeated label layouts reuse the converted buffer",
+    "date": "2026-12-14",
+    "measurement": {
+      "a_b_pairs": 3,
+      "base_elapsed_ms": [
+        7191.6,
+        7118.1,
+        7106.9
+      ],
+      "base_prepare_p99_ms": [
+        27.1,
+        27.2,
+        27.1
+      ],
+      "base_spikes_over_20ms": [
+        40,
+        40,
+        41
+      ],
+      "cache_elapsed_ms": [
+        5460.3,
+        5418.6,
+        5423.9
+      ],
+      "cache_prepare_p99_ms": [
+        14.4,
+        14.5,
+        14.3
+      ],
+      "cache_spikes_over_20ms": [
+        40,
+        40,
+        40
+      ],
+      "median_elapsed_ms": {
+        "base": 7118.1,
+        "cache": 5423.9,
+        "delta_percent": -23.8
+      },
+      "median_prepare_p99_ms": {
+        "base": 27.1,
+        "cache": 14.4,
+        "delta_percent": -46.9
+      },
+      "note": "base is the explicit RGBA conversion without the cache",
+      "order": [
+        "base",
+        "cache",
+        "cache",
+        "base",
+        "base",
+        "cache"
+      ],
+      "pairs_favoring_cache": "3 of 3",
+      "scenario": "atelier offscreen, 360 warmup + 3600 measured frames, same tape and slot directory"
+    },
+    "verification": "replay observations and slot state identical in all six runs; full workspace tests, fmt and clippy"
+  },
+  "warmup_frames": 360
+}

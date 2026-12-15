@@ -102,6 +102,97 @@ fn app(path: &std::path::Path, host: GameHost) -> Result<App, Box<dyn std::error
     app.ui_action_setup = host.ui_actions;
     Ok(app)
 }
+
+#[test]
+fn callbacks_need_a_host_factory_and_a_matching_editor_executable_for_export()
+-> Result<(), Box<dyn std::error::Error>> {
+    fn factory() -> Result<GameHost, Box<dyn std::error::Error>> {
+        host(Log::default(), Arc::new(AtomicBool::new(false)))
+    }
+    let temp = Temp::new();
+    let path = project::create(&temp.0.join("source"), "Rust game")?;
+    let mut editor = app(&path, factory()?)?;
+    assert!(editor.build_label().is_none());
+    editor.build.compiled = Some(editor_build::CompiledHost {
+        factory,
+        revision: blake3::hash(b"another build"),
+    });
+    assert_eq!(editor.build_label(), Some("Build saved game"));
+    editor.start_project_build();
+    editor.finish_project_build();
+    let issue = editor.build.result.as_ref().unwrap().as_ref().unwrap_err();
+    assert!(issue.contains("executable changed"), "{issue}");
+    assert!(!path.with_file_name("game.vpak").exists());
+    assert!(editor.package_run_label().is_none());
+    editor.stop_workers()
+}
+
+#[test]
+fn play_debugger_steps_rust_behavior_without_catchup_or_stuck_controls()
+-> Result<(), Box<dyn std::error::Error>> {
+    let temp = Temp::new();
+    let path = project::create(&temp.0.join("source"), "Step Rust")?;
+    let log = Log::default();
+    let mut editor = app(&path, host(log.clone(), Arc::new(AtomicBool::new(false)))?)?;
+    assert!(editor.set_play_paused(true).is_err());
+    editor.edit_key(KeyCode::KeyD)?;
+    editor
+        .scene
+        .insert_component(editor.instances[0], MoveConfig { speed: 3. })?;
+    editor.commit_authoring()?;
+    let authoring = editor.authoring_document()?;
+    editor.toggle_play()?;
+    assert!(editor.step_paused_play().is_err());
+    editor.advance_game(0.009)?;
+    editor.game_key(KeyCode::KeyW, ElementState::Pressed)?;
+    assert!(editor.play.player_input.state("move_z").unwrap().held);
+    editor.set_play_paused(true)?;
+    assert!(editor.play_paused);
+    editor.game_key(KeyCode::KeyW, ElementState::Pressed)?;
+    assert!(!editor.play.player_input.state("move_z").unwrap().held);
+    assert!(editor.play.player_input.focused());
+    editor.advance_game(30.)?;
+    assert_eq!(editor.play.simulation_ticks, 0);
+    let start = editor.selected_translation().unwrap()[0];
+    for tick in 1..=4 {
+        editor.step_paused_play()?;
+        editor.advance_game(30.)?;
+        assert_eq!(editor.play.simulation_ticks, tick);
+        let x = editor.selected_translation().unwrap()[0];
+        assert!((x - start - tick as f32 * 0.05).abs() < 1e-6);
+        assert!(editor.capture_profiler_snapshot().play_paused);
+    }
+    editor.play.simulation_time = Instant::now().checked_sub(Duration::from_secs(30)).unwrap();
+    let resume = Instant::now();
+    editor.set_play_paused(false)?;
+    assert!(editor.play.simulation_time >= resume);
+    editor.advance_game(0.008)?;
+    assert_eq!(editor.play.simulation_ticks, 5);
+    assert_eq!(
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter(|(name, _)| *name == "fixed")
+            .count(),
+        5
+    );
+    editor.set_play_paused(true)?;
+    editor.toggle_play()?;
+    assert!(!editor.play_paused);
+    assert_eq!(editor.authoring_document()?, authoring);
+    editor.toggle_play()?;
+    editor.advance_game(1. / 60.)?;
+    assert_eq!(editor.play.simulation_ticks, 1);
+    editor.standalone = true;
+    assert!(editor.set_play_paused(true).is_err());
+    editor.standalone = false;
+    editor.replay_viewport = Some([1280, 720]);
+    assert!(editor.set_play_paused(true).is_err());
+    editor.replay_viewport = None;
+    editor.toggle_play()?;
+    editor.stop_workers()
+}
+
 #[test]
 fn host_behaviors_run_identically_in_repeated_play_standalone_build_and_package()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -659,7 +750,7 @@ fn stop_discards_pending_commands_input_and_fractional_clock_before_replay()
     assert!(editor.scene.local(runtime).is_err());
     assert_eq!(
         editor.play.player_input.checkpoint(),
-        voxy_gameplay::player_input()?.checkpoint()
+        voxy_gameplay::player_input_with_gamepad()?.checkpoint()
     );
     editor.toggle_play()?;
     editor.advance_game(1. / 240.)?;
@@ -2237,4 +2328,154 @@ fn npc_goal_inspector_edit_save_and_undo() -> Result<(), Box<dyn std::error::Err
     reopened.edit_key(KeyCode::KeyZ)?;
     assert_eq!(reopened.authoring_document()?, edited);
     reopened.stop_workers()
+}
+
+fn configure_polygon_navmesh_scene(
+    editor: &mut App,
+) -> Result<(ObjectId, ObjectId, ObjectId), Box<dyn std::error::Error>> {
+    for _ in 0..5 {
+        editor.edit_key(KeyCode::KeyD)?;
+    }
+    let [npc, floor, polygon_a, polygon_b, link] = editor.instances[..] else {
+        return Err("unexpected test scene".into());
+    };
+    for (node, translation) in [
+        (npc, glam::Vec3::new(0.25, 0.1, 0.25)),
+        (floor, glam::Vec3::new(0.75, -0.2, 0.25)),
+        (polygon_a, glam::Vec3::ZERO),
+        (polygon_b, glam::Vec3::ZERO),
+        (link, glam::Vec3::ZERO),
+    ] {
+        editor.scene.set_local(
+            node,
+            Transform {
+                translation,
+                ..Default::default()
+            },
+        )?;
+    }
+    editor.scene.insert_component(
+        floor,
+        BoxCollider {
+            half_extents: [1.0, 0.2, 0.5],
+        },
+    )?;
+    editor.scene.insert_component(
+        npc,
+        CharacterBody {
+            half_extents: [0.1; 3],
+            speed: 3.,
+            ..Default::default()
+        },
+    )?;
+    editor.scene.insert_component(
+        polygon_a,
+        voxy_gameplay::NavPolygonElement {
+            vertices: vec![
+                [0.0, 0.1, 0.0],
+                [0.5, 0.1, 0.0],
+                [0.5, 0.1, 0.5],
+                [0.0, 0.1, 0.5],
+            ],
+        },
+    )?;
+    editor.scene.insert_component(
+        polygon_b,
+        voxy_gameplay::NavPolygonElement {
+            vertices: vec![
+                [1.0, 0.1, 0.0],
+                [1.5, 0.1, 0.0],
+                [1.5, 0.1, 0.5],
+                [1.0, 0.1, 0.5],
+            ],
+        },
+    )?;
+    editor.scene.insert_component(
+        npc,
+        voxy_gameplay::NpcNavMeshDestination {
+            goal: [1.25, 0.1, 0.25],
+        },
+    )?;
+    let [_, _, polygon_a_id, polygon_b_id, link_id] = &editor.object_ids[..] else {
+        return Err("unexpected test identities".into());
+    };
+    Ok((polygon_a_id.clone(), polygon_b_id.clone(), link_id.clone()))
+}
+
+#[test]
+fn authored_polygon_navmesh_plans_and_replays_after_packaging()
+-> Result<(), Box<dyn std::error::Error>> {
+    let temp = Temp::new();
+    let path = project::create(&temp.0.join("source"), "Polygon navmesh")?;
+    let host = || Ok::<_, Box<dyn std::error::Error>>(GameHost::new(editor_component_registry()?));
+    let mut editor = app(&path, host()?)?;
+    let (polygon_a_id, polygon_b_id, link_id) = configure_polygon_navmesh_scene(&mut editor)?;
+    editor.commit_authoring()?;
+    let blocked = editor.authoring_document()?;
+    let error = editor
+        .toggle_play()
+        .expect_err("disconnected polygon navmesh must reject Play");
+    assert!(error.to_string().contains("Unreachable"), "{error}");
+    assert_eq!(editor.authoring_document()?, blocked);
+    assert!(editor.play.playing.is_none());
+
+    let link_index = editor
+        .object_ids
+        .iter()
+        .position(|id| id == &link_id)
+        .ok_or("missing link object")?;
+    let link = editor.instances[link_index];
+    editor.scene.insert_component(
+        link,
+        voxy_gameplay::NavMeshLinkElement {
+            from: polygon_a_id,
+            to: polygon_b_id,
+            midpoint: [0.75, 0.1, 0.45],
+            cost: 1.0,
+            bidirectional: true,
+        },
+    )?;
+    editor.commit_authoring()?;
+    editor.save_authoring()?;
+    let authored = editor.authoring_document()?;
+    editor.toggle_play()?;
+    let mut trace = Vec::new();
+    for _ in 0..90 {
+        editor.advance_game(1. / 60.)?;
+        trace.push(editor.authoring_document()?);
+    }
+    let npc_id = &authored.objects[0].id;
+    let position = |document: &voxy_scene::SceneDocument| {
+        document
+            .objects
+            .iter()
+            .find(|object| &object.id == npc_id)
+            .unwrap()
+            .translation
+    };
+    assert!(
+        trace.iter().any(|document| position(document)[2] > 0.35),
+        "polygon route did not cross the authored link midpoint"
+    );
+    let end = position(trace.last().unwrap());
+    assert!(
+        (end[0] - 1.25).abs() < 1e-4 && (end[2] - 0.25).abs() < 1e-4,
+        "{end:?}"
+    );
+    editor.toggle_play()?;
+    assert_eq!(editor.authoring_document()?, authored);
+    editor.stop_workers()?;
+
+    let package = temp.0.join("polygon-navigation.vpak");
+    export_project_package_with_host(&path, &package, host()?)?;
+    let replay = |mut game: HeadlessGame| -> Result<(), Box<dyn std::error::Error>> {
+        for expected in &trace {
+            game.advance(1. / 60.)?;
+            assert_eq!(&game.snapshot()?, expected);
+        }
+        game.stop()
+    };
+    replay(HeadlessGame::open_project(&path, host()?)?)?;
+    std::fs::remove_dir_all(path.parent().unwrap())?;
+    replay(HeadlessGame::open_package(&package, host()?)?)
 }

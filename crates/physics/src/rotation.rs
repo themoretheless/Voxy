@@ -54,15 +54,26 @@ pub(crate) fn rotate(q: [f64; 4], v: Vector) -> Vector {
     let second = cross(axis, first);
     std::array::from_fn(|k| v[k] + 2.0 * (q[3] * first[k] + second[k]))
 }
-fn advance(q: [f64; 4], omega: Vector, dt: f64) -> Result<[f64; 4], Error> {
-    let speed = omega[0].hypot(omega[1]).hypot(omega[2]);
+// Checkpoints retain every bit of angular momentum and orientation. Use
+// the same sequence of scaled norms on each host, including subnormal and
+// large inputs where squaring the vector directly would lose information.
+fn norm([x, y, z]: Vector) -> f64 {
+    libm::hypot(libm::hypot(x, y), z)
+}
+
+fn quaternion_norm([x, y, z, w]: [f64; 4]) -> f64 {
+    libm::hypot(norm([x, y, z]), w)
+}
+
+pub(crate) fn advance(q: [f64; 4], omega: Vector, dt: f64) -> Result<[f64; 4], Error> {
+    let speed = norm(omega);
     if !speed.is_finite() {
         return Err(Error::NumericalOverflow);
     }
     if speed == 0.0 {
         return Ok(q);
     }
-    let (sin, cos) = (speed * dt * 0.5).sin_cos();
+    let (sin, cos) = libm::sincos(speed * dt * 0.5);
     let next = multiply(
         [
             omega[0] / speed * sin,
@@ -72,7 +83,7 @@ fn advance(q: [f64; 4], omega: Vector, dt: f64) -> Result<[f64; 4], Error> {
         ],
         q,
     );
-    let norm = next[0].hypot(next[1]).hypot(next[2]).hypot(next[3]);
+    let norm = quaternion_norm(next);
     if !norm.is_finite() || norm == 0.0 {
         return Err(Error::NumericalOverflow);
     }
@@ -84,7 +95,7 @@ pub(crate) fn rotating_arm_integrals(
     omega: [f64; 3],
     dt: f64,
 ) -> Result<([f64; 3], [f64; 3]), Error> {
-    let speed = omega[0].hypot(omega[1]).hypot(omega[2]);
+    let speed = norm(omega);
     if speed == 0. {
         return Ok((arm.map(|r| r * dt), arm.map(|r| (r * (dt * 0.5)) * dt)));
     }
@@ -101,11 +112,12 @@ pub(crate) fn rotating_arm_integrals(
             x * (1. / 3. + z * (-1. / 30. + z * (1. / 840. - z / 45360.))),
         )
     } else {
-        let (sin, cos) = x.sin_cos();
-        let half = (x * 0.5).sin() / (x * 0.5);
+        let (sin, cos) = libm::sincos(x);
+        let sine_half = libm::sin(x * 0.5);
+        let half = sine_half / (x * 0.5);
         (
             sin / x,
-            2. * (x * 0.5).sin().powi(2) / x,
+            2. * sine_half.powi(2) / x,
             sin / x - 0.5 * half * half,
             (sin / x - cos) / x,
         )
@@ -289,14 +301,12 @@ impl ArcTorque {
         self.validate()?;
         let (mut maximum, mut integral) = self.polynomial.envelopes(duration)?;
         if let Some(r) = self.rotating {
-            let norm = |v: Vector| v[0].hypot(v[1]).hypot(v[2]);
             let radius = norm(r.arm);
             maximum += radius * (norm(r.force) + norm(r.rate) * duration);
             integral +=
                 radius * (norm(r.force) * duration + (norm(r.rate) * (duration * 0.5)) * duration);
         }
         if let Some(m) = self.material {
-            let norm = |v: Vector| v[0].hypot(v[1]).hypot(v[2]);
             for j in 0..3 {
                 maximum += norm(m.moment.columns[j]) + norm(m.moment.rate_columns[j]) * duration;
                 integral += norm(m.moment.columns[j]) * duration
@@ -470,7 +480,6 @@ impl TorquePolynomial {
         if !duration.is_finite() || duration < 0. {
             return Err(Error::InvalidInput);
         }
-        let norm = |v: [f64; 3]| v[0].hypot(v[1]).hypot(v[2]);
         let base = norm(self.value);
         let rate = norm(self.rate);
         let acceleration = norm(self.acceleration);
@@ -506,10 +515,7 @@ impl Spin {
         self.inertia[0] == self.inertia[1] && self.inertia[1] == self.inertia[2]
     }
     fn validate(self) -> Result<(), Error> {
-        let norm = self.orientation[0]
-            .hypot(self.orientation[1])
-            .hypot(self.orientation[2])
-            .hypot(self.orientation[3]);
+        let norm = quaternion_norm(self.orientation);
         if self
             .orientation
             .iter()
@@ -727,8 +733,7 @@ impl Spin {
                 let momentum: Vector =
                     std::array::from_fn(|k| self.angular_momentum[k] + impulse[k]);
                 let delta: Vector = std::array::from_fn(|k| momentum[k] - half.angular_momentum[k]);
-                difference =
-                    difference.max((inverse_min * dt) * delta[0].hypot(delta[1]).hypot(delta[2]));
+                difference = difference.max((inverse_min * dt) * norm(delta));
                 half.angular_momentum = momentum;
             }
             half.orientation = next;

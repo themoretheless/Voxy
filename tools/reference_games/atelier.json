@@ -1,0 +1,150 @@
+{
+  "version": 1,
+  "viewport": [
+    960,
+    540
+  ],
+  "ticks": 111,
+  "events": [
+    {
+      "tick": 6,
+      "action": {
+        "click": [
+          478,
+          493
+        ]
+      }
+    },
+    {
+      "tick": 16,
+      "action": {
+        "click": [
+          790,
+          34
+        ]
+      }
+    },
+    {
+      "tick": 24,
+      "action": {
+        "click": [
+          625,
+          493
+        ]
+      }
+    },
+    {
+      "tick": 34,
+      "action": {
+        "click": [
+          320,
+          493
+        ]
+      }
+    },
+    {
+      "tick": 42,
+      "action": {
+        "click": [
+          60,
+          30
+        ]
+      }
+    },
+    {
+      "tick": 50,
+      "action": {
+        "click": [
+          625,
+          493
+        ]
+      }
+    },
+    {
+      "tick": 60,
+      "action": {
+        "click": [
+          60,
+          30
+        ]
+      }
+    },
+    {
+      "tick": 67,
+      "action": {
+        "press": "Tab"
+      }
+    },
+    {
+      "tick": 68,
+      "action": {
+        "release": "Tab"
+      }
+    },
+    {
+      "tick": 72,
+      "action": {
+        "press": "Enter"
+      }
+    },
+    {
+      "tick": 73,
+      "action": {
+        "release": "Enter"
+      }
+    },
+    {
+      "tick": 82,
+      "action": {
+        "press": "Tab"
+      }
+    },
+    {
+      "tick": 83,
+      "action": {
+        "release": "Tab"
+      }
+    },
+    {
+      "tick": 91,
+      "action": {
+        "press": "Space"
+      }
+    },
+    {
+      "tick": 94,
+      "action": {
+        "release": "Space"
+      }
+    }
+  ],
+  "samples": [
+    0,
+    1,
+    6,
+    7,
+    17,
+    25,
+    35,
+    42,
+    43,
+    51,
+    60,
+    61,
+    69,
+    73,
+    74,
+    84,
+    92,
+    95
+  ],
+  "watch": [
+    "turntable",
+    "pendant-lamp",
+    "jade-loop",
+    "copper-loop",
+    "pearl-loop",
+    "ui-welcome-banner",
+    "closeup-turntable"
+  ]
+}

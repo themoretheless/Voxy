@@ -7,7 +7,14 @@ const MAX_DEPTH: usize = 6;
 
 #[must_use]
 pub fn infer_tool_domain(name: &str) -> &'static str {
-    if name.starts_with("project_") {
+    if ["scene_ui_", "play_ui_", "editor_ui_"]
+        .iter()
+        .any(|prefix| name.starts_with(prefix))
+    {
+        "ui"
+    } else if name.starts_with("world_") {
+        "world"
+    } else if name.starts_with("project_") {
         "project"
     } else if name.starts_with("asset_") {
         "assets"

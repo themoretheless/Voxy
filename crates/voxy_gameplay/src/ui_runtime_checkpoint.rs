@@ -17,6 +17,8 @@ pub struct SceneUiCheckpoint {
     focus: Focus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_focus: Option<u64>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    keyboard_navigation: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -36,9 +38,34 @@ struct Element {
     text_input: Option<crate::UiTextInput>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    layout: Option<Layout>,
     rect: [u32; 4],
     clip: Option<[u32; 4]>,
     enabled: bool,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Layout {
+    alignment: crate::UiTextAlignment,
+    scroll: Option<crate::UiScroll>,
+    selected: Option<bool>,
+}
+impl Layout {
+    fn capture(element: &crate::UiElementSnapshot) -> Option<Self> {
+        let layout = Self {
+            alignment: crate::UiTextAlignment {
+                align: element.text_align,
+                vertical: element.text_valign,
+            },
+            scroll: element.scrollable.then_some(crate::UiScroll {
+                offset: element.scroll,
+                zoom: element.zoom,
+            }),
+            selected: element.selected,
+        };
+        (layout != Self::default()).then_some(layout)
+    }
 }
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn is_zero_bits(value: &u32) -> bool {
@@ -88,6 +115,7 @@ impl SceneUiRuntime {
                 checked: value.is_some_and(|state| state.checked),
                 accessibility: element.accessibility.clone(),
                 text_input: element.text_input.clone(),
+                layout: Layout::capture(element),
                 text: self
                     .text_inputs
                     .get(&element.owner)
@@ -119,6 +147,7 @@ impl SceneUiRuntime {
                 held: focus.held,
             },
             text_focus,
+            keyboard_navigation: self.keyboard_navigation,
         };
         saved.to_json(max_bytes)?;
         Ok(saved)
@@ -316,6 +345,10 @@ impl SceneUiCheckpoint {
                     order.push(id);
                 }
             }
+            let layout = saved.layout.unwrap_or_default();
+            if layout.scroll.is_some_and(|scroll| !scroll.valid()) {
+                return Err("invalid UI checkpoint scroll".into());
+            }
             elements.push(crate::UiElementSnapshot {
                 owner,
                 descriptor: saved.descriptor.clone(),
@@ -325,9 +358,15 @@ impl SceneUiCheckpoint {
                     .map(|_| (f32::from_bits(saved.value), saved.checked)),
                 accessibility: saved.accessibility.clone(),
                 text_input: saved.text_input.clone(),
+                text_align: layout.alignment.align,
+                text_valign: layout.alignment.vertical,
                 rect,
                 clip,
+                scroll: layout.scroll.map_or([0.0; 2], |s| s.offset),
+                zoom: layout.scroll.map_or(1.0, |s| s.zoom),
+                scrollable: layout.scroll.is_some(),
                 enabled: saved.enabled,
+                selected: layout.selected,
             });
         }
         runtime.text_focus = self.text_focus.and_then(|id| {
@@ -352,6 +391,7 @@ impl SceneUiCheckpoint {
         .prepare(self.capacity)?;
         runtime.next = self.next;
         runtime.snapshot = viewport.map(|viewport| SceneUiSnapshot { viewport, elements });
+        runtime.keyboard_navigation = self.keyboard_navigation;
         Ok(runtime)
     }
 }
@@ -381,11 +421,14 @@ impl SceneUiSnapshot {
                         .ok_or("UI snapshot identity overflow")?,
                     owner: identify(element.owner).ok_or("unidentified accepted UI owner")?,
                     descriptor: element.descriptor.clone(),
-                    control: None,
-                    value: 0,
-                    checked: false,
+                    control: element.control,
+                    value: element
+                        .control_state
+                        .map_or(0, |(value, _)| value.to_bits()),
+                    checked: element.control_state.is_some_and(|(_, checked)| checked),
                     accessibility: element.accessibility.clone(),
                     text_input: element.text_input.clone(),
+                    layout: Layout::capture(element),
                     text: None,
                     rect: element.rect.map(f32::to_bits),
                     clip: element.clip.map(|c| c.map(f32::to_bits)),
@@ -404,6 +447,7 @@ impl SceneUiSnapshot {
                 viewport: Some(self.viewport.map(f32::to_bits)),
                 elements,
                 text_focus: None,
+                keyboard_navigation: false,
                 pointer: Pointer {
                     position: None,
                     captured: None,
@@ -506,6 +550,63 @@ mod tests {
     use voxy_scene::Transform;
 
     #[test]
+    fn historical_layout_preserves_controls_alignment_selection_and_scroll() {
+        let mut graph = SceneGraph::new(1);
+        let owner = graph.spawn(None, Transform::default()).unwrap();
+        graph
+            .insert_component(owner, element(Some("next")))
+            .unwrap();
+        graph
+            .insert_component(
+                owner,
+                crate::UiTextAlignment {
+                    align: crate::UiTextAlign::Center,
+                    vertical: crate::UiTextVAlign::Bottom,
+                },
+            )
+            .unwrap();
+        graph
+            .insert_component(
+                owner,
+                crate::UiScroll {
+                    offset: [1.5, 2.5],
+                    zoom: 1.5,
+                },
+            )
+            .unwrap();
+        graph
+            .insert_component(owner, crate::UiControl::checkbox(true))
+            .unwrap();
+        let mut runtime = SceneUiRuntime::new(4);
+        runtime.refresh(&graph, [960., 540.]).unwrap();
+        let identify = |_| Some(ObjectId("button".into()));
+        let resolve = |_: &ObjectId| Some(owner);
+        let mut snapshot = runtime.snapshot().unwrap().clone();
+        let saved = runtime.checkpoint(identify, 65536).unwrap();
+        let json = saved.to_json(65536).unwrap();
+        let mut loaded = SceneUiCheckpoint::from_json(&json, 65536).unwrap();
+        graph
+            .remove_component::<crate::UiTextAlignment>(owner)
+            .unwrap();
+        graph.remove_component::<crate::UiScroll>(owner).unwrap();
+        graph.remove_component::<crate::UiControl>(owner).unwrap();
+        let restored = loaded.prepare(&graph, resolve, 4, 65536).unwrap();
+        assert_eq!(restored.snapshot(), Some(&snapshot));
+        loaded.elements[0]
+            .layout
+            .as_mut()
+            .unwrap()
+            .scroll
+            .as_mut()
+            .unwrap()
+            .zoom = 0.;
+        assert!(loaded.prepare(&graph, resolve, 4, 65536).is_err());
+        snapshot.elements[0].selected = Some(false);
+        let saved = snapshot.checkpoint(identify, 65536).unwrap();
+        assert_eq!(saved.prepare(&graph, resolve, 4, 65536).unwrap(), snapshot);
+    }
+
+    #[test]
     fn immutable_layout_keeps_painter_order_text_and_old_descriptors_with_fresh_handles() {
         let mut source = SceneGraph::new(4);
         let mut originals = Vec::new();
@@ -577,6 +678,33 @@ mod tests {
         bad["layout"]["elements"][0]["id"] = serde_json::json!(9);
         let bad = SceneUiSnapshotCheckpoint::from_json(&bad.to_string(), 100000).unwrap();
         assert!(bad.prepare(&target, resolve, 4, 100000).is_err());
+    }
+
+    #[test]
+    fn checkpoint_preserves_navigation_mode() {
+        let mut source = SceneGraph::new(1);
+        let owner = source.spawn(None, Transform::default()).unwrap();
+        source
+            .insert_component(owner, element(Some("button")))
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&source, [100.0; 2]).unwrap();
+        assert!(ui.focus_owner(owner));
+        ui.toggle_keyboard_navigation();
+        assert!(ui.keyboard_navigation_active());
+        let id = ObjectId("button".into());
+        let saved = ui
+            .checkpoint(|node| (node == owner).then(|| id.clone()), 65536)
+            .unwrap();
+        let mut target = SceneGraph::new(2);
+        let fresh = target.spawn(None, Transform::default()).unwrap();
+        target
+            .insert_component(fresh, element(Some("button")))
+            .unwrap();
+        let restored = saved
+            .prepare(&target, |key| (key == &id).then_some(fresh), 1, 65536)
+            .unwrap();
+        assert!(restored.keyboard_navigation_active());
     }
 
     #[test]

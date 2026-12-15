@@ -12,7 +12,27 @@ impl App {
         if let Some(notice) = self.snapshot_failure_notice() {
             return Some(notice);
         }
+        if let Some(error) = &self.edit_error {
+            return Some(panels::ResourceNotice {
+                lines: [
+                    "Edit rejected".into(),
+                    error.chars().take(160).collect(),
+                    "Esc to dismiss".into(),
+                ],
+                retry: false,
+                relink: false,
+                editing: false,
+                recovery: false,
+                discard_recovery: false,
+            });
+        }
         if let Some(notice) = self.autosave_notice() {
+            return Some(notice);
+        }
+        if let Some(notice) = self.model_insertion_notice() {
+            return Some(notice);
+        }
+        if let Some(notice) = self.fog_notice() {
             return Some(notice);
         }
         let node = *self.instances.get(self.selected)?;

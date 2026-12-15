@@ -1,0 +1,146 @@
+{
+  "host": "macOS-27.3-arm64-arm-64bit-Mach-O",
+  "target": "macos",
+  "verified": true,
+  "executed": true,
+  "artifacts": {
+    "Voxy": {
+      "files": {
+        "Contents/Info.plist": "634e3ceebebea5eef8bc34242fe346aa5dfc693763246851372879cb61924100",
+        "Contents/MacOS/voxy_editor": "542b4f7a05e4750dc2e63cd37e7510448900fa337c452602d613ddba997a482f",
+        "Contents/MacOS/voxy_game": "3000c1aa36929ce442dbdc12ff04c539fe5bda030ced5fd3e631a7ab06e649ba",
+        "Contents/MacOS/voxy_player": "74a01395aa1f83386ffbe7e4fd4df446cbe17a07360e35943e8e5bf2fe4ffc7b",
+        "Contents/MacOS/voxy_qualify": "7a2cfc90b8f3c3ddf37cb0457855942435c54359d579ba636aea6761d1647af4",
+        "Contents/MacOS/voxy_server": "a15dad5403740c91c3d34b04cc7b049be18abc1c9e23690a80f62247810e753b",
+        "Contents/Resources/Getting started.md": "7addcb25475c740f6379f547ce1af8df8d737363bcf08cb6e7cb80f6ac1406c8",
+        "Contents/Resources/Third party notices.txt": "a39363353c725f2dc91981a268c38a3824a047c0ede47e1d76fab5276e0737d0",
+        "Contents/Resources/reference-3d-action-LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "Contents/Resources/reference-interactive-scene-LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "Contents/Resources/reference-voxel-destruction-LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "Contents/Resources/voxy.icns": "817197b051f818e9fbf06a9dfa35a762f0b5e900ad24bdcb4109ae81abf6a956",
+        "Contents/_CodeSignature/CodeResources": "7c9d9263333da23ec40347a16c015cc1d524563e6b2e1421277d8ac225197422"
+      }
+    },
+    "Sky Relay": {
+      "files": {
+        "Contents/Info.plist": "4ccf4e453c840023cebb02a57b5af227decda5c5834f476d74c279a4df5d6ad1",
+        "Contents/MacOS/voxy_player": "3e62d8199c590886977b6fa3f1f47e5a6f811c907f2f18edc5f8db63c517d46e",
+        "Contents/Resources/LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "Contents/Resources/Third party notices.txt": "a39363353c725f2dc91981a268c38a3824a047c0ede47e1d76fab5276e0737d0",
+        "Contents/Resources/game.icns": "38a333532f6e1d045ab9afbbca5e3f1c8e6935a677f054a01caf3513ef0bb1bc",
+        "Contents/Resources/game.vpak": "95f7f5bf80163525d87e1cdd9717194a1adf714551ee4951f3726b4315b79e89",
+        "Contents/_CodeSignature/CodeResources": "6504634f4c1491aa2472cefc3cdea7280e3112ba4c6c4f438afd6769ecdf3db8"
+      },
+      "resumed_from": 18,
+      "slot_sha256": "9e6e62dd750e4c33919cbde0f0c58488684365727b1f4feca9c069b87dd57d4c",
+      "relocated": true,
+      "retained_notices": true,
+      "distinct_saves": 3
+    },
+    "River Run": {
+      "files": {
+        "Contents/Info.plist": "6674d983ff16e85d283c52553e0aadd0b6c6721e0f9deb5a8f388c74040b488a",
+        "Contents/MacOS/voxy_player": "86b7807213e69b07986eda72309ea90d4144e48fcf7ecaf8ab56ffedd4f53768",
+        "Contents/Resources/LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "Contents/Resources/Third party notices.txt": "a39363353c725f2dc91981a268c38a3824a047c0ede47e1d76fab5276e0737d0",
+        "Contents/Resources/game.icns": "4be6865788bfed5692640ce59ed25080848cc8ca579c4972b78d4faeda3f6a24",
+        "Contents/Resources/game.vpak": "2bc8be3c3e911424b3899ecfe4b5e8903f427213d06c02749bc07df3cfda69cc",
+        "Contents/_CodeSignature/CodeResources": "04995a0c70eb3615fd24d5768eb1eed094124f6aea2bd9f673e28da74086e782"
+      },
+      "resumed_from": 74,
+      "slot_sha256": "185fcffd251d8459e6969be2c44eb0897a1a110bc9ac1559a022a89824664edb",
+      "relocated": true,
+      "retained_notices": true,
+      "distinct_saves": 3
+    },
+    "Atelier": {
+      "files": {
+        "Contents/Info.plist": "0e9923e7591313d2c9def8aa8ee024a699bf6701b14b8dfa1dc520f07c70ec2d",
+        "Contents/MacOS/voxy_player": "c8b0fb6baa8efd6ff38460c63ec95135e81a46778134abfb6f13434dbe827cea",
+        "Contents/Resources/LICENSE.md": "a84f7efe9c919e05cb7a3b92bcd194b9098a10abbfd33a4db37594682e3e9625",
+        "Contents/Resources/Third party notices.txt": "a39363353c725f2dc91981a268c38a3824a047c0ede47e1d76fab5276e0737d0",
+        "Contents/Resources/game.icns": "9da7ea982a4f873b10803dd5b053d6c07d16e54c75924ce8eaba2b9e91623b3b",
+        "Contents/Resources/game.vpak": "c5fc6c6c6543b44bd80f61604be9046fdac4a3494d34cf0a714f7dd0c2f506e8",
+        "Contents/_CodeSignature/CodeResources": "107c7c1eaca8015a73902aacce8fe57b25c108b600ba9973e006811502d48edf"
+      },
+      "resumed_from": 73,
+      "slot_sha256": "10398297136a087551ac9f12a85d92c0a01e05c6cd3b54dd9d94649d4a7d68f5",
+      "relocated": true,
+      "retained_notices": true,
+      "distinct_saves": 3
+    }
+  },
+  "session": {
+    "package": "95f7f5bf80163525d87e1cdd9717194a1adf714551ee4951f3726b4315b79e89",
+    "tls": "TLSv1.3",
+    "transport": "loopback",
+    "snapshots": [
+      {
+        "crc32c": 3737086688,
+        "kind": "full",
+        "objects": 34,
+        "tick": 5
+      },
+      {
+        "crc32c": 1771900598,
+        "kind": "delta",
+        "objects": 34,
+        "tick": 11
+      },
+      {
+        "crc32c": 1062423272,
+        "kind": "delta",
+        "objects": 34,
+        "tick": 17
+      }
+    ],
+    "rejected": [
+      "unlisted",
+      "wrong_host",
+      "spectator_input",
+      "spectator_save",
+      "changed_retry",
+      "sequence_gap",
+      "overwrite"
+    ],
+    "dropped_ack": {
+      "applied": 34,
+      "sequence": 1
+    },
+    "delays": [
+      {
+        "tick": 73,
+        "crc32c": 3813842425,
+        "elapsed_ms": 98.45033299643546,
+        "fragments": 3
+      },
+      {
+        "tick": 210,
+        "crc32c": 2182740527,
+        "elapsed_ms": 222.58533397689462,
+        "fragments": 3
+      }
+    ],
+    "saves": [
+      {
+        "applied": 34,
+        "blake3": "69ac277040c991de0eead3abb3693495fe19038279bbd1329ae1e17d9b11410d",
+        "bytes": 88103,
+        "scene": "main.scene.json",
+        "sequence": 1,
+        "tick": 61
+      },
+      {
+        "applied": 34,
+        "blake3": "c66a039ccc51f928d813cfc5431b801cfb34da3142de60a4ef6776f5afe0d6ea",
+        "bytes": 88097,
+        "scene": "main.scene.json",
+        "sequence": 1,
+        "tick": 221
+      }
+    ],
+    "ticks_replayed": 160,
+    "final_slot": "79e5a1257c9c8d100f956917339fef3e42ad61d7f4e03f451a5db7a097fb0bed",
+    "same_slot_in_both_hosts": true
+  }
+}

@@ -12,7 +12,68 @@ pub(crate) struct SnapshotDraft {
     select_all: bool,
     scene: voxy_scene::SceneId,
 }
+pub(super) fn player_save(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("slot") || ext.eq_ignore_ascii_case("voxyslot"))
+}
+pub(super) fn editor_archive(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("voxyedr"))
+}
 impl App {
+    #[cfg(feature = "project-browser")]
+    pub(super) fn choose_saved_game(&mut self) -> Result<(), EditorError> {
+        let root = self
+            .build
+            .saves
+            .clone()
+            .filter(|dir| dir.is_dir())
+            .or_else(|| {
+                voxy_player::desktop::slots::installed_games_dir().filter(|dir| dir.is_dir())
+            })
+            .unwrap_or_else(|| self.authoring.authoring_project.root().to_owned());
+        if let Some(path) = rfd::FileDialog::new()
+            .set_title("Open saved game or editor snapshot")
+            .set_directory(root)
+            .add_filter("Voxy saves", &["voxyslot", "slot", "voxyedr"])
+            .pick_file()
+        {
+            self.drop_snapshot(&path)?;
+        }
+        Ok(())
+    }
+
+    #[cfg(not(feature = "project-browser"))]
+    pub(super) fn choose_saved_game(&mut self) -> Result<(), EditorError> {
+        self.begin_snapshot_path(SnapshotCommand::Open)
+    }
+
+    pub(super) fn drop_snapshot(&mut self, path: &std::path::Path) -> Result<(), EditorError> {
+        let text = path.to_str().ok_or("snapshot path must be UTF-8")?;
+        if text.len() > 4096 || text.chars().any(char::is_control) {
+            return Err("invalid snapshot path or longer than 4096 bytes".into());
+        }
+        if self.snapshot_draft.is_some() {
+            return Err("confirm or cancel the current path first".into());
+        }
+        if player_save(path) {
+            self.player_save_source()?;
+        }
+        self.begin_snapshot_path(SnapshotCommand::Open)?;
+        let draft = self
+            .snapshot_draft
+            .as_mut()
+            .ok_or("missing snapshot path")?;
+        text.clone_into(&mut draft.path);
+        draft.select_all = false;
+        self.snapshot_error = None;
+        self.panel_cache = None;
+        self.update_edit_title();
+        Ok(())
+    }
+
     pub(crate) fn snapshot_escape(&mut self, key: KeyCode) -> bool {
         if self.editor_load_escape(key) {
             return true;
@@ -33,11 +94,9 @@ impl App {
     pub(crate) fn report_snapshot_error(&mut self, error: impl std::fmt::Display) {
         let error = error.to_string();
         eprintln!("SNAPSHOT OPERATION FAILED: {error}");
-        if let Some(window) = &self.window {
-            window.set_title(&format!("Voxy — snapshot: {error}"));
-        }
         self.snapshot_error = Some(error);
         self.panel_cache = None;
+        self.update_edit_title();
     }
     pub(crate) fn poll_snapshot_load_command(&mut self) {
         match self.poll_editor_file_load() {
@@ -108,6 +167,7 @@ impl App {
                 || "snapshot.voxyedr".into(),
                 |stem| format!("{stem}.voxyedr"),
             );
+        self.snapshot_error = None;
         self.snapshot_draft = Some(SnapshotDraft {
             command,
             path,
@@ -175,6 +235,7 @@ impl App {
         let Some(draft) = &mut self.snapshot_draft else {
             return Ok(());
         };
+        self.snapshot_error = None;
         if key == KeyCode::Escape || draft.scene != self.scene.identity() {
             self.snapshot_draft = None;
             self.panel_cache = None;
@@ -184,15 +245,18 @@ impl App {
         if key == KeyCode::KeyA && (self.modifiers.super_key() || self.modifiers.control_key()) {
             draft.select_all = true;
             self.panel_cache = None;
+            self.update_edit_title();
             return Ok(());
         }
         if key == KeyCode::Enter {
             let path = std::path::Path::new(&draft.path);
-            if path
-                .extension()
-                .is_none_or(|extension| extension != "voxyedr")
-            {
-                return Err("snapshot path must end with .voxyedr".into());
+            if !editor_archive(path) {
+                if draft.command == SnapshotCommand::Save {
+                    return Err("snapshot path must end with .voxyedr".into());
+                }
+                if !player_save(path) {
+                    return Err("open a .voxyedr, .slot or .voxyslot file".into());
+                }
             }
             let root = self.authoring.authoring_project.root().to_owned();
             let path = if path.is_absolute() {
@@ -241,11 +305,17 @@ impl App {
             lines: [
                 match draft.command {
                     SnapshotCommand::Save => "Save full snapshot",
-                    SnapshotCommand::Open => "Open full snapshot",
+                    SnapshotCommand::Open => "Open snapshot or player save",
                 }
                 .into(),
                 format!("Path: {}|", draft.path),
-                "Project-relative or absolute .voxyedr; Enter confirms, Esc cancels".into(),
+                match draft.command {
+                    SnapshotCommand::Save => ".voxyedr    Enter to save    Esc to cancel",
+                    SnapshotCommand::Open => {
+                        ".voxyedr / .slot / .voxyslot    Enter to open    Esc to cancel"
+                    }
+                }
+                .into(),
             ],
             retry: false,
             relink: false,
@@ -301,6 +371,71 @@ mod tests {
         assert_eq!(app.scene.change_token(), source);
         app.stop_workers().unwrap();
     }
+    #[test]
+    fn player_drop_requires_confirmation_and_rejects_uncommitted_edits() {
+        let temp = crate::project_prefab_tests::Temp::new();
+        let project = project::create(&temp.0.join("project"), "Slot guard").unwrap();
+        let mut app = App::from_project(&project).unwrap();
+        let slot = temp.0.join("quick.VOXYSlot");
+        std::fs::write(&slot, b"damaged").unwrap();
+        app.drop_snapshot(&slot).unwrap();
+        assert_eq!(
+            app.snapshot_draft.as_ref().unwrap().path,
+            slot.to_str().unwrap()
+        );
+        assert!(app.editor_load.is_none());
+        app.snapshot_path_key(KeyCode::Escape, None).unwrap();
+        assert!(app.editor_load.is_none() && app.snapshot_draft.is_none());
+        app.edit_key(KeyCode::KeyD).unwrap();
+        let edited = app.scene.change_token();
+        assert!(app.drop_snapshot(&slot).is_err());
+        assert_eq!(app.scene.change_token(), edited);
+        assert!(app.snapshot_draft.is_none());
+        app.edit_key(KeyCode::KeyZ).unwrap();
+        app.begin_snapshot_path(SnapshotCommand::Save).unwrap();
+        app.snapshot_draft.as_mut().unwrap().path = slot.to_str().unwrap().into();
+        assert!(app.snapshot_path_key(KeyCode::Enter, None).is_err());
+        assert!(app.editor_save.is_none());
+        app.snapshot_path_key(KeyCode::Escape, None).unwrap();
+        let source = app.scene.change_token();
+        app.drop_snapshot(&slot).unwrap();
+        app.snapshot_path_key(KeyCode::Enter, None).unwrap();
+        settle(&mut app);
+        assert!(app.snapshot_error.is_some() && app.restore_barrier.is_none());
+        assert_eq!(app.scene.change_token(), source);
+        assert_eq!(std::fs::read(&slot).unwrap(), b"damaged");
+        app.edit_key(KeyCode::KeyY).unwrap();
+        assert_ne!(source, app.scene.change_token());
+        app.stop_workers().unwrap();
+    }
+
+    #[test]
+    fn player_load_rechecks_authoring_before_freezing_the_editor() {
+        let temp = crate::project_prefab_tests::Temp::new();
+        let project = project::create(&temp.0.join("project"), "Slot race").unwrap();
+        let slot = temp.0.join("live.slot");
+        let game = HeadlessGame::portable_project(&project, None).unwrap();
+        std::fs::write(&slot, game.portable_checkpoint().unwrap()).unwrap();
+        game.stop().unwrap();
+        let mut app = App::from_project(&project).unwrap();
+        app.drop_snapshot(&slot).unwrap();
+        app.snapshot_path_key(KeyCode::Enter, None).unwrap();
+        assert!(app.editor_load.is_some());
+        app.edit_key(KeyCode::KeyD).unwrap();
+        let source = app.scene.change_token();
+        settle(&mut app);
+        assert!(
+            app.snapshot_error
+                .as_ref()
+                .is_some_and(|e| e.contains("scene edits")),
+            "{:?}",
+            app.snapshot_error
+        );
+        assert_eq!(source, app.scene.change_token());
+        assert!(app.restore_barrier.is_none() && app.play.playing.is_none());
+        app.stop_workers().unwrap();
+    }
+
     fn settle(app: &mut App) {
         let deadline = Instant::now() + Duration::from_secs(15);
         while app.editor_save.is_some() || app.editor_load.is_some() {

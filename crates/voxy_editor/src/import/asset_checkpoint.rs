@@ -128,6 +128,15 @@ fn add(v: &mut usize, n: usize, max: usize) -> Result<(), EditorError> {
     }
     Ok(())
 }
+/// Pre-material node checkpoints omit `material`; they restore as `material#default`.
+fn node_chunk_lacks_material(chunk: &[u8]) -> Result<bool, EditorError> {
+    let value: serde_json::Value = serde_json::from_slice(chunk).map_err(native)?;
+    let nodes = value
+        .get("nodes")
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(bad)?;
+    Ok(nodes.iter().any(|node| node.get("material").is_none()))
+}
 fn rooted(ids: impl Iterator<Item = usize>, n: usize) -> Result<(), EditorError> {
     let mut seen = vec![false; n];
     let mut next = 0;
@@ -615,6 +624,21 @@ impl EditorAssetCheckpoint {
             .map_err(native)?
             .prepare_sources_with_skin_meshes(limits.models, &skins[..m.model_skins])
             .map_err(native)?;
+        // Pre-material archives are upgraded during the recapture comparison below:
+        // legacy `VOXYMRP1` model/morph chunks and old node JSON without a material key
+        // restore with `material#default`, while current archives remain byte-exact.
+        let mut normalized_chunks = Vec::new();
+        if ModelAssetCheckpoint::has_legacy_chunks(&self.chunks[0], limits.models)
+            .map_err(native)?
+        {
+            normalized_chunks.push((
+                0,
+                ModelAssetCheckpoint::from_bytes(&self.chunks[0], limits.models)
+                    .map_err(native)?
+                    .to_bytes(limits.models)
+                    .map_err(native)?,
+            ));
+        }
         let models = prepared.models;
         let model_prefix = m.assets.iter().filter(|a| a.model.is_some()).count();
         if model_prefix.checked_add(m.external_models) != Some(models.len()) {
@@ -664,11 +688,17 @@ impl EditorAssetCheckpoint {
                 .map_err(native)?
                 .prepare(limits.geometry)
                 .map_err(native)?;
-            let nodes = ImportedNodesCheckpoint::from_json(
-                std::str::from_utf8(&self.chunks[a.nodes]).map_err(native)?,
-                limits.nodes.max_bytes,
-            )?
-            .prepare(limits.nodes)?;
+            let node_json = std::str::from_utf8(&self.chunks[a.nodes]).map_err(native)?;
+            let nodes = ImportedNodesCheckpoint::from_json(node_json, limits.nodes.max_bytes)?
+                .prepare(limits.nodes)?;
+            if node_chunk_lacks_material(&self.chunks[a.nodes])? {
+                normalized_chunks.push((
+                    a.nodes,
+                    ImportedNodesCheckpoint::capture(&nodes.nodes, &nodes.images, limits.nodes)?
+                        .to_json(limits.nodes.max_bytes)?
+                        .into_bytes(),
+                ));
+            }
             let lod = a
                 .lod
                 .map(|id| lods.get(id).cloned().ok_or_else(bad))
@@ -710,14 +740,23 @@ impl EditorAssetCheckpoint {
             .map(|id| assets.get(*id).cloned().ok_or_else(bad))
             .collect::<Result<Vec<_>, _>>()?;
         let external_models = models[model_prefix..].to_vec();
-        if Self::capture_with_sources(
+        let captured = Self::capture_with_sources(
             &result,
             &external_models,
             &prepared.clips,
             &prepared.properties,
             limits,
-        )? != *self
-        {
+        )?;
+        let matches = if normalized_chunks.is_empty() {
+            captured == *self
+        } else {
+            let mut expected = self.clone();
+            for (index, bytes) in &normalized_chunks {
+                expected.chunks[*index].clone_from(bytes);
+            }
+            captured == expected
+        };
+        if !matches {
             return Err(bad());
         }
         Ok(PreparedEditorAssets {

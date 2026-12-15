@@ -3,7 +3,9 @@ use super::prefab_authoring::AuthoringProject;
 use crate::EditorError;
 use voxy_assets::{AssetCatalog, AssetId, ImportedAsset};
 use voxy_audio::Clip;
-use voxy_gameplay::{SceneAudioRuntime, extract_scene_audio, synchronize_audio_assets};
+use voxy_gameplay::{
+    SceneAudioRuntime, extract_scene_audio, synchronize_audio_assets, synchronize_audio_assets_at,
+};
 use voxy_scene::SceneGraph;
 /// Frame audio follows fixed simulation and reads its final scene state.
 pub(super) fn schedule() -> Result<&'static voxy_scene::SchedulePlan, voxy_scene::ScheduleError> {
@@ -51,7 +53,7 @@ impl AudioBudget {
         if next_bytes > 16 * 1024 * 1024 {
             return Err("play audio retained input budget exceeded".into());
         }
-        if next_frames > 480_000 {
+        if next_frames > voxy_gameplay::SceneAudioSnapshot::MAX_CLIP_FRAMES {
             return Err("play audio PCM budget exceeded".into());
         }
         self.input_bytes = next_bytes;
@@ -61,23 +63,7 @@ impl AudioBudget {
 }
 type AudioRecipes = std::collections::BTreeMap<AssetId, Option<String>>;
 fn recipes(scene: &SceneGraph) -> Result<AudioRecipes, EditorError> {
-    let snapshot = extract_scene_audio(scene, 128)?;
-    let mut result = AudioRecipes::new();
-    for source in snapshot.sources {
-        if source.descriptor.bus >= 16 {
-            return Err("play audio bus must be below 16".into());
-        }
-        if result
-            .insert(
-                AssetId(source.descriptor.asset),
-                source.descriptor.import_settings.clone(),
-            )
-            .is_some_and(|previous| previous != source.descriptor.import_settings)
-        {
-            return Err("conflicting audio settings for one logical asset".into());
-        }
-    }
-    Ok(result)
+    Ok(extract_scene_audio(scene, 128)?.import_recipes()?)
 }
 /// One common import worker and catalog; no graph or native stream crosses threads.
 #[derive(Debug)]
@@ -156,11 +142,16 @@ impl AudioPreparation {
     }
     pub(super) fn finish(
         self,
-        connection: voxy_audio_device::OutputConnection,
+        connection: Option<voxy_audio_device::OutputConnection>,
         project: &AuthoringProject,
     ) -> Result<AudioPlay, EditorError> {
-        let rate = connection.sample_rate();
-        let output = Some((connection, voxy_audio_device::PcmPump::new(256)?));
+        let rate = connection.as_ref().map_or(
+            voxy_audio_device::DEFAULT_MIXER_RATE,
+            voxy_audio_device::OutputConnection::sample_rate,
+        );
+        let output = connection
+            .map(|connection| voxy_audio_device::PcmPump::new(256).map(|pump| (connection, pump)))
+            .transpose()?;
         let runtime = SceneAudioRuntime::new(rate, 128, 16)?;
         let reload = super::audio_reload::AudioReload::new(
             project,
@@ -184,7 +175,7 @@ impl AudioPreparation {
 #[derive(Debug)]
 pub(super) struct AudioPlay {
     pub(super) catalog: AssetCatalog<ImportedAsset<Clip>>,
-    runtime: SceneAudioRuntime,
+    pub(super) runtime: SceneAudioRuntime,
     reload: Option<super::audio_reload::AudioReload>,
     offline_output: Option<voxy_audio_device::OfflineOutput>,
     output: Option<(
@@ -321,36 +312,20 @@ impl AudioPlay {
         if snapshot.sources.is_empty() {
             return Ok(None);
         }
-        if snapshot
-            .sources
-            .iter()
-            .any(|source| source.descriptor.bus >= 16)
-        {
-            return Err("play audio bus must be below 16".into());
-        }
+        let recipes = snapshot.import_recipes()?;
         let output = connection
             .map(|connection| voxy_audio_device::PcmPump::new(256).map(|pump| (connection, pump)))
             .transpose()?;
         let rate = output
             .as_ref()
-            .map_or(48000, |(connection, _)| connection.sample_rate());
+            .map_or(voxy_audio_device::DEFAULT_MIXER_RATE, |(connection, _)| {
+                connection.sample_rate()
+            });
         let mut catalog = AssetCatalog::new(128, 128)?;
         let mut budget = AudioBudget::default();
-        let mut recipes = std::collections::BTreeMap::new();
-        for source in &snapshot.sources {
-            let id = AssetId(source.descriptor.asset.clone());
-            if recipes
-                .insert(id.clone(), source.descriptor.import_settings.clone())
-                .is_some_and(|previous| previous != source.descriptor.import_settings)
-            {
-                return Err("conflicting audio settings for one logical asset".into());
-            }
-            if catalog.snapshot(&id).is_some() {
-                continue;
-            }
+        for (id, settings) in &recipes {
             let ticket = catalog.request(id.clone())?;
-            let imported =
-                project.import_audio(&id.0, rate, source.descriptor.import_settings.as_deref())?;
+            let imported = project.import_audio(&id.0, rate, settings.as_deref())?;
             let input_bytes =
                 imported
                     .inputs()
@@ -387,6 +362,8 @@ impl AudioPlay {
         if let Some(reload) = &mut self.reload {
             reload.poll(&mut self.catalog)?;
         }
+        // Polling is a non-Doppler baseline reconciliation; `advance` supplies
+        // the frame's elapsed time below so Doppler derives motion from it.
         synchronize_audio_assets(
             &mut self.runtime,
             &extract_scene_audio(scene, 128)?,
@@ -443,23 +420,26 @@ impl AudioPlay {
         self.advance(access.read()?, steps)
     }
     pub(super) fn advance(&mut self, scene: &SceneGraph, steps: usize) -> Result<(), EditorError> {
-        synchronize_audio_assets(
+        let elapsed_seconds = steps as f64 * crate::scene_limits::SIMULATION.fixed_step;
+        synchronize_audio_assets_at(
             &mut self.runtime,
             &extract_scene_audio(scene, 128)?,
             &self.catalog,
+            elapsed_seconds,
         )?;
         // A callback may report failure after the host's last poll. Do not
         // advance the mixer into the failed stream while its prefix is captured.
-        if self
-            .output_connection()
-            .is_some_and(|connection| connection.stats().errors != 0)
-        {
+        if self.output_connection().is_some_and(|connection| {
+            connection.stats().errors != 0
+                || !connection.sender().is_connected()
+                || connection.sender().is_frozen()
+        }) {
             return Ok(());
         }
         let (budget, remainder) = self.checkpoint_clock().sample_budget(steps)?;
         self.remainder = remainder;
         if let Some((connection, pump)) = &mut self.output {
-            let report = pump.pump(connection.sender(), budget, |block| {
+            let report = pump.pump_realtime(connection.sender(), budget, |block| {
                 self.runtime.render(block);
                 self.frames = self.frames.saturating_add(block.len() as u64);
                 self.peak = block
@@ -467,13 +447,9 @@ impl AudioPlay {
                     .flatten()
                     .fold(self.peak, |peak, sample| peak.max(sample.abs()));
             });
-            if matches!(
-                report.stop,
-                Some(
-                    voxy_audio_device::SubmitError::Closed
-                        | voxy_audio_device::SubmitError::InvalidFrame
-                )
-            ) {
+            // A receiver can disappear between preflight and submission.
+            // Session polling will recover its queue and the unsent pump suffix.
+            if report.stop == Some(voxy_audio_device::SubmitError::InvalidFrame) {
                 return Err("native audio output failed".into());
             }
             return Ok(());
@@ -502,6 +478,42 @@ impl AudioPlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn conflicting_imports_fail_before_opening_audio_files() {
+        let temp = crate::project_prefab_tests::Temp::new();
+        let project = AuthoringProject::new(&temp.0, &crate::InputRecipe::Direct).unwrap();
+        let mut scene = SceneGraph::new(2);
+        for import_settings in [None, Some("strict.json".to_owned())] {
+            let owner = scene.spawn(None, Default::default()).unwrap();
+            scene.set_active(owner, import_settings.is_none()).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    voxy_gameplay::AudioSource {
+                        asset: "missing.wav".into(),
+                        import_settings,
+                        bus: 0,
+                        gain: 1.,
+                        looping: false,
+                        spatial: false,
+                        near: 0.,
+                        far: 5.,
+                        reverb_send: 1.0,
+                    },
+                )
+                .unwrap();
+        }
+        assert!(
+            recipes(&scene)
+                .unwrap_err()
+                .to_string()
+                .contains("conflicting audio settings")
+        );
+        assert!(
+            AudioPlay::prepare(&scene, &project, None)
+                .is_err_and(|e| e.to_string().contains("conflicting audio settings"))
+        );
+    }
     #[test]
     fn scoped_audio_denial_preserves_counters_and_scene() {
         use voxy_scene::{SchedulePlan, SystemAccess, SystemSpec, Transform};
@@ -558,6 +570,74 @@ mod tests {
         assert_eq!(audio.frames, 800);
         assert!(scene.active_in_hierarchy(owner).unwrap());
     }
+    #[test]
+    fn play_advance_wires_elapsed_frame_dt_into_doppler() {
+        let temp = crate::project_prefab_tests::Temp::new();
+        std::fs::write(
+            temp.0.join("tone.wav"),
+            crate::audio_session::checkpoint::tests::wav(),
+        )
+        .unwrap();
+        let project = AuthoringProject::new(&temp.0, &crate::InputRecipe::Direct).unwrap();
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Default::default()).unwrap();
+        scene
+            .insert_component(listener, voxy_gameplay::AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                voxy_scene::Transform {
+                    translation: glam::Vec3::new(10.0, 0.0, 0.0),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::AudioSource {
+                    asset: "tone.wav".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 0.8,
+                    looping: true,
+                    spatial: true,
+                    near: 1.0,
+                    far: 100.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let mut play = AudioPlay::prepare(&scene, &project, None).unwrap().unwrap();
+        // First 1/60 s frame establishes the position baseline with no shift.
+        play.advance(&scene, 1).unwrap();
+        assert_eq!(play.runtime.source_doppler_pitch(owner), Some(1.0));
+        assert_eq!(play.runtime.source_velocity(owner), Some([0.0; 3]));
+        // Move 0.1 m closer over the next 1/60 s frame: approaching (-6 m/s).
+        scene
+            .set_local(
+                owner,
+                voxy_scene::Transform {
+                    translation: glam::Vec3::new(9.9, 0.0, 0.0),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        play.advance(&scene, 1).unwrap();
+        let velocity = play.runtime.source_velocity(owner).unwrap();
+        assert!((velocity[0] + 6.0).abs() < 0.05, "{velocity:?}");
+        assert_eq!(velocity[1..], [0.0, 0.0]);
+        assert!(play.runtime.source_doppler_pitch(owner).unwrap() > 1.0);
+        assert!(play.runtime.source_pitch(owner).unwrap() > 1.0);
+        // Stationary next frame resets Doppler to unit.
+        play.advance(&scene, 1).unwrap();
+        assert_eq!(play.runtime.source_doppler_pitch(owner), Some(1.0));
+        assert_eq!(play.runtime.source_pitch(owner), Some(1.0));
+        for worker in play.close() {
+            worker.join().unwrap();
+        }
+    }
     fn paused_native_output() -> (
         voxy_audio_device::OutputDeviceWorker,
         voxy_audio_device::OutputConnection,
@@ -605,6 +685,7 @@ mod tests {
                     spatial: false,
                     near: 0.1,
                     far: 5.,
+                    reverb_send: 1.0,
                 },
             )
             .unwrap();

@@ -1,0 +1,217 @@
+use super::{UiControl, UiControlKind};
+
+/// Overlay rectangles for a control's current state, in the same logical
+/// coordinate space as the element clip. Each entry is `(rect, color)`.
+#[must_use]
+pub fn control_overlay_rects(
+    control: UiControl,
+    state: (f32, bool),
+    clip: [f32; 4],
+    enabled: bool,
+) -> Vec<([f32; 4], [f32; 4])> {
+    if clip.iter().any(|value| !value.is_finite()) || clip[2] <= 0.0 || clip[3] <= 0.0 {
+        return Vec::new();
+    }
+    let alpha = if enabled { 1.0 } else { 0.35 };
+    match control.kind {
+        UiControlKind::Checkbox => checkbox_rects(clip, alpha, state.1),
+        UiControlKind::RadioButton => radio_rects(clip, alpha, state.1),
+        UiControlKind::Slider => slider_rects(control, state.0, clip, alpha),
+        UiControlKind::ProgressBar => progress_rects(control, state.0, clip, alpha),
+        UiControlKind::Dropdown => dropdown_rects(control, state.0, clip, alpha),
+        UiControlKind::TabBar => tab_rects(control, state.0, clip, alpha),
+    }
+}
+
+fn checkbox_rects(clip: [f32; 4], alpha: f32, checked: bool) -> Vec<([f32; 4], [f32; 4])> {
+    let inset = clip[2].min(clip[3]) * 0.2;
+    let size = [clip[2] - 2.0 * inset, clip[3] - 2.0 * inset];
+    if size[0] <= 0.0 || size[1] <= 0.0 {
+        return Vec::new();
+    }
+    let color = if checked {
+        [0.95, 0.95, 0.95, alpha]
+    } else {
+        [0.0, 0.0, 0.0, 0.3 * alpha]
+    };
+    vec![([clip[0] + inset, clip[1] + inset, size[0], size[1]], color)]
+}
+
+fn radio_rects(clip: [f32; 4], alpha: f32, checked: bool) -> Vec<([f32; 4], [f32; 4])> {
+    let inset = clip[2].min(clip[3]) * 0.25;
+    let size = [clip[2] - 2.0 * inset, clip[3] - 2.0 * inset];
+    if size[0] <= 0.0 || size[1] <= 0.0 {
+        return Vec::new();
+    }
+    let color = if checked {
+        [0.95, 0.95, 0.95, alpha]
+    } else {
+        [0.0, 0.0, 0.0, 0.3 * alpha]
+    };
+    vec![([clip[0] + inset, clip[1] + inset, size[0], size[1]], color)]
+}
+
+fn slider_rects(
+    control: UiControl,
+    value: f32,
+    clip: [f32; 4],
+    alpha: f32,
+) -> Vec<([f32; 4], [f32; 4])> {
+    let mut rects = Vec::with_capacity(2);
+    let range = control.max - control.min;
+    let fraction = if range > 0.0 {
+        ((value - control.min) / range).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let track_height = clip[3] * 0.2;
+    let track_width = clip[2] * fraction;
+    if track_width > 0.0 {
+        rects.push((
+            [clip[0], clip[1] + clip[3] * 0.7, track_width, track_height],
+            [0.95, 0.95, 0.95, alpha],
+        ));
+    }
+    let knob = clip[3] * 0.45;
+    if knob > 0.0 && knob <= clip[2].min(clip[3]) {
+        let center = clip[0] + clip[2] * fraction;
+        let x = (center - knob * 0.5).clamp(clip[0], clip[0] + clip[2] - knob);
+        let y = clip[1] + (clip[3] - knob) * 0.5;
+        rects.push(([x, y, knob, knob], [1.0, 1.0, 1.0, alpha]));
+    }
+    rects
+}
+
+fn progress_rects(
+    control: UiControl,
+    value: f32,
+    clip: [f32; 4],
+    alpha: f32,
+) -> Vec<([f32; 4], [f32; 4])> {
+    let range = control.max - control.min;
+    let fraction = if range > 0.0 {
+        ((value - control.min) / range).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let track_height = clip[3] * 0.25;
+    let mut rects = vec![(
+        [
+            clip[0],
+            clip[1] + (clip[3] - track_height) * 0.5,
+            clip[2],
+            track_height,
+        ],
+        [0.0, 0.0, 0.0, 0.45 * alpha],
+    )];
+    let fill_width = clip[2] * fraction;
+    if fill_width > 0.0 {
+        rects.push((
+            [
+                clip[0],
+                clip[1] + (clip[3] - track_height) * 0.5,
+                fill_width,
+                track_height,
+            ],
+            [0.95, 0.95, 0.95, alpha],
+        ));
+    }
+    rects
+}
+
+fn tab_rects(
+    control: UiControl,
+    value: f32,
+    clip: [f32; 4],
+    alpha: f32,
+) -> Vec<([f32; 4], [f32; 4])> {
+    let count = usize::try_from(control.max as i32 + 1).unwrap_or(0);
+    if count == 0 || clip[2] <= 0.0 || clip[3] <= 0.0 {
+        return Vec::new();
+    }
+    let selected = usize::try_from(value.round() as i32).unwrap_or(0);
+    let width = clip[2] / count as f32;
+    (0..count)
+        .filter_map(|index| {
+            let color = if index == selected {
+                [0.95, 0.95, 0.95, alpha]
+            } else {
+                [0.0, 0.0, 0.0, 0.3 * alpha]
+            };
+            (width > 0.0).then_some((
+                [clip[0] + width * index as f32, clip[1], width, clip[3]],
+                color,
+            ))
+        })
+        .collect()
+}
+
+fn dropdown_rects(
+    control: UiControl,
+    value: f32,
+    clip: [f32; 4],
+    alpha: f32,
+) -> Vec<([f32; 4], [f32; 4])> {
+    let range = control.max - control.min;
+    let fraction = if range > 0.0 {
+        ((value - control.min) / range).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let inset = (clip[2].min(clip[3]) * 0.12).min(clip[2] * 0.2);
+    let width = (clip[2] - 2.0 * inset).max(0.0);
+    let height = (clip[3] - 2.0 * inset).max(0.0);
+    if width <= 0.0 || height <= 0.0 {
+        return Vec::new();
+    }
+    let mut rects = vec![(
+        [clip[0] + inset, clip[1] + inset, width, height],
+        [0.0, 0.0, 0.0, 0.45 * alpha],
+    )];
+    let fill = width * fraction;
+    if fill > 0.0 {
+        rects.push((
+            [clip[0] + inset, clip[1] + inset, fill, height],
+            [0.95, 0.95, 0.95, alpha],
+        ));
+    }
+    let arrow = (height * 0.2).min(width * 0.1);
+    if arrow > 0.0 {
+        rects.push((
+            [
+                clip[0] + clip[2] - inset - arrow,
+                clip[1] + inset,
+                arrow,
+                arrow,
+            ],
+            [1.0, 1.0, 1.0, alpha],
+        ));
+    }
+    rects
+}
+
+/// Append the four clipped edges of a keyboard focus outline.
+pub fn append_focus_ring(rects: &mut Vec<([f32; 4], [f32; 4])>, clip: [f32; 4]) {
+    let [x, y, width, height] = clip;
+    if [x, y, width, height].iter().any(|value| !value.is_finite()) || width <= 0.0 || height <= 0.0
+    {
+        return;
+    }
+    let thickness = 2.0_f32.min(width * 0.5).min(height * 0.5);
+    for (origin, size) in [
+        ([x, y], [width, thickness]),
+        ([x, y + height - thickness], [width, thickness]),
+        ([x, y + thickness], [thickness, height - 2.0 * thickness]),
+        (
+            [x + width - thickness, y + thickness],
+            [thickness, height - 2.0 * thickness],
+        ),
+    ] {
+        if size[0] > 0.0 && size[1] > 0.0 {
+            rects.push((
+                [origin[0], origin[1], size[0], size[1]],
+                [1.0, 0.85, 0.15, 1.0],
+            ));
+        }
+    }
+}

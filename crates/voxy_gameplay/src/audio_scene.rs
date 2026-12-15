@@ -1,8 +1,55 @@
 //! Durable scene audio descriptors and immutable extraction for the audio owner.
-use crate::GameplayError;
-use glam::Vec3;
+//! Extraction also evaluates bounded scene-static occlusion for active spatial
+//! sources against active colliders and characters, and derives normalized
+//! source forward axes (local `-Z`, matching the engine camera/glTF convention)
+//! plus optional directional cone configuration. Reverb extraction selects the
+//! smallest-volume active axis-aligned zone whose bounds contain the active
+//! listener; when none contains it, zones with `falloff > 0` contribute an
+//! outside-distance smoothstep wet blend.
+//! Listener atmosphere (temperature/humidity/pressure) travels in the snapshot
+//! and parameterizes ISO 9613 air absorption and the Doppler speed of sound.
+//! Spatial sources with an active listener also derive a signed Woodworth
+//! interaural time delay and a head-shadow strength from the listener's right
+//! axis and the source delta; center/front/back geometry is an exact
+//! zero-delay, zero-shadow legacy path.
+use crate::support::{MAX_COLLIDERS, MAX_QUERIES};
+use crate::{GameplayError, PhysicsError, RayQuery, SceneQueries, SupportQueryBudget};
+use glam::{DVec3, Vec3};
 use serde::{Deserialize, Serialize};
+use voxy_audio::{
+    AIR_ABSORPTION_REFERENCE_PRESSURE_KPA, AIR_ABSORPTION_REFERENCE_RH_PCT,
+    AIR_ABSORPTION_REFERENCE_TEMP_C, ATMOSPHERE_MAX_TEMPERATURE_C, ATMOSPHERE_MIN_TEMPERATURE_C,
+    REVERB_MAX_DAMPING, REVERB_MAX_PRE_DELAY_SECONDS, REVERB_MAX_RT60_SECONDS,
+    REVERB_MIN_RT60_SECONDS, ReverbSettings, atmosphere_valid, sabine_eyring_rt60,
+};
 use voxy_scene::{NodeId, SceneGraph};
+
+/// Gain multiplier applied for each blocking collider surface along the segment.
+const OCCLUSION_GAIN_PER_SURFACE: f32 = 0.5;
+/// Maximum blocking surfaces counted; the gain floors at `0.5^4 = 0.0625`.
+const MAX_OCCLUSION_SURFACES: usize = 4;
+/// Maximum genuine blocking hits accepted for one occlusion segment before
+/// saturation. Own-owner and endpoint-containing colliders are excluded before
+/// this ceiling counts, so surrounding geometry does not consume it.
+const MAX_OCCLUSION_HITS: usize = 64;
+/// Endpoint margin (meters) trimmed from both ends of the occlusion segment.
+const OCCLUSION_ENDPOINT_EPSILON: f64 = 1.0e-3;
+/// Minimum authored reverb room extent per axis in meters.
+pub const AUDIO_REVERB_MIN_ROOM_M: f32 = 1.0;
+/// Maximum authored reverb room extent per axis in meters.
+pub const AUDIO_REVERB_MAX_ROOM_M: f32 = 20.0;
+/// Minimum authored mean absorption coefficient for a reverb room.
+pub const AUDIO_REVERB_MIN_ABSORPTION: f32 = 0.1;
+/// Maximum authored mean absorption coefficient for a reverb room.
+pub const AUDIO_REVERB_MAX_ABSORPTION: f32 = 0.9;
+/// Maximum authored reverb-zone falloff distance in meters.
+pub const AUDIO_REVERB_MAX_FALLOFF_M: f32 = 100.0;
+/// Default inner cone angle in degrees.
+pub const AUDIO_CONE_DEFAULT_INNER_DEGREES: f32 = 90.0;
+/// Default outer cone angle in degrees.
+pub const AUDIO_CONE_DEFAULT_OUTER_DEGREES: f32 = 180.0;
+/// Default gain beyond the outer cone.
+pub const AUDIO_CONE_DEFAULT_OUTER_GAIN: f32 = 0.5;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -16,6 +63,31 @@ pub struct AudioSource {
     pub spatial: bool,
     pub near: f32,
     pub far: f32,
+    /// Per-source post-mix reverb send in `[0, 1]`; `1.0` (default/legacy) is the
+    /// full legacy send, `0.0` keeps the source dry-only.
+    #[serde(default = "default_reverb_send")]
+    pub reverb_send: f32,
+}
+fn default_reverb_send() -> f32 {
+    1.0
+}
+impl Default for AudioSource {
+    /// Authoring baseline: linear gain 1, spatial with a 1..=20 m range, and the
+    /// legacy full reverb send. `asset` is empty until an asset is chosen, so
+    /// this default descriptor is not valid for extraction on its own.
+    fn default() -> Self {
+        Self {
+            asset: String::new(),
+            import_settings: None,
+            bus: 0,
+            gain: 1.0,
+            looping: false,
+            spatial: true,
+            near: 1.0,
+            far: 20.0,
+            reverb_send: 1.0,
+        }
+    }
 }
 impl AudioSource {
     #[must_use]
@@ -31,11 +103,67 @@ impl AudioSource {
             && self.far.is_finite()
             && self.near >= 0.0
             && self.far > self.near
+            && self.reverb_send.is_finite()
+            && (0.0..=1.0).contains(&self.reverb_send)
     }
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+/// Authored atmospheric conditions at the active listener.
+///
+/// `temperature_c` is in `-50..=60 °C`, `humidity_percent` in `0..=100 %`, and
+/// `pressure_kpa` in `50..=110 kPa`; defaults are `20 °C`, `50 %`, and
+/// `101.325 kPa`, which match the historical fixed ISO 9613-1 reference
+/// conditions bit-exactly. Legacy scene JSON missing these fields deserializes
+/// the defaults. Atmosphere is scene-owned: it is re-derived from the active
+/// listener on every sync and is not serialized in audio checkpoints.
+///
+/// It parameterizes the 4 kHz air-absorption anchor of
+/// [`voxy_audio::air_absorption_lowpass_cutoff_hz_at`]. At that anchor (and
+/// 101.325 kPa unless noted): 10 % relative humidity raises absorption versus
+/// 50 % and 90 % lowers it; 110 kPa raises absorption and 80 kPa lowers it
+/// versus the reference pressure. Temperature is non-monotonic over the full
+/// `-50..=60 °C` range at 50 % RH — absorption peaks near 0 °C, drops to a
+/// minimum near 30 °C, then rises again toward 60 °C — so 0 °C raises and 40 °C
+/// slightly lowers the 4 kHz anchor versus 20 °C. The full frequency dependence
+/// follows ISO 9613-1. It also drives [`atmospheric_speed_of_sound_m_s`] for
+/// Doppler, which increases monotonically with temperature.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct AudioListener {}
+pub struct AudioListener {
+    /// Ambient temperature in °C (`-50..=60`, legacy/default `20`).
+    #[serde(default = "default_listener_temperature_c")]
+    pub temperature_c: f32,
+    /// Relative humidity in percent (`0..=100`, legacy/default `50`).
+    #[serde(default = "default_listener_humidity_percent")]
+    pub humidity_percent: f32,
+    /// Atmospheric pressure in kPa (`50..=110`, legacy/default `101.325`).
+    #[serde(default = "default_listener_pressure_kpa")]
+    pub pressure_kpa: f32,
+}
+fn default_listener_temperature_c() -> f32 {
+    AIR_ABSORPTION_REFERENCE_TEMP_C
+}
+fn default_listener_humidity_percent() -> f32 {
+    AIR_ABSORPTION_REFERENCE_RH_PCT
+}
+fn default_listener_pressure_kpa() -> f32 {
+    AIR_ABSORPTION_REFERENCE_PRESSURE_KPA
+}
+impl Default for AudioListener {
+    fn default() -> Self {
+        Self {
+            temperature_c: default_listener_temperature_c(),
+            humidity_percent: default_listener_humidity_percent(),
+            pressure_kpa: default_listener_pressure_kpa(),
+        }
+    }
+}
+impl AudioListener {
+    /// Whether the atmosphere values are finite and within authored bounds.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        atmosphere_valid(self.temperature_c, self.humidity_percent, self.pressure_kpa)
+    }
+}
 /// A scene-owned gain for one mixer bus. Only one active owner may set a bus.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -49,29 +177,431 @@ impl AudioBus {
         self.bus < 16 && self.gain.is_finite() && (0.0..=1.0).contains(&self.gain)
     }
 }
+/// Scene-owned reverb zone.
+///
+/// RT60 is derived from the room volume and surface area through
+/// [`sabine_eyring_rt60`]. Bounds keep the derived decay within the mixer's
+/// supported range: each room axis is `1..=20 m`, `absorption` is `0.1..=0.9`,
+/// `wet` is `0..=1` (0 is an exact dry bypass), `damping` is `0..=1`,
+/// `pre_delay` is `0..=0.25 s`, and `falloff` is `0..=100 m`.
+/// `damping` applies a one-pole low-pass in each comb feedback path so high
+/// frequencies decay faster than low frequencies while low-frequency RT60 stays
+/// governed by `rt60`; `damping == 0` is the undamped legacy network. Newly
+/// authored components default to `damping: 0.25`; legacy scene JSON without
+/// the field deserializes it as `0.0` (undamped).
+/// `pre_delay` delays only the wet path before the comb network (`0.0` is the
+/// exact legacy wet onset; default `0.02 s`, legacy JSON `0.0`). `falloff`
+/// extends outside-zone wet blending beyond the room AABB (`0.0` disables it;
+/// default `2.0 m`, legacy JSON `0.0`).
+///
+/// Any number of active owners may define zones. Each active zone is centered
+/// at its owner's world translation with axis-aligned bounds
+/// `center +/- room_size / 2`; `room_size` is authored in world-space meters and
+/// the owner's rotation and scale do not rotate or scale the bounds. The active
+/// listener selects the zone containing it with the smallest volume
+/// (`room_size.x * room_size.y * room_size.z`), with ties broken by the lower
+/// owner [`NodeId`]. Without a containing zone or active listener, a zone with
+/// `falloff > 0` may still provide attenuated wet reverb, otherwise no reverb
+/// is selected.
+///
+/// When no active zone contains the listener, active zones with `falloff > 0`
+/// whose expanded axis-aligned bounds (`room_size / 2 + falloff` per axis) admit
+/// the listener become outside candidates. For each candidate the outside
+/// distance to the room box is
+/// `d = sqrt(sum(max(|listener_axis - center_axis| - room_size_axis / 2, 0)^2))`
+/// and `t = d / falloff`; candidates are ordered by ascending `t` (ties: smaller
+/// room volume, then lower owner [`NodeId`]). If the selected `t >= 1` (including
+/// expanded-box corner regions where Euclidean `d >= falloff`), the result is dry
+/// (`None`). Otherwise the effective wet is
+/// `wet * (1 - smoothstep(t))` with `smoothstep(t) = 3t^2 - 2t^3`; RT60,
+/// pre-delay and damping are unchanged. Room-boundary points are inside their
+/// zone (inclusive) and therefore keep full wet; `falloff == 0` preserves the
+/// historical inside-only selection.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioReverb {
+    pub room_size: [f32; 3],
+    pub absorption: f32,
+    pub wet: f32,
+    #[serde(default)]
+    pub damping: f32,
+    #[serde(default)]
+    pub pre_delay: f32,
+    #[serde(default)]
+    pub falloff: f32,
+}
+impl Default for AudioReverb {
+    fn default() -> Self {
+        Self {
+            room_size: [8.0, 3.0, 10.0],
+            absorption: 0.3,
+            wet: 0.25,
+            damping: 0.25,
+            pre_delay: 0.02,
+            falloff: 2.0,
+        }
+    }
+}
+impl AudioReverb {
+    fn geometry_valid(&self) -> bool {
+        self.room_size.iter().all(|size| {
+            size.is_finite() && (AUDIO_REVERB_MIN_ROOM_M..=AUDIO_REVERB_MAX_ROOM_M).contains(size)
+        }) && self.absorption.is_finite()
+            && (AUDIO_REVERB_MIN_ABSORPTION..=AUDIO_REVERB_MAX_ABSORPTION)
+                .contains(&self.absorption)
+    }
+    /// Sabine/Eyring RT60 for this room, checked against the mixer bounds.
+    /// # Errors
+    /// Rejects invalid room/absorption values or a derived RT60 outside
+    /// `REVERB_MIN_RT60_SECONDS..=REVERB_MAX_RT60_SECONDS`.
+    pub fn rt60_seconds(&self) -> Result<f32, voxy_audio::AudioError> {
+        if !self.geometry_valid() {
+            return Err(voxy_audio::AudioError::InvalidSpatial);
+        }
+        let [x, y, z] = self.room_size.map(f64::from);
+        let volume = x * y * z;
+        let surface_area = 2.0 * (x * y + x * z + y * z);
+        let rt60 = sabine_eyring_rt60(volume as f32, surface_area as f32, self.absorption)?;
+        if !rt60.is_finite() || !(REVERB_MIN_RT60_SECONDS..=REVERB_MAX_RT60_SECONDS).contains(&rt60)
+        {
+            return Err(voxy_audio::AudioError::InvalidSpatial);
+        }
+        Ok(rt60)
+    }
+    /// Whether room/absorption/wet/damping/pre-delay/falloff ranges and the
+    /// derived RT60 are valid.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.geometry_valid()
+            && self.wet.is_finite()
+            && (0.0..=1.0).contains(&self.wet)
+            && self.damping.is_finite()
+            && (0.0..=REVERB_MAX_DAMPING).contains(&self.damping)
+            && self.pre_delay.is_finite()
+            && (0.0..=REVERB_MAX_PRE_DELAY_SECONDS).contains(&self.pre_delay)
+            && self.falloff.is_finite()
+            && (0.0..=AUDIO_REVERB_MAX_FALLOFF_M).contains(&self.falloff)
+            && self.rt60_seconds().is_ok()
+    }
+    fn settings_with_wet(&self, wet: f32) -> Result<ReverbSettings, voxy_audio::AudioError> {
+        if !self.valid() || !wet.is_finite() || !(0.0..=1.0).contains(&wet) {
+            return Err(voxy_audio::AudioError::InvalidSpatial);
+        }
+        Ok(ReverbSettings {
+            rt60_seconds: self.rt60_seconds()?,
+            wet,
+            damping: self.damping,
+            pre_delay: self.pre_delay,
+        })
+    }
+    /// Snapshot reverb settings derived from this descriptor.
+    /// # Errors
+    /// Rejects invalid room/absorption/wet/damping/pre-delay/falloff values or an
+    /// out-of-range RT60.
+    pub fn settings(&self) -> Result<ReverbSettings, voxy_audio::AudioError> {
+        self.settings_with_wet(self.wet)
+    }
+}
+/// Directional cone attached to an [`AudioSource`] owner.
+///
+/// Forward follows the source node's world-space local `-Z` axis (the same
+/// right-handed `+Y` up / `-Z` forward convention as the engine camera and glTF;
+/// the listener's `right` is local `+X`). Cone gain is `1.0` inside
+/// `inner_cone_degrees`, falls smoothly to `outer_gain` at
+/// `outer_cone_degrees`, and stays at `outer_gain` beyond it. Between the two
+/// bounds, with `t = (angle - inner) / (outer - inner)`, the gain is
+/// `1 + (outer_gain - 1) · t²(3 - 2t)` (smoothstep interpolation) where `angle`
+/// is measured between the forward axis and the direction from source to
+/// listener. An outer angle of `360` is a full sphere (`1.0`). A cone on a node
+/// without an [`AudioSource`] is ignored by extraction after descriptor
+/// validation.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioCone {
+    pub inner_cone_degrees: f32,
+    pub outer_cone_degrees: f32,
+    pub outer_gain: f32,
+}
+impl Default for AudioCone {
+    fn default() -> Self {
+        Self {
+            inner_cone_degrees: AUDIO_CONE_DEFAULT_INNER_DEGREES,
+            outer_cone_degrees: AUDIO_CONE_DEFAULT_OUTER_DEGREES,
+            outer_gain: AUDIO_CONE_DEFAULT_OUTER_GAIN,
+        }
+    }
+}
+impl AudioCone {
+    /// Whether the angles are finite, ordered, and within their authored ranges.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.inner_cone_degrees.is_finite()
+            && self.outer_cone_degrees.is_finite()
+            && self.outer_gain.is_finite()
+            && (0.0..=360.0).contains(&self.inner_cone_degrees)
+            && (self.inner_cone_degrees..=360.0).contains(&self.outer_cone_degrees)
+            && (0.0..=1.0).contains(&self.outer_gain)
+    }
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct AudioSourceSnapshot {
     pub owner: NodeId,
     pub descriptor: AudioSource,
     pub active: bool,
     pub position: [f32; 3],
+    /// Normalized world-space forward axis (source local `-Z`) after the source
+    /// node's world transform, or `None` when the forward vector is degenerate
+    /// (for example zero scale) or nonfinite. Runtime cone gain stays `1.0` when
+    /// this is `None`.
+    pub forward: Option<[f32; 3]>,
+    /// Directional cone on the same owner, or `None` for a full sphere.
+    pub cone: Option<AudioCone>,
+    /// Scene-static occlusion gain in `[0, 1]`: `1.0` for clear line of sight,
+    /// non-spatial or inactive sources, a missing listener, degenerate
+    /// zero-distance, or a query fallback. Active spatial sources with a listener
+    /// multiply the gain by `0.5` per blocking collider surface, capped at four
+    /// surfaces (`0.0625` floor). The runtime also derives its occlusion muffle
+    /// low-pass cutoff from this gain.
+    pub occlusion_gain: f32,
+    /// Per-source post-mix reverb send echoed from the descriptor.
+    pub reverb_send: f32,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AudioListenerSnapshot {
     pub position: [f32; 3],
     pub right: [f32; 3],
+    pub temperature_c: f32,
+    pub humidity_percent: f32,
+    pub pressure_kpa: f32,
+}
+impl AudioListenerSnapshot {
+    /// Whether the carried atmosphere is finite and within authored bounds.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        atmosphere_valid(self.temperature_c, self.humidity_percent, self.pressure_kpa)
+    }
 }
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneAudioSnapshot {
     pub listener: Option<AudioListenerSnapshot>,
     pub buses: Vec<AudioBus>,
+    /// Reverb configuration selected from the active [`AudioReverb`] zone with
+    /// the smallest volume containing the active listener, or `None` when no
+    /// listener or no active zone contains it. Shared by spatial and non-spatial
+    /// sources.
+    pub reverb: Option<ReverbSettings>,
     pub sources: Vec<AudioSourceSnapshot>,
 }
+impl SceneAudioSnapshot {
+    /// Shared desktop limit for all distinct resident clips at the mixer rate.
+    pub const MAX_CLIP_FRAMES: usize = 480_000;
+
+    /// Plans imports before decoding, including inactive owners that may resume.
+    /// # Errors
+    /// Rejects unsupported desktop buses and inconsistent settings for a shared clip.
+    pub fn import_recipes(
+        &self,
+    ) -> Result<std::collections::BTreeMap<voxy_assets::AssetId, Option<String>>, GameplayError>
+    {
+        let mut recipes = std::collections::BTreeMap::new();
+        for source in &self.sources {
+            let descriptor = &source.descriptor;
+            if descriptor.bus >= 16 {
+                return Err("play audio bus must be below 16".into());
+            }
+            if recipes
+                .insert(
+                    voxy_assets::AssetId(descriptor.asset.clone()),
+                    descriptor.import_settings.clone(),
+                )
+                .is_some_and(|previous| previous != descriptor.import_settings)
+            {
+                return Err("conflicting audio settings for one logical asset".into());
+            }
+        }
+        Ok(recipes)
+    }
+}
+
+struct ReverbZone {
+    owner: NodeId,
+    descriptor: AudioReverb,
+    center: [f32; 3],
+    volume: f64,
+}
+
+/// Validates every authored reverb descriptor and collects active zones with
+/// finite world geometry. Inactive zones are ignored after descriptor
+/// validation; zone bounds are axis-aligned world-space `room_size` boxes
+/// centered on each owner's world translation (rotation and scale are ignored).
+fn active_reverb_zones(scene: &SceneGraph) -> Result<Vec<ReverbZone>, GameplayError> {
+    let mut zones = Vec::new();
+    for (owner, descriptor) in scene.components::<AudioReverb>() {
+        if !descriptor.valid() {
+            return Err("invalid game.audio-reverb.v1 descriptor".into());
+        }
+        if !scene.active_in_hierarchy(owner)? {
+            continue;
+        }
+        let world = scene.world_matrix(owner)?;
+        let center = world.transform_point3(Vec3::ZERO);
+        if !world.is_finite() || !center.is_finite() {
+            return Err("invalid audio reverb zone geometry".into());
+        }
+        let volume = f64::from(descriptor.room_size[0])
+            * f64::from(descriptor.room_size[1])
+            * f64::from(descriptor.room_size[2]);
+        zones.push(ReverbZone {
+            owner,
+            descriptor: *descriptor,
+            center: center.to_array(),
+            volume,
+        });
+    }
+    Ok(zones)
+}
+
+/// Selects reverb for the active listener. Containing zones win unchanged
+/// (smallest volume, then lower owner [`NodeId`]). If none contains the
+/// listener, zones with `falloff > 0` whose expanded AABB admits the listener
+/// compete by smallest normalized outside distance `d / falloff` (ties: smaller
+/// volume, then lower owner); the selected zone's wet is blended by
+/// `1 - smoothstep(t)` and anything with `t >= 1` is dry (`None`).
+fn select_reverb_zone(
+    zones: &[ReverbZone],
+    listener_position: Option<[f32; 3]>,
+) -> Result<Option<ReverbSettings>, GameplayError> {
+    let Some(listener_position) = listener_position else {
+        return Ok(None);
+    };
+    let listener = listener_position.map(f64::from);
+    let mut selected: Option<(f64, NodeId, &ReverbZone)> = None;
+    for zone in zones {
+        let center = zone.center.map(f64::from);
+        let half = zone.descriptor.room_size.map(|size| f64::from(size) * 0.5);
+        let inside = (0..3).all(|axis| (listener[axis] - center[axis]).abs() <= half[axis]);
+        if !inside {
+            continue;
+        }
+        let take = match selected {
+            None => true,
+            Some((best_volume, best_owner, _)) => match zone.volume.total_cmp(&best_volume) {
+                std::cmp::Ordering::Less => true,
+                std::cmp::Ordering::Equal => zone.owner < best_owner,
+                std::cmp::Ordering::Greater => false,
+            },
+        };
+        if take {
+            selected = Some((zone.volume, zone.owner, zone));
+        }
+    }
+    if let Some((_, _, zone)) = selected {
+        return Ok(Some(zone.descriptor.settings()?));
+    }
+    // No zone contains the listener; consider falloff-expanded AABBs. Candidate
+    // selection is by normalized outside distance, then volume, then owner.
+    let mut falloff_selected: Option<(f64, f64, NodeId, &ReverbZone)> = None;
+    for zone in zones {
+        let falloff = f64::from(zone.descriptor.falloff);
+        if falloff <= 0.0 {
+            continue;
+        }
+        let center = zone.center.map(f64::from);
+        let half = zone.descriptor.room_size.map(|size| f64::from(size) * 0.5);
+        let expanded =
+            (0..3).all(|axis| (listener[axis] - center[axis]).abs() <= half[axis] + falloff);
+        if !expanded {
+            continue;
+        }
+        let outside_sq: f64 = (0..3)
+            .map(|axis| {
+                ((listener[axis] - center[axis]).abs() - half[axis])
+                    .max(0.0)
+                    .powi(2)
+            })
+            .sum();
+        let distance = outside_sq.sqrt();
+        if !distance.is_finite() {
+            continue;
+        }
+        let normalized = distance / falloff;
+        let take = match falloff_selected {
+            None => true,
+            Some((best_normalized, best_volume, best_owner, _)) => {
+                match normalized.total_cmp(&best_normalized) {
+                    std::cmp::Ordering::Less => true,
+                    std::cmp::Ordering::Equal => match zone.volume.total_cmp(&best_volume) {
+                        std::cmp::Ordering::Less => true,
+                        std::cmp::Ordering::Equal => zone.owner < best_owner,
+                        std::cmp::Ordering::Greater => false,
+                    },
+                    std::cmp::Ordering::Greater => false,
+                }
+            }
+        };
+        if take {
+            falloff_selected = Some((normalized, zone.volume, zone.owner, zone));
+        }
+    }
+    let Some((normalized, _, _, zone)) = falloff_selected else {
+        return Ok(None);
+    };
+    // Candidate AABBs include expanded-box corners whose Euclidean outside
+    // distance exceeds falloff; those are dry at/after `t == 1`.
+    if normalized >= 1.0 {
+        return Ok(None);
+    }
+    let smoothstep = normalized * normalized * (3.0 - 2.0 * normalized);
+    let weight = 1.0 - smoothstep;
+    let effective_wet = (f64::from(zone.descriptor.wet) * weight) as f32;
+    if !effective_wet.is_finite() || effective_wet <= 0.0 {
+        return Ok(None);
+    }
+    Ok(Some(zone.descriptor.settings_with_wet(effective_wet)?))
+}
+
 /// Extracts owned data without keeping references to the live graph. Inactive
 /// sources remain present so an audio owner can pause rather than restart them.
+/// Sources are ordered by owner ID so occlusion work and results are deterministic.
+///
+/// Occlusion policy:
+/// - Only active spatial sources with an active listener are cast; everything
+///   else keeps `occlusion_gain == 1.0`.
+/// - The listener-to-source segment trims `1 mm` from both ends, so separations
+///   at or below that are treated as clear. Rays use `solid = false` and the
+///   shared bounded snapshot (`MAX_COLLIDERS` active `BoxCollider` and
+///   `CharacterBody` owners at authored scene poses; accepted solver poses are
+///   not consulted, and `MAX_QUERIES` collider scans are shared across the
+///   extraction).
+/// - Colliders owned by the listener or source, and colliders whose box contains
+///   either endpoint point, are excluded before hit counting, so the per-ray hit
+///   ceiling counts only genuine blockers. `started_inside` and endpoint-distance
+///   checks remain as defensive filters. Colliders outside the open segment
+///   (behind either endpoint or beyond the source) never hit.
+/// - Each remaining blocking collider multiplies the gain by `0.5`, capped at
+///   four surfaces. More than `MAX_OCCLUSION_HITS` genuine hits saturates at the
+///   floor.
+/// - If the query snapshot cannot be built (malformed colliders/characters,
+///   collider capacity, unsupported coordinates), or a ray fails for budget or
+///   geometry reasons, the affected sources keep gain `1.0` instead of failing
+///   audio extraction.
 /// # Errors
 /// Rejects invalid descriptors, capacity, competing active listeners or invalid
 /// world geometry. Missing listeners are explicit rather than a guessed camera.
+/// Every active [`AudioReverb`] owner is a zone centered at its world translation
+/// with axis-aligned `room_size` bounds in world meters (owner rotation and scale
+/// do not transform the bounds; parent translation still moves the center). The
+/// active listener selects the smallest-volume active zone containing it, with
+/// ties broken by lower owner [`NodeId`]; outside all zones, `falloff > 0` zones
+/// whose expanded bounds admit the listener contribute wet attenuated by
+/// `1 - smoothstep(d / falloff)`, and beyond falloff (or without an active
+/// listener) the snapshot has no reverb. Inactive zones are ignored, invalid zone
+/// descriptors fail extraction consistently, and active zone owners must have
+/// finite world geometry.
+/// [`AudioCone`] descriptors are validated for every owner, but only cones on an
+/// [`AudioSource`] owner are copied into that source's snapshot. A source whose
+/// world-space forward is degenerate or nonfinite keeps `forward == None`, which
+/// the runtime treats as a full sphere rather than failing extraction.
 pub fn extract_scene_audio(
     scene: &SceneGraph,
     max_sources: usize,
@@ -88,11 +618,20 @@ pub fn extract_scene_audio(
             buses.push(*descriptor);
         }
     }
+    let zones = active_reverb_zones(scene)?;
+    for (owner, descriptor) in scene.components::<AudioCone>() {
+        if !descriptor.valid() {
+            return Err(format!("invalid game.audio-cone.v1 descriptor on {owner:?}").into());
+        }
+    }
+    validate_listener_descriptors(scene)?;
     let mut listeners = scene.active_components::<AudioListener>();
+    let mut listener_owner = None;
     let listener = listeners
         .next()
         .map(
-            |(owner, _)| -> Result<AudioListenerSnapshot, GameplayError> {
+            |(owner, descriptor)| -> Result<AudioListenerSnapshot, GameplayError> {
+                listener_owner = Some(owner);
                 let world = scene.world_matrix(owner)?;
                 let position = world.transform_point3(Vec3::ZERO);
                 let right = world.transform_vector3(Vec3::X);
@@ -106,6 +645,9 @@ pub fn extract_scene_audio(
                 Ok(AudioListenerSnapshot {
                     position: position.to_array(),
                     right: right.normalize().to_array(),
+                    temperature_c: descriptor.temperature_c,
+                    humidity_percent: descriptor.humidity_percent,
+                    pressure_kpa: descriptor.pressure_kpa,
                 })
             },
         )
@@ -113,30 +655,162 @@ pub fn extract_scene_audio(
     if listeners.next().is_some() {
         return Err("multiple active audio listeners".into());
     }
+    let reverb = select_reverb_zone(&zones, listener.map(|listener| listener.position))?;
     let mut sources = Vec::new();
     for (owner, descriptor) in scene.components::<AudioSource>() {
         if sources.len() >= max_sources {
             return Err("scene audio source capacity exceeded".into());
         }
         if !descriptor.valid() {
-            return Err(format!("invalid audio source {owner:?}").into());
+            return Err(format!("invalid audio source {owner:?} (game.audio-source.v1)").into());
         }
-        let position = scene.world_matrix(owner)?.transform_point3(Vec3::ZERO);
+        let world = scene.world_matrix(owner)?;
+        let position = world.transform_point3(Vec3::ZERO);
         if !position.is_finite() {
             return Err("invalid audio source geometry".into());
         }
+        let forward = world.transform_vector3(Vec3::NEG_Z);
+        let forward = (forward.is_finite() && forward.length_squared() > 1.0e-12)
+            .then(|| forward.normalize())
+            .filter(|forward| forward.is_finite())
+            .map(|forward| forward.to_array());
+        let cone = scene.component::<AudioCone>(owner)?.copied();
         sources.push(AudioSourceSnapshot {
             owner,
             descriptor: descriptor.clone(),
             active: scene.active_in_hierarchy(owner)?,
             position: position.to_array(),
+            forward,
+            cone,
+            occlusion_gain: 1.0,
+            reverb_send: descriptor.reverb_send,
         });
+    }
+    sources.sort_by_key(|source| source.owner);
+    if let (Some(listener), Some(listener_owner)) = (listener, listener_owner)
+        && sources
+            .iter()
+            .any(|source| source.active && source.descriptor.spatial)
+    {
+        apply_occlusion(scene, listener, listener_owner, &mut sources);
     }
     Ok(SceneAudioSnapshot {
         listener,
         buses,
+        reverb,
         sources,
     })
+}
+
+fn occlusion_gain_for(blockers: usize) -> f32 {
+    let mut gain = 1.0_f32;
+    for _ in 0..blockers.min(MAX_OCCLUSION_SURFACES) {
+        gain *= OCCLUSION_GAIN_PER_SURFACE;
+    }
+    gain
+}
+
+fn validate_listener_descriptors(scene: &SceneGraph) -> Result<(), GameplayError> {
+    for (owner, descriptor) in scene.components::<AudioListener>() {
+        if !descriptor.valid() {
+            return Err(
+                format!("invalid audio listener {owner:?} (game.audio-listener.v1)").into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+fn occlusion_gain(
+    queries: &SceneQueries<'_>,
+    budget: &mut SupportQueryBudget,
+    contains_point: impl Fn(NodeId, DVec3) -> bool,
+    listener: DVec3,
+    listener_owner: NodeId,
+    source: DVec3,
+    source_owner: NodeId,
+) -> f32 {
+    let delta = source - listener;
+    let distance = delta.length();
+    if !distance.is_finite() || distance <= OCCLUSION_ENDPOINT_EPSILON {
+        return 1.0;
+    }
+    let max_distance = distance - OCCLUSION_ENDPOINT_EPSILON;
+    let direction = delta / distance;
+    if max_distance <= 0.0 || !direction.is_finite() {
+        return 1.0;
+    }
+    let ray = RayQuery {
+        origin: listener,
+        direction,
+        max_distance,
+        solid: false,
+    };
+    // Own and endpoint-containing colliders are filtered before hit-cap counting
+    // so surrounding geometry cannot exhaust the ceiling or trigger saturation.
+    let accept = |owner: NodeId| {
+        owner != listener_owner
+            && owner != source_owner
+            && !contains_point(owner, listener)
+            && !contains_point(owner, source)
+    };
+    let hits = match queries.intersect_ray(ray, budget, MAX_OCCLUSION_HITS, accept) {
+        Ok(hits) => hits,
+        Err(PhysicsError::Capacity) => return occlusion_gain_for(MAX_OCCLUSION_SURFACES),
+        Err(_) => return 1.0,
+    };
+    let mut blockers = 0_usize;
+    for hit in hits {
+        // Defensive mirrors of the accept predicate for any accepted hit.
+        if hit.started_inside
+            || hit.distance <= OCCLUSION_ENDPOINT_EPSILON
+            || contains_point(hit.owner, listener)
+            || contains_point(hit.owner, source)
+        {
+            continue;
+        }
+        blockers += 1;
+        if blockers == MAX_OCCLUSION_SURFACES {
+            break;
+        }
+    }
+    occlusion_gain_for(blockers)
+}
+
+fn apply_occlusion(
+    scene: &SceneGraph,
+    listener: AudioListenerSnapshot,
+    listener_owner: NodeId,
+    sources: &mut [AudioSourceSnapshot],
+) {
+    let Ok(queries) = SceneQueries::from_scene(scene, MAX_COLLIDERS) else {
+        return;
+    };
+    let Ok(mut budget) = SupportQueryBudget::new(MAX_QUERIES) else {
+        return;
+    };
+    let listener_position = DVec3::from_array(listener.position.map(f64::from));
+    // Lookup once from the bounded snapshot so per-hit endpoint containment is O(1).
+    let collider_boxes: std::collections::HashMap<_, _> = queries.collider_boxes().collect();
+    for source in sources {
+        if !source.active || !source.descriptor.spatial {
+            continue;
+        }
+        let source_position = DVec3::from_array(source.position.map(f64::from));
+        source.occlusion_gain = occlusion_gain(
+            &queries,
+            &mut budget,
+            |owner, point| {
+                collider_boxes
+                    .get(&owner)
+                    .is_some_and(|shape| shape.affine_overlap(point, [DVec3::ZERO; 3]).is_some())
+            },
+            listener_position,
+            listener_owner,
+            source_position,
+            source.owner,
+        );
+    }
 }
 
 /// Computes the acoustic Doppler pitch multiplier for a source and listener moving in 3D space.
@@ -168,6 +842,128 @@ pub fn compute_doppler_pitch_shift(
     let clamped_vs = v_s.clamp(-max_radial, max_radial);
     let clamped_vl = v_l.clamp(-max_radial, max_radial);
     ((speed_of_sound - clamped_vl) / (speed_of_sound - clamped_vs)).clamp(0.25, 4.0)
+}
+
+/// Speed of sound in air from listener temperature, anchored at the historical
+/// default so 20 °C reproduces the legacy 343 m/s Doppler path bit-exactly:
+///
+/// `c(T) = 343.0 + 0.606 * (T - 20.0)` m/s
+///
+/// (`0.606 m/s/K` is the standard linear sound-speed slope; authored `-50..=60 °C`
+/// maps to `300.58..=367.24 m/s`). Nonfinite input falls back to `343.0` and valid
+/// temperatures are clamped to the authored atmosphere bounds.
+#[must_use]
+pub fn atmospheric_speed_of_sound_m_s(temperature_c: f32) -> f32 {
+    if !temperature_c.is_finite() {
+        return 343.0;
+    }
+    let temperature_c =
+        temperature_c.clamp(ATMOSPHERE_MIN_TEMPERATURE_C, ATMOSPHERE_MAX_TEMPERATURE_C);
+    343.0 + 0.606 * (temperature_c - AIR_ABSORPTION_REFERENCE_TEMP_C)
+}
+
+/// Signed source azimuth around the listener for interaural time delay.
+///
+/// With `delta = source_position - listener_position` and `right` normalized to
+/// the listener's interaural axis:
+///
+/// `azimuth = atan2(dot(delta, right), sqrt(max(|delta|^2 - dot(delta, right)^2, 0)))`
+///
+/// Positive azimuth means the source is on the listener's right, negative on the
+/// left, and `0` means centered/front/back (or coincident/invalid geometry). The
+/// result is in `[-pi/2, pi/2]`; front/back are intentionally symmetric because
+/// the Woodworth primitive uses only the lateral angle.
+#[must_use]
+pub fn source_azimuth_radians(
+    listener_position: [f32; 3],
+    listener_right: [f32; 3],
+    source_position: [f32; 3],
+) -> f32 {
+    if listener_position
+        .iter()
+        .chain(&listener_right)
+        .chain(&source_position)
+        .any(|value| !value.is_finite())
+    {
+        return 0.0;
+    }
+    let delta = std::array::from_fn::<f64, 3, _>(|axis| {
+        f64::from(source_position[axis]) - f64::from(listener_position[axis])
+    });
+    let right = listener_right.map(f64::from);
+    let right_length = right.iter().map(|value| value * value).sum::<f64>().sqrt();
+    if !right_length.is_finite() || right_length <= 1.0e-12 {
+        return 0.0;
+    }
+    let lateral = delta
+        .iter()
+        .zip(right)
+        .map(|(delta, right)| delta * right)
+        .sum::<f64>()
+        / right_length;
+    let distance_squared = delta.iter().map(|value| value * value).sum::<f64>();
+    let forward_squared = (distance_squared - lateral * lateral).max(0.0);
+    let azimuth = lateral.atan2(forward_squared.sqrt());
+    if azimuth.is_finite() {
+        let azimuth = azimuth as f32;
+        if azimuth == 0.0 { 0.0 } else { azimuth }
+    } else {
+        0.0
+    }
+}
+
+/// Signed Woodworth ITD in seconds for a source relative to a listener.
+///
+/// Calls [`voxy_audio::woodworth_itd_seconds`] with the standard
+/// [`voxy_audio::WOODWORTH_HEAD_RADIUS_M`] (`0.0875 m`) and the speed of sound
+/// derived from the listener temperature. Positive ITD means the source is on
+/// the listener's right, so the right ear leads and the left ear is delayed;
+/// centered/front/back/coincident sources return exact `0.0`.
+#[must_use]
+pub fn source_itd_seconds(
+    listener_position: [f32; 3],
+    listener_right: [f32; 3],
+    source_position: [f32; 3],
+    temperature_c: f32,
+) -> f32 {
+    let azimuth = source_azimuth_radians(listener_position, listener_right, source_position);
+    let itd = voxy_audio::woodworth_itd_seconds(
+        azimuth,
+        voxy_audio::WOODWORTH_HEAD_RADIUS_M,
+        atmospheric_speed_of_sound_m_s(temperature_c),
+    );
+    if itd == 0.0 { 0.0 } else { itd }
+}
+
+/// Head-shadow strength from a signed azimuth: `|azimuth| / (pi/2)`, clamped to
+/// `[0, 1]` — `0` at center/front/back, `1` at ±90° — with nonfinite input
+/// falling back to `0`. The far ear is the ear opposite the azimuth sign (left
+/// for positive/rightward azimuth, right for negative); the near ear is
+/// unshadowed. The one-pole far-ear cutoff falls from 20 kHz at strength 0 to
+/// 1.5 kHz at strength 1.
+#[must_use]
+pub fn head_shadow_strength_for_azimuth(azimuth_rad: f32) -> f32 {
+    if !azimuth_rad.is_finite() {
+        return 0.0;
+    }
+    let strength = (azimuth_rad.abs() / std::f32::consts::FRAC_PI_2)
+        .clamp(0.0, voxy_audio::MAX_HEAD_SHADOW_STRENGTH);
+    if strength == 0.0 { 0.0 } else { strength }
+}
+
+/// Head-shadow strength for a source relative to a listener, derived from
+/// [`source_azimuth_radians`]. Degenerate/nonfinite geometry returns `0`.
+#[must_use]
+pub fn source_head_shadow_strength(
+    listener_position: [f32; 3],
+    listener_right: [f32; 3],
+    source_position: [f32; 3],
+) -> f32 {
+    head_shadow_strength_for_azimuth(source_azimuth_radians(
+        listener_position,
+        listener_right,
+        source_position,
+    ))
 }
 
 /// Evaluates inverse-distance spatial audio gain attenuation with a smooth $C^1$ window
@@ -204,7 +1000,68 @@ pub fn inverse_distance_windowed_attenuation(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::BoxCollider;
     use voxy_scene::{ComponentRegistry, ObjectId, SceneDocument, SceneObject, Transform};
+    fn audio_source(spatial: bool) -> AudioSource {
+        AudioSource {
+            asset: "sound".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 1.0,
+            looping: true,
+            spatial,
+            near: 1.0,
+            far: 10.0,
+            reverb_send: 1.0,
+        }
+    }
+    fn occlusion_for(
+        listener_position: Vec3,
+        source_position: Vec3,
+        spatial: bool,
+        walls: &[(Vec3, [f32; 3])],
+    ) -> f32 {
+        let mut scene = SceneGraph::new(walls.len() + 2);
+        let listener = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: listener_position,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let source = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: source_position,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(source, audio_source(spatial))
+            .unwrap();
+        for &(position, half_extents) in walls {
+            let wall = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: position,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(wall, BoxCollider { half_extents })
+                .unwrap();
+        }
+        extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain
+    }
     #[test]
     fn invalid_sources_and_competing_listeners_reject_without_mutation() {
         let mut scene = SceneGraph::new(3);
@@ -236,6 +1093,7 @@ mod tests {
                     spatial: true,
                     near: 1.,
                     far: 5.,
+                    reverb_send: 1.0,
                 },
             )
             .unwrap();
@@ -248,6 +1106,328 @@ mod tests {
                 .gain
                 .is_nan()
         );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers reverb_send/atmosphere defaults, bounds, invalid/inactive/multiple listeners and speed of sound"
+    )]
+    fn reverb_send_and_listener_atmosphere_defaults_bounds_and_extraction() {
+        let mut scene = SceneGraph::new(4);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        let source = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let descriptor = AudioSource {
+            asset: "sound".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 0.8,
+            looping: true,
+            spatial: true,
+            near: 1.0,
+            far: 10.0,
+            reverb_send: 0.4,
+        };
+        scene.insert_component(source, descriptor.clone()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+        let listener_snapshot = snapshot.listener.unwrap();
+        assert_eq!(listener_snapshot.temperature_c, 20.0);
+        assert_eq!(listener_snapshot.humidity_percent, 50.0);
+        assert_eq!(listener_snapshot.pressure_kpa, 101.325);
+        assert_eq!(snapshot.sources[0].reverb_send, 0.4);
+        // Legacy JSON missing reverb_send/atmosphere restores full send and defaults.
+        let legacy_source: AudioSource = serde_json::from_str(
+            r#"{"asset":"a","bus":0,"gain":1.0,"looping":false,"spatial":false,"near":1.0,"far":5.0}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy_source.reverb_send, 1.0);
+        assert_eq!(AudioSource::default().reverb_send, 1.0);
+        let legacy_listener: AudioListener = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy_listener, AudioListener::default());
+        // Custom atmosphere is carried through extraction.
+        let custom = AudioListener {
+            temperature_c: 35.0,
+            humidity_percent: 20.0,
+            pressure_kpa: 80.0,
+        };
+        scene.insert_component(listener, custom).unwrap();
+        let listener_snapshot = extract_scene_audio(&scene, 2).unwrap().listener.unwrap();
+        assert_eq!(listener_snapshot.temperature_c, 35.0);
+        assert_eq!(listener_snapshot.humidity_percent, 20.0);
+        assert_eq!(listener_snapshot.pressure_kpa, 80.0);
+        assert!(listener_snapshot.valid());
+        for invalid in [-0.1, 1.1, f32::NAN, f32::INFINITY] {
+            let mut bad = descriptor.clone();
+            bad.reverb_send = invalid;
+            assert!(!bad.valid());
+            scene.insert_component(source, bad).unwrap();
+            assert!(extract_scene_audio(&scene, 2).is_err());
+        }
+        scene.insert_component(source, descriptor).unwrap();
+        for invalid in [
+            AudioListener {
+                temperature_c: -51.0,
+                ..custom
+            },
+            AudioListener {
+                temperature_c: 61.0,
+                ..custom
+            },
+            AudioListener {
+                humidity_percent: -1.0,
+                ..custom
+            },
+            AudioListener {
+                humidity_percent: 101.0,
+                ..custom
+            },
+            AudioListener {
+                pressure_kpa: 49.9,
+                ..custom
+            },
+            AudioListener {
+                pressure_kpa: 110.1,
+                ..custom
+            },
+            AudioListener {
+                temperature_c: f32::NAN,
+                ..custom
+            },
+        ] {
+            assert!(!invalid.valid());
+            scene.insert_component(listener, invalid).unwrap();
+            assert!(extract_scene_audio(&scene, 2).is_err());
+        }
+        // Descriptor validation covers inactive listeners too; inactive valid
+        // listeners are ignored for selection and multiple active still reject.
+        scene.insert_component(listener, custom).unwrap();
+        scene.set_active(listener, false).unwrap();
+        assert!(extract_scene_audio(&scene, 2).unwrap().listener.is_none());
+        scene
+            .insert_component(
+                listener,
+                AudioListener {
+                    temperature_c: 61.0,
+                    ..custom
+                },
+            )
+            .unwrap();
+        assert!(extract_scene_audio(&scene, 2).is_err());
+        scene.insert_component(listener, custom).unwrap();
+        let second = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(second, AudioListener::default())
+            .unwrap();
+        let selected = extract_scene_audio(&scene, 2).unwrap().listener.unwrap();
+        assert_eq!(selected.temperature_c, 20.0);
+        scene.set_active(listener, true).unwrap();
+        assert!(
+            extract_scene_audio(&scene, 2)
+                .unwrap_err()
+                .to_string()
+                .contains("multiple")
+        );
+        // Atmosphere bounds extremes are valid; sound speed is anchored at 343 m/s
+        // for 20 °C and scales by 0.606 m/s/K.
+        assert!(
+            AudioListener {
+                temperature_c: -50.0,
+                humidity_percent: 0.0,
+                pressure_kpa: 50.0,
+            }
+            .valid()
+        );
+        assert!(
+            AudioListener {
+                temperature_c: 60.0,
+                humidity_percent: 100.0,
+                pressure_kpa: 110.0,
+            }
+            .valid()
+        );
+        assert_eq!(
+            atmospheric_speed_of_sound_m_s(20.0).to_bits(),
+            343.0_f32.to_bits()
+        );
+        assert_eq!(atmospheric_speed_of_sound_m_s(f32::NAN), 343.0);
+        assert!((atmospheric_speed_of_sound_m_s(40.0) - 355.12).abs() < 1e-4);
+        assert!((atmospheric_speed_of_sound_m_s(0.0) - 330.88).abs() < 1e-4);
+        assert!(atmospheric_speed_of_sound_m_s(-50.0) < 343.0);
+        assert!(atmospheric_speed_of_sound_m_s(60.0) > 343.0);
+    }
+
+    #[test]
+    fn source_azimuth_and_itd_geometry_signs_and_temperature() {
+        let origin = [0.0; 3];
+        let right = [1.0, 0.0, 0.0];
+        let quarter = std::f32::consts::FRAC_PI_2;
+        let eighth = std::f32::consts::FRAC_PI_4;
+        assert!((source_azimuth_radians(origin, right, [5.0, 0.0, 0.0]) - quarter).abs() < 1e-6);
+        assert!((source_azimuth_radians(origin, right, [-5.0, 0.0, 0.0]) + quarter).abs() < 1e-6);
+        assert!((source_azimuth_radians(origin, right, [5.0, 0.0, -5.0]) - eighth).abs() < 1e-6);
+        // Front, back, coincident and pure elevation have zero lateral azimuth.
+        for position in [[0.0, 0.0, -5.0], [0.0, 0.0, 5.0], [0.0; 3], [0.0, 5.0, 0.0]] {
+            assert_eq!(source_azimuth_radians(origin, right, position), 0.0);
+            assert_eq!(source_itd_seconds(origin, right, position, 20.0), 0.0);
+            assert_eq!(
+                source_itd_seconds(origin, right, position, 20.0).to_bits(),
+                0.0_f32.to_bits()
+            );
+        }
+        let itd_right = source_itd_seconds(origin, right, [5.0, 0.0, 0.0], 20.0);
+        let expected_right = voxy_audio::woodworth_itd_seconds(quarter, 0.0875, 343.0);
+        assert_eq!(itd_right.to_bits(), expected_right.to_bits());
+        assert!(itd_right > 0.0);
+        let itd_left = source_itd_seconds(origin, right, [-5.0, 0.0, 0.0], 20.0);
+        let expected_left = voxy_audio::woodworth_itd_seconds(-quarter, 0.0875, 343.0);
+        assert_eq!(itd_left.to_bits(), expected_left.to_bits());
+        assert!(itd_left < 0.0);
+        // Woodworth uses the listener-temperature speed of sound: hot shrinks
+        // magnitude, cold grows it; the maximum cold head-radius delay stays
+        // below the mixer's +/-0.001 s bound.
+        let itd_hot = source_itd_seconds(origin, right, [5.0, 0.0, 0.0], 40.0);
+        let itd_cold = source_itd_seconds(origin, right, [5.0, 0.0, 0.0], -20.0);
+        let itd_min = source_itd_seconds(origin, right, [5.0, 0.0, 0.0], -50.0);
+        assert!(itd_hot > 0.0 && itd_hot < itd_right);
+        assert!(itd_cold > itd_right);
+        assert!(itd_min > itd_cold);
+        assert!(itd_min <= voxy_audio::MAX_INTERAURAL_DELAY_SECONDS);
+        assert_eq!(
+            itd_hot.to_bits(),
+            voxy_audio::woodworth_itd_seconds(
+                quarter,
+                0.0875,
+                atmospheric_speed_of_sound_m_s(40.0),
+            )
+            .to_bits()
+        );
+        assert_eq!(
+            itd_min.to_bits(),
+            voxy_audio::woodworth_itd_seconds(
+                quarter,
+                0.0875,
+                atmospheric_speed_of_sound_m_s(-50.0),
+            )
+            .to_bits()
+        );
+        // Listener offset and rotated right axis use delta/right, not world axes.
+        let listener = [2.0, 0.0, 0.0];
+        let rotated_right = [0.0, 0.0, 1.0];
+        assert_eq!(
+            source_itd_seconds(listener, rotated_right, [2.0, 0.0, 5.0], 20.0).to_bits(),
+            itd_right.to_bits()
+        );
+        assert_eq!(
+            source_itd_seconds(listener, rotated_right, [2.0, 0.0, -5.0], 20.0).to_bits(),
+            itd_left.to_bits()
+        );
+        // Non-unit right vectors are normalized; degenerate/nonfinite inputs
+        // fall back to zero ITD.
+        assert!(
+            (source_azimuth_radians(origin, [3.0, 0.0, 0.0], [5.0, 0.0, -5.0]) - eighth).abs()
+                < 1e-6
+        );
+        assert_eq!(
+            source_azimuth_radians(origin, [0.0; 3], [5.0, 0.0, 0.0]),
+            0.0
+        );
+        assert_eq!(
+            source_azimuth_radians([f32::NAN, 0.0, 0.0], right, [5.0, 0.0, 0.0]),
+            0.0
+        );
+        assert_eq!(
+            source_itd_seconds(origin, right, [f32::INFINITY, 0.0, 0.0], 20.0),
+            0.0
+        );
+    }
+
+    #[test]
+    fn head_shadow_strength_maps_absolute_azimuth_and_degenerate_geometry() {
+        let origin = [0.0; 3];
+        let right = [1.0, 0.0, 0.0];
+        // Symmetric: +right and -left both reach strength 1 (far ear differs).
+        assert_eq!(
+            source_head_shadow_strength(origin, right, [5.0, 0.0, 0.0]),
+            1.0
+        );
+        assert_eq!(
+            source_head_shadow_strength(origin, right, [-5.0, 0.0, 0.0]),
+            1.0
+        );
+        assert_eq!(
+            source_head_shadow_strength(origin, right, [5.0, 0.0, -5.0]),
+            0.5
+        );
+        assert_eq!(
+            source_head_shadow_strength(origin, right, [-5.0, 0.0, -5.0]),
+            0.5
+        );
+        // Center, front, back and vertical-only geometry have no lateral shadow.
+        for position in [[0.0; 3], [0.0, 0.0, -5.0], [0.0, 0.0, 5.0], [0.0, 5.0, 0.0]] {
+            assert_eq!(source_head_shadow_strength(origin, right, position), 0.0);
+            assert_eq!(
+                head_shadow_strength_for_azimuth(source_azimuth_radians(origin, right, position)),
+                0.0
+            );
+        }
+        // Monotonic in |azimuth| between the front/back and lateral axes.
+        let mut previous = 0.0_f32;
+        for degrees in [10.0_f32, 30.0, 45.0, 60.0, 80.0, 90.0] {
+            let radians = degrees.to_radians();
+            let position = [radians.sin() * 5.0, 0.0, -radians.cos() * 5.0];
+            let strength = source_head_shadow_strength(origin, right, position);
+            assert!(
+                strength >= previous,
+                "{degrees} deg strength {strength} < {previous}"
+            );
+            assert!((strength - degrees / 90.0).abs() < 1e-5);
+            previous = strength;
+        }
+        // Listener offset/rotated right axis use delta/right like ITD.
+        let listener = [2.0, 0.0, 0.0];
+        let rotated_right = [0.0, 0.0, 1.0];
+        assert_eq!(
+            source_head_shadow_strength(listener, rotated_right, [2.0, 0.0, 5.0]),
+            1.0
+        );
+        assert_eq!(
+            source_head_shadow_strength(listener, rotated_right, [4.0, 0.0, 2.0]),
+            0.5
+        );
+        assert_eq!(
+            source_head_shadow_strength(listener, [3.0, 0.0, 0.0], [2.0, 0.0, -5.0]),
+            0.0
+        );
+        // Degenerate/nonfinite inputs fall back to zero strength.
+        assert_eq!(
+            source_head_shadow_strength(origin, [0.0; 3], [5.0, 0.0, 0.0]),
+            0.0
+        );
+        assert_eq!(
+            source_head_shadow_strength([f32::NAN, 0.0, 0.0], right, [5.0, 0.0, 0.0]),
+            0.0
+        );
+        assert_eq!(
+            source_head_shadow_strength(origin, right, [f32::INFINITY, 0.0, 0.0]),
+            0.0
+        );
+        assert_eq!(head_shadow_strength_for_azimuth(f32::NAN), 0.0);
+        assert_eq!(
+            head_shadow_strength_for_azimuth(-std::f32::consts::FRAC_PI_2),
+            1.0
+        );
+        assert_eq!(head_shadow_strength_for_azimuth(10.0), 1.0);
     }
 
     #[test]
@@ -269,6 +1449,7 @@ mod tests {
             spatial: true,
             near: 1.,
             far: 5.,
+            reverb_send: 1.0,
         };
         let document = SceneDocument {
             version: 1,
@@ -351,5 +1532,1256 @@ mod tests {
         );
         let mid = inverse_distance_windowed_attenuation(6.0, 2.0, 20.0, 1.0);
         assert!(mid > 0.0 && mid < 1.0);
+    }
+    #[test]
+    fn clear_path_and_walls_outside_segment_keep_unity_occlusion() {
+        let source = Vec3::new(4.0, 0.0, 0.0);
+        let wall = |x: f32, y: f32| (Vec3::new(x, y, 0.0), [0.1, 1.0, 1.0]);
+        assert_eq!(occlusion_for(Vec3::ZERO, source, true, &[]), 1.0);
+        // Beyond the source, behind the listener, or off the segment: no hit.
+        assert_eq!(
+            occlusion_for(Vec3::ZERO, source, true, &[wall(6.0, 0.0)]),
+            1.0
+        );
+        assert_eq!(
+            occlusion_for(Vec3::ZERO, source, true, &[wall(-2.0, 0.0)]),
+            1.0
+        );
+        assert_eq!(
+            occlusion_for(Vec3::ZERO, source, true, &[wall(2.0, 5.0)]),
+            1.0
+        );
+        // Degenerate zero-distance pairs never cast a ray.
+        assert_eq!(occlusion_for(source, source, true, &[wall(2.0, 0.0)]), 1.0);
+    }
+    #[test]
+    fn blocking_surfaces_attenuate_half_per_surface_and_cap() {
+        let source = Vec3::new(6.0, 0.0, 0.0);
+        let wall = |x: f32| (Vec3::new(x, 0.0, 0.0), [0.1, 1.0, 1.0]);
+        let one = occlusion_for(Vec3::ZERO, source, true, &[wall(2.0)]);
+        let two = occlusion_for(Vec3::ZERO, source, true, &[wall(2.0), wall(4.0)]);
+        let capped = occlusion_for(
+            Vec3::ZERO,
+            source,
+            true,
+            &[wall(1.0), wall(2.0), wall(3.0), wall(4.0), wall(5.0)],
+        );
+        assert_eq!(one, 0.5);
+        assert_eq!(two, 0.25);
+        assert!(two < one && capped < two);
+        assert_eq!(capped, 0.0625);
+        assert!(one.is_finite() && (0.0..=1.0).contains(&one));
+    }
+    #[test]
+    fn own_colliders_and_contained_endpoints_are_ignored() {
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        scene
+            .insert_component(
+                listener,
+                BoxCollider {
+                    half_extents: [1.0; 3],
+                },
+            )
+            .unwrap();
+        let source = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 4.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(source, audio_source(true)).unwrap();
+        scene
+            .insert_component(
+                source,
+                BoxCollider {
+                    half_extents: [0.5; 3],
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain,
+            1.0
+        );
+        // Third-party colliders enclosing either endpoint do not occlude.
+        assert_eq!(
+            occlusion_for(Vec3::ZERO, Vec3::X * 4.0, true, &[(Vec3::ZERO, [1.0; 3])]),
+            1.0
+        );
+        assert_eq!(
+            occlusion_for(
+                Vec3::ZERO,
+                Vec3::X * 4.0,
+                true,
+                &[(Vec3::X * 4.0, [1.0; 3])]
+            ),
+            1.0
+        );
+    }
+    #[test]
+    fn listener_enclosing_colliders_do_not_count_toward_hit_cap() {
+        let walls: Vec<(Vec3, [f32; 3])> = (0..65)
+            .map(|index| (Vec3::ZERO, [0.5 + index as f32 * 0.01, 1.0, 1.0]))
+            .collect();
+        assert_eq!(occlusion_for(Vec3::ZERO, Vec3::X * 4.0, true, &walls), 1.0);
+    }
+    #[test]
+    fn source_enclosing_colliders_do_not_count_toward_hit_cap() {
+        let mut walls: Vec<(Vec3, [f32; 3])> = Vec::with_capacity(65);
+        walls.push((Vec3::X * 4.0, [0.1, 1.0, 1.0]));
+        for index in 0..64 {
+            walls.push((Vec3::X * 8.0, [0.5 + index as f32 * 0.01, 1.0, 1.0]));
+        }
+        assert_eq!(occlusion_for(Vec3::ZERO, Vec3::X * 8.0, true, &walls), 0.5);
+    }
+    #[test]
+    fn non_spatial_missing_listener_and_inactive_sources_keep_unity_occlusion() {
+        let wall = (Vec3::X * 2.0, [0.1, 1.0, 1.0]);
+        assert_eq!(
+            occlusion_for(Vec3::ZERO, Vec3::X * 4.0, false, &[wall]),
+            1.0
+        );
+        let mut scene = SceneGraph::new(3);
+        let source = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 4.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(source, audio_source(true)).unwrap();
+        let wall_node = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                wall_node,
+                BoxCollider {
+                    half_extents: [0.1, 1.0, 1.0],
+                },
+            )
+            .unwrap();
+        // Missing listener falls back to unity occlusion.
+        assert_eq!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain,
+            1.0
+        );
+        let listener = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::ZERO,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        // Inactive spatial sources are not cast; activating them applies occlusion.
+        scene.set_active(source, false).unwrap();
+        assert_eq!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain,
+            1.0
+        );
+        scene.set_active(source, true).unwrap();
+        assert_eq!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain,
+            0.5
+        );
+    }
+    #[test]
+    fn malformed_colliders_fall_back_to_unity_occlusion() {
+        let source = Vec3::new(4.0, 0.0, 0.0);
+        let wall = Vec3::new(2.0, 0.0, 0.0);
+        assert_eq!(
+            occlusion_for(Vec3::ZERO, source, true, &[(wall, [0.0, 1.0, 1.0])]),
+            1.0
+        );
+        assert_eq!(
+            occlusion_for(Vec3::ZERO, source, true, &[(wall, [f32::NAN, 1.0, 1.0])]),
+            1.0
+        );
+    }
+    #[test]
+    fn character_bodies_occlude_like_static_colliders() {
+        let mut scene = SceneGraph::new(3);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let source = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 4.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(source, audio_source(true)).unwrap();
+        let body = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                body,
+                crate::CharacterBody {
+                    half_extents: [0.1, 1.0, 1.0],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain,
+            0.5
+        );
+    }
+    #[test]
+    fn occlusion_hit_ceiling_saturates_at_the_floor() {
+        let walls: Vec<(Vec3, [f32; 3])> = (0..65)
+            .map(|index| {
+                (
+                    Vec3::new(1.0 + index as f32 * 0.08, 0.0, 0.0),
+                    [0.02, 1.0, 1.0],
+                )
+            })
+            .collect();
+        assert_eq!(
+            occlusion_for(Vec3::ZERO, Vec3::X * 8.0, true, &walls),
+            0.0625
+        );
+    }
+    #[test]
+    fn occlusion_is_deterministic_and_sources_are_ordered_by_owner() {
+        let mut scene = SceneGraph::new(8);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        for position in [
+            Vec3::new(4.0, 0.0, 0.0),
+            Vec3::new(-4.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 4.0),
+        ] {
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: position,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene.insert_component(owner, audio_source(true)).unwrap();
+        }
+        for position in [Vec3::new(2.0, 0.0, 0.0), Vec3::new(0.0, 0.0, 2.0)] {
+            let wall = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: position,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    wall,
+                    BoxCollider {
+                        half_extents: [0.1, 1.0, 1.0],
+                    },
+                )
+                .unwrap();
+        }
+        let first = extract_scene_audio(&scene, 3).unwrap();
+        let second = extract_scene_audio(&scene, 3).unwrap();
+        assert_eq!(first, second);
+        assert!(
+            first
+                .sources
+                .windows(2)
+                .all(|pair| pair[0].owner < pair[1].owner)
+        );
+        let gain = |position: Vec3| {
+            first
+                .sources
+                .iter()
+                .find(|source| source.position == position.to_array())
+                .unwrap()
+                .occlusion_gain
+        };
+        assert_eq!(gain(Vec3::new(4.0, 0.0, 0.0)), 0.5);
+        assert_eq!(gain(Vec3::new(-4.0, 0.0, 0.0)), 1.0);
+        assert_eq!(gain(Vec3::new(0.0, 0.0, 4.0)), 0.5);
+    }
+    #[test]
+    fn occlusion_query_budget_is_bounded_and_falls_back_in_owner_order() {
+        const COLLIDERS: usize = 512;
+        const SOURCES: usize = 129;
+        let mut scene = SceneGraph::new(COLLIDERS + SOURCES + 1);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        for _ in 0..SOURCES {
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::X * 4.0,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene.insert_component(owner, audio_source(true)).unwrap();
+        }
+        let wall = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                wall,
+                BoxCollider {
+                    half_extents: [0.1, 1.0, 1.0],
+                },
+            )
+            .unwrap();
+        for index in 1..COLLIDERS {
+            let decoy = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new(0.0, 10.0 + index as f32 * 0.01, 0.0),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    decoy,
+                    BoxCollider {
+                        half_extents: [0.01; 3],
+                    },
+                )
+                .unwrap();
+        }
+        let snapshot = extract_scene_audio(&scene, SOURCES).unwrap();
+        assert_eq!(snapshot.sources.len(), SOURCES);
+        assert!(
+            snapshot
+                .sources
+                .iter()
+                .all(|source| source.occlusion_gain.is_finite()
+                    && (0.0..=1.0).contains(&source.occlusion_gain))
+        );
+        // 65536 collider scans / 512 colliders = 128 full rays; the 129th falls back.
+        assert_eq!(
+            snapshot
+                .sources
+                .iter()
+                .filter(|source| source.occlusion_gain == 0.5)
+                .count(),
+            128
+        );
+        assert!(
+            snapshot.sources[..128]
+                .iter()
+                .all(|source| source.occlusion_gain == 0.5)
+        );
+        assert_eq!(snapshot.sources[128].occlusion_gain, 1.0);
+        assert!(
+            snapshot
+                .sources
+                .windows(2)
+                .all(|pair| pair[0].owner < pair[1].owner)
+        );
+    }
+
+    #[test]
+    fn reverb_descriptor_derives_bounded_snapshot_settings() {
+        let mut scene = SceneGraph::new(5);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let non_spatial = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(non_spatial, audio_source(false))
+            .unwrap();
+        let spatial = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 3.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(spatial, audio_source(true)).unwrap();
+        let reverb = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(reverb, AudioReverb::default())
+            .unwrap();
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+        let expected = sabine_eyring_rt60(240.0, 268.0, 0.3).unwrap();
+        let settings = snapshot.reverb.expect("scene reverb");
+        assert!((settings.rt60_seconds - expected).abs() < 1e-6);
+        assert_eq!(settings.wet, 0.25);
+        assert_eq!(settings.damping, 0.25);
+        assert_eq!(settings.pre_delay, 0.02);
+        assert_eq!(snapshot.sources.len(), 2);
+        assert!(
+            snapshot
+                .sources
+                .iter()
+                .any(|source| !source.descriptor.spatial)
+        );
+        assert!(
+            snapshot
+                .sources
+                .iter()
+                .any(|source| source.descriptor.spatial)
+        );
+        let custom = AudioReverb {
+            room_size: [4.0, 3.0, 5.0],
+            absorption: 0.5,
+            wet: 0.8,
+            damping: 0.75,
+            pre_delay: 0.01,
+            falloff: 1.5,
+        };
+        scene.insert_component(reverb, custom).unwrap();
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+        let settings = snapshot.reverb.unwrap();
+        assert!(
+            (settings.rt60_seconds - sabine_eyring_rt60(60.0, 94.0, 0.5).unwrap()).abs() < 1e-6
+        );
+        assert_eq!(settings.wet, 0.8);
+        assert_eq!(settings.damping, 0.75);
+        assert_eq!(settings.pre_delay, 0.01);
+        assert_eq!(AudioReverb::default().room_size, [8.0, 3.0, 10.0]);
+        assert_eq!(AudioReverb::default().damping, 0.25);
+        assert_eq!(AudioReverb::default().pre_delay, 0.02);
+        assert_eq!(AudioReverb::default().falloff, 2.0);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers descriptor bounds, legacy zero defaults and invalid damping/pre-delay/falloff extraction"
+    )]
+    fn reverb_descriptor_validation_and_bounds_are_enforced() {
+        assert_eq!(AudioReverb::default().damping, 0.25);
+        assert_eq!(AudioReverb::default().pre_delay, 0.02);
+        assert_eq!(AudioReverb::default().falloff, 2.0);
+        let legacy: AudioReverb =
+            serde_json::from_str(r#"{"room_size":[8.0,3.0,10.0],"absorption":0.3,"wet":0.25}"#)
+                .unwrap();
+        assert_eq!(legacy.damping, 0.0);
+        assert_eq!(legacy.pre_delay, 0.0);
+        assert_eq!(legacy.falloff, 0.0);
+        assert!(legacy.valid());
+        let mut scene = SceneGraph::new(3);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let zone = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(zone, AudioReverb::default())
+            .unwrap();
+        assert!(extract_scene_audio(&scene, 4).unwrap().reverb.is_some());
+        let invalid_geometry = [
+            AudioReverb {
+                room_size: [0.5, 3.0, 10.0],
+                ..AudioReverb::default()
+            },
+            AudioReverb {
+                room_size: [8.0, 21.0, 10.0],
+                ..AudioReverb::default()
+            },
+            AudioReverb {
+                room_size: [8.0, 3.0, f32::NAN],
+                ..AudioReverb::default()
+            },
+            AudioReverb {
+                absorption: 0.05,
+                ..AudioReverb::default()
+            },
+            AudioReverb {
+                absorption: 0.95,
+                ..AudioReverb::default()
+            },
+            AudioReverb {
+                absorption: f32::NAN,
+                ..AudioReverb::default()
+            },
+        ];
+        for descriptor in invalid_geometry {
+            assert!(!descriptor.valid());
+            assert!(descriptor.rt60_seconds().is_err());
+            assert!(descriptor.settings().is_err());
+            scene.insert_component(zone, descriptor).unwrap();
+            scene.set_active(zone, true).unwrap();
+            let error = extract_scene_audio(&scene, 4).unwrap_err().to_string();
+            assert!(error.contains("audio-reverb"), "{error}");
+        }
+        for wet in [-0.1, 1.1, f32::NAN] {
+            let descriptor = AudioReverb {
+                wet,
+                ..AudioReverb::default()
+            };
+            assert!(!descriptor.valid());
+            assert!(descriptor.settings().is_err());
+            scene.insert_component(zone, descriptor).unwrap();
+            scene.set_active(zone, false).unwrap();
+            let error = extract_scene_audio(&scene, 4).unwrap_err().to_string();
+            assert!(error.contains("audio-reverb"), "{error}");
+        }
+        for room in [[1.0, 1.0, 1.0], [20.0, 20.0, 20.0]] {
+            for absorption in [0.1, 0.9] {
+                let descriptor = AudioReverb {
+                    room_size: room,
+                    absorption,
+                    wet: 0.5,
+                    damping: 0.5,
+                    pre_delay: 0.0,
+                    falloff: 0.0,
+                };
+                assert!(descriptor.valid());
+                let rt60 = descriptor.rt60_seconds().unwrap();
+                assert!(
+                    (REVERB_MIN_RT60_SECONDS..=REVERB_MAX_RT60_SECONDS).contains(&rt60),
+                    "{rt60}"
+                );
+            }
+        }
+        for damping in [-0.1, 1.1, f32::NAN] {
+            let descriptor = AudioReverb {
+                damping,
+                ..AudioReverb::default()
+            };
+            assert!(!descriptor.valid());
+            assert!(descriptor.settings().is_err());
+            scene.insert_component(zone, descriptor).unwrap();
+            scene.set_active(zone, true).unwrap();
+            let error = extract_scene_audio(&scene, 4).unwrap_err().to_string();
+            assert!(error.contains("audio-reverb"), "{error}");
+        }
+        for pre_delay in [-0.1, 0.26, f32::NAN] {
+            let descriptor = AudioReverb {
+                pre_delay,
+                ..AudioReverb::default()
+            };
+            assert!(!descriptor.valid());
+            assert!(descriptor.settings().is_err());
+            scene.insert_component(zone, descriptor).unwrap();
+            scene.set_active(zone, true).unwrap();
+            let error = extract_scene_audio(&scene, 4).unwrap_err().to_string();
+            assert!(error.contains("audio-reverb"), "{error}");
+        }
+        for falloff in [-1.0, 101.0, f32::NAN] {
+            let descriptor = AudioReverb {
+                falloff,
+                ..AudioReverb::default()
+            };
+            assert!(!descriptor.valid());
+            assert!(descriptor.settings().is_err());
+            scene.insert_component(zone, descriptor).unwrap();
+            scene.set_active(zone, true).unwrap();
+            let error = extract_scene_audio(&scene, 4).unwrap_err().to_string();
+            assert!(error.contains("audio-reverb"), "{error}");
+        }
+        for pre_delay in [0.0, 0.25] {
+            for falloff in [0.0, 100.0] {
+                let descriptor = AudioReverb {
+                    pre_delay,
+                    falloff,
+                    ..AudioReverb::default()
+                };
+                assert!(descriptor.valid());
+                assert_eq!(descriptor.settings().unwrap().pre_delay, pre_delay);
+            }
+        }
+    }
+
+    #[test]
+    fn reverb_zones_select_smallest_containing_zone_with_inclusive_bounds() {
+        fn move_node(scene: &mut SceneGraph, node: NodeId, translation: Vec3) {
+            scene
+                .set_local(
+                    node,
+                    Transform {
+                        translation,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+        }
+        let mut scene = SceneGraph::new(8);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let zone_a = scene.spawn(None, Transform::default()).unwrap();
+        let a = AudioReverb {
+            room_size: [8.0, 3.0, 10.0],
+            absorption: 0.3,
+            wet: 0.25,
+            damping: 0.0,
+            pre_delay: 0.0,
+            falloff: 0.0,
+        };
+        scene.insert_component(zone_a, a).unwrap();
+        let zone_b = scene.spawn(None, Transform::default()).unwrap();
+        let b = AudioReverb {
+            room_size: [4.0, 3.0, 5.0],
+            absorption: 0.5,
+            wet: 0.75,
+            damping: 0.5,
+            pre_delay: 0.0,
+            falloff: 0.0,
+        };
+        scene.insert_component(zone_b, b).unwrap();
+        let zone_c = scene.spawn(None, Transform::default()).unwrap();
+        let c = AudioReverb {
+            room_size: [5.0, 4.0, 3.0],
+            absorption: 0.4,
+            wet: 0.35,
+            damping: 0.9,
+            pre_delay: 0.0,
+            falloff: 0.0,
+        };
+        scene.insert_component(zone_c, c).unwrap();
+        let selected = |scene: &SceneGraph| extract_scene_audio(scene, 2).unwrap().reverb;
+        // Overlap: B is smaller than A; B and C tie at 60 m³ and B has the lower owner id.
+        assert_eq!(selected(&scene), Some(b.settings().unwrap()));
+        // Inside A only (x=3.5 is beyond B/C half extents).
+        move_node(&mut scene, listener, Vec3::new(3.5, 0.0, 0.0));
+        assert_eq!(selected(&scene), Some(a.settings().unwrap()));
+        // Exactly on A's boundary is inclusive.
+        move_node(&mut scene, listener, Vec3::new(4.0, 1.5, 5.0));
+        assert_eq!(selected(&scene), Some(a.settings().unwrap()));
+        // Exactly on B's boundary (and inside A): B is the smaller zone.
+        move_node(&mut scene, listener, Vec3::new(2.0, 1.5, 2.5));
+        assert_eq!(selected(&scene), Some(b.settings().unwrap()));
+        // Just outside A on x leaves no containing zone.
+        move_node(&mut scene, listener, Vec3::new(4.001, 0.0, 0.0));
+        assert_eq!(selected(&scene), None);
+        // Inactive zones are ignored: C becomes the smallest active, then A, then none.
+        move_node(&mut scene, listener, Vec3::ZERO);
+        scene.set_active(zone_b, false).unwrap();
+        assert_eq!(selected(&scene), Some(c.settings().unwrap()));
+        scene.set_active(zone_c, false).unwrap();
+        assert_eq!(selected(&scene), Some(a.settings().unwrap()));
+        scene.set_active(zone_a, false).unwrap();
+        assert_eq!(selected(&scene), None);
+        scene.set_active(zone_b, true).unwrap();
+        assert_eq!(selected(&scene), Some(b.settings().unwrap()));
+        // Moving C's owner translation moves its zone.
+        scene.set_active(zone_a, true).unwrap();
+        scene.set_active(zone_b, true).unwrap();
+        scene.set_active(zone_c, true).unwrap();
+        move_node(&mut scene, listener, Vec3::new(10.0, 0.0, 0.0));
+        assert_eq!(selected(&scene), None);
+        move_node(&mut scene, zone_c, Vec3::new(10.0, 0.0, 0.0));
+        assert_eq!(selected(&scene), Some(c.settings().unwrap()));
+        // Moving B away from A/C lets a listener inside B alone select B.
+        move_node(&mut scene, zone_b, Vec3::new(20.0, 0.0, 0.0));
+        move_node(&mut scene, listener, Vec3::new(20.0, 0.0, 0.0));
+        assert_eq!(selected(&scene), Some(b.settings().unwrap()));
+        // No active listener selects no zone.
+        scene.set_active(listener, false).unwrap();
+        assert_eq!(selected(&scene), None);
+    }
+
+    #[test]
+    fn reverb_falloff_blends_outside_zones_by_outside_distance() {
+        fn move_node(scene: &mut SceneGraph, node: NodeId, translation: Vec3) {
+            scene
+                .set_local(
+                    node,
+                    Transform {
+                        translation,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+        }
+        let mut scene = SceneGraph::new(4);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let zone = scene.spawn(None, Transform::default()).unwrap();
+        let base = AudioReverb {
+            room_size: [8.0, 3.0, 10.0],
+            absorption: 0.4,
+            wet: 0.8,
+            damping: 0.5,
+            pre_delay: 0.01,
+            falloff: 2.0,
+        };
+        scene.insert_component(zone, base).unwrap();
+        let selected = |scene: &SceneGraph| extract_scene_audio(scene, 2).unwrap().reverb;
+        let inside = selected(&scene).unwrap();
+        assert_eq!(inside.wet, 0.8);
+        assert_eq!(inside.pre_delay, 0.01);
+        assert_eq!(inside.damping, 0.5);
+        let rt60 = base.rt60_seconds().unwrap();
+        assert!((inside.rt60_seconds - rt60).abs() < 1e-6);
+        // Just outside the room: x=4.5, outside=0.5, t=0.25.
+        move_node(&mut scene, listener, Vec3::new(4.5, 0.0, 0.0));
+        let blend = selected(&scene).unwrap();
+        let t = 0.25_f64;
+        let expected = (f64::from(base.wet) * (1.0 - (3.0 * t * t - 2.0 * t * t * t))) as f32;
+        assert!((blend.wet - expected).abs() < 1e-6, "{blend:?}");
+        assert_eq!(blend.pre_delay, 0.01);
+        assert_eq!(blend.damping, 0.5);
+        assert!((blend.rt60_seconds - rt60).abs() < 1e-6);
+        // Half falloff: x=5, outside=1, t=0.5, smoothstep=0.5 => wet=0.4.
+        move_node(&mut scene, listener, Vec3::new(5.0, 0.0, 0.0));
+        let half = selected(&scene).unwrap();
+        assert!((half.wet - 0.4).abs() < 1e-6, "{half:?}");
+        // At falloff boundary x=6, t=1 => dry None.
+        move_node(&mut scene, listener, Vec3::new(6.0, 0.0, 0.0));
+        assert_eq!(selected(&scene), None);
+        move_node(&mut scene, listener, Vec3::new(6.1, 0.0, 0.0));
+        assert_eq!(selected(&scene), None);
+        // Expanded AABB corner with Euclidean outside distance > falloff is dry.
+        move_node(&mut scene, listener, Vec3::new(5.9, 3.4, 0.0));
+        assert_eq!(selected(&scene), None);
+        // Expanded AABB corner still within Euclidean falloff blends.
+        move_node(&mut scene, listener, Vec3::new(5.5, 2.5, 0.0));
+        let corner = selected(&scene).unwrap();
+        let t = (1.5_f64.powi(2) + 1.0_f64.powi(2)).sqrt() / 2.0;
+        let expected = (f64::from(base.wet) * (1.0 - (3.0 * t * t - 2.0 * t * t * t))) as f32;
+        assert!((corner.wet - expected).abs() < 1e-6, "{corner:?}");
+        // Room boundary remains inside with full wet.
+        move_node(&mut scene, listener, Vec3::new(4.0, 1.5, 5.0));
+        assert_eq!(selected(&scene), Some(inside));
+        // falloff=0 preserves historical inside-only behavior.
+        scene
+            .insert_component(
+                zone,
+                AudioReverb {
+                    falloff: 0.0,
+                    ..base
+                },
+            )
+            .unwrap();
+        move_node(&mut scene, listener, Vec3::new(5.0, 0.0, 0.0));
+        assert_eq!(selected(&scene), None);
+        // Inactive zones are ignored even inside their falloff.
+        scene.insert_component(zone, base).unwrap();
+        scene.set_active(zone, false).unwrap();
+        assert_eq!(selected(&scene), None);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers normalized-distance selection and volume/NodeId tie breaks across three scenes"
+    )]
+    fn reverb_falloff_selects_nearest_normalized_zone_and_breaks_ties() {
+        fn move_node(scene: &mut SceneGraph, node: NodeId, translation: Vec3) {
+            scene
+                .set_local(
+                    node,
+                    Transform {
+                        translation,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+        }
+        // Candidate A has the larger absolute outside distance (4 m) but smaller
+        // normalized distance 4/10=0.4 than B's 2/4=0.5; A wins.
+        let mut scene = SceneGraph::new(4);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        move_node(&mut scene, listener, Vec3::new(5.0, 0.0, 0.0));
+        let zone_a = scene.spawn(None, Transform::default()).unwrap();
+        let a = AudioReverb {
+            room_size: [2.0, 2.0, 2.0],
+            absorption: 0.3,
+            wet: 0.8,
+            damping: 0.0,
+            pre_delay: 0.01,
+            falloff: 10.0,
+        };
+        scene.insert_component(zone_a, a).unwrap();
+        let zone_b = scene.spawn(None, Transform::default()).unwrap();
+        let b = AudioReverb {
+            room_size: [6.0, 6.0, 6.0],
+            absorption: 0.3,
+            wet: 0.4,
+            damping: 0.0,
+            pre_delay: 0.02,
+            falloff: 4.0,
+        };
+        scene.insert_component(zone_b, b).unwrap();
+        let selected = |scene: &SceneGraph| extract_scene_audio(scene, 2).unwrap().reverb;
+        let blended = selected(&scene).unwrap();
+        let t = 0.4_f64;
+        let expected = (f64::from(a.wet) * (1.0 - (3.0 * t * t - 2.0 * t * t * t))) as f32;
+        assert!((blended.wet - expected).abs() < 1e-6, "{blended:?}");
+        assert_eq!(blended.pre_delay, 0.01);
+        // Equal normalized distance 0.5: smaller volume wins (C volume 8 < D 64).
+        let mut scene = SceneGraph::new(4);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        move_node(&mut scene, listener, Vec3::new(3.0, 0.0, 0.0));
+        let zone_c = scene.spawn(None, Transform::default()).unwrap();
+        let c = AudioReverb {
+            room_size: [2.0, 2.0, 2.0],
+            absorption: 0.3,
+            wet: 0.8,
+            damping: 0.0,
+            pre_delay: 0.0,
+            falloff: 4.0,
+        };
+        scene.insert_component(zone_c, c).unwrap();
+        let zone_d = scene.spawn(None, Transform::default()).unwrap();
+        let d = AudioReverb {
+            room_size: [4.0, 4.0, 4.0],
+            absorption: 0.3,
+            wet: 0.4,
+            damping: 0.0,
+            pre_delay: 0.0,
+            falloff: 2.0,
+        };
+        scene.insert_component(zone_d, d).unwrap();
+        let selected = |scene: &SceneGraph| extract_scene_audio(scene, 2).unwrap().reverb;
+        let blended = selected(&scene).unwrap();
+        assert!((blended.wet - 0.4).abs() < 1e-6, "{blended:?}");
+        // Equal normalized distance and volume: lower owner NodeId wins.
+        let mut scene = SceneGraph::new(4);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        move_node(&mut scene, listener, Vec3::new(3.0, 0.0, 0.0));
+        let zone_e = scene.spawn(None, Transform::default()).unwrap();
+        let e = AudioReverb {
+            room_size: [4.0, 4.0, 4.0],
+            absorption: 0.3,
+            wet: 0.8,
+            damping: 0.0,
+            pre_delay: 0.0,
+            falloff: 2.0,
+        };
+        scene.insert_component(zone_e, e).unwrap();
+        let zone_f = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(6.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let f = AudioReverb {
+            room_size: [4.0, 4.0, 4.0],
+            absorption: 0.3,
+            wet: 0.4,
+            damping: 0.0,
+            pre_delay: 0.0,
+            falloff: 2.0,
+        };
+        scene.insert_component(zone_f, f).unwrap();
+        let blended = extract_scene_audio(&scene, 2).unwrap().reverb.unwrap();
+        assert!((blended.wet - 0.4).abs() < 1e-6, "{blended:?}");
+    }
+
+    #[test]
+    fn reverb_containing_zone_wins_over_falloff_candidates() {
+        let mut scene = SceneGraph::new(3);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let containing = scene.spawn(None, Transform::default()).unwrap();
+        let a = AudioReverb {
+            room_size: [8.0, 3.0, 10.0],
+            absorption: 0.3,
+            wet: 0.25,
+            damping: 0.0,
+            pre_delay: 0.0,
+            falloff: 0.0,
+        };
+        scene.insert_component(containing, a).unwrap();
+        let far = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(20.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let b = AudioReverb {
+            room_size: [4.0, 4.0, 4.0],
+            absorption: 0.3,
+            wet: 0.9,
+            damping: 0.0,
+            pre_delay: 0.0,
+            falloff: 20.0,
+        };
+        scene.insert_component(far, b).unwrap();
+        let selected = |scene: &SceneGraph| extract_scene_audio(scene, 2).unwrap().reverb;
+        // Listener at origin is inside A (volume 240) and within B's falloff
+        // candidate expanded AABB (d=18, t=0.9); containment wins regardless.
+        assert_eq!(selected(&scene), Some(a.settings().unwrap()));
+        // Deactivating A leaves B's falloff blend, whose effective wet is small
+        // because t=0.9 (smoothstep 0.972 => wet 0.9*0.028).
+        scene.set_active(containing, false).unwrap();
+        let t = 0.9_f64;
+        let expected = (f64::from(b.wet) * (1.0 - (3.0 * t * t - 2.0 * t * t * t))) as f32;
+        let blended = selected(&scene).unwrap();
+        assert!((blended.wet - expected).abs() < 1e-6, "{blended:?}");
+    }
+
+    #[test]
+    fn reverb_zone_center_is_owner_world_translation_and_bounds_ignore_rotation_scale() {
+        fn move_node(scene: &mut SceneGraph, node: NodeId, translation: Vec3) {
+            scene
+                .set_local(
+                    node,
+                    Transform {
+                        translation,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+        }
+        let mut scene = SceneGraph::new(6);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let parent = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(10.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let zone = scene
+            .spawn(
+                Some(parent),
+                Transform {
+                    rotation: glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+                    scale: Vec3::new(2.0, 2.0, 2.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let descriptor = AudioReverb {
+            room_size: [4.0, 3.0, 5.0],
+            absorption: 0.5,
+            wet: 0.75,
+            damping: 0.6,
+            pre_delay: 0.0,
+            falloff: 0.0,
+        };
+        scene.insert_component(zone, descriptor).unwrap();
+        let selected = |scene: &SceneGraph| extract_scene_audio(scene, 1).unwrap().reverb;
+        // Center comes from the parent world translation (10, 0, 0).
+        move_node(&mut scene, listener, Vec3::new(10.0, 0.0, 0.0));
+        assert_eq!(selected(&scene), Some(descriptor.settings().unwrap()));
+        // Bounds are world-unit room_size [4,3,5] => half x = 2; rotation/scale ignored.
+        move_node(&mut scene, listener, Vec3::new(12.0, 0.0, 0.0));
+        assert_eq!(selected(&scene), Some(descriptor.settings().unwrap()));
+        // A rotated or scaled box would contain x=12.1 or x=13; this policy does not.
+        move_node(&mut scene, listener, Vec3::new(12.1, 0.0, 0.0));
+        assert_eq!(selected(&scene), None);
+        move_node(&mut scene, listener, Vec3::new(13.0, 0.0, 0.0));
+        assert_eq!(selected(&scene), None);
+        // The child's local origin is not the zone center; world translation is.
+        move_node(&mut scene, listener, Vec3::ZERO);
+        assert_eq!(selected(&scene), None);
+    }
+
+    #[test]
+    fn reverb_zone_rejects_nonfinite_owner_world_geometry() {
+        // Overflowing world matrices surface as geometry errors from extraction
+        // (SceneGraph reports WorldOverflow on the world lookup); extraction also
+        // keeps a defensive finite check for any future nonfinite zone geometry.
+        let mut scene = SceneGraph::new(4);
+        let parent = scene
+            .spawn(
+                None,
+                Transform {
+                    scale: Vec3::splat(1.0e38),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let zone = scene
+            .spawn(
+                Some(parent),
+                Transform {
+                    translation: Vec3::splat(1.0e38),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(zone, AudioReverb::default())
+            .unwrap();
+        let error = extract_scene_audio(&scene, 1).unwrap_err().to_string();
+        assert!(
+            error.contains("WorldOverflow") || error.contains("reverb zone geometry"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn audio_cone_defaults_validation_and_extraction_rejection() {
+        let defaults = AudioCone::default();
+        assert_eq!(
+            defaults,
+            AudioCone {
+                inner_cone_degrees: 90.0,
+                outer_cone_degrees: 180.0,
+                outer_gain: 0.5,
+            }
+        );
+        assert!(defaults.valid());
+        for valid in [
+            AudioCone {
+                inner_cone_degrees: 0.0,
+                outer_cone_degrees: 0.0,
+                outer_gain: 0.0,
+            },
+            AudioCone {
+                inner_cone_degrees: 0.0,
+                outer_cone_degrees: 360.0,
+                outer_gain: 0.0,
+            },
+            AudioCone {
+                inner_cone_degrees: 360.0,
+                outer_cone_degrees: 360.0,
+                outer_gain: 1.0,
+            },
+            AudioCone {
+                inner_cone_degrees: 180.0,
+                outer_cone_degrees: 180.0,
+                outer_gain: 0.5,
+            },
+        ] {
+            assert!(valid.valid(), "{valid:?}");
+        }
+        for invalid in [
+            AudioCone {
+                inner_cone_degrees: -0.1,
+                ..defaults
+            },
+            AudioCone {
+                inner_cone_degrees: 361.0,
+                ..defaults
+            },
+            AudioCone {
+                inner_cone_degrees: 181.0,
+                outer_cone_degrees: 180.0,
+                outer_gain: 0.5,
+            },
+            AudioCone {
+                outer_cone_degrees: 361.0,
+                ..defaults
+            },
+            AudioCone {
+                outer_gain: -0.1,
+                ..defaults
+            },
+            AudioCone {
+                outer_gain: 1.1,
+                ..defaults
+            },
+            AudioCone {
+                inner_cone_degrees: f32::NAN,
+                ..defaults
+            },
+            AudioCone {
+                outer_cone_degrees: f32::INFINITY,
+                ..defaults
+            },
+            AudioCone {
+                outer_gain: f32::NAN,
+                ..defaults
+            },
+        ] {
+            assert!(!invalid.valid(), "{invalid:?}");
+            let mut orphan = SceneGraph::new(2);
+            let node = orphan.spawn(None, Transform::default()).unwrap();
+            orphan.insert_component(node, invalid).unwrap();
+            let error = extract_scene_audio(&orphan, 2).unwrap_err().to_string();
+            assert!(error.contains("audio-cone"), "{error}");
+            let mut attached = SceneGraph::new(2);
+            let node = attached.spawn(None, Transform::default()).unwrap();
+            attached.insert_component(node, audio_source(true)).unwrap();
+            attached.insert_component(node, invalid).unwrap();
+            assert!(extract_scene_audio(&attached, 2).is_err());
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers identity, rotation, parent propagation and degenerate forward extraction"
+    )]
+    fn audio_cone_extraction_derives_forward_and_copies_owner_cone() {
+        fn assert_forward(actual: Option<[f32; 3]>, expected: [f32; 3]) {
+            let actual = actual.expect("source forward");
+            for axis in 0..3 {
+                assert!(
+                    (actual[axis] - expected[axis]).abs() < 1e-6,
+                    "{actual:?} != {expected:?}"
+                );
+            }
+        }
+        let mut scene = SceneGraph::new(6);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let source = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(10.0, 0.0, 0.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(source, audio_source(true)).unwrap();
+        let custom = AudioCone {
+            inner_cone_degrees: 30.0,
+            outer_cone_degrees: 120.0,
+            outer_gain: 0.25,
+        };
+        scene.insert_component(source, custom).unwrap();
+        let quiet = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(quiet, audio_source(false)).unwrap();
+        let orphan = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(orphan, AudioCone::default())
+            .unwrap();
+        let snapshot = extract_scene_audio(&scene, 4).unwrap();
+        assert_eq!(snapshot.sources.len(), 2);
+        let first = snapshot
+            .sources
+            .iter()
+            .find(|entry| entry.owner == source)
+            .unwrap();
+        assert_eq!(first.cone, Some(custom));
+        assert_eq!(first.position, [10.0, 0.0, 0.0]);
+        assert_forward(first.forward, [0.0, 0.0, -1.0]);
+        let second = snapshot
+            .sources
+            .iter()
+            .find(|entry| entry.owner == quiet)
+            .unwrap();
+        assert_eq!(second.cone, None);
+        assert_forward(second.forward, [0.0, 0.0, -1.0]);
+        // Local -Z rotated +90° around +Y points along world -X.
+        scene
+            .set_local(
+                source,
+                Transform {
+                    translation: Vec3::new(10.0, 0.0, 0.0),
+                    rotation: glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+                    scale: Vec3::ONE,
+                },
+            )
+            .unwrap();
+        let snapshot = extract_scene_audio(&scene, 4).unwrap();
+        let first = snapshot
+            .sources
+            .iter()
+            .find(|entry| entry.owner == source)
+            .unwrap();
+        assert_forward(first.forward, [-1.0, 0.0, 0.0]);
+        assert_eq!(first.cone, Some(custom));
+        // Parent rotation propagates and non-uniform scale still normalizes forward.
+        let parent = scene
+            .spawn(
+                None,
+                Transform {
+                    rotation: glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+                    scale: Vec3::new(2.0, 3.0, 4.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let child = scene.spawn(Some(parent), Transform::default()).unwrap();
+        scene.insert_component(child, audio_source(true)).unwrap();
+        let snapshot = extract_scene_audio(&scene, 4).unwrap();
+        let child_snapshot = snapshot
+            .sources
+            .iter()
+            .find(|entry| entry.owner == child)
+            .unwrap();
+        assert_forward(child_snapshot.forward, [-1.0, 0.0, 0.0]);
+        assert_eq!(child_snapshot.cone, None);
+        // Zero scale collapses forward: absent normalized axis, no extraction error.
+        scene
+            .set_local(
+                child,
+                Transform {
+                    scale: Vec3::ZERO,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let snapshot = extract_scene_audio(&scene, 4).unwrap();
+        let child_snapshot = snapshot
+            .sources
+            .iter()
+            .find(|entry| entry.owner == child)
+            .unwrap();
+        assert_eq!(child_snapshot.forward, None);
     }
 }

@@ -1,11 +1,15 @@
-//! Catalog and codec verification of all 30 registered Voxy scene/gameplay component schemas.
+//! Catalog and codec verification of the built-in scene and gameplay schemas.
+mod rigid;
+mod scene;
+mod ui;
 
 use serde::Serialize;
 use serde_json::{Value, json};
 use voxy_gameplay::{
-    AngularMotion, AudioBus, AudioListener, AudioSource, BoxCollider, BoxTrigger, CharacterBody,
-    CollisionLayers, FollowCamera, KinematicBody, LiquidBody, LiquidMassDistribution,
-    LiquidMassPart, LiquidSource, NpcDestination, NpcRoute, PhysicsJoint, PhysicsJointKind,
+    AngularMotion, AudioBus, AudioCone, AudioListener, AudioReverb, AudioSource, BoxCollider,
+    BoxTrigger, CharacterBody, CollisionLayers, FollowCamera, KinematicBody, LiquidBody,
+    LiquidMassDistribution, LiquidMassPart, LiquidSource, NavMeshLinkElement, NavPolygonElement,
+    NpcDestination, NpcNavMeshDestination, NpcRoute, PhysicsJoint, PhysicsJointKind,
     RigidPointForce, RigidPointLoads, UiElement,
 };
 use voxy_scene::ObjectId;
@@ -24,6 +28,9 @@ pub(crate) fn all_schemas() -> Vec<SchemaEntry> {
     entries.extend(physics_and_liquid_schemas());
     entries.extend(gameplay_motion_and_nav_schemas());
     entries.extend(audio_and_ui_schemas());
+    entries.extend(rigid::entries());
+    entries.extend(scene::entries());
+    entries.extend(ui::entries());
     entries
 }
 
@@ -239,6 +246,7 @@ fn physics_and_liquid_schemas() -> Vec<SchemaEntry> {
 }
 
 fn gameplay_motion_and_nav_schemas() -> Vec<SchemaEntry> {
+    let target = ObjectId("target".into());
     vec![
         entry(
             "game.kinematic-body.v1",
@@ -279,6 +287,39 @@ fn gameplay_motion_and_nav_schemas() -> Vec<SchemaEntry> {
             },
         ),
         entry(
+            "game.nav-polygon.v1",
+            "navigation",
+            "World-space convex planar navigation polygon with 3 to 16 vertices.",
+            &NavPolygonElement {
+                vertices: vec![
+                    [0.0, 0.0, 0.0],
+                    [1.0, 0.0, 0.0],
+                    [1.0, 0.0, 1.0],
+                    [0.0, 0.0, 1.0],
+                ],
+            },
+        ),
+        entry(
+            "game.nav-mesh-link.v1",
+            "navigation",
+            "Off-mesh connection between two navigation polygon ObjectIds.",
+            &NavMeshLinkElement {
+                from: target,
+                to: ObjectId("owner".into()),
+                midpoint: [2.0, 0.0, 0.5],
+                cost: 1.0,
+                bidirectional: true,
+            },
+        ),
+        entry(
+            "game.npc-nav-mesh-destination.v1",
+            "gameplay",
+            "World-space destination inside the scene polygon navigation mesh for a CharacterBody owner.",
+            &NpcNavMeshDestination {
+                goal: [1.0, 0.0, 1.0],
+            },
+        ),
+        entry(
             "game.angular-motion.v1",
             "gameplay",
             "Continuous fixed-step rotation around a local axis.",
@@ -301,13 +342,13 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
         entry(
             "game.audio-listener.v1",
             "audio",
-            "Spatial audio listener attached to an object transform.",
-            &AudioListener {},
+            "Spatial audio listener attached to an object transform; authored atmosphere temperature (-50..60 °C), humidity (0..100 %), and pressure (50..110 kPa) drives ISO 9613 air absorption and Doppler speed of sound; defaults 20 °C / 50 % / 101.325 kPa.",
+            &AudioListener::default(),
         ),
         entry(
             "game.audio-source.v1",
             "audio",
-            "WAV audio asset emitter with bus, gain, loop, and attenuation.",
+            "WAV audio asset emitter with bus, gain, loop, attenuation, and per-source reverb send (0..1, default 1 = full legacy send).",
             &AudioSource {
                 asset: "sound".into(),
                 import_settings: None,
@@ -317,15 +358,28 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
                 spatial: true,
                 near: 1.0,
                 far: 20.0,
+                reverb_send: 1.0,
             },
+        ),
+        entry(
+            "game.audio-reverb.v1",
+            "audio",
+            "Scene reverb zone: room size (m), absorption, wet mix, HF damping, wet pre-delay (0..0.25 s) and outside falloff (0..100 m); RT60 is derived with Sabine/Eyring; the listener selects the innermost containing zone or nearest normalized falloff candidate.",
+            &AudioReverb::default(),
+        ),
+        entry(
+            "game.audio-cone.v1",
+            "audio",
+            "Directional source cone: inner/outer angles (degrees) and outer gain; forward is the source local -Z axis.",
+            &AudioCone::default(),
         ),
         entry(
             "game.ui-element.v1",
             "ui",
-            "Screen-space UI quad/text widget with layer, color, and action ID.",
+            "UI rectangle relative to its parent or the game viewport. Origin and size are fractions. Optional text and action ID.",
             &UiElement {
-                origin: [16.0, 16.0],
-                size: [160.0, 40.0],
+                origin: [0.05, 0.05],
+                size: [0.2, 0.08],
                 color: [0.2, 0.4, 0.8, 1.0],
                 layer: 0,
                 enabled: true,
@@ -343,10 +397,20 @@ mod tests {
     use voxy_scene::{SceneDocument, SceneObject};
 
     #[test]
-    fn catalog_covers_and_roundtrips_all_thirty_registered_schemas() {
+    fn catalog_covers_and_roundtrips_every_registered_schema() {
         let registry = crate::editor_component_registry().unwrap();
         let schemas = all_schemas();
-        assert_eq!(schemas.len(), 30);
+        let mut names = schemas.iter().map(|entry| entry.schema).collect::<Vec<_>>();
+        names.sort_unstable();
+        let mut registered = registry.schemas().collect::<Vec<_>>();
+        registered.sort_unstable();
+        let missing = registered
+            .iter()
+            .filter(|name| !names.contains(name))
+            .collect::<Vec<_>>();
+        assert!(missing.is_empty(), "missing built-ins {missing:?}");
+        assert_eq!(names, registered);
+        assert_eq!(schemas.len(), 74);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),
@@ -379,6 +443,13 @@ mod tests {
             let loaded = doc
                 .load(&registry, 8)
                 .unwrap_or_else(|e| panic!("schema {} failed codec roundtrip: {e}", entry.schema));
+            if entry.schema == "game.ui-element.v1" {
+                let layout = voxy_gameplay::extract_scene_ui(&loaded.graph, [1280., 720.], 128)
+                    .expect("UI catalog defaults must also be usable in Play");
+                let rect = layout.elements[0].rect;
+                assert_eq!(layout.elements[0].clip, Some(rect));
+                assert!(rect[2] >= 100. && rect[3] >= 32.);
+            }
             let saved = loaded.capture(&registry).unwrap();
             let owner = saved
                 .objects
@@ -391,5 +462,417 @@ mod tests {
                 entry.schema
             );
         }
+    }
+
+    #[test]
+    fn navmesh_schemas_expose_defaults_and_validate_references_and_geometry() {
+        let registry = crate::editor_component_registry().unwrap();
+        let polygon = find_schema("game.nav-polygon.v1").unwrap();
+        let link = find_schema("game.nav-mesh-link.v1").unwrap();
+        let destination = find_schema("game.npc-nav-mesh-destination.v1").unwrap();
+        for entry in [&polygon, &link, &destination] {
+            assert_eq!(
+                registry.default_component_json(entry.schema),
+                Some(entry.sample.clone()),
+                "{} schema default mismatch",
+                entry.schema
+            );
+        }
+        let object = |id: &str, components: BTreeMap<String, Value>| SceneObject {
+            id: ObjectId(id.into()),
+            parent: None,
+            name: id.into(),
+            active: true,
+            translation: [0.0, 0.0, 0.0],
+            precise_translation_bits: None,
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0, 1.0, 1.0],
+            components,
+        };
+        let mut target_components = BTreeMap::new();
+        target_components.insert(polygon.schema.into(), polygon.sample.clone());
+        let mut owner_components = BTreeMap::new();
+        owner_components.insert(polygon.schema.into(), polygon.sample.clone());
+        owner_components.insert(link.schema.into(), link.sample.clone());
+        owner_components.insert(destination.schema.into(), destination.sample.clone());
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![
+                object("target", target_components.clone()),
+                object("owner", owner_components.clone()),
+            ],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        voxy_gameplay::validate_game_descriptors(&loaded.graph, 8).unwrap();
+        let mesh =
+            voxy_gameplay::SceneNavMesh::build(&loaded.graph, |id| loaded.resolve(id)).unwrap();
+        assert_eq!(mesh.polygon_count(), 2);
+        assert_eq!(mesh.link_count(), 1);
+        let fields = crate::component_fields::fields(&doc.objects[1]).unwrap();
+        for path in [
+            "/goal/0",
+            "/goal/1",
+            "/goal/2",
+            "/from",
+            "/to",
+            "/midpoint/0",
+            "/cost",
+            "/bidirectional",
+            "/vertices/0/0",
+        ] {
+            assert!(
+                fields.iter().any(|field| field.path == path),
+                "generic Components inspector misses {path}"
+            );
+        }
+
+        let mut missing_target_link = link.sample.clone();
+        missing_target_link["to"] = json!("ghost");
+        let mut broken_owner = owner_components;
+        broken_owner.insert(link.schema.into(), missing_target_link);
+        let broken = SceneDocument {
+            version: 1,
+            objects: vec![
+                object("target", target_components),
+                object("owner", broken_owner),
+            ],
+        };
+        let error = broken.load(&registry, 8).unwrap_err();
+        assert!(error.to_string().contains("ghost"), "{error}");
+
+        let mut concave = polygon.sample.clone();
+        concave["vertices"][2] = json!([0.25, 0.0, 0.25]);
+        let mut invalid_components = BTreeMap::new();
+        invalid_components.insert(polygon.schema.into(), concave);
+        let invalid = SceneDocument {
+            version: 1,
+            objects: vec![object("owner", invalid_components)],
+        };
+        let loaded = invalid.load(&registry, 8).unwrap();
+        let error = voxy_gameplay::validate_game_descriptors(&loaded.graph, 8).unwrap_err();
+        assert!(error.to_string().contains("game.nav-polygon.v1"), "{error}");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers schema default/legacy/roundtrip plus wet/damping/pre-delay/falloff validation"
+    )]
+    fn audio_reverb_schema_defaults_validate_and_roundtrip() {
+        let registry = crate::editor_component_registry().unwrap();
+        let schema = find_schema("game.audio-reverb.v1").expect("reverb schema");
+        assert_eq!(schema.category, "audio");
+        let descriptor = AudioReverb::default();
+        assert_eq!(schema.sample, serde_json::to_value(descriptor).unwrap());
+        assert_eq!(
+            registry.default_component_json(schema.schema),
+            Some(schema.sample.clone())
+        );
+        let object = |components: BTreeMap<String, Value>| SceneObject {
+            id: ObjectId("owner".into()),
+            parent: None,
+            name: "owner".into(),
+            active: true,
+            translation: [0.0, 0.0, 0.0],
+            precise_translation_bits: None,
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0, 1.0, 1.0],
+            components,
+        };
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), schema.sample.clone());
+        components.insert("game.audio-listener.v1".into(), json!({}));
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
+        let settings = snapshot.reverb.expect("reverb extracted");
+        assert_eq!(settings.wet, descriptor.wet);
+        assert_eq!(settings.damping, descriptor.damping);
+        assert_eq!(settings.pre_delay, descriptor.pre_delay);
+        assert!(settings.rt60_seconds > 0.0);
+        let mut invalid = schema.sample.clone();
+        invalid["wet"] = json!(1.5);
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), invalid);
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let error = voxy_gameplay::validate_game_descriptors(&loaded.graph, 8).unwrap_err();
+        assert!(
+            error.to_string().contains("game.audio-reverb.v1"),
+            "{error}"
+        );
+        let mut invalid = schema.sample.clone();
+        invalid["damping"] = json!(1.5);
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), invalid);
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let error = voxy_gameplay::validate_game_descriptors(&loaded.graph, 8).unwrap_err();
+        assert!(
+            error.to_string().contains("game.audio-reverb.v1"),
+            "{error}"
+        );
+        let mut invalid = schema.sample.clone();
+        invalid["pre_delay"] = json!(0.26);
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), invalid);
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let error = voxy_gameplay::validate_game_descriptors(&loaded.graph, 8).unwrap_err();
+        assert!(
+            error.to_string().contains("game.audio-reverb.v1"),
+            "{error}"
+        );
+        let mut invalid = schema.sample.clone();
+        invalid["falloff"] = json!(101.0);
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), invalid);
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let error = voxy_gameplay::validate_game_descriptors(&loaded.graph, 8).unwrap_err();
+        assert!(
+            error.to_string().contains("game.audio-reverb.v1"),
+            "{error}"
+        );
+        // Legacy scenes without damping/pre-delay/falloff deserialize as 0.0.
+        let mut legacy_sample = schema.sample;
+        {
+            let fields = legacy_sample.as_object_mut().unwrap();
+            fields.remove("damping");
+            fields.remove("pre_delay");
+            fields.remove("falloff");
+        }
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), legacy_sample);
+        components.insert("game.audio-listener.v1".into(), json!({}));
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
+        let settings = snapshot.reverb.expect("legacy reverb extracted");
+        assert_eq!(settings.damping, 0.0);
+        assert_eq!(settings.pre_delay, 0.0);
+        assert_eq!(settings.wet, descriptor.wet);
+    }
+
+    #[test]
+    fn audio_listener_schema_defaults_validate_atmosphere_and_roundtrip() {
+        let registry = crate::editor_component_registry().unwrap();
+        let schema = find_schema("game.audio-listener.v1").expect("listener schema");
+        assert_eq!(schema.category, "audio");
+        assert!(schema.summary.contains("temperature"));
+        assert!(schema.summary.contains("humidity"));
+        assert!(schema.summary.contains("pressure"));
+        let descriptor = AudioListener::default();
+        assert_eq!(schema.sample, serde_json::to_value(descriptor).unwrap());
+        assert_eq!(
+            registry.default_component_json(schema.schema),
+            Some(schema.sample.clone())
+        );
+        let object = |components: BTreeMap<String, Value>| SceneObject {
+            id: ObjectId("owner".into()),
+            parent: None,
+            name: "owner".into(),
+            active: true,
+            translation: [0.0, 0.0, 0.0],
+            precise_translation_bits: None,
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0, 1.0, 1.0],
+            components,
+        };
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), schema.sample.clone());
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
+        let listener = snapshot.listener.expect("listener extracted");
+        assert_eq!(listener.temperature_c, 20.0);
+        assert_eq!(listener.humidity_percent, 50.0);
+        assert_eq!(listener.pressure_kpa, 101.325);
+        // Legacy empty listener object restores the same defaults.
+        let mut components = BTreeMap::new();
+        components.insert("game.audio-listener.v1".into(), json!({}));
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
+        let legacy = snapshot.listener.expect("legacy listener extracted");
+        assert_eq!(legacy.temperature_c, 20.0);
+        assert_eq!(legacy.humidity_percent, 50.0);
+        assert_eq!(legacy.pressure_kpa, 101.325);
+        for (field, invalid) in [
+            ("temperature_c", json!(-51.0)),
+            ("temperature_c", json!(61.0)),
+            ("humidity_percent", json!(-1.0)),
+            ("humidity_percent", json!(101.0)),
+            ("pressure_kpa", json!(49.0)),
+            ("pressure_kpa", json!(111.0)),
+        ] {
+            let mut bad = schema.sample.clone();
+            bad[field] = invalid;
+            let mut components = BTreeMap::new();
+            components.insert(schema.schema.into(), bad);
+            let doc = SceneDocument {
+                version: 1,
+                objects: vec![object(components)],
+            };
+            let loaded = doc.load(&registry, 8).unwrap();
+            let error = voxy_gameplay::validate_game_descriptors(&loaded.graph, 8).unwrap_err();
+            assert!(
+                error.to_string().contains("game.audio-listener.v1"),
+                "{field}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn audio_source_schema_defaults_validate_reverb_send_and_roundtrip() {
+        let registry = crate::editor_component_registry().unwrap();
+        let schema = find_schema("game.audio-source.v1").expect("source schema");
+        assert_eq!(schema.category, "audio");
+        assert!(schema.summary.contains("reverb send"));
+        assert_eq!(
+            schema.sample,
+            serde_json::to_value(AudioSource {
+                asset: "sound".into(),
+                import_settings: None,
+                bus: 0,
+                gain: 1.0,
+                looping: false,
+                spatial: true,
+                near: 1.0,
+                far: 20.0,
+                reverb_send: 1.0,
+            })
+            .unwrap()
+        );
+        let object = |components: BTreeMap<String, Value>| SceneObject {
+            id: ObjectId("owner".into()),
+            parent: None,
+            name: "owner".into(),
+            active: true,
+            translation: [0.0, 0.0, 0.0],
+            precise_translation_bits: None,
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0, 1.0, 1.0],
+            components,
+        };
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), schema.sample.clone());
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
+        assert_eq!(snapshot.sources[0].reverb_send, 1.0);
+        // Legacy source without reverb_send restores the full legacy send.
+        let mut legacy_sample = schema.sample.clone();
+        legacy_sample.as_object_mut().unwrap().remove("reverb_send");
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), legacy_sample.clone());
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
+        assert_eq!(snapshot.sources[0].reverb_send, 1.0);
+        for invalid in [json!(-0.1), json!(1.1)] {
+            let mut bad = schema.sample.clone();
+            bad["reverb_send"] = invalid;
+            let mut components = BTreeMap::new();
+            components.insert(schema.schema.into(), bad);
+            let doc = SceneDocument {
+                version: 1,
+                objects: vec![object(components)],
+            };
+            let loaded = doc.load(&registry, 8).unwrap();
+            let error = voxy_gameplay::validate_game_descriptors(&loaded.graph, 8).unwrap_err();
+            assert!(
+                error.to_string().contains("game.audio-source.v1"),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn audio_cone_schema_defaults_validate_and_roundtrip() {
+        let registry = crate::editor_component_registry().unwrap();
+        let schema = find_schema("game.audio-cone.v1").expect("cone schema");
+        assert_eq!(schema.category, "audio");
+        let descriptor = AudioCone::default();
+        assert_eq!(schema.sample, serde_json::to_value(descriptor).unwrap());
+        assert_eq!(
+            registry.default_component_json(schema.schema),
+            Some(schema.sample.clone())
+        );
+        let object = |components: BTreeMap<String, Value>| SceneObject {
+            id: ObjectId("owner".into()),
+            parent: None,
+            name: "owner".into(),
+            active: true,
+            translation: [0.0, 0.0, 0.0],
+            precise_translation_bits: None,
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0, 1.0, 1.0],
+            components,
+        };
+        let source = serde_json::to_value(voxy_gameplay::AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 1.0,
+            looping: false,
+            spatial: true,
+            near: 1.0,
+            far: 20.0,
+            reverb_send: 1.0,
+        })
+        .unwrap();
+        let mut components = BTreeMap::new();
+        components.insert("game.audio-source.v1".into(), source);
+        components.insert(schema.schema.into(), schema.sample.clone());
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
+        assert_eq!(snapshot.sources[0].cone, Some(descriptor));
+        assert_eq!(snapshot.sources[0].forward, Some([0.0, 0.0, -1.0]));
+        let mut invalid = schema.sample;
+        invalid["inner_cone_degrees"] = json!(200.0);
+        let mut components = BTreeMap::new();
+        components.insert(schema.schema.into(), invalid);
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![object(components)],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let error = voxy_gameplay::validate_game_descriptors(&loaded.graph, 8).unwrap_err();
+        assert!(error.to_string().contains("game.audio-cone.v1"), "{error}");
     }
 }

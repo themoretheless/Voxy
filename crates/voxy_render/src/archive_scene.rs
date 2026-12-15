@@ -11,6 +11,8 @@ mod pipelines;
 mod probe_timing;
 mod settings;
 mod types;
+#[cfg(test)]
+mod wind_shadow_tests;
 mod world_rays;
 
 pub use compute_gi::restir_jacobian_shift_det;
@@ -191,6 +193,7 @@ pub struct ArchiveSceneRenderer {
     width: u32,
     height: u32,
     shadow_ready: bool,
+    wind_casters: bool,
     camera_layout: wgpu::BindGroupLayout,
     water: Option<crate::archive_water::ArchiveWater>,
 }
@@ -624,6 +627,14 @@ impl ArchiveSceneRenderer {
             );
             defaults.push(t);
         }
+        // Only opaque and masked primitives participate in the shadow pass.
+        // The same workflow channel selects plant_sway in archive_scene.wgsl.
+        let wind_casters = geometry.iter().any(|mesh| {
+            sources.get(mesh.material).is_some_and(|source| {
+                let p = &source.parameters;
+                p.workflow[2] <= -0.5 && p.surface[2] <= 0. && p.surface[3] != -2.
+            })
+        });
         let mut materials = Vec::new();
         for source in sources {
             let uniform = buffer(
@@ -1187,6 +1198,7 @@ impl ArchiveSceneRenderer {
             width,
             height,
             shadow_ready: false,
+            wind_casters,
             camera_layout,
             water: None,
         })

@@ -19,7 +19,41 @@ pub(crate) struct Transition {
     pub(crate) source_pose: Option<Arc<Pose>>,
     pub(crate) source_properties: Option<Arc<PropertySet>>,
     pub(crate) elapsed: f64,
+    pub(crate) elapsed_residual: f64,
     pub(crate) duration: f64,
+}
+
+pub(crate) struct FadeProgress {
+    pub(crate) active: f64,
+    pub(crate) elapsed: f64,
+    residual: f64,
+}
+
+impl Transition {
+    // Knuth TwoSum. Save arithmetic roundoff independently of the accepted
+    // wall time. In particular, 15 fixed ticks at 60 Hz must complete a
+    // quarter-second fade without a spurious extra source interval.
+    pub(crate) fn progress(&self, dt: f64) -> FadeProgress {
+        fn two_sum(a: f64, b: f64) -> (f64, f64) {
+            let sum = a + b;
+            let v = sum - a;
+            (sum, (a - (sum - v)) + (b - v))
+        }
+        let (sum, error) = two_sum(self.elapsed, dt);
+        let (elapsed, residual) = two_sum(sum, self.elapsed_residual + error);
+        if elapsed > self.duration {
+            return FadeProgress {
+                active: ((self.duration - self.elapsed) - self.elapsed_residual).clamp(0., dt),
+                elapsed: self.duration,
+                residual: 0.,
+            };
+        }
+        FadeProgress {
+            active: dt,
+            elapsed,
+            residual,
+        }
+    }
 }
 
 /// Normalized target-clip interval. Looping end may exceed one; no cycles are enumerated.
@@ -338,6 +372,23 @@ impl Animator {
         axes: [bool; 3],
         max_spans: usize,
     ) -> Result<(AnimatorFrame, RootRigidPath), AnimationError> {
+        self.advance_rigid_interval(
+            skeleton,
+            dt,
+            axes,
+            max_spans,
+            crate::root_rotation::ArcMath::Native,
+        )
+    }
+
+    pub(crate) fn advance_rigid_interval(
+        &mut self,
+        skeleton: &Skeleton,
+        dt: f64,
+        axes: [bool; 3],
+        max_spans: usize,
+        math: crate::root_rotation::ArcMath,
+    ) -> Result<(AnimatorFrame, RootRigidPath), AnimationError> {
         if self.transition.is_some() && dt != 0. && self.speed != 0. {
             return Err(AnimationError::RootRotationTransitionUnsupported);
         }
@@ -348,6 +399,7 @@ impl Animator {
         let path = self
             .current
             .root_rigid_curve(self.motion_joint)?
+            .with_arc_math(math)
             .path(start, end, axes, max_spans)?;
         *self = candidate;
         Ok((frame, path))
@@ -439,6 +491,7 @@ impl Animator {
             source: Arc::clone(&self.current),
             source_time: self.time,
             elapsed: 0.0,
+            elapsed_residual: 0.,
             duration: f64::from(duration),
         });
         self.current = next;
@@ -640,10 +693,10 @@ impl Animator {
 
         let target = self.current.try_sample_clock(skeleton, self.time)?;
         let (pose, weight, transition_complete) = if let Some(transition) = &mut self.transition {
-            let fade_dt = dt.min((transition.duration - transition.elapsed).max(0.0));
-            let fade_delta = fade_dt * speed;
+            let progress = transition.progress(dt);
+            let fade_delta = progress.active * speed;
             let start_weight = transition.elapsed / transition.duration;
-            let end_weight = (transition.elapsed + fade_dt) / transition.duration;
+            let end_weight = progress.elapsed / transition.duration;
             let target_end = old_time + fade_delta;
             let target_fade =
                 self.motion_curve
@@ -664,7 +717,8 @@ impl Animator {
                 return Err(AnimationError::NumericalOverflow);
             }
             transition.source_time += fade_delta;
-            transition.elapsed = (transition.elapsed + dt).min(transition.duration);
+            transition.elapsed = progress.elapsed;
+            transition.elapsed_residual = progress.residual;
             let weight = (transition.elapsed / transition.duration) as f32;
             if transition.elapsed >= transition.duration {
                 (target, 1.0, true)

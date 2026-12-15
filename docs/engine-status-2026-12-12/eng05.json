@@ -1,0 +1,631 @@
+{
+  "date": "2026-12-12",
+  "task": "ENG-05",
+  "qualified_120fps": false,
+  "host": "Apple M4 Max / Metal, concurrent workloads; host and GPU contention not isolated",
+  "scene": {
+    "seed": 1448040537,
+    "size": [
+      1920,
+      1080
+    ],
+    "aa": "Temporal",
+    "wood_leaf_instances": [
+      16,
+      16
+    ],
+    "instances": 67475,
+    "render_triangles": 5047148,
+    "mesh_batches": 171
+  },
+  "capture": {
+    "binary": "cargo build --release --locked --offline -j 4 -p voxy_app --example street_walk",
+    "arguments": "--experimental-ray-query --offscreen-benchmark --world-ray-audit-frames 4",
+    "VOXY_STREET": {
+      "WORLD_RAY_FRAME": 1,
+      "COMPUTE_GI": 1,
+      "COMPUTE_SSR": 1,
+      "PAIRED_DDA": 1,
+      "AA": "temporal",
+      "FAST_SHADING": 0,
+      "RENDER_SCALE": 1,
+      "WORLD_RAY_WORK_STATS": 1,
+      "WORLD_RAY_BATCH_TRACE": 1,
+      "WORLD_RAY_TRACE_SINGLE_REGION": 1,
+      "WORLD_RAY_PRIMITIVE_GROUPS": 1,
+      "WORLD_RAY_TILE_WIDTH": 64,
+      "WORLD_RAY_TILE_HEIGHT": 16,
+      "WORLD_RAY_GPU_TIMEOUT_MS": 5000
+    },
+    "probe_count": 372,
+    "probe_bake_s": 110.774,
+    "first_tile_input_blake3": "760762b043d09309fae1ae302b3630da43be2a7c1eb47a2d10e11d969294c270",
+    "before": {
+      "candidate_overflow": 19,
+      "invalid_ray_or_box": 0,
+      "overflow_with_unknown_hit": 19,
+      "records": 1024,
+      "states": [
+        174,
+        0,
+        0,
+        0,
+        19,
+        760,
+        71,
+        0
+      ],
+      "traversal_guard": 0,
+      "unclassified": 0
+    },
+    "before_completed_regions": 23,
+    "total_regions": 4080,
+    "external_stop_after_ray_submission_ms": 5025,
+    "complete_frame": false
+  },
+  "method": {
+    "order": "AB BA AB BA AB",
+    "gpu": "Temporary rustc -O harness, full scene, grouped BVH. Both jobs prepared before measurement. One warmup per variant. Submit to mapped readback, no work stats, 5 s watchdog per submission.",
+    "A": "Six fixed (instance, primitive) pairs in 20-word primary output",
+    "B": "Tagged instance runs and original primitive IDs in the same allocation. For Nearest only, retain one proven unresolved opacity hit.",
+    "checks": "All 12 outputs per series agree on every word protected by world_traversal_pair.wgsl. BLAKE3 over little-endian words [19,0..2,4..15,17,18&30] per ray. Input words preserved except 7,11,15.",
+    "scope": "Region replay times include readback. They are not frame times, GPU timestamps or a route p99.",
+    "control_note": "With five samples per mode the nearest-rank p99 is the observed maximum. The sample does not estimate full-cycle frame p99."
+  },
+  "real_first_tile": {
+    "rays": 1024,
+    "states_miss_hit_unknown": [
+      174,
+      804,
+      46
+    ],
+    "full_retries_stats_run": [
+      19,
+      0
+    ],
+    "protected_output_blake3": "eb289d434e67e7d2ed158139670640e6e78d943d5040a103700bc5b85a4e17ca",
+    "A_ms": [
+      550.435,
+      535.932,
+      562.39,
+      658.388,
+      662.841
+    ],
+    "B_ms": [
+      214.99,
+      219.044,
+      231.99,
+      230.125,
+      252.419
+    ],
+    "median_ms": [
+      562.39,
+      230.125
+    ],
+    "observed_max_ms": [
+      662.841,
+      252.419
+    ],
+    "median_improvement_pct": 59.08
+  },
+  "tree_stress": {
+    "rays": 32,
+    "synthetic": true,
+    "states_miss_hit_unknown": [
+      0,
+      6,
+      26
+    ],
+    "protected_output_blake3": "8bac8f942fa16e239b079f13a68e7be64c69b77d1162eee25ca20f40f7785feb",
+    "A_ms": [
+      910.016,
+      893.382,
+      877.606,
+      942.326,
+      920.078
+    ],
+    "B_ms": [
+      369.73,
+      421.587,
+      402.077,
+      388.079,
+      400.284
+    ],
+    "median_ms": [
+      910.016,
+      400.284
+    ],
+    "observed_max_ms": [
+      942.326,
+      421.587
+    ],
+    "median_improvement_pct": 56.01
+  },
+  "facade_control": {
+    "rays": 230,
+    "states_miss_hit_unknown": [
+      0,
+      230,
+      0
+    ],
+    "protected_output_blake3": "b6c12c06be27453a0f53d3d11106a0339c977976344991ac7267b0a9e94104a6",
+    "A_ms": [
+      119.326,
+      99.974,
+      105.227,
+      98.921,
+      108.538
+    ],
+    "B_ms": [
+      98.934,
+      100.498,
+      104.082,
+      110.186,
+      110.553
+    ],
+    "median_ms": [
+      105.227,
+      104.082
+    ],
+    "observed_max_ms": [
+      119.326,
+      110.553
+    ],
+    "median_improvement_pct": 1.09
+  },
+  "bvh": {
+    "method": "rustc -O, full source geometry, 67475 active masks set to 1. A scans centroid bounds separately, B gathers them during node bounds scan and short-circuits two finite SAH leaves. Output hash covers all packed words.",
+    "groups": {
+      "builds_per_sample": 1,
+      "words": 12439720,
+      "blake3": "1d5bb2b73c1e07184a5933ddbcf4c7d14c889d616791500ca631d5df37c02329",
+      "thread": {
+        "A_ms": [
+          914.0,
+          931.2,
+          912.5,
+          967.5,
+          974.4
+        ],
+        "B_ms": [
+          734.1,
+          720.7,
+          744.7,
+          767.4,
+          784.5
+        ],
+        "median_ms": [
+          931.2,
+          744.7
+        ],
+        "observed_max_ms": [
+          974.4,
+          784.5
+        ],
+        "median_improvement_pct": 20.03
+      },
+      "wall": {
+        "A_ms": [
+          5806.3268,
+          7563.2552,
+          9795.5995,
+          11318.3106,
+          10685.6116
+        ],
+        "B_ms": [
+          4784.9286,
+          5731.729,
+          8039.6653,
+          9875.0632,
+          9159.1885
+        ],
+        "median_ms": [
+          9795.5995,
+          8039.6653
+        ],
+        "observed_max_ms": [
+          11318.3106,
+          9875.0632
+        ],
+        "median_improvement_pct": 17.93
+      }
+    },
+    "instance_control": {
+      "builds_per_sample": 24,
+      "words": 1147071,
+      "blake3": "ed7c6d3fac6eacd18344717cc30f60f37fc276e654faa14983b880f5a92bdac2",
+      "thread": {
+        "A_ms": [
+          409.5,
+          410.2,
+          522.1,
+          704.3,
+          734.9
+        ],
+        "B_ms": [
+          369.1,
+          380.3,
+          530.8,
+          565.9,
+          665.6
+        ],
+        "median_ms": [
+          522.1,
+          530.8
+        ],
+        "observed_max_ms": [
+          734.9,
+          665.6
+        ],
+        "median_improvement_pct": -1.67
+      },
+      "wall": {
+        "A_ms": [
+          3207.7982,
+          4683.5775,
+          4718.3287,
+          9283.6316,
+          8729.761
+        ],
+        "B_ms": [
+          3717.4791,
+          3704.6018,
+          5997.7718,
+          6159.847,
+          8154.5079
+        ],
+        "median_ms": [
+          4718.3287,
+          5997.7718
+        ],
+        "observed_max_ms": [
+          9283.6316,
+          8154.5079
+        ],
+        "median_improvement_pct": -27.12
+      }
+    }
+  },
+  "grouped_source": {
+    "A": "One BVH leaf per full instance",
+    "B": "Conservative groups of at most eight contiguous source primitive IDs",
+    "selection": "All active rays with direction.x high word >= 0 from first region, no work stats. Same tagged candidate shader on both paths.",
+    "rays": 230,
+    "protected_output_blake3": "b6c12c06be27453a0f53d3d11106a0339c977976344991ac7267b0a9e94104a6",
+    "A_ms": [
+      198.149,
+      179.395,
+      185.479,
+      177.538,
+      169.819
+    ],
+    "B_ms": [
+      128.987,
+      124.711,
+      112.246,
+      111.735,
+      112.148
+    ],
+    "median_ms": [
+      179.395,
+      112.246
+    ],
+    "observed_max_ms": [
+      198.149,
+      128.987
+    ],
+    "median_improvement_pct": 37.43,
+    "diagnostic_prefix": {
+      "rays": 8,
+      "work_stats": true,
+      "A_timed_out_ms": 5005.895,
+      "B_completed_ms": 120.819,
+      "equivalence": "not established for this timed-out pair"
+    },
+    "fixture": "voxy_ray_probe material-sides audit, Nearest and MaterialSurface, order on and off. Every result word matched across both BVHs.",
+    "proof": [
+      {
+        "uv": false,
+        "cases": 38,
+        "runs_per_layout": 4,
+        "different_metadata_words": 0,
+        "protected_sha256": "962c89e2a176ac7daa2bbd109312760818992a6ae379dc2793df8056617ae339"
+      },
+      {
+        "uv": true,
+        "cases": 38,
+        "runs_per_layout": 4,
+        "different_metadata_words": 0,
+        "protected_sha256": "1f379d49c08ead089938c6b6ab3459c228dc95d541d43ae0295aeb69eb29d33b"
+      }
+    ]
+  },
+  "native_hint_experiment": {
+    "enabled": false,
+    "mode": "Isolated Metal triangle hints, re-certified against source geometry, work stats on",
+    "seeds_used": 826,
+    "sampled_triangles": [
+      119026,
+      119026
+    ],
+    "full_retries": [
+      2,
+      2
+    ],
+    "warm_ms": [
+      [
+        482.014,
+        504.625
+      ],
+      [
+        485.388,
+        519.801
+      ]
+    ],
+    "limitations": "Two warm pairs only. The process limit expired after printing the results. Excluded from optimization claims."
+  },
+  "final_diagnostics": {
+    "offscreen": {
+      "arguments": "--experimental-ray-query --offscreen-benchmark --world-ray-audit-frames 4",
+      "primitive_groups": "automatic",
+      "first_region": {
+        "candidate_overflow": 0,
+        "invalid_ray_or_box": 0,
+        "overflow_with_unknown_hit": 0,
+        "records": 1024,
+        "states": [
+          174,
+          0,
+          0,
+          0,
+          0,
+          760,
+          90,
+          0
+        ],
+        "traversal_guard": 0,
+        "unclassified": 0
+      },
+      "submitted_regions": 261,
+      "completed_regions": 33,
+      "total_regions": 4080,
+      "monitor_max_hz": 60.0,
+      "interrupted": {
+        "attempted_frame": 2,
+        "benchmark_complete": false,
+        "display": {
+          "colour_space": "ExtendedSrgbLinear",
+          "internal_resolution": [
+            1920,
+            1080
+          ],
+          "live_headroom": 1.0,
+          "resolution": [
+            1920,
+            1080
+          ],
+          "surface_format": "Rgba16Float"
+        },
+        "failure": "world ray frame timed out during submission or completion after 5080 ms",
+        "frames": 1,
+        "gpu_wait_limit_ms": 5000,
+        "measured_hdr_world_frames": 0,
+        "minimum_120_hdr_1080p_world_ray_presented_fps_passed": false,
+        "minimum_120_presented_fps_passed": false,
+        "phase": "warmup",
+        "qualified": false,
+        "simulation_steps": 60,
+        "tree_instances_wood_leaves": [
+          16,
+          16
+        ],
+        "watchdog_elapsed_ms": 5080,
+        "watchdog_timeout": true,
+        "wind": [
+          8.0,
+          3.0
+        ],
+        "world_ray_audit_complete": false,
+        "world_ray_frame": true,
+        "world_ray_software": false
+      },
+      "probe_bake_s": 110.3,
+      "input_bytes_identical_to_baseline": 81920
+    },
+    "window": {
+      "arguments": "--experimental-ray-query --benchmark 20",
+      "primitive_groups": "automatic",
+      "first_region": {
+        "candidate_overflow": 0,
+        "invalid_ray_or_box": 0,
+        "overflow_with_unknown_hit": 0,
+        "records": 1024,
+        "states": [
+          363,
+          0,
+          0,
+          0,
+          0,
+          585,
+          76,
+          0
+        ],
+        "traversal_guard": 0,
+        "unclassified": 0
+      },
+      "submitted_regions": 262,
+      "completed_regions": 34,
+      "total_regions": 4080,
+      "monitor_max_hz": 60.0,
+      "interrupted": {
+        "attempted_frame": 2,
+        "benchmark_complete": false,
+        "display": {
+          "colour_space": "ExtendedSrgbLinear",
+          "internal_resolution": [
+            1920,
+            1080
+          ],
+          "live_headroom": 1.0,
+          "resolution": [
+            1920,
+            1080
+          ],
+          "surface_format": "Rgba16Float"
+        },
+        "failure": "world ray frame timed out during submission or completion after 5291 ms",
+        "frames": 1,
+        "gpu_wait_limit_ms": 5000,
+        "measured_hdr_world_frames": 0,
+        "minimum_120_hdr_1080p_world_ray_presented_fps_passed": false,
+        "minimum_120_presented_fps_passed": false,
+        "phase": "warmup",
+        "qualified": false,
+        "simulation_steps": 50,
+        "tree_instances_wood_leaves": [
+          16,
+          16
+        ],
+        "watchdog_elapsed_ms": 5291,
+        "watchdog_timeout": true,
+        "wind": [
+          8.0,
+          3.0
+        ],
+        "world_ray_audit_complete": false,
+        "world_ray_frame": true,
+        "world_ray_software": false
+      },
+      "probes_restored": 372,
+      "input_capture": "Existing offscreen file preserved. No window input comparison."
+    }
+  },
+  "scale": {
+    "distinct_direction_x_high_in_1024": 1024,
+    "method": "Repeat the complete first input block, including IDs, to probe dispatch scaling in isolation. Synthetic, not additional camera pixels. Stop on elapsed >1600 ms. Same exact shader. Each time includes CPU submit, GPU queue, result and input readback.",
+    "sweep": [
+      {
+        "rays": 4096,
+        "output_blake3": "74e2e438554e7db050761618217505888ea763ad0a39ece04743f611ea12e5f1",
+        "samples": [
+          {
+            "workers": 128,
+            "warmup": true,
+            "ms": 435.529
+          },
+          {
+            "workers": 512,
+            "warmup": true,
+            "ms": 357.851
+          },
+          {
+            "workers": 128,
+            "warmup": false,
+            "ms": 356.887
+          },
+          {
+            "workers": 512,
+            "warmup": false,
+            "ms": 337.755
+          }
+        ],
+        "stopped": false
+      },
+      {
+        "rays": 16384,
+        "output_blake3": "cb1faa6884794c71e8c0e2b0593e88d0b7cc488080af5b7c033f386fb23f48ca",
+        "samples": [
+          {
+            "workers": 128,
+            "warmup": true,
+            "ms": 641.051
+          },
+          {
+            "workers": 512,
+            "warmup": true,
+            "ms": 530.276
+          },
+          {
+            "workers": 128,
+            "warmup": false,
+            "ms": 637.245
+          },
+          {
+            "workers": 512,
+            "warmup": false,
+            "ms": 594.535
+          }
+        ],
+        "stopped": false
+      },
+      {
+        "rays": 65536,
+        "output_blake3": "4defe805d76c024ade6bc32a14393b0a4ac3d4d9b8749a5d0d2d5575d4cdee3c",
+        "samples": [
+          {
+            "workers": 128,
+            "warmup": true,
+            "ms": 1743.993
+          }
+        ],
+        "stopped": true
+      }
+    ],
+    "comparisons_16384": {
+      "A": "128 workers, binary BVH",
+      "B_512_workers": {
+        "protected_output_blake3": "cb1faa6884794c71e8c0e2b0593e88d0b7cc488080af5b7c033f386fb23f48ca",
+        "A_ms": [
+          501.324,
+          556.281,
+          562.099,
+          636.707,
+          605.352
+        ],
+        "B_ms": [
+          461.93,
+          452.74,
+          564.267,
+          582.476,
+          607.428
+        ],
+        "median_ms": [
+          562.099,
+          564.267
+        ],
+        "observed_max_ms": [
+          636.707,
+          607.428
+        ],
+        "median_improvement_pct": -0.39
+      },
+      "B_wide_near_first": {
+        "protected_output_blake3": "cb1faa6884794c71e8c0e2b0593e88d0b7cc488080af5b7c033f386fb23f48ca",
+        "A_ms": [
+          529.122,
+          523.014,
+          508.217,
+          488.809,
+          542.978
+        ],
+        "B_ms": [
+          546.568,
+          516.762,
+          534.982,
+          525.038,
+          538.179
+        ],
+        "median_ms": [
+          523.014,
+          534.982
+        ],
+        "observed_max_ms": [
+          542.978,
+          546.568
+        ],
+        "median_improvement_pct": -2.29
+      },
+      "adopted": false
+    }
+  }
+}

@@ -4,6 +4,7 @@
 import argparse
 import os
 from pathlib import Path
+import shutil
 import stat
 import struct
 import tempfile
@@ -22,10 +23,16 @@ def executable_name(binary, platform):
     raise ValueError(f"{binary} is not a {platform} executable")
 
 
-def package_game(binary, package, output, platform):
+def package_game(binary, package, output, platform, *, player=False, license_path=None, notices=None):
     runner_name = executable_name(binary, platform)
+    if player:
+        runner_name = runner_name.replace("voxy_game", "voxy_player")
     if not package.is_file():
         raise ValueError(f"missing resource package {package}")
+    if license_path and not license_path.is_file():
+        raise ValueError(f"missing license {license_path}")
+    if notices and not notices.is_file():
+        raise ValueError(f"missing dependency notices {notices}")
     if output.suffix.lower() != ".zip":
         raise ValueError("output must end in .zip")
     if os.path.lexists(output):
@@ -34,14 +41,19 @@ def package_game(binary, package, output, platform):
     with tempfile.TemporaryDirectory(prefix=".voxy-package-", dir=output.parent) as temporary:
         staged = Path(temporary) / "game.zip"
         with zipfile.ZipFile(staged, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-            runner = zipfile.ZipInfo.from_file(binary, runner_name)
-            runner.create_system = 3
-            runner.external_attr = (stat.S_IFREG | 0o755) << 16
-            runner.compress_type = zipfile.ZIP_DEFLATED
-            with binary.open("rb") as source, archive.open(runner, "w") as target:
-                while chunk := source.read(1024 * 1024):
-                    target.write(chunk)
-            archive.write(package, "game.vpak")
+            entries = [(binary, runner_name, 0o755), (package, "game.vpak", 0o644)]
+            if license_path:
+                entries.append((license_path, "LICENSE.md", 0o644))
+            if notices:
+                entries.append((notices, "Third party notices.txt", 0o644))
+            for path, name, mode in entries:
+                # Ignore absolute paths, host timestamps and umask.
+                entry = zipfile.ZipInfo(name)
+                entry.create_system = 3
+                entry.external_attr = (stat.S_IFREG | mode) << 16
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                with path.open("rb") as source, archive.open(entry, "w") as target:
+                    shutil.copyfileobj(source, target, 1024 * 1024)
         # Publish only a completed archive and fail atomically on existing output.
         os.link(staged, output)
 
@@ -49,12 +61,16 @@ def package_game(binary, package, output, platform):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--platform", required=True, choices=("windows", "linux"))
+    parser.add_argument("--player", action="store_true", help="bundle the editor-free voxy_player")
+    parser.add_argument("--license", dest="license_path", type=Path)
+    parser.add_argument("--notices", type=Path)
     parser.add_argument("binary", type=Path)
     parser.add_argument("package", type=Path)
     parser.add_argument("output", type=Path)
     options = parser.parse_args()
     try:
-        package_game(options.binary, options.package, options.output, options.platform)
+        package_game(options.binary, options.package, options.output, options.platform,
+                     player=options.player, license_path=options.license_path, notices=options.notices)
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")
     print(options.output)

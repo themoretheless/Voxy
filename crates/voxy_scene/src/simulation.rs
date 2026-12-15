@@ -58,6 +58,13 @@ pub struct SimulationFrame {
     /// One result for each admitted command, in submission order.
     pub commands: Vec<Result<(), SceneGraphError>>,
 }
+/// Input for a simulation frame. A debugger may advance exactly one tick
+/// without consuming wall time or changing the clock's scale and remainder.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SimulationAdvance {
+    Elapsed(f64),
+    SingleStep,
+}
 /// Explicit per-runtime admission and catch-up limits.
 #[derive(Clone, Copy, Debug)]
 pub struct SimulationLimits {
@@ -323,18 +330,49 @@ impl SceneSimulation {
         &mut self,
         scene: &mut SceneGraph,
         elapsed: f64,
+        fixed: impl FnMut(&mut SceneGraph, &mut BehaviorRunner, f64) -> Result<(), E>,
+    ) -> Result<SimulationFrame, SimulationStepError<E>> {
+        self.advance_frame_with_delivery(scene, SimulationAdvance::Elapsed(elapsed), fixed)
+    }
+
+    /// Uses the same scene commands, fixed systems, deliveries and update hooks
+    /// for ordinary frames and manual debugger steps. A manual step presents
+    /// the final pose immediately and starts a fresh interpolation interval.
+    /// # Errors
+    /// Returns scene validation errors or the fixed system's typed failure.
+    pub fn advance_frame_with_delivery<E>(
+        &mut self,
+        scene: &mut SceneGraph,
+        advance: SimulationAdvance,
         mut fixed: impl FnMut(&mut SceneGraph, &mut BehaviorRunner, f64) -> Result<(), E>,
     ) -> Result<SimulationFrame, SimulationStepError<E>> {
         self.validate(scene)?;
         if self.stopped {
             return Err(SimulationError::Stopped.into());
         }
-        if !elapsed.is_finite() || elapsed < 0.0 {
+        if let SimulationAdvance::Elapsed(elapsed) = advance
+            && (!elapsed.is_finite() || elapsed < 0.0)
+        {
             return Err(SimulationError::InvalidDelta.into());
         }
         let commands = self.commands.apply(scene).map_err(SimulationError::from)?;
         self.behaviors.sync(scene);
-        let time = self.clock.advance(elapsed, self.step, self.max_steps);
+        let (time, update, dropped) = match advance {
+            SimulationAdvance::Elapsed(elapsed) => (
+                self.clock.advance(elapsed, self.step, self.max_steps),
+                elapsed.min(0.1) * self.clock.scale(),
+                self.clock.last_drop(),
+            ),
+            SimulationAdvance::SingleStep => (
+                TimeFrame {
+                    steps: 1,
+                    alpha: 1.0,
+                    overloaded: false,
+                },
+                self.step,
+                TimeDrop::default(),
+            ),
+        };
         for completed_steps in 0..time.steps {
             if completed_steps == 0 {
                 fill_poses(&mut self.previous, scene);
@@ -354,14 +392,15 @@ impl SceneSimulation {
             }
             fill_poses(&mut self.current, scene);
         }
-        {
-            self.alpha = time.alpha as f32;
+        if advance == SimulationAdvance::SingleStep {
+            // A zero-tick redraw on resume must not interpolate backwards.
+            self.previous.clone_from(&self.current);
         }
-        self.behaviors
-            .update(scene, elapsed.min(0.1) * self.clock.scale());
+        self.alpha = time.alpha as f32;
+        self.behaviors.update(scene, update);
         Ok(SimulationFrame {
             time,
-            dropped: self.clock.last_drop(),
+            dropped,
             commands,
         })
     }
@@ -577,6 +616,51 @@ mod tests {
             scene.set_local(owner, local).unwrap();
         }
     }
+    #[test]
+    fn single_step_preserves_fractional_time_and_scale_and_presents_the_new_pose() {
+        let mut scene = SceneGraph::new(1);
+        let node = scene.spawn(None, Transform::default()).unwrap();
+        let mut simulation = SceneSimulation::new(
+            &scene,
+            SimulationLimits {
+                fixed_step: 0.02,
+                max_steps: 8,
+                max_behaviors: 1,
+                max_commands: 2,
+            },
+        )
+        .unwrap();
+        simulation.attach(&mut scene, node, Move).unwrap();
+        assert_eq!(simulation.advance(&mut scene, 0.013).unwrap().time.steps, 0);
+        for (index, scaled) in [false, true].into_iter().enumerate() {
+            if scaled {
+                simulation.clock().freeze();
+            }
+            let before = simulation.clock_checkpoint(&scene).unwrap();
+            let mut calls = Vec::new();
+            let frame = simulation
+                .advance_frame_with_delivery(
+                    &mut scene,
+                    SimulationAdvance::SingleStep,
+                    |_, _, dt| {
+                        calls.push(dt);
+                        Ok::<_, ()>(())
+                    },
+                )
+                .unwrap();
+            assert_eq!(calls, [0.02]);
+            assert_eq!(frame.time.steps, 1);
+            assert_eq!(frame.dropped.real_seconds, 0.);
+            assert_eq!(simulation.clock_checkpoint(&scene).unwrap(), before);
+            let x = |sim: &SceneSimulation, scene: &SceneGraph| {
+                sim.render_world(scene, node).unwrap().w_axis.x
+            };
+            assert_eq!(x(&simulation, &scene), (index + 1) as f32);
+            assert_eq!(simulation.advance(&mut scene, 0.).unwrap().time.steps, 0);
+            assert_eq!(x(&simulation, &scene), (index + 1) as f32);
+        }
+    }
+
     #[test]
     fn interpolation_composes_local_hierarchy_and_snaps_external_edits_and_reuse() {
         let mut scene = SceneGraph::new(3);

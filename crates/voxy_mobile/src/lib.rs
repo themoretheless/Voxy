@@ -1,12 +1,15 @@
 //! Native mobile ABI boundary; the engine and shared application forbid unsafe.
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(any(all(target_os = "android", not(feature = "game")), target_os = "ios"))]
 fn run(event_loop: winit::event_loop::EventLoop<()>) {
     let result = voxy_shell::SceneApp::new(false).and_then(|app| app.run(event_loop));
     if let Err(error) = result {
         eprintln!("Voxy mobile error: {error}");
     }
 }
+
+#[cfg(all(target_os = "android", feature = "game"))]
+mod game;
 
 /// `NativeActivity` glue entrypoint. Owns the Android event-loop thread.
 #[cfg(target_os = "android")]
@@ -15,11 +18,24 @@ fn run(event_loop: winit::event_loop::EventLoop<()>) {
 pub extern "Rust" fn android_main(app: winit::platform::android::activity::AndroidApp) {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         use winit::platform::android::EventLoopBuilderExtAndroid;
+        #[cfg(feature = "game")]
+        let source = app.clone();
         match winit::event_loop::EventLoop::builder()
             .with_android_app(app)
             .build()
         {
+            #[cfg(not(feature = "game"))]
             Ok(event_loop) => run(event_loop),
+            #[cfg(feature = "game")]
+            Ok(event_loop) => {
+                if let Err(error) = game::launch(&source, event_loop) {
+                    eprintln!("Voxy Android game error: {error}");
+                    #[cfg(feature = "game-qa")]
+                    if let Some(path) = source.internal_data_path() {
+                        let _ = std::fs::write(path.join("qa-error.txt"), error);
+                    }
+                }
+            }
             Err(error) => eprintln!("Voxy Android event-loop error: {error}"),
         }
     }));

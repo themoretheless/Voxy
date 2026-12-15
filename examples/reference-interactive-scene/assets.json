@@ -24,6 +24,26 @@
     {
       "asset": "closeup-scene",
       "source": "closeup.scene.json"
+    },
+    {
+      "asset": "interface",
+      "source": "fonts/axis.ttf"
+    },
+    {
+      "asset": "gallery",
+      "source": "models/gallery.glb"
+    },
+    {
+      "asset": "pendant",
+      "source": "models/pendant.glb"
+    },
+    {
+      "asset": "plinth",
+      "source": "models/plinth.glb"
+    },
+    {
+      "asset": "trefoil",
+      "source": "models/trefoil.glb"
     }
   ]
 }

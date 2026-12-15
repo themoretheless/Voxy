@@ -12,6 +12,8 @@ experimental-reusable-query-workers = ["physics/experimental-reusable-query-work
 cuda = ["voxy_gpu/cuda", "voxy_cuda/cuda", "voxy_demos/cuda"]
 
 [dependencies]
+voxy_native_player = { path = "../voxy_native_player" }
+accesskit.workspace = true
 bytemuck = { workspace = true, features = ["derive"] }
 image = { workspace = true, features = ["png"] }
 voxy_model = { path = "../voxy_model" }
@@ -26,7 +28,7 @@ voxy_audio_device = { path = "../voxy_audio_device" }
 voxy_gameplay = { path = "../voxy_gameplay" }
 voxy_mcp = { path = "../voxy_mcp" }
 voxy_input = { path = "../voxy_input" }
-voxy_player = { path = "../voxy_player" }
+voxy_player = { path = "../voxy_player", features = ["desktop-input"] }
 voxy_scene = { path = "../voxy_scene" }
 voxy_ui = { path = "../voxy_ui" }
 voxy_gamepad = { path = "../voxy_gamepad" }
@@ -45,6 +47,7 @@ voxy_cuda = { path = "../voxy_cuda" }
 voxy_runtime = { path = "../voxy_runtime" }
 voxy_world = { path = "../voxy_world" }
 winit.workspace = true
+arboard = { version = "3.7", default-features = false }
 
 [lints]
 workspace = true
