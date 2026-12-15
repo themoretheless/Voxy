@@ -21,3 +21,15 @@ workspace = true
 [[bench]]
 name = "voxel_pipeline"
 harness = false
+
+[[bench]]
+name = "mesh_probe"
+harness = false
+
+[[bench]]
+name = "light_probe"
+harness = false
+
+[[bench]]
+name = "light_seam_probe"
+harness = false
