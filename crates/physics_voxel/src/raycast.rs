@@ -1,8 +1,15 @@
 use std::fmt;
+use std::hint::select_unpredictable;
 
-use voxy_core::VoxelPos;
+use voxy_core::{CHUNK_EDGE, ChunkPos, VoxelPos};
 
-use voxy_world::{BlockStateId, Sample, UnavailableReason, VoxelView};
+use voxy_world::{BlockStateId, PalettedBlocks, Sample, UnavailableReason, VoxelView};
+
+const _: () = assert!(CHUNK_EDGE > 0 && CHUNK_EDGE & (CHUNK_EDGE - 1) == 0);
+const CHUNK_SHIFT: u32 = CHUNK_EDGE.trailing_zeros();
+const CHUNK_MASK: i64 = CHUNK_EDGE - 1;
+/// Axis sentinel for "the ray has not stepped yet", which yields a zero normal.
+const NO_AXIS: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RayOrigin {
@@ -66,6 +73,179 @@ pub fn raycast(
     direction: [f64; 3],
     config: RaycastConfig,
 ) -> Result<RaycastResult, RaycastError> {
+    let Start {
+        step,
+        delta_x,
+        delta_y,
+        delta_z,
+        mut next_x,
+        mut next_y,
+        mut next_z,
+        mut voxel,
+        mut local,
+        mut chunk,
+    } = start(origin, direction, config)?;
+    let mut distance = 0.0;
+    let mut normal_axis = NO_AXIS;
+    let mut steps = config.max_steps;
+
+    loop {
+        let snapshot = view.chunk(chunk);
+        let reader = snapshot
+            .as_ref()
+            .map(|snapshot| ChunkReader::new(&snapshot.data.blocks));
+        loop {
+            let block = match &reader {
+                Some(reader) => reader.read(local),
+                None => match view.sample(position(voxel)) {
+                    Sample::Loaded(block) => block,
+                    Sample::Unloaded { chunk } => {
+                        return Ok(RaycastResult::Unloaded {
+                            at: position(voxel),
+                            chunk,
+                        });
+                    }
+                    Sample::Unavailable { chunk, cause } => {
+                        return Ok(RaycastResult::Unavailable {
+                            at: position(voxel),
+                            chunk,
+                            cause,
+                        });
+                    }
+                },
+            };
+            if block != BlockStateId::AIR {
+                return Ok(RaycastResult::Hit(VoxelHit {
+                    pos: position(voxel),
+                    block,
+                    normal: entry_normal(normal_axis, &step),
+                    distance,
+                }));
+            }
+
+            // Bitwise combination keeps the axis choice branchless; `&&` would reintroduce
+            // a data-dependent branch on every step.
+            let x_first = u8::from(next_x <= next_y) & u8::from(next_x <= next_z);
+            let y_first = u8::from(next_y <= next_z) & (1 - x_first);
+            let z_first = 1 - x_first - y_first;
+            let axis = usize::from(y_first) + 2 * usize::from(z_first);
+            distance = select_unpredictable(
+                x_first != 0,
+                next_x,
+                select_unpredictable(y_first != 0, next_y, next_z),
+            );
+            if distance > config.max_distance {
+                return Ok(RaycastResult::Miss);
+            }
+            next_x += select_unpredictable(x_first != 0, delta_x, 0.0);
+            next_y += select_unpredictable(y_first != 0, delta_y, 0.0);
+            next_z += select_unpredictable(z_first != 0, delta_z, 0.0);
+
+            let slot = axis & 3;
+            let coordinate = &mut voxel[slot];
+            *coordinate = coordinate
+                .checked_add(step[slot])
+                .ok_or(RaycastError::CoordinateOverflow)?;
+            normal_axis = axis;
+            steps -= 1;
+            if steps == 0 {
+                return Ok(RaycastResult::StepBudgetExhausted);
+            }
+
+            let moved = local[slot] + step[slot];
+            if moved < 0 || moved > CHUNK_MASK {
+                local[slot] = moved & CHUNK_MASK;
+                chunk = ChunkPos {
+                    x: voxel[0] >> CHUNK_SHIFT,
+                    y: voxel[1] >> CHUNK_SHIFT,
+                    z: voxel[2] >> CHUNK_SHIFT,
+                };
+                break;
+            }
+            local[slot] = moved;
+        }
+    }
+}
+
+/// Resolves one chunk's block storage once so a step reads a cell without
+/// re-dispatching on the [`PalettedBlocks`] representation.
+enum ChunkReader<'a> {
+    Uniform(BlockStateId),
+    Direct(&'a [BlockStateId]),
+    Packed {
+        bits: usize,
+        mask: u64,
+        palette: &'a [BlockStateId],
+        words: &'a [u64],
+    },
+}
+
+impl<'a> ChunkReader<'a> {
+    fn new(blocks: &'a PalettedBlocks) -> Self {
+        match blocks {
+            PalettedBlocks::Uniform(block) => Self::Uniform(*block),
+            PalettedBlocks::Direct(blocks) => Self::Direct(blocks),
+            PalettedBlocks::Packed {
+                bits_per_index,
+                palette,
+                words,
+            } => Self::Packed {
+                bits: usize::from(*bits_per_index),
+                mask: (1_u64 << bits_per_index) - 1,
+                palette,
+                words,
+            },
+        }
+    }
+
+    #[inline]
+    fn read(&self, local: [i64; 4]) -> BlockStateId {
+        let index =
+            (local[0] | (local[2] << CHUNK_SHIFT) | (local[1] << (2 * CHUNK_SHIFT))) as usize;
+        match self {
+            Self::Uniform(block) => *block,
+            Self::Direct(blocks) => blocks[index],
+            Self::Packed {
+                bits,
+                mask,
+                palette,
+                words,
+            } => {
+                let bit = index * bits;
+                let word = bit >> 6;
+                let shift = bit & 63;
+                let mut value = words[word] >> shift;
+                if shift + bits > 64 {
+                    value |= words[word + 1] << (64 - shift);
+                }
+                palette[(value & mask) as usize]
+            }
+        }
+    }
+}
+
+/// Initial traversal state for one ray.
+struct Start {
+    /// Axis step, padded so the hot loop indexes without bounds checks.
+    step: [i64; 4],
+    delta_x: f64,
+    delta_y: f64,
+    delta_z: f64,
+    next_x: f64,
+    next_y: f64,
+    next_z: f64,
+    /// Global voxel, padded for the same reason as `step`.
+    voxel: [i64; 4],
+    /// Chunk-local voxel, padded for the same reason as `step`.
+    local: [i64; 4],
+    chunk: ChunkPos,
+}
+
+fn start(
+    origin: RayOrigin,
+    direction: [f64; 3],
+    config: RaycastConfig,
+) -> Result<Start, RaycastError> {
     validate(origin, direction, config)?;
     let length = direction
         .iter()
@@ -73,79 +253,71 @@ pub fn raycast(
         .sum::<f64>()
         .sqrt();
     let direction = direction.map(|value| value / length);
-    let step = direction.map(|value| if value < 0.0 { -1_i64 } else { 1_i64 });
-    let delta = direction.map(|value| {
-        if value == 0.0 {
-            f64::INFINITY
-        } else {
-            1.0 / value.abs()
-        }
-    });
-    let mut next = std::array::from_fn(|axis| {
-        if direction[axis] > 0.0 {
-            (1.0 - origin.offset[axis]) * delta[axis]
-        } else if direction[axis] < 0.0 {
-            origin.offset[axis] * delta[axis]
-        } else {
-            f64::INFINITY
-        }
-    });
-    let mut voxel = origin.voxel;
-    let mut distance = 0.0;
-    let mut normal = [0_i8; 3];
-    let mut cursor = crate::chunk_cursor::ChunkCursor::new(view);
-
-    for _ in 0..config.max_steps {
-        match cursor.sample(voxel) {
-            Sample::Loaded(block) if block != BlockStateId::AIR => {
-                return Ok(RaycastResult::Hit(VoxelHit {
-                    pos: voxel,
-                    block,
-                    normal,
-                    distance,
-                }));
-            }
-            Sample::Loaded(_) => {}
-            Sample::Unloaded { chunk } => {
-                return Ok(RaycastResult::Unloaded { at: voxel, chunk });
-            }
-            Sample::Unavailable { chunk, cause } => {
-                return Ok(RaycastResult::Unavailable {
-                    at: voxel,
-                    chunk,
-                    cause,
-                });
-            }
-        }
-
-        let axis = smallest_axis(next);
-        distance = next[axis];
-        if distance > config.max_distance {
-            return Ok(RaycastResult::Miss);
-        }
-        next[axis] += delta[axis];
-        let coordinate = match axis {
-            0 => &mut voxel.x,
-            1 => &mut voxel.y,
-            _ => &mut voxel.z,
-        };
-        *coordinate = coordinate
-            .checked_add(step[axis])
-            .ok_or(RaycastError::CoordinateOverflow)?;
-        normal = [0; 3];
-        normal[axis] = if step[axis] > 0 { -1 } else { 1 };
-    }
-    Ok(RaycastResult::StepBudgetExhausted)
+    let delta_x = reciprocal(direction[0]);
+    let delta_y = reciprocal(direction[1]);
+    let delta_z = reciprocal(direction[2]);
+    let voxel = [origin.voxel.x, origin.voxel.y, origin.voxel.z, 0];
+    Ok(Start {
+        step: [
+            if direction[0] < 0.0 { -1_i64 } else { 1 },
+            if direction[1] < 0.0 { -1_i64 } else { 1 },
+            if direction[2] < 0.0 { -1_i64 } else { 1 },
+            0,
+        ],
+        delta_x,
+        delta_y,
+        delta_z,
+        next_x: boundary_time(direction[0], origin.offset[0], delta_x),
+        next_y: boundary_time(direction[1], origin.offset[1], delta_y),
+        next_z: boundary_time(direction[2], origin.offset[2], delta_z),
+        local: [
+            voxel[0] & CHUNK_MASK,
+            voxel[1] & CHUNK_MASK,
+            voxel[2] & CHUNK_MASK,
+            0,
+        ],
+        voxel,
+        chunk: ChunkPos {
+            x: voxel[0] >> CHUNK_SHIFT,
+            y: voxel[1] >> CHUNK_SHIFT,
+            z: voxel[2] >> CHUNK_SHIFT,
+        },
+    })
 }
 
-fn smallest_axis(values: [f64; 3]) -> usize {
-    if values[0] <= values[1] && values[0] <= values[2] {
-        0
-    } else if values[1] <= values[2] {
-        1
-    } else {
-        2
+#[inline]
+fn position(voxel: [i64; 4]) -> VoxelPos {
+    VoxelPos {
+        x: voxel[0],
+        y: voxel[1],
+        z: voxel[2],
     }
+}
+
+fn reciprocal(direction: f64) -> f64 {
+    if direction == 0.0 {
+        f64::INFINITY
+    } else {
+        1.0 / direction.abs()
+    }
+}
+
+fn boundary_time(direction: f64, offset: f64, delta: f64) -> f64 {
+    if direction > 0.0 {
+        (1.0 - offset) * delta
+    } else if direction < 0.0 {
+        offset * delta
+    } else {
+        f64::INFINITY
+    }
+}
+
+fn entry_normal(axis: usize, step: &[i64; 4]) -> [i8; 3] {
+    let mut normal = [0_i8; 3];
+    if axis < NO_AXIS {
+        normal[axis] = if step[axis] > 0 { -1 } else { 1 };
+    }
+    normal
 }
 
 fn validate(

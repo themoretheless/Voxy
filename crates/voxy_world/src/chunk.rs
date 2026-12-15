@@ -667,27 +667,55 @@ fn for_each_packed(words: &[u64], bits: u8, mut visit: impl FnMut(usize)) {
 
 /// Expands every packed palette slot into one `u16` per block, in index order.
 ///
-/// Palette slots never exceed `CHUNK_VOLUME`, so they fit `u16`. Widths that divide
-/// a word never straddle two words, which makes the common case a plain shift loop.
+/// Palette slots never exceed `CHUNK_VOLUME`, so they fit `u16`. Each width gets a group
+/// of cells that spans at most one 64-bit window, so the shift of every cell in a group is
+/// a compile-time constant and the group unrolls into straight-line code.
 fn unpack_indices_into(words: &[u64], bits: u8, indices: &mut Vec<u16>) {
-    let width = usize::from(bits);
-    let mask = (1_u64 << width) - 1;
-    indices.reserve(CHUNK_VOLUME);
-    if width > 0 && 64 % width == 0 {
-        let per_word = 64 / width;
-        let mut remaining = CHUNK_VOLUME;
-        for &word in words {
-            if remaining == 0 {
-                break;
-            }
-            let count = per_word.min(remaining);
-            indices.extend((0..count).map(|slot| ((word >> (slot * width)) & mask) as u16));
-            remaining -= count;
-        }
-        indices.resize(CHUNK_VOLUME, 0);
-        return;
+    indices.resize(CHUNK_VOLUME, 0);
+    match bits {
+        0 => {}
+        1 => unpack_groups::<1, 64>(words, indices),
+        2 => unpack_groups::<2, 32>(words, indices),
+        3 => unpack_groups::<3, 16>(words, indices),
+        4 => unpack_groups::<4, 16>(words, indices),
+        5 => unpack_groups::<5, 8>(words, indices),
+        6 => unpack_groups::<6, 8>(words, indices),
+        7 => unpack_groups::<7, 8>(words, indices),
+        8 => unpack_groups::<8, 8>(words, indices),
+        _ => unpack_wide(words, usize::from(bits), indices),
     }
-    for_each_packed(words, bits, |slot| indices.push(slot as u16));
+}
+
+/// Expands `GROUP` cells per 64-bit window for a width of `W` bits per cell.
+fn unpack_groups<const W: usize, const GROUP: usize>(words: &[u64], indices: &mut [u16]) {
+    let mask = (1_u64 << W) - 1;
+    for (group, out) in indices.chunks_exact_mut(GROUP).enumerate() {
+        let bit = group * GROUP * W;
+        let word = bit >> 6;
+        let offset = bit & 63;
+        let mut window = words[word] >> offset;
+        if offset + GROUP * W > 64 {
+            window |= words.get(word + 1).copied().unwrap_or(0) << (64 - offset);
+        }
+        for (slot, cell) in out.iter_mut().enumerate() {
+            *cell = ((window >> (slot * W)) & mask) as u16;
+        }
+    }
+}
+
+/// Fallback for widths no group table covers; reads one cell at a time.
+fn unpack_wide(words: &[u64], width: usize, indices: &mut [u16]) {
+    let mask = (1_u64 << width) - 1;
+    for (index, cell) in indices.iter_mut().enumerate() {
+        let bit = index * width;
+        let word = bit >> 6;
+        let offset = bit & 63;
+        let mut window = words[word] >> offset;
+        if offset + width > 64 {
+            window |= words.get(word + 1).copied().unwrap_or(0) << (64 - offset);
+        }
+        *cell = (window & mask) as u16;
+    }
 }
 
 /// Visits palette slots in index order until the visitor returns `false`.

@@ -174,7 +174,22 @@ impl LoadedScene {
             }
         }
         self.graph.bump_change();
+        self.reorder_slots(saved, plan);
+        self.graph.rebuild_component_slots();
+        self.graph.free.clone_from(&saved.free);
+        self.graph.structure_revision = saved.structure_revision;
+        self.ids = new_ids;
+        Ok(())
+    }
+
+    /// Moves live nodes into the checkpoint's slot order, keeping local matrices aligned.
+    fn reorder_slots(
+        &mut self,
+        saved: &SceneAllocationCheckpoint,
+        plan: Vec<Option<(NodeId, Option<NodeId>, Vec<NodeId>)>>,
+    ) {
         let mut slots = Vec::with_capacity(saved.slots.len());
+        let mut local_matrices = Vec::with_capacity(saved.slots.len());
         for (slot, plan) in saved.slots.iter().zip(plan) {
             let node = plan.map(|(old, parent, children)| {
                 let mut node = self.graph.slots[old.slot]
@@ -183,19 +198,20 @@ impl LoadedScene {
                     .expect("validated private allocation");
                 node.parent = parent;
                 node.children = children;
+                local_matrices.push(self.graph.local_matrices[old.slot]);
                 node
             });
+            if node.is_none() {
+                local_matrices.push(glam::Mat4::IDENTITY);
+            }
             slots.push(crate::Slot {
                 generation: slot.generation,
                 node,
             });
         }
         self.graph.slots = slots;
-        self.graph.rebuild_component_slots();
-        self.graph.free.clone_from(&saved.free);
-        self.graph.structure_revision = saved.structure_revision;
-        self.ids = new_ids;
-        Ok(())
+        self.graph.local_matrices = local_matrices;
+        self.graph.order_valid = false;
     }
 }
 

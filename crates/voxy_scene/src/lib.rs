@@ -146,6 +146,18 @@ impl Transform {
             Err(SceneGraphError::InvalidTransform)
         }
     }
+
+    /// Cheap sufficient condition for [`Self::matrix`] to succeed, so batch validation
+    /// can skip building matrices it would only discard.
+    fn matrix_is_guaranteed(self) -> bool {
+        self.translation.is_finite()
+            && self.scale.is_finite()
+            && self.rotation.is_finite()
+            && (self.rotation.length_squared() - 1.0).abs() <= 1e-4
+            // Rotation entries are at most 2 in magnitude, so every scaled column
+            // entry stays finite while the scale stays below half the float range.
+            && self.scale.abs().max_element() <= f32::MAX / 4.0
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -181,6 +193,9 @@ impl std::fmt::Debug for Component {
 #[derive(Debug)]
 struct Node {
     local: Transform,
+    /// Whether `SceneGraph::local_matrices` holds this node's current matrix.
+    /// Single edits leave the cache stale and let the next subtree refresh rebuild it.
+    local_matrix_cached: bool,
     precise_translation: Option<DVec3>,
     name: String,
     active: bool,
@@ -209,6 +224,21 @@ struct Slot {
 pub struct SceneGraph {
     id: u64,
     slots: Vec<Slot>,
+    /// Validated local matrices indexed by slot. Kept out of `Node` so node-walking
+    /// paths keep their cache footprint while subtree refreshes read matrices densely.
+    local_matrices: Vec<Mat4>,
+    /// DFS preorder of live slots, each slot's position in it and its subtree size,
+    /// so every subtree is one contiguous range a refresh can walk in a linear pass.
+    order: Vec<u32>,
+    order_pos: Vec<u32>,
+    subtree_size: Vec<u32>,
+    order_valid: bool,
+    /// Reused traversal stack for subtree refreshes, so a refresh allocates nothing.
+    refresh_stack: Vec<NodeId>,
+    /// Reused dense-batch dedup scratch, kept all-clear between batches.
+    batch_values: Vec<Option<Transform>>,
+    /// Reused dense-batch dirty flags, kept all-clear between batches.
+    batch_dirty: Vec<bool>,
     component_slots: HashMap<TypeId, Vec<usize>, FastHashBuilder>,
     free: Vec<usize>,
     capacity: usize,
@@ -267,6 +297,7 @@ impl SceneGraph {
     fn bump_structure(&mut self) {
         self.bump_change();
         self.structure_revision = self.structure_revision.wrapping_add(1);
+        self.order_valid = false;
     }
 
     /// Explicit bound prevents unrestricted object growth.
@@ -281,6 +312,14 @@ impl SceneGraph {
         Self {
             id,
             slots: Vec::new(),
+            local_matrices: Vec::new(),
+            order: Vec::new(),
+            order_pos: Vec::new(),
+            subtree_size: Vec::new(),
+            order_valid: false,
+            refresh_stack: Vec::new(),
+            batch_values: Vec::new(),
+            batch_dirty: Vec::new(),
             component_slots: HashMap::default(),
             free: Vec::new(),
             capacity,
@@ -379,8 +418,10 @@ impl SceneGraph {
                 generation: 0,
                 node: None,
             });
+            self.local_matrices.push(Mat4::IDENTITY);
             self.slots.len() - 1
         };
+        self.local_matrices[slot] = local_matrix;
         let id = NodeId {
             scene: self.id,
             slot,
@@ -399,6 +440,7 @@ impl SceneGraph {
         };
         self.slots[slot].node = Some(Node {
             local,
+            local_matrix_cached: true,
             precise_translation: None,
             name: String::new(),
             active: true,
@@ -696,14 +738,19 @@ impl SceneGraph {
     /// Rejects invalid handles and invalid transforms before mutation.
     pub fn set_local(&mut self, id: NodeId, local: Transform) -> Result<(), SceneGraphError> {
         let matrix = local.matrix()?;
-        if self.node(id)?.local != local || self.node(id)?.precise_translation.is_some() {
-            self.bump_change();
-            let node = self.node_mut(id)?;
-            node.local = local;
-            node.precise_translation = None;
-            self.refresh_subtree_with(id, Some(matrix))?;
+        let node = self.node_mut(id)?;
+        if node.local == local && node.precise_translation.is_none() {
+            return Ok(());
         }
-        Ok(())
+        let leaf = node.children.is_empty();
+        node.local = local;
+        node.precise_translation = None;
+        node.local_matrix_cached = false;
+        self.bump_change();
+        if leaf {
+            return self.refresh_node(id, Some(matrix));
+        }
+        self.refresh_subtree_with(id, Some(matrix))
     }
 
     /// Applies a transform batch with last-write-wins duplicates. Refreshes each
@@ -721,7 +768,9 @@ impl SceneGraph {
         }
         for &(id, local) in edits {
             self.node(id)?;
-            local.matrix()?;
+            if !local.matrix_is_guaranteed() {
+                local.matrix()?;
+            }
         }
         // Sparse batches (the editor's per-tick case) avoid scene-sized scratch
         // vectors: edits are ordered by slot (stable, so the last write to a slot still
@@ -765,6 +814,8 @@ impl SceneGraph {
                 let node = self.node_mut(id)?;
                 node.local = local;
                 node.precise_translation = None;
+                node.local_matrix_cached = true;
+                self.local_matrices[slot] = local.matrix()?;
                 dirty_slots.push(slot);
                 unique.push(id);
             }
@@ -792,7 +843,12 @@ impl SceneGraph {
         &mut self,
         edits: &[(NodeId, Transform)],
     ) -> Result<Vec<NodeId>, SceneGraphError> {
-        let mut values = vec![None; self.slots.len()];
+        // Both scratch arrays stay all-clear between calls, so a batch only pays for
+        // the slots it touches instead of allocating and resetting scene-sized buffers.
+        let mut values = std::mem::take(&mut self.batch_values);
+        if values.len() < self.slots.len() {
+            values.resize(self.slots.len(), None);
+        }
         let mut unique = Vec::with_capacity(edits.len());
         for &(id, local) in edits {
             if values[id.slot].is_none() {
@@ -800,7 +856,10 @@ impl SceneGraph {
             }
             values[id.slot] = Some(local);
         }
-        let mut dirty = vec![false; self.slots.len()];
+        let mut dirty = std::mem::take(&mut self.batch_dirty);
+        if dirty.len() < self.slots.len() {
+            dirty.resize(self.slots.len(), false);
+        }
         for &id in &unique {
             if let Some(local) = values[id.slot]
                 && (self.node(id)?.local != local || self.node(id)?.precise_translation.is_some())
@@ -808,11 +867,13 @@ impl SceneGraph {
                 let node = self.node_mut(id)?;
                 node.local = local;
                 node.precise_translation = None;
+                node.local_matrix_cached = true;
+                self.local_matrices[id.slot] = local.matrix()?;
                 dirty[id.slot] = true;
             }
         }
         let mut roots = Vec::new();
-        for id in unique {
+        for &id in &unique {
             if !dirty[id.slot] {
                 continue;
             }
@@ -829,6 +890,12 @@ impl SceneGraph {
                 roots.push(id);
             }
         }
+        for &id in &unique {
+            values[id.slot] = None;
+            dirty[id.slot] = false;
+        }
+        self.batch_values = values;
+        self.batch_dirty = dirty;
         Ok(roots)
     }
 
@@ -960,17 +1027,36 @@ impl SceneGraph {
         if self.node(root)?.children.is_empty() {
             return self.refresh_node(root, root_matrix);
         }
-        let mut pending = vec![root];
+        if !self.order_valid && self.wants_dense_order(root.slot) {
+            self.rebuild_order();
+        }
+        if self.order_valid {
+            return self.refresh_range(root, root_matrix);
+        }
+        // Traversal handles come from this graph's own child lists, so the loop
+        // indexes slots directly instead of re-validating every handle.
+        let mut pending = std::mem::take(&mut self.refresh_stack);
+        pending.clear();
+        pending.push(root);
         let mut root_matrix = root_matrix;
         while let Some(id) = pending.pop() {
-            let node = self.node(id)?;
+            let (cached, active, parent) = {
+                let node = self.slots[id.slot]
+                    .node
+                    .as_ref()
+                    .expect("hierarchy contains live children");
+                (node.local_matrix_cached, node.active, node.parent)
+            };
             let local = match root_matrix.take() {
                 Some(matrix) if id == root => matrix,
-                _ => node.local.matrix()?,
+                _ if cached => self.local_matrices[id.slot],
+                _ => self.rebuild_local_matrix(id.slot),
             };
-            let active = node.active;
-            let (world, effective_active) = if let Some(parent) = node.parent {
-                let parent = self.node(parent)?;
+            let (world, effective_active) = if let Some(parent) = parent {
+                let parent = self.slots[parent.slot]
+                    .node
+                    .as_ref()
+                    .expect("hierarchy contains live parents");
                 (
                     parent
                         .world
@@ -980,24 +1066,139 @@ impl SceneGraph {
             } else {
                 (Ok(local), active)
             };
-            let node = self.node_mut(id)?;
+            let node = self.slots[id.slot]
+                .node
+                .as_mut()
+                .expect("hierarchy contains live children");
             node.world = world;
             node.effective_active = effective_active;
-            pending.extend(node.children.iter().copied());
+            pending.extend_from_slice(&node.children);
+        }
+        self.refresh_stack = pending;
+        Ok(())
+    }
+
+    /// The preorder range only pays for its rebuild when the refreshed subtree is large.
+    fn wants_dense_order(&self, slot: usize) -> bool {
+        const DENSE_ORDER_THRESHOLD: u32 = 1024;
+        self.slots[slot]
+            .node
+            .as_ref()
+            .is_some_and(|node| node.parent.is_none())
+            || self.subtree_size.get(slot).copied().unwrap_or(0) >= DENSE_ORDER_THRESHOLD
+    }
+
+    /// Rebuilds the DFS preorder of live slots so every subtree is one contiguous range.
+    fn rebuild_order(&mut self) {
+        let mut order = std::mem::take(&mut self.order);
+        order.clear();
+        let mut stack: Vec<u32> = Vec::new();
+        for slot in 0..self.slots.len() {
+            let Some(node) = self.slots[slot].node.as_ref() else {
+                continue;
+            };
+            if node.parent.is_some() {
+                continue;
+            }
+            stack.push(slot as u32);
+            while let Some(current) = stack.pop() {
+                let current = current as usize;
+                order.push(current as u32);
+                let node = self.slots[current]
+                    .node
+                    .as_ref()
+                    .expect("hierarchy contains live children");
+                stack.extend(node.children.iter().map(|child| child.slot as u32));
+            }
+        }
+        self.order_pos.clear();
+        self.order_pos.resize(self.slots.len(), 0);
+        self.subtree_size.clear();
+        self.subtree_size.resize(self.slots.len(), 0);
+        for (position, &slot) in order.iter().enumerate() {
+            self.order_pos[slot as usize] = position as u32;
+        }
+        // Children always follow their parent, so a reverse pass finalizes sizes first.
+        for &slot in order.iter().rev() {
+            let slot = slot as usize;
+            self.subtree_size[slot] += 1;
+            let parent = self.slots[slot]
+                .node
+                .as_ref()
+                .and_then(|node| node.parent);
+            if let Some(parent) = parent {
+                self.subtree_size[parent.slot] += self.subtree_size[slot];
+            }
+        }
+        self.order = order;
+        self.order_valid = true;
+    }
+
+    /// Recomputes one contiguous preorder range, so a subtree costs a single linear
+    /// pass with no traversal stack and no child-list copies.
+    fn refresh_range(
+        &mut self,
+        root: NodeId,
+        root_matrix: Option<Mat4>,
+    ) -> Result<(), SceneGraphError> {
+        let start = self.order_pos[root.slot] as usize;
+        let end = start + self.subtree_size[root.slot] as usize;
+        let mut root_matrix = root_matrix;
+        for position in start..end {
+            let slot = self.order[position] as usize;
+            let (cached, active, parent) = {
+                let node = self.slots[slot]
+                    .node
+                    .as_ref()
+                    .expect("hierarchy contains live children");
+                (node.local_matrix_cached, node.active, node.parent)
+            };
+            let local = match root_matrix.take() {
+                Some(matrix) => matrix,
+                None if cached => self.local_matrices[slot],
+                None => self.rebuild_local_matrix(slot),
+            };
+            let (world, effective_active) = if let Some(parent) = parent {
+                let parent = self.slots[parent.slot]
+                    .node
+                    .as_ref()
+                    .expect("hierarchy contains live parents");
+                (
+                    parent
+                        .world
+                        .and_then(|matrix| checked_world(matrix * local)),
+                    active && parent.effective_active,
+                )
+            } else {
+                (Ok(local), active)
+            };
+            let node = self.slots[slot]
+                .node
+                .as_mut()
+                .expect("hierarchy contains live children");
+            node.world = world;
+            node.effective_active = effective_active;
         }
         Ok(())
     }
 
     /// Recomputes one childless node's world matrix and effective activity.
+    /// `id` must already be validated by the caller.
     fn refresh_node(&mut self, id: NodeId, matrix: Option<Mat4>) -> Result<(), SceneGraphError> {
-        let node = self.node(id)?;
         let local = match matrix {
             Some(matrix) => matrix,
-            None => node.local.matrix()?,
+            None => self.cached_local_matrix(id),
         };
+        let node = self.slots[id.slot]
+            .node
+            .as_ref()
+            .expect("caller validated the refreshed node");
         let active = node.active;
         let (world, effective_active) = if let Some(parent) = node.parent {
-            let parent = self.node(parent)?;
+            let parent = self.slots[parent.slot]
+                .node
+                .as_ref()
+                .expect("hierarchy contains live parents");
             (
                 parent
                     .world
@@ -1007,10 +1208,48 @@ impl SceneGraph {
         } else {
             (Ok(local), active)
         };
-        let node = self.node_mut(id)?;
+        let node = self.slots[id.slot]
+            .node
+            .as_mut()
+            .expect("caller validated the refreshed node");
         node.world = world;
         node.effective_active = effective_active;
         Ok(())
+    }
+
+    /// Returns a node's validated local matrix, refilling the slot-indexed cache when
+    /// a single edit left it stale. `id` must already be validated by the caller.
+    fn cached_local_matrix(&mut self, id: NodeId) -> Mat4 {
+        let node = self.slots[id.slot]
+            .node
+            .as_ref()
+            .expect("caller validated the refreshed node");
+        if node.local_matrix_cached {
+            return self.local_matrices[id.slot];
+        }
+        self.rebuild_local_matrix(id.slot)
+    }
+
+    /// Rebuilds a slot-indexed local matrix that a single edit left stale.
+    /// The slot must already be validated by the caller.
+    #[cold]
+    #[inline(never)]
+    fn rebuild_local_matrix(&mut self, slot: usize) -> Mat4 {
+        let node = self.slots[slot]
+            .node
+            .as_ref()
+            .expect("caller validated the refreshed node");
+        let matrix = node
+            .local
+            .matrix()
+            .expect("local transforms are validated on write");
+        self.local_matrices[slot] = matrix;
+        self.slots[slot]
+            .node
+            .as_mut()
+            .expect("caller validated the refreshed node")
+            .local_matrix_cached = true;
+        matrix
     }
 
     /// Deletes the complete subtree and invalidates all its handles.
@@ -1060,7 +1299,13 @@ impl SceneGraph {
 }
 
 fn checked_world(matrix: Mat4) -> Result<Mat4, SceneGraphError> {
-    if matrix.is_finite() {
+    // One mask reduction instead of four short-circuited column checks.
+    let finite = (matrix.x_axis.is_finite_mask()
+        & matrix.y_axis.is_finite_mask()
+        & matrix.z_axis.is_finite_mask()
+        & matrix.w_axis.is_finite_mask())
+    .all();
+    if finite {
         Ok(matrix)
     } else {
         Err(SceneGraphError::WorldOverflow)

@@ -88,6 +88,23 @@ impl SlotClass {
     }
 }
 
+/// Face decision between a chunk cell and a halo cell, mirroring
+/// [`classify_directed_face`] for a neighbor whose block is already classified.
+#[inline]
+pub(crate) fn boundary_face(
+    source: &SlotClass,
+    neighbor: &SlotClass,
+    mat_idx: usize,
+) -> Option<(MaterialId, RenderLayer)> {
+    let layer = source.layer?;
+    if neighbor.known
+        && (neighbor.full_cube || (source.group.is_some() && source.group == neighbor.group))
+    {
+        return None;
+    }
+    Some((source.materials[mat_idx], layer))
+}
+
 /// Face decision between two cells inside the chunk, mirroring [`classify_directed_face`].
 #[inline]
 pub(crate) fn interior_face(

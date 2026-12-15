@@ -26,6 +26,14 @@ impl SceneGraph {
             structure_revision: self.structure_revision,
             change_revision: self.change_revision,
             free: self.free.clone(),
+            local_matrices: self.local_matrices.clone(),
+            order: Vec::new(),
+            order_pos: Vec::new(),
+            subtree_size: Vec::new(),
+            order_valid: false,
+            refresh_stack: Vec::new(),
+            batch_values: Vec::new(),
+            batch_dirty: Vec::new(),
             component_slots: std::collections::HashMap::default(),
             slots: self
                 .slots
@@ -34,6 +42,7 @@ impl SceneGraph {
                     generation: slot.generation,
                     node: slot.node.as_ref().map(|n| Node {
                         local: n.local,
+                        local_matrix_cached: n.local_matrix_cached,
                         precise_translation: n.precise_translation,
                         name: n.name.clone(),
                         active: n.active,

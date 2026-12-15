@@ -3,10 +3,10 @@
 use std::cell::RefCell;
 use std::num::NonZeroU8;
 
-use voxy_core::{CancelToken, ChunkPos, LocalIndex, LocalPos, PADDED_EDGE, PADDED_VOLUME};
+use voxy_core::{CancelToken, LocalIndex, LocalPos, PADDED_EDGE, PADDED_VOLUME};
 use voxy_world::{BlockStateId, MaterialId, Occlusion, RenderKind, Sample};
 
-use crate::classify::{FaceDecision, SlotClass, classify_directed_face, interior_face};
+use crate::classify::{FaceDecision, SlotClass, boundary_face, classify_directed_face, interior_face};
 use crate::neighborhood::{HALO_OFFSETS, HaloOffset, MeshingInput, sample_relative};
 use crate::types::{
     ChunkMesh, FaceDir, LocalAabb, MAX_DIRECTED_FACES, MeshError, Quad, QuadDiagonal, RenderLayer,
@@ -14,6 +14,128 @@ use crate::types::{
 };
 
 type FaceMask = [Option<(MaterialId, RenderLayer, [u8; 4])>; 1024];
+
+/// One slice's face mask plus the per-row bits of the cells that emitted a face.
+/// The bits are filled alongside the cells so merging never rescans the mask.
+struct SliceMask {
+    cells: FaceMask,
+    active: [u32; 32],
+}
+
+impl SliceMask {
+    fn new() -> Self {
+        Self {
+            cells: [None; 1024],
+            active: [0; 32],
+        }
+    }
+}
+
+/// Largest palette that still gets a tabulated pair decision; `64 * 64` entries stay
+/// inside L1 and cost less than the branchy per-pair classification it replaces.
+const PAIR_TABLE_MAX: usize = 64;
+
+/// Interior pair decisions for one face direction, indexed `source * len + neighbor`.
+/// Empty when the palette is too large to tabulate, which falls back to per-pair
+/// classification.
+struct PairTable {
+    len: usize,
+    cells: Vec<Option<(MaterialId, RenderLayer)>>,
+}
+
+impl PairTable {
+    fn build(&mut self, classes: &[SlotClass], mat_idx: usize) {
+        let len = classes.len();
+        self.len = len;
+        self.cells.clear();
+        if len > PAIR_TABLE_MAX {
+            return;
+        }
+        self.cells.reserve(len * len);
+        for source in 0..len {
+            for neighbor in 0..len {
+                self.cells.push(interior_face(
+                    classes,
+                    source as u16,
+                    neighbor as u16,
+                    mat_idx,
+                ));
+            }
+        }
+    }
+
+    #[inline]
+    fn decision(
+        &self,
+        classes: &[SlotClass],
+        source: u16,
+        neighbor: u16,
+        mat_idx: usize,
+    ) -> Option<(MaterialId, RenderLayer)> {
+        if self.cells.is_empty() {
+            interior_face(classes, source, neighbor, mat_idx)
+        } else {
+            self.cells[usize::from(source) * self.len + usize::from(neighbor)]
+        }
+    }
+}
+
+/// Mask shared by all 32 slices of one x face. An x-uniform row pairs a slot with
+/// itself in every slice, so its decision is slice-independent and only the rows in
+/// `non_uniform` have to be refilled per slice.
+struct XTemplate {
+    cells: FaceMask,
+    active: [u32; 32],
+    non_uniform: [u16; 1024],
+    non_uniform_len: usize,
+}
+
+impl XTemplate {
+    fn new() -> Self {
+        Self {
+            cells: [None; 1024],
+            active: [0; 32],
+            non_uniform: [0; 1024],
+            non_uniform_len: 0,
+        }
+    }
+
+    fn build(&mut self, fill: &InteriorFill<'_>) {
+        self.active = [0; 32];
+        self.non_uniform_len = 0;
+        for cell in 0..1024_usize {
+            let decision = match fill.rows[cell] {
+                Some(slot) => fill.decision(slot, slot),
+                None => {
+                    self.non_uniform[self.non_uniform_len] = cell as u16;
+                    self.non_uniform_len += 1;
+                    None
+                }
+            };
+            self.cells[cell] = decision.map(|(mat, layer)| (mat, layer, [3; 4]));
+            if decision.is_some() {
+                self.active[cell >> 5] |= 1_u32 << (cell & 31);
+            }
+        }
+    }
+}
+
+/// Per-face data shared by every interior slice fill.
+struct InteriorFill<'a> {
+    classes: &'a [SlotClass],
+    slots: &'a [u16],
+    rows: &'a [Option<u16>; 1024],
+    pairs: &'a PairTable,
+    mat_idx: usize,
+}
+
+impl InteriorFill<'_> {
+    #[inline]
+    fn decision(&self, source: u16, neighbor: u16) -> Option<(MaterialId, RenderLayer)> {
+        self.pairs
+            .decision(self.classes, source, neighbor, self.mat_idx)
+    }
+}
 
 #[inline]
 const fn vertex_ao_level(side1: bool, side2: bool, corner: bool) -> u8 {
@@ -250,16 +372,29 @@ fn fill_padded_occluding(
     input: &MeshingInput,
     classes: &[SlotClass],
     slots: &[u16],
+    rows: &mut [Option<u16>; 1024],
     padded: &mut [u8],
 ) {
     padded.fill(0);
     for y in 0..32_usize {
         for z in 0..32_usize {
-            let local_base = 32 * (z + 32 * y);
+            let row_idx = 32 * y + z;
             let pad_base = ((y + 1) * PADDED_EDGE + (z + 1)) * PADDED_EDGE + 1;
+            // The uniformity test shares this pass with the fill, so the slots stay in
+            // cache instead of being walked once more by a separate scan.
+            let local_base = 32 * row_idx;
+            let row = &slots[local_base..local_base + 32];
+            let first = row[0];
+            if row[1..].iter().all(|&slot| slot == first) {
+                rows[row_idx] = Some(first);
+                if classes[usize::from(first)].full_cube {
+                    padded[pad_base..pad_base + 32].fill(1);
+                }
+                continue;
+            }
+            rows[row_idx] = None;
             for x in 0..32_usize {
-                padded[pad_base + x] =
-                    u8::from(classes[usize::from(slots[local_base + x])].full_cube);
+                padded[pad_base + x] = u8::from(classes[usize::from(row[x])].full_cube);
             }
         }
     }
@@ -268,31 +403,32 @@ fn fill_padded_occluding(
     }
 }
 
+/// Local-cell index stride per axis, matching `x + 32 * (z + 32 * y)`.
+const CELL_STRIDE: [usize; 3] = [1, 1024, 32];
+
+/// Padded-array index stride per axis, matching `x + PADDED_EDGE * (z + PADDED_EDGE * y)`.
+const PADDED_STRIDE: [usize; 3] = [1, PADDED_EDGE * PADDED_EDGE, PADDED_EDGE];
+
+/// Ambient occlusion of one face cell from the 8 padded neighbours around `base`,
+/// the index of the air-side cell. `strides` holds the padded strides of the
+/// normal, u and v axes, so every lookup is one offset load instead of a
+/// recomputed three-axis index.
 #[inline]
 fn face_ao_from_padded(
     padded: &[u8],
-    face: FaceDir,
-    air_normal_pad: usize,
-    u_pad: usize,
-    v_pad: usize,
+    strides: (usize, usize, usize),
+    base: usize,
 ) -> [u8; 4] {
-    let (normal_axis, u_axis, v_axis) = face.axes();
-    let occ = |pu: usize, pv: usize| {
-        let mut p = [0_usize; 3];
-        p[normal_axis] = air_normal_pad;
-        p[u_axis] = pu;
-        p[v_axis] = pv;
-        padded[(p[1] * PADDED_EDGE + p[2]) * PADDED_EDGE + p[0]] != 0
-    };
-    let n_u0 = occ(u_pad - 1, v_pad);
-    let n_u1 = occ(u_pad + 1, v_pad);
-    let n_v0 = occ(u_pad, v_pad - 1);
-    let n_v1 = occ(u_pad, v_pad + 1);
+    let (s_u, s_v) = (strides.1, strides.2);
+    let n_u0 = padded[base - s_u] != 0;
+    let n_u1 = padded[base + s_u] != 0;
+    let n_v0 = padded[base - s_v] != 0;
+    let n_v1 = padded[base + s_v] != 0;
     [
-        vertex_ao_level(n_u0, n_v0, occ(u_pad - 1, v_pad - 1)),
-        vertex_ao_level(n_u1, n_v0, occ(u_pad + 1, v_pad - 1)),
-        vertex_ao_level(n_u1, n_v1, occ(u_pad + 1, v_pad + 1)),
-        vertex_ao_level(n_u0, n_v1, occ(u_pad - 1, v_pad + 1)),
+        vertex_ao_level(n_u0, n_v0, padded[base - s_u - s_v] != 0),
+        vertex_ao_level(n_u1, n_v0, padded[base + s_u - s_v] != 0),
+        vertex_ao_level(n_u1, n_v1, padded[base + s_u + s_v] != 0),
+        vertex_ao_level(n_u0, n_v1, padded[base - s_u + s_v] != 0),
     ]
 }
 
@@ -355,7 +491,7 @@ pub fn build_mesh(input: &MeshingInput, cancel: &CancelToken) -> Result<ChunkMes
     // Classify each distinct block once; interior slices then only compare slots.
     // Meshing runs as pure jobs on worker threads; each thread keeps its expansion
     // buffers so a chunk does not allocate 64 KiB of slots per build.
-    SCRATCH.with_borrow_mut(|(palette, slots, padded_occ, classes)| {
+    SCRATCH.with_borrow_mut(|(palette, slots, padded_occ, classes, pairs)| {
         input
             .center
             .data
@@ -370,13 +506,29 @@ pub fn build_mesh(input: &MeshingInput, cancel: &CancelToken) -> Result<ChunkMes
                 .iter()
                 .map(|&block| SlotClass::classify(&input.registry, block)),
         );
-        mesh_from_slots(input, cancel, palette, slots, padded_occ, classes)
+        mesh_from_slots(input, cancel, palette, slots, padded_occ, classes, pairs)
     })
 }
 
 thread_local! {
-    static SCRATCH: RefCell<(Vec<BlockStateId>, Vec<u16>, Vec<u8>, Vec<SlotClass>)> =
-        const { RefCell::new((Vec::new(), Vec::new(), Vec::new(), Vec::new())) };
+    static SCRATCH: RefCell<(
+        Vec<BlockStateId>,
+        Vec<u16>,
+        Vec<u8>,
+        Vec<SlotClass>,
+        PairTable,
+    )> = const {
+        RefCell::new((
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            PairTable {
+                len: 0,
+                cells: Vec::new(),
+            },
+        ))
+    };
 }
 
 fn mesh_from_slots(
@@ -386,16 +538,30 @@ fn mesh_from_slots(
     slots: &[u16],
     padded_occ: &mut [u8],
     classes: &[SlotClass],
+    pairs: &mut PairTable,
 ) -> Result<ChunkMesh, MeshError> {
-    fill_padded_occluding(input, classes, slots, padded_occ);
-    let rows = uniform_rows(slots);
+    let mut rows = [None; 1024];
+    fill_padded_occluding(input, classes, slots, &mut rows, padded_occ);
     // One distinct block that never faces itself (occluding, grouped or invisible)
     // cannot produce interior faces at all.
     let skip_interior = palette.len() == 1 && interior_face(classes, 0, 0, 0).is_none();
     let mut quads = Vec::new();
-    let mut mask = [None; 32 * 32];
+    let mut mask = SliceMask::new();
+    let mut template = XTemplate::new();
 
     for face in FaceDir::ALL {
+        pairs.build(classes, face.material_index());
+        let fill = InteriorFill {
+            classes,
+            slots,
+            rows: &rows,
+            pairs,
+            mat_idx: face.material_index(),
+        };
+        if matches!(face, FaceDir::NegX | FaceDir::PosX) {
+            template.build(&fill);
+            mask.cells.copy_from_slice(&template.cells);
+        }
         for slice in 0_u8..32 {
             if cancel.is_cancelled() {
                 return Err(MeshError::Cancelled);
@@ -408,11 +574,9 @@ fn mesh_from_slots(
                 continue;
             }
             let mask_has_any = if is_boundary {
-                boundary_mask(
-                    input, palette, classes, slots, padded_occ, face, slice, &mut mask,
-                )
+                boundary_mask(input, classes, slots, padded_occ, face, slice, &mut mask)
             } else {
-                interior_mask(classes, slots, &rows, padded_occ, face, slice, &mut mask)
+                interior_mask(&fill, &template, padded_occ, face, slice, &mut mask)
             };
             if mask_has_any {
                 merge_mask(&mut mask, face, slice, &mut quads)?;
@@ -422,37 +586,45 @@ fn mesh_from_slots(
     Ok(finish_mesh(quads))
 }
 
-fn populate_mask_ao(padded_occ: &[u8], face: FaceDir, slice: u8, mask: &mut FaceMask) {
+fn populate_mask_ao(padded_occ: &[u8], face: FaceDir, slice: u8, mask: &mut SliceMask) {
+    let (normal_axis, u_axis, v_axis) = face.axes();
+    let strides = (
+        PADDED_STRIDE[normal_axis],
+        PADDED_STRIDE[u_axis],
+        PADDED_STRIDE[v_axis],
+    );
     let air_normal_pad = if face.positive() {
         usize::from(slice) + 2
     } else {
         usize::from(slice)
     };
+    let normal_base = air_normal_pad * strides.0;
     for v in 0..32_usize {
+        let mut bits = mask.active[v];
+        if bits == 0 {
+            continue;
+        }
         let row_base = v * 32;
-        for u in 0..32_usize {
-            if let Some((mat, layer, ao)) = &mut mask[row_base + u] {
-                *ao = face_ao_from_padded(padded_occ, face, air_normal_pad, u + 1, v + 1);
-                let _ = (*mat, *layer);
+        let row_start = normal_base + (v + 1) * strides.2;
+        while bits != 0 {
+            let u = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            if let Some((_, _, ao)) = &mut mask.cells[row_base + u] {
+                *ao = face_ao_from_padded(padded_occ, strides, row_start + (u + 1) * strides.1);
             }
         }
     }
 }
 
 /// Fills the mask of a chunk-boundary slice by sampling the halo through the oracle classifier.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
-)]
 fn boundary_mask(
     input: &MeshingInput,
-    palette: &[BlockStateId],
     classes: &[SlotClass],
     slots: &[u16],
     padded_occ: &[u8],
     face: FaceDir,
     slice: u8,
-    mask: &mut FaceMask,
+    mask: &mut SliceMask,
 ) -> bool {
     let (normal_axis, u_axis, v_axis) = face.axes();
     let normal = face.normal();
@@ -461,32 +633,27 @@ fn boundary_mask(
         dy: i8::try_from(normal[1]).unwrap_or(0),
         dz: i8::try_from(normal[2]).unwrap_or(0),
     };
-    let chunk = ChunkPos {
-        x: input.center.pos.x.saturating_add(i64::from(offset.dx)),
-        y: input.center.pos.y.saturating_add(i64::from(offset.dy)),
-        z: input.center.pos.z.saturating_add(i64::from(offset.dz)),
-    };
     let neighbor = offset
         .index()
         .and_then(|index| input.neighbors[index].as_ref());
     let mirrored = if face.positive() { 0 } else { 31 };
     let mat_idx = face.material_index();
+    let normal_stride = CELL_STRIDE[normal_axis];
+    let u_stride = CELL_STRIDE[u_axis];
+    let v_stride = CELL_STRIDE[v_axis];
+    let slice_base = usize::from(slice) * normal_stride;
 
     // Fast path when neighbor chunk is unloaded: every visible block emits its face.
     if neighbor.is_none() {
         let mut mask_has_any = false;
-        for v in 0_u8..32 {
-            for u in 0_u8..32 {
-                let mut cell = [0_u8; 3];
-                cell[normal_axis] = slice;
-                cell[u_axis] = u;
-                cell[v_axis] = v;
-                let cell_index =
-                    usize::from(cell[0]) + 32 * (usize::from(cell[2]) + 32 * usize::from(cell[1]));
-                let source_class = &classes[usize::from(slots[cell_index])];
+        for v in 0..32_usize {
+            let row = v * v_stride + slice_base;
+            for u in 0..32_usize {
+                let source_class = &classes[usize::from(slots[row + u * u_stride])];
                 if let Some(layer) = source_class.layer {
-                    mask[usize::from(v) * 32 + usize::from(u)] =
+                    mask.cells[v * 32 + u] =
                         Some((source_class.materials[mat_idx], layer, [3; 4]));
+                    mask.active[v] |= 1_u32 << u;
                     mask_has_any = true;
                 }
             }
@@ -506,30 +673,47 @@ fn boundary_mask(
         }
     }
 
+    // The halo only contributes occlusion and interface group, so the neighbor palette
+    // is classified once instead of running the full directed classifier per cell.
+    let neighbor_classes: Vec<SlotClass> = match &neighbor_snapshot.data.blocks {
+        voxy_world::PalettedBlocks::Packed { palette, .. } => palette
+            .iter()
+            .map(|&block| SlotClass::classify(&input.registry, block))
+            .collect(),
+        voxy_world::PalettedBlocks::Uniform(block) => {
+            vec![SlotClass::classify(&input.registry, *block)]
+        }
+        voxy_world::PalettedBlocks::Direct(_) => Vec::new(),
+    };
+    let neighbor_base = mirrored * normal_stride;
     let mut mask_has_any = false;
-    for v in 0_u8..32 {
-        for u in 0_u8..32 {
-            let mut cell = [0_u8; 3];
-            cell[normal_axis] = slice;
-            cell[u_axis] = u;
-            cell[v_axis] = v;
-            let cell_index =
-                usize::from(cell[0]) + 32 * (usize::from(cell[2]) + 32 * usize::from(cell[1]));
-            let slot = usize::from(slots[cell_index]);
-            if classes[slot].layer.is_none() {
+    for v in 0..32_usize {
+        let row = v * v_stride;
+        for u in 0..32_usize {
+            let source_class = &classes[usize::from(slots[slice_base + row + u * u_stride])];
+            if source_class.layer.is_none() {
                 continue;
             }
-            let source = palette[slot];
-            let mut local = cell;
-            local[normal_axis] = mirrored;
-            let sample = match LocalPos::new(local[0], local[1], local[2]) {
-                Ok(local) => Sample::Loaded(neighbor_snapshot.data.blocks.get(local.index())),
-                Err(_) => Sample::Unloaded { chunk },
+            let neighbor_cell = neighbor_base + row + u * u_stride;
+            let neighbor_class = match &neighbor_snapshot.data.blocks {
+                voxy_world::PalettedBlocks::Packed {
+                    bits_per_index,
+                    words,
+                    ..
+                } => neighbor_classes[read_packed_slot(
+                    words,
+                    neighbor_cell,
+                    usize::from(*bits_per_index),
+                )],
+                voxy_world::PalettedBlocks::Uniform(_) => neighbor_classes[0],
+                voxy_world::PalettedBlocks::Direct(blocks) => {
+                    SlotClass::classify(&input.registry, blocks[neighbor_cell])
+                }
             };
-            if let FaceDecision::Emit { material, layer } =
-                classify_directed_face(source, &sample, face, &input.registry)
+            if let Some((material, layer)) = boundary_face(source_class, &neighbor_class, mat_idx)
             {
-                mask[usize::from(v) * 32 + usize::from(u)] = Some((material, layer, [3; 4]));
+                mask.cells[v * 32 + u] = Some((material, layer, [3; 4]));
+                mask.active[v] |= 1_u32 << u;
                 mask_has_any = true;
             }
         }
@@ -540,62 +724,44 @@ fn boundary_mask(
     mask_has_any
 }
 
-/// Slot shared by all 32 cells of an x-row, keyed by `y * 32 + z`, when the row is uniform.
-/// Allocated on the stack (`[Option<u16>; 1024]`, 4 KiB) to avoid heap allocation per chunk.
-fn uniform_rows(slots: &[u16]) -> [Option<u16>; 1024] {
-    let mut out = [None; 1024];
-    for (row_idx, row) in slots.chunks_exact(32).enumerate() {
-        let first = row[0];
-        if row[1..].iter().all(|&slot| slot == first) {
-            out[row_idx] = Some(first);
-        }
-    }
-    out
-}
-
 /// Fills one mask row from an x-row and its neighbor x-row (both contiguous in `slots`).
 #[inline]
 fn fill_row(
-    classes: &[SlotClass],
-    slots: &[u16],
-    rows: &[Option<u16>; 1024],
-    mat_idx: usize,
+    fill: &InteriorFill<'_>,
     (row, base): (usize, usize),
     (neighbor_row, neighbor_base): (usize, usize),
     out: &mut [Option<(MaterialId, RenderLayer, [u8; 4])>],
-) -> bool {
-    if let (Some(source), Some(neighbor)) = (rows[row], rows[neighbor_row]) {
-        return match interior_face(classes, source, neighbor, mat_idx) {
+) -> u32 {
+    if let (Some(source), Some(neighbor)) = (fill.rows[row], fill.rows[neighbor_row]) {
+        return match fill.decision(source, neighbor) {
             Some((mat, layer)) => {
                 out.fill(Some((mat, layer, [3; 4])));
-                true
+                u32::MAX
             }
-            None => false,
+            None => 0,
         };
     }
-    let mut any = false;
+    let mut bits = 0_u32;
     for (u, cell) in out.iter_mut().enumerate() {
         if let Some((mat, layer)) =
-            interior_face(classes, slots[base + u], slots[neighbor_base + u], mat_idx)
+            fill.decision(fill.slots[base + u], fill.slots[neighbor_base + u])
         {
             *cell = Some((mat, layer, [3; 4]));
-            any = true;
+            bits |= 1_u32 << u;
         }
     }
-    any
+    bits
 }
 
 /// Fills the mask of an interior slice from per-slot classes; both cells are in the chunk.
 fn interior_mask(
-    classes: &[SlotClass],
-    slots: &[u16],
-    rows: &[Option<u16>; 1024],
+    fill: &InteriorFill<'_>,
+    template: &XTemplate,
     padded_occ: &[u8],
     face: FaceDir,
     slice: u8,
-    mask: &mut FaceMask,
+    mask: &mut SliceMask,
 ) -> bool {
-    let mat_idx = face.material_index();
     let slice_idx = usize::from(slice);
     let neighbor_slice = if face.positive() {
         slice_idx + 1
@@ -605,49 +771,43 @@ fn interior_mask(
     let mut mask_has_any = false;
     match face {
         FaceDir::NegX | FaceDir::PosX => {
-            for v in 0..32 {
-                for u in 0..32 {
-                    let base = 32 * (u + 32 * v);
-                    let decision = match rows[v * 32 + u] {
-                        Some(slot) => interior_face(classes, slot, slot, mat_idx),
-                        None => interior_face(
-                            classes,
-                            slots[base + slice_idx],
-                            slots[base + neighbor_slice],
-                            mat_idx,
-                        ),
-                    };
-                    if let Some((mat, layer)) = decision {
-                        mask[v * 32 + u] = Some((mat, layer, [3; 4]));
-                        mask_has_any = true;
-                    }
+            mask.active = template.active;
+            for &cell in &template.non_uniform[..template.non_uniform_len] {
+                let cell = usize::from(cell);
+                let base = 32 * cell;
+                let decision = fill.decision(
+                    fill.slots[base + slice_idx],
+                    fill.slots[base + neighbor_slice],
+                );
+                mask.cells[cell] = decision.map(|(mat, layer)| (mat, layer, [3; 4]));
+                if decision.is_some() {
+                    mask.active[cell >> 5] |= 1_u32 << (cell & 31);
                 }
             }
+            mask_has_any = mask.active.iter().any(|&bits| bits != 0);
         }
         FaceDir::NegY | FaceDir::PosY => {
             for v in 0..32 {
-                mask_has_any |= fill_row(
-                    classes,
-                    slots,
-                    rows,
-                    mat_idx,
+                let bits = fill_row(
+                    fill,
                     (slice_idx * 32 + v, 32 * (v + 32 * slice_idx)),
                     (neighbor_slice * 32 + v, 32 * (v + 32 * neighbor_slice)),
-                    &mut mask[v * 32..v * 32 + 32],
+                    &mut mask.cells[v * 32..v * 32 + 32],
                 );
+                mask.active[v] = bits;
+                mask_has_any |= bits != 0;
             }
         }
         FaceDir::NegZ | FaceDir::PosZ => {
             for v in 0..32 {
-                mask_has_any |= fill_row(
-                    classes,
-                    slots,
-                    rows,
-                    mat_idx,
+                let bits = fill_row(
+                    fill,
                     (v * 32 + slice_idx, 32 * (slice_idx + 32 * v)),
                     (v * 32 + neighbor_slice, 32 * (neighbor_slice + 32 * v)),
-                    &mut mask[v * 32..v * 32 + 32],
+                    &mut mask.cells[v * 32..v * 32 + 32],
                 );
+                mask.active[v] = bits;
+                mask_has_any |= bits != 0;
             }
         }
     }
@@ -658,36 +818,24 @@ fn interior_mask(
 }
 
 fn merge_mask(
-    mask: &mut FaceMask,
+    mask: &mut SliceMask,
     face: FaceDir,
     slice: u8,
     output: &mut Vec<Quad>,
 ) -> Result<(), MeshError> {
     let (normal_axis, u_axis, v_axis) = face.axes();
-    let mut active = [0_u32; 32];
-    for (v, row_bits) in active.iter_mut().enumerate() {
-        let mut bits = 0_u32;
-        let row_base = v * 32;
-        for u in 0_usize..32 {
-            if mask[row_base + u].is_some() {
-                bits |= 1_u32 << u;
-            }
-        }
-        *row_bits = bits;
-    }
-
     for v in 0_usize..32 {
-        while active[v] != 0 {
-            let u = active[v].trailing_zeros() as usize;
+        while mask.active[v] != 0 {
+            let u = mask.active[v].trailing_zeros() as usize;
             let v_row = v * 32;
-            let Some(key) = mask[v_row + u] else {
-                active[v] &= !(1_u32 << u);
+            let Some(key) = mask.cells[v_row + u] else {
+                mask.active[v] &= !(1_u32 << u);
                 continue;
             };
             let mut width = 1_usize;
             while u + width < 32
-                && (active[v] & (1_u32 << (u + width))) != 0
-                && mask[v_row + u + width] == Some(key)
+                && (mask.active[v] & (1_u32 << (u + width))) != 0
+                && mask.cells[v_row + u + width] == Some(key)
             {
                 width += 1;
             }
@@ -698,21 +846,19 @@ fn merge_mask(
             };
             let mut height = 1_usize;
             'find_height: while v + height < 32 {
-                if (active[v + height] & span_mask) != span_mask {
+                if (mask.active[v + height] & span_mask) != span_mask {
                     break;
                 }
                 let row_base = (v + height) * 32 + u;
                 for col in 0..width {
-                    if mask[row_base + col] != Some(key) {
+                    if mask.cells[row_base + col] != Some(key) {
                         break 'find_height;
                     }
                 }
                 height += 1;
             }
             for row in 0..height {
-                active[v + row] &= !span_mask;
-                let row_base = (v + row) * 32 + u;
-                mask[row_base..row_base + width].fill(None);
+                mask.active[v + row] &= !span_mask;
             }
             let mut origin = [0_u8; 3];
             origin[normal_axis] = slice + u8::from(face.positive());
