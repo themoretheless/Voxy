@@ -108,8 +108,12 @@ fn editor_and_scene_schemas() -> Vec<SchemaEntry> {
         SchemaEntry {
             schema: "editor.model-retarget.v1",
             category: "editor",
-            summary: "Skeleton retargeting source model and joint mappings.",
-            sample: json!({ "source": "walk.glb", "joints": [{ "source": "hip", "target": "pelvis" }] }),
+            summary: "Skeleton retargeting source model, joint mappings and optional explicit morph shape mappings.",
+            sample: json!({
+                "source": "walk.glb",
+                "joints": [{ "source": "hip", "target": "pelvis" }],
+                "morphs": [{ "source": "smile", "target": "face_smile", "scale": 1.0, "offset": 0.0 }]
+            }),
         },
         entry(
             "editor.material.v1",
@@ -874,5 +878,33 @@ mod tests {
         let loaded = doc.load(&registry, 8).unwrap();
         let error = voxy_gameplay::validate_game_descriptors(&loaded.graph, 8).unwrap_err();
         assert!(error.to_string().contains("game.audio-cone.v1"), "{error}");
+    }
+
+    #[test]
+    fn retarget_schema_exposes_explicit_morph_mapping_and_defaults() {
+        let entry = find_schema("editor.model-retarget.v1").unwrap();
+        let sample = entry.sample;
+        let morphs = sample["morphs"].as_array().unwrap();
+        assert_eq!(morphs.len(), 1);
+        assert_eq!(morphs[0]["source"], "smile");
+        assert_eq!(morphs[0]["target"], "face_smile");
+        let profile: crate::ModelRetarget = serde_json::from_value(sample.clone()).unwrap();
+        profile.validate().unwrap();
+        let mut invalid = sample.clone();
+        invalid["morphs"][0]["scale"] = json!(-1.0);
+        let invalid = serde_json::from_value::<crate::ModelRetarget>(invalid).unwrap();
+        assert!(invalid.validate().is_err());
+        let mut unknown = sample.clone();
+        unknown["morphs"][0]["unknown"] = json!(1);
+        assert!(serde_json::from_value::<crate::ModelRetarget>(unknown).is_err());
+        let mut wrong_type = sample.clone();
+        wrong_type["morphs"] = json!("smile");
+        assert!(serde_json::from_value::<crate::ModelRetarget>(wrong_type).is_err());
+        let mut defaults = sample;
+        defaults["morphs"] = json!([{"source": "smile", "target": "face_smile"}]);
+        let parsed: crate::ModelRetarget = serde_json::from_value(defaults).unwrap();
+        assert_eq!(parsed.morphs[0].scale, 1.0);
+        assert_eq!(parsed.morphs[0].offset, 0.0);
+        parsed.validate().unwrap();
     }
 }

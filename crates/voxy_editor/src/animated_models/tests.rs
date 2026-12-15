@@ -2156,6 +2156,7 @@ fn planted_foot_gpu_acceptance(retarget: bool, roll: bool) {
                         translation_scale: 1.,
                     })
                     .collect(),
+                    morphs: Vec::new(),
                 },
             )
             .unwrap();

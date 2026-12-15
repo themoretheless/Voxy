@@ -1638,6 +1638,7 @@ fn retargeted_source_clips_keep_target_sole_locked_through_fade_and_budget_retry
                     translation_scale: 1.,
                 })
                 .collect(),
+                morphs: Vec::new(),
             },
         )
         .unwrap();

@@ -12,11 +12,14 @@ use voxy_scene::{
     AUTHENTICATED_HEADER, AUTHENTICATED_OVERHEAD, AuthenticatedPredictionReply,
     AuthenticatedRecordKind, AuthenticatedReply, NonceWatermark, PersistentWatermark,
     PredictionClient, PredictionUpdate, ReplicationClient, ReplicationKey,
-    SCOPED_AUTHENTICATED_PREDICTION_HEADER, SCOPED_AUTHENTICATED_SNAPSHOT_HEADER,
-    SERVER_NONCE_BLOCK, SERVER_NONCE_BYTES, SceneDocument, ScopedAuthenticatedPredictionReply,
-    ScopedAuthenticatedSnapshotReply, ScopedPredictionReply, ScopedRequest, ScopedSnapshotReply,
-    ServerNonceCounter, SnapshotBaseline, SnapshotUpdate, TickSnapshot, authenticated_prefix_u64,
-    authenticated_record_overhead, read_authenticated_record, verify_scoped_record_tag,
+    SCOPED_AUTHENTICATED_CHARACTER_HEADER, SCOPED_AUTHENTICATED_PREDICTION_HEADER,
+    SCOPED_AUTHENTICATED_SNAPSHOT_HEADER, SCOPED_UNSEQUENCED_INPUT_ACK_HEADER,
+    SCOPED_UNSEQUENCED_INPUT_REQUEST_HEADER, SERVER_NONCE_BLOCK, SERVER_NONCE_BYTES, SceneDocument,
+    ScopedAuthenticatedPredictionReply, ScopedAuthenticatedSnapshotReply, ScopedCommandRequest,
+    ScopedPredictionReply, ScopedRequest, ScopedSnapshotReply, ServerNonceCounter,
+    SnapshotBaseline, SnapshotUpdate, TickSnapshot, authenticated_prefix_u64,
+    authenticated_record_overhead, read_authenticated_record, read_scoped_record,
+    scoped_record_tag, verify_scoped_record_tag,
 };
 
 const MAX_BYTES: usize = 64 * 1024;
@@ -296,6 +299,25 @@ fn read_client_epoch(path: &Path, key: &ReplicationKey) -> Result<u64, Box<dyn s
         "client epoch tag must verify"
     );
     Ok(u64::from_be_bytes(epoch_bytes))
+}
+
+fn write_keyed_client_epoch(
+    path: &Path,
+    epoch: u64,
+    key: &ReplicationKey,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let mut bytes = b"VOXYEPOCH\x01".to_vec();
+    let epoch_bytes = epoch.to_be_bytes();
+    bytes.extend_from_slice(&epoch_bytes);
+    bytes.extend_from_slice(&scoped_record_tag(
+        key,
+        b"voxy.replication.client-epoch.v1",
+        0,
+        &[],
+        &epoch_bytes,
+    ));
+    std::fs::write(path, bytes)?;
+    Ok(())
 }
 
 fn alter_payload(frame: &[u8], payload_start: usize, alter: impl FnOnce(&mut Vec<u8>)) -> Vec<u8> {
@@ -1488,6 +1510,10 @@ fn tls_invalid_auth_nonce_fails_before_ready() -> Result<(), Box<dyn std::error:
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one TLS legacy compatibility scenario covers scoped/legacy commands and corrupt auth.epoch fallback"
+)]
 fn tls_legacy_remote_commands_without_key_stay_compatible() -> Result<(), Box<dyn std::error::Error>>
 {
     let root = TempRoot::new("tls-legacy")?;
@@ -1570,6 +1596,37 @@ fn tls_legacy_remote_commands_without_key_stay_compatible() -> Result<(), Box<dy
         b"legacy server ignores this file",
         "legacy server must not touch auth.nonce"
     );
+
+    // A corrupt unkeyed auth.epoch must not break legacy fallback commands;
+    // scoped commands still fail closed.
+    let epoch_path = client_dir.join("auth.epoch");
+    std::fs::write(&epoch_path, b"corrupt unkeyed epoch")?;
+    let corrupt_epoch = std::fs::read(&epoch_path)?;
+    let corrupt_slot = root.path().join("legacy-corrupt-epoch.slot");
+    for (args, check_slot) in [
+        (vec!["watch", "1", "0"], false),
+        (vec!["save", corrupt_slot.to_str().unwrap()], true),
+    ] {
+        let (status, stdout, stderr) =
+            remote_with_env(&client_dir, address, &args, &[("VOXY_CLIENT_LEGACY", "1")])?;
+        assert!(
+            status.success(),
+            "legacy fallback with corrupt epoch failed: {stderr}"
+        );
+        assert!(!stdout.trim().is_empty());
+        if check_slot {
+            assert!(corrupt_slot.exists());
+        }
+        assert_eq!(std::fs::read(&epoch_path)?, corrupt_epoch);
+    }
+    let (status, stdout, stderr) = remote(&client_dir, address, &["watch", "1", "0"])?;
+    assert!(
+        !status.success(),
+        "scoped watch with corrupt unkeyed epoch unexpectedly succeeded: {stdout}"
+    );
+    assert!(stdout.trim().is_empty());
+    assert!(stderr.contains("epoch"), "{stderr}");
+    assert_eq!(std::fs::read(&epoch_path)?, corrupt_epoch);
     Ok(())
 }
 
@@ -1734,6 +1791,23 @@ fn scoped_unkeyed_server_snapshot_prediction_legacy_and_epoch_contract()
     stream.flush()?;
     let prediction = PredictionUpdate::read_frame(&mut stream, MAX_BYTES)?;
     assert!(matches!(prediction.update, SnapshotUpdate::Full(_)));
+
+    // Scoped unsequenced input uses the scoped request/ack headers.
+    let mut stream = connect(address)?;
+    stream.write_all(&SCOPED_UNSEQUENCED_INPUT_REQUEST_HEADER)?;
+    ScopedCommandRequest {
+        session_id: client.session_id(),
+        epoch: 11,
+    }
+    .write(&mut stream)?;
+    stream.write_all(&[0])?;
+    stream.flush()?;
+    let mut header = [0; 5];
+    stream.read_exact(&mut header)?;
+    assert_eq!(header, SCOPED_UNSEQUENCED_INPUT_ACK_HEADER);
+    let ack_scope = ScopedCommandRequest::read(&mut stream)?;
+    assert_eq!(ack_scope.session_id, client.session_id());
+    assert_eq!(ack_scope.epoch, 11);
     Ok(())
 }
 
@@ -2053,6 +2127,44 @@ fn scoped_keyed_server_snapshot_prediction_and_auth_contract()
     let legacy_reply = AuthenticatedReply::read_frame(&mut stream, MAX_BYTES)?;
     legacy.accept_authenticated(legacy_reply, &key)?;
     assert!(legacy.confirmed().is_some());
+
+    // Scoped unsequenced input ack is a scoped keyed record with empty payload.
+    let mut stream = connect(address)?;
+    stream.write_all(&SCOPED_UNSEQUENCED_INPUT_REQUEST_HEADER)?;
+    ScopedCommandRequest {
+        session_id: client.session_id(),
+        epoch: 21,
+    }
+    .write(&mut stream)?;
+    stream.write_all(&[1])?;
+    stream.flush()?;
+    let (server_epoch, record) = read_scoped_record(
+        &mut stream,
+        AuthenticatedRecordKind::ScopedUnsequencedInputAck,
+        client.session_id(),
+        &key,
+        MAX_BYTES,
+    )?;
+    assert_eq!(server_epoch, 21);
+    assert_eq!(record.prefix.len(), 16);
+    assert_eq!(&record.prefix[..8], &client.session_id().to_be_bytes());
+    assert_eq!(&record.prefix[8..], &21u64.to_be_bytes());
+    assert!(record.payload.is_empty());
+    let mut unsequenced_watermark = NonceWatermark::new();
+    unsequenced_watermark.accept_record(
+        &key,
+        AuthenticatedRecordKind::ScopedUnsequencedInputAck,
+        &record,
+    )?;
+    assert!(
+        unsequenced_watermark
+            .accept_record(
+                &key,
+                AuthenticatedRecordKind::ScopedUnsequencedInputAck,
+                &record,
+            )
+            .is_err()
+    );
     Ok(())
 }
 
@@ -2179,6 +2291,10 @@ fn scoped_tls_remote_watch_epoch_persistence_resync_and_old_epoch_rejection()
 }
 
 #[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one TLS scenario covers session-bound watch/save/send/applied and wrong/unbound-session rejection"
+)]
 fn scoped_tls_session_binding_and_client_session_env() -> Result<(), Box<dyn std::error::Error>> {
     let root = TempRoot::new("scoped-tls-session")?;
     let package = prepare_package(root.path())?;
@@ -2213,6 +2329,45 @@ fn scoped_tls_session_binding_and_client_session_env() -> Result<(), Box<dyn std
     let epoch_path = client_dir.join("auth.epoch");
     let watermark_path = client_dir.join("auth.watermark");
     assert_eq!(read_client_epoch(&epoch_path, &key)?, 51);
+    // Matching explicit-session scoped save/send/applied succeed and advance
+    // the persisted watermark.
+    let session_slot = root.path().join("session-bound.slot");
+    let (status, _stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["save", session_slot.to_str().unwrap()],
+        &[("VOXY_CLIENT_SESSION", "4242")],
+    )?;
+    assert!(status.success(), "session-bound save failed: {stderr}");
+    assert!(session_slot.exists());
+    let (status, stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["send", "1", "right"],
+        &[("VOXY_CLIENT_SESSION", "4242")],
+    )?;
+    assert!(status.success(), "session-bound send failed: {stderr}");
+    let sent: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert_eq!(sent["accepted"], 1);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (status, stdout, stderr) = remote_with_env(
+            &client_dir,
+            address,
+            &["applied"],
+            &[("VOXY_CLIENT_SESSION", "4242")],
+        )?;
+        assert!(status.success(), "session-bound applied failed: {stderr}");
+        let applied: serde_json::Value = serde_json::from_str(stdout.trim())?;
+        if applied["sequence"] == 1 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "server did not apply session input"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
     let epoch_bytes = std::fs::read(&epoch_path)?;
     let watermark_bytes = std::fs::read(&watermark_path)?;
     let first_watermark =
@@ -2233,6 +2388,32 @@ fn scoped_tls_session_binding_and_client_session_env() -> Result<(), Box<dyn std
         "wrong-session watch printed state"
     );
     assert!(!stderr.is_empty(), "missing wrong-session diagnostic");
+    assert_eq!(std::fs::read(&epoch_path)?, epoch_bytes);
+    assert_eq!(std::fs::read(&watermark_path)?, watermark_bytes);
+    let wrong_slot = root.path().join("wrong-session.slot");
+    let (status, stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["save", wrong_slot.to_str().unwrap()],
+        &[("VOXY_CLIENT_SESSION", "7")],
+    )?;
+    assert!(
+        !status.success(),
+        "wrong-session save unexpectedly succeeded: {stdout}"
+    );
+    assert!(!wrong_slot.exists(), "wrong-session save wrote a slot");
+    assert!(!stderr.is_empty());
+    let (status, stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["send", "2", "right"],
+        &[("VOXY_CLIENT_SESSION", "7")],
+    )?;
+    assert!(
+        !status.success(),
+        "wrong-session send unexpectedly succeeded: {stdout}"
+    );
+    assert!(!stderr.is_empty());
     assert_eq!(std::fs::read(&epoch_path)?, epoch_bytes);
     assert_eq!(std::fs::read(&watermark_path)?, watermark_bytes);
 
@@ -2264,5 +2445,624 @@ fn scoped_tls_session_binding_and_client_session_env() -> Result<(), Box<dyn std
     let reconnected_watermark =
         watermark_last(&watermark_path, &key)?.ok_or("missing reconnected watermark")?;
     assert!(reconnected_watermark > first_watermark);
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one test covers scoped character unkeyed/keyed round-trip, scope/epoch/tamper/replay rejection and legacy compatibility"
+)]
+fn scoped_character_snapshot_epoch_session_tamper_replay_and_legacy()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = TempRoot::new("scoped-character")?;
+    let package = prepare_package(root.path())?;
+
+    // Unkeyed scoped character with server session binding.
+    let (_server, address) = start_server(
+        &package,
+        &["--local-input", "--epoch", "71", "--session", "555"],
+    )?;
+    let session_id = 555;
+    let (server_epoch, sequence, applied_tick, character) =
+        CharacterReplicationSnapshot::request_scoped(
+            &mut connect(address)?,
+            session_id,
+            0,
+            MAX_BYTES,
+        )?;
+    assert_eq!(server_epoch, 71);
+    assert_eq!(sequence == 0, applied_tick == 0);
+    assert!(applied_tick <= character.scene.tick);
+
+    // Wrong session / future epoch scoped requests are rejected by the server.
+    assert!(
+        CharacterReplicationSnapshot::request_scoped(
+            &mut connect(address)?,
+            session_id + 1,
+            0,
+            MAX_BYTES,
+        )
+        .is_err()
+    );
+    assert!(
+        CharacterReplicationSnapshot::request_scoped(
+            &mut connect(address)?,
+            session_id,
+            72,
+            MAX_BYTES,
+        )
+        .is_err()
+    );
+
+    // Old-epoch higher-tick and wrong-session frames are rejected client-side.
+    let mut stale_character = character.clone();
+    stale_character.scene = TickSnapshot::from_document(100, character.scene.document.clone())?;
+    let mut stale_frame = Vec::new();
+    stale_character.write_scoped_frame(
+        &mut stale_frame,
+        session_id,
+        70,
+        sequence,
+        applied_tick,
+        MAX_BYTES,
+    )?;
+    let error = CharacterReplicationSnapshot::accept_scoped_reply(
+        &mut stale_frame.as_slice(),
+        session_id,
+        71,
+        MAX_BYTES,
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("stale server epoch"),
+        "unexpected stale epoch error: {error}"
+    );
+    let mut wrong_session_frame = Vec::new();
+    character.write_scoped_frame(
+        &mut wrong_session_frame,
+        session_id + 1,
+        71,
+        sequence,
+        applied_tick,
+        MAX_BYTES,
+    )?;
+    let error = CharacterReplicationSnapshot::accept_scoped_reply(
+        &mut wrong_session_frame.as_slice(),
+        session_id,
+        0,
+        MAX_BYTES,
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("session mismatch"),
+        "unexpected session error: {error}"
+    );
+
+    // Legacy unkeyed character requests remain accepted on the scoped server.
+    let (legacy_sequence, legacy_tick, legacy_character) =
+        CharacterReplicationSnapshot::request(&mut connect(address)?, MAX_BYTES)?;
+    assert_eq!(legacy_sequence, sequence);
+    assert_eq!(legacy_tick, applied_tick);
+    assert_eq!(legacy_character.scene.tick, character.scene.tick);
+
+    // Keyed scoped character with session binding.
+    let key_path = root.path().join("character-auth.key");
+    std::fs::write(&key_path, format!("{}\n", "5a".repeat(32)))?;
+    let key_path_text = key_path.to_str().ok_or("non-UTF-8 key path")?;
+    let key = ReplicationKey::from_bytes([0x5a; 32]);
+    let wrong_key = ReplicationKey::from_bytes([0x5b; 32]);
+    let (_keyed_server, keyed_address) = start_server(
+        &package,
+        &[
+            "--local-input",
+            "--auth-key",
+            key_path_text,
+            "--epoch",
+            "72",
+            "--session",
+            "555",
+        ],
+    )?;
+    let mut watermark = NonceWatermark::new();
+    let mut recording = RecordingStream {
+        inner: connect(keyed_address)?,
+        read: Vec::new(),
+    };
+    let (server_epoch, sequence, applied_tick, keyed_character) =
+        CharacterReplicationSnapshot::request_scoped_authenticated(
+            &mut recording,
+            555,
+            0,
+            &key,
+            &mut watermark,
+            MAX_BYTES,
+        )?;
+    let raw_frame = std::mem::take(&mut recording.read);
+    drop(recording);
+    assert_eq!(server_epoch, 72);
+    assert_eq!(
+        keyed_character.scene.document.objects.len(),
+        character.scene.document.objects.len()
+    );
+    let nonce = watermark.last().ok_or("missing character nonce")?;
+    assert!(raw_frame.starts_with(&SCOPED_AUTHENTICATED_CHARACTER_HEADER));
+
+    // Replay of the accepted signed frame is rejected without watermark movement.
+    let error = CharacterReplicationSnapshot::accept_scoped_authenticated_reply(
+        &mut raw_frame.as_slice(),
+        555,
+        0,
+        &key,
+        &mut watermark,
+        MAX_BYTES,
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("replay"),
+        "unexpected replay error: {error}"
+    );
+    assert_eq!(watermark.last(), Some(nonce));
+
+    // Header/session/epoch/family/nonce/tag/payload tampering is rejected.
+    let tag_offset = 5 + 32 + 8;
+    let payload_offset =
+        authenticated_record_overhead(AuthenticatedRecordKind::ScopedCharacter.prefix_len());
+    for (offset, label) in [
+        (0, "header"),
+        (5, "session"),
+        (13, "epoch"),
+        (21, "applied sequence"),
+        (29, "applied tick"),
+        (5 + 32, "nonce"),
+        (tag_offset, "tag"),
+        (payload_offset, "payload"),
+    ] {
+        let mut tampered = raw_frame.clone();
+        tampered[offset] ^= 0x40;
+        let mut fresh = NonceWatermark::new();
+        let result = CharacterReplicationSnapshot::accept_scoped_authenticated_reply(
+            &mut tampered.as_slice(),
+            555,
+            0,
+            &key,
+            &mut fresh,
+            MAX_BYTES,
+        );
+        assert!(result.is_err(), "{label} tamper accepted");
+        assert_eq!(fresh.last(), None, "{label} tamper advanced watermark");
+    }
+
+    // Wrong key and validly signed wrong-session frames are rejected.
+    let mut fresh = NonceWatermark::new();
+    assert!(
+        CharacterReplicationSnapshot::accept_scoped_authenticated_reply(
+            &mut raw_frame.as_slice(),
+            555,
+            0,
+            &wrong_key,
+            &mut fresh,
+            MAX_BYTES,
+        )
+        .is_err()
+    );
+    assert_eq!(fresh.last(), None);
+    let mut wrong_session = Vec::new();
+    keyed_character.write_scoped_authenticated_frame(
+        &mut wrong_session,
+        999,
+        72,
+        sequence,
+        applied_tick,
+        200,
+        &key,
+        MAX_BYTES,
+    )?;
+    let mut fresh = NonceWatermark::new();
+    let error = CharacterReplicationSnapshot::accept_scoped_authenticated_reply(
+        &mut wrong_session.as_slice(),
+        555,
+        0,
+        &key,
+        &mut fresh,
+        MAX_BYTES,
+    )
+    .unwrap_err();
+    assert!(
+        error.to_string().contains("session mismatch"),
+        "unexpected signed session error: {error}"
+    );
+    assert_eq!(fresh.last(), None);
+
+    // Legacy keyed character requests remain accepted and verified.
+    let mut legacy_watermark = NonceWatermark::new();
+    let (_sequence, _tick, legacy_character) = CharacterReplicationSnapshot::request_authenticated(
+        &mut connect(keyed_address)?,
+        &key,
+        &mut legacy_watermark,
+        MAX_BYTES,
+    )?;
+    assert!(legacy_character.scene.tick >= keyed_character.scene.tick);
+    assert!(legacy_watermark.last().is_some());
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one TLS scenario covers scoped checkpoint/send/applied persistence, epoch change resync, stale-old-epoch rejection and legacy fallback"
+)]
+fn scoped_tls_commands_epoch_change_stale_old_epoch_and_legacy_fallback()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = TempRoot::new("scoped-tls-commands")?;
+    let package = prepare_package(root.path())?;
+    let key_hex = "5a".repeat(32);
+    let key = ReplicationKey::from_bytes([0x5a; 32]);
+    let server_dir = root.path().join("tls-server");
+    write_server_identity(&server_dir, Some(&key_hex))?;
+    let client_dir = root.path().join("tls-client");
+    write_client_identity(&client_dir, Some(&key_hex))?;
+    let server_dir_text = server_dir.to_str().ok_or("non-UTF-8 server dir")?;
+    let epoch_path = client_dir.join("auth.epoch");
+    let watermark_path = client_dir.join("auth.watermark");
+    assert!(!epoch_path.exists());
+    assert!(!watermark_path.exists());
+
+    let (server, address) = start_server(&package, &["--tls", server_dir_text, "--epoch", "61"])?;
+    let slot1 = root.path().join("scoped-1.slot");
+    let (status, stdout, stderr) =
+        remote(&client_dir, address, &["save", slot1.to_str().unwrap()])?;
+    assert!(status.success(), "scoped save failed: {stderr}");
+    let saved: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert!(saved["tick"].as_u64().is_some());
+    assert!(slot1.exists());
+    assert_eq!(read_client_epoch(&epoch_path, &key)?, 61);
+    let watermark_after_save =
+        watermark_last(&watermark_path, &key)?.ok_or("missing save watermark")?;
+
+    let (status, stdout, stderr) = remote(&client_dir, address, &["send", "1", "right"])?;
+    assert!(status.success(), "scoped send failed: {stderr}");
+    let sent: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert_eq!(sent["accepted"], 1);
+    let after_send = watermark_last(&watermark_path, &key)?.ok_or("missing send watermark")?;
+    assert!(after_send > watermark_after_save);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (status, stdout, stderr) = remote(&client_dir, address, &["applied"])?;
+        assert!(status.success(), "scoped applied failed: {stderr}");
+        let applied: serde_json::Value = serde_json::from_str(stdout.trim())?;
+        if applied["sequence"] == 1 {
+            assert!(applied["applied"].as_u64().ok_or("missing applied tick")? > 0);
+            break;
+        }
+        assert!(Instant::now() < deadline, "server did not apply input 1");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let after_applied =
+        watermark_last(&watermark_path, &key)?.ok_or("missing applied watermark")?;
+    assert!(after_applied > after_send);
+    drop(server);
+
+    // Restart with a new epoch: the next save/send/applied carry the persisted
+    // epoch 61, accept epoch 62, and persist it.
+    let (_server, address) = start_server(&package, &["--tls", server_dir_text, "--epoch", "62"])?;
+    let slot2 = root.path().join("scoped-2.slot");
+    let (status, stdout, stderr) =
+        remote(&client_dir, address, &["save", slot2.to_str().unwrap()])?;
+    assert!(status.success(), "epoch-62 scoped save failed: {stderr}");
+    let saved: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert!(saved["tick"].as_u64().is_some());
+    assert!(slot2.exists());
+    assert_eq!(read_client_epoch(&epoch_path, &key)?, 62);
+    let epoch62_bytes = std::fs::read(&epoch_path)?;
+
+    let (status, stdout, stderr) = remote(&client_dir, address, &["send", "1", "left"])?;
+    assert!(status.success(), "epoch-62 scoped send failed: {stderr}");
+    let sent: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert_eq!(sent["accepted"], 1);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (status, stdout, stderr) = remote(&client_dir, address, &["applied"])?;
+        assert!(status.success(), "epoch-62 applied failed: {stderr}");
+        let applied: serde_json::Value = serde_json::from_str(stdout.trim())?;
+        if applied["sequence"] == 1 {
+            break;
+        }
+        assert!(Instant::now() < deadline, "server did not apply input 1");
+        thread::sleep(Duration::from_millis(20));
+    }
+    let watermark_after_commands = std::fs::read(&watermark_path)?;
+
+    // An older epoch server (60) is rejected even though its checkpoint is a
+    // complete authoritative state: the request carries persisted epoch 62.
+    let (_old_server, old_address) =
+        start_server(&package, &["--tls", server_dir_text, "--epoch", "60"])?;
+    let old_slot = root.path().join("old-epoch.slot");
+    let (status, stdout, stderr) = remote(
+        &client_dir,
+        old_address,
+        &["save", old_slot.to_str().unwrap()],
+    )?;
+    assert!(
+        !status.success(),
+        "old-epoch scoped save unexpectedly succeeded: {stdout}"
+    );
+    assert!(stdout.trim().is_empty());
+    assert!(!stderr.is_empty());
+    assert!(!old_slot.exists(), "old-epoch save wrote a slot file");
+    assert_eq!(std::fs::read(&epoch_path)?, epoch62_bytes);
+    assert_eq!(std::fs::read(&watermark_path)?, watermark_after_commands);
+
+    // VOXY_CLIENT_LEGACY=1 keeps watch/send/applied/save working on legacy v1
+    // requests against the current server without changing scoped state.
+    let legacy_slot = root.path().join("legacy.slot");
+    let (status, stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["save", legacy_slot.to_str().unwrap()],
+        &[("VOXY_CLIENT_LEGACY", "1")],
+    )?;
+    assert!(status.success(), "legacy-mode save failed: {stderr}");
+    let saved: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert!(saved["tick"].as_u64().is_some());
+    assert!(legacy_slot.exists());
+    let (status, stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["send", "2", "right"],
+        &[("VOXY_CLIENT_LEGACY", "1")],
+    )?;
+    assert!(status.success(), "legacy-mode send failed: {stderr}");
+    let sent: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert_eq!(sent["accepted"], 2);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (status, stdout, stderr) = remote_with_env(
+            &client_dir,
+            address,
+            &["applied"],
+            &[("VOXY_CLIENT_LEGACY", "1")],
+        )?;
+        assert!(status.success(), "legacy-mode applied failed: {stderr}");
+        let applied: serde_json::Value = serde_json::from_str(stdout.trim())?;
+        if applied["sequence"] == 2 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "server did not apply legacy input"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    let (status, stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["watch", "1", "0"],
+        &[("VOXY_CLIENT_LEGACY", "1")],
+    )?;
+    assert!(status.success(), "legacy-mode watch failed: {stderr}");
+    let watch: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert!(watch["tick"].as_u64().is_some());
+    assert_eq!(read_client_epoch(&epoch_path, &key)?, 62);
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one TLS scenario covers corrupt and foreign-tagged auth.epoch with legacy fallback and scoped fail-closed paths"
+)]
+fn legacy_fallback_ignores_corrupt_or_foreign_epoch_while_scoped_fails_closed()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = TempRoot::new("legacy-epoch")?;
+    let package = prepare_package(root.path())?;
+    let key_hex = "5a".repeat(32);
+    let other_key = ReplicationKey::from_bytes([0x5b; 32]);
+    let server_dir = root.path().join("tls-server");
+    write_server_identity(&server_dir, Some(&key_hex))?;
+    let client_dir = root.path().join("tls-client");
+    write_client_identity(&client_dir, Some(&key_hex))?;
+    let server_dir_text = server_dir.to_str().ok_or("non-UTF-8 server dir")?;
+    let (_server, address) = start_server(&package, &["--tls", server_dir_text, "--epoch", "71"])?;
+    let epoch_path = client_dir.join("auth.epoch");
+    let watermark_path = client_dir.join("auth.watermark");
+
+    // Corrupt auth.epoch: all legacy fallback commands still work and leave the
+    // corrupt epoch file untouched.
+    std::fs::write(&epoch_path, b"corrupt client epoch")?;
+    let corrupt_epoch = std::fs::read(&epoch_path)?;
+    let (status, stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["watch", "1", "0"],
+        &[("VOXY_CLIENT_LEGACY", "1")],
+    )?;
+    assert!(
+        status.success(),
+        "legacy watch with corrupt epoch failed: {stderr}"
+    );
+    let watch: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert!(watch["tick"].as_u64().is_some());
+    assert_eq!(std::fs::read(&epoch_path)?, corrupt_epoch);
+
+    let corrupt_slot = root.path().join("legacy-corrupt.slot");
+    let (status, _stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["save", corrupt_slot.to_str().unwrap()],
+        &[("VOXY_CLIENT_LEGACY", "1")],
+    )?;
+    assert!(
+        status.success(),
+        "legacy save with corrupt epoch failed: {stderr}"
+    );
+    assert!(corrupt_slot.exists());
+    assert_eq!(std::fs::read(&epoch_path)?, corrupt_epoch);
+
+    let (status, stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["send", "1", "right"],
+        &[("VOXY_CLIENT_LEGACY", "1")],
+    )?;
+    assert!(
+        status.success(),
+        "legacy send with corrupt epoch failed: {stderr}"
+    );
+    let sent: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert_eq!(sent["accepted"], 1);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (status, stdout, stderr) = remote_with_env(
+            &client_dir,
+            address,
+            &["applied"],
+            &[("VOXY_CLIENT_LEGACY", "1")],
+        )?;
+        assert!(
+            status.success(),
+            "legacy applied with corrupt epoch failed: {stderr}"
+        );
+        let applied: serde_json::Value = serde_json::from_str(stdout.trim())?;
+        if applied["sequence"] == 1 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "server did not apply legacy input"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read(&epoch_path)?, corrupt_epoch);
+    let watermark_after_corrupt_legacy = std::fs::read(&watermark_path)?;
+
+    // Scoped paths still fail closed when auth.epoch is corrupt.
+    let (status, stdout, stderr) = remote(&client_dir, address, &["watch", "1", "0"])?;
+    assert!(
+        !status.success(),
+        "scoped watch with corrupt epoch unexpectedly succeeded: {stdout}"
+    );
+    assert!(stdout.trim().is_empty());
+    assert!(
+        stderr.contains("epoch"),
+        "unexpected scoped corrupt-epoch error: {stderr}"
+    );
+    let scoped_corrupt_slot = root.path().join("scoped-corrupt.slot");
+    let (status, stdout, stderr) = remote(
+        &client_dir,
+        address,
+        &["save", scoped_corrupt_slot.to_str().unwrap()],
+    )?;
+    assert!(
+        !status.success(),
+        "scoped save with corrupt epoch unexpectedly succeeded: {stdout}"
+    );
+    assert!(stdout.trim().is_empty());
+    assert!(stderr.contains("epoch"), "{stderr}");
+    assert!(!scoped_corrupt_slot.exists());
+    assert_eq!(std::fs::read(&epoch_path)?, corrupt_epoch);
+    assert_eq!(
+        std::fs::read(&watermark_path)?,
+        watermark_after_corrupt_legacy
+    );
+
+    // Foreign-tagged auth.epoch (valid keyed layout under another key): legacy
+    // fallback commands still work, while scoped paths fail closed.
+    write_keyed_client_epoch(&epoch_path, 99, &other_key)?;
+    let foreign_epoch = std::fs::read(&epoch_path)?;
+    let (status, stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["watch", "1", "0"],
+        &[("VOXY_CLIENT_LEGACY", "1")],
+    )?;
+    assert!(
+        status.success(),
+        "legacy watch with foreign epoch failed: {stderr}"
+    );
+    let watch: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert!(watch["tick"].as_u64().is_some());
+    assert_eq!(std::fs::read(&epoch_path)?, foreign_epoch);
+    let foreign_slot = root.path().join("legacy-foreign.slot");
+    let (status, _stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["save", foreign_slot.to_str().unwrap()],
+        &[("VOXY_CLIENT_LEGACY", "1")],
+    )?;
+    assert!(
+        status.success(),
+        "legacy save with foreign epoch failed: {stderr}"
+    );
+    assert!(foreign_slot.exists());
+    assert_eq!(std::fs::read(&epoch_path)?, foreign_epoch);
+    let (status, stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["send", "2", "left"],
+        &[("VOXY_CLIENT_LEGACY", "1")],
+    )?;
+    assert!(
+        status.success(),
+        "legacy send with foreign epoch failed: {stderr}"
+    );
+    let sent: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert_eq!(sent["accepted"], 2);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (status, stdout, stderr) = remote_with_env(
+            &client_dir,
+            address,
+            &["applied"],
+            &[("VOXY_CLIENT_LEGACY", "1")],
+        )?;
+        assert!(
+            status.success(),
+            "legacy applied with foreign epoch failed: {stderr}"
+        );
+        let applied: serde_json::Value = serde_json::from_str(stdout.trim())?;
+        if applied["sequence"] == 2 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "server did not apply legacy input 2"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert_eq!(std::fs::read(&epoch_path)?, foreign_epoch);
+    let watermark_after_foreign_legacy = std::fs::read(&watermark_path)?;
+
+    let (status, stdout, stderr) = remote(&client_dir, address, &["watch", "1", "0"])?;
+    assert!(
+        !status.success(),
+        "scoped watch with foreign epoch unexpectedly succeeded: {stdout}"
+    );
+    assert!(stdout.trim().is_empty());
+    assert!(
+        stderr.contains("epoch") || stderr.contains("authentication"),
+        "unexpected scoped foreign-epoch error: {stderr}"
+    );
+    let scoped_foreign_slot = root.path().join("scoped-foreign.slot");
+    let (status, stdout, stderr) = remote(
+        &client_dir,
+        address,
+        &["save", scoped_foreign_slot.to_str().unwrap()],
+    )?;
+    assert!(
+        !status.success(),
+        "scoped save with foreign epoch unexpectedly succeeded: {stdout}"
+    );
+    assert!(stdout.trim().is_empty());
+    assert!(
+        stderr.contains("epoch") || stderr.contains("authentication"),
+        "{stderr}"
+    );
+    assert!(!scoped_foreign_slot.exists());
+    assert_eq!(std::fs::read(&epoch_path)?, foreign_epoch);
+    assert_eq!(
+        std::fs::read(&watermark_path)?,
+        watermark_after_foreign_legacy
+    );
     Ok(())
 }

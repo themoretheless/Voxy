@@ -1116,8 +1116,18 @@ impl AnimationRuntime {
                     && old.model.skeleton.joints() == model.skeleton.joints()
             });
             let binding = if let Some(profile) = &profile {
+                // Explicit morph mappings compile against immutable node
+                // layouts; a target/source revision change requires a fresh
+                // binding even when the skeletal palette is compatible.
+                let morph_models_stable = profile.morphs.is_empty()
+                    || current.is_some_and(|old| {
+                        Arc::ptr_eq(&old.model, model)
+                            && Arc::ptr_eq(&old.animation_model, animation_model)
+                    });
                 if let Some(old) = current.filter(|old| {
-                    same_binding && Arc::ptr_eq(&old.animation_model, animation_model)
+                    same_binding
+                        && Arc::ptr_eq(&old.animation_model, animation_model)
+                        && morph_models_stable
                 }) {
                     old.retarget_binding.clone()
                 } else {
@@ -1391,3 +1401,6 @@ mod tests;
 
 #[cfg(test)]
 mod rotation_tests;
+
+#[cfg(test)]
+mod morph_tests;

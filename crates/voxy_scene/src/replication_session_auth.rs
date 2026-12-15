@@ -18,12 +18,19 @@
 //! | Input ack | `VXSR\x05` | accepted sequence | empty |
 //! | Applied input | `VXSR\x06` | sequence, applied tick | empty |
 //! | Unsequenced input ack | `VXSR\x07` | none | empty |
+//! | Scoped character | `VXSR\x0a` | session, epoch, applied sequence, applied tick | canonical character body |
+//! | Scoped checkpoint | `VXSR\x0b` | session, epoch, tick, applied sequence, applied tick | exact slot bytes |
+//! | Scoped input ack | `VXSR\x0c` | session, epoch, accepted sequence | empty |
+//! | Scoped applied input | `VXSR\x0d` | session, epoch, sequence, applied tick | empty |
+//! | Scoped unsequenced input ack | `VXSR\x0e` | session, epoch | empty |
 //!
 //! Tags cover the per-family domain, the nonce, the exact prefix bytes and the
 //! exact payload bytes. Authenticated reads reject non-canonical payloads for
 //! the JSON-based families and reject non-empty payloads for acknowledgements.
 //! Legacy reply headers never begin with `VXSR`, so legacy and keyed frames
-//! cannot be confused.
+//! cannot be confused. Scoped families authenticate a client session id and a
+//! server epoch in addition to the family fields; see
+//! [`crate::ScopedCommandRequest`] and [`crate::ScopedRecord`] helpers.
 //!
 //! Client commands may durably persist the highest accepted nonce in a bounded
 //! keyed `auth.watermark` file; see [`PersistentWatermark`].
@@ -44,8 +51,9 @@ use crate::replication::{
     observe_sibling_lock, sibling_lock_path, try_reclaim_stale_sibling_lock,
 };
 use crate::{
-    DocumentError, PredictionUpdate, ReplicationClient, ReplicationServer, SceneDeltaStreamError,
-    SnapshotBaseline, SnapshotUpdate, TickSnapshot,
+    AuthenticatedRecordKind, DocumentError, PredictionUpdate, ReplicationClient, ReplicationServer,
+    SCOPED_RECORD_SCOPE_BYTES, SceneDeltaStreamError, SnapshotBaseline, SnapshotUpdate,
+    TickSnapshot,
 };
 use std::borrow::Cow;
 use std::io::{self, Read, Write};
@@ -142,69 +150,6 @@ pub const AUTHENTICATED_OVERHEAD: usize = authenticated_record_overhead(0);
 #[must_use]
 pub const fn authenticated_record_overhead(prefix_len: usize) -> usize {
     AUTHENTICATED_HEADER.len() + prefix_len + NONCE_BYTES + TAG_BYTES + FRAME_LENGTH_BYTES
-}
-
-/// Authenticated reply family. Each kind has a unique header byte, a fixed
-/// number of authenticated prefix bytes and its own keyed-BLAKE3 tag domain.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum AuthenticatedRecordKind {
-    Snapshot,
-    Prediction,
-    Character,
-    Checkpoint,
-    InputAck,
-    AppliedInput,
-    UnsequencedInputAck,
-}
-
-impl AuthenticatedRecordKind {
-    /// Exact wire header for this family.
-    #[must_use]
-    pub const fn header(self) -> [u8; 5] {
-        match self {
-            Self::Snapshot => AUTHENTICATED_HEADER,
-            Self::Prediction => AUTHENTICATED_PREDICTION_HEADER,
-            Self::Character => AUTHENTICATED_CHARACTER_HEADER,
-            Self::Checkpoint => AUTHENTICATED_CHECKPOINT_HEADER,
-            Self::InputAck => AUTHENTICATED_INPUT_ACK_HEADER,
-            Self::AppliedInput => AUTHENTICATED_APPLIED_INPUT_HEADER,
-            Self::UnsequencedInputAck => AUTHENTICATED_UNSEQUENCED_INPUT_ACK_HEADER,
-        }
-    }
-
-    /// Fixed prefix size authenticated by the tag.
-    #[must_use]
-    pub const fn prefix_len(self) -> usize {
-        match self {
-            Self::Snapshot | Self::UnsequencedInputAck => 0,
-            Self::Character | Self::AppliedInput => 16,
-            Self::Prediction | Self::Checkpoint => 24,
-            Self::InputAck => 8,
-        }
-    }
-
-    /// Keyed-BLAKE3 tag domain for this family.
-    #[must_use]
-    pub const fn domain(self) -> &'static [u8] {
-        match self {
-            Self::Snapshot => SNAPSHOT_TAG_DOMAIN,
-            Self::Prediction => PREDICTION_TAG_DOMAIN,
-            Self::Character => CHARACTER_TAG_DOMAIN,
-            Self::Checkpoint => CHECKPOINT_TAG_DOMAIN,
-            Self::InputAck => INPUT_ACK_TAG_DOMAIN,
-            Self::AppliedInput => APPLIED_INPUT_TAG_DOMAIN,
-            Self::UnsequencedInputAck => UNSEQUENCED_INPUT_ACK_TAG_DOMAIN,
-        }
-    }
-
-    /// Whether the family defines an empty payload.
-    #[must_use]
-    pub const fn requires_empty_payload(self) -> bool {
-        matches!(
-            self,
-            Self::InputAck | Self::AppliedInput | Self::UnsequencedInputAck
-        )
-    }
 }
 
 /// One parsed authenticated record. [`read_authenticated_record`] has already
@@ -849,6 +794,59 @@ pub fn authenticated_prefix_u64(prefix: &[u8], offset: usize) -> Result<u64, Doc
     Ok(u64::from_be_bytes(value))
 }
 
+/// Splits the leading session id and server epoch from a scoped authenticated
+/// record prefix, returning the remaining family-specific bytes.
+/// # Errors
+/// Rejects prefixes shorter than [`SCOPED_RECORD_SCOPE_BYTES`].
+pub fn scoped_record_scope(prefix: &[u8]) -> Result<(u64, u64, &[u8]), DocumentError> {
+    if prefix.len() < SCOPED_RECORD_SCOPE_BYTES {
+        return Err(DocumentError::Invalid(
+            "truncated scoped authenticated record prefix".into(),
+        ));
+    }
+    Ok((
+        authenticated_prefix_u64(prefix, 0)?,
+        authenticated_prefix_u64(prefix, 8)?,
+        &prefix[SCOPED_RECORD_SCOPE_BYTES..],
+    ))
+}
+
+/// Builds the leading session id and server epoch scope for a scoped
+/// authenticated record prefix.
+#[must_use]
+pub fn scoped_record_prefix(session_id: u64, epoch: u64, family: &[u8]) -> Vec<u8> {
+    let mut prefix = Vec::with_capacity(SCOPED_RECORD_SCOPE_BYTES + family.len());
+    prefix.extend_from_slice(&session_id.to_be_bytes());
+    prefix.extend_from_slice(&epoch.to_be_bytes());
+    prefix.extend_from_slice(family);
+    prefix
+}
+
+/// Computes the keyed-BLAKE3 tag over `domain || nonce(LE) || prefix || payload`.
+#[must_use]
+pub fn scoped_record_tag(
+    key: &ReplicationKey,
+    domain: &[u8],
+    nonce: u64,
+    prefix: &[u8],
+    payload: &[u8],
+) -> [u8; 32] {
+    key.scoped_record_tag(domain, nonce, prefix, payload)
+}
+
+/// Verifies a scoped/domain tag in constant time.
+#[must_use]
+pub fn verify_scoped_record_tag(
+    key: &ReplicationKey,
+    domain: &[u8],
+    nonce: u64,
+    prefix: &[u8],
+    payload: &[u8],
+    tag: &[u8; 32],
+) -> bool {
+    tags_equal(&key.scoped_record_tag(domain, nonce, prefix, payload), tag)
+}
+
 /// Writes a signed authenticated record: family header, prefix, server nonce,
 /// keyed tag, payload length and payload. `max_bytes` bounds the complete
 /// record.
@@ -919,7 +917,7 @@ pub fn read_authenticated_record(
     })
 }
 
-fn write_authenticated_record_fields(
+pub(crate) fn write_authenticated_record_fields(
     writer: &mut impl Write,
     header: [u8; 5],
     prefix: &[u8],
@@ -2131,6 +2129,11 @@ mod tests {
             AuthenticatedRecordKind::InputAck,
             AuthenticatedRecordKind::AppliedInput,
             AuthenticatedRecordKind::UnsequencedInputAck,
+            AuthenticatedRecordKind::ScopedCharacter,
+            AuthenticatedRecordKind::ScopedCheckpoint,
+            AuthenticatedRecordKind::ScopedInputAck,
+            AuthenticatedRecordKind::ScopedAppliedInput,
+            AuthenticatedRecordKind::ScopedUnsequencedInputAck,
         ];
         for kind in kinds {
             let prefix = family_prefix(kind);
@@ -4464,3 +4467,270 @@ mod tests {
 
 #[cfg(test)]
 mod recovery;
+
+#[cfg(test)]
+mod scoped_record_tests {
+    use super::*;
+    use crate::{
+        SCOPED_AUTHENTICATED_APPLIED_INPUT_HEADER, SCOPED_AUTHENTICATED_CHARACTER_HEADER,
+        SCOPED_AUTHENTICATED_CHECKPOINT_HEADER, SCOPED_AUTHENTICATED_INPUT_ACK_HEADER,
+        SCOPED_AUTHENTICATED_UNSEQUENCED_INPUT_ACK_HEADER, SCOPED_RECORD_SCOPE_BYTES,
+        ScopedCommandRequest, ScopedRecord, read_scoped_record, verify_scoped_record,
+        write_scoped_record,
+    };
+
+    fn key() -> ReplicationKey {
+        ReplicationKey::from_bytes([0x66; 32])
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table-driven test covers every scoped record family and scope/tamper rule"
+    )]
+    fn scoped_record_helpers_cover_all_families_and_reject_scope_tamper() {
+        let key = key();
+        let other = ReplicationKey::from_bytes([0x67; 32]);
+        let families: [(AuthenticatedRecordKind, [u8; 5], &[u8]); 5] = [
+            (
+                AuthenticatedRecordKind::ScopedCharacter,
+                SCOPED_AUTHENTICATED_CHARACTER_HEADER,
+                b"character-payload" as &[u8],
+            ),
+            (
+                AuthenticatedRecordKind::ScopedCheckpoint,
+                SCOPED_AUTHENTICATED_CHECKPOINT_HEADER,
+                b"checkpoint-payload" as &[u8],
+            ),
+            (
+                AuthenticatedRecordKind::ScopedInputAck,
+                SCOPED_AUTHENTICATED_INPUT_ACK_HEADER,
+                b"" as &[u8],
+            ),
+            (
+                AuthenticatedRecordKind::ScopedAppliedInput,
+                SCOPED_AUTHENTICATED_APPLIED_INPUT_HEADER,
+                b"" as &[u8],
+            ),
+            (
+                AuthenticatedRecordKind::ScopedUnsequencedInputAck,
+                SCOPED_AUTHENTICATED_UNSEQUENCED_INPUT_ACK_HEADER,
+                b"" as &[u8],
+            ),
+        ];
+        for (kind, header, payload) in families {
+            let family_len = kind.prefix_len() - SCOPED_RECORD_SCOPE_BYTES;
+            let family: Vec<u8> = (0..family_len).map(|i| i as u8 + 0x30).collect();
+            let mut bytes = Vec::new();
+            write_scoped_record(
+                &mut bytes,
+                ScopedRecord {
+                    kind,
+                    session_id: 42,
+                    epoch: 7,
+                    family_prefix: &family,
+                    payload,
+                },
+                100,
+                &key,
+                4096,
+            )
+            .unwrap();
+            assert_eq!(&bytes[..5], &header, "{kind:?} header");
+            assert_eq!(
+                bytes.len(),
+                authenticated_record_overhead(kind.prefix_len()) + payload.len(),
+                "{kind:?} length"
+            );
+            assert_eq!(&bytes[5..13], &42u64.to_be_bytes());
+            assert_eq!(&bytes[13..21], &7u64.to_be_bytes());
+            assert_eq!(&bytes[21..21 + family_len], family.as_slice());
+            let mut reader = bytes.as_slice();
+            let (epoch, record) =
+                read_scoped_record(&mut reader, kind, 42, &key, bytes.len()).unwrap();
+            assert_eq!(epoch, 7);
+            assert_eq!(record.nonce, 100);
+            assert_eq!(record.prefix, scoped_record_prefix(42, 7, &family));
+            assert_eq!(record.payload, payload);
+            assert_eq!(verify_scoped_record(&key, kind, &record, 42).unwrap(), 7);
+            assert!(
+                verify_scoped_record(&key, kind, &record, 43)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("session mismatch")
+            );
+            assert!(
+                verify_scoped_record(&other, kind, &record, 42)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("authentication")
+            );
+
+            // Every scope/family/nonce/tag/payload byte is authenticated or checked.
+            let tag_offset = 5 + kind.prefix_len() + 8;
+            let payload_offset = authenticated_record_overhead(kind.prefix_len());
+            for offset in [5, 13, 21, 5 + kind.prefix_len(), tag_offset, payload_offset] {
+                if offset == payload_offset && payload.is_empty() {
+                    continue;
+                }
+                let mut tampered = bytes.clone();
+                tampered[offset] ^= 0x01;
+                let mut reader = tampered.as_slice();
+                let result = read_scoped_record(&mut reader, kind, 42, &key, tampered.len());
+                assert!(result.is_err(), "{kind:?} tamper at {offset} accepted");
+            }
+
+            // Legacy vs scoped kinds are mutually exclusive.
+            let mut reader = bytes.as_slice();
+            assert!(
+                read_scoped_record(
+                    &mut reader,
+                    AuthenticatedRecordKind::Character,
+                    42,
+                    &key,
+                    bytes.len()
+                )
+                .is_err()
+            );
+            let mut legacy = Vec::new();
+            write_authenticated_record(
+                &mut legacy,
+                AuthenticatedRecordKind::Character,
+                &[0u8; 16],
+                1,
+                b"legacy",
+                &key,
+                4096,
+            )
+            .unwrap();
+            let mut reader = legacy.as_slice();
+            assert!(
+                read_scoped_record(
+                    &mut reader,
+                    AuthenticatedRecordKind::ScopedCharacter,
+                    42,
+                    &key,
+                    legacy.len()
+                )
+                .is_err()
+            );
+            assert!(
+                verify_scoped_record(
+                    &key,
+                    AuthenticatedRecordKind::ScopedCharacter,
+                    &AuthenticatedRecord {
+                        nonce: 1,
+                        prefix: vec![0; AuthenticatedRecordKind::ScopedCharacter.prefix_len()],
+                        tag: [0; 32],
+                        payload: b"legacy".to_vec(),
+                    },
+                    42,
+                )
+                .is_err()
+            );
+            // Non-scoped kinds are rejected explicitly by both helpers.
+            let mut reader = legacy.as_slice();
+            assert!(
+                read_scoped_record(
+                    &mut reader,
+                    AuthenticatedRecordKind::Character,
+                    42,
+                    &key,
+                    legacy.len()
+                )
+                .is_err()
+            );
+            let mut rejected = Vec::new();
+            assert!(
+                write_scoped_record(
+                    &mut rejected,
+                    ScopedRecord {
+                        kind: AuthenticatedRecordKind::Character,
+                        session_id: 42,
+                        epoch: 7,
+                        family_prefix: &[0u8; 16],
+                        payload: b"x",
+                    },
+                    1,
+                    &key,
+                    4096,
+                )
+                .is_err()
+            );
+            assert!(rejected.is_empty());
+
+            // Zero scope, wrong family prefix length and payload rules fail.
+            let mut rejected = Vec::new();
+            for (session_id, epoch, family_prefix) in [
+                (0, 7, family.as_slice()),
+                (42, 0, family.as_slice()),
+                (42, 7, &[0u8; 1][..]),
+            ] {
+                assert!(
+                    write_scoped_record(
+                        &mut rejected,
+                        ScopedRecord {
+                            kind,
+                            session_id,
+                            epoch,
+                            family_prefix,
+                            payload,
+                        },
+                        1,
+                        &key,
+                        4096,
+                    )
+                    .is_err()
+                );
+            }
+            assert!(rejected.is_empty());
+            if kind.requires_empty_payload() {
+                let mut rejected = Vec::new();
+                assert!(
+                    write_scoped_record(
+                        &mut rejected,
+                        ScopedRecord {
+                            kind,
+                            session_id: 42,
+                            epoch: 7,
+                            family_prefix: &family,
+                            payload: b"non-empty",
+                        },
+                        1,
+                        &key,
+                        4096,
+                    )
+                    .is_err()
+                );
+                assert!(rejected.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn scoped_command_request_scope_roundtrips_and_validates() {
+        assert!(ScopedCommandRequest::new(0, 0).is_err());
+        assert!(ScopedCommandRequest::new(0, 7).is_err());
+        // Epoch 0 means unknown/first contact and is accepted by the
+        // constructor and wire format; servers reply with their current epoch.
+        let first_contact = ScopedCommandRequest::new(42, 0).unwrap();
+        assert_eq!((first_contact.session_id, first_contact.epoch), (42, 0));
+        let mut first_bytes = Vec::new();
+        first_contact.write(&mut first_bytes).unwrap();
+        assert_eq!(&first_bytes[..8], &42u64.to_be_bytes());
+        assert_eq!(&first_bytes[8..], &0u64.to_be_bytes());
+        assert_eq!(
+            ScopedCommandRequest::read(&mut first_bytes.as_slice()).unwrap(),
+            first_contact
+        );
+        let request = ScopedCommandRequest::new(42, 7).unwrap();
+        let mut bytes = Vec::new();
+        request.write(&mut bytes).unwrap();
+        assert_eq!(bytes.len(), SCOPED_RECORD_SCOPE_BYTES);
+        assert_eq!(&bytes[..8], &42u64.to_be_bytes());
+        assert_eq!(&bytes[8..], &7u64.to_be_bytes());
+        let decoded = ScopedCommandRequest::read(&mut bytes.as_slice()).unwrap();
+        assert_eq!(decoded, request);
+        assert!(ScopedCommandRequest::read(&mut [0u8; 8].as_slice()).is_err());
+    }
+}

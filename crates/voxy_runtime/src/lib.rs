@@ -1,7 +1,16 @@
 //! Renderer-neutral authoritative runtime contracts.
 
 mod bootstrap;
+mod far_lod;
 mod frame_loop;
+pub use far_lod::{
+    DEFAULT_FAR_LOD_CACHE_BYTES, DEFAULT_FAR_LOD_CACHE_CHUNKS, DEFAULT_FAR_LOD_NEAR_RADIUS,
+    FarLodBudgetUsage, FarLodCache, FarLodCacheStats, FarLodConfig, FarLodError, FarLodLayer,
+    FarLodMacro, FarLodMetrics, FarLodWindow, MAX_FAR_LOD_LAYERS, MAX_FAR_LOD_MACRO_CHUNKS,
+    MAX_FAR_LOD_RADIUS, MAX_FAR_LOD_SOURCE_CHUNKS, build_far_lod_window,
+    build_far_lod_window_with_cache, far_lod_budget_usage, near_block_bounds,
+    select_far_macro_chunks,
+};
 pub use frame_loop::{
     AdaptiveQualityPidController, FrameLoop, FrameWork, snap_frame_delta_to_refresh_rate,
 };

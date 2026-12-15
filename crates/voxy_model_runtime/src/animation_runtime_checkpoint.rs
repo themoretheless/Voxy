@@ -367,6 +367,16 @@ impl AnimationRuntimeCheckpoint {
                         .map_err(|e| e.to_string())
                 })
                 .transpose()?;
+            // Match portable restore: recompile every retarget profile against
+            // the restored models and require the compiled binding to agree with
+            // the checkpoint. This also rejects legacy morphless profiles on
+            // morph-capable revisions instead of silently skipping validation.
+            if let Some(profile) = &saved.profile {
+                let compiled = profile.compile_models(&animation_model, &model)?;
+                if compiled.morph_binding() != binding.as_ref().and_then(|b| b.morph_binding()) {
+                    return Err("retarget morph binding disagrees with profile".into());
+                }
+            }
             let playback = saved.playback.prepare_with_snapshots(
                 animation_model.clone(),
                 &resolve_clip,

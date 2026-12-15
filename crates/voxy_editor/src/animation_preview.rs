@@ -502,6 +502,7 @@ mod tests {
                             .to_array(),
                         translation_scale: 2.,
                     }],
+                    morphs: Vec::new(),
                 },
             )
             .unwrap();

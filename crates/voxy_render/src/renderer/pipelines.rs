@@ -95,7 +95,7 @@ impl GpuQuad {
     }
 }
 
-const fn face_code(face: FaceDir) -> u8 {
+pub(super) const fn face_code(face: FaceDir) -> u8 {
     match face {
         FaceDir::NegX => 0,
         FaceDir::PosX => 1,
@@ -106,7 +106,7 @@ const fn face_code(face: FaceDir) -> u8 {
     }
 }
 
-const fn layer_code(layer: RenderLayer) -> u16 {
+pub(super) const fn layer_code(layer: RenderLayer) -> u16 {
     match layer {
         RenderLayer::Opaque => 0,
         RenderLayer::Cutout => 1,
@@ -648,6 +648,186 @@ pub(super) fn create_pipeline(
             Some(wgpu::BlendState::ALPHA_BLENDING),
             "fs_main",
         ),
+    }
+}
+
+/// Builds the far-LOD voxel layer pipelines from `far_lod.wgsl` with the same
+/// camera/material bind group layouts and depth policy as near voxel pipelines.
+pub(super) fn create_far_pipelines(
+    device: &wgpu::Device,
+    color_format: wgpu::TextureFormat,
+    camera_layout: &wgpu::BindGroupLayout,
+    material_layout: &wgpu::BindGroupLayout,
+) -> VoxelLayerPipelines {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("Voxy far LOD shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("../far_lod.wgsl").into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("Voxy far LOD pipeline layout"),
+        bind_group_layouts: &[Some(camera_layout), Some(material_layout)],
+        immediate_size: 0,
+    });
+    let attributes = wgpu::vertex_attr_array![
+        0 => Uint8x4,
+        1 => Uint8x4,
+        2 => Uint16x2,
+        3 => Uint8x4,
+        4 => Sint32x4
+    ];
+    let vertex_buffer = wgpu::VertexBufferLayout {
+        array_stride: size_of::<super::far_lod::FarGpuQuad>() as wgpu::BufferAddress,
+        step_mode: wgpu::VertexStepMode::Instance,
+        attributes: &attributes,
+    };
+    let make = |label, cull_mode, depth_write, blend, fs_entry| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &shader,
+                entry_point: Some("vs_main"),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                buffers: &[Some(vertex_buffer.clone())],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(depth_write),
+                depth_compare: Some(wgpu::CompareFunction::GreaterEqual),
+                stencil: wgpu::StencilState::default(),
+                bias: wgpu::DepthBiasState::default(),
+            }),
+            multisample: wgpu::MultisampleState::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &shader,
+                entry_point: Some(fs_entry),
+                compilation_options: wgpu::PipelineCompilationOptions::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: color_format,
+                    blend,
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    VoxelLayerPipelines {
+        opaque: make(
+            "Voxy far LOD opaque pipeline",
+            Some(wgpu::Face::Back),
+            true,
+            None,
+            "fs_opaque",
+        ),
+        cutout: make(
+            "Voxy far LOD cutout pipeline",
+            None,
+            true,
+            None,
+            "fs_cutout",
+        ),
+        translucent: make(
+            "Voxy far LOD translucent pipeline",
+            Some(wgpu::Face::Back),
+            false,
+            Some(wgpu::BlendState::ALPHA_BLENDING),
+            "fs_main",
+        ),
+    }
+}
+
+/// Draws far-LOD macro chunks into the current voxel pass.
+///
+/// Opaque/cutout layers write depth and are drawn before near chunks; the translucent layer
+/// is drawn back-to-front before the near translucent layer so far water blends behind
+/// near water and geometry.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors encode_voxel_layers signature; predates the function-size ratchet"
+)]
+pub(super) fn encode_far_layers<'a>(
+    pass: &mut wgpu::RenderPass<'a>,
+    pipelines: &'a VoxelLayerPipelines,
+    camera_group: &'a wgpu::BindGroup,
+    material_group: &'a wgpu::BindGroup,
+    quad_buffer: &'a wgpu::Buffer,
+    chunks: &[super::far_lod::FarChunkDraws],
+    view_projection: glam::Mat4,
+    camera_eye: glam::Vec3,
+    draw_translucent: bool,
+) {
+    let edge = |chunk: &super::far_lod::FarChunkDraws| f32::from(chunk.cell_size) * 32.0;
+    let mut visible: Vec<&super::far_lod::FarChunkDraws> = chunks
+        .iter()
+        .filter(|chunk| {
+            super::camera_math::far_chunk_intersects_frustum(
+                view_projection,
+                chunk.origin,
+                edge(chunk),
+            )
+        })
+        .collect();
+    if visible.is_empty() {
+        return;
+    }
+    if !draw_translucent {
+        if visible.iter().any(|chunk| !chunk.opaque.is_empty()) {
+            pass.set_pipeline(&pipelines.opaque);
+            pass.set_bind_group(0, camera_group, &[]);
+            pass.set_bind_group(1, material_group, &[]);
+            pass.set_vertex_buffer(0, quad_buffer.slice(..));
+            for chunk in &visible {
+                if !chunk.opaque.is_empty() {
+                    pass.draw(0..6, chunk.opaque.clone());
+                }
+            }
+        }
+        if visible.iter().any(|chunk| !chunk.cutout.is_empty()) {
+            pass.set_pipeline(&pipelines.cutout);
+            pass.set_bind_group(0, camera_group, &[]);
+            pass.set_bind_group(1, material_group, &[]);
+            pass.set_vertex_buffer(0, quad_buffer.slice(..));
+            for chunk in &visible {
+                if !chunk.cutout.is_empty() {
+                    pass.draw(0..6, chunk.cutout.clone());
+                }
+            }
+        }
+    } else {
+        visible.retain(|chunk| !chunk.translucent.is_empty());
+        if visible.is_empty() {
+            return;
+        }
+        visible.sort_by(|a, b| {
+            let half_a = edge(a) * 0.5;
+            let half_b = edge(b) * 0.5;
+            let center_a = glam::Vec3::new(
+                a.origin[0] as f32 + half_a,
+                a.origin[1] as f32 + half_a,
+                a.origin[2] as f32 + half_a,
+            );
+            let center_b = glam::Vec3::new(
+                b.origin[0] as f32 + half_b,
+                b.origin[1] as f32 + half_b,
+                b.origin[2] as f32 + half_b,
+            );
+            center_b
+                .distance_squared(camera_eye)
+                .total_cmp(&center_a.distance_squared(camera_eye))
+        });
+        pass.set_pipeline(&pipelines.translucent);
+        pass.set_bind_group(0, camera_group, &[]);
+        pass.set_bind_group(1, material_group, &[]);
+        pass.set_vertex_buffer(0, quad_buffer.slice(..));
+        for chunk in visible {
+            pass.draw(0..6, chunk.translucent.clone());
+        }
     }
 }
 

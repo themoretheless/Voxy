@@ -102,7 +102,7 @@ pub use ragdoll::{
 };
 pub use retarget::{
     BoneRole, HumanoidProfile, ModelRotationRetarget, RetargetBinding, RetargetBindingCheckpoint,
-    RetargetJoint, RetargetRootSimilarity, Side,
+    RetargetJoint, RetargetMorphBinding, RetargetMorphMapping, RetargetRootSimilarity, Side,
 };
 pub use rigid_fade::{
     PreparedRootRigidFadeCheckpoint, RootRigidFadeCheckpoint, RootRigidFadeCheckpointLimits,

@@ -403,13 +403,23 @@ impl App {
             if joints.is_empty() {
                 return Err("target rig has no unique named bones".into());
             }
-            object.components.insert(
-                SCHEMA.into(),
-                serde_json::to_value(ModelRetarget {
-                    source: asset.0.clone(),
-                    joints,
-                })?,
-            );
+            let mut component = serde_json::to_value(ModelRetarget {
+                source: asset.0.clone(),
+                joints,
+                morphs: Vec::new(),
+            })?;
+            // Keep the morph list visible to the generic inspector even when
+            // empty; older profiles omit it on the wire for compatibility.
+            component["morphs"] = serde_json::json!([]);
+            object.components.insert(SCHEMA.into(), component);
+        } else if let Some(component) = object
+            .components
+            .get_mut(SCHEMA)
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            component
+                .entry("morphs".to_owned())
+                .or_insert_with(|| serde_json::json!([]));
         }
         self.retarget_draft = Some(Draft {
             base,
@@ -464,7 +474,19 @@ impl App {
                     .ok_or("target has no skeletal rig")?,
             )?;
         }
-        let document = draft.document.clone();
+        let mut document = draft.document.clone();
+        // The empty list is only a draft-inspector affordance; persist the
+        // legacy shape so older readers with `deny_unknown_fields` keep loading.
+        if let Some(component) = document.objects[draft.owner]
+            .components
+            .get_mut(SCHEMA)
+            .and_then(serde_json::Value::as_object_mut)
+            && component
+                .get("morphs")
+                .is_some_and(|morphs| morphs.as_array().is_some_and(Vec::is_empty))
+        {
+            component.remove("morphs");
+        }
         let next = self.validate_authoring_document(&document)?;
         self.authoring
             .history
@@ -565,6 +587,15 @@ impl App {
 mod tests {
     use super::*;
     use crate::panels::Action;
+
+    /// Pre-morph retarget profile shape: older readers reject unknown fields.
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct LegacyRetarget {
+        source: String,
+        joints: Vec<RetargetJointProfile>,
+    }
+
     fn field(app: &App, path: &str) -> usize {
         crate::component_fields::fields(&app.panel_document().unwrap().objects[app.selected])
             .unwrap()
@@ -782,6 +813,7 @@ mod tests {
                     translation_scale: 1.,
                 })
                 .collect(),
+            morphs: Vec::new(),
         };
         profile.validate().unwrap();
         // Reuse the repository's ordinary scene serializer for the object shape.
@@ -794,5 +826,189 @@ mod tests {
             .insert(SCHEMA.into(), serde_json::to_value(profile).unwrap());
         assert!(crate::component_fields::fields(&object).unwrap().len() > 256);
         app.stop_workers().unwrap();
+    }
+
+    fn temp_root(label: &str) -> std::path::PathBuf {
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let root = std::env::temp_dir().join(format!(
+            "voxy-retarget-{label}-{}-{nonce}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&root).unwrap();
+        root
+    }
+
+    /// A morph-capable rig with unique authored node names `root` and `Face`.
+    fn morph_rig_glb() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+        let fixture = crate::locomotion_tests::Temp::new();
+        let (_, bytes) = crate::locomotion_tests::morph_project(&fixture)?;
+        let glb = gltf::binary::Glb::from_slice(&bytes)?;
+        let mut doc: serde_json::Value = serde_json::from_slice(&glb.json)?;
+        let mesh_node = doc["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .position(|node| node.get("mesh").is_some())
+            .ok_or("morph fixture mesh node missing")?;
+        doc["nodes"][mesh_node]["name"] = serde_json::json!("Face");
+        Ok(gltf::binary::Glb {
+            header: glb.header,
+            json: serde_json::to_vec(&doc)?.into(),
+            bin: glb.bin,
+        }
+        .to_vec()?)
+    }
+
+    #[test]
+    fn morph_draft_editing_validates_and_keeps_scene_atomic() {
+        let root = temp_root("morph-validation");
+        let original = include_bytes!("../../voxy_render/examples/assets/foot-contact.glb");
+        std::fs::write(root.join("target.glb"), original).unwrap();
+        let mut app = App::new(&root.join("target.glb"), false).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app
+            .catalog
+            .snapshot(app.id.as_ref().expect("model-only fixture"))
+            .is_none()
+        {
+            app.tick().unwrap();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let before = app.authoring_document().unwrap();
+        app.panel_action(Action::Retarget).unwrap();
+        let morphs = field(&app, "/morphs");
+        let draft = app.retarget_draft.as_ref().unwrap();
+        assert_eq!(
+            draft.document.objects[draft.owner].components[SCHEMA]["morphs"],
+            serde_json::json!([])
+        );
+        app.edit_component_field(morphs, r#"[{"source":"hip","target":"hip","scale":-1}]"#)
+            .unwrap();
+        let draft = app.retarget_draft.as_ref().unwrap();
+        let draft_fields =
+            crate::component_fields::fields(&draft.document.objects[draft.owner]).unwrap();
+        assert!(
+            draft_fields
+                .iter()
+                .any(|field| field.schema == SCHEMA && field.path == "/morphs/0/scale")
+        );
+        let error = app.panel_action(Action::RetargetApply).unwrap_err();
+        assert!(error.to_string().contains("invalid retarget morph profile"));
+        assert!(app.retarget_draft.is_some());
+        assert_eq!(app.authoring_document().unwrap(), before);
+
+        let morphs = field(&app, "/morphs");
+        app.edit_component_field(morphs, r#"[{"source":"hip","target":"hip"}]"#)
+            .unwrap();
+        let error = app.panel_action(Action::RetargetApply).unwrap_err();
+        assert!(
+            error.to_string().contains("morph-capable")
+                || error.to_string().contains("explicit shape mapping"),
+            "unexpected error: {error}"
+        );
+        assert!(app.retarget_draft.is_some());
+        assert_eq!(app.authoring_document().unwrap(), before);
+
+        let morphs = field(&app, "/morphs");
+        app.edit_component_field(morphs, "[]").unwrap();
+        app.panel_action(Action::RetargetApply).unwrap();
+        let accepted = app.authoring_document().unwrap();
+        let profile: ModelRetarget =
+            serde_json::from_value(accepted.objects[0].components[SCHEMA].clone()).unwrap();
+        assert!(profile.morphs.is_empty());
+        profile.validate().unwrap();
+        let component = &accepted.objects[0].components[SCHEMA];
+        assert!(
+            component.get("morphs").is_none(),
+            "empty morph draft must not persist: {component}"
+        );
+        assert!(
+            !serde_json::to_string(component)
+                .unwrap()
+                .contains("\"morphs\"")
+        );
+        let legacy: LegacyRetarget = serde_json::from_value(component.clone()).unwrap();
+        assert!(!legacy.source.is_empty());
+        assert!(!legacy.joints.is_empty());
+        app.stop_workers().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn morph_target_requires_explicit_mapping_and_edits_scale_atomically() {
+        let root = temp_root("morph-target");
+        let bytes = morph_rig_glb().unwrap();
+        std::fs::write(root.join("target.glb"), &bytes).unwrap();
+        std::fs::write(root.join("source.glb"), &bytes).unwrap();
+        let mut app = App::new(&root.join("target.glb"), false).unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while app
+            .catalog
+            .snapshot(app.id.as_ref().expect("model-only fixture"))
+            .is_none()
+        {
+            app.tick().unwrap();
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        let before = app.authoring_document().unwrap();
+        app.panel_action(Action::Retarget).unwrap();
+        let error = app.panel_action(Action::RetargetApply).unwrap_err();
+        assert!(
+            error.to_string().contains("explicit shape mapping"),
+            "unexpected error: {error}"
+        );
+        assert_eq!(app.authoring_document().unwrap(), before);
+        assert!(app.retarget_draft.is_some());
+
+        let morphs = field(&app, "/morphs");
+        app.edit_component_field(
+            morphs,
+            r#"[{"source":"Face","target":"Face","scale":2.0,"offset":0.25}]"#,
+        )
+        .unwrap();
+        app.panel_action(Action::RetargetApply).unwrap();
+        let accepted = app.authoring_document().unwrap();
+        let profile: ModelRetarget =
+            serde_json::from_value(accepted.objects[0].components[SCHEMA].clone()).unwrap();
+        assert_eq!(profile.morphs.len(), 1);
+        assert_eq!(
+            accepted.objects[0].components[SCHEMA]["morphs"]
+                .as_array()
+                .map(Vec::len),
+            Some(1)
+        );
+        assert_eq!(profile.morphs[0].source, "Face");
+        assert_eq!(profile.morphs[0].target, "Face");
+        assert_eq!(profile.morphs[0].scale, 2.0);
+        assert_eq!(profile.morphs[0].offset, 0.25);
+        let target = app
+            .catalog
+            .snapshot(app.id.as_ref().unwrap())
+            .unwrap()
+            .value()
+            .animated
+            .clone()
+            .unwrap();
+        let compiled = profile.compile_models(&target, &target).unwrap();
+        assert!(compiled.morph_binding().is_some());
+
+        // Reopen and edit only the existing scale field: invalid drafts never
+        // commit, and the restored valid value commits once.
+        app.panel_action(Action::Retarget).unwrap();
+        app.edit_component_field(field(&app, "/morphs/0/scale"), "-1")
+            .unwrap();
+        assert!(app.panel_action(Action::RetargetApply).is_err());
+        assert_eq!(app.authoring_document().unwrap(), accepted);
+        app.edit_component_field(field(&app, "/morphs/0/scale"), "2")
+            .unwrap();
+        app.panel_action(Action::RetargetApply).unwrap();
+        assert_eq!(app.authoring_document().unwrap(), accepted);
+        app.stop_workers().unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -17,7 +17,11 @@ use crate::{SkinnedMesh, SkinnedUploadError};
 use std::sync::Arc;
 mod bodycam_capture;
 mod camera_math;
+mod far_lod;
 mod packed_window;
+pub use far_lod::{
+    FAR_LOD_LIGHTING_POLICY, FAR_LOD_TRANSLUCENT_POLICY, FarGpuQuad, PreparedFarLod,
+};
 pub use packed_window::PreparedLitWindow;
 #[path = "resident_frame_timing.rs"]
 mod resident_frame_timing;
@@ -87,6 +91,14 @@ pub struct Renderer {
     chunk_draws: Vec<pipelines::ChunkLayerDraws>,
     resident_chunk_slots: BTreeMap<ChunkPos, ResidentChunkSlot>,
     resident_camera_anchor: ChunkPos,
+    far_pipeline: pipelines::VoxelLayerPipelines,
+    far_quad_buffer: wgpu::Buffer,
+    far_quad_capacity: usize,
+    far_draws: Vec<far_lod::FarChunkDraws>,
+    far_quad_count: u32,
+    far_chunk_count: usize,
+    far_upload_bytes: usize,
+    far_camera_anchor: ChunkPos,
     depth_texture: wgpu::Texture,
     depth_view: wgpu::TextureView,
     native_vegetation: Option<crate::NativeVegetation>,
@@ -233,6 +245,12 @@ impl Renderer {
         let camera_layout = create_camera_layout(&device);
         let material_layout = create_material_layout(&device);
         let pipeline = create_pipeline(&device, config.format, &camera_layout, &material_layout);
+        let far_pipeline = pipelines::create_far_pipelines(
+            &device,
+            config.format,
+            &camera_layout,
+            &material_layout,
+        );
         let indirect_pipeline =
             create_indirect_pipeline(&device, config.format, &camera_layout, &material_layout);
         let skin_layout = create_skin_layout(&device);
@@ -330,6 +348,11 @@ impl Renderer {
             contents: bytemuck::bytes_of(&GpuQuad::zeroed()),
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
+        let far_quad_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("Voxy empty far LOD quad buffer"),
+            contents: bytemuck::bytes_of(&FarGpuQuad::zeroed()),
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+        });
         let (depth_texture, depth_view) = create_depth(&device, config.width, config.height);
         let validation_error = validation_scope.pop().await;
         let allocation_error = allocation_scope.pop().await;
@@ -395,6 +418,14 @@ impl Renderer {
             chunk_draws: Vec::new(),
             resident_chunk_slots: BTreeMap::new(),
             resident_camera_anchor: ChunkPos { x: 0, y: 0, z: 0 },
+            far_pipeline,
+            far_quad_buffer,
+            far_quad_capacity: 1,
+            far_draws: Vec::new(),
+            far_quad_count: 0,
+            far_chunk_count: 0,
+            far_upload_bytes: 0,
+            far_camera_anchor: ChunkPos { x: 0, y: 0, z: 0 },
             depth_texture,
             depth_view,
             native_vegetation: None,
@@ -1175,6 +1206,19 @@ impl Renderer {
             });
             let view_projection =
                 camera_view_projection(self.config.width, self.config.height, self.camera);
+            if !self.far_draws.is_empty() {
+                pipelines::encode_far_layers(
+                    &mut pass,
+                    &self.far_pipeline,
+                    &camera_group,
+                    &self.material_bind_group,
+                    &self.far_quad_buffer,
+                    &self.far_draws,
+                    view_projection,
+                    self.camera.eye,
+                    false,
+                );
+            }
             if self.quad_count != 0 {
                 pipelines::encode_voxel_layers(
                     &mut pass,
@@ -1203,6 +1247,19 @@ impl Renderer {
                 pass.set_bind_group(1, &self.material_bind_group, &[]);
                 pass.set_vertex_buffer(0, indirect.vertex_buffer.slice(..));
                 pass.draw_indirect(&indirect.indirect_buffer, 0);
+            }
+            if !self.far_draws.is_empty() {
+                pipelines::encode_far_layers(
+                    &mut pass,
+                    &self.far_pipeline,
+                    &camera_group,
+                    &self.material_bind_group,
+                    &self.far_quad_buffer,
+                    &self.far_draws,
+                    view_projection,
+                    self.camera.eye,
+                    true,
+                );
             }
             if self.quad_count != 0 {
                 pipelines::encode_voxel_layers(

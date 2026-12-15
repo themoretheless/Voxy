@@ -15,10 +15,28 @@ struct Mapping {
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct MorphMapping {
+    source_node: usize,
+    target_node: usize,
+    source: Vec<String>,
+    target: Vec<String>,
+    scale: u32,
+    offset: u32,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MorphCheckpoint {
+    mappings: Vec<MorphMapping>,
+    target_schema: Vec<String>,
+}
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RetargetBindingCheckpoint {
     version: u32,
     mapping: Vec<Mapping>,
     target_reference: Option<PoseCheckpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    morphs: Option<MorphCheckpoint>,
 }
 impl RetargetBinding {
     /// Rigs are externally identified immutable revisions. Canonical joint indices
@@ -58,6 +76,25 @@ impl RetargetBinding {
                 })
                 .collect(),
             target_reference,
+            morphs: self.morphs.as_ref().map(|morphs| MorphCheckpoint {
+                mappings: morphs
+                    .mappings()
+                    .iter()
+                    .map(|mapping| MorphMapping {
+                        source_node: mapping.source_node,
+                        target_node: mapping.target_node,
+                        source: mapping.source.iter().map(ToString::to_string).collect(),
+                        target: mapping.target.iter().map(ToString::to_string).collect(),
+                        scale: mapping.scale.to_bits(),
+                        offset: mapping.offset.to_bits(),
+                    })
+                    .collect(),
+                target_schema: morphs
+                    .target_schema()
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect(),
+            }),
         };
         saved.to_json(max_bytes)?;
         Ok(saved)
@@ -131,6 +168,35 @@ impl RetargetBindingCheckpoint {
         let mut binding = RetargetBinding::new(source, target, &mapping)?;
         if let Some(reference) = &self.target_reference {
             binding = binding.with_target_reference_pose(&reference.prepare(target)?)?;
+        }
+        if let Some(morphs) = &self.morphs {
+            let mappings = morphs
+                .mappings
+                .iter()
+                .map(|mapping| RetargetMorphMapping {
+                    source_node: mapping.source_node,
+                    target_node: mapping.target_node,
+                    source: mapping
+                        .source
+                        .iter()
+                        .map(|name| Arc::from(name.as_str()))
+                        .collect(),
+                    target: mapping
+                        .target
+                        .iter()
+                        .map(|name| Arc::from(name.as_str()))
+                        .collect(),
+                    scale: f32::from_bits(mapping.scale),
+                    offset: f32::from_bits(mapping.offset),
+                })
+                .collect();
+            let target_schema = morphs
+                .target_schema
+                .iter()
+                .map(|name| Arc::from(name.as_str()))
+                .collect();
+            let morphs = RetargetMorphBinding::new(mappings, target_schema)?;
+            binding = binding.with_morph_binding(morphs)?;
         }
         if binding
             .joints
@@ -238,5 +304,202 @@ mod tests {
             assert!(corrupt.prepare(&source, &target, 65536).is_err());
             assert!(RetargetBindingCheckpoint::from_json(&json, 1).is_err());
         }
+    }
+
+    #[test]
+    fn morph_mapping_round_trips_through_checkpoint_and_legacy_documents_load() {
+        let source = rig("source");
+        let target = rig("target");
+        let base = RetargetBinding::new(
+            &source,
+            &target,
+            &[RetargetJoint {
+                source: "source".into(),
+                target: "target".into(),
+                rotation_basis: Quat::IDENTITY,
+                translation_basis: Quat::IDENTITY,
+                translation_scale: 1.,
+            }],
+        )
+        .unwrap();
+        let legacy_json = base.checkpoint(65536).unwrap().to_json(65536).unwrap();
+        assert!(!legacy_json.contains("morphs"));
+        let legacy = RetargetBindingCheckpoint::from_json(&legacy_json, 65536).unwrap();
+        let legacy_restored = legacy.prepare(&source, &target, 65536).unwrap();
+        assert!(legacy_restored.morph_binding().is_none());
+        assert_eq!(
+            legacy_restored
+                .checkpoint(65536)
+                .unwrap()
+                .to_json(65536)
+                .unwrap(),
+            legacy_json
+        );
+        let empty_morphs = RetargetBindingCheckpoint::from_json(
+            &legacy_json.replace(
+                "\"version\":1",
+                "\"version\":1,\"morphs\":{\"mappings\":[],\"target_schema\":[]}",
+            ),
+            65536,
+        )
+        .unwrap();
+        assert!(empty_morphs.prepare(&source, &target, 65536).is_err());
+
+        let morphs = RetargetMorphBinding::new(
+            vec![RetargetMorphMapping {
+                source_node: 0,
+                target_node: 1,
+                source: vec![Arc::from("node1.weight0"), Arc::from("node1.weight1")],
+                target: vec![Arc::from("node2.weight1"), Arc::from("node2.weight0")],
+                scale: 2.5,
+                offset: -0.25,
+            }],
+            vec![
+                Arc::from("node2.weight1"),
+                Arc::from("node2.weight0"),
+                Arc::from("node2.weight2"),
+            ],
+        )
+        .unwrap();
+        let binding = base.with_morph_binding(morphs).unwrap();
+        let saved = binding.checkpoint(65536).unwrap();
+        let json = saved.to_json(65536).unwrap();
+        assert!(json.contains("morphs"));
+        let decoded = RetargetBindingCheckpoint::from_json(&json, 65536).unwrap();
+        let restored = decoded.prepare(&source, &target, 65536).unwrap();
+        assert_eq!(
+            restored.checkpoint(65536).unwrap().to_json(65536).unwrap(),
+            json
+        );
+        let mapping = &restored.morph_binding().unwrap().mappings()[0];
+        assert_eq!(mapping.source_node, 0);
+        assert_eq!(mapping.target_node, 1);
+        assert_eq!(
+            mapping.source,
+            vec![Arc::from("node1.weight0"), Arc::from("node1.weight1")]
+        );
+        assert_eq!(
+            mapping.target,
+            vec![Arc::from("node2.weight1"), Arc::from("node2.weight0")]
+        );
+        assert_eq!(mapping.scale, 2.5);
+        assert_eq!(mapping.offset, -0.25);
+        // Target schema is canonicalized, not preserved in authored order.
+        assert_eq!(
+            restored.morph_binding().unwrap().target_schema(),
+            &[
+                Arc::from("node2.weight0"),
+                Arc::from("node2.weight1"),
+                Arc::from("node2.weight2"),
+            ]
+        );
+
+        let mut corrupt: serde_json::Value = serde_json::from_str(&json).unwrap();
+        corrupt["morphs"]["mappings"][0]["scale"] = f32::NAN.to_bits().into();
+        let bad = RetargetBindingCheckpoint::from_json(&corrupt.to_string(), 65536).unwrap();
+        assert!(bad.prepare(&source, &target, 65536).is_err());
+        let mut corrupt: serde_json::Value = serde_json::from_str(&json).unwrap();
+        corrupt["morphs"]["target_schema"] = serde_json::json!(["node2.unmapped"]);
+        let bad = RetargetBindingCheckpoint::from_json(&corrupt.to_string(), 65536).unwrap();
+        assert!(bad.prepare(&source, &target, 65536).is_err());
+        let mut corrupt: serde_json::Value = serde_json::from_str(&json).unwrap();
+        corrupt["morphs"]["mappings"] = serde_json::json!([]);
+        let bad = RetargetBindingCheckpoint::from_json(&corrupt.to_string(), 65536).unwrap();
+        assert!(bad.prepare(&source, &target, 65536).is_err());
+        let mut corrupt: serde_json::Value = serde_json::from_str(&json).unwrap();
+        corrupt["morphs"]["unknown"] = serde_json::json!(1);
+        assert!(RetargetBindingCheckpoint::from_json(&corrupt.to_string(), 65536).is_err());
+    }
+
+    #[test]
+    fn morph_binding_construction_rejects_empty_duplicate_and_nonfinite_channels() {
+        let mapping = || RetargetMorphMapping {
+            source_node: 0,
+            target_node: 1,
+            source: vec![Arc::from("node0.weight0")],
+            target: vec![Arc::from("node1.weight0")],
+            scale: 1.,
+            offset: 0.,
+        };
+        assert!(RetargetMorphBinding::new(vec![], vec![Arc::from("node1.weight0")]).is_err());
+        assert!(RetargetMorphBinding::new(vec![mapping()], vec![]).is_err());
+        assert!(
+            RetargetMorphBinding::new(
+                vec![mapping()],
+                vec![Arc::from("node1.weight0"), Arc::from("node1.weight0")]
+            )
+            .is_err()
+        );
+        assert!(RetargetMorphBinding::new(vec![mapping()], vec![Arc::from("other")]).is_err());
+        assert!(
+            RetargetMorphBinding::new(
+                vec![
+                    mapping(),
+                    RetargetMorphMapping {
+                        source_node: 2,
+                        target_node: 3,
+                        source: vec![Arc::from("node2.weight0")],
+                        target: vec![Arc::from("node3.weight0")],
+                        ..mapping()
+                    },
+                ],
+                vec![Arc::from("node1.weight0"), Arc::from("node3.weight0")]
+            )
+            .is_ok()
+        );
+        assert!(
+            RetargetMorphBinding::new(
+                vec![
+                    mapping(),
+                    RetargetMorphMapping {
+                        source_node: 2,
+                        target_node: 3,
+                        source: vec![Arc::from("node2.weight0")],
+                        target: vec![Arc::from("node3.weight0")],
+                        ..mapping()
+                    },
+                ],
+                vec![Arc::from("node1.weight0")]
+            )
+            .is_err()
+        );
+        let mut duplicate_source = RetargetMorphMapping {
+            source_node: 0,
+            target_node: 3,
+            source: vec![Arc::from("node0.weight0")],
+            target: vec![Arc::from("node3.weight0")],
+            ..mapping()
+        };
+        duplicate_source.scale = 1.;
+        assert!(
+            RetargetMorphBinding::new(
+                vec![mapping(), duplicate_source],
+                vec![Arc::from("node1.weight0"), Arc::from("node3.weight0")]
+            )
+            .is_err()
+        );
+        let mut nan = mapping();
+        nan.scale = f32::NAN;
+        assert!(RetargetMorphBinding::new(vec![nan], vec![Arc::from("node1.weight0")]).is_err());
+        let mut bad_offset = mapping();
+        bad_offset.offset = f32::INFINITY;
+        assert!(
+            RetargetMorphBinding::new(vec![bad_offset], vec![Arc::from("node1.weight0")]).is_err()
+        );
+        let target = rig("target");
+        let source = rig("source");
+        let base = RetargetBinding::new(
+            &source,
+            &target,
+            &[RetargetJoint {
+                source: "source".into(),
+                target: "target".into(),
+                rotation_basis: Quat::IDENTITY,
+                translation_basis: Quat::IDENTITY,
+                translation_scale: 1.,
+            }],
+        )
+        .unwrap();
+        assert!(base.morph_binding().is_none());
     }
 }

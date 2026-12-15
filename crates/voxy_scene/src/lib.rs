@@ -103,46 +103,301 @@ pub use replication_session_auth::{
     AUTHENTICATED_MAGIC, AUTHENTICATED_NONCE_BYTES, AUTHENTICATED_OVERHEAD,
     AUTHENTICATED_PREDICTION_HEADER, AUTHENTICATED_TAG_BYTES,
     AUTHENTICATED_UNSEQUENCED_INPUT_ACK_HEADER, AuthenticatedPredictionReply, AuthenticatedRecord,
-    AuthenticatedRecordKind, AuthenticatedReply, CHARACTER_TAG_DOMAIN, CHECKPOINT_TAG_DOMAIN,
-    INPUT_ACK_TAG_DOMAIN, NonceWatermark, PREDICTION_TAG_DOMAIN, PersistentWatermark,
-    ReplicationKey, ReplicationKeyFileError, SCOPED_PREDICTION_TAG_DOMAIN,
-    SCOPED_SNAPSHOT_TAG_DOMAIN, SERVER_NONCE_BLOCK, SERVER_NONCE_BYTES, SERVER_NONCE_MAGIC,
-    SERVER_NONCE_TAG_DOMAIN, SNAPSHOT_TAG_DOMAIN, ServerNonceBlock, ServerNonceCounter,
-    ServerNonceFileError, UNSEQUENCED_INPUT_ACK_TAG_DOMAIN, WATERMARK_BYTES, WATERMARK_MAGIC,
-    WATERMARK_TAG_DOMAIN, WatermarkFileError, authenticated_prefix_u64,
-    authenticated_record_overhead, owned_full, read_authenticated_record,
-    write_authenticated_record,
+    AuthenticatedReply, CHARACTER_TAG_DOMAIN, CHECKPOINT_TAG_DOMAIN, INPUT_ACK_TAG_DOMAIN,
+    NonceWatermark, PREDICTION_TAG_DOMAIN, PersistentWatermark, ReplicationKey,
+    ReplicationKeyFileError, SCOPED_PREDICTION_TAG_DOMAIN, SCOPED_SNAPSHOT_TAG_DOMAIN,
+    SERVER_NONCE_BLOCK, SERVER_NONCE_BYTES, SERVER_NONCE_MAGIC, SERVER_NONCE_TAG_DOMAIN,
+    SNAPSHOT_TAG_DOMAIN, ServerNonceBlock, ServerNonceCounter, ServerNonceFileError,
+    UNSEQUENCED_INPUT_ACK_TAG_DOMAIN, WATERMARK_BYTES, WATERMARK_MAGIC, WATERMARK_TAG_DOMAIN,
+    WatermarkFileError, authenticated_prefix_u64, authenticated_record_overhead, owned_full,
+    read_authenticated_record, scoped_record_prefix, scoped_record_scope, scoped_record_tag,
+    verify_scoped_record_tag, write_authenticated_record,
 };
 
-/// Computes the keyed-BLAKE3 tag used by scoped authenticated records over
-/// `domain || nonce(LE) || prefix || payload`. Kept public so production
-/// servers/clients can frame scoped records outside this crate's fixed record
-/// families with the same domain-separated primitive.
-#[must_use]
-pub fn scoped_record_tag(
-    key: &ReplicationKey,
-    domain: &[u8],
-    nonce: u64,
-    prefix: &[u8],
-    payload: &[u8],
-) -> [u8; 32] {
-    key.scoped_record_tag(domain, nonce, prefix, payload)
+/// Keyed-BLAKE3 tag domain for epoch/session scoped character records.
+pub const SCOPED_CHARACTER_TAG_DOMAIN: &[u8] = b"voxy.replication.character-epoch.v3";
+/// Keyed-BLAKE3 tag domain for epoch/session scoped checkpoint records.
+pub const SCOPED_CHECKPOINT_TAG_DOMAIN: &[u8] = b"voxy.replication.checkpoint-epoch.v3";
+/// Keyed-BLAKE3 tag domain for epoch/session scoped input acknowledgement records.
+pub const SCOPED_INPUT_ACK_TAG_DOMAIN: &[u8] = b"voxy.replication.input-ack-epoch.v3";
+/// Keyed-BLAKE3 tag domain for epoch/session scoped applied-input records.
+pub const SCOPED_APPLIED_INPUT_TAG_DOMAIN: &[u8] = b"voxy.replication.applied-input-epoch.v3";
+/// Keyed-BLAKE3 tag domain for epoch/session scoped unsequenced input
+/// acknowledgement records.
+pub const SCOPED_UNSEQUENCED_INPUT_ACK_TAG_DOMAIN: &[u8] =
+    b"voxy.replication.unsequenced-input-ack-epoch.v3";
+/// Scoped character record header (`VXSR\x0a`).
+pub const SCOPED_AUTHENTICATED_CHARACTER_HEADER: [u8; 5] = *b"VXSR\x0a";
+/// Scoped checkpoint record header (`VXSR\x0b`).
+pub const SCOPED_AUTHENTICATED_CHECKPOINT_HEADER: [u8; 5] = *b"VXSR\x0b";
+/// Scoped sequenced input acknowledgement record header (`VXSR\x0c`).
+pub const SCOPED_AUTHENTICATED_INPUT_ACK_HEADER: [u8; 5] = *b"VXSR\x0c";
+/// Scoped applied-input record header (`VXSR\x0d`).
+pub const SCOPED_AUTHENTICATED_APPLIED_INPUT_HEADER: [u8; 5] = *b"VXSR\x0d";
+/// Scoped unsequenced input acknowledgement record header (`VXSR\x0e`).
+pub const SCOPED_AUTHENTICATED_UNSEQUENCED_INPUT_ACK_HEADER: [u8; 5] = *b"VXSR\x0e";
+/// Number of leading prefix bytes shared by every scoped family: client
+/// session id (8 BE) followed by the server epoch (8 BE).
+pub const SCOPED_RECORD_SCOPE_BYTES: usize = 16;
+/// Scoped character request/reply headers (`VXSC\x02` request, `VXSC\x03` unkeyed reply).
+pub const SCOPED_CHARACTER_REQUEST_HEADER: [u8; 5] = *b"VXSC\x02";
+pub const SCOPED_CHARACTER_REPLY_HEADER: [u8; 5] = *b"VXSC\x03";
+/// Scoped checkpoint request/reply headers (`VXSG\x02` request, `VXSG\x03` unkeyed reply).
+pub const SCOPED_CHECKPOINT_REQUEST_HEADER: [u8; 5] = *b"VXSG\x02";
+pub const SCOPED_CHECKPOINT_REPLY_HEADER: [u8; 5] = *b"VXSG\x03";
+/// Scoped unsequenced input request/ack headers (`VXSI\x03` request, `VXSI\x05` unkeyed ack).
+pub const SCOPED_UNSEQUENCED_INPUT_REQUEST_HEADER: [u8; 5] = *b"VXSI\x03";
+pub const SCOPED_UNSEQUENCED_INPUT_ACK_HEADER: [u8; 5] = *b"VXSI\x05";
+/// Scoped sequenced input request/ack headers (`VXSI\x04` request, `VXSI\x06` unkeyed ack).
+pub const SCOPED_SEQUENCED_INPUT_REQUEST_HEADER: [u8; 5] = *b"VXSI\x04";
+pub const SCOPED_SEQUENCED_INPUT_ACK_HEADER: [u8; 5] = *b"VXSI\x06";
+/// Scoped applied-input request/reply headers (`VXSP\x05` request, `VXSP\x06` unkeyed reply).
+pub const SCOPED_APPLIED_INPUT_REQUEST_HEADER: [u8; 5] = *b"VXSP\x05";
+pub const SCOPED_APPLIED_INPUT_REPLY_HEADER: [u8; 5] = *b"VXSP\x06";
+
+/// Authenticated reply family. Each kind has a unique header byte, a fixed
+/// number of authenticated prefix bytes and its own keyed-BLAKE3 tag domain.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AuthenticatedRecordKind {
+    Snapshot,
+    Prediction,
+    Character,
+    Checkpoint,
+    InputAck,
+    AppliedInput,
+    UnsequencedInputAck,
+    /// Character record with a client session id and server epoch prefix.
+    ScopedCharacter,
+    /// Checkpoint record with a client session id and server epoch prefix.
+    ScopedCheckpoint,
+    /// Sequenced input acknowledgement with a client session id and epoch.
+    ScopedInputAck,
+    /// Applied-input record with a client session id and epoch.
+    ScopedAppliedInput,
+    /// Unsequenced input acknowledgement with a client session id and epoch.
+    ScopedUnsequencedInputAck,
 }
 
-/// Verifies a `domain || nonce(LE) || prefix || payload` tag in constant time.
-#[must_use]
-pub fn verify_scoped_record_tag(
-    key: &ReplicationKey,
-    domain: &[u8],
+impl AuthenticatedRecordKind {
+    /// Exact wire header for this family.
+    #[must_use]
+    pub const fn header(self) -> [u8; 5] {
+        match self {
+            Self::Snapshot => AUTHENTICATED_HEADER,
+            Self::Prediction => AUTHENTICATED_PREDICTION_HEADER,
+            Self::Character => AUTHENTICATED_CHARACTER_HEADER,
+            Self::Checkpoint => AUTHENTICATED_CHECKPOINT_HEADER,
+            Self::InputAck => AUTHENTICATED_INPUT_ACK_HEADER,
+            Self::AppliedInput => AUTHENTICATED_APPLIED_INPUT_HEADER,
+            Self::UnsequencedInputAck => AUTHENTICATED_UNSEQUENCED_INPUT_ACK_HEADER,
+            Self::ScopedCharacter => SCOPED_AUTHENTICATED_CHARACTER_HEADER,
+            Self::ScopedCheckpoint => SCOPED_AUTHENTICATED_CHECKPOINT_HEADER,
+            Self::ScopedInputAck => SCOPED_AUTHENTICATED_INPUT_ACK_HEADER,
+            Self::ScopedAppliedInput => SCOPED_AUTHENTICATED_APPLIED_INPUT_HEADER,
+            Self::ScopedUnsequencedInputAck => SCOPED_AUTHENTICATED_UNSEQUENCED_INPUT_ACK_HEADER,
+        }
+    }
+
+    /// Fixed prefix size authenticated by the tag. Scoped families prepend the
+    /// [`SCOPED_RECORD_SCOPE_BYTES`] session/epoch scope to their legacy prefix.
+    #[must_use]
+    pub const fn prefix_len(self) -> usize {
+        match self {
+            Self::Snapshot | Self::UnsequencedInputAck => 0,
+            Self::Character | Self::AppliedInput => 16,
+            Self::Prediction | Self::Checkpoint => 24,
+            Self::InputAck => 8,
+            Self::ScopedUnsequencedInputAck => SCOPED_RECORD_SCOPE_BYTES,
+            Self::ScopedInputAck => SCOPED_RECORD_SCOPE_BYTES + 8,
+            Self::ScopedCharacter | Self::ScopedAppliedInput => SCOPED_RECORD_SCOPE_BYTES + 16,
+            Self::ScopedCheckpoint => SCOPED_RECORD_SCOPE_BYTES + 24,
+        }
+    }
+
+    /// Keyed-BLAKE3 tag domain for this family.
+    #[must_use]
+    pub const fn domain(self) -> &'static [u8] {
+        match self {
+            Self::Snapshot => SNAPSHOT_TAG_DOMAIN,
+            Self::Prediction => PREDICTION_TAG_DOMAIN,
+            Self::Character => CHARACTER_TAG_DOMAIN,
+            Self::Checkpoint => CHECKPOINT_TAG_DOMAIN,
+            Self::InputAck => INPUT_ACK_TAG_DOMAIN,
+            Self::AppliedInput => APPLIED_INPUT_TAG_DOMAIN,
+            Self::UnsequencedInputAck => UNSEQUENCED_INPUT_ACK_TAG_DOMAIN,
+            Self::ScopedCharacter => SCOPED_CHARACTER_TAG_DOMAIN,
+            Self::ScopedCheckpoint => SCOPED_CHECKPOINT_TAG_DOMAIN,
+            Self::ScopedInputAck => SCOPED_INPUT_ACK_TAG_DOMAIN,
+            Self::ScopedAppliedInput => SCOPED_APPLIED_INPUT_TAG_DOMAIN,
+            Self::ScopedUnsequencedInputAck => SCOPED_UNSEQUENCED_INPUT_ACK_TAG_DOMAIN,
+        }
+    }
+
+    /// Whether the family defines an empty payload.
+    #[must_use]
+    pub const fn requires_empty_payload(self) -> bool {
+        matches!(
+            self,
+            Self::InputAck
+                | Self::AppliedInput
+                | Self::UnsequencedInputAck
+                | Self::ScopedInputAck
+                | Self::ScopedAppliedInput
+                | Self::ScopedUnsequencedInputAck
+        )
+    }
+
+    /// Whether this family authenticates a client session id and server epoch
+    /// prefix.
+    #[must_use]
+    pub const fn is_scoped(self) -> bool {
+        matches!(
+            self,
+            Self::ScopedCharacter
+                | Self::ScopedCheckpoint
+                | Self::ScopedInputAck
+                | Self::ScopedAppliedInput
+                | Self::ScopedUnsequencedInputAck
+        )
+    }
+}
+
+/// Session/epoch scope carried by scoped command requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScopedCommandRequest {
+    pub session_id: u64,
+    pub epoch: u64,
+}
+
+impl ScopedCommandRequest {
+    /// Creates a scope with a non-zero client session id. Epoch `0` is allowed
+    /// and means "unknown/first contact": servers accept it and reply with
+    /// their current epoch (forcing a full snapshot on snapshot/prediction);
+    /// non-zero epochs carry the client's last accepted server epoch.
+    pub fn new(session_id: u64, epoch: u64) -> Result<Self, DocumentError> {
+        if session_id == 0 {
+            return Err(DocumentError::Invalid(
+                "invalid replication session id".into(),
+            ));
+        }
+        Ok(Self { session_id, epoch })
+    }
+
+    /// Reads a 16-byte scope without validating its values.
+    pub fn read(reader: &mut impl std::io::Read) -> std::io::Result<Self> {
+        let mut bytes = [0u8; SCOPED_RECORD_SCOPE_BYTES];
+        reader.read_exact(&mut bytes)?;
+        Ok(Self {
+            session_id: u64::from_be_bytes(bytes[..8].try_into().expect("session bytes")),
+            epoch: u64::from_be_bytes(bytes[8..].try_into().expect("epoch bytes")),
+        })
+    }
+
+    /// Writes the 16-byte session/epoch scope.
+    pub fn write(&self, writer: &mut impl std::io::Write) -> std::io::Result<()> {
+        writer.write_all(&self.session_id.to_be_bytes())?;
+        writer.write_all(&self.epoch.to_be_bytes())
+    }
+}
+
+/// Borrowed scoped authenticated record to sign/write.
+#[derive(Clone, Copy, Debug)]
+pub struct ScopedRecord<'a> {
+    pub kind: AuthenticatedRecordKind,
+    pub session_id: u64,
+    pub epoch: u64,
+    pub family_prefix: &'a [u8],
+    pub payload: &'a [u8],
+}
+
+/// Writes a keyed scoped record; tag covers domain, nonce, exact prefix and
+/// payload, and empty-payload families reject non-empty payloads.
+pub fn write_scoped_record(
+    writer: &mut impl std::io::Write,
+    record: ScopedRecord<'_>,
     nonce: u64,
-    prefix: &[u8],
-    payload: &[u8],
-    tag: &[u8; 32],
-) -> bool {
-    crate::replication_session_auth::tags_equal(
-        &key.scoped_record_tag(domain, nonce, prefix, payload),
-        tag,
+    key: &ReplicationKey,
+    max_bytes: usize,
+) -> Result<(), SceneDeltaStreamError> {
+    if !record.kind.is_scoped() {
+        return Err(DocumentError::Invalid("record kind is not scoped".into()).into());
+    }
+    if record.session_id == 0 || record.epoch == LEGACY_EPOCH {
+        return Err(DocumentError::Invalid("invalid scoped record session or epoch".into()).into());
+    }
+    let expected = record
+        .kind
+        .prefix_len()
+        .checked_sub(SCOPED_RECORD_SCOPE_BYTES)
+        .ok_or_else(|| DocumentError::Invalid("invalid scoped record prefix length".into()))?;
+    if record.family_prefix.len() != expected {
+        return Err(DocumentError::Invalid("scoped record prefix length mismatch".into()).into());
+    }
+    let prefix = scoped_record_prefix(record.session_id, record.epoch, record.family_prefix);
+    write_authenticated_record(
+        writer,
+        record.kind,
+        &prefix,
+        nonce,
+        record.payload,
+        key,
+        max_bytes,
     )
+}
+
+/// Verifies scoped kind, session, non-zero epoch, prefix length, tag and
+/// empty-payload rule, returning the authenticated server epoch.
+pub fn verify_scoped_record(
+    key: &ReplicationKey,
+    kind: AuthenticatedRecordKind,
+    record: &AuthenticatedRecord,
+    expected_session: u64,
+) -> Result<u64, DocumentError> {
+    if !kind.is_scoped() {
+        return Err(DocumentError::Invalid("record kind is not scoped".into()));
+    }
+    if expected_session == 0 {
+        return Err(DocumentError::Invalid(
+            "invalid replication session id".into(),
+        ));
+    }
+    if record.prefix.len() != kind.prefix_len() {
+        return Err(DocumentError::Invalid(
+            "scoped record prefix length mismatch".into(),
+        ));
+    }
+    let (session_id, epoch, _) = scoped_record_scope(&record.prefix)?;
+    if session_id != expected_session {
+        return Err(DocumentError::Invalid(
+            "replication session mismatch".into(),
+        ));
+    }
+    if epoch == LEGACY_EPOCH {
+        return Err(DocumentError::Invalid("invalid server epoch".into()));
+    }
+    if !key.verify_record(kind, record) {
+        return Err(DocumentError::Invalid(
+            "replication authentication failed".into(),
+        ));
+    }
+    Ok(epoch)
+}
+
+/// Reads and authenticates a scoped record, returning `(epoch, record)`.
+/// Replay/epoch ordering and family/canonical validation remain caller duties.
+pub fn read_scoped_record(
+    reader: &mut impl std::io::Read,
+    kind: AuthenticatedRecordKind,
+    expected_session: u64,
+    key: &ReplicationKey,
+    max_bytes: usize,
+) -> Result<(u64, AuthenticatedRecord), SceneDeltaStreamError> {
+    if !kind.is_scoped() {
+        return Err(DocumentError::Invalid("record kind is not scoped".into()).into());
+    }
+    let record = read_authenticated_record(reader, kind, max_bytes)?;
+    let epoch = verify_scoped_record(key, kind, &record, expected_session)?;
+    Ok((epoch, record))
 }
 
 fn validate_scoped_sign_inputs(request: &ScopedRequest, epoch: u64) -> Result<(), DocumentError> {

@@ -3,6 +3,7 @@
 mod block;
 mod chunk;
 mod generator;
+mod macro_chunk;
 mod terrain;
 mod world;
 pub use terrain::{
@@ -21,6 +22,11 @@ pub use chunk::{
 pub use generator::{
     ChunkGenerator, GeneratedChunk, GenerationError, GeneratorDescriptor, SimpleTerrainGenerator,
     TerrainPalette, WorldSeed,
+};
+pub use macro_chunk::{
+    BlockBounds, MACRO_EDGE, MACRO_SKIRT_DEPTH, MACRO_VOLUME, MAX_MACRO_LOD, MIN_MACRO_LOD,
+    MacroCells, MacroChunkPos, downsample_macro_chunk, empty_macro_cells, macro_cells_are_empty,
+    mask_macro_cells, sample_macro_chunk,
 };
 pub use voxy_core::{CHUNK_EDGE, CHUNK_VOLUME, ChunkPos, LocalIndex, LocalPos, VoxelPos};
 pub use world::{

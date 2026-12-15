@@ -3,12 +3,18 @@
 //! Replication wire: legacy v1 frames (`VXSB\x01`, `VXSP\x02`, ...) remain
 //! accepted unchanged. Scoped v2 requests (`VXSB\x02` snapshot / `VXSP\x03`
 //! prediction) carry a client session id and the client's last accepted server
-//! epoch; replies echo both in `VXSA\x02`/`VXSP\x04` (unkeyed) or
-//! `VXSR\x08`/`VXSR\x09` (keyed). Unknown/older request epochs force a full
-//! snapshot, future client epochs and zero sessions are rejected, and
+//! epoch (`0` = unknown/first contact); replies echo both in `VXSA\x02`/
+//! `VXSP\x04` (unkeyed) or `VXSR\x08`/`VXSR\x09` (keyed). Unknown/older
+//! request epochs force a full snapshot, future client epochs and zero
+//! sessions are rejected, and
 //! `--session`/`VOXY_SERVER_SESSION` optionally binds scoped requests to one
-//! session id (legacy v1 frames carry no session/epoch). Character,
-//! checkpoint, input-ack and applied-input replies remain legacy v1.
+//! session id (legacy v1 frames carry no session/epoch and are never rejected
+//! for scope). Scoped command requests (`VXSC\x02` character, `VXSG\x02`
+//! checkpoint, `VXSI\x03` unsequenced input, `VXSI\x04` sequenced input,
+//! `VXSP\x05` applied input) accept epoch 0 or an older epoch and reply with
+//! the current server epoch, using scoped unkeyed frames or keyed `VXSR\x0a`..
+//! `VXSR\x0e` records covering session, epoch, family fields and canonical/
+//! exact payloads.
 //!
 //! Server epoch: `--epoch` overrides `VOXY_SERVER_EPOCH`; otherwise keyed
 //! servers use the base of the reserved durable nonce block (advances across
@@ -39,10 +45,15 @@ use voxy_editor::{
 };
 use voxy_scene::{
     AuthenticatedRecordKind, AuthenticatedReply, PredictionUpdate, ReplicationKey,
-    SCOPED_PREDICTION_REQUEST_HEADER, SCOPED_SNAPSHOT_REQUEST_HEADER, SERVER_NONCE_BLOCK,
-    ScopedPredictionReply, ScopedRequest, ScopedRequestKind, ScopedSnapshotReply,
-    ServerNonceCounter, SnapshotBaseline, SnapshotRollbackBuffer, SnapshotUpdate, TickSnapshot,
-    sign_scoped_prediction_reply, sign_scoped_snapshot_reply, write_authenticated_record,
+    SCOPED_APPLIED_INPUT_REPLY_HEADER, SCOPED_APPLIED_INPUT_REQUEST_HEADER,
+    SCOPED_CHARACTER_REQUEST_HEADER, SCOPED_CHECKPOINT_REQUEST_HEADER,
+    SCOPED_PREDICTION_REQUEST_HEADER, SCOPED_SEQUENCED_INPUT_ACK_HEADER,
+    SCOPED_SEQUENCED_INPUT_REQUEST_HEADER, SCOPED_SNAPSHOT_REQUEST_HEADER,
+    SCOPED_UNSEQUENCED_INPUT_ACK_HEADER, SCOPED_UNSEQUENCED_INPUT_REQUEST_HEADER,
+    SERVER_NONCE_BLOCK, ScopedCommandRequest, ScopedPredictionReply, ScopedRecord, ScopedRequest,
+    ScopedRequestKind, ScopedSnapshotReply, ServerNonceCounter, SnapshotBaseline,
+    SnapshotRollbackBuffer, SnapshotUpdate, TickSnapshot, sign_scoped_prediction_reply,
+    sign_scoped_snapshot_reply, write_authenticated_record, write_scoped_record,
 };
 use winit::keyboard::KeyCode;
 
@@ -322,23 +333,172 @@ fn write_character(
     Ok(())
 }
 
+fn write_character_scoped(
+    connection: &mut impl Write,
+    state: &RwLock<PublishedState>,
+    auth: Option<&Auth>,
+    scope: &ScopedCommandRequest,
+    epoch: u64,
+) -> Result<()> {
+    let (character, (sequence, applied_tick)) = {
+        let state = state.read().map_err(|_| "snapshot state lock poisoned")?;
+        let character = Arc::clone(
+            state
+                .character
+                .as_ref()
+                .ok_or("character snapshot unavailable")?,
+        );
+        (character, state.applied)
+    };
+    if let Some(auth) = auth {
+        character.write_scoped_authenticated_frame(
+            connection,
+            scope.session_id,
+            epoch,
+            sequence,
+            applied_tick,
+            auth.next_nonce()?,
+            &auth.key,
+            MAX_SNAPSHOT_BYTES,
+        )?;
+    } else {
+        character.write_scoped_frame(
+            connection,
+            scope.session_id,
+            epoch,
+            sequence,
+            applied_tick,
+            MAX_SNAPSHOT_BYTES,
+        )?;
+    }
+    Ok(())
+}
+
+fn validate_scoped_scope(
+    scope: &ScopedCommandRequest,
+    epoch: u64,
+    expected_session: Option<u64>,
+) -> Result<()> {
+    if scope.session_id == 0 {
+        return Err("invalid replication session id".into());
+    }
+    if let Some(expected) = expected_session
+        && expected != scope.session_id
+    {
+        return Err("replication session mismatch".into());
+    }
+    if scope.epoch > epoch {
+        return Err("stale server epoch".into());
+    }
+    Ok(())
+}
+
 fn validate_scoped_request(
     request: &ScopedRequest,
     epoch: u64,
     expected_session: Option<u64>,
 ) -> Result<bool> {
-    if request.session_id == 0 {
-        return Err("invalid replication session id".into());
-    }
-    if let Some(expected) = expected_session
-        && expected != request.session_id
-    {
-        return Err("replication session mismatch".into());
-    }
-    if request.epoch > epoch {
-        return Err("stale server epoch".into());
-    }
+    validate_scoped_scope(
+        &ScopedCommandRequest {
+            session_id: request.session_id,
+            epoch: request.epoch,
+        },
+        epoch,
+        expected_session,
+    )?;
     Ok(request.epoch != epoch)
+}
+
+fn write_scoped_unsequenced_ack(
+    connection: &mut impl Write,
+    auth: Option<&Auth>,
+    scope: &ScopedCommandRequest,
+    epoch: u64,
+) -> Result<()> {
+    if let Some(auth) = auth {
+        write_scoped_record(
+            connection,
+            ScopedRecord {
+                kind: AuthenticatedRecordKind::ScopedUnsequencedInputAck,
+                session_id: scope.session_id,
+                epoch,
+                family_prefix: &[],
+                payload: &[],
+            },
+            auth.next_nonce()?,
+            &auth.key,
+            MAX_SNAPSHOT_BYTES,
+        )?;
+    } else {
+        connection.write_all(&SCOPED_UNSEQUENCED_INPUT_ACK_HEADER)?;
+        connection.write_all(&scope.session_id.to_be_bytes())?;
+        connection.write_all(&epoch.to_be_bytes())?;
+    }
+    Ok(())
+}
+
+fn write_scoped_input_ack(
+    connection: &mut impl Write,
+    auth: Option<&Auth>,
+    scope: &ScopedCommandRequest,
+    epoch: u64,
+    accepted: u64,
+) -> Result<()> {
+    if let Some(auth) = auth {
+        write_scoped_record(
+            connection,
+            ScopedRecord {
+                kind: AuthenticatedRecordKind::ScopedInputAck,
+                session_id: scope.session_id,
+                epoch,
+                family_prefix: &accepted.to_be_bytes(),
+                payload: &[],
+            },
+            auth.next_nonce()?,
+            &auth.key,
+            MAX_SNAPSHOT_BYTES,
+        )?;
+    } else {
+        connection.write_all(&SCOPED_SEQUENCED_INPUT_ACK_HEADER)?;
+        connection.write_all(&scope.session_id.to_be_bytes())?;
+        connection.write_all(&epoch.to_be_bytes())?;
+        connection.write_all(&accepted.to_be_bytes())?;
+    }
+    Ok(())
+}
+
+fn write_scoped_applied_input(
+    connection: &mut impl Write,
+    auth: Option<&Auth>,
+    scope: &ScopedCommandRequest,
+    epoch: u64,
+    applied: (u64, u64),
+) -> Result<()> {
+    if let Some(auth) = auth {
+        let mut family = [0u8; 16];
+        family[..8].copy_from_slice(&applied.0.to_be_bytes());
+        family[8..].copy_from_slice(&applied.1.to_be_bytes());
+        write_scoped_record(
+            connection,
+            ScopedRecord {
+                kind: AuthenticatedRecordKind::ScopedAppliedInput,
+                session_id: scope.session_id,
+                epoch,
+                family_prefix: &family,
+                payload: &[],
+            },
+            auth.next_nonce()?,
+            &auth.key,
+            MAX_SNAPSHOT_BYTES,
+        )?;
+    } else {
+        connection.write_all(&SCOPED_APPLIED_INPUT_REPLY_HEADER)?;
+        connection.write_all(&scope.session_id.to_be_bytes())?;
+        connection.write_all(&epoch.to_be_bytes())?;
+        connection.write_all(&applied.0.to_be_bytes())?;
+        connection.write_all(&applied.1.to_be_bytes())?;
+    }
+    Ok(())
 }
 
 fn select_authoritative_update(
@@ -465,6 +625,62 @@ fn dispatch(
     if header == CharacterReplicationSnapshot::HEADER {
         local_input.ok_or("local input is disabled")?;
         return write_character(&mut connection, state, auth);
+    }
+    if header == SCOPED_CHECKPOINT_REQUEST_HEADER {
+        let scope = ScopedCommandRequest::read(&mut connection)?;
+        validate_scoped_scope(&scope, epoch, expected_session)?;
+        return checkpoint::write_scoped_reply(
+            &mut connection,
+            checkpoints.ok_or("game checkpoint requires controller access")?,
+            auth,
+            scope.session_id,
+            epoch,
+        );
+    }
+    if header == SCOPED_UNSEQUENCED_INPUT_REQUEST_HEADER {
+        if checkpoints.is_some() {
+            return Err("network input requires a sequence number".into());
+        }
+        let scope = ScopedCommandRequest::read(&mut connection)?;
+        validate_scoped_scope(&scope, epoch, expected_session)?;
+        let input = local_input.ok_or("local input is disabled")?;
+        let mut command = [0; 1];
+        connection.read_exact(&mut command)?;
+        input
+            .commands
+            .try_send(InputCommand {
+                key: input_key(command[0])?,
+                sequence: None,
+            })
+            .map_err(|error| error.to_string())?;
+        return write_scoped_unsequenced_ack(&mut connection, auth, &scope, epoch);
+    }
+    if header == SCOPED_SEQUENCED_INPUT_REQUEST_HEADER {
+        let scope = ScopedCommandRequest::read(&mut connection)?;
+        validate_scoped_scope(&scope, epoch, expected_session)?;
+        let input = local_input.ok_or("local input is disabled")?;
+        let mut sequence = [0; 8];
+        let mut command = [0; 1];
+        connection.read_exact(&mut sequence)?;
+        connection.read_exact(&mut command)?;
+        let accepted = input.accept(u64::from_be_bytes(sequence), input_key(command[0])?)?;
+        return write_scoped_input_ack(&mut connection, auth, &scope, epoch, accepted);
+    }
+    if header == SCOPED_APPLIED_INPUT_REQUEST_HEADER {
+        let scope = ScopedCommandRequest::read(&mut connection)?;
+        validate_scoped_scope(&scope, epoch, expected_session)?;
+        local_input.ok_or("local input is disabled")?;
+        let applied = state
+            .read()
+            .map_err(|_| "snapshot state lock poisoned")?
+            .applied;
+        return write_scoped_applied_input(&mut connection, auth, &scope, epoch, applied);
+    }
+    if header == SCOPED_CHARACTER_REQUEST_HEADER {
+        let scope = ScopedCommandRequest::read(&mut connection)?;
+        validate_scoped_scope(&scope, epoch, expected_session)?;
+        local_input.ok_or("local input is disabled")?;
+        return write_character_scoped(&mut connection, state, auth, &scope, epoch);
     }
     if header == SCOPED_SNAPSHOT_REQUEST_HEADER || header == SCOPED_PREDICTION_REQUEST_HEADER {
         let prediction = header == SCOPED_PREDICTION_REQUEST_HEADER;

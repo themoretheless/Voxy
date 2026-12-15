@@ -16,7 +16,7 @@ use crate::types::{
 type FaceMask = [Option<(MaterialId, RenderLayer, [u8; 4])>; 1024];
 
 #[inline]
-const fn vertex_ao_level(side1: bool, side2: bool, corner: bool) -> u8 {
+pub(crate) const fn vertex_ao_level(side1: bool, side2: bool, corner: bool) -> u8 {
     if side1 && side2 {
         0
     } else {
@@ -25,7 +25,7 @@ const fn vertex_ao_level(side1: bool, side2: bool, corner: bool) -> u8 {
 }
 
 #[inline]
-const fn quad_diagonal_for_ao(ao: [u8; 4]) -> QuadDiagonal {
+pub(crate) const fn quad_diagonal_for_ao(ao: [u8; 4]) -> QuadDiagonal {
     if quad_diagonal_flip_for_ao(ao[0], ao[1], ao[2], ao[3]) {
         QuadDiagonal::Vu
     } else {
@@ -761,7 +761,7 @@ fn make_quad(
     }
 }
 
-fn finish_mesh(quads: Vec<Quad>) -> ChunkMesh {
+pub(crate) fn finish_mesh(quads: Vec<Quad>) -> ChunkMesh {
     if quads.is_empty() {
         return ChunkMesh {
             opaque: Box::new([]),

@@ -268,9 +268,13 @@ Epoch/session защита от устаревших кадров: сервер�
 (8 байт, с BLAKE3-тегом при `auth.key`; атомарная запись только вверх) и отклоняет
 ответы с меньшим epoch до обновления watermark; `VOXY_CLIENT_SESSION` задаёт session,
 а транспортные обрывы повторяются с новой session/epoch. Remote-команды `send`,
-`applied`, `save`, а также keyed character/checkpoint/input-ack/applied и
-character-файлы пока остаются legacy v1 без epoch/session. `auth.epoch` не
-блокируется межпроцессно; unkeyed scoped-кадры не аутентифицированы.
+`applied`, `save` и checkpoint по умолчанию используют scoped epoch/session
+(`VXSI\x04`/`VXSP\x05`/`VXSG\x02` и scoped-ответы; keyed — `VXSR\x0a..\x0e`),
+проверяют epoch/watermark до записи слота и при `VOXY_CLIENT_LEGACY=1` откатываются
+на legacy v1 (без чтения `auth.epoch`). Отдельной CLI-команды `character` и
+unsequenced input нет; scoped character реализован на уровне библиотеки/сервера.
+`auth.epoch` не блокируется межпроцессно; unkeyed scoped-кадры не аутентифицированы;
+legacy v1 обходит epoch-защиту.
 
 Номер команды начинается с единицы при запуске сервера. `accepted` подтверждает
 постановку в очередь. Дождитесь того же номера и тика применения в `applied`.

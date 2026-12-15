@@ -1,6 +1,7 @@
 //! Explicit local-channel transport between immutable rig bindings.
 use super::{
-    AnimationError, AnimatorFrame, Joint, MAX_JOINTS, Pose, Skeleton, Transform, rigs_match,
+    AnimationError, AnimatorFrame, Joint, MAX_JOINTS, MAX_PROPERTY_TRACKS, Pose, PropertySet,
+    PropertyValue, Skeleton, Transform, rigs_match,
 };
 use crate::exact_quaternion as exact_basis;
 use glam::Quat;
@@ -23,6 +24,142 @@ pub struct RetargetJoint {
     pub translation_basis: Quat,
     pub translation_scale: f32,
 }
+/// One compiled morph-node weight channel mapping. Source weight values are
+/// transported as `source * scale + offset` into the target node's channel.
+/// Property names are the immutable model's exact weight keys, so transport
+/// does not depend on palette order or re-resolving authored node names.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RetargetMorphMapping {
+    /// Raw source model node index owning these weight channels.
+    pub source_node: usize,
+    /// Raw target model node index owning these weight channels.
+    pub target_node: usize,
+    /// Exact source morph weight property names, in weight order.
+    pub source: Vec<Arc<str>>,
+    /// Exact target morph weight property names, in weight order.
+    pub target: Vec<Arc<str>>,
+    /// Authored weight multiplier; finite and in `0..=1e6`.
+    pub scale: f32,
+    /// Authored additive weight offset; finite and in `-1e6..=1e6`.
+    pub offset: f32,
+}
+/// Compiled explicit morph shape mapping. Unmapped target weights default to
+/// zero on every transported frame; unmapped source tracks are ignored.
+/// Morph weights are not clamped: finite negative or over-unit values remain
+/// legal, matching authored morph overrides.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RetargetMorphBinding {
+    mappings: Vec<RetargetMorphMapping>,
+    target_schema: Vec<Arc<str>>,
+}
+impl RetargetMorphBinding {
+    /// # Errors
+    /// Rejects empty/oversized mappings, absent or duplicate node ownership,
+    /// mismatched channel counts, invalid property names, nonfinite/out-of-range
+    /// scale or offset and target channels absent from the target schema.
+    pub fn new(
+        mappings: Vec<RetargetMorphMapping>,
+        mut target_schema: Vec<Arc<str>>,
+    ) -> Result<Self, AnimationError> {
+        let valid_name =
+            |name: &str| !name.trim().is_empty() && name.len() <= 1024 && !name.contains('\0');
+        if mappings.is_empty()
+            || mappings.len() > MAX_JOINTS
+            || target_schema.is_empty()
+            || target_schema.len() > MAX_PROPERTY_TRACKS
+            || target_schema.iter().any(|name| !valid_name(name))
+        {
+            return Err(AnimationError::InvalidRetargetBinding);
+        }
+        target_schema.sort_by(|a, b| a.as_ref().cmp(b.as_ref()));
+        if target_schema.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(AnimationError::InvalidRetargetBinding);
+        }
+        let mut source_nodes = Vec::with_capacity(mappings.len());
+        let mut target_nodes = Vec::with_capacity(mappings.len());
+        let mut source_names = std::collections::BTreeSet::new();
+        let mut target_names = std::collections::BTreeSet::new();
+        for mapping in &mappings {
+            if mapping.source_node >= MAX_JOINTS
+                || mapping.target_node >= MAX_JOINTS
+                || mapping.source.is_empty()
+                || mapping.source.len() != mapping.target.len()
+                || !mapping.scale.is_finite()
+                || !(0. ..=1e6).contains(&mapping.scale)
+                || !mapping.offset.is_finite()
+                || !(-1e6..=1e6).contains(&mapping.offset)
+                || source_nodes.contains(&mapping.source_node)
+                || target_nodes.contains(&mapping.target_node)
+                || mapping.source.iter().any(|name| !valid_name(name))
+                || mapping.target.iter().any(|name| !valid_name(name))
+                || mapping
+                    .source
+                    .iter()
+                    .any(|name| !source_names.insert(name.clone()))
+                || mapping.target.iter().any(|name| {
+                    !target_names.insert(name.clone())
+                        || target_schema
+                            .binary_search_by(|key| key.as_ref().cmp(name))
+                            .is_err()
+                })
+            {
+                return Err(AnimationError::InvalidRetargetBinding);
+            }
+            source_nodes.push(mapping.source_node);
+            target_nodes.push(mapping.target_node);
+        }
+        Ok(Self {
+            mappings,
+            target_schema,
+        })
+    }
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.mappings.is_empty()
+    }
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.mappings.len()
+    }
+    #[must_use]
+    pub fn mappings(&self) -> &[RetargetMorphMapping] {
+        &self.mappings
+    }
+    #[must_use]
+    pub fn target_schema(&self) -> &[Arc<str>] {
+        &self.target_schema
+    }
+    /// Builds the complete target morph property set. Unmapped target channels
+    /// start at zero; each mapped source channel is required and finite.
+    /// # Errors
+    /// Rejects missing/non-float mapped source channels or nonfinite mapped weights.
+    pub fn map_properties(&self, source: &PropertySet) -> Result<PropertySet, AnimationError> {
+        let mut weights = vec![0.0_f32; self.target_schema.len()];
+        for mapping in &self.mappings {
+            for (source_name, target_name) in mapping.source.iter().zip(&mapping.target) {
+                let value = source
+                    .get_float(source_name)
+                    .ok_or(AnimationError::InvalidRetargetBinding)?;
+                let mapped = value * mapping.scale + mapping.offset;
+                if !mapped.is_finite() {
+                    return Err(AnimationError::NumericalOverflow);
+                }
+                let index = self
+                    .target_schema
+                    .binary_search_by(|key| key.as_ref().cmp(target_name.as_ref()))
+                    .map_err(|_| AnimationError::InvalidRetargetBinding)?;
+                weights[index] = mapped;
+            }
+        }
+        let entries = self
+            .target_schema
+            .iter()
+            .zip(weights)
+            .map(|(name, weight)| (Arc::clone(name), PropertyValue::Float(weight)))
+            .collect();
+        PropertySet::new(entries)
+    }
+}
 #[derive(Clone, Debug)]
 struct BoundJoint {
     source: usize,
@@ -42,6 +179,7 @@ pub struct RetargetBinding {
     target: Arc<[Joint]>,
     target_reference: Arc<[Transform]>,
     joints: Vec<BoundJoint>,
+    morphs: Option<RetargetMorphBinding>,
 }
 /// Original-source to target-parent root frame. Applying this similarity to
 /// source points accounts for both bind offsets and translation units. A
@@ -130,7 +268,28 @@ impl RetargetBinding {
             target: target.joints.clone(),
             target_reference: target.joints.iter().map(|joint| joint.bind_local).collect(),
             joints,
+            morphs: None,
         })
+    }
+    /// Attaches one compiled explicit morph shape mapping to this binding.
+    /// Pose-only mappings keep transporting only joints; morph channels are an
+    /// independent explicit contract.
+    /// # Errors
+    /// Rejects an empty mapping or replacing an already attached mapping.
+    pub fn with_morph_binding(
+        mut self,
+        morphs: RetargetMorphBinding,
+    ) -> Result<Self, AnimationError> {
+        if morphs.is_empty() || self.morphs.is_some() {
+            return Err(AnimationError::InvalidRetargetBinding);
+        }
+        self.morphs = Some(morphs);
+        Ok(self)
+    }
+    /// Compiled explicit morph shape mapping, when this profile authorizes one.
+    #[must_use]
+    pub fn morph_binding(&self) -> Option<&RetargetMorphBinding> {
+        self.morphs.as_ref()
     }
     /// Calibrates mapped rotation channels to an explicitly authored target pose.
     /// The original skeleton, inverse binds and unmapped joints stay canonical.
@@ -490,11 +649,12 @@ impl RetargetBinding {
             return Err(AnimationError::InvalidBlendWeight);
         }
         let pose = self.transport_pose(&frame.pose)?;
+        let properties = self.transported_properties(&frame.properties)?;
         let skin_matrices = pose.skin_matrices(&Skeleton {
             joints: self.target.clone(),
         })?;
         Ok(AnimatorFrame {
-            properties: frame.properties.clone(),
+            properties,
             pose,
             skin_matrices,
             root_motion: glam::Vec3::ZERO,
@@ -537,17 +697,27 @@ impl RetargetBinding {
         if !root_motion.is_finite() {
             return Err(AnimationError::NumericalOverflow);
         }
+        let properties = self.transported_properties(&frame.properties)?;
         let skin_matrices = pose.skin_matrices(&Skeleton {
             joints: self.target.clone(),
         })?;
         Ok(AnimatorFrame {
-            properties: frame.properties.clone(),
+            properties,
             pose,
             skin_matrices,
             root_motion,
             root_motion_joint: root.target as u16,
             transition_weight: frame.transition_weight,
         })
+    }
+    fn transported_properties(
+        &self,
+        properties: &PropertySet,
+    ) -> Result<PropertySet, AnimationError> {
+        self.morphs.as_ref().map_or_else(
+            || Ok(properties.clone()),
+            |morphs| morphs.map_properties(properties),
+        )
     }
 }
 

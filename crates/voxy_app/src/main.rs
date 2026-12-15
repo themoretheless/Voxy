@@ -72,6 +72,13 @@ struct VoxyApp {
     profile_pose: Duration,
     graphics: voxy_render::GraphicsOptions,
     terrain_radius: i32,
+    /// Opt-in far LOD macro-chunk layer configuration.
+    far_lod: Option<voxy_runtime::FarLodConfig>,
+    far_lod_metrics: Option<voxy_runtime::FarLodMetrics>,
+    far_lod_chunks: usize,
+    far_lod_quads: usize,
+    /// Cross-window macro mesh cache shared with the terrain-window worker.
+    far_lod_cache: Option<Arc<std::sync::Mutex<voxy_runtime::FarLodCache>>>,
     terrain_source: Option<Arc<voxy_runtime::BootstrapTerrainSource>>,
     pending_terrain: Option<terrain_window::PendingTerrain>,
     terrain_center: ChunkPos,
@@ -238,6 +245,75 @@ impl ApplicationHandler for VoxyApp {
                     eprintln!("Voxy mesh upload failed: {error}");
                     event_loop.exit();
                     return;
+                }
+                if let Some(config) = self.far_lod.clone() {
+                    window.set_title(&loading_title(78, "FAR LOD"));
+                    let far_started = Instant::now();
+                    let cache =
+                        Arc::new(std::sync::Mutex::new(voxy_runtime::FarLodCache::default()));
+                    let far_result = match cache.lock() {
+                        Ok(mut guard) => voxy_runtime::build_far_lod_window_with_cache(
+                            &terrain_source,
+                            &scene.world,
+                            scene.anchor,
+                            self.terrain_radius,
+                            &config,
+                            &mut guard,
+                            &voxy_core::CancelToken::new(),
+                        ),
+                        Err(_) => Err(voxy_runtime::FarLodError::InvalidConfig(
+                            "far LOD cache poisoned",
+                        )),
+                    };
+                    let far_build_ms = far_started.elapsed().as_secs_f64() * 1000.;
+                    let far = match far_result {
+                        Ok(far) => far,
+                        Err(error) => {
+                            eprintln!("Voxy far LOD bootstrap failed: {error}");
+                            self.startup_failure =
+                                Some(format!("Voxy far LOD bootstrap failed: {error}"));
+                            event_loop.exit();
+                            return;
+                        }
+                    };
+                    let far_uploads = far
+                        .chunks
+                        .iter()
+                        .map(|chunk| (chunk.pos, &chunk.mesh))
+                        .collect::<Vec<_>>();
+                    if let Err(error) = renderer.upload_far_lod(&far_uploads, scene.anchor) {
+                        eprintln!("Voxy far LOD upload failed: {error}");
+                        self.startup_failure = Some(format!("Voxy far LOD upload failed: {error}"));
+                        event_loop.exit();
+                        return;
+                    }
+                    self.far_lod_cache = Some(cache);
+                    println!(
+                        "Voxy far LOD: layers={} macro_candidates={} macro_chunks={} quads={} opaque={} cutout={} translucent={} elided={} generated_source_chunks={} resident_source_chunks={} masked_source_chunks={} radius_blocks={} far_build_ms={:.3} cache_hits={} cache_misses={} cache_evictions={} cache_entries={} cache_bytes={} cache_volume_entries={} cache_volume_bytes={}",
+                        config.layers.len(),
+                        far.metrics.macro_candidates,
+                        far.metrics.macro_chunks,
+                        far.metrics.quads,
+                        far.metrics.opaque_quads,
+                        far.metrics.cutout_quads,
+                        far.metrics.translucent_quads,
+                        far.metrics.elided_macro_chunks,
+                        far.metrics.source_chunks_generated,
+                        far.metrics.source_chunks_resident,
+                        far.metrics.source_chunks_masked,
+                        config.max_extent_blocks(),
+                        far_build_ms,
+                        far.metrics.cache_hits,
+                        far.metrics.cache_misses,
+                        far.metrics.cache_evictions,
+                        far.metrics.cache_entries,
+                        far.metrics.cache_bytes,
+                        far.metrics.cache_volume_entries,
+                        far.metrics.cache_volume_bytes,
+                    );
+                    self.far_lod_chunks = far.metrics.macro_chunks;
+                    self.far_lod_quads = far.metrics.quads;
+                    self.far_lod_metrics = Some(far.metrics);
                 }
                 window.set_title(&loading_title(84, "PET"));
                 let (actor, actor_mesh) = match bootstrap_actor() {
@@ -1187,6 +1263,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         graphics_options::parse(std::env::args().skip(1)).map_err(std::io::Error::other)?;
     let terrain_radius =
         terrain_options::startup_radius(std::env::args().skip(1)).map_err(std::io::Error::other)?;
+    let far_lod =
+        terrain_options::far_lod(std::env::args().skip(1)).map_err(std::io::Error::other)?;
     let autopilot_requested = std::env::args().any(|arg| arg == "--autopilot")
         || std::env::var("VOXY_AUTOPILOT").is_ok_and(|value| value == "1");
     let motion_compute = terrain_options::motion_device(std::env::args().skip(1))
@@ -1251,6 +1329,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         animal_check: animals::check_requested(),
         graphics,
         terrain_radius,
+        far_lod,
         motion_compute,
         cuda_water,
         cuda_projectiles: std::env::args().any(|arg| arg == "--cuda-projectiles"),

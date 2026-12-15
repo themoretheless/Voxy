@@ -476,6 +476,7 @@ fn retargeted_pivot_turn_uses_target_origin_and_collision_acceptance() {
                     translation_basis: Quat::IDENTITY.to_array(),
                     translation_scale: 2.,
                 }],
+                morphs: Vec::new(),
             },
         )
         .unwrap();
@@ -695,6 +696,7 @@ fn mapped_fade_fixture() -> (
                     translation_basis: basis,
                     translation_scale: 2.,
                 }],
+                morphs: Vec::new(),
             },
         )
         .unwrap();

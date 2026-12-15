@@ -169,7 +169,11 @@ pub(super) fn chunk_intersects_frustum(view_projection: Mat4, relative_origin: [
         relative_origin[1] as f32,
         relative_origin[2] as f32,
     );
-    let max = min + Vec3::splat(CHUNK_EDGE as f32);
+    box_intersects_frustum(view_projection, min, min + Vec3::splat(CHUNK_EDGE as f32))
+}
+
+/// Conservative clip-space frustum test for an axis-aligned box.
+pub(super) fn box_intersects_frustum(view_projection: Mat4, min: Vec3, max: Vec3) -> bool {
     let corners = [
         Vec3::new(min.x, min.y, min.z),
         Vec3::new(max.x, min.y, min.z),
@@ -192,6 +196,21 @@ pub(super) fn chunk_intersects_frustum(view_projection: Mat4, relative_origin: [
     planes
         .into_iter()
         .all(|plane| corners.iter().any(|&corner| plane(corner) >= 0.0))
+}
+
+/// Frustum test for a macro chunk whose relative block origin is `relative_origin` and
+/// whose world edge is `edge_blocks` (`32 * cell_size`).
+pub(super) fn far_chunk_intersects_frustum(
+    view_projection: Mat4,
+    relative_origin: [i32; 4],
+    edge_blocks: f32,
+) -> bool {
+    let min = Vec3::new(
+        relative_origin[0] as f32,
+        relative_origin[1] as f32,
+        relative_origin[2] as f32,
+    );
+    box_intersects_frustum(view_projection, min, min + Vec3::splat(edge_blocks))
 }
 
 pub(super) fn relative_chunk_origin(

@@ -4,8 +4,10 @@ use std::io::Read;
 use std::path::Path;
 use voxy_scene::{
     AUTHENTICATED_CHARACTER_HEADER, AuthenticatedRecordKind, DocumentError, NonceWatermark,
-    ReplicationKey, authenticated_prefix_u64, authenticated_record_overhead,
-    read_authenticated_record, write_authenticated_record,
+    ReplicationKey, SCOPED_CHARACTER_REPLY_HEADER, SCOPED_CHARACTER_REQUEST_HEADER,
+    ScopedCommandRequest, ScopedRecord, authenticated_prefix_u64, authenticated_record_overhead,
+    read_authenticated_record, read_scoped_record, scoped_record_scope, write_authenticated_record,
+    write_scoped_record,
 };
 use winit::{
     event::ElementState,
@@ -267,6 +269,200 @@ impl CharacterReplicationSnapshot {
         stream.write_all(&Self::HEADER)?;
         stream.flush()?;
         Self::accept_authenticated_reply(stream, key, watermark, max_bytes)
+    }
+
+    /// Writes a scoped character request (`VXSC\x02`) carrying the client
+    /// session id and requested server epoch.
+    fn write_scoped_request(
+        stream: &mut impl std::io::Write,
+        session_id: u64,
+        epoch: u64,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        stream.write_all(&SCOPED_CHARACTER_REQUEST_HEADER)?;
+        ScopedCommandRequest { session_id, epoch }.write(stream)?;
+        Ok(())
+    }
+
+    /// Writes an unkeyed scoped character reply (`VXSC\x03`) with session,
+    /// epoch, applied acknowledgement and character body.
+    /// # Errors
+    /// Rejects inconsistent acknowledgements, oversized replies and I/O failures.
+    pub fn write_scoped_frame(
+        &self,
+        writer: &mut impl std::io::Write,
+        session_id: u64,
+        epoch: u64,
+        applied_sequence: u64,
+        applied_tick: u64,
+        max_bytes: usize,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        Self::validate_ack(applied_sequence, applied_tick, self.scene.tick)?;
+        let overhead = SCOPED_CHARACTER_REPLY_HEADER.len() + 16 + 16;
+        let max_body = max_bytes
+            .checked_sub(overhead)
+            .ok_or("character replication payload exceeds byte budget")?;
+        let body = self.encode_body(max_body)?;
+        writer.write_all(&SCOPED_CHARACTER_REPLY_HEADER)?;
+        writer.write_all(&session_id.to_be_bytes())?;
+        writer.write_all(&epoch.to_be_bytes())?;
+        writer.write_all(&applied_sequence.to_be_bytes())?;
+        writer.write_all(&applied_tick.to_be_bytes())?;
+        writer.write_all(&body)?;
+        Ok(())
+    }
+
+    /// Writes a keyed scoped character record (`VXSR\x0a`) whose tag covers
+    /// session, epoch, applied acknowledgement and canonical character body.
+    /// # Errors
+    /// Rejects inconsistent acknowledgements, invalid state, oversized records
+    /// and I/O failures.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "wire framing fields mirror the scoped record prefix and legacy writer"
+    )]
+    pub fn write_scoped_authenticated_frame(
+        &self,
+        writer: &mut impl std::io::Write,
+        session_id: u64,
+        epoch: u64,
+        applied_sequence: u64,
+        applied_tick: u64,
+        nonce: u64,
+        key: &ReplicationKey,
+        max_bytes: usize,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        Self::validate_ack(applied_sequence, applied_tick, self.scene.tick)?;
+        let overhead =
+            authenticated_record_overhead(AuthenticatedRecordKind::ScopedCharacter.prefix_len());
+        let max_body = max_bytes
+            .checked_sub(overhead)
+            .ok_or("character replication payload exceeds byte budget")?;
+        let body = self.encode_body(max_body)?;
+        let mut prefix = [0u8; 16];
+        prefix[..8].copy_from_slice(&applied_sequence.to_be_bytes());
+        prefix[8..].copy_from_slice(&applied_tick.to_be_bytes());
+        write_scoped_record(
+            writer,
+            ScopedRecord {
+                kind: AuthenticatedRecordKind::ScopedCharacter,
+                session_id,
+                epoch,
+                family_prefix: &prefix,
+                payload: &body,
+            },
+            nonce,
+            key,
+            max_bytes,
+        )?;
+        Ok(())
+    }
+
+    /// Accepts an unkeyed scoped character reply, enforcing session match and
+    /// `minimum_epoch` (rejects stale lower epochs and zero epochs).
+    /// # Errors
+    /// Rejects framing, session, epoch, acknowledgement, body and budget errors.
+    pub fn accept_scoped_reply(
+        reader: &mut impl std::io::Read,
+        expected_session: u64,
+        minimum_epoch: u64,
+        max_bytes: usize,
+    ) -> Result<(u64, u64, u64, Self), Box<dyn std::error::Error>> {
+        let mut header = [0u8; 5];
+        reader.read_exact(&mut header)?;
+        if header != SCOPED_CHARACTER_REPLY_HEADER {
+            return Err("unexpected scoped character reply header".into());
+        }
+        let scope = ScopedCommandRequest::read(reader)?;
+        if scope.session_id != expected_session || expected_session == 0 {
+            return Err("replication session mismatch".into());
+        }
+        if scope.epoch == 0 || scope.epoch < minimum_epoch {
+            return Err("stale server epoch".into());
+        }
+        let mut sequence = [0u8; 8];
+        let mut tick = [0u8; 8];
+        reader.read_exact(&mut sequence)?;
+        reader.read_exact(&mut tick)?;
+        let applied_sequence = u64::from_be_bytes(sequence);
+        let applied_tick = u64::from_be_bytes(tick);
+        let max_body = max_bytes
+            .checked_sub(SCOPED_CHARACTER_REPLY_HEADER.len() + 16 + 16)
+            .ok_or("character replication payload exceeds byte budget")?;
+        let snapshot = Self::read_frame(reader, max_body)?;
+        Self::validate_ack(applied_sequence, applied_tick, snapshot.scene.tick)?;
+        Ok((scope.epoch, applied_sequence, applied_tick, snapshot))
+    }
+
+    /// Accepts a keyed scoped character record, returning `(server_epoch,
+    /// applied_sequence, applied_tick, snapshot)`; watermark advances only
+    /// after scope, tag, epoch, acknowledgement, body and canonical checks.
+    /// # Errors
+    /// Rejects framing, session, epoch, tag, canonical body, replay and budget errors.
+    pub fn accept_scoped_authenticated_reply(
+        reader: &mut impl std::io::Read,
+        expected_session: u64,
+        minimum_epoch: u64,
+        key: &ReplicationKey,
+        watermark: &mut NonceWatermark,
+        max_bytes: usize,
+    ) -> Result<(u64, u64, u64, Self), Box<dyn std::error::Error>> {
+        let (server_epoch, record) = read_scoped_record(
+            reader,
+            AuthenticatedRecordKind::ScopedCharacter,
+            expected_session,
+            key,
+            max_bytes,
+        )?;
+        if server_epoch < minimum_epoch {
+            return Err("stale server epoch".into());
+        }
+        let (_, _, family) = scoped_record_scope(&record.prefix)?;
+        let applied_sequence = authenticated_prefix_u64(family, 0)?;
+        let applied_tick = authenticated_prefix_u64(family, 8)?;
+        let overhead =
+            authenticated_record_overhead(AuthenticatedRecordKind::ScopedCharacter.prefix_len());
+        let max_body = max_bytes
+            .checked_sub(overhead)
+            .ok_or("character replication payload exceeds byte budget")?;
+        let snapshot = Self::decode_body(&record.payload, max_body)?;
+        Self::validate_ack(applied_sequence, applied_tick, snapshot.scene.tick)?;
+        if snapshot.encode_body(max_body)? != record.payload {
+            return Err("non-canonical character replication payload".into());
+        }
+        watermark.accept(record.nonce)?;
+        Ok((server_epoch, applied_sequence, applied_tick, snapshot))
+    }
+
+    /// Requests a scoped unkeyed character snapshot (`VXSC\x02` -> `VXSC\x03`).
+    /// # Errors
+    /// Rejects session/epoch/ack/body/budget and I/O errors.
+    pub fn request_scoped(
+        stream: &mut (impl std::io::Read + std::io::Write),
+        session_id: u64,
+        epoch: u64,
+        max_bytes: usize,
+    ) -> Result<(u64, u64, u64, Self), Box<dyn std::error::Error>> {
+        Self::write_scoped_request(stream, session_id, epoch)?;
+        stream.flush()?;
+        Self::accept_scoped_reply(stream, session_id, epoch, max_bytes)
+    }
+
+    /// Requests a keyed scoped character snapshot (`VXSC\x02` -> `VXSR\x0a`).
+    /// # Errors
+    /// Rejects session/epoch/authentication/replay/ack/body/budget and I/O errors.
+    pub fn request_scoped_authenticated(
+        stream: &mut (impl std::io::Read + std::io::Write),
+        session_id: u64,
+        epoch: u64,
+        key: &ReplicationKey,
+        watermark: &mut NonceWatermark,
+        max_bytes: usize,
+    ) -> Result<(u64, u64, u64, Self), Box<dyn std::error::Error>> {
+        Self::write_scoped_request(stream, session_id, epoch)?;
+        stream.flush()?;
+        Self::accept_scoped_authenticated_reply(
+            stream, session_id, epoch, key, watermark, max_bytes,
+        )
     }
 
     /// Replays one local-server input pulse or idle step per entry on a detached
@@ -838,8 +1034,8 @@ mod authenticated_reply_tests {
     use std::collections::BTreeMap;
     use std::io::{Cursor, Read, Write};
     use voxy_scene::{
-        AuthenticatedRecordKind, ObjectId, SceneDocument, SceneObject, TickSnapshot,
-        authenticated_record_overhead, write_authenticated_record,
+        AuthenticatedRecordKind, ObjectId, SceneDocument, SceneObject, ScopedRecord, TickSnapshot,
+        authenticated_record_overhead, write_authenticated_record, write_scoped_record,
     };
 
     const MAX: usize = 64 * 1024;
@@ -1165,5 +1361,224 @@ mod authenticated_reply_tests {
         );
         raw.truncate(raw.len() - 1);
         assert!(accept(&raw, &key, &mut NonceWatermark::new()).is_err());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one test covers scoped character keyed/unkeyed framing, scope/epoch/tamper/replay and canonical body rejection"
+    )]
+    fn scoped_character_reply_roundtrips_and_rejects_scope_epoch_tamper_replay_and_canonical() {
+        let key = key();
+        let other = ReplicationKey::from_bytes([0x3d; 32]);
+        let snapshot = snapshot(5, true);
+        let (sequence, applied_tick) = (2, 5);
+        let mut watermark = NonceWatermark::new();
+        let mut bytes = Vec::new();
+        snapshot
+            .write_scoped_authenticated_frame(
+                &mut bytes,
+                42,
+                9,
+                sequence,
+                applied_tick,
+                100,
+                &key,
+                MAX,
+            )
+            .unwrap();
+        assert!(bytes.starts_with(&voxy_scene::SCOPED_AUTHENTICATED_CHARACTER_HEADER));
+        let (epoch, sequence_read, applied_read, decoded) =
+            CharacterReplicationSnapshot::accept_scoped_authenticated_reply(
+                &mut bytes.as_slice(),
+                42,
+                9,
+                &key,
+                &mut watermark,
+                MAX,
+            )
+            .unwrap();
+        assert_eq!(
+            (epoch, sequence_read, applied_read, decoded.scene.tick),
+            (9, 2, 5, 5)
+        );
+        assert_eq!(watermark.last(), Some(100));
+
+        let error = CharacterReplicationSnapshot::accept_scoped_authenticated_reply(
+            &mut bytes.as_slice(),
+            42,
+            9,
+            &key,
+            &mut watermark,
+            MAX,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("replay"), "{error}");
+        assert_eq!(watermark.last(), Some(100));
+
+        let mut fresh = NonceWatermark::new();
+        let error = CharacterReplicationSnapshot::accept_scoped_authenticated_reply(
+            &mut bytes.as_slice(),
+            43,
+            9,
+            &key,
+            &mut fresh,
+            MAX,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("session mismatch"), "{error}");
+        let mut fresh = NonceWatermark::new();
+        let error = CharacterReplicationSnapshot::accept_scoped_authenticated_reply(
+            &mut bytes.as_slice(),
+            42,
+            10,
+            &key,
+            &mut fresh,
+            MAX,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("stale server epoch"), "{error}");
+        assert_eq!(fresh.last(), None);
+        let mut fresh = NonceWatermark::new();
+        assert!(
+            CharacterReplicationSnapshot::accept_scoped_authenticated_reply(
+                &mut bytes.as_slice(),
+                42,
+                9,
+                &other,
+                &mut fresh,
+                MAX,
+            )
+            .is_err()
+        );
+        assert_eq!(fresh.last(), None);
+
+        let overhead =
+            authenticated_record_overhead(AuthenticatedRecordKind::ScopedCharacter.prefix_len());
+        let tag_offset = 5 + 32 + 8;
+        for (offset, label) in [
+            (0, "header"),
+            (5, "session"),
+            (13, "epoch"),
+            (21, "applied sequence"),
+            (29, "applied tick"),
+            (5 + 32, "nonce"),
+            (tag_offset, "tag"),
+            (overhead, "payload"),
+        ] {
+            let mut tampered = bytes.clone();
+            tampered[offset] ^= 0x40;
+            let mut fresh = NonceWatermark::new();
+            assert!(
+                CharacterReplicationSnapshot::accept_scoped_authenticated_reply(
+                    &mut tampered.as_slice(),
+                    42,
+                    9,
+                    &key,
+                    &mut fresh,
+                    MAX,
+                )
+                .is_err(),
+                "{label} tamper accepted"
+            );
+            assert_eq!(fresh.last(), None, "{label} tamper advanced watermark");
+        }
+
+        // A correctly signed but non-canonical character body is rejected.
+        let mut noncanonical = bytes[overhead..].to_vec();
+        // Body: scene length (4) + `VXSS\x01` (5) + scene JSON; skip binary
+        // length bytes that may contain `{` values.
+        let json_start = 4 + 5;
+        let brace = noncanonical[json_start..]
+            .iter()
+            .position(|&byte| byte == b'{')
+            .map(|index| index + json_start)
+            .expect("character scene JSON");
+        noncanonical.insert(brace + 1, b' ');
+        let scene_len = u32::from_be_bytes(noncanonical[..4].try_into().unwrap());
+        noncanonical[..4].copy_from_slice(&(scene_len + 1).to_be_bytes());
+        let mut family = [0u8; 16];
+        family[..8].copy_from_slice(&sequence.to_be_bytes());
+        family[8..].copy_from_slice(&applied_tick.to_be_bytes());
+        let mut signed = Vec::new();
+        write_scoped_record(
+            &mut signed,
+            ScopedRecord {
+                kind: AuthenticatedRecordKind::ScopedCharacter,
+                session_id: 42,
+                epoch: 9,
+                family_prefix: &family,
+                payload: &noncanonical,
+            },
+            101,
+            &key,
+            MAX,
+        )
+        .unwrap();
+        let error = CharacterReplicationSnapshot::accept_scoped_authenticated_reply(
+            &mut signed.as_slice(),
+            42,
+            9,
+            &key,
+            &mut NonceWatermark::new(),
+            MAX,
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("canonical"),
+            "unexpected non-canonical error: {error}"
+        );
+
+        // Unkeyed scoped framing round-trips and enforces session/epoch.
+        let mut unkeyed = Vec::new();
+        snapshot
+            .write_scoped_frame(&mut unkeyed, 42, 9, sequence, applied_tick, MAX)
+            .unwrap();
+        let (epoch, sequence_read, applied_read, decoded) =
+            CharacterReplicationSnapshot::accept_scoped_reply(&mut unkeyed.as_slice(), 42, 9, MAX)
+                .unwrap();
+        assert_eq!(
+            (epoch, sequence_read, applied_read, decoded.scene.tick),
+            (9, 2, 5, 5)
+        );
+        let mut stale = Vec::new();
+        snapshot
+            .write_scoped_frame(&mut stale, 42, 8, sequence, applied_tick, MAX)
+            .unwrap();
+        assert!(
+            CharacterReplicationSnapshot::accept_scoped_reply(&mut stale.as_slice(), 42, 9, MAX,)
+                .unwrap_err()
+                .to_string()
+                .contains("stale server epoch")
+        );
+        let mut wrong_session = Vec::new();
+        snapshot
+            .write_scoped_frame(&mut wrong_session, 43, 9, sequence, applied_tick, MAX)
+            .unwrap();
+        assert!(
+            CharacterReplicationSnapshot::accept_scoped_reply(
+                &mut wrong_session.as_slice(),
+                42,
+                9,
+                MAX,
+            )
+            .unwrap_err()
+            .to_string()
+            .contains("session mismatch")
+        );
+
+        // Legacy headers are not accepted by the scoped reader.
+        let legacy = frame(&snapshot, sequence, applied_tick, 102, &key);
+        assert!(
+            CharacterReplicationSnapshot::accept_scoped_authenticated_reply(
+                &mut legacy.as_slice(),
+                42,
+                0,
+                &key,
+                &mut NonceWatermark::new(),
+                MAX,
+            )
+            .is_err()
+        );
     }
 }

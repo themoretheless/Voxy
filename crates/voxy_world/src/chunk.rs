@@ -417,43 +417,9 @@ impl PalettedBlocks {
             return Box::new([*block; 4096]);
         }
         let dense = self.to_dense();
+        let mip_vec = downsample_dense_2x(&dense, 32);
         let mut mip = Box::new([BlockStateId::AIR; 4096]);
-        for my in 0_usize..16 {
-            for mz in 0_usize..16 {
-                for mx in 0_usize..16 {
-                    let mut samples = [BlockStateId::AIR; 8];
-                    let mut k = 0_usize;
-                    for dy in 0_usize..2 {
-                        let y = my * 2 + dy;
-                        for dz in 0_usize..2 {
-                            let z = mz * 2 + dz;
-                            let base = 32 * (z + 32 * y) + mx * 2;
-                            samples[k] = dense[base];
-                            samples[k + 1] = dense[base + 1];
-                            k += 2;
-                        }
-                    }
-                    let mut best = BlockStateId::AIR;
-                    let mut best_count = 0_u8;
-                    for &candidate in &samples {
-                        if candidate == BlockStateId::AIR {
-                            continue;
-                        }
-                        let mut count = 0_u8;
-                        for &other in &samples {
-                            if other == candidate {
-                                count += 1;
-                            }
-                        }
-                        if count > best_count {
-                            best_count = count;
-                            best = candidate;
-                        }
-                    }
-                    mip[mx + 16 * (mz + 16 * my)] = best;
-                }
-            }
-        }
+        mip.copy_from_slice(&mip_vec);
         mip
     }
 
@@ -572,6 +538,63 @@ impl PalettedBlocks {
         }
         None
     }
+}
+
+/// Deterministically halves a dense cubic voxel volume with even `edge` by majority voting
+/// over every $2 \times 2 \times 2$ octant, preferring non-air blocks so thin silhouettes
+/// survive at distance. Ties keep the first non-air candidate in `(y, z, x)` sample order.
+///
+/// The result uses the same linear `x + half * (z + half * y)` indexing as a chunk, which is
+/// what lets [`crate::macro_chunk`] compose several downsampled chunks into one macro volume.
+pub(crate) fn downsample_dense_2x(dense: &[BlockStateId], edge: usize) -> Vec<BlockStateId> {
+    assert!(
+        edge >= 2 && edge.is_multiple_of(2),
+        "downsample edge must be even"
+    );
+    assert_eq!(
+        dense.len(),
+        edge * edge * edge,
+        "dense volume length mismatch"
+    );
+    let half = edge / 2;
+    let mut mip = vec![BlockStateId::AIR; half * half * half];
+    for my in 0_usize..half {
+        for mz in 0_usize..half {
+            for mx in 0_usize..half {
+                let mut samples = [BlockStateId::AIR; 8];
+                let mut k = 0_usize;
+                for dy in 0_usize..2 {
+                    let y = my * 2 + dy;
+                    for dz in 0_usize..2 {
+                        let z = mz * 2 + dz;
+                        let base = edge * (z + edge * y) + mx * 2;
+                        samples[k] = dense[base];
+                        samples[k + 1] = dense[base + 1];
+                        k += 2;
+                    }
+                }
+                let mut best = BlockStateId::AIR;
+                let mut best_count = 0_u8;
+                for &candidate in &samples {
+                    if candidate == BlockStateId::AIR {
+                        continue;
+                    }
+                    let mut count = 0_u8;
+                    for &other in &samples {
+                        if other == candidate {
+                            count += 1;
+                        }
+                    }
+                    if count > best_count {
+                        best_count = count;
+                        best = candidate;
+                    }
+                }
+                mip[mx + half * (mz + half * my)] = best;
+            }
+        }
+    }
+    mip
 }
 
 /// Two-level hierarchical occupancy bitmask for a $32^3$ chunk (`8` $16^3$ octants and

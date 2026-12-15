@@ -6,9 +6,12 @@
 //! (keyed-BLAKE3 tagged when `auth.key` is present), and scoped unkeyed/keyed
 //! replies. Old-epoch/higher-tick replies are rejected before printing or
 //! advancing a watermark; transport failures reconnect with a new session
-//! bounded to [`WATCH_ATTEMPTS`]. `VOXY_CLIENT_LEGACY=1` keeps legacy v1
-//! snapshot requests for older servers. `send`, `applied`, `save` (and
-//! character requests) still use legacy v1 record families in this round.
+//! bounded to [`WATCH_ATTEMPTS`]. `send`, `applied` and `save` use scoped
+//! input/ack/applied/checkpoint request and record families by default with
+//! the same persisted epoch/session handling; `VOXY_CLIENT_LEGACY=1` keeps
+//! legacy v1 requests for older servers and does not read or validate
+//! `auth.epoch` (scoped paths load it only after selecting the scoped flow and
+//! fail closed on corrupt or foreign-key epoch files).
 use super::{
     APPLIED_INPUT_HEADER, MAX_SNAPSHOT_BYTES, Result, SEQUENCED_INPUT_HEADER, checkpoint,
     parse_scoped_id, tls,
@@ -20,12 +23,15 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use voxy_scene::{
     AuthenticatedRecordKind, AuthenticatedReply, NonceWatermark, PersistentWatermark,
-    ReplicationClient, ReplicationKey, SceneDeltaStreamError, ScopedAuthenticatedSnapshotReply,
+    ReplicationClient, ReplicationKey, SCOPED_APPLIED_INPUT_REPLY_HEADER,
+    SCOPED_APPLIED_INPUT_REQUEST_HEADER, SCOPED_CHECKPOINT_REQUEST_HEADER,
+    SCOPED_SEQUENCED_INPUT_ACK_HEADER, SCOPED_SEQUENCED_INPUT_REQUEST_HEADER,
+    SceneDeltaStreamError, ScopedAuthenticatedSnapshotReply, ScopedCommandRequest,
     ScopedSnapshotReply, SnapshotUpdate, authenticated_prefix_u64, read_authenticated_record,
-    scoped_record_tag, verify_scoped_record_tag,
+    read_scoped_record, scoped_record_scope, scoped_record_tag, verify_scoped_record_tag,
 };
 
-const USAGE: &str = "usage: voxy_server --connect IP:PORT SERVER_NAME CLIENT_DIRECTORY {watch COUNT INTERVAL_MS | send SEQUENCE left|right|jump | applied | save NEW.slot}; keyed commands verify replies with CLIENT_DIRECTORY/auth.key and persist replay state in CLIENT_DIRECTORY/auth.watermark; scoped watch persists the accepted epoch in CLIENT_DIRECTORY/auth.epoch and uses VOXY_CLIENT_SESSION (optional non-zero session token) or a fresh session per invocation/reconnect; set VOXY_CLIENT_LEGACY=1 to use legacy v1 snapshot requests against older servers";
+const USAGE: &str = "usage: voxy_server --connect IP:PORT SERVER_NAME CLIENT_DIRECTORY {watch COUNT INTERVAL_MS | send SEQUENCE left|right|jump | applied | save NEW.slot}; keyed commands verify replies with CLIENT_DIRECTORY/auth.key and persist replay state in CLIENT_DIRECTORY/auth.watermark; scoped watch/send/applied/save persist the accepted epoch in CLIENT_DIRECTORY/auth.epoch and use VOXY_CLIENT_SESSION (optional non-zero session token) or a fresh session per invocation/reconnect; set VOXY_CLIENT_LEGACY=1 to use legacy v1 requests against older servers (ignores auth.epoch)";
 const WATERMARK_FILE: &str = "auth.watermark";
 const EPOCH_FILE: &str = "auth.epoch";
 // `auth.epoch`: magic + epoch u64 BE; with `auth.key`, a keyed-BLAKE3 tag
@@ -71,20 +77,43 @@ fn new_scoped_client() -> Result<ReplicationClient> {
     }
 }
 
-/// Durable last accepted server epoch for one client directory.
+fn legacy_mode() -> bool {
+    std::env::var_os(CLIENT_LEGACY_ENV).is_some_and(|value| value == "1")
+}
+
+fn new_scoped_session_id() -> Result<u64> {
+    Ok(new_scoped_client()?.session_id())
+}
+
+fn write_scoped_request(
+    stream: &mut impl Write,
+    header: [u8; 5],
+    session_id: u64,
+    epoch: u64,
+    body: &[u8],
+) -> Result<()> {
+    let scope = ScopedCommandRequest::new(session_id, epoch)?;
+    stream.write_all(&header)?;
+    scope.write(stream)?;
+    stream.write_all(body)?;
+    Ok(())
+}
+
+/// Durable last accepted server epoch for one client directory. Loaded only
+/// for scoped watch/send/applied/save paths; legacy fallback ignores it.
 ///
 /// Keyed clients store a keyed-BLAKE3 tag over the epoch so rollback toward an
 /// older epoch is rejected before any frame is accepted; unkeyed clients use
 /// the same strict bounded layout without a tag (unkeyed frames carry no
 /// authentication either). Missing files start at epoch `0`.
-struct ClientEpoch {
+pub(super) struct ClientEpoch {
     path: PathBuf,
     key: Option<ReplicationKey>,
     epoch: u64,
 }
 
 impl ClientEpoch {
-    fn load(directory: &Path, key: Option<&ReplicationKey>) -> Result<Self> {
+    pub(super) fn load(directory: &Path, key: Option<&ReplicationKey>) -> Result<Self> {
         let path = directory.join(EPOCH_FILE);
         let epoch = match std::fs::read(&path) {
             Ok(bytes) => parse_epoch_file(&bytes, key)
@@ -99,11 +128,11 @@ impl ClientEpoch {
         })
     }
 
-    fn epoch(&self) -> u64 {
+    pub(super) fn epoch(&self) -> u64 {
         self.epoch
     }
 
-    fn accept(&mut self, epoch: u64) -> Result<()> {
+    pub(super) fn accept(&mut self, epoch: u64) -> Result<()> {
         if epoch < self.epoch {
             return Err(format!(
                 "stale server epoch {epoch}; persisted client epoch is {}",
@@ -328,9 +357,6 @@ fn watch(
     if !(1..=36000).contains(&count) || interval_ms > 60_000 {
         return Err("invalid watch count or interval".into());
     }
-    if std::env::var_os(CLIENT_LEGACY_ENV).is_some_and(|value| value == "1") {
-        return watch_legacy(client, auth, watermark, count, interval_ms);
-    }
     let mut receiver = new_scoped_client()?;
     for i in 0..count {
         if i != 0 {
@@ -505,6 +531,123 @@ fn accept_applied_input(
     Ok((sequence, applied))
 }
 
+fn accept_scoped_input_ack(
+    reader: &mut impl Read,
+    expected_sequence: u64,
+    session_id: u64,
+    auth: Option<&ReplicationKey>,
+    watermark: Option<&mut PersistentWatermark>,
+    epoch_state: &mut ClientEpoch,
+) -> Result<u64> {
+    if expected_sequence == 0 {
+        return Err("input acknowledgement mismatch".into());
+    }
+    match auth {
+        Some(key) => {
+            let watermark =
+                watermark.ok_or("keyed input acknowledgement requires a replay watermark")?;
+            let (server_epoch, record) = read_scoped_record(
+                reader,
+                AuthenticatedRecordKind::ScopedInputAck,
+                session_id,
+                key,
+                MAX_SNAPSHOT_BYTES,
+            )?;
+            let (_, _, family) = scoped_record_scope(&record.prefix)?;
+            let accepted = authenticated_prefix_u64(family, 0)?;
+            if accepted != expected_sequence {
+                return Err("input acknowledgement mismatch".into());
+            }
+            let mut local = NonceWatermark::from_last(watermark.last());
+            local.accept_record(key, AuthenticatedRecordKind::ScopedInputAck, &record)?;
+            epoch_state.accept(server_epoch)?;
+            watermark.accept(local.last().ok_or("missing authenticated nonce")?)?;
+            Ok(accepted)
+        }
+        None => {
+            let mut header = [0u8; 5];
+            reader.read_exact(&mut header)?;
+            if header != SCOPED_SEQUENCED_INPUT_ACK_HEADER {
+                return Err("unexpected server reply".into());
+            }
+            let scope = ScopedCommandRequest::read(reader)?;
+            if scope.session_id != session_id || session_id == 0 {
+                return Err("replication session mismatch".into());
+            }
+            if scope.epoch == 0 {
+                return Err("invalid server epoch".into());
+            }
+            let mut accepted = [0u8; 8];
+            reader.read_exact(&mut accepted)?;
+            let accepted = u64::from_be_bytes(accepted);
+            if accepted != expected_sequence {
+                return Err("input acknowledgement mismatch".into());
+            }
+            epoch_state.accept(scope.epoch)?;
+            Ok(accepted)
+        }
+    }
+}
+
+fn accept_scoped_applied(
+    reader: &mut impl Read,
+    session_id: u64,
+    auth: Option<&ReplicationKey>,
+    watermark: Option<&mut PersistentWatermark>,
+    epoch_state: &mut ClientEpoch,
+) -> Result<(u64, u64)> {
+    match auth {
+        Some(key) => {
+            let watermark = watermark.ok_or("keyed applied input requires a replay watermark")?;
+            let (server_epoch, record) = read_scoped_record(
+                reader,
+                AuthenticatedRecordKind::ScopedAppliedInput,
+                session_id,
+                key,
+                MAX_SNAPSHOT_BYTES,
+            )?;
+            let (_, _, family) = scoped_record_scope(&record.prefix)?;
+            let sequence = authenticated_prefix_u64(family, 0)?;
+            let applied = authenticated_prefix_u64(family, 8)?;
+            if (sequence == 0) != (applied == 0) {
+                return Err("applied input acknowledgement mismatch".into());
+            }
+            let mut local = NonceWatermark::from_last(watermark.last());
+            local.accept_record(key, AuthenticatedRecordKind::ScopedAppliedInput, &record)?;
+            epoch_state.accept(server_epoch)?;
+            watermark.accept(local.last().ok_or("missing authenticated nonce")?)?;
+            Ok((sequence, applied))
+        }
+        None => {
+            let mut header = [0u8; 5];
+            reader.read_exact(&mut header)?;
+            if header != SCOPED_APPLIED_INPUT_REPLY_HEADER {
+                return Err("unexpected server reply".into());
+            }
+            let scope = ScopedCommandRequest::read(reader)?;
+            if scope.session_id != session_id || session_id == 0 {
+                return Err("replication session mismatch".into());
+            }
+            if scope.epoch == 0 {
+                return Err("invalid server epoch".into());
+            }
+            let mut numbers = [0u8; 16];
+            reader.read_exact(&mut numbers)?;
+            let sequence = u64::from_be_bytes(numbers[..8].try_into()?);
+            let applied = u64::from_be_bytes(numbers[8..].try_into()?);
+            if (sequence == 0) != (applied == 0) {
+                return Err("applied input acknowledgement mismatch".into());
+            }
+            epoch_state.accept(scope.epoch)?;
+            Ok((sequence, applied))
+        }
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "single CLI dispatch covers scoped and legacy watch/send/applied/save"
+)]
 pub(super) fn run(args: &[OsString]) -> Result<()> {
     let [address, name, directory, command, rest @ ..] = args else {
         return Err(USAGE.into());
@@ -518,53 +661,127 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
         )?),
         None => None,
     };
-    let mut epoch_state = ClientEpoch::load(Path::new(directory), auth.as_ref())?;
+    let legacy = legacy_mode();
     let result = match (text(command)?, rest) {
         ("watch", [count, interval]) => {
+            let count = text(count)?.parse()?;
+            let interval = text(interval)?.parse()?;
+            if legacy {
+                return watch_legacy(&client, auth.as_ref(), watermark.as_mut(), count, interval);
+            }
+            let mut epoch_state = ClientEpoch::load(Path::new(directory), auth.as_ref())?;
             return watch(
                 &client,
                 auth.as_ref(),
                 watermark.as_mut(),
                 &mut epoch_state,
-                text(count)?.parse()?,
-                text(interval)?.parse()?,
+                count,
+                interval,
             );
         }
         ("save", [destination]) => {
-            let mut stream = client.connect()?;
-            stream.write_all(&checkpoint::HEADER)?;
-            stream.flush()?;
-            checkpoint::receive(
-                &mut stream,
-                Path::new(destination),
-                auth.as_ref(),
-                watermark.as_mut(),
-            )?
+            if legacy {
+                let mut stream = client.connect()?;
+                stream.write_all(&checkpoint::HEADER)?;
+                stream.flush()?;
+                checkpoint::receive(
+                    &mut stream,
+                    Path::new(destination),
+                    auth.as_ref(),
+                    watermark.as_mut(),
+                )?
+            } else {
+                let mut epoch_state = ClientEpoch::load(Path::new(directory), auth.as_ref())?;
+                let mut stream = client.connect()?;
+                let session_id = new_scoped_session_id()?;
+                write_scoped_request(
+                    &mut stream,
+                    SCOPED_CHECKPOINT_REQUEST_HEADER,
+                    session_id,
+                    epoch_state.epoch(),
+                    &[],
+                )?;
+                stream.flush()?;
+                checkpoint::receive_scoped(
+                    &mut stream,
+                    Path::new(destination),
+                    auth.as_ref(),
+                    watermark.as_mut(),
+                    &mut epoch_state,
+                    session_id,
+                )?
+            }
         }
         ("send", [number, key]) => {
             let sequence: u64 = text(number)?.parse()?;
-            let mut request = [0; 9];
-            request[..8].copy_from_slice(&sequence.to_be_bytes());
-            request[8] = match text(key)? {
+            let key_byte = match text(key)? {
                 "left" => 0,
                 "right" => 1,
                 "jump" => 2,
                 _ => return Err(USAGE.into()),
             };
-            let mut stream = client.connect()?;
-            stream.write_all(&SEQUENCED_INPUT_HEADER)?;
-            stream.write_all(&request)?;
-            stream.flush()?;
-            accept_input_ack(&mut stream, sequence, auth.as_ref(), watermark.as_mut())?;
+            if legacy {
+                let mut stream = client.connect()?;
+                stream.write_all(&SEQUENCED_INPUT_HEADER)?;
+                stream.write_all(&sequence.to_be_bytes())?;
+                stream.write_all(&[key_byte])?;
+                stream.flush()?;
+                accept_input_ack(&mut stream, sequence, auth.as_ref(), watermark.as_mut())?;
+            } else {
+                let mut epoch_state = ClientEpoch::load(Path::new(directory), auth.as_ref())?;
+                let mut stream = client.connect()?;
+                let session_id = new_scoped_session_id()?;
+                let mut body = [0u8; 9];
+                body[..8].copy_from_slice(&sequence.to_be_bytes());
+                body[8] = key_byte;
+                write_scoped_request(
+                    &mut stream,
+                    SCOPED_SEQUENCED_INPUT_REQUEST_HEADER,
+                    session_id,
+                    epoch_state.epoch(),
+                    &body,
+                )?;
+                stream.flush()?;
+                accept_scoped_input_ack(
+                    &mut stream,
+                    sequence,
+                    session_id,
+                    auth.as_ref(),
+                    watermark.as_mut(),
+                    &mut epoch_state,
+                )?;
+            }
             serde_json::json!({"accepted":sequence})
         }
         ("applied", []) => {
-            let mut stream = client.connect()?;
-            stream.write_all(&APPLIED_INPUT_HEADER)?;
-            stream.flush()?;
-            let (sequence, applied) =
-                accept_applied_input(&mut stream, auth.as_ref(), watermark.as_mut())?;
-            serde_json::json!({"sequence":sequence,"applied":applied})
+            if legacy {
+                let mut stream = client.connect()?;
+                stream.write_all(&APPLIED_INPUT_HEADER)?;
+                stream.flush()?;
+                let (sequence, applied) =
+                    accept_applied_input(&mut stream, auth.as_ref(), watermark.as_mut())?;
+                serde_json::json!({"sequence":sequence,"applied":applied})
+            } else {
+                let mut epoch_state = ClientEpoch::load(Path::new(directory), auth.as_ref())?;
+                let mut stream = client.connect()?;
+                let session_id = new_scoped_session_id()?;
+                write_scoped_request(
+                    &mut stream,
+                    SCOPED_APPLIED_INPUT_REQUEST_HEADER,
+                    session_id,
+                    epoch_state.epoch(),
+                    &[],
+                )?;
+                stream.flush()?;
+                let (sequence, applied) = accept_scoped_applied(
+                    &mut stream,
+                    session_id,
+                    auth.as_ref(),
+                    watermark.as_mut(),
+                    &mut epoch_state,
+                )?;
+                serde_json::json!({"sequence":sequence,"applied":applied})
+            }
         }
         _ => return Err(USAGE.into()),
     };
@@ -578,8 +795,8 @@ mod tests {
     use std::io::Cursor;
     use voxy_scene::{
         AUTHENTICATED_APPLIED_INPUT_HEADER, AUTHENTICATED_HEADER, AUTHENTICATED_INPUT_ACK_HEADER,
-        ReplicationServer, SceneDocument, ScopedRequest, ScopedSnapshotReply, SnapshotBaseline,
-        TickSnapshot, write_authenticated_record,
+        ReplicationServer, SceneDocument, ScopedRecord, ScopedRequest, ScopedSnapshotReply,
+        SnapshotBaseline, TickSnapshot, write_authenticated_record, write_scoped_record,
     };
 
     fn server() -> ReplicationServer {
@@ -1407,5 +1624,330 @@ mod tests {
             ));
         }
         u64::from_be_bytes(epoch_bytes)
+    }
+
+    fn scoped_record_frame(
+        kind: AuthenticatedRecordKind,
+        session_id: u64,
+        epoch: u64,
+        family: &[u8],
+        payload: &[u8],
+        nonce: u64,
+        key: &ReplicationKey,
+    ) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        write_scoped_record(
+            &mut bytes,
+            ScopedRecord {
+                kind,
+                session_id,
+                epoch,
+                family_prefix: family,
+                payload,
+            },
+            nonce,
+            key,
+            MAX_SNAPSHOT_BYTES,
+        )
+        .unwrap();
+        bytes
+    }
+
+    fn unkeyed_scope_frame(header: [u8; 5], session_id: u64, epoch: u64, body: &[u8]) -> Vec<u8> {
+        let mut bytes = header.to_vec();
+        ScopedCommandRequest { session_id, epoch }
+            .write(&mut bytes)
+            .unwrap();
+        bytes.extend_from_slice(body);
+        bytes
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one test covers keyed/unkeyed scoped input acknowledgements, replay, session, epoch and tamper"
+    )]
+    fn scoped_input_ack_helpers_accept_and_reject_scope_epoch_replay_and_tamper() {
+        let key = key();
+        let dir = temp_client_dir("scoped-input-ack");
+        let mut epoch_state = ClientEpoch::load(&dir, Some(&key)).unwrap();
+        let watermark_path = dir.join("auth.watermark");
+        let mut watermark = PersistentWatermark::load(&watermark_path, &key).unwrap();
+        let accepted_family = 5u64.to_be_bytes();
+        let frame = scoped_record_frame(
+            AuthenticatedRecordKind::ScopedInputAck,
+            42,
+            9,
+            &accepted_family,
+            &[],
+            100,
+            &key,
+        );
+        assert_eq!(
+            accept_scoped_input_ack(
+                &mut frame.as_slice(),
+                5,
+                42,
+                Some(&key),
+                Some(&mut watermark),
+                &mut epoch_state,
+            )
+            .unwrap(),
+            5
+        );
+        assert_eq!(epoch_state.epoch(), 9);
+        assert_eq!(watermark.last(), Some(100));
+        let error = accept_scoped_input_ack(
+            &mut frame.as_slice(),
+            5,
+            42,
+            Some(&key),
+            Some(&mut watermark),
+            &mut epoch_state,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("replay"), "{error}");
+        assert_eq!(watermark.last(), Some(100));
+
+        let error = accept_scoped_input_ack(
+            &mut frame.as_slice(),
+            5,
+            43,
+            Some(&key),
+            Some(&mut watermark),
+            &mut epoch_state,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("session mismatch"), "{error}");
+
+        let mut tampered = frame.clone();
+        tampered[37] ^= 0x40;
+        let error = accept_scoped_input_ack(
+            &mut tampered.as_slice(),
+            5,
+            42,
+            Some(&key),
+            Some(&mut watermark),
+            &mut epoch_state,
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("authentication"),
+            "unexpected tamper error: {error}"
+        );
+        assert_eq!(watermark.last(), Some(100));
+
+        // A fresh higher-nonce old-epoch frame is rejected as stale before any
+        // persistent watermark advance.
+        epoch_state.accept(10).unwrap();
+        let stale = scoped_record_frame(
+            AuthenticatedRecordKind::ScopedInputAck,
+            42,
+            9,
+            &accepted_family,
+            &[],
+            101,
+            &key,
+        );
+        let error = accept_scoped_input_ack(
+            &mut stale.as_slice(),
+            5,
+            42,
+            Some(&key),
+            Some(&mut watermark),
+            &mut epoch_state,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("stale server epoch"), "{error}");
+        assert_eq!(watermark.last(), Some(100));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Unkeyed scoped acknowledgement.
+        let plain_dir = temp_client_dir("scoped-input-ack-plain");
+        let mut plain_epoch = ClientEpoch::load(&plain_dir, None).unwrap();
+        let plain = unkeyed_scope_frame(SCOPED_SEQUENCED_INPUT_ACK_HEADER, 42, 9, &accepted_family);
+        assert_eq!(
+            accept_scoped_input_ack(&mut plain.as_slice(), 5, 42, None, None, &mut plain_epoch,)
+                .unwrap(),
+            5
+        );
+        assert_eq!(plain_epoch.epoch(), 9);
+        let error =
+            accept_scoped_input_ack(&mut plain.as_slice(), 5, 43, None, None, &mut plain_epoch)
+                .unwrap_err();
+        assert!(error.to_string().contains("session mismatch"), "{error}");
+        plain_epoch.accept(10).unwrap();
+        let stale_plain =
+            unkeyed_scope_frame(SCOPED_SEQUENCED_INPUT_ACK_HEADER, 42, 9, &accepted_family);
+        let error = accept_scoped_input_ack(
+            &mut stale_plain.as_slice(),
+            5,
+            42,
+            None,
+            None,
+            &mut plain_epoch,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("stale server epoch"), "{error}");
+        let _ = std::fs::remove_dir_all(&plain_dir);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one test covers keyed/unkeyed scoped applied input, consistency, replay, session, epoch and tamper"
+    )]
+    fn scoped_applied_helpers_accept_and_reject_scope_epoch_replay_and_tamper() {
+        let key = key();
+        let dir = temp_client_dir("scoped-applied");
+        let mut epoch_state = ClientEpoch::load(&dir, Some(&key)).unwrap();
+        let watermark_path = dir.join("auth.watermark");
+        let mut watermark = PersistentWatermark::load(&watermark_path, &key).unwrap();
+        let mut family = [0u8; 16];
+        family[..8].copy_from_slice(&5u64.to_be_bytes());
+        family[8..].copy_from_slice(&40u64.to_be_bytes());
+        let frame = scoped_record_frame(
+            AuthenticatedRecordKind::ScopedAppliedInput,
+            42,
+            9,
+            &family,
+            &[],
+            100,
+            &key,
+        );
+        assert_eq!(
+            accept_scoped_applied(
+                &mut frame.as_slice(),
+                42,
+                Some(&key),
+                Some(&mut watermark),
+                &mut epoch_state,
+            )
+            .unwrap(),
+            (5, 40)
+        );
+        assert_eq!(epoch_state.epoch(), 9);
+        assert_eq!(watermark.last(), Some(100));
+        let error = accept_scoped_applied(
+            &mut frame.as_slice(),
+            42,
+            Some(&key),
+            Some(&mut watermark),
+            &mut epoch_state,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("replay"), "{error}");
+        let error = accept_scoped_applied(
+            &mut frame.as_slice(),
+            43,
+            Some(&key),
+            Some(&mut watermark),
+            &mut epoch_state,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("session mismatch"), "{error}");
+
+        let mut tampered = frame.clone();
+        tampered[37] ^= 0x40;
+        assert!(
+            accept_scoped_applied(
+                &mut tampered.as_slice(),
+                42,
+                Some(&key),
+                Some(&mut watermark),
+                &mut epoch_state,
+            )
+            .is_err()
+        );
+
+        let mut inconsistent = [0u8; 16];
+        inconsistent[..8].copy_from_slice(&5u64.to_be_bytes());
+        let inconsistent_frame = scoped_record_frame(
+            AuthenticatedRecordKind::ScopedAppliedInput,
+            42,
+            9,
+            &inconsistent,
+            &[],
+            101,
+            &key,
+        );
+        let error = accept_scoped_applied(
+            &mut inconsistent_frame.as_slice(),
+            42,
+            Some(&key),
+            Some(&mut watermark),
+            &mut epoch_state,
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("applied input acknowledgement mismatch"),
+            "{error}"
+        );
+        assert_eq!(watermark.last(), Some(100));
+
+        epoch_state.accept(10).unwrap();
+        let stale = scoped_record_frame(
+            AuthenticatedRecordKind::ScopedAppliedInput,
+            42,
+            9,
+            &family,
+            &[],
+            102,
+            &key,
+        );
+        let error = accept_scoped_applied(
+            &mut stale.as_slice(),
+            42,
+            Some(&key),
+            Some(&mut watermark),
+            &mut epoch_state,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("stale server epoch"), "{error}");
+        assert_eq!(watermark.last(), Some(100));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let plain_dir = temp_client_dir("scoped-applied-plain");
+        let mut plain_epoch = ClientEpoch::load(&plain_dir, None).unwrap();
+        let plain = unkeyed_scope_frame(SCOPED_APPLIED_INPUT_REPLY_HEADER, 42, 9, &family);
+        assert_eq!(
+            accept_scoped_applied(&mut plain.as_slice(), 42, None, None, &mut plain_epoch,)
+                .unwrap(),
+            (5, 40)
+        );
+        assert_eq!(plain_epoch.epoch(), 9);
+        let error = accept_scoped_applied(&mut plain.as_slice(), 43, None, None, &mut plain_epoch)
+            .unwrap_err();
+        assert!(error.to_string().contains("session mismatch"), "{error}");
+        let inconsistent_plain =
+            unkeyed_scope_frame(SCOPED_APPLIED_INPUT_REPLY_HEADER, 42, 9, &inconsistent);
+        let error = accept_scoped_applied(
+            &mut inconsistent_plain.as_slice(),
+            42,
+            None,
+            None,
+            &mut plain_epoch,
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("applied input acknowledgement mismatch"),
+            "{error}"
+        );
+        plain_epoch.accept(10).unwrap();
+        let stale_plain = unkeyed_scope_frame(SCOPED_APPLIED_INPUT_REPLY_HEADER, 42, 9, &family);
+        let error = accept_scoped_applied(
+            &mut stale_plain.as_slice(),
+            42,
+            None,
+            None,
+            &mut plain_epoch,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("stale server epoch"), "{error}");
+        let _ = std::fs::remove_dir_all(&plain_dir);
     }
 }

@@ -6,7 +6,9 @@ use std::sync::{Arc, mpsc};
 use std::time::Duration;
 use voxy_scene::{
     AuthenticatedRecordKind, NonceWatermark, PersistentWatermark, ReplicationKey,
-    authenticated_prefix_u64, read_authenticated_record, write_authenticated_record,
+    SCOPED_CHECKPOINT_REPLY_HEADER, ScopedRecord, authenticated_prefix_u64,
+    read_authenticated_record, read_scoped_record, scoped_record_scope, write_authenticated_record,
+    write_scoped_record,
 };
 
 pub(super) const HEADER: [u8; 5] = *b"VXSG\x01";
@@ -49,16 +51,21 @@ pub(super) fn answer_pending(
     }
 }
 
-pub(super) fn write_reply(
-    writer: &mut impl Write,
-    inbox: &mpsc::SyncSender<Request>,
-    auth: Option<&Auth>,
-) -> Result<()> {
+fn capture_reply(inbox: &mpsc::SyncSender<Request>) -> Result<Arc<Image>> {
     let (tx, rx) = mpsc::sync_channel(1);
     inbox
         .try_send(Request(tx))
         .map_err(|_| "checkpoint service busy")?;
     let image = rx.recv_timeout(Duration::from_secs(3))??;
+    Ok(image)
+}
+
+pub(super) fn write_reply(
+    writer: &mut impl Write,
+    inbox: &mpsc::SyncSender<Request>,
+    auth: Option<&Auth>,
+) -> Result<()> {
+    let image = capture_reply(inbox)?;
     write_frame(
         writer,
         image.tick,
@@ -67,6 +74,71 @@ pub(super) fn write_reply(
         auth,
         MAX_SNAPSHOT_BYTES,
     )
+}
+
+pub(super) fn write_scoped_reply(
+    writer: &mut impl Write,
+    inbox: &mpsc::SyncSender<Request>,
+    auth: Option<&Auth>,
+    session_id: u64,
+    epoch: u64,
+) -> Result<()> {
+    let image = capture_reply(inbox)?;
+    write_scoped_frame(
+        writer,
+        image.tick,
+        image.applied,
+        &image.bytes,
+        session_id,
+        epoch,
+        auth,
+        MAX_SNAPSHOT_BYTES,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "checkpoint wire fields mirror the scoped record prefix"
+)]
+fn write_scoped_frame(
+    writer: &mut impl Write,
+    tick: u64,
+    applied: (u64, u64),
+    bytes: &[u8],
+    session_id: u64,
+    epoch: u64,
+    auth: Option<&Auth>,
+    max_bytes: usize,
+) -> Result<()> {
+    if bytes.is_empty() {
+        return Err("invalid checkpoint length".into());
+    }
+    if let Some(auth) = auth {
+        let family = prefix(tick, applied);
+        write_scoped_record(
+            writer,
+            ScopedRecord {
+                kind: AuthenticatedRecordKind::ScopedCheckpoint,
+                session_id,
+                epoch,
+                family_prefix: &family,
+                payload: bytes,
+            },
+            auth.next_nonce()?,
+            &auth.key,
+            max_bytes,
+        )?;
+    } else {
+        writer.write_all(&SCOPED_CHECKPOINT_REPLY_HEADER)?;
+        writer.write_all(&session_id.to_be_bytes())?;
+        writer.write_all(&epoch.to_be_bytes())?;
+        for value in [tick, applied.0, applied.1] {
+            writer.write_all(&value.to_be_bytes())?;
+        }
+        writer.write_all(&u32::try_from(bytes.len())?.to_be_bytes())?;
+        writer.write_all(bytes)?;
+    }
+    Ok(())
 }
 
 fn prefix(tick: u64, applied: (u64, u64)) -> [u8; PREFIX_BYTES] {
@@ -215,6 +287,124 @@ pub(super) fn receive(
         serde_json::json!({"tick":tick,"sequence":sequence,"applied":applied,
         "blake3":blake3::hash(&reply.bytes).to_string(),"bytes":size,"scene":slot.scene_path}),
     )
+}
+
+#[cfg(feature = "remote-sessions")]
+fn finish_checkpoint(
+    path: &std::path::Path,
+    bytes: &[u8],
+    tick: u64,
+    sequence: u64,
+    applied: u64,
+) -> Result<serde_json::Value> {
+    let slot = voxy_player::desktop::save::Slot::<voxy_editor::EditorCamera>::decode(bytes)?;
+    if slot.ticks != tick || applied > tick || (sequence == 0) != (applied == 0) {
+        return Err("checkpoint tick and input acknowledgement disagree".into());
+    }
+    let size = bytes.len();
+    voxy_assets::save_atomic_new_file(path, bytes, MAX_SNAPSHOT_BYTES)?;
+    Ok(
+        serde_json::json!({"tick":tick,"sequence":sequence,"applied":applied,
+        "blake3":blake3::hash(bytes).to_string(),"bytes":size,"scene":slot.scene_path}),
+    )
+}
+
+#[cfg(feature = "remote-sessions")]
+pub(super) fn receive_scoped(
+    reader: &mut impl std::io::Read,
+    path: &std::path::Path,
+    auth: Option<&ReplicationKey>,
+    watermark: Option<&mut PersistentWatermark>,
+    epoch_state: &mut super::remote::ClientEpoch,
+    expected_session: u64,
+) -> Result<serde_json::Value> {
+    if expected_session == 0 {
+        return Err("invalid replication session id".into());
+    }
+    match auth {
+        Some(key) => {
+            let watermark =
+                watermark.ok_or("keyed checkpoint reply requires a replay watermark")?;
+            let (server_epoch, record) = read_scoped_record(
+                reader,
+                AuthenticatedRecordKind::ScopedCheckpoint,
+                expected_session,
+                key,
+                MAX_SNAPSHOT_BYTES,
+            )?;
+            if epoch_state.epoch() != 0 && server_epoch < epoch_state.epoch() {
+                return Err(format!(
+                    "stale server epoch {server_epoch}; persisted client epoch is {}",
+                    epoch_state.epoch()
+                )
+                .into());
+            }
+            let (_, _, family) = scoped_record_scope(&record.prefix)?;
+            let tick = authenticated_prefix_u64(family, 0)?;
+            let sequence = authenticated_prefix_u64(family, 8)?;
+            let applied = authenticated_prefix_u64(family, 16)?;
+            if record.payload.is_empty() {
+                return Err("invalid checkpoint length".into());
+            }
+            let mut local = NonceWatermark::from_last(watermark.last());
+            local.accept_record(key, AuthenticatedRecordKind::ScopedCheckpoint, &record)?;
+            // Validate slot/ticks before persisting epoch/watermark or writing.
+            let slot = voxy_player::desktop::save::Slot::<voxy_editor::EditorCamera>::decode(
+                &record.payload,
+            )?;
+            if slot.ticks != tick || applied > tick || (sequence == 0) != (applied == 0) {
+                return Err("checkpoint tick and input acknowledgement disagree".into());
+            }
+            epoch_state.accept(server_epoch)?;
+            watermark.accept(local.last().ok_or("missing authenticated nonce")?)?;
+            finish_checkpoint(path, &record.payload, tick, sequence, applied)
+        }
+        None => {
+            let mut header = [0; 5];
+            reader.read_exact(&mut header)?;
+            if header != SCOPED_CHECKPOINT_REPLY_HEADER {
+                return Err("unexpected scoped checkpoint reply header".into());
+            }
+            let mut number = || -> std::io::Result<u64> {
+                let mut bytes = [0; 8];
+                reader.read_exact(&mut bytes)?;
+                Ok(u64::from_be_bytes(bytes))
+            };
+            let session = number()?;
+            let server_epoch = number()?;
+            let tick = number()?;
+            let sequence = number()?;
+            let applied = number()?;
+            if session != expected_session {
+                return Err("replication session mismatch".into());
+            }
+            if server_epoch == 0 {
+                return Err("invalid server epoch".into());
+            }
+            if epoch_state.epoch() != 0 && server_epoch < epoch_state.epoch() {
+                return Err(format!(
+                    "stale server epoch {server_epoch}; persisted client epoch is {}",
+                    epoch_state.epoch()
+                )
+                .into());
+            }
+            let mut len = [0; 4];
+            reader.read_exact(&mut len)?;
+            let size = u32::from_be_bytes(len) as usize;
+            if size == 0 || size > MAX_SNAPSHOT_BYTES {
+                return Err("invalid checkpoint length".into());
+            }
+            let mut bytes = vec![0u8; size];
+            reader.read_exact(&mut bytes)?;
+            let slot =
+                voxy_player::desktop::save::Slot::<voxy_editor::EditorCamera>::decode(&bytes)?;
+            if slot.ticks != tick || applied > tick || (sequence == 0) != (applied == 0) {
+                return Err("checkpoint tick and input acknowledgement disagree".into());
+            }
+            epoch_state.accept(server_epoch)?;
+            finish_checkpoint(path, &bytes, tick, sequence, applied)
+        }
+    }
 }
 
 #[cfg(all(test, feature = "remote-sessions"))]
@@ -513,5 +703,297 @@ mod tests {
         let reply = read_verified_reply(&mut legacy.as_slice(), None, None).unwrap();
         assert_eq!(reply.nonce, None);
         cleanup_watermark(&path);
+    }
+}
+
+#[cfg(all(test, feature = "remote-sessions"))]
+mod scoped_checkpoint_tests {
+    use super::*;
+    use voxy_scene::SCOPED_AUTHENTICATED_CHECKPOINT_HEADER;
+
+    fn key() -> ReplicationKey {
+        ReplicationKey::from_bytes([0x7a; 32])
+    }
+
+    fn legacy_frame(tick: u64, applied: (u64, u64), payload: &[u8]) -> Vec<u8> {
+        let mut bytes = Vec::new();
+        write_frame(&mut bytes, tick, applied, payload, None, MAX_SNAPSHOT_BYTES).unwrap();
+        bytes
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one table-driven test covers scoped checkpoint framing, scope/tamper and legacy exclusion"
+    )]
+    fn scoped_checkpoint_records_roundtrip_and_reject_scope_tamper_and_legacy() {
+        let key = key();
+        let other = ReplicationKey::from_bytes([0x7b; 32]);
+        let auth = Auth::new(key.clone());
+        let payload = b"slot-payload-bytes";
+        let mut frame = Vec::new();
+        write_scoped_frame(
+            &mut frame,
+            7,
+            (2, 6),
+            payload,
+            42,
+            9,
+            Some(&auth),
+            MAX_SNAPSHOT_BYTES,
+        )
+        .unwrap();
+        assert!(frame.starts_with(&SCOPED_AUTHENTICATED_CHECKPOINT_HEADER));
+        let (epoch, record) = read_scoped_record(
+            &mut frame.as_slice(),
+            AuthenticatedRecordKind::ScopedCheckpoint,
+            42,
+            &key,
+            frame.len(),
+        )
+        .unwrap();
+        assert_eq!(epoch, 9);
+        assert_eq!(record.prefix.len(), 40);
+        let (session, record_epoch, family) = scoped_record_scope(&record.prefix).unwrap();
+        assert_eq!((session, record_epoch), (42, 9));
+        assert_eq!(authenticated_prefix_u64(family, 0).unwrap(), 7);
+        assert_eq!(authenticated_prefix_u64(family, 8).unwrap(), 2);
+        assert_eq!(authenticated_prefix_u64(family, 16).unwrap(), 6);
+        assert_eq!(record.payload, payload);
+        let mut watermark = NonceWatermark::new();
+        watermark
+            .accept_record(&key, AuthenticatedRecordKind::ScopedCheckpoint, &record)
+            .unwrap();
+        assert!(
+            watermark
+                .accept_record(&key, AuthenticatedRecordKind::ScopedCheckpoint, &record)
+                .unwrap_err()
+                .to_string()
+                .contains("replay")
+        );
+        for (offset, label) in [
+            (0, "header"),
+            (5, "session"),
+            (13, "epoch"),
+            (21, "tick"),
+            (29, "sequence"),
+            (37, "applied"),
+            (45, "nonce"),
+            (53, "tag"),
+            (89, "payload"),
+        ] {
+            let mut tampered = frame.clone();
+            tampered[offset] ^= 0x40;
+            assert!(
+                read_scoped_record(
+                    &mut tampered.as_slice(),
+                    AuthenticatedRecordKind::ScopedCheckpoint,
+                    42,
+                    &key,
+                    tampered.len(),
+                )
+                .is_err(),
+                "{label} tamper accepted"
+            );
+        }
+        assert!(
+            read_scoped_record(
+                &mut frame.as_slice(),
+                AuthenticatedRecordKind::ScopedCheckpoint,
+                42,
+                &other,
+                frame.len(),
+            )
+            .is_err()
+        );
+
+        let mut unkeyed = Vec::new();
+        write_scoped_frame(
+            &mut unkeyed,
+            7,
+            (2, 6),
+            payload,
+            42,
+            9,
+            None,
+            MAX_SNAPSHOT_BYTES,
+        )
+        .unwrap();
+        assert!(unkeyed.starts_with(&SCOPED_CHECKPOINT_REPLY_HEADER));
+        assert_eq!(unkeyed.len(), 5 + 16 + 24 + 4 + payload.len());
+        assert_eq!(&unkeyed[5..13], &42u64.to_be_bytes());
+        assert_eq!(&unkeyed[13..21], &9u64.to_be_bytes());
+        assert_eq!(&unkeyed[21..29], &7u64.to_be_bytes());
+        assert_eq!(&unkeyed[29..37], &2u64.to_be_bytes());
+        assert_eq!(&unkeyed[37..45], &6u64.to_be_bytes());
+        assert_eq!(&unkeyed[45..49], &(payload.len() as u32).to_be_bytes());
+        assert_eq!(&unkeyed[49..], payload);
+
+        // Legacy and scoped frames are mutually exclusive.
+        let legacy = legacy_frame(7, (2, 6), payload);
+        assert!(
+            read_scoped_record(
+                &mut legacy.as_slice(),
+                AuthenticatedRecordKind::ScopedCheckpoint,
+                42,
+                &key,
+                legacy.len(),
+            )
+            .is_err()
+        );
+        let mut legacy_keyed = Vec::new();
+        write_authenticated_record(
+            &mut legacy_keyed,
+            AuthenticatedRecordKind::Checkpoint,
+            &prefix(7, (2, 6)),
+            1,
+            payload,
+            &key,
+            MAX_SNAPSHOT_BYTES,
+        )
+        .unwrap();
+        assert!(
+            read_scoped_record(
+                &mut legacy_keyed.as_slice(),
+                AuthenticatedRecordKind::ScopedCheckpoint,
+                42,
+                &key,
+                legacy_keyed.len(),
+            )
+            .is_err()
+        );
+        assert!(
+            read_authenticated_record(
+                &mut frame.as_slice(),
+                AuthenticatedRecordKind::Checkpoint,
+                frame.len(),
+            )
+            .is_err()
+        );
+    }
+
+    fn temp_scoped_dir(name: &str) -> std::path::PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+            "voxy-checkpoint-scoped-{}-{unique}-{name}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&path).unwrap();
+        path
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one test covers keyed/unkeyed scoped checkpoint rejection, stale epoch and slot non-creation"
+    )]
+    fn scoped_checkpoint_receive_rejects_wrong_session_stale_epoch_tamper_and_legacy() {
+        let key = key();
+        let auth = Auth::new(key.clone());
+        let dir = temp_scoped_dir("keyed");
+        let slot = dir.join("slot.save");
+        let watermark_path = dir.join("auth.watermark");
+        let mut watermark = PersistentWatermark::load(&watermark_path, &key).unwrap();
+        let mut epoch_state = crate::remote::ClientEpoch::load(&dir, Some(&key)).unwrap();
+        let mut frame = Vec::new();
+        write_scoped_frame(
+            &mut frame,
+            7,
+            (2, 6),
+            b"slot-payload",
+            42,
+            9,
+            Some(&auth),
+            MAX_SNAPSHOT_BYTES,
+        )
+        .unwrap();
+
+        let error = receive_scoped(
+            &mut frame.as_slice(),
+            &slot,
+            Some(&key),
+            Some(&mut watermark),
+            &mut epoch_state,
+            43,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("session mismatch"), "{error}");
+        assert!(!slot.exists());
+
+        let mut tampered = frame.clone();
+        tampered[53] ^= 0x40;
+        assert!(
+            receive_scoped(
+                &mut tampered.as_slice(),
+                &slot,
+                Some(&key),
+                Some(&mut watermark),
+                &mut epoch_state,
+                42,
+            )
+            .is_err()
+        );
+        assert!(!slot.exists());
+
+        epoch_state.accept(10).unwrap();
+        let error = receive_scoped(
+            &mut frame.as_slice(),
+            &slot,
+            Some(&key),
+            Some(&mut watermark),
+            &mut epoch_state,
+            42,
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("stale server epoch"),
+            "unexpected stale error: {error}"
+        );
+        assert!(!slot.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Unkeyed wrong-session/stale-epoch replies are rejected before slot decode.
+        let plain_dir = temp_scoped_dir("plain");
+        let plain_slot = plain_dir.join("slot.save");
+        let mut plain_epoch = crate::remote::ClientEpoch::load(&plain_dir, None).unwrap();
+        plain_epoch.accept(10).unwrap();
+        let mut unkeyed = Vec::new();
+        write_scoped_frame(
+            &mut unkeyed,
+            7,
+            (2, 6),
+            b"slot-payload",
+            42,
+            9,
+            None,
+            MAX_SNAPSHOT_BYTES,
+        )
+        .unwrap();
+        let error = receive_scoped(
+            &mut unkeyed.as_slice(),
+            &plain_slot,
+            None,
+            None,
+            &mut plain_epoch,
+            43,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("session mismatch"), "{error}");
+        let error = receive_scoped(
+            &mut unkeyed.as_slice(),
+            &plain_slot,
+            None,
+            None,
+            &mut plain_epoch,
+            42,
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("stale server epoch"),
+            "unexpected unkeyed stale error: {error}"
+        );
+        assert!(!plain_slot.exists());
+        let _ = std::fs::remove_dir_all(&plain_dir);
     }
 }

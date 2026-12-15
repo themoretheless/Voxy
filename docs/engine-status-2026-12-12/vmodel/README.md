@@ -152,8 +152,8 @@ Tooling:
   /tmp/voxy-wasm-bindgen-0.2.127`.
 - Final `web/pkg` rebuilt from the current tree with
   `VOXY_WEB_PROFILE=dev VOXY_WASM_BINDGEN=/tmp/voxy-wasm-bindgen-0.2.127/bin/wasm-bindgen web/build.sh`:
-  - `web/pkg/voxy_web_bg.wasm`: 40,190,631 B, SHA-256
-    `e4c67358b8ca3c880eb0032af70da7b8d958b0a715c56a304b6190cd7b5a1b00`
+  - `web/pkg/voxy_web_bg.wasm`: 40,456,130 B, SHA-256
+    `efa79adcf90936b42f60ab67dcfe34e3a7a108c37f0fc73d8fb2aedf1dbd42b6`
   - `web/pkg/voxy_web.js`: 168,646 B, SHA-256
     `37e2598808744628c3654ec96ba9c37e7f9f39ecfde96642dfcea9d492e29463`
 - Chromium: `Google Chrome Canary.app` (`Chrome/161.0.8218.0`) and

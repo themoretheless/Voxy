@@ -9,6 +9,7 @@ struct TerrainPreparation {
     archived: BTreeMap<ChunkPos, voxy_world::ChunkRevision>,
     meshes: BTreeMap<ChunkPos, BootstrapChunk>,
     content: TerrainContent,
+    far_lod: Option<voxy_runtime::FarLodWindow>,
     source_revisions: BTreeMap<ChunkPos, voxy_world::ChunkRevision>,
     world: voxy_world::World,
     evicted_count: usize,
@@ -20,8 +21,16 @@ struct TerrainRequest {
     requested: Instant,
     center: ChunkPos,
     radius: i32,
+    far_lod: Option<FarLodBuild>,
     cancel: voxy_core::CancelToken,
     existing: BTreeMap<ChunkPos, BootstrapChunk>,
+}
+
+/// Far-LOD configuration plus the cross-window mesh cache shared with the worker.
+#[derive(Clone, Debug)]
+struct FarLodBuild {
+    config: voxy_runtime::FarLodConfig,
+    cache: Arc<std::sync::Mutex<voxy_runtime::FarLodCache>>,
 }
 
 impl TerrainPreparation {
@@ -37,6 +46,7 @@ impl TerrainPreparation {
             requested,
             center,
             radius,
+            far_lod,
             cancel,
             existing,
         } = request;
@@ -57,22 +67,31 @@ impl TerrainPreparation {
         Self::derive(
             world,
             archive,
+            source,
+            far_lod.as_ref(),
             (generated, retained),
-            (center, cancel, existing),
+            (center, radius, cancel, existing),
             water,
             plants,
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "terrain derivation carries request, cancellation, far-LOD and reuse inputs"
+    )]
     fn derive(
         world: &World,
         archive: &voxy_runtime::TerrainArchive,
+        source: &voxy_runtime::BootstrapTerrainSource,
+        far_lod: Option<&FarLodBuild>,
         (generated, retained): (
             voxy_runtime::GeneratedTerrainWindow,
             BTreeMap<ChunkPos, voxy_world::ChunkSnapshot>,
         ),
-        (center, cancel, existing): (
+        (center, near_radius, cancel, existing): (
             ChunkPos,
+            i32,
             voxy_core::CancelToken,
             BTreeMap<ChunkPos, BootstrapChunk>,
         ),
@@ -101,13 +120,49 @@ impl TerrainPreparation {
             chunks: prepared.chunks,
         };
         let archived_at = Instant::now();
+        let content_started = Instant::now();
         let mut content = TerrainContent::prepare(&scene, water, plants)?;
+        let content_time = content_started.elapsed();
+        let far_started = Instant::now();
+        let far_lod = match far_lod {
+            Some(build) => {
+                let mut cache = build.cache.lock().map_err(|_| "far LOD cache poisoned")?;
+                Some(
+                    voxy_runtime::build_far_lod_window_with_cache(
+                        source,
+                        &scene.world,
+                        center,
+                        near_radius,
+                        &build.config,
+                        &mut cache,
+                        &cancel,
+                    )
+                    .map_err(|error| error.to_string())?,
+                )
+            }
+            None => None,
+        };
+        let far_build_time = far_started.elapsed();
+        if cancel.is_cancelled() {
+            return Err("terrain preparation cancelled".into());
+        }
+        let far_metrics = far_lod.as_ref().map(|window| window.metrics);
         println!(
-            "Voxy terrain window prepared: center={center:?} reused={} mesh_ms={:.3} archive_ms={:.3} content_ms={:.3}",
+            "Voxy terrain window prepared: center={center:?} reused={} mesh_ms={:.3} archive_ms={:.3} content_ms={:.3} far_build_ms={:.3} far_macros={} far_quads={} cache_hits={} cache_misses={} cache_evictions={} cache_entries={} cache_bytes={} cache_volume_entries={} cache_volume_bytes={}",
             prepared.reused_chunks,
             derived.duration_since(generated_at).as_secs_f64() * 1000.,
             archived_at.duration_since(derived).as_secs_f64() * 1000.,
-            archived_at.elapsed().as_secs_f64() * 1000.,
+            content_time.as_secs_f64() * 1000.,
+            far_build_time.as_secs_f64() * 1000.,
+            far_metrics.map_or(0, |metrics| metrics.macro_chunks),
+            far_metrics.map_or(0, |metrics| metrics.quads),
+            far_metrics.map_or(0, |metrics| metrics.cache_hits),
+            far_metrics.map_or(0, |metrics| metrics.cache_misses),
+            far_metrics.map_or(0, |metrics| metrics.cache_evictions),
+            far_metrics.map_or(0, |metrics| metrics.cache_entries),
+            far_metrics.map_or(0, |metrics| metrics.cache_bytes),
+            far_metrics.map_or(0, |metrics| metrics.cache_volume_entries),
+            far_metrics.map_or(0, |metrics| metrics.cache_volume_bytes),
         );
         let meshes: BTreeMap<_, _> = scene
             .chunks
@@ -126,6 +181,7 @@ impl TerrainPreparation {
             archived,
             meshes,
             content,
+            far_lod,
             source_revisions: world
                 .resident_chunk_positions()
                 .filter_map(|pos| world.chunk(pos).map(|chunk| (pos, chunk.revision)))
@@ -210,10 +266,12 @@ impl VoxyApp {
             }
             let archive = Arc::clone(self.terrain_archive.as_ref().expect("terrain archive"));
             let cancel = voxy_core::CancelToken::new();
+            let far_lod = self.far_lod_build()?;
             let request = TerrainRequest {
                 requested,
                 center,
                 radius: self.terrain_radius,
+                far_lod,
                 cancel: cancel.clone(),
                 existing: self.terrain_meshes_for(center),
             };
@@ -307,6 +365,7 @@ impl VoxyApp {
                 prepared,
                 derivation_started.elapsed(),
                 background.content,
+                background.far_lod,
                 &background.archived,
             )?;
         } else {
@@ -330,6 +389,7 @@ impl VoxyApp {
                 prepared,
                 background.derivation,
                 background.content,
+                background.far_lod,
                 &background.archived,
             )?;
         }
@@ -352,6 +412,13 @@ impl VoxyApp {
         let world = world.clone();
         let archive = Arc::clone(self.terrain_archive.as_ref().expect("terrain archive"));
         let plants = self.native_plants.clone();
+        let source = Arc::clone(
+            self.terrain_source
+                .as_ref()
+                .ok_or("terrain source unavailable")?,
+        );
+        let far_lod = self.far_lod_build()?;
+        let near_radius = self.terrain_radius;
         let worker_cancel = cancel.clone();
         println!("Voxy terrain window refreshing: center={center:?}");
         let worker = std::thread::Builder::new()
@@ -360,8 +427,10 @@ impl VoxyApp {
                 TerrainPreparation::derive(
                     &world,
                     &archive,
+                    &source,
+                    far_lod.as_ref(),
                     (background.generated, background.retained),
-                    (center, worker_cancel, background.meshes),
+                    (center, near_radius, worker_cancel, background.meshes),
                     water,
                     plants.as_ref(),
                 )
@@ -389,6 +458,22 @@ impl VoxyApp {
             .collect()
     }
 
+    fn far_lod_build(&self) -> Result<Option<FarLodBuild>, String> {
+        match (&self.far_lod, &self.far_lod_cache) {
+            (Some(config), Some(cache)) => Ok(Some(FarLodBuild {
+                config: config.clone(),
+                cache: Arc::clone(cache),
+            })),
+            (Some(_), None) => Err("far LOD cache unavailable".into()),
+            (None, _) => Ok(None),
+        }
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "publication keeps staging, upload, far-LOD metrics and state transitions atomic"
+    )]
     fn publish_terrain_window(
         &mut self,
         center: ChunkPos,
@@ -396,6 +481,7 @@ impl VoxyApp {
         prepared: voxy_runtime::PreparedTerrainWindow,
         derivation: Duration,
         background_content: TerrainContent,
+        far_lod: Option<voxy_runtime::FarLodWindow>,
         archived: &BTreeMap<ChunkPos, voxy_world::ChunkRevision>,
     ) -> Result<(), String> {
         let renderer = self
@@ -410,6 +496,12 @@ impl VoxyApp {
             world: prepared.world,
             chunks: prepared.chunks,
         };
+        let near_chunks = scene.chunks.len();
+        let near_quads: usize = scene
+            .chunks
+            .iter()
+            .map(|chunk| chunk.mesh.quad_count())
+            .sum();
         let content_started = Instant::now();
         // Reused mesh stamps cover the center, support and vertical trunk inputs.
         let content_reused = prepared.reused_chunks == scene.chunks.len();
@@ -446,6 +538,50 @@ impl VoxyApp {
         }
         .map_err(|error| error.to_string())?;
         let upload_time = upload_started.elapsed();
+        let far_started = Instant::now();
+        match far_lod {
+            Some(window) => {
+                let uploads = window
+                    .chunks
+                    .iter()
+                    .map(|chunk| (chunk.pos, &chunk.mesh))
+                    .collect::<Vec<_>>();
+                renderer
+                    .upload_far_lod(&uploads, self.camera_anchor)
+                    .map_err(|error| error.to_string())?;
+                println!(
+                    "Voxy far LOD: layers={} macro_candidates={} macro_chunks={} quads={} opaque={} cutout={} translucent={} elided={} generated_source_chunks={} resident_source_chunks={} masked_source_chunks={} cache_hits={} cache_misses={} cache_evictions={} cache_entries={} cache_bytes={} cache_volume_entries={} cache_volume_bytes={}",
+                    window.config.layers.len(),
+                    window.metrics.macro_candidates,
+                    window.metrics.macro_chunks,
+                    window.metrics.quads,
+                    window.metrics.opaque_quads,
+                    window.metrics.cutout_quads,
+                    window.metrics.translucent_quads,
+                    window.metrics.elided_macro_chunks,
+                    window.metrics.source_chunks_generated,
+                    window.metrics.source_chunks_resident,
+                    window.metrics.source_chunks_masked,
+                    window.metrics.cache_hits,
+                    window.metrics.cache_misses,
+                    window.metrics.cache_evictions,
+                    window.metrics.cache_entries,
+                    window.metrics.cache_bytes,
+                    window.metrics.cache_volume_entries,
+                    window.metrics.cache_volume_bytes,
+                );
+                self.far_lod_chunks = window.metrics.macro_chunks;
+                self.far_lod_quads = window.metrics.quads;
+                self.far_lod_metrics = Some(window.metrics);
+            }
+            None => {
+                renderer.clear_far_lod();
+                self.far_lod_chunks = 0;
+                self.far_lod_quads = 0;
+                self.far_lod_metrics = None;
+            }
+        }
+        let far_time = far_started.elapsed();
 
         self.native_plants = content.plants;
         self.archived_terrain += prepared.evicted.len();
@@ -470,13 +606,17 @@ impl VoxyApp {
             self.profile_terrain_transitions += 1;
         }
         println!(
-            "Voxy terrain window published: center={center:?} visible={} retained={} reused={} derive_ms={:.3} content_reused={content_reused} content_ms={:.3} upload_ms={:.3}",
-            self.derived_chunks.len(),
+            "Voxy terrain window published: center={center:?} visible={} near_quads={} far_chunks={} far_quads={} retained={} reused={} derive_ms={:.3} content_reused={content_reused} content_ms={:.3} upload_ms={:.3} far_upload_ms={:.3}",
+            near_chunks,
+            near_quads,
+            self.far_lod_chunks,
+            self.far_lod_quads,
             self.archived_terrain,
             prepared.reused_chunks,
             derivation.as_secs_f64() * 1000.,
             content_time.as_secs_f64() * 1000.,
             upload_time.as_secs_f64() * 1000.,
+            far_time.as_secs_f64() * 1000.,
         );
         Ok(())
     }

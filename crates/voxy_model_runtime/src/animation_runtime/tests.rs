@@ -460,6 +460,7 @@ fn retarget_source_clock_produces_target_palette_and_failure_keeps_accepted_fram
             translation_basis: glam::Quat::from_rotation_z(std::f32::consts::FRAC_PI_2).to_array(),
             translation_scale: 2.,
         }],
+        morphs: Vec::new(),
     };
     scene.insert_component(owner, profile.clone()).unwrap();
     scene
@@ -609,6 +610,7 @@ fn partial_retarget_child_animation_keeps_unmapped_root_and_rejects_motion_atomi
                     translation_basis: glam::Quat::IDENTITY.to_array(),
                     translation_scale: 2.,
                 }],
+                morphs: Vec::new(),
             },
         )
         .unwrap();
@@ -1979,6 +1981,7 @@ fn retarget_accepted_reference_uses_source_axes_bind_parents_and_rolls_back() {
                     translation_basis: [0., 0., h, h],
                     translation_scale: 2.,
                 }],
+                morphs: Vec::new(),
             },
         )
         .unwrap();
@@ -2618,6 +2621,7 @@ fn complete_animation_owner_checkpoint_restores_mixed_queues_retarget_and_inacti
                         translation_basis: [0., 0., 0., 1.],
                         translation_scale: 1.,
                     }],
+                    morphs: Vec::new(),
                 },
             )
             .unwrap();

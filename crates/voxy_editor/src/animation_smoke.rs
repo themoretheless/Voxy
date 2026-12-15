@@ -1005,6 +1005,7 @@ impl App {
                                 translation_scale: 1.,
                             })
                             .collect(),
+                            morphs: Vec::new(),
                         },
                     )?;
                 }

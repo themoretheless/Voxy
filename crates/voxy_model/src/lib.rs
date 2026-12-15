@@ -2,7 +2,8 @@
 //! knows both `voxy_render` and `voxy_animation`. No filesystem or network access is performed.
 mod retarget_profile;
 pub use retarget_profile::{
-    ModelRetarget, RetargetJointProfile, retarget_parent_basis, validate_retarget_motion_parents,
+    MAX_MORPH_MAPPINGS, ModelRetarget, MorphRetargetProfile, RetargetJointProfile,
+    retarget_parent_basis, validate_retarget_motion_parents,
 };
 mod animation_graph;
 pub use animation_graph::{

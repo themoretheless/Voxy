@@ -419,8 +419,12 @@ pub(super) fn node_weights(node: &gltf::Node<'_>) -> Result<Vec<f32>, ModelError
     Ok(weights)
 }
 
-fn weight_name(node: usize, weight: usize) -> String {
+pub(crate) fn morph_weight_property_name(node: usize, weight: usize) -> String {
     format!("node{node}.weight{weight}")
+}
+
+fn weight_name(node: usize, weight: usize) -> String {
+    morph_weight_property_name(node, weight)
 }
 
 pub(super) fn import_weight_tracks(
@@ -830,6 +834,19 @@ impl super::ModelAsset {
         &self.morph.clips
     }
 
+    /// Complete imported morph weight property schema, including mesh nodes
+    /// outside the selected scene. Frame validation requires exactly this
+    /// property set on every morph-capable frame.
+    #[must_use]
+    pub fn morph_property_schema(&self) -> Vec<std::sync::Arc<str>> {
+        self.morph
+            .defaults
+            .entries()
+            .iter()
+            .map(|(name, _)| std::sync::Arc::clone(name))
+            .collect()
+    }
+
     /// Create the existing skeletal Animator with this asset's immutable weight
     /// curves/defaults bound to exact source clip identities. No second clock.
     /// # Errors
@@ -886,8 +903,10 @@ impl super::ModelAsset {
             .collect())
     }
 
-    /// Enumerate distinct imported morph source nodes, their authored names and
-    /// initial weights. Primitive expansion does not duplicate node entries.
+    /// Enumerate distinct active imported morph source nodes, their authored
+    /// names and initial weights. Unreferenced mesh nodes remain in
+    /// [`Self::morph_property_schema`] but are not active morph owners.
+    /// Primitive expansion does not duplicate node entries.
     #[must_use]
     pub fn morph_nodes(&self) -> Vec<MorphNode> {
         let mut nodes = std::collections::BTreeMap::new();

@@ -1167,7 +1167,9 @@ pub(crate) fn fields(object: &SceneObject) -> Result<Vec<ComponentField>, &'stat
         }
         // Keep the marker list editable even when empty. Replacing the whole
         // list uses the existing atomic component codec/history transaction.
-        if schema == "editor.model-animation.v1" && (path == "/events" || path == "/morph_weights")
+        if (schema == "editor.model-animation.v1"
+            && (path == "/events" || path == "/morph_weights"))
+            || (schema == "editor.model-retarget.v1" && path == "/morphs")
         {
             out.push(ComponentField {
                 schema: schema.into(),
