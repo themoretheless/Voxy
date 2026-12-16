@@ -2,6 +2,19 @@
 use super::*;
 use voxy_world::VoxelView;
 
+/// Initial terrain-window center for the startup scene anchor.
+///
+/// Streaming terrain and the far-LOD edit-refresh path both address the last published
+/// window by `terrain_center`; without `--stream-terrain` the far layer still needs the
+/// anchor at startup so refreshes target the same origin as the startup far build.
+pub(super) fn initial_terrain_center(
+    scene_anchor: ChunkPos,
+    stream_terrain: bool,
+    far_lod: bool,
+) -> Option<ChunkPos> {
+    (stream_terrain || far_lod).then_some(scene_anchor)
+}
+
 #[derive(Debug)]
 struct TerrainPreparation {
     generated: voxy_runtime::GeneratedTerrainWindow,
@@ -469,6 +482,74 @@ impl VoxyApp {
         }
     }
 
+    /// Refreshes the resident far layer after edits when affected chunks reached far
+    /// volumes, reusing the shared cache so only edited macros and their same-LOD
+    /// neighbors are rebuilt and uploaded, without re-deriving the near window.
+    pub(super) fn refresh_far_lod_after_edits(&mut self) -> Result<(), String> {
+        if !self.far_lod_dirty {
+            return Ok(());
+        }
+        if self.pending_terrain.is_some() {
+            return Ok(());
+        }
+        let center = self.terrain_center;
+        let near_radius = self.terrain_radius;
+        let cancel = voxy_core::CancelToken::new();
+        let window = {
+            let source = self
+                .far_lod_source
+                .as_ref()
+                .or(self.terrain_source.as_ref());
+            let (Some(config), Some(cache), Some(source), Some(world)) =
+                (&self.far_lod, &self.far_lod_cache, source, &self.world)
+            else {
+                self.far_lod_dirty = false;
+                return Ok(());
+            };
+            let mut cache = cache.lock().map_err(|_| "far LOD cache poisoned")?;
+            voxy_runtime::refresh_far_lod_after_edits(
+                source,
+                world,
+                center,
+                near_radius,
+                config,
+                &mut cache,
+                &cancel,
+            )
+            .map_err(|error| error.to_string())?
+        };
+        self.far_lod_dirty = false;
+        let fingerprint = window.fingerprint();
+        if self.far_lod_fingerprint == Some(fingerprint) {
+            return Ok(());
+        }
+        let uploads = window
+            .chunks
+            .iter()
+            .map(|chunk| (chunk.pos, &chunk.mesh))
+            .collect::<Vec<_>>();
+        let renderer = self
+            .renderer
+            .as_mut()
+            .ok_or("terrain renderer unavailable")?;
+        renderer
+            .upload_far_lod(&uploads, self.camera_anchor)
+            .map_err(|error| error.to_string())?;
+        println!(
+            "Voxy far LOD edit refresh: center={center:?} macro_chunks={} quads={} cache_hits={} cache_misses={} cache_volume_entries={}",
+            window.metrics.macro_chunks,
+            window.metrics.quads,
+            window.metrics.cache_hits,
+            window.metrics.cache_misses,
+            window.metrics.cache_volume_entries,
+        );
+        self.far_lod_chunks = window.metrics.macro_chunks;
+        self.far_lod_quads = window.metrics.quads;
+        self.far_lod_metrics = Some(window.metrics);
+        self.far_lod_fingerprint = Some(fingerprint);
+        Ok(())
+    }
+
     #[expect(
         clippy::too_many_arguments,
         clippy::too_many_lines,
@@ -541,6 +622,7 @@ impl VoxyApp {
         let far_started = Instant::now();
         match far_lod {
             Some(window) => {
+                let fingerprint = window.fingerprint();
                 let uploads = window
                     .chunks
                     .iter()
@@ -573,12 +655,16 @@ impl VoxyApp {
                 self.far_lod_chunks = window.metrics.macro_chunks;
                 self.far_lod_quads = window.metrics.quads;
                 self.far_lod_metrics = Some(window.metrics);
+                self.far_lod_fingerprint = Some(fingerprint);
+                self.far_lod_dirty = false;
             }
             None => {
                 renderer.clear_far_lod();
                 self.far_lod_chunks = 0;
                 self.far_lod_quads = 0;
                 self.far_lod_metrics = None;
+                self.far_lod_fingerprint = None;
+                self.far_lod_dirty = false;
             }
         }
         let far_time = far_started.elapsed();
@@ -619,5 +705,19 @@ impl VoxyApp {
             far_time.as_secs_f64() * 1000.,
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn initial_terrain_center_tracks_anchor_for_streaming_and_far_lod() {
+        let anchor = ChunkPos { x: 7, y: 0, z: -4 };
+        assert_eq!(initial_terrain_center(anchor, false, false), None);
+        assert_eq!(initial_terrain_center(anchor, true, false), Some(anchor));
+        assert_eq!(initial_terrain_center(anchor, false, true), Some(anchor));
+        assert_eq!(initial_terrain_center(anchor, true, true), Some(anchor));
     }
 }

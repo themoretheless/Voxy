@@ -90,12 +90,16 @@ pub fn startup_radius(args: impl IntoIterator<Item = String>) -> Result<i32, Str
 ///   radius 2; combined with `--far-lod-radius R` it selects a single layer `(lod, R)`.
 ///
 /// Every accepted configuration is checked against the worst-case source-chunk and
-/// macro-candidate budgets (`near_radius = 0`, see
-/// `voxy_runtime::far_lod_budget_usage`), so the parser and startup agree: configurations
-/// that would fail with `FarLodError::SourceBudget`/`MacroBudget` are rejected here with
-/// a diagnostic (for example `--far-lod-lod 2 --far-lod-radius 4`, which needs 5184 source
-/// chunks against a 4096 budget, or `--far-lod --far-lod-radius 4`). Without any flag the
-/// far layer stays disabled and existing near-only rendering is unchanged.
+/// macro-candidate budgets for the default single-layer near window (`near_layers = 1`,
+/// `near_radius = 0`, see `voxy_runtime::far_lod_budget_usage`), so the parser and startup
+/// agree: configurations that would fail with
+/// `FarLodError::SourceBudget`/`MacroBudget` are rejected here with a diagnostic (for
+/// example `--far-lod-lod 2 --far-lod-radius 4`, which needs 5184 source chunks against a
+/// 4096 budget, or `--far-lod --far-lod-radius 4`). The parser has no near-layer flag;
+/// layered callers (`near_layers > 1`) must re-check with
+/// `voxy_runtime::far_lod_budget_usage_layered` / `FarLodConfig::validate_for_near_layers`
+/// because the layered candidate/source sets grow with the near layer span. Without any
+/// flag the far layer stays disabled and existing near-only rendering is unchanged.
 pub fn far_lod(
     args: impl IntoIterator<Item = String>,
 ) -> Result<Option<voxy_runtime::FarLodConfig>, String> {

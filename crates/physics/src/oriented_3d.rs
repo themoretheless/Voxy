@@ -91,8 +91,11 @@
 //! can be simulated in one pass: sphere-OBB and sphere-sphere contacts share
 //! the sequential-impulse solver, rolling friction and sleeping. Sphere sweeps
 //! use a conservative closing-rate bound (a sphere's rotation does not change
-//! its shape). The box-only entry points keep their original behaviour and
-//! ordering untouched.
+//! its shape). [`step_oriented_scene_with_capsules_3d`] additionally adds
+//! dynamic and static oriented capsules from `oriented_capsule_3d`
+//! (capsule-capsule, capsule-OBB and capsule-sphere contacts, solid-capsule
+//! inertia and conservative closing-bound sweeps). The box-only entry points
+//! keep their original behaviour and ordering untouched.
 
 mod body;
 mod geometry;
@@ -103,7 +106,10 @@ mod solver;
 
 pub use body::*;
 pub use geometry::*;
-pub use mixed::{OrientedBodies3D, OrientedStatics3D};
+pub use mixed::{
+    OrientedBodies3D, OrientedStatics3D, step_oriented_scene_with_capsules_3d,
+    step_oriented_scene_with_capsules_3d_ccd,
+};
 pub use quat::*;
 pub use queries::*;
 pub use solver::*;

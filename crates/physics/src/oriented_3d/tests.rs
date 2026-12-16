@@ -3,6 +3,7 @@ use super::*;
 use crate::math::{cross, dot, mat3_mul, norm, scale, sub};
 use crate::rigid_3d::{Aabb3, Body3D, StaticBox3D};
 
+mod capsule_scene;
 mod dynamics;
 mod randomized;
 mod scene;

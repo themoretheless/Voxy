@@ -6,9 +6,13 @@
 //! the same world with dynamic and static spheres so a box/sphere scene can be
 //! simulated in one pass: sphere-OBB and sphere-sphere contacts share the
 //! sequential-impulse solver and the rolling sphere carries its full angular
-//! state. Sphere sweeps use a conservative closing-rate bound (a sphere's
-//! rotation does not change its shape). The box-only entry points keep their
-//! original behaviour and ordering.
+//! state. [`step_oriented_scene_with_capsules_3d`] additionally adds dynamic and
+//! static oriented capsules: capsule-capsule, capsule-OBB and capsule-sphere
+//! contacts use the exact manifolds of `oriented_capsule_3d`, capsule bodies
+//! carry solid-capsule inertia and angular state, and capsule sweeps use a
+//! conservative closing-rate bound. Sphere sweeps use the same conservative
+//! bound (a sphere's rotation does not change its shape). The box-only entry
+//! points keep their original behaviour and ordering.
 use super::body::{ObbBody3D, StaticObb3D};
 use super::geometry::Obb3;
 use super::mixed::{
@@ -22,6 +26,10 @@ use super::{
     Oriented3dError, RESTITUTION_VELOCITY_THRESHOLD, SLEEP_LINEAR_VELOCITY_3D, sleep_speed_3d,
 };
 use crate::math::{add, cholesky_solve_in_place, cross, dot, finite3, norm, scale, sub};
+use crate::oriented_capsule_3d::{
+    OrientedCapsule3, OrientedCapsuleBody3D, StaticOrientedCapsule3D, capsule_inertia_3d,
+    quaternion_axis, quaternion_from_y_axis,
+};
 use crate::sphere_3d::{StaticSphere3D, solid_sphere_inertia, solid_sphere_inverse_inertia};
 
 const WORLD: usize = 0;
@@ -149,8 +157,11 @@ struct World3 {
     motions: Vec<Motion3>,
     parts: Vec<Part3>,
     tolerance_margin: f64,
-    /// Number of leading dynamic motions that are boxes; the rest are spheres.
+    /// Number of leading dynamic motions that are boxes.
     box_count: usize,
+    /// Number of dynamic motions after the boxes that are spheres; the
+    /// remaining motions are capsules.
+    sphere_count: usize,
 }
 
 /// Deterministic orthonormal tangent basis `(t1, t2)` perpendicular to a unit
@@ -284,10 +295,12 @@ impl World3 {
     #[allow(clippy::too_many_lines)]
     fn build(
         bodies: &OrientedBodies3D<'_>,
+        capsules: &[OrientedCapsuleBody3D],
         statics: &OrientedStatics3D<'_>,
+        static_capsules: &[StaticOrientedCapsule3D],
     ) -> Result<Self, Oriented3dError> {
-        let dynamic_count = bodies.boxes.len() + bodies.spheres.len();
-        let static_count = statics.boxes.len() + statics.spheres.len();
+        let dynamic_count = bodies.boxes.len() + bodies.spheres.len() + capsules.len();
+        let static_count = statics.boxes.len() + statics.spheres.len() + static_capsules.len();
         let mut motions = Vec::with_capacity(dynamic_count + 1);
         motions.push(Motion3::default());
         let mut parts = Vec::with_capacity(dynamic_count + static_count);
@@ -373,6 +386,57 @@ impl World3 {
             });
             extent = extent.max(body.radius);
         }
+        for body in capsules {
+            // `axis` is authoritative for capsule geometry, matching
+            // `oriented_capsule_3d`: normalize it and resynchronise a stale
+            // orientation before building the motion and contact shapes.
+            let mut body = *body;
+            if !body.sync_orientation_from_axis() {
+                return Err(Oriented3dError::InvalidBody);
+            }
+            let inertia = capsule_inertia_3d(body.mass, body.half_segment, body.radius);
+            let inv_mass = body.mass.recip();
+            let local_inv_inertia = [
+                inertia.perpendicular.recip(),
+                inertia.axial.recip(),
+                inertia.perpendicular.recip(),
+            ];
+            if !inv_mass.is_finite()
+                || inv_mass <= 0.0
+                || !inertia.axial.is_finite()
+                || inertia.axial <= 0.0
+                || !inertia.perpendicular.is_finite()
+                || inertia.perpendicular <= 0.0
+                || !local_inv_inertia
+                    .iter()
+                    .all(|value| value.is_finite() && *value > 0.0)
+            {
+                return Err(Oriented3dError::InvalidBody);
+            }
+            let owner = motions.len();
+            motions.push(Motion3 {
+                center: body.center,
+                velocity: body.velocity,
+                orientation: body.orientation,
+                angular_velocity: body.angular_velocity,
+                inv_mass,
+                local_inv_inertia,
+                sleep_radius: body.half_segment + body.radius,
+                sleeping: body.sleeping,
+            });
+            parts.push(Part3 {
+                owner,
+                center: [0.0; 3],
+                shape: Shape3::Capsule {
+                    half_segment: body.half_segment,
+                    radius: body.radius,
+                },
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                restitution: body.restitution,
+                friction: body.friction,
+            });
+            extent = extent.max(body.half_segment + body.radius);
+        }
         for fixed in statics.boxes {
             parts.push(Part3 {
                 owner: WORLD,
@@ -402,6 +466,23 @@ impl World3 {
             });
             extent = extent.max(fixed.radius);
         }
+        for fixed in static_capsules {
+            parts.push(Part3 {
+                owner: WORLD,
+                center: fixed.center,
+                shape: Shape3::Capsule {
+                    half_segment: fixed.half_segment,
+                    radius: fixed.radius,
+                },
+                // The capsule core stores a symmetry axis; its orientation is
+                // the deterministic shortest-arc quaternion mapping local +Y
+                // onto that axis.
+                rotation: quaternion_from_y_axis(fixed.axis),
+                restitution: fixed.restitution,
+                friction: fixed.friction,
+            });
+            extent = extent.max(fixed.half_segment + fixed.radius);
+        }
         Ok(Self {
             motions,
             parts,
@@ -414,6 +495,7 @@ impl World3 {
             tolerance_margin: ((CONTACT_TOLERANCE_FACTOR + CONTACT_SKIN_FACTOR) * extent)
                 .max(BROADPHASE_MARGIN_FACTOR * extent),
             box_count: bodies.boxes.len(),
+            sphere_count: bodies.spheres.len(),
         })
     }
 
@@ -432,6 +514,15 @@ impl World3 {
                 rotation,
             }),
             Shape3::Sphere { radius } => WorldShape3::Sphere { center, radius },
+            Shape3::Capsule {
+                half_segment,
+                radius,
+            } => WorldShape3::Capsule(OrientedCapsule3 {
+                center,
+                axis: quaternion_axis(rotation),
+                half_segment,
+                radius,
+            }),
         }
     }
 
@@ -1145,12 +1236,20 @@ impl World3 {
         Err(Oriented3dError::Capacity)
     }
 
-    fn publish(&self, bodies: &mut OrientedBodies3D<'_>) -> Result<(), Oriented3dError> {
+    fn publish(
+        &self,
+        bodies: &mut OrientedBodies3D<'_>,
+        capsules: &mut [OrientedCapsuleBody3D],
+    ) -> Result<(), Oriented3dError> {
         if self.motions[1..].iter().any(|motion| !motion.valid()) {
             return Err(Oriented3dError::InvalidBody);
         }
-        let (box_motions, sphere_motions) = self.motions[1..].split_at(self.box_count);
-        if box_motions.len() != bodies.boxes.len() || sphere_motions.len() != bodies.spheres.len() {
+        let (box_motions, rest) = self.motions[1..].split_at(self.box_count);
+        let (sphere_motions, capsule_motions) = rest.split_at(self.sphere_count);
+        if box_motions.len() != bodies.boxes.len()
+            || sphere_motions.len() != bodies.spheres.len()
+            || capsule_motions.len() != capsules.len()
+        {
             return Err(Oriented3dError::InvalidBody);
         }
         for (body, motion) in bodies.boxes.iter_mut().zip(box_motions) {
@@ -1164,6 +1263,14 @@ impl World3 {
             body.center = motion.center;
             body.velocity = motion.velocity;
             body.orientation = motion.orientation;
+            body.angular_velocity = motion.angular_velocity;
+            body.sleeping = motion.sleeping;
+        }
+        for (body, motion) in capsules.iter_mut().zip(capsule_motions) {
+            body.center = motion.center;
+            body.velocity = motion.velocity;
+            body.orientation = motion.orientation;
+            body.axis = quaternion_axis(motion.orientation);
             body.angular_velocity = motion.angular_velocity;
             body.sleeping = motion.sleeping;
         }
@@ -1181,33 +1288,38 @@ fn static_sphere_valid(fixed: &StaticSphere3D) -> bool {
         && fixed.friction >= 0.0
 }
 
-fn step_world(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn step_world(
     bodies: &mut OrientedBodies3D<'_>,
+    capsules: &mut [OrientedCapsuleBody3D],
     statics: &OrientedStatics3D<'_>,
+    static_capsules: &[StaticOrientedCapsule3D],
     gravity: [f64; 3],
     dt: f64,
     iterations: usize,
     continuous: bool,
 ) -> Result<(), Oriented3dError> {
-    let dynamic_count = bodies.boxes.len() + bodies.spheres.len();
-    let static_count = statics.boxes.len() + statics.spheres.len();
+    let dynamic_count = bodies.boxes.len() + bodies.spheres.len() + capsules.len();
+    let static_count = statics.boxes.len() + statics.spheres.len() + static_capsules.len();
     if dynamic_count > MAX_BODIES_3D || static_count > MAX_BODIES_3D {
         return Err(Oriented3dError::Capacity);
     }
     if bodies.boxes.iter().any(|body| !body.valid())
         || bodies.spheres.iter().any(|body| !body.valid())
+        || capsules.iter().any(|body| !body.valid())
         || statics.boxes.iter().any(|fixed| !fixed.valid())
         || statics
             .spheres
             .iter()
             .any(|fixed| !static_sphere_valid(fixed))
+        || static_capsules.iter().any(|fixed| !fixed.valid())
     {
         return Err(Oriented3dError::InvalidBody);
     }
-    let mut world = World3::build(bodies, statics)?;
+    let mut world = World3::build(bodies, capsules, statics, static_capsules)?;
     world.prepare(gravity, dt, iterations)?;
     world.run(gravity, dt, iterations, continuous)?;
-    world.publish(bodies)
+    world.publish(bodies, capsules)
 }
 
 /// Advances oriented 3D boxes with angular dynamics, SAT contacts, friction,
@@ -1242,7 +1354,9 @@ pub fn step_oriented_3d(
     };
     step_world(
         &mut scene_bodies,
+        &mut [],
         &scene_statics,
+        &[],
         gravity,
         dt,
         iterations,
@@ -1275,7 +1389,16 @@ pub fn step_oriented_scene_3d(
     iterations: usize,
     continuous: bool,
 ) -> Result<(), Oriented3dError> {
-    step_world(bodies, statics, gravity, dt, iterations, continuous)
+    step_world(
+        bodies,
+        &mut [],
+        statics,
+        &[],
+        gravity,
+        dt,
+        iterations,
+        continuous,
+    )
 }
 
 /// Continuous oriented box/sphere scene step; see [`step_oriented_scene_3d`].
@@ -1289,7 +1412,7 @@ pub fn step_oriented_scene_3d_ccd(
     dt: f64,
     iterations: usize,
 ) -> Result<(), Oriented3dError> {
-    step_world(bodies, statics, gravity, dt, iterations, true)
+    step_world(bodies, &mut [], statics, &[], gravity, dt, iterations, true)
 }
 
 /// Discrete step: integrates the whole tick, then resolves SAT contacts.

@@ -79,6 +79,12 @@ struct VoxyApp {
     far_lod_quads: usize,
     /// Cross-window macro mesh cache shared with the terrain-window worker.
     far_lod_cache: Option<Arc<std::sync::Mutex<voxy_runtime::FarLodCache>>>,
+    /// Fingerprint of the currently uploaded far layer for edit-refresh deduplication.
+    far_lod_fingerprint: Option<u64>,
+    /// Set when committed edits touch chunks that can reach far macro volumes.
+    far_lod_dirty: bool,
+    /// Retained generator for far-LOD edit refreshes even without `--stream-terrain`.
+    far_lod_source: Option<Arc<voxy_runtime::BootstrapTerrainSource>>,
     terrain_source: Option<Arc<voxy_runtime::BootstrapTerrainSource>>,
     pending_terrain: Option<terrain_window::PendingTerrain>,
     terrain_center: ChunkPos,
@@ -311,6 +317,8 @@ impl ApplicationHandler for VoxyApp {
                         far.metrics.cache_volume_entries,
                         far.metrics.cache_volume_bytes,
                     );
+                    self.far_lod_fingerprint = Some(far.fingerprint());
+                    self.far_lod_dirty = false;
                     self.far_lod_chunks = far.metrics.macro_chunks;
                     self.far_lod_quads = far.metrics.quads;
                     self.far_lod_metrics = Some(far.metrics);
@@ -466,9 +474,20 @@ impl ApplicationHandler for VoxyApp {
                     .map(|chunk| (chunk.pos, chunk))
                     .collect();
                 self.rebuild_pool = Some(RebuildWorkerPool::new(scene.world.epoch(), 2, 8));
-                if std::env::args().any(|arg| arg == "--stream-terrain") {
-                    self.terrain_center = scene.anchor;
-                    self.terrain_source = Some(Arc::new(terrain_source));
+                let stream_terrain = std::env::args().any(|arg| arg == "--stream-terrain");
+                let terrain_source = Arc::new(terrain_source);
+                if stream_terrain {
+                    self.terrain_source = Some(Arc::clone(&terrain_source));
+                }
+                if let Some(center) = terrain_window::initial_terrain_center(
+                    scene.anchor,
+                    stream_terrain,
+                    self.far_lod.is_some(),
+                ) {
+                    self.terrain_center = center;
+                }
+                if self.far_lod.is_some() {
+                    self.far_lod_source = Some(terrain_source);
                 }
                 self.world = Some(scene.world);
                 self.last_update = Some(Instant::now());
@@ -704,6 +723,12 @@ impl ApplicationHandler for VoxyApp {
                         return;
                     }
                     self.terrain_source = None;
+                }
+                if let Err(error) = self.refresh_far_lod_after_edits() {
+                    eprintln!("Voxy far LOD edit refresh failed: {error}");
+                    self.startup_failure = Some(error);
+                    event_loop.exit();
+                    return;
                 }
                 let mut profile_preparation = Duration::ZERO;
                 let mut profile_render = Duration::ZERO;

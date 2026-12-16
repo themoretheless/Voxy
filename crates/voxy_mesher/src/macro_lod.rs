@@ -20,11 +20,20 @@
 //! keeps skirts duplicate-free and contained in `[0, 32]` quad coordinates, so they pack
 //! into the same [`crate::PackedQuad64`] bounds as near-chunk quads.
 //!
-//! Skirts never bridge LOD layers or the near/far cutout. Different LOD layers use
-//! different cell sizes and never share a neighbor lookup; the runtime masks cells inside
-//! the near window and inner LOD layers to air before meshing, so those boundaries close
-//! with regular faces from the unmasked side (masked cells read as air for face culling
-//! and AO).
+//! # Stitching skirts at LOD seams and cutouts
+//!
+//! `MacroMeshingInput::seam_sides` enables deterministic **stitching curtains** on macro
+//! outer boundaries (`[NegX, PosX, NegZ, PosZ]` depths). `MacroMeshingInput::cutout` is the
+//! bitmask of cells removed by near/inner cutouts; any top-exposed solid cell horizontally
+//! adjacent to a masked cell is a cutout boundary edge. On stitched sides/cutout edges the
+//! mesher emits a curtain hanging from the exposed top edge down `seam_sides[side]` coarse
+//! cells on the boundary plane, using the top cell's face material/layer, and **suppresses
+//! the regular wall faces the curtain covers**. Because the curtain replaces those faces,
+//! the wall remains gap-free and duplicate-free (curtains below an overhang hang into air,
+//! closing the step). Inner/outer LOD seams and the near/far cutout therefore carry
+//! explicit stitching skirts even when the inner surface is above or below the outer macro
+//! surface; different LOD layers still never share neighbor lookups, so the opposing walls
+//! meet at the seam plane with opposite normals.
 //!
 //! Lighting is not carried by a macro mesh. The far renderer approximates sun and sky
 //! illumination; ambient occlusion is still computed from the coarse neighborhood.
@@ -33,8 +42,8 @@ use std::num::NonZeroU8;
 
 use voxy_core::CancelToken;
 use voxy_world::{
-    BlockRegistry, BlockStateId, MACRO_EDGE, MACRO_SKIRT_DEPTH, MacroCells, MaterialId, Occlusion,
-    RenderKind, Sample,
+    BlockRegistry, BlockStateId, MACRO_EDGE, MACRO_MASK_WORDS, MACRO_SKIRT_DEPTH, MacroCellMask,
+    MacroCells, MaterialId, Occlusion, RenderKind, Sample,
 };
 
 use crate::classify::{FaceDecision, classify_directed_face};
@@ -59,6 +68,17 @@ pub struct MacroMeshingInput<'a> {
     /// Coarse cells below an exposed top boundary that a skirt may cover. `0` disables
     /// skirts; [`MACRO_SKIRT_DEPTH`] is the intended default.
     pub skirt_depth: u8,
+    /// Stitching-skirt depth per stitched outer side, ordered `[NegX, PosX, NegZ, PosZ]`.
+    /// A non-zero entry emits a hanging curtain from every exposed top boundary edge on
+    /// that side and replaces the regular side faces the curtain covers. Runtime windows
+    /// set this on all four sides so inner/outer LOD seams and near-cutout boundaries carry
+    /// stitching skirts; `[0; 4]` preserves the pure same-LOD behavior.
+    pub seam_sides: [u8; 4],
+    /// Optional bitmask of cells removed by the near/inner cutout. A top-exposed solid cell
+    /// horizontally adjacent to a masked cell is a cutout boundary edge; when the matching
+    /// `seam_sides` entry is non-zero it emits a stitching skirt on the cutout plane and
+    /// suppresses the regular wall faces the curtain covers.
+    pub cutout: Option<&'a MacroCellMask>,
 }
 
 impl std::fmt::Debug for MacroMeshingInput<'_> {
@@ -82,6 +102,8 @@ impl<'a> MacroMeshingInput<'a> {
             neighbors: [None; 26],
             registry,
             skirt_depth: MACRO_SKIRT_DEPTH,
+            seam_sides: [0; 4],
+            cutout: None,
         }
     }
 }
@@ -174,10 +196,12 @@ pub fn build_macro_mesh(
         return Err(MeshError::Cancelled);
     }
     let grid = MacroGrid { input };
+    let stitch = plan_stitching(&grid, input.seam_sides, input.cutout)?;
     let mut quads = Vec::new();
     let mut mask: MacroFaceMask = [None; 1024];
     for face in FaceDir::ALL {
         let (normal_axis, u_axis, v_axis) = face.axes();
+        let side = side_index(face);
         for slice in 0..MACRO_EDGE as u8 {
             if cancel.is_cancelled() {
                 return Err(MeshError::Cancelled);
@@ -190,6 +214,13 @@ pub fn build_macro_mesh(
                     cell[normal_axis] = i32::from(slice);
                     cell[u_axis] = i32::from(u);
                     cell[v_axis] = i32::from(v);
+                    if let Some(side) = side {
+                        let index =
+                            MacroGrid::index(cell[0] as usize, cell[1] as usize, cell[2] as usize);
+                        if stitch.is_suppressed(side, index) {
+                            continue;
+                        }
+                    }
                     if let Some((material, layer)) = grid.emits(cell, face) {
                         let ao = grid.face_ao(cell, face);
                         mask[usize::from(v) * MACRO_EDGE + usize::from(u)] =
@@ -203,8 +234,197 @@ pub fn build_macro_mesh(
             }
         }
     }
-    push_skirt_quads(&grid, input.skirt_depth, &mut quads)?;
+    for quad in stitch.curtains {
+        if quads.len() == MAX_DIRECTED_FACES {
+            return Err(MeshError::OutputLimit);
+        }
+        quads.push(quad);
+    }
+    push_skirt_quads(&grid, input.skirt_depth, input.seam_sides, &mut quads)?;
     Ok(finish_mesh(quads))
+}
+
+const SIDE_FACES: [FaceDir; 4] = [FaceDir::NegX, FaceDir::PosX, FaceDir::NegZ, FaceDir::PosZ];
+
+fn side_index(face: FaceDir) -> Option<usize> {
+    SIDE_FACES.iter().position(|candidate| *candidate == face)
+}
+
+fn set_suppressed(suppress: &mut [u64], side: usize, index: usize) {
+    suppress[side * MACRO_MASK_WORDS + index / 64] |= 1_u64 << (index % 64);
+}
+
+struct StitchPlan {
+    suppress: Vec<u64>,
+    curtains: Vec<Quad>,
+}
+
+impl StitchPlan {
+    fn is_suppressed(&self, side: usize, cell_index: usize) -> bool {
+        (self.suppress[side * MACRO_MASK_WORDS + cell_index / 64] >> (cell_index % 64)) & 1 != 0
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "seam and cutout curtain planning shares one deterministic boundary scan"
+)]
+fn plan_stitching(
+    grid: &MacroGrid<'_, '_>,
+    seam_sides: [u8; 4],
+    cutout: Option<&MacroCellMask>,
+) -> Result<StitchPlan, MeshError> {
+    let mut suppress = vec![0_u64; 4 * MACRO_MASK_WORDS];
+    let mut curtains = Vec::new();
+    // Macro outer seam sides: stitch every exposed top edge on a stitched boundary side.
+    for (side, &face) in SIDE_FACES.iter().enumerate() {
+        let depth = i32::from(seam_sides[side]);
+        if depth == 0 {
+            continue;
+        }
+        let (normal_axis, u_axis, v_axis) = face.axes();
+        let boundary = i32::from(face.positive()) * (MACRO_EDGE as i32 - 1);
+        let plane = u8::from(face.positive()) * MACRO_EDGE as u8;
+        for u in 0..MACRO_EDGE as i32 {
+            let mut top_cell = None;
+            for y in (0..MACRO_EDGE as i32).rev() {
+                let mut cell = [0_i32; 3];
+                cell[normal_axis] = boundary;
+                cell[u_axis] = u;
+                cell[v_axis] = y;
+                if grid.emits(cell, FaceDir::PosY).is_some() {
+                    top_cell = Some((cell, y));
+                    break;
+                }
+            }
+            let Some((cell, y)) = top_cell else {
+                continue;
+            };
+            let top = y + 1;
+            let bottom = (top - depth).max(0);
+            if bottom >= top {
+                continue;
+            }
+            let (material, layer) = source_material(grid, cell, face);
+            for yy in bottom..top {
+                let mut suppressed_cell = [0_i32; 3];
+                suppressed_cell[normal_axis] = boundary;
+                suppressed_cell[u_axis] = u;
+                suppressed_cell[v_axis] = yy;
+                let index = MacroGrid::index(
+                    suppressed_cell[0] as usize,
+                    suppressed_cell[1] as usize,
+                    suppressed_cell[2] as usize,
+                );
+                set_suppressed(&mut suppress, side, index);
+            }
+            curtains.push(curtain_quad(
+                face,
+                plane,
+                u as u8,
+                bottom as u8,
+                top as u8,
+                material,
+                layer,
+            )?);
+        }
+    }
+    // Cutout boundary: top-exposed solid cells adjacent to masked cells.
+    if let Some(mask) = cutout {
+        let masked = |x: usize, y: usize, z: usize| -> bool {
+            let index = MacroGrid::index(x, y, z);
+            (mask[index / 64] >> (index % 64)) & 1 != 0
+        };
+        for y in 0..MACRO_EDGE {
+            for z in 0..MACRO_EDGE {
+                for x in 0..MACRO_EDGE {
+                    let cell = [x as i32, y as i32, z as i32];
+                    if grid.emits(cell, FaceDir::PosY).is_none() {
+                        continue;
+                    }
+                    for (side, &face) in SIDE_FACES.iter().enumerate() {
+                        let depth = i32::from(seam_sides[side]);
+                        if depth == 0 {
+                            continue;
+                        }
+                        let normal = face.normal();
+                        let (nx, ny, nz) = (
+                            cell[0] + i32::from(normal[0]),
+                            cell[1] + i32::from(normal[1]),
+                            cell[2] + i32::from(normal[2]),
+                        );
+                        if !(0..MACRO_EDGE as i32).contains(&nx)
+                            || !(0..MACRO_EDGE as i32).contains(&nz)
+                        {
+                            continue;
+                        }
+                        if !masked(nx as usize, ny as usize, nz as usize) {
+                            continue;
+                        }
+                        let top = y as i32 + 1;
+                        let bottom = (top - depth).max(0);
+                        let plane = match face {
+                            FaceDir::NegX => x as u8,
+                            FaceDir::PosX => (x + 1) as u8,
+                            FaceDir::NegZ => z as u8,
+                            FaceDir::PosZ => (z + 1) as u8,
+                            FaceDir::NegY | FaceDir::PosY => continue,
+                        };
+                        let u = if matches!(face, FaceDir::NegX | FaceDir::PosX) {
+                            z as u8
+                        } else {
+                            x as u8
+                        };
+                        let (material, layer) = source_material(grid, cell, face);
+                        for yy in bottom..top {
+                            let index = MacroGrid::index(x, yy as usize, z);
+                            set_suppressed(&mut suppress, side, index);
+                        }
+                        curtains.push(curtain_quad(
+                            face,
+                            plane,
+                            u,
+                            bottom as u8,
+                            top as u8,
+                            material,
+                            layer,
+                        )?);
+                    }
+                }
+            }
+        }
+    }
+    Ok(StitchPlan { suppress, curtains })
+}
+
+fn curtain_quad(
+    face: FaceDir,
+    plane: u8,
+    u: u8,
+    bottom: u8,
+    top: u8,
+    material: MaterialId,
+    layer: RenderLayer,
+) -> Result<Quad, MeshError> {
+    let (normal_axis, u_axis, v_axis) = face.axes();
+    let mut origin = [0_u8; 3];
+    origin[normal_axis] = plane;
+    origin[u_axis] = u;
+    origin[v_axis] = bottom;
+    let extent_v = top.saturating_sub(bottom);
+    if extent_v == 0 {
+        return Err(MeshError::Invariant);
+    }
+    Ok(Quad {
+        origin,
+        extent_u: NonZeroU8::MIN,
+        extent_v: NonZeroU8::new(extent_v).ok_or(MeshError::Invariant)?,
+        face,
+        material,
+        layer,
+        ao: [3; 4],
+        diagonal: QuadDiagonal::Uv,
+    })
 }
 
 fn merge_macro_mask(
@@ -291,13 +511,18 @@ fn merge_macro_mask(
 fn push_skirt_quads(
     grid: &MacroGrid<'_, '_>,
     skirt_depth: u8,
+    seam_sides: [u8; 4],
     output: &mut Vec<Quad>,
 ) -> Result<(), MeshError> {
-    if skirt_depth == 0 {
+    if skirt_depth == 0 && seam_sides == [0; 4] {
         return Ok(());
     }
     let depth = i32::from(skirt_depth);
-    for face in [FaceDir::NegX, FaceDir::PosX, FaceDir::NegZ, FaceDir::PosZ] {
+    for (side, &face) in SIDE_FACES.iter().enumerate() {
+        // Stitched sides already emitted full boundary curtains (including culled cases).
+        if seam_sides[side] != 0 || skirt_depth == 0 {
+            continue;
+        }
         let (normal_axis, u_axis, v_axis) = face.axes();
         let boundary = i32::from(face.positive()) * (MACRO_EDGE as i32 - 1);
         let plane = u8::from(face.positive()) * MACRO_EDGE as u8;
@@ -518,6 +743,8 @@ mod tests {
             neighbors,
             registry: &fixture.registry,
             skirt_depth,
+            seam_sides: [0; 4],
+            cutout: None,
         };
         build_macro_mesh(&input, &CancelToken::new()).unwrap()
     }
@@ -816,10 +1043,158 @@ mod tests {
             neighbors,
             registry: &fixture.registry,
             skirt_depth: MACRO_SKIRT_DEPTH,
+            seam_sides: [0; 4],
+            cutout: None,
         };
         assert_eq!(
             build_macro_mesh(&input, &cancelled),
             Err(MeshError::Cancelled)
+        );
+    }
+
+    fn build_stitched(
+        fixture: &Fixture,
+        center: &MacroCells,
+        seam_sides: [u8; 4],
+        cutout: Option<&MacroCellMask>,
+    ) -> ChunkMesh {
+        let input = MacroMeshingInput {
+            center,
+            neighbors: [None; 26],
+            registry: &fixture.registry,
+            skirt_depth: MACRO_SKIRT_DEPTH,
+            seam_sides,
+            cutout,
+        };
+        build_macro_mesh(&input, &CancelToken::new()).unwrap()
+    }
+
+    fn vertical_intervals(mesh: &ChunkMesh, face: FaceDir, plane: u8, u: u8) -> Vec<(u8, u8)> {
+        let (normal_axis, u_axis, v_axis) = face.axes();
+        let mut out = Vec::new();
+        for quad in mesh
+            .opaque
+            .iter()
+            .chain(&mesh.cutout)
+            .chain(&mesh.translucent)
+        {
+            if quad.face != face || quad.origin[normal_axis] != plane {
+                continue;
+            }
+            let u0 = quad.origin[u_axis];
+            let u1 = u0 + quad.extent_u.get();
+            if (u0..u1).contains(&u) {
+                let v0 = quad.origin[v_axis];
+                out.push((v0, v0 + quad.extent_v.get()));
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    fn assert_tiling(intervals: &[(u8, u8)], expected_top: u8) {
+        let mut covered = 0_u8;
+        for &(start, end) in intervals {
+            assert_eq!(
+                start, covered,
+                "curtain/wall intervals must tile without gaps or duplicates"
+            );
+            covered = end;
+        }
+        assert_eq!(covered, expected_top, "wall must reach the expected top");
+    }
+
+    #[test]
+    fn seam_sides_replace_top_boundary_faces_without_duplicates() {
+        let fixture = fixture();
+        let center = fill_cells(fixture.stone);
+        let stitched = build_stitched(&fixture, &center, [2; 4], None);
+        for (face, plane) in [
+            (FaceDir::NegX, 0),
+            (FaceDir::PosX, 32),
+            (FaceDir::NegZ, 0),
+            (FaceDir::PosZ, 32),
+        ] {
+            let intervals = vertical_intervals(&stitched, face, plane, 0);
+            assert_tiling(&intervals, 32);
+            let quads = face_quads(&stitched, face);
+            let curtain = quads
+                .iter()
+                .find(|quad| quad.origin[1] == 30 && quad.extent_v.get() == 2);
+            assert!(
+                curtain.is_some(),
+                "{face:?} must carry a top stitching skirt"
+            );
+        }
+        // Same input without seam sides keeps the unstitched wall as a single merged face.
+        let plain = build_stitched(&fixture, &center, [0; 4], None);
+        let plain_wall = vertical_intervals(&plain, FaceDir::PosX, 32, 0);
+        assert_eq!(plain_wall, vec![(0, 32)]);
+        // Stitched build is deterministic.
+        assert_eq!(stitched, build_stitched(&fixture, &center, [2; 4], None));
+    }
+
+    #[test]
+    fn cutout_boundary_emits_stitching_skirt_replacing_top_wall_faces() {
+        let fixture = fixture();
+        let mut cutout: MacroCellMask = [0; MACRO_MASK_WORDS];
+        let mut center = fill_cells(fixture.stone);
+        for y in 0..32_usize {
+            for z in 0..32_usize {
+                for x in 0..16_usize {
+                    let index = x + 32 * (z + 32 * y);
+                    cutout[index / 64] |= 1_u64 << (index % 64);
+                    center[index] = fixture.air;
+                }
+            }
+        }
+        let mesh = build_stitched(&fixture, &center, [2; 4], Some(&cutout));
+        // Cutout wall sits on coarse plane x = 16, facing the masked near side (-X).
+        let cutout_wall = vertical_intervals(&mesh, FaceDir::NegX, 16, 0);
+        assert_tiling(&cutout_wall, 32);
+        let quads = face_quads(&mesh, FaceDir::NegX);
+        let curtain = quads
+            .iter()
+            .find(|quad| quad.origin[0] == 16 && quad.origin[1] == 30 && quad.extent_v.get() == 2);
+        assert!(curtain.is_some(), "cutout boundary must carry a top skirt");
+        assert!(
+            quads.iter().all(|quad| quad.origin[0] >= 16),
+            "no face may sit inside the masked columns"
+        );
+        // Masked outer boundary x = 0 has no solid cells, so no wall or curtain there.
+        assert!(vertical_intervals(&mesh, FaceDir::NegX, 0, 0).is_empty());
+        // The opposite outer side is stitched normally.
+        assert_tiling(&vertical_intervals(&mesh, FaceDir::PosX, 32, 0), 32);
+        // No duplicate same-facing quads anywhere: each (face, plane, u, v) is unique.
+        let mut keys = Vec::new();
+        for quad in mesh
+            .opaque
+            .iter()
+            .chain(&mesh.cutout)
+            .chain(&mesh.translucent)
+        {
+            let (normal_axis, u_axis, v_axis) = quad.face.axes();
+            let key = (
+                quad.face,
+                quad.origin[normal_axis],
+                quad.origin[u_axis],
+                quad.origin[v_axis],
+                quad.extent_u.get(),
+                quad.extent_v.get(),
+            );
+            assert!(
+                keys.iter().all(|existing| *existing != key),
+                "duplicate quad"
+            );
+            keys.push(key);
+        }
+        // Without seam sides the cutout wall is a plain merged regular wall (old behavior).
+        let plain = build_stitched(&fixture, &center, [0; 4], Some(&cutout));
+        let plain_quads = face_quads(&plain, FaceDir::NegX);
+        assert!(
+            plain_quads
+                .iter()
+                .all(|quad| !(quad.origin[0] == 16 && quad.extent_v.get() == 2))
         );
     }
 }

@@ -24,9 +24,10 @@ pub use generator::{
     TerrainPalette, WorldSeed,
 };
 pub use macro_chunk::{
-    BlockBounds, MACRO_EDGE, MACRO_SKIRT_DEPTH, MACRO_VOLUME, MAX_MACRO_LOD, MIN_MACRO_LOD,
-    MacroCells, MacroChunkPos, downsample_macro_chunk, empty_macro_cells, macro_cells_are_empty,
-    mask_macro_cells, sample_macro_chunk,
+    BlockBounds, MACRO_EDGE, MACRO_MASK_WORDS, MACRO_SKIRT_DEPTH, MACRO_VOLUME, MAX_MACRO_LOD,
+    MIN_MACRO_LOD, MacroCellMask, MacroCells, MacroChunkPos, clear_masked_macro_cells,
+    downsample_macro_chunk, empty_macro_cells, macro_cells_are_empty, mark_macro_cells,
+    mask_macro_cells, mask_macro_cells_marked, sample_macro_chunk,
 };
 pub use voxy_core::{CHUNK_EDGE, CHUNK_VOLUME, ChunkPos, LocalIndex, LocalPos, VoxelPos};
 pub use world::{

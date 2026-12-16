@@ -1,13 +1,20 @@
 //! Scene sampling for the 3D rigid-body solver: oriented boxes, spheres,
-//! vertical capsules, composites and static triangles.
+//! capsules, composites and static triangles.
 //!
 //! Dynamic and static boxes are read as oriented boxes: the root rotation is
 //! the body orientation and the X/Y/Z scale multiplies the configured size.
-//! The legacy mixed solver still receives box views: axis-aligned boxes keep
-//! their local half extents exactly, while a rotated box is represented by its
-//! enclosing world AABB (a documented conservative residual in mixed scenes).
+//! Capsules read their root rotation too: the capsule symmetry axis is the
+//! rotated local `+Y` axis. The legacy mixed solver still receives axis-aligned
+//! views: axis-aligned boxes and vertical capsules keep their exact geometry,
+//! while a rotated box is represented by its enclosing world AABB and a tilted
+//! capsule by a conservative vertical bounding capsule (documented residuals in
+//! mixed scenes).
 use super::*;
-use physics::oriented_3d::{ObbBody3D, QUAT_IDENTITY, StaticObb3D, quat_axes, quat_normalize};
+use physics::capsule_3d::{CapsuleBody3D, StaticCapsule3D as LegacyStaticCapsule3D};
+use physics::oriented_3d::{
+    ObbBody3D, QUAT_IDENTITY, StaticObb3D, quat_axes, quat_normalize, quat_rotate,
+};
+use physics::oriented_capsule_3d::{OrientedCapsuleBody3D, StaticOrientedCapsule3D};
 
 pub(super) fn dynamic_boxes(
     scene: &SceneGraph,
@@ -241,7 +248,7 @@ pub(super) fn collect_capsules(
     max_bodies: usize,
     used: usize,
     capsules: &mut Vec<SceneCapsule3>,
-    capsule_statics: &mut Vec<PhysicsStaticCapsule3D>,
+    capsule_statics: &mut Vec<StaticOrientedCapsule3D>,
     owners: &mut Vec<NodeId>,
 ) -> Result<(), GameplayError> {
     for (owner, body) in scene.components::<RigidCapsule3D>() {
@@ -255,13 +262,14 @@ pub(super) fn collect_capsules(
             return Err("3D physics capacity exceeded".into());
         }
         let local = scene.local(owner)?;
-        let center = capsule_center(scene, owner, local)?;
+        let geometry = capsule_geometry(scene, owner, local, body.radius, body.half_height)?;
         capsules.push(SceneCapsule3 {
             owner,
-            body: CapsuleBody3D::new(
-                center,
-                f64::from(body.radius) * f64::from(local.scale.x),
-                f64::from(body.half_height) * f64::from(local.scale.y),
+            body: OrientedCapsuleBody3D::new_with_orientation(
+                geometry.center,
+                geometry.orientation,
+                geometry.half_segment,
+                geometry.radius,
                 f64::from(body.mass),
                 f64::from(body.restitution),
                 f64::from(body.friction),
@@ -280,12 +288,13 @@ pub(super) fn collect_capsules(
             return Err("3D physics capacity exceeded".into());
         }
         let local = scene.local(owner)?;
-        let center = capsule_center(scene, owner, local)?;
+        let geometry = capsule_geometry(scene, owner, local, body.radius, body.half_height)?;
         capsule_statics.push(
-            PhysicsStaticCapsule3D::new(
-                center,
-                f64::from(body.radius) * f64::from(local.scale.x),
-                f64::from(body.half_height) * f64::from(local.scale.y),
+            StaticOrientedCapsule3D::new(
+                geometry.center,
+                quat_rotate(geometry.orientation, [0.0, 1.0, 0.0]),
+                geometry.half_segment,
+                geometry.radius,
                 f64::from(body.restitution),
                 f64::from(body.friction),
             )
@@ -294,6 +303,48 @@ pub(super) fn collect_capsules(
         owners.push(owner);
     }
     Ok(())
+}
+
+/// Oriented capsule geometry read from a root transform: centre, normalized
+/// orientation, scaled half-segment length and radius.
+struct CapsuleGeometry {
+    center: [f64; 3],
+    orientation: [f64; 4],
+    half_segment: f64,
+    radius: f64,
+}
+
+fn capsule_geometry(
+    scene: &SceneGraph,
+    owner: NodeId,
+    local: voxy_scene::Transform,
+    radius: f32,
+    half_height: f32,
+) -> Result<CapsuleGeometry, GameplayError> {
+    let center = sphere_center(scene, owner, local)?;
+    let orientation = orientation_3d(local.rotation)?;
+    let half_segment = f64::from(half_height) * f64::from(local.scale.y);
+    let radius = f64::from(radius) * f64::from(local.scale.x);
+    if !half_segment.is_finite() || half_segment < 0.0 || !radius.is_finite() || radius <= 0.0 {
+        return Err("invalid 3D capsule extents".into());
+    }
+    Ok(CapsuleGeometry {
+        center,
+        orientation,
+        half_segment,
+        radius,
+    })
+}
+
+/// World-space capsule symmetry axis (rotated local `+Y`) of an orientation.
+pub(super) fn capsule_axis(orientation: [f64; 4]) -> [f64; 3] {
+    let axis = quat_rotate(orientation, [0.0, 1.0, 0.0]);
+    let length = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+    if length.is_finite() && length > 0.0 {
+        axis.map(|value| value / length)
+    } else {
+        [0.0, 1.0, 0.0]
+    }
 }
 
 fn sphere_center(
@@ -318,17 +369,6 @@ fn sphere_center(
         return Err("spheres and capsules require positive uniform scale".into());
     }
     Ok(scene.local_translation_f64(owner)?.to_array())
-}
-
-fn capsule_center(
-    scene: &SceneGraph,
-    owner: NodeId,
-    local: voxy_scene::Transform,
-) -> Result<[f64; 3], GameplayError> {
-    if local.rotation.angle_between(Quat::IDENTITY).abs() > 1e-3 {
-        return Err("3D physics capsules must not be rotated".into());
-    }
-    sphere_center(scene, owner, local)
 }
 
 /// Reads a box root's orientation quaternion. Non-finite or zero quaternions
@@ -409,6 +449,40 @@ pub(super) fn legacy_static(fixed: &StaticObb3D) -> StaticBox3D {
     StaticBox3D {
         center: fixed.center,
         half_extents: aabb_half_extents(fixed.half_extents, fixed.rotation),
+        restitution: fixed.restitution,
+        friction: fixed.friction,
+    }
+}
+
+/// Legacy mixed-solver view of an oriented dynamic capsule. An upright capsule
+/// keeps its exact vertical geometry; a tilted capsule is replaced by a
+/// conservative vertical bounding capsule centred on the same point. The
+/// boundary is: `radius' = radius + half_segment * max(|axis_x|, |axis_z|)` and
+/// `half_height' = half_segment * |axis_y|`, which encloses the oriented capsule
+/// in every world axis. Orientation and angular state are preserved separately
+/// by the caller.
+pub(super) fn legacy_capsule(body: &OrientedCapsuleBody3D) -> CapsuleBody3D {
+    let horizontal = body.axis[0].abs().max(body.axis[2].abs());
+    CapsuleBody3D {
+        center: body.center,
+        velocity: body.velocity,
+        radius: body.radius + body.half_segment * horizontal,
+        half_height: body.half_segment * body.axis[1].abs(),
+        mass: body.mass,
+        restitution: body.restitution,
+        friction: body.friction,
+        sleeping: body.sleeping,
+    }
+}
+
+/// Legacy mixed-solver view of an oriented static capsule (conservative vertical
+/// bounding capsule for tilted obstacles; exact for upright ones).
+pub(super) fn legacy_static_capsule(fixed: &StaticOrientedCapsule3D) -> LegacyStaticCapsule3D {
+    let horizontal = fixed.axis[0].abs().max(fixed.axis[2].abs());
+    LegacyStaticCapsule3D {
+        center: fixed.center,
+        radius: fixed.radius + fixed.half_segment * horizontal,
+        half_height: fixed.half_segment * fixed.axis[1].abs(),
         restitution: fixed.restitution,
         friction: fixed.friction,
     }

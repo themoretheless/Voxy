@@ -98,7 +98,7 @@ fn round_and_compound(restitution: f32, friction: f32, mass: f32) -> Vec<SchemaE
         entry(
             "game.rigid-capsule-3d.v1",
             "physics",
-            "Dynamic upright capsule.",
+            "Dynamic capsule; the root rotation orients its symmetry axis.",
             &RigidCapsule3D {
                 radius,
                 half_height,
@@ -110,7 +110,7 @@ fn round_and_compound(restitution: f32, friction: f32, mass: f32) -> Vec<SchemaE
         entry(
             "game.static-capsule-3d.v1",
             "physics",
-            "Static upright capsule.",
+            "Static capsule; the root rotation orients its symmetry axis.",
             &StaticCapsule3D {
                 radius,
                 half_height,

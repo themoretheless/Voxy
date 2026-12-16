@@ -17,8 +17,15 @@ use super::{
 ///
 /// The solver treats `axis` as the current geometric axis (so directly setting
 /// `axis` to another unit vector is supported; an inconsistent `orientation` is
-/// resynchronised at the start of the next step). Prefer [`Self::set_axis`],
-/// [`Self::set_orientation`] and the impulse methods, which keep both fields in
+/// resynchronised at the start of the next step). Both
+/// [`super::step_oriented_capsules_3d`] and the oriented scene step in
+/// `crate::oriented_3d` (`step_oriented_scene_with_capsules_3d`) follow this
+/// precedence: a stale `orientation` whose rotated local `+Y` differs from
+/// `axis` by more than `1e-6` is replaced by the shortest-arc quaternion from
+/// `+Y` to `axis` before the step, and both fields are republished. Mutating
+/// `orientation` alone without updating `axis` is therefore ignored beyond that
+/// tolerance. Prefer [`Self::set_axis`], [`Self::set_orientation`], the impulse
+/// methods and [`Self::sync_orientation_from_axis`], which keep both fields in
 /// sync and wake the body.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OrientedCapsuleBody3D {
@@ -132,6 +139,31 @@ impl OrientedCapsuleBody3D {
             && (0.0..=1.0).contains(&self.restitution)
             && self.friction.is_finite()
             && self.friction >= 0.0
+    }
+
+    /// Normalizes the authoritative unit `axis` and resynchronises a stale
+    /// `orientation` from it when the rotated local `+Y` of `orientation`
+    /// differs from `axis` by more than `1e-6`, matching the solver prepare
+    /// step. Returns `false` and leaves the body unchanged when `axis` is not a
+    /// finite unit vector within [`super::AXIS_UNIT_TOLERANCE`].
+    ///
+    /// Call this after direct field writes (for example `body.axis = new_axis`)
+    /// to keep `orientation` consistent before checkpointing or querying; the
+    /// capsule solvers apply the same rule themselves at the next step.
+    #[must_use]
+    pub fn sync_orientation_from_axis(&mut self) -> bool {
+        let Some(axis) = normalize3(self.axis) else {
+            return false;
+        };
+        if (norm3(axis) - 1.0).abs() > super::AXIS_UNIT_TOLERANCE {
+            return false;
+        }
+        self.axis = axis;
+        let derived_axis = quaternion_axis(self.orientation);
+        if norm3(sub3(derived_axis, axis)) > 1e-6 {
+            self.orientation = quaternion_from_y_axis(axis);
+        }
+        true
     }
 
     /// Wakes the body.

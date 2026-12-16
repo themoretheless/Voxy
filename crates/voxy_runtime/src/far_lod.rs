@@ -12,27 +12,34 @@
 //! * A layer selects every macro chunk whose world block box intersects a square centred
 //!   on the camera chunk's centre block, minus macro chunks contained in a single
 //!   inner-layer or near-window exclusion rectangle. Selection order is sorted and fully
-//!   determined by `(center, near_radius, config)`.
+//!   determined by `(center, near_radius, near_layers, config)`. Layered selection
+//!   (`*_layered` APIs) covers `center.y .. center.y + near_layers` vertical near chunk
+//!   layers; the default paths use `near_layers = 1`.
 //! * The near window owns its horizontal block columns. Far cells whose horizontal block
 //!   footprint lies inside the near window — or inside an inner LOD layer — are masked to
 //!   air before meshing. This partitions the world without overlap: near chunks and far
-//!   macro chunks never render the same column, and the cutout boundary closes with regular
-//!   far faces. Macro skirts are emitted only against same-LOD neighbor macro volumes; they
-//!   never bridge different LOD layers or the near/far cutout (the cutout and LOD-layer
-//!   boundaries are closed by regular faces from the unmasked side).
+//!   macro chunks never render the same column. The macro mesher receives each candidate's
+//!   cutout bitmask and emits stitching curtains on every stitched macro boundary side and
+//!   on top-exposed cutout edges, replacing the regular top wall faces (no gaps, no
+//!   duplicates): inner/outer LOD seams and the near/far cutout are explicitly stitched
+//!   whether the inner surface is above or below the outer macro surface.
 //! * Macro chunks are sampled from resident world chunks and, where the far ring extends
 //!   past residency, from the retained generator (`BootstrapTerrainSource`). Source chunks
 //!   are deduplicated across layers and bounded by [`MAX_FAR_LOD_SOURCE_CHUNKS`]. Empty
 //!   macro volumes are elided; the remaining ones are greedy-meshed with skirts and
 //!   neighbor culling.
-//! * [`FarLodCache`] keeps bounded, cross-window far macro meshes keyed by macro position,
-//!   LOD/config fingerprint and 64-bit content fingerprints of the masked macro volume and
-//!   its 26 same-LOD neighbors. Rebuilding the same window reuses every unchanged mesh;
-//!   camera travel reuses the unchanged overlap; edits/source changes invalidate the
-//!   affected macro and its same-LOD neighbors; a configuration change clears the cache;
-//!   least-recently-used eviction keeps chunk count and byte size within configured limits.
-//!   Cache reuse is mesh-exact: a cached window has the same [`FarLodWindow::fingerprint`]
-//!   as an uncached build of the same inputs.
+//! * [`FarLodCache`] keeps bounded, cross-window raw macro volumes (unmasked) and far
+//!   macro meshes keyed by macro position/LOD, context/config/source fingerprint, source
+//!   chunk identities, cutout and content fingerprints, and same-LOD neighbor content.
+//!   Rebuilding the same window reuses every unchanged volume and mesh; camera travel
+//!   reuses unchanged volumes and re-masks the moved cutout without regenerating source
+//!   chunks; edits/source changes invalidate the affected macro and its same-LOD
+//!   neighbors; configuration/source/epoch changes clear the cache; LRU eviction bounds
+//!   chunk count and byte size. Cache reuse is mesh-exact: a cached window has the same
+//!   [`FarLodWindow::fingerprint`] as an uncached build of the same inputs.
+//! * [`refresh_far_lod_after_edits`] rebuilds the far layer for the current window through
+//!   the shared cache so streaming can upload edited far macros without re-deriving the
+//!   near window.
 //!
 //! Lighting/translucency policy is documented at the renderer: far meshes preserve the
 //! opaque/cutout/translucent layers and materials of the coarse volume, while lighting is
@@ -44,12 +51,20 @@ use std::sync::Arc;
 use voxy_core::{CHUNK_EDGE, CancelToken, ChunkPos};
 use voxy_mesher::{ChunkMesh, HALO_OFFSETS, MacroMeshingInput, MeshError, build_macro_mesh};
 use voxy_world::{
-    BlockBounds, BlockStateId, ChunkData, GenerationError, MACRO_SKIRT_DEPTH, MACRO_VOLUME,
-    MAX_MACRO_LOD, MIN_MACRO_LOD, MacroCells, MacroChunkPos, VoxelView, World,
-    macro_cells_are_empty, mask_macro_cells, sample_macro_chunk,
+    BlockBounds, ChunkData, GenerationError, MACRO_MASK_WORDS, MACRO_SKIRT_DEPTH, MAX_MACRO_LOD,
+    MIN_MACRO_LOD, MacroCellMask, MacroCells, MacroChunkPos, VoxelView, World,
+    clear_masked_macro_cells, macro_cells_are_empty, mark_macro_cells, sample_macro_chunk,
 };
 
 use crate::BootstrapTerrainSource;
+
+mod cache;
+use cache::{
+    ChunkIdentity, MacroCacheKey, MacroVolumeKey, cache_context_fingerprint,
+    collect_chunk_identities, config_fingerprint, macro_content_hash, macro_mask_hash,
+    volume_source_key,
+};
+pub use cache::{FarLodCache, FarLodCacheStats};
 
 /// Largest supported far-layer radius in macro chunks.
 pub const MAX_FAR_LOD_RADIUS: i32 = 4;
@@ -59,6 +74,14 @@ pub const MAX_FAR_LOD_LAYERS: usize = 2;
 pub const MAX_FAR_LOD_MACRO_CHUNKS: usize = 256;
 /// Maximum number of unique canonical source chunks sampled per window.
 pub const MAX_FAR_LOD_SOURCE_CHUNKS: usize = 4096;
+/// Largest supported near vertical chunk-layer span for layered far cutout selection.
+///
+/// This is the structural ceiling only: every layered build must still satisfy the
+/// window budgets. Because the candidate set and source chunk set grow with the near
+/// layer span, use [`far_lod_budget_usage_layered`] or
+/// [`FarLodConfig::validate_for_near_layers`] to check a concrete layer count before
+/// building; the default `near_layers = 1` path used by the CLI parser stays unchanged.
+pub const MAX_NEAR_VERTICAL_LAYERS: i32 = 16;
 /// Default near radius for [`FarLodConfig::default_hierarchical`] helpers.
 pub const DEFAULT_FAR_LOD_NEAR_RADIUS: i32 = 2;
 /// Default maximum number of cached macro meshes retained across far-LOD windows.
@@ -66,7 +89,10 @@ pub const DEFAULT_FAR_LOD_CACHE_CHUNKS: usize = 192;
 /// Default maximum estimated byte size of cached macro meshes.
 pub const DEFAULT_FAR_LOD_CACHE_BYTES: usize = 16 * 1024 * 1024;
 /// Cache key schema version; bump when mesh semantics or key contents change.
-const FAR_LOD_CACHE_SCHEMA: u64 = 1;
+///
+/// Bumped to 2 for stitching skirts and cutout-mask-keyed meshes (round 19); the cache is
+/// in-memory per session, so this only guards future persistent/format reuse.
+pub(super) const FAR_LOD_CACHE_SCHEMA: u64 = 2;
 
 /// One hierarchical LOD layer: `lod` selects the macro chunk resolution.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -134,12 +160,61 @@ impl FarLodConfig {
     /// chunk set for any `near_radius >= 0`; larger near windows only mask/skip more.
     /// Parsers and callers can use this to reject configurations that
     /// [`build_far_lod_window`] would fail with [`FarLodError::SourceBudget`] or
-    /// [`FarLodError::MacroBudget`].
+    /// [`FarLodError::MacroBudget`]. This single-layer form assumes `near_layers = 1`;
+    /// layered near windows must use [`Self::budget_usage_layered`].
     ///
     /// # Errors
     /// Rejects invalid configurations, radii, or coordinate overflow.
     pub fn budget_usage(&self) -> Result<FarLodBudgetUsage, FarLodError> {
         far_lod_budget_usage(self)
+    }
+
+    /// Worst-case budget usage for a near window spanning `near_layers` vertical chunk
+    /// layers (`1..=16`), evaluated with the smallest near cutout (`near_radius = 0`).
+    ///
+    /// The candidate and source-chunk sets grow monotonically with `near_layers` for all
+    /// supported layer configurations, so a window within this budget at `near_radius = 0`
+    /// cannot exceed [`MAX_FAR_LOD_MACRO_CHUNKS`] or [`MAX_FAR_LOD_SOURCE_CHUNKS`] for any
+    /// larger near radius (which masks/skips more). Layered builds also enforce the actual
+    /// budget at runtime, so a window with a large near radius can still fit when this
+    /// worst-case bound exceeds the limits.
+    ///
+    /// # Errors
+    /// Rejects invalid configurations, layer counts outside `1..=16`, or overflow.
+    pub fn budget_usage_layered(&self, near_layers: i32) -> Result<FarLodBudgetUsage, FarLodError> {
+        far_lod_budget_usage_layered(self, near_layers)
+    }
+
+    /// Validates structure and worst-case layered budgets for `near_layers`.
+    ///
+    /// Returns [`FarLodError::InvalidConfig`] for unsupported LOD/radius/layer counts,
+    /// [`FarLodError::MacroBudget`] when candidates exceed
+    /// [`MAX_FAR_LOD_MACRO_CHUNKS`], or [`FarLodError::SourceBudget`] when source chunks
+    /// exceed [`MAX_FAR_LOD_SOURCE_CHUNKS`].
+    ///
+    /// # Errors
+    /// As above.
+    pub fn validate_for_near_layers(&self, near_layers: i32) -> Result<(), FarLodError> {
+        self.validate()?;
+        self.budget_usage_layered(near_layers)?.check()
+    }
+
+    /// Largest supported near layer span in `1..=16` whose worst-case layered budget fits
+    /// both limits; `0` means even `near_layers = 1` exceeds a budget for this config.
+    ///
+    /// Use [`Self::validate_for_near_layers`] for an exact layer count; a larger near
+    /// radius can still fit because runtime builds check actual masked usage.
+    ///
+    /// # Errors
+    /// Rejects invalid configurations or overflow.
+    pub fn max_near_layers_within_budget(&self) -> Result<i32, FarLodError> {
+        let mut best = 0;
+        for near_layers in 1..=MAX_NEAR_VERTICAL_LAYERS {
+            if self.budget_usage_layered(near_layers)?.within_limits() {
+                best = near_layers;
+            }
+        }
+        Ok(best)
     }
 
     /// Checks LOD levels, radii, layer ordering and coverage nesting.
@@ -217,6 +292,29 @@ pub struct FarLodBudgetUsage {
     pub macro_candidates: usize,
     /// Unique canonical source chunks that must be sampled across all layers.
     pub source_chunks: usize,
+}
+
+impl FarLodBudgetUsage {
+    /// Returns true when both values fit the window budgets.
+    #[must_use]
+    pub const fn within_limits(self) -> bool {
+        self.macro_candidates <= MAX_FAR_LOD_MACRO_CHUNKS
+            && self.source_chunks <= MAX_FAR_LOD_SOURCE_CHUNKS
+    }
+
+    /// Returns the budget error for the first exceeded limit (candidates, then sources).
+    ///
+    /// # Errors
+    /// Returns [`FarLodError::MacroBudget`] or [`FarLodError::SourceBudget`].
+    pub const fn check(self) -> Result<(), FarLodError> {
+        if self.macro_candidates > MAX_FAR_LOD_MACRO_CHUNKS {
+            return Err(FarLodError::MacroBudget);
+        }
+        if self.source_chunks > MAX_FAR_LOD_SOURCE_CHUNKS {
+            return Err(FarLodError::SourceBudget);
+        }
+        Ok(())
+    }
 }
 
 /// One meshed far macro chunk. `mesh` quad coordinates are coarse macro cells; multiply by
@@ -304,417 +402,6 @@ impl FarLodWindow {
     }
 }
 
-/// Cumulative cache counters plus current residency for diagnostics and tests.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct FarLodCacheStats {
-    pub entries: usize,
-    pub bytes: usize,
-    pub volume_entries: usize,
-    pub volume_bytes: usize,
-    pub hits: u64,
-    pub misses: u64,
-    pub evictions: u64,
-    pub volume_hits: u64,
-    pub volume_misses: u64,
-    pub volume_evictions: u64,
-    pub config_resets: u64,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-struct MacroCacheKey {
-    pos: MacroChunkPos,
-    config_hash: u64,
-    center_hash: u64,
-    neighbor_hashes: [u64; 26],
-}
-
-#[derive(Debug)]
-struct CachedMacroChunk {
-    key: MacroCacheKey,
-    mesh: ChunkMesh,
-    bytes: usize,
-    last_used: u64,
-}
-
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
-struct MacroVolumeKey {
-    pos: MacroChunkPos,
-    context_hash: u64,
-    source_key: u64,
-}
-
-#[derive(Debug)]
-struct CachedMacroVolume {
-    key: MacroVolumeKey,
-    cells: Arc<MacroCells>,
-    bytes: usize,
-    last_used: u64,
-}
-
-/// Bounded cross-window cache of raw macro volumes and far macro-chunk meshes.
-///
-/// Two related layers are cached:
-///
-/// 1. **Raw macro volumes** (`MacroCells`, unmasked): keyed by macro position, a context
-///    fingerprint (configuration, source generator/seed identity and world epoch) and the
-///    identities of all `2^lod^3` constituent source chunks (resident revision or
-///    deterministic generated marker). A hit skips source generation and sampling; the
-///    cutout mask is applied afterwards, so moving the near/inner cutout re-masks without
-///    regenerating terrain.
-/// 2. **Far macro meshes** (`ChunkMesh`): keyed by macro position, configuration
-///    fingerprint and 64-bit FNV-1a content fingerprints of the masked coarse volume plus
-///    its 26 same-LOD neighbor volumes. Because the key covers the volume and its neighbor
-///    boundary inputs, a reused mesh is identical to a fresh mesh for the same inputs.
-///
-/// Semantics:
-///
-/// * rebuilding the same window reuses every unchanged raw volume and mesh (zero source
-///   generation on a warm build);
-/// * camera travel reuses raw volumes whose source chunks did not change and meshes whose
-///   masked content and same-LOD neighbors did not change;
-/// * edits/source changes invalidate the edited macro's raw volume and mesh plus the
-///   same-LOD neighbors whose face culling or ambient occlusion read the changed boundary
-///   — edits inside the near cutout still change the raw volume's chunk revision but not
-///   the masked content, so the mesh is reused after re-masking;
-/// * changing [`FarLodConfig`], the source identity, or the world epoch clears both
-///   caches (`prepare_context`);
-/// * least-recently-used eviction bounds both caches independently by the same
-///   `(max_chunks, max_bytes)` limits: at most `max_chunks` mesh entries and `max_chunks`
-///   raw volumes, each bounded by `max_bytes` estimated bytes.
-///
-/// The cache assumes the block registry is immutable for its lifetime (the world registry
-/// is session-constant); change [`FAR_LOD_CACHE_SCHEMA`] when mesh/volume semantics change.
-#[derive(Debug)]
-pub struct FarLodCache {
-    entries: BTreeMap<MacroChunkPos, CachedMacroChunk>,
-    bytes: usize,
-    volumes: BTreeMap<MacroChunkPos, CachedMacroVolume>,
-    volume_bytes: usize,
-    max_chunks: usize,
-    max_bytes: usize,
-    context_hash: Option<u64>,
-    tick: u64,
-    stats: FarLodCacheStats,
-}
-
-impl Default for FarLodCache {
-    fn default() -> Self {
-        Self::with_limits(DEFAULT_FAR_LOD_CACHE_CHUNKS, DEFAULT_FAR_LOD_CACHE_BYTES)
-    }
-}
-
-impl FarLodCache {
-    /// Creates a cache with [`DEFAULT_FAR_LOD_CACHE_CHUNKS`] entries and
-    /// [`DEFAULT_FAR_LOD_CACHE_BYTES`] bytes.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Creates a cache with explicit entry and estimated-byte limits.
-    ///
-    /// Both the mesh cache and the raw volume cache are bounded by
-    /// `max_chunks` entries and `max_bytes` estimated bytes.
-    #[must_use]
-    pub fn with_limits(max_chunks: usize, max_bytes: usize) -> Self {
-        Self {
-            entries: BTreeMap::new(),
-            bytes: 0,
-            volumes: BTreeMap::new(),
-            volume_bytes: 0,
-            max_chunks,
-            max_bytes,
-            context_hash: None,
-            tick: 0,
-            stats: FarLodCacheStats::default(),
-        }
-    }
-
-    /// Number of resident cached macro meshes.
-    #[must_use]
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    /// Returns true when no macro meshes are cached.
-    #[must_use]
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    /// Estimated bytes currently retained by cached meshes.
-    #[must_use]
-    pub fn bytes(&self) -> usize {
-        self.bytes
-    }
-
-    /// Number of resident cached raw macro volumes.
-    #[must_use]
-    pub fn volume_len(&self) -> usize {
-        self.volumes.len()
-    }
-
-    /// Estimated bytes currently retained by cached raw macro volumes.
-    #[must_use]
-    pub fn volume_bytes(&self) -> usize {
-        self.volume_bytes
-    }
-
-    /// Configured entry limit.
-    #[must_use]
-    pub fn max_chunks(&self) -> usize {
-        self.max_chunks
-    }
-
-    /// Configured byte limit.
-    #[must_use]
-    pub fn max_bytes(&self) -> usize {
-        self.max_bytes
-    }
-
-    /// Current residency plus cumulative hit/miss/eviction/reset counters.
-    #[must_use]
-    pub fn stats(&self) -> FarLodCacheStats {
-        FarLodCacheStats {
-            entries: self.entries.len(),
-            bytes: self.bytes,
-            volume_entries: self.volumes.len(),
-            volume_bytes: self.volume_bytes,
-            ..self.stats
-        }
-    }
-
-    /// Drops every entry and resets cumulative counters and configuration tracking.
-    pub fn clear(&mut self) {
-        self.entries.clear();
-        self.bytes = 0;
-        self.volumes.clear();
-        self.volume_bytes = 0;
-        self.context_hash = None;
-        self.tick = 0;
-        self.stats = FarLodCacheStats::default();
-    }
-
-    fn prepare_context(&mut self, context_hash: u64) {
-        if let Some(previous) = self.context_hash
-            && previous != context_hash
-        {
-            self.entries.clear();
-            self.bytes = 0;
-            self.volumes.clear();
-            self.volume_bytes = 0;
-            self.stats.config_resets += 1;
-        }
-        self.context_hash = Some(context_hash);
-    }
-
-    fn lookup_volume(
-        &mut self,
-        pos: MacroChunkPos,
-        key: &MacroVolumeKey,
-    ) -> Option<Arc<MacroCells>> {
-        self.tick = self.tick.wrapping_add(1);
-        let tick = self.tick;
-        if let Some(entry) = self.volumes.get_mut(&pos)
-            && entry.key == *key
-        {
-            entry.last_used = tick;
-            self.stats.volume_hits += 1;
-            return Some(Arc::clone(&entry.cells));
-        }
-        self.stats.volume_misses += 1;
-        None
-    }
-
-    fn insert_volume(
-        &mut self,
-        pos: MacroChunkPos,
-        key: MacroVolumeKey,
-        cells: MacroCells,
-    ) -> bool {
-        let bytes = MACRO_VOLUME * std::mem::size_of::<BlockStateId>();
-        if self.max_chunks == 0 || bytes > self.max_bytes {
-            return false;
-        }
-        if let Some(old) = self.volumes.remove(&pos) {
-            self.volume_bytes = self.volume_bytes.saturating_sub(old.bytes);
-        }
-        self.tick = self.tick.wrapping_add(1);
-        self.volumes.insert(
-            pos,
-            CachedMacroVolume {
-                key,
-                cells: Arc::new(cells),
-                bytes,
-                last_used: self.tick,
-            },
-        );
-        self.volume_bytes = self.volume_bytes.saturating_add(bytes);
-        while self.volumes.len() > self.max_chunks || self.volume_bytes > self.max_bytes {
-            let victim = self
-                .volumes
-                .iter()
-                .min_by_key(|(entry_pos, entry)| (entry.last_used, **entry_pos))
-                .map(|(entry_pos, _)| *entry_pos);
-            let Some(victim) = victim else {
-                break;
-            };
-            if let Some(removed) = self.volumes.remove(&victim) {
-                self.volume_bytes = self.volume_bytes.saturating_sub(removed.bytes);
-                self.stats.volume_evictions += 1;
-            }
-        }
-        true
-    }
-
-    fn lookup(&mut self, pos: MacroChunkPos, key: &MacroCacheKey) -> Option<ChunkMesh> {
-        self.tick = self.tick.wrapping_add(1);
-        let tick = self.tick;
-        if let Some(entry) = self.entries.get_mut(&pos)
-            && entry.key == *key
-        {
-            entry.last_used = tick;
-            self.stats.hits += 1;
-            return Some(entry.mesh.clone());
-        }
-        self.stats.misses += 1;
-        None
-    }
-
-    fn insert(&mut self, pos: MacroChunkPos, key: MacroCacheKey, mesh: ChunkMesh) -> bool {
-        let bytes = macro_mesh_bytes(&mesh);
-        if self.max_chunks == 0 || bytes > self.max_bytes {
-            return false;
-        }
-        if let Some(old) = self.entries.remove(&pos) {
-            self.bytes = self.bytes.saturating_sub(old.bytes);
-        }
-        self.tick = self.tick.wrapping_add(1);
-        self.entries.insert(
-            pos,
-            CachedMacroChunk {
-                key,
-                mesh,
-                bytes,
-                last_used: self.tick,
-            },
-        );
-        self.bytes = self.bytes.saturating_add(bytes);
-        while self.entries.len() > self.max_chunks || self.bytes > self.max_bytes {
-            let victim = self
-                .entries
-                .iter()
-                .min_by_key(|(entry_pos, entry)| (entry.last_used, **entry_pos))
-                .map(|(entry_pos, _)| *entry_pos);
-            let Some(victim) = victim else {
-                break;
-            };
-            if let Some(removed) = self.entries.remove(&victim) {
-                self.bytes = self.bytes.saturating_sub(removed.bytes);
-                self.stats.evictions += 1;
-            }
-        }
-        true
-    }
-}
-
-fn macro_mesh_bytes(mesh: &ChunkMesh) -> usize {
-    mesh.quad_count()
-        .saturating_mul(std::mem::size_of::<voxy_mesher::Quad>())
-        .saturating_add(256)
-}
-
-const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
-const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
-
-fn fnv_mix(hash: &mut u64, value: u64) {
-    *hash ^= value;
-    *hash = hash.wrapping_mul(FNV_PRIME);
-}
-
-/// Non-zero content fingerprint of a masked macro volume.
-fn macro_content_hash(cells: &MacroCells) -> u64 {
-    let mut hash = FNV_OFFSET;
-    for &block in cells.iter() {
-        fnv_mix(&mut hash, u64::from(block.get()));
-    }
-    hash | 1
-}
-
-/// Non-zero fingerprint of the mesh-relevant far-LOD configuration.
-fn config_fingerprint(config: &FarLodConfig) -> u64 {
-    let mut hash = FNV_OFFSET;
-    fnv_mix(&mut hash, FAR_LOD_CACHE_SCHEMA);
-    for layer in &config.layers {
-        fnv_mix(&mut hash, u64::from(layer.lod));
-        fnv_mix(&mut hash, layer.radius_macros as u64);
-    }
-    fnv_mix(&mut hash, u64::from(MACRO_SKIRT_DEPTH));
-    hash | 1
-}
-
-/// Fingerprint of the deterministic source generator/seed identity plus world epoch.
-fn source_fingerprint(source: &BootstrapTerrainSource, world: &World) -> u64 {
-    let mut hash = FNV_OFFSET;
-    for byte in format!("{source:?}").bytes() {
-        fnv_mix(&mut hash, u64::from(byte));
-    }
-    fnv_mix(&mut hash, world.epoch().get());
-    hash | 1
-}
-
-fn cache_context_fingerprint(
-    config_hash: u64,
-    source: &BootstrapTerrainSource,
-    world: &World,
-) -> u64 {
-    let mut hash = FNV_OFFSET;
-    fnv_mix(&mut hash, config_hash);
-    fnv_mix(&mut hash, source_fingerprint(source, world));
-    hash | 1
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ChunkIdentity {
-    Resident(u64),
-    Generated,
-}
-
-fn collect_chunk_identities(
-    world: &World,
-    chunks: &BTreeSet<ChunkPos>,
-) -> BTreeMap<ChunkPos, ChunkIdentity> {
-    chunks
-        .iter()
-        .map(|&chunk| {
-            let identity = match world.chunk(chunk) {
-                Some(snapshot) => ChunkIdentity::Resident(snapshot.revision.get()),
-                None => ChunkIdentity::Generated,
-            };
-            (chunk, identity)
-        })
-        .collect()
-}
-
-/// Source identity key for one raw macro volume: every constituent chunk position plus its
-/// resident revision (or deterministic generated marker).
-fn volume_source_key(chunks: &[ChunkPos], identities: &BTreeMap<ChunkPos, ChunkIdentity>) -> u64 {
-    let mut hash = FNV_OFFSET;
-    for chunk in chunks {
-        fnv_mix(&mut hash, chunk.x as u64);
-        fnv_mix(&mut hash, chunk.y as u64);
-        fnv_mix(&mut hash, chunk.z as u64);
-        match identities.get(chunk) {
-            Some(ChunkIdentity::Resident(revision)) => {
-                fnv_mix(&mut hash, 1);
-                fnv_mix(&mut hash, *revision);
-            }
-            Some(ChunkIdentity::Generated) | None => fnv_mix(&mut hash, 0),
-        }
-    }
-    hash | 1
-}
-
 fn neighbor_position(pos: MacroChunkPos, offset: voxy_mesher::HaloOffset) -> Option<MacroChunkPos> {
     let dx = i64::from(offset.dx);
     let dy = i64::from(offset.dy);
@@ -750,6 +437,35 @@ pub fn near_block_bounds(center: ChunkPos, near_radius: i32) -> Option<BlockBoun
     let min_y = center.y.checked_mul(CHUNK_EDGE)?;
     let max_y = center.y.checked_add(1)?.checked_mul(CHUNK_EDGE)?;
     BlockBounds::new([min_x, min_y, min_z], [max_x, max_y, max_z])
+}
+
+/// Returns true when any edited canonical chunk lies outside the near cutout columns, so
+/// its content can reach far macro volumes.
+///
+/// Edits fully inside the near window's horizontal cutout columns only change masked
+/// cells: the raw volume cache may re-sample, but masked content and far geometry stay
+/// identical. Streaming workers use this to skip far refreshes for pure near-window edits.
+#[must_use]
+pub fn far_lod_chunk_edits_affect_far(
+    center: ChunkPos,
+    near_radius: i32,
+    edited_chunks: &[ChunkPos],
+) -> bool {
+    let Some(near) = near_block_bounds(center, near_radius) else {
+        return true;
+    };
+    edited_chunks.iter().any(|chunk| {
+        let (Some(x0), Some(z0)) = (
+            chunk.x.checked_mul(CHUNK_EDGE),
+            chunk.z.checked_mul(CHUNK_EDGE),
+        ) else {
+            return true;
+        };
+        let (Some(x1), Some(z1)) = (x0.checked_add(CHUNK_EDGE), z0.checked_add(CHUNK_EDGE)) else {
+            return true;
+        };
+        !(x0 >= near.min[0] && x1 <= near.max[0] && z0 >= near.min[2] && z1 <= near.max[2])
+    })
 }
 
 /// Horizontal block rectangle used for near/inner-layer exclusion and coverage checks.
@@ -804,9 +520,15 @@ fn checked_camera_block(center: ChunkPos) -> Result<[i64; 2], FarLodError> {
 fn plan_layers(
     center: ChunkPos,
     near_radius: i32,
+    near_layers: i32,
     config: &FarLodConfig,
 ) -> Result<Vec<LayerPlan>, FarLodError> {
     config.validate()?;
+    if !(1..=MAX_NEAR_VERTICAL_LAYERS).contains(&near_layers) {
+        return Err(FarLodError::InvalidConfig(
+            "near vertical layers must be 1..=16 chunk layers",
+        ));
+    }
     let near = near_block_bounds(center, near_radius)
         .ok_or(FarLodError::InvalidConfig("near window overflow"))?;
     let near_rect = XzRect::from_bounds(&near);
@@ -840,9 +562,12 @@ fn plan_layers(
             .y
             .checked_mul(CHUNK_EDGE)
             .ok_or(FarLodError::InvalidConfig("near vertical range overflow"))?;
+        let near_span = i64::from(near_layers)
+            .checked_mul(CHUNK_EDGE)
+            .ok_or(FarLodError::InvalidConfig("near vertical range overflow"))?;
         let y_min = layer_chunk_y.div_euclid(edge);
         let y_max = layer_chunk_y
-            .checked_add(CHUNK_EDGE - 1)
+            .checked_add(near_span - 1)
             .ok_or(FarLodError::InvalidConfig("near vertical range overflow"))?
             .div_euclid(edge);
         let mut candidates = Vec::new();
@@ -893,7 +618,28 @@ pub fn select_far_macro_chunks(
     near_radius: i32,
     config: &FarLodConfig,
 ) -> Result<Vec<MacroChunkPos>, FarLodError> {
-    let plans = plan_layers(center, near_radius, config)?;
+    select_far_macro_chunks_layered(center, near_radius, 1, config)
+}
+
+/// Deterministically selects far macro candidates for a near window spanning
+/// `near_layers` vertical chunk layers (`center.y .. center.y + near_layers`).
+///
+/// The horizontal near cutout remains the full near block column range; only the selected
+/// macro Y range grows to cover every near layer (e.g. one 64-block LOD1 macro covers
+/// two 32-block near layers; taller windows select additional macro Y layers). With
+/// `near_layers = 1` this is identical to [`select_far_macro_chunks`].
+/// Selection itself is pure; layered callers should pre-check worst-case budgets with
+/// [`far_lod_budget_usage_layered`] or [`FarLodConfig::validate_for_near_layers`].
+///
+/// # Errors
+/// Rejects invalid configurations, radii, layer counts, or coordinate overflow.
+pub fn select_far_macro_chunks_layered(
+    center: ChunkPos,
+    near_radius: i32,
+    near_layers: i32,
+    config: &FarLodConfig,
+) -> Result<Vec<MacroChunkPos>, FarLodError> {
+    let plans = plan_layers(center, near_radius, near_layers, config)?;
     let mut selected: Vec<_> = plans.into_iter().flat_map(|plan| plan.candidates).collect();
     selected.sort_unstable();
     Ok(selected)
@@ -948,17 +694,30 @@ fn macro_source_chunks(pos: MacroChunkPos) -> Result<Vec<ChunkPos>, FarLodError>
     Ok(out)
 }
 
-/// Clears every coarse cell whose horizontal block footprint lies inside an exclusion
-/// rectangle (at any height within the macro chunk).
-fn mask_excluded_columns(
-    cells: &mut MacroCells,
+#[derive(Clone, Debug)]
+struct CandidatePlan {
+    pos: MacroChunkPos,
+    chunks: Vec<ChunkPos>,
+    cutout: MacroCellMask,
+    cutout_hash: u64,
+}
+
+#[derive(Clone, Debug)]
+struct MaskedVolume {
+    cells: MacroCells,
+    cutout: MacroCellMask,
+    cutout_hash: u64,
+}
+
+/// Builds the full-height cutout bitmask for one macro candidate from its exclusion rects.
+fn candidate_cutout(
     pos: MacroChunkPos,
     exclusions: &[XzRect],
-) -> Result<usize, FarLodError> {
+) -> Result<(MacroCellMask, u64), FarLodError> {
     let bounds = pos
         .block_bounds()
         .ok_or(FarLodError::InvalidConfig("macro bounds overflow"))?;
-    let mut masked = 0;
+    let mut cutout: MacroCellMask = [0; MACRO_MASK_WORDS];
     for rect in exclusions {
         let Some(column) = BlockBounds::new(
             [rect.min[0], bounds.min[1], rect.min[1]],
@@ -966,16 +725,10 @@ fn mask_excluded_columns(
         ) else {
             continue;
         };
-        masked += mask_macro_cells(cells, pos, &column);
+        mark_macro_cells(pos, &column, &mut cutout);
     }
-    Ok(masked)
-}
-
-#[derive(Clone, Debug)]
-struct CandidatePlan {
-    layer_index: usize,
-    pos: MacroChunkPos,
-    chunks: Vec<ChunkPos>,
+    let hash = macro_mask_hash(&cutout);
+    Ok((cutout, hash))
 }
 
 /// Worst-case source-chunk and candidate usage for a configuration.
@@ -985,12 +738,34 @@ struct CandidatePlan {
 /// `near_radius = 0` (center `(0, 0, 0)`), which selects the largest candidate set; larger
 /// near windows only reduce candidates, so a configuration within budget here cannot fail
 /// with [`FarLodError::SourceBudget`] or [`FarLodError::MacroBudget`] during
-/// [`build_far_lod_window`]. CLI parsers use this to reject configurations up front.
+/// [`build_far_lod_window`]. CLI parsers use this to reject configurations up front for
+/// the default single-layer near window (`near_layers = 1`).
+///
+/// This is equivalent to `far_lod_budget_usage_layered(config, 1)`.
 ///
 /// # Errors
 /// Rejects invalid configurations, radii, or coordinate overflow.
 pub fn far_lod_budget_usage(config: &FarLodConfig) -> Result<FarLodBudgetUsage, FarLodError> {
-    let plans = plan_layers(ChunkPos { x: 0, y: 0, z: 0 }, 0, config)?;
+    far_lod_budget_usage_layered(config, 1)
+}
+
+/// Worst-case source-chunk and candidate usage for a near window spanning `near_layers`
+/// vertical chunk layers (`1..=16`).
+///
+/// Evaluated at `near_radius = 0` and `center = (0, 0, 0)`, the least-masked case; larger
+/// near radii can only reduce actual usage. For layered builds the candidate set and
+/// source-chunk set grow with `near_layers` (e.g. default `hierarchical(2)`: `near_layers
+/// = 8` uses 150 candidates / 3200 source chunks, `near_layers = 9` needs 4800 source
+/// chunks, `near_layers = 12` needs 225 / 4800 and `near_layers = 16` needs 300 / 6400),
+/// so the single-layer budget is not an upper bound for layered windows.
+///
+/// # Errors
+/// Rejects invalid configurations, layer counts outside `1..=16`, or overflow.
+pub fn far_lod_budget_usage_layered(
+    config: &FarLodConfig,
+    near_layers: i32,
+) -> Result<FarLodBudgetUsage, FarLodError> {
+    let plans = plan_layers(ChunkPos { x: 0, y: 0, z: 0 }, 0, near_layers, config)?;
     let mut macro_candidates = 0_usize;
     let mut unique = BTreeSet::new();
     for plan in &plans {
@@ -1032,6 +807,33 @@ pub fn build_far_lod_window(
     )
 }
 
+/// Builds one layered far-LOD window with a fresh bounded cache and a near window spanning
+/// `near_layers` vertical chunk layers.
+///
+/// # Errors
+/// Returns configuration, budget, cancellation, generation or meshing failures.
+pub fn build_far_lod_window_layered(
+    source: &BootstrapTerrainSource,
+    world: &World,
+    center: ChunkPos,
+    near_radius: i32,
+    near_layers: i32,
+    config: &FarLodConfig,
+    cancel: &CancelToken,
+) -> Result<FarLodWindow, FarLodError> {
+    let mut cache = FarLodCache::default();
+    build_far_lod_window_with_cache_layered(
+        source,
+        world,
+        center,
+        near_radius,
+        near_layers,
+        config,
+        &mut cache,
+        cancel,
+    )
+}
+
 /// Builds one complete far-LOD window for `center` and `near_radius`.
 ///
 /// Resident chunks of `world` are reused; missing source chunks are generated through
@@ -1055,10 +857,67 @@ pub fn build_far_lod_window_with_cache(
     cache: &mut FarLodCache,
     cancel: &CancelToken,
 ) -> Result<FarLodWindow, FarLodError> {
+    build_far_lod_window_with_cache_layered(
+        source,
+        world,
+        center,
+        near_radius,
+        1,
+        config,
+        cache,
+        cancel,
+    )
+}
+
+/// Rebuilds a far-LOD window after world edits using the shared cache.
+///
+/// The cache invalidates only edited macros and their same-LOD neighbors (see
+/// [`FarLodCache`]); unrelated raw volumes and meshes are reused, so a streaming worker can
+/// refresh the far layer without re-deriving the terrain window. The result is identical to
+/// a fresh build for the updated world.
+///
+/// # Errors
+/// Returns configuration, budget, cancellation, generation or meshing failures.
+pub fn refresh_far_lod_after_edits(
+    source: &BootstrapTerrainSource,
+    world: &World,
+    center: ChunkPos,
+    near_radius: i32,
+    config: &FarLodConfig,
+    cache: &mut FarLodCache,
+    cancel: &CancelToken,
+) -> Result<FarLodWindow, FarLodError> {
+    build_far_lod_window_with_cache(source, world, center, near_radius, config, cache, cancel)
+}
+
+/// Layered cached build: selects far macro Y layers covering `center.y .. + near_layers`
+/// vertical near chunk layers and masks the full near horizontal column range across every
+/// selected macro Y layer. With `near_layers = 1` this matches the single-layer path.
+/// Actual candidate and unique source-chunk counts are enforced against
+/// [`MAX_FAR_LOD_MACRO_CHUNKS`] and [`MAX_FAR_LOD_SOURCE_CHUNKS`] before generation; use
+/// [`FarLodConfig::validate_for_near_layers`] or [`far_lod_budget_usage_layered`] to
+/// reject oversized layered windows up front (worst case at `near_radius = 0`).
+///
+/// # Errors
+/// Returns configuration, budget, cancellation, generation or meshing failures.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "layered build carries source, world, placement, cache, config and cancellation"
+)]
+pub fn build_far_lod_window_with_cache_layered(
+    source: &BootstrapTerrainSource,
+    world: &World,
+    center: ChunkPos,
+    near_radius: i32,
+    near_layers: i32,
+    config: &FarLodConfig,
+    cache: &mut FarLodCache,
+    cancel: &CancelToken,
+) -> Result<FarLodWindow, FarLodError> {
     if cancel.is_cancelled() {
         return Err(FarLodError::Cancelled);
     }
-    let plans = plan_layers(center, near_radius, config)?;
+    let plans = plan_layers(center, near_radius, near_layers, config)?;
     let config_hash = config_fingerprint(config);
     let context_hash = cache_context_fingerprint(config_hash, source, world);
     cache.prepare_context(context_hash);
@@ -1078,7 +937,6 @@ pub fn build_far_lod_window_with_cache(
     let volumes = build_volumes(
         source,
         world,
-        &plans,
         &candidates,
         &identities,
         cache,
@@ -1109,7 +967,7 @@ fn collect_candidate_plans(
 ) -> Result<(Vec<CandidatePlan>, BTreeSet<ChunkPos>), FarLodError> {
     let mut candidates = Vec::new();
     let mut unique = BTreeSet::new();
-    for (layer_index, plan) in plans.iter().enumerate() {
+    for plan in plans {
         for &pos in &plan.candidates {
             metrics.macro_candidates += 1;
             let chunks = macro_source_chunks(pos)?;
@@ -1120,10 +978,12 @@ fn collect_candidate_plans(
                 }
                 unique.insert(chunk);
             }
+            let (cutout, cutout_hash) = candidate_cutout(pos, &plan.exclusions)?;
             candidates.push(CandidatePlan {
-                layer_index,
                 pos,
                 chunks,
+                cutout,
+                cutout_hash,
             });
         }
     }
@@ -1133,19 +993,21 @@ fn collect_candidate_plans(
 fn finish_volume(
     mut cells: MacroCells,
     candidate: &CandidatePlan,
-    plans: &[LayerPlan],
     metrics: &mut FarLodMetrics,
-    volumes: &mut BTreeMap<MacroChunkPos, MacroCells>,
+    volumes: &mut BTreeMap<MacroChunkPos, MaskedVolume>,
 ) -> Result<(), FarLodError> {
-    metrics.masked_cells += mask_excluded_columns(
-        &mut cells,
-        candidate.pos,
-        &plans[candidate.layer_index].exclusions,
-    )?;
+    metrics.masked_cells += clear_masked_macro_cells(&mut cells, &candidate.cutout);
     if macro_cells_are_empty(&cells) {
         metrics.elided_macro_chunks += 1;
     } else {
-        volumes.insert(candidate.pos, cells);
+        volumes.insert(
+            candidate.pos,
+            MaskedVolume {
+                cells,
+                cutout: candidate.cutout,
+                cutout_hash: candidate.cutout_hash,
+            },
+        );
     }
     Ok(())
 }
@@ -1157,14 +1019,13 @@ fn finish_volume(
 fn build_volumes(
     source: &BootstrapTerrainSource,
     world: &World,
-    plans: &[LayerPlan],
     candidates: &[CandidatePlan],
     identities: &BTreeMap<ChunkPos, ChunkIdentity>,
     cache: &mut FarLodCache,
     context_hash: u64,
     metrics: &mut FarLodMetrics,
     cancel: &CancelToken,
-) -> Result<BTreeMap<MacroChunkPos, MacroCells>, FarLodError> {
+) -> Result<BTreeMap<MacroChunkPos, MaskedVolume>, FarLodError> {
     let mut volumes = BTreeMap::new();
     let mut pending = Vec::new();
     for candidate in candidates {
@@ -1177,7 +1038,7 @@ fn build_volumes(
             source_key: volume_source_key(&candidate.chunks, identities),
         };
         if let Some(raw) = cache.lookup_volume(candidate.pos, &key) {
-            finish_volume((*raw).clone(), candidate, plans, metrics, &mut volumes)?;
+            finish_volume((*raw).clone(), candidate, metrics, &mut volumes)?;
         } else {
             pending.push((candidate, key));
         }
@@ -1227,7 +1088,7 @@ fn build_volumes(
         })
         .ok_or(FarLodError::InvalidConfig("macro sampling overflow"))?;
         cache.insert_volume(candidate.pos, key, raw.clone());
-        finish_volume(raw, candidate, plans, metrics, &mut volumes)?;
+        finish_volume(raw, candidate, metrics, &mut volumes)?;
     }
     Ok(volumes)
 }
@@ -1243,7 +1104,7 @@ fn accumulate_mesh_metrics(metrics: &mut FarLodMetrics, mesh: &ChunkMesh) {
 fn build_window_meshes(
     world: &World,
     config: &FarLodConfig,
-    volumes: BTreeMap<MacroChunkPos, MacroCells>,
+    volumes: BTreeMap<MacroChunkPos, MaskedVolume>,
     mut metrics: FarLodMetrics,
     cache: &mut FarLodCache,
     config_hash: u64,
@@ -1252,10 +1113,10 @@ fn build_window_meshes(
     let registry = world.registry();
     let hashes: BTreeMap<MacroChunkPos, u64> = volumes
         .iter()
-        .map(|(&pos, cells)| (pos, macro_content_hash(cells)))
+        .map(|(&pos, volume)| (pos, macro_content_hash(&volume.cells)))
         .collect();
     let mut chunks = Vec::with_capacity(volumes.len());
-    for (&pos, cells) in &volumes {
+    for (&pos, volume) in &volumes {
         if cancel.is_cancelled() {
             return Err(FarLodError::Cancelled);
         }
@@ -1265,12 +1126,13 @@ fn build_window_meshes(
             let Some(neighbor) = neighbor_position(pos, offset) else {
                 continue;
             };
-            neighbors[index] = volumes.get(&neighbor);
+            neighbors[index] = volumes.get(&neighbor).map(|entry| &entry.cells);
             neighbor_hashes[index] = hashes.get(&neighbor).copied().unwrap_or(0);
         }
         let key = MacroCacheKey {
             pos,
             config_hash,
+            cutout_hash: volume.cutout_hash,
             center_hash: hashes[&pos],
             neighbor_hashes,
         };
@@ -1280,10 +1142,12 @@ fn build_window_meshes(
             continue;
         }
         let input = MacroMeshingInput {
-            center: cells,
+            center: &volume.cells,
             neighbors,
             registry,
             skirt_depth: MACRO_SKIRT_DEPTH,
+            seam_sides: [MACRO_SKIRT_DEPTH; 4],
+            cutout: Some(&volume.cutout),
         };
         let mesh = build_macro_mesh(&input, cancel).map_err(|error| match error {
             MeshError::Cancelled => FarLodError::Cancelled,
@@ -1309,11 +1173,11 @@ mod tests {
     use std::collections::BTreeMap;
     use std::sync::Arc;
 
-    use voxy_core::{CHUNK_VOLUME, CancelToken, ChunkPos};
+    use voxy_core::{CHUNK_VOLUME, CancelToken, ChunkPos, WorldEpoch};
     use voxy_world::{
-        ChunkData, ChunkGenerator, EditSource, EditTxn, GeneratedChunk, GenerationError,
-        GeneratorDescriptor, PalettedBlocks, ResourceKey, TerrainPalette, VoxelPos, VoxelWrite,
-        WorldSeed,
+        BlockStateId, ChunkData, ChunkGenerator, EditSource, EditTxn, GeneratedChunk,
+        GenerationError, GeneratorDescriptor, PalettedBlocks, ResourceKey, TerrainPalette,
+        VoxelPos, VoxelWrite, WorldLimits, WorldSeed,
     };
 
     use super::*;
@@ -1368,6 +1232,88 @@ mod tests {
             Ok(Box::new(FlatTerrain { palette }))
         })
         .unwrap()
+    }
+
+    /// Builds a fully resident synthetic world with a columnar height field and no
+    /// vegetation so far-LOD seam geometry can be checked exactly.
+    fn controlled_world(
+        x_range: std::ops::RangeInclusive<i64>,
+        z_range: std::ops::RangeInclusive<i64>,
+        y_max_chunk: i64,
+        air: BlockStateId,
+        stone: BlockStateId,
+        height: impl Fn(i64, i64) -> i64,
+    ) -> (World, BootstrapTerrainSource) {
+        let (scene, source) = flat_scene();
+        let registry = scene.world.registry_handle();
+        let mut world = World::new(
+            WorldEpoch::new(1).unwrap(),
+            registry,
+            WorldLimits::default(),
+        );
+        for cy in 0..=y_max_chunk {
+            for cx in x_range.clone() {
+                for cz in z_range.clone() {
+                    let mut dense = vec![air; CHUNK_VOLUME];
+                    for ly in 0..32_i64 {
+                        let gy = cy * 32 + ly;
+                        for lz in 0..32_i64 {
+                            let gz = cz * 32 + lz;
+                            for lx in 0..32_i64 {
+                                let gx = cx * 32 + lx;
+                                if gy <= height(gx, gz) {
+                                    dense[(lx + 32 * (lz + 32 * ly)) as usize] = stone;
+                                }
+                            }
+                        }
+                    }
+                    let blocks = PalettedBlocks::from_dense(dense).unwrap();
+                    world
+                        .insert_generated(GeneratedChunk {
+                            pos: ChunkPos {
+                                x: cx,
+                                y: cy,
+                                z: cz,
+                            },
+                            data: ChunkData {
+                                blocks,
+                                block_data: BTreeMap::new(),
+                            },
+                        })
+                        .unwrap();
+                }
+            }
+        }
+        (world, source)
+    }
+
+    fn block_ids(air: &mut BlockStateId, stone: &mut BlockStateId) {
+        let (scene, _) = flat_scene();
+        let registry = scene.world.registry();
+        *air = registry
+            .find(&ResourceKey::parse("voxy:air").unwrap())
+            .unwrap();
+        *stone = registry
+            .find(&ResourceKey::parse("voxy:stone").unwrap())
+            .unwrap();
+    }
+
+    fn top_face_blocks(window: &FarLodWindow, mut visit: impl FnMut(i64, i64, i64, i64, i64, i64)) {
+        for macro_chunk in &window.chunks {
+            let origin = macro_chunk.pos.block_origin().unwrap();
+            let cell = macro_chunk.pos.cell_size();
+            for quad in &macro_chunk.mesh.opaque {
+                if quad.face != voxy_mesher::FaceDir::PosY {
+                    continue;
+                }
+                let plane = origin[1] + i64::from(quad.origin[1]) * cell;
+                let x0 = origin[0] + i64::from(quad.origin[0]) * cell;
+                let x1 = x0 + i64::from(quad.extent_u.get()) * cell;
+                let z0 = origin[2] + i64::from(quad.origin[2]) * cell;
+                let z1 = z0 + i64::from(quad.extent_v.get()) * cell;
+                visit(plane, x0, x1, z0, z1, cell);
+            }
+        }
     }
 
     #[test]
@@ -1572,7 +1518,8 @@ mod tests {
         );
 
         let near = near_block_bounds(center, 0).unwrap();
-        let mut boundary_wall = false;
+        let mut cutout_intervals: Vec<(i64, i64)> = Vec::new();
+        let mut cutout_skirt = false;
         for macro_chunk in &first.chunks {
             let origin = macro_chunk.pos.block_origin().unwrap();
             let cell = macro_chunk.pos.cell_size();
@@ -1605,13 +1552,36 @@ mod tests {
                 }
                 if quad.face == voxy_mesher::FaceDir::NegX
                     && plane == near.max[0]
-                    && quad.extent_v.get() >= 6
+                    && quad.origin[2] == 0
                 {
-                    boundary_wall = true;
+                    let y0 = origin[1] + i64::from(quad.origin[1]) * cell;
+                    let y1 = y0 + i64::from(quad.extent_v.get()) * cell;
+                    cutout_intervals.push((y0, y1));
+                    if quad.extent_v.get() == MACRO_SKIRT_DEPTH {
+                        cutout_skirt = true;
+                    }
                 }
             }
         }
-        assert!(boundary_wall, "far cutout boundary must emit a closed wall");
+        cutout_intervals.sort_unstable();
+        let mut covered = 0_i64;
+        for (y0, y1) in cutout_intervals {
+            assert!(
+                y0 >= covered,
+                "cutout wall must not duplicate or overlap faces at y={y0} (covered {covered})"
+            );
+            // Overhanging tree canopies may leave a legitimate air gap above the ground
+            // wall, but the ground column itself must stay gap-free.
+            if y0 > covered {
+                assert!(
+                    covered >= 12,
+                    "gap in ground cutout wall at y={covered}..{y0}"
+                );
+            }
+            covered = y1.max(covered);
+        }
+        assert!(covered >= 12, "cutout wall covers ground to far surface");
+        assert!(cutout_skirt, "cutout boundary carries a stitching skirt");
     }
 
     #[test]
@@ -1750,6 +1720,142 @@ mod tests {
         assert!(
             window.metrics.source_chunks_generated + window.metrics.source_chunks_resident
                 <= usage.source_chunks
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "layered budget matrix covers verifier values, max layer spans, monotonicity and startup agreement"
+    )]
+    fn layered_budget_usage_is_an_upper_bound_and_matches_startup_limits() {
+        let default = FarLodConfig::default_hierarchical();
+        // Single-layer budget is unchanged and equals the layered form at near_layers = 1.
+        assert_eq!(
+            far_lod_budget_usage(&default).unwrap(),
+            far_lod_budget_usage_layered(&default, 1).unwrap()
+        );
+        let usage = |config: &FarLodConfig, near_layers: i32| {
+            far_lod_budget_usage_layered(config, near_layers).unwrap()
+        };
+        // Verifier-reported layered usage for the default hierarchy.
+        assert_eq!(
+            usage(&default, 12),
+            FarLodBudgetUsage {
+                macro_candidates: 225,
+                source_chunks: 4800,
+            }
+        );
+        assert_eq!(
+            usage(&default, 16),
+            FarLodBudgetUsage {
+                macro_candidates: 300,
+                source_chunks: 6400,
+            }
+        );
+        assert_eq!(
+            usage(&default, 8),
+            FarLodBudgetUsage {
+                macro_candidates: 150,
+                source_chunks: 3200,
+            }
+        );
+        assert_eq!(
+            usage(&default, 9),
+            FarLodBudgetUsage {
+                macro_candidates: 200,
+                source_chunks: 4800,
+            }
+        );
+        assert_eq!(default.max_near_layers_within_budget().unwrap(), 8);
+        default.validate_for_near_layers(1).unwrap();
+        default.validate_for_near_layers(8).unwrap();
+        assert_eq!(
+            default.validate_for_near_layers(9),
+            Err(FarLodError::SourceBudget)
+        );
+        assert_eq!(
+            default.validate_for_near_layers(12),
+            Err(FarLodError::SourceBudget)
+        );
+        assert_eq!(
+            default.validate_for_near_layers(16),
+            Err(FarLodError::MacroBudget)
+        );
+        assert_eq!(
+            default.validate_for_near_layers(0),
+            Err(FarLodError::InvalidConfig(
+                "near vertical layers must be 1..=16 chunk layers"
+            ))
+        );
+        assert_eq!(
+            default.validate_for_near_layers(17),
+            Err(FarLodError::InvalidConfig(
+                "near vertical layers must be 1..=16 chunk layers"
+            ))
+        );
+
+        // Budgets and max layer spans for other accepted configurations.
+        let single_2_3 = FarLodConfig::single(2, 3).unwrap();
+        assert_eq!(usage(&single_2_3, 4).source_chunks, 3136);
+        assert!(usage(&single_2_3, 4).within_limits());
+        assert!(usage(&single_2_3, 5).source_chunks > MAX_FAR_LOD_SOURCE_CHUNKS);
+        assert_eq!(single_2_3.max_near_layers_within_budget().unwrap(), 4);
+        let single_1_4 = FarLodConfig::single(1, 4).unwrap();
+        assert_eq!(
+            usage(&single_1_4, 6),
+            FarLodBudgetUsage {
+                macro_candidates: 243,
+                source_chunks: 1944,
+            }
+        );
+        assert!(usage(&single_1_4, 7).macro_candidates > MAX_FAR_LOD_MACRO_CHUNKS);
+        assert_eq!(single_1_4.max_near_layers_within_budget().unwrap(), 6);
+        let single_1_2 = FarLodConfig::single(1, 2).unwrap();
+        assert_eq!(single_1_2.max_near_layers_within_budget().unwrap(), 16);
+        assert!(usage(&single_1_2, 16).within_limits());
+        let single_1_1 = FarLodConfig::single(1, 1).unwrap();
+        assert_eq!(single_1_1.max_near_layers_within_budget().unwrap(), 16);
+
+        // Candidate and source usage are monotonic non-decreasing in near_layers, so a
+        // worst-case budget at near_radius=0 is an upper bound for any near radius.
+        for config in [&default, &single_2_3, &single_1_4, &single_1_2] {
+            let mut previous = FarLodBudgetUsage::default();
+            for near_layers in 1..=MAX_NEAR_VERTICAL_LAYERS {
+                let current = usage(config, near_layers);
+                assert!(current.macro_candidates >= previous.macro_candidates);
+                assert!(current.source_chunks >= previous.source_chunks);
+                previous = current;
+            }
+        }
+
+        // Startup agrees with the layered static budget: oversized layered windows fail
+        // before generating or meshing any source chunk.
+        let (scene, source) = flat_scene();
+        let cancel = CancelToken::new();
+        assert_eq!(
+            build_far_lod_window_layered(
+                &source,
+                &scene.world,
+                scene.anchor,
+                0,
+                12,
+                &default,
+                &cancel,
+            ),
+            Err(FarLodError::SourceBudget)
+        );
+        assert_eq!(
+            build_far_lod_window_layered(
+                &source,
+                &scene.world,
+                scene.anchor,
+                0,
+                16,
+                &default,
+                &cancel,
+            ),
+            Err(FarLodError::MacroBudget)
         );
     }
 
@@ -1933,6 +2039,335 @@ mod tests {
             build_far_lod_window(&source, &scene.world, center, 0, &config, &cancel).unwrap();
         assert_eq!(far_edit.fingerprint(), fresh.fingerprint());
         assert_eq!(cache.len(), 25);
+    }
+
+    fn assert_vertical_tiling(intervals: &[(i64, i64)], top: i64, label: &str) {
+        let mut covered = 0_i64;
+        for &(start, end) in intervals {
+            assert_eq!(
+                start, covered,
+                "{label}: intervals must tile without gaps or duplicates"
+            );
+            covered = end;
+        }
+        assert_eq!(covered, top, "{label}: wall must reach the expected top");
+    }
+
+    #[test]
+    fn lod_seam_stitching_is_watertight_for_inner_above_and_below_outer() {
+        let (mut air, mut stone) = (BlockStateId::AIR, BlockStateId::AIR);
+        block_ids(&mut air, &mut stone);
+        let config = FarLodConfig::hierarchical(1).unwrap();
+        let cancel = CancelToken::new();
+        for inner_high in [true, false] {
+            let height = |x: i64, z: i64| {
+                let inner = (-64..128).contains(&x) && (-64..128).contains(&z);
+                if inner == inner_high { 40 } else { 10 }
+            };
+            let (world, source) = controlled_world(-4..=7, -4..=7, 3, air, stone, height);
+            let window =
+                build_far_lod_window(&source, &world, ChunkPos::default(), 1, &config, &cancel)
+                    .unwrap();
+            // Seam plane x = 128 between the lod1 inner region and the lod2 outer ring.
+            let mut inner_intervals = Vec::new();
+            let mut outer_intervals = Vec::new();
+            for macro_chunk in &window.chunks {
+                let origin = macro_chunk.pos.block_origin().unwrap();
+                let cell = macro_chunk.pos.cell_size();
+                for quad in &macro_chunk.mesh.opaque {
+                    let is_inner_wall =
+                        macro_chunk.pos.lod == 1 && quad.face == voxy_mesher::FaceDir::PosX;
+                    let is_outer_wall =
+                        macro_chunk.pos.lod == 2 && quad.face == voxy_mesher::FaceDir::NegX;
+                    if !is_inner_wall && !is_outer_wall {
+                        continue;
+                    }
+                    let plane = origin[0] + i64::from(quad.origin[0]) * cell;
+                    if plane != 128 {
+                        continue;
+                    }
+                    let u0 = origin[2] + i64::from(quad.origin[2]) * cell;
+                    let u1 = u0 + i64::from(quad.extent_u.get()) * cell;
+                    if !(u0 <= 0 && 0 < u1) {
+                        continue;
+                    }
+                    let v0 = origin[1] + i64::from(quad.origin[1]) * cell;
+                    let v1 = v0 + i64::from(quad.extent_v.get()) * cell;
+                    if is_inner_wall {
+                        inner_intervals.push((v0, v1));
+                    } else {
+                        outer_intervals.push((v0, v1));
+                    }
+                }
+            }
+            inner_intervals.sort_unstable();
+            outer_intervals.sort_unstable();
+            let (inner_top, outer_top) = if inner_high { (42, 12) } else { (12, 44) };
+            assert_vertical_tiling(&inner_intervals, inner_top, "inner wall");
+            assert_vertical_tiling(&outer_intervals, outer_top, "outer wall");
+            // Each layer carries its top stitching skirt (2 coarse cells long).
+            assert!(
+                inner_intervals
+                    .iter()
+                    .any(|&(a, b)| b == inner_top && b - a == 4),
+                "inner seam skirt missing"
+            );
+            assert!(
+                outer_intervals
+                    .iter()
+                    .any(|&(a, b)| b == outer_top && b - a == 8),
+                "outer seam skirt missing"
+            );
+            // The two layers' walls are opposite-facing and together cover the full step.
+            let mut combined = inner_intervals;
+            combined.extend(outer_intervals);
+            combined.sort_unstable();
+            let mut covered = 0_i64;
+            for (start, end) in combined {
+                assert!(start <= covered, "gap in combined LOD seam at y={start}");
+                covered = covered.max(end);
+            }
+            assert_eq!(covered, inner_top.max(outer_top));
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "layered window scenario covers selection, masking, tops, budget bounds and default equivalence"
+    )]
+    fn layered_near_window_selects_full_y_and_masks_cutout_over_all_layers() {
+        let (mut air, mut stone) = (BlockStateId::AIR, BlockStateId::AIR);
+        block_ids(&mut air, &mut stone);
+        let config = FarLodConfig::single(1, 1).unwrap();
+        let cancel = CancelToken::new();
+        let (world, source) = controlled_world(-2..=3, -2..=3, 3, air, stone, |_, _| 70);
+        let sel_one = select_far_macro_chunks_layered(ChunkPos::default(), 0, 1, &config).unwrap();
+        let sel_three =
+            select_far_macro_chunks_layered(ChunkPos::default(), 0, 3, &config).unwrap();
+        assert!(sel_one.iter().all(|pos| pos.y == 0));
+        assert!(sel_three.iter().any(|pos| pos.y == 1));
+        assert!(sel_three.len() > sel_one.len());
+        assert!(select_far_macro_chunks_layered(ChunkPos::default(), 0, 0, &config).is_err());
+        assert!(select_far_macro_chunks_layered(ChunkPos::default(), 0, 17, &config).is_err());
+        let one = build_far_lod_window_layered(
+            &source,
+            &world,
+            ChunkPos::default(),
+            0,
+            1,
+            &config,
+            &cancel,
+        )
+        .unwrap();
+        let three = build_far_lod_window_layered(
+            &source,
+            &world,
+            ChunkPos::default(),
+            0,
+            3,
+            &config,
+            &cancel,
+        )
+        .unwrap();
+        assert!(one.chunks.iter().all(|chunk| chunk.pos.y == 0));
+        assert!(three.chunks.iter().any(|chunk| chunk.pos.y == 1));
+        let usage_three = far_lod_budget_usage_layered(&config, 3).unwrap();
+        assert!(usage_three.within_limits());
+        assert!(three.metrics.macro_candidates <= usage_three.macro_candidates);
+        assert!(
+            three.metrics.source_chunks_generated + three.metrics.source_chunks_resident
+                <= usage_three.source_chunks
+        );
+        // Four layers fit the world's resident chunk range and stay inside the layered
+        // budget; the upper macro layer is still selected and masked at the cutout.
+        let four = build_far_lod_window_layered(
+            &source,
+            &world,
+            ChunkPos::default(),
+            0,
+            4,
+            &config,
+            &cancel,
+        )
+        .unwrap();
+        let usage_four = far_lod_budget_usage_layered(&config, 4).unwrap();
+        assert!(usage_four.within_limits());
+        assert!(four.chunks.iter().any(|chunk| chunk.pos.y == 1));
+        assert!(four.metrics.macro_candidates <= usage_four.macro_candidates);
+        assert!(
+            four.metrics.source_chunks_generated + four.metrics.source_chunks_resident
+                <= usage_four.source_chunks
+        );
+        let near = near_block_bounds(ChunkPos::default(), 0).unwrap();
+        let mut one_top = 0_i64;
+        let mut three_top = 0_i64;
+        let mut four_top = 0_i64;
+        for window in [&one, &three, &four] {
+            top_face_blocks(window, |_plane, x0, x1, z0, z1, _| {
+                let overlaps =
+                    x0 < near.max[0] && x1 > near.min[0] && z0 < near.max[2] && z1 > near.min[2];
+                assert!(
+                    !overlaps,
+                    "far top overlaps near cutout: {x0}..{x1}, {z0}..{z1}"
+                );
+            });
+        }
+        top_face_blocks(&one, |plane, _, _, _, _, _| one_top = one_top.max(plane));
+        top_face_blocks(&three, |plane, _, _, _, _, _| {
+            three_top = three_top.max(plane);
+        });
+        top_face_blocks(&four, |plane, _, _, _, _, _| {
+            four_top = four_top.max(plane);
+        });
+        assert_eq!(
+            one_top, 64,
+            "one-layer near selects only the lod1 macro layer"
+        );
+        assert_eq!(
+            three_top, 72,
+            "three-layer near selects the upper macro layer"
+        );
+        assert_eq!(four_top, 72);
+        // When terrain fits in one macro chunk, extra near layers only select empty
+        // upper macros that elide; the far window is identical to the default.
+        let (scene, source) = flat_scene();
+        let config = FarLodConfig::single(1, 2).unwrap();
+        let base = build_far_lod_window_layered(
+            &source,
+            &scene.world,
+            scene.anchor,
+            0,
+            1,
+            &config,
+            &cancel,
+        )
+        .unwrap();
+        let layered = build_far_lod_window_layered(
+            &source,
+            &scene.world,
+            scene.anchor,
+            0,
+            3,
+            &config,
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(base.chunks, layered.chunks);
+        assert_eq!(base.fingerprint(), layered.fingerprint());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "end-to-end edit refresh scenario: cache metrics, geometry, handoff and determinism"
+    )]
+    fn refresh_after_edits_rebuilds_only_affected_macros_and_keeps_handoff() {
+        let (mut air, mut stone) = (BlockStateId::AIR, BlockStateId::AIR);
+        block_ids(&mut air, &mut stone);
+        let (mut world, source) = controlled_world(-4..=7, -4..=7, 3, air, stone, |_, _| 10);
+        let config = FarLodConfig::single(1, 2).unwrap();
+        let center = ChunkPos::default();
+        let cancel = CancelToken::new();
+        let mut cache = FarLodCache::default();
+        let cold = build_far_lod_window_with_cache(
+            &source, &world, center, 0, &config, &mut cache, &cancel,
+        )
+        .unwrap();
+        assert_eq!(cold.metrics.macro_chunks, 25);
+        assert!(!far_lod_chunk_edits_affect_far(
+            center,
+            0,
+            &[ChunkPos { x: 0, y: 0, z: 0 }]
+        ));
+        assert!(far_lod_chunk_edits_affect_far(
+            center,
+            0,
+            &[ChunkPos { x: 1, y: 0, z: 0 }]
+        ));
+        let before = cache.stats();
+        world
+            .commit(EditTxn {
+                source: EditSource::Editor,
+                expected: vec![],
+                writes: vec![VoxelWrite {
+                    pos: VoxelPos { x: 40, y: 20, z: 5 },
+                    block: stone,
+                }],
+            })
+            .unwrap();
+        let refreshed =
+            refresh_far_lod_after_edits(&source, &world, center, 0, &config, &mut cache, &cancel)
+                .unwrap();
+        assert_eq!(refreshed.metrics.cache_hits, 16);
+        assert_eq!(refreshed.metrics.cache_misses, 9);
+        assert_eq!(refreshed.metrics.source_chunks_generated, 0);
+        assert_eq!(refreshed.metrics.source_chunks_resident, 8);
+        let after = cache.stats();
+        assert_eq!(after.volume_misses - before.volume_misses, 1);
+        assert_eq!(after.volume_hits - before.volume_hits, 24);
+        assert_ne!(refreshed.fingerprint(), cold.fingerprint());
+        let fresh = build_far_lod_window(&source, &world, center, 0, &config, &cancel).unwrap();
+        assert_eq!(refreshed.fingerprint(), fresh.fingerprint());
+        // The far mesh contains the raised block at coarse cell (20, 10, 2): top at y=22.
+        let macro_zero = refreshed
+            .chunks
+            .iter()
+            .find(|chunk| chunk.pos == MacroChunkPos::new(1, 0, 0, 0).unwrap())
+            .unwrap();
+        let mut edited_top = false;
+        top_face_blocks(
+            &FarLodWindow {
+                config: config.clone(),
+                chunks: vec![FarLodMacro {
+                    pos: macro_zero.pos,
+                    mesh: macro_zero.mesh.clone(),
+                }],
+                metrics: FarLodMetrics::default(),
+            },
+            |plane, x0, x1, z0, z1, _| {
+                if plane == 22 && x0 <= 40 && 40 < x1 && z0 <= 4 && 4 < z1 {
+                    edited_top = true;
+                }
+            },
+        );
+        assert!(
+            edited_top,
+            "edited far block must appear in the refreshed mesh"
+        );
+        // Near/far handoff: no far top face over the near cutout, and the cutout wall at
+        // x = 32 still covers the ground column without gaps or duplicates.
+        let near = near_block_bounds(center, 0).unwrap();
+        top_face_blocks(&refreshed, |_, x0, x1, z0, z1, _| {
+            let overlaps =
+                x0 < near.max[0] && x1 > near.min[0] && z0 < near.max[2] && z1 > near.min[2];
+            assert!(!overlaps, "far top overlaps near after edit");
+        });
+        let mut wall = Vec::new();
+        for macro_chunk in &refreshed.chunks {
+            let origin = macro_chunk.pos.block_origin().unwrap();
+            let cell = macro_chunk.pos.cell_size();
+            for quad in &macro_chunk.mesh.opaque {
+                if quad.face == voxy_mesher::FaceDir::NegX
+                    && origin[0] + i64::from(quad.origin[0]) * cell == near.max[0]
+                    && quad.origin[2] == 0
+                {
+                    let y0 = origin[1] + i64::from(quad.origin[1]) * cell;
+                    wall.push((y0, y0 + i64::from(quad.extent_v.get()) * cell));
+                }
+            }
+        }
+        wall.sort_unstable();
+        assert_vertical_tiling(&wall, 12, "cutout wall after edit");
+        // Deterministic second refresh: every volume and mesh is reused.
+        let before_second = cache.stats();
+        let again =
+            refresh_far_lod_after_edits(&source, &world, center, 0, &config, &mut cache, &cancel)
+                .unwrap();
+        assert_eq!(again.metrics.cache_hits, again.metrics.macro_chunks);
+        assert_eq!(again.metrics.cache_misses, 0);
+        assert_eq!(again.fingerprint(), refreshed.fingerprint());
+        assert_eq!(cache.stats().volume_hits - before_second.volume_hits, 25);
     }
 
     #[test]

@@ -6,7 +6,7 @@
   },
   "mode": "static",
   "runtime": {
-    "wasm_sha256": "7ba95ab141e41af1a5d26ecbc5c5c8327adc3602fd825979660aaeb2700954a0",
+    "wasm_sha256": "0958f0b91e1b0e87adc9639fa12f4299ded89e2dec2bd0567f0f073791ad5374",
     "bindings_sha256": "1cf7dc218b158e24941c397a37f1a285e4704c5963fa18ab91fef42cc72b7c31",
     "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
     "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",

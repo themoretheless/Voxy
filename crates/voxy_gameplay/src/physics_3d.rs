@@ -1,26 +1,29 @@
 //! Scene binding for the bounded 3D rigid-body solver.
 //!
 //! A body is a root node; its local translation is the body centre and its
-//! X/Y/Z scale multiplies the configured size. Dynamic spheres and oriented
-//! boxes carry angular state: their local rotation is the published unit
-//! orientation and is written back after a tick when it changed. A box reads
-//! its root rotation as the initial orientation and may receive torque,
-//! angular impulses, off-centre impulses and orientation commands.
+//! X/Y/Z scale multiplies the configured size. Dynamic spheres, oriented boxes
+//! and oriented capsules carry angular state: their local rotation is the
+//! published unit orientation and is written back after a tick when it changed.
+//! A box reads its root rotation as its initial orientation; a capsule's
+//! symmetry axis is the rotated local `+Y` axis of its root rotation. All three
+//! may receive torque, angular impulses, off-centre impulses and orientation
+//! commands.
 //!
-//! Boxes and spheres share one oriented solver pass when a scene consists only
-//! of boxes (dynamic or static), spheres (dynamic or static) and static box
-//! composites and oriented mode is active: the scene already ran an oriented
-//! tick, accepted a box angular command (including an orientation reset back to
-//! identity) or restored a v4 checkpoint, or a box carries orientation/angular
-//! velocity, or a static box is rotated. Oriented mode is sticky, so resetting
-//! the last rotated box to identity still publishes the scene rotation and
-//! keeps the v4 checkpoint layout. Otherwise the legacy mixed solver runs: it covers
-//! vertical capsules, rigid composites, static triangle meshes and joints, and
-//! treats boxes as axis-aligned using their conservative world AABB when they
-//! are rotated. In such mixed scenes box angular state is not integrated;
-//! vertical capsules and rigid composites remain translation-only everywhere.
-//! Inactive nodes are excluded at build time; rebuild after changing activity
-//! or topology.
+//! Boxes, spheres and capsules share one oriented solver pass when a scene
+//! consists only of boxes, spheres, capsules (dynamic or static) and static box
+//! composites, and oriented mode is active: the scene already ran an oriented
+//! tick, accepted a box/capsule angular command (including an orientation reset
+//! back to identity) or restored a v4/v5 checkpoint, or a box/capsule carries
+//! orientation or angular velocity, or a static box/capsule is rotated. Oriented
+//! mode is sticky, so resetting the last rotated body to identity still
+//! publishes the scene rotation and keeps the v4/v5 checkpoint layout.
+//!
+//! Otherwise the legacy mixed solver runs: it covers rigid composites, static
+//! triangle meshes and joints, and treats rotated boxes as their conservative
+//! world AABB and tilted capsules as a conservative vertical bounding capsule
+//! with angular disabled there. Rigid composites remain translation-only
+//! everywhere. Inactive nodes are excluded at build time; rebuild after
+//! changing activity or topology.
 mod angular;
 mod build;
 mod constraints;
@@ -31,6 +34,7 @@ use glam::{Quat, Vec3};
 use physics::capsule_3d::{CapsuleBody3D, StaticCapsule3D as PhysicsStaticCapsule3D};
 use physics::linear_3d;
 use physics::oriented_3d::{ObbBody3D, QUAT_IDENTITY, StaticObb3D, quat_angle_between};
+use physics::oriented_capsule_3d::{OrientedCapsuleBody3D, StaticOrientedCapsule3D};
 use physics::rigid_3d::{Body3D, StaticBox3D};
 use physics::sphere_3d::{SphereBody3D, StaticSphere3D as PhysicsStaticSphere3D};
 use physics::triangle_3d::StaticTriangle3D;
@@ -323,7 +327,7 @@ struct SceneSphere3 {
 #[derive(Debug)]
 struct SceneCapsule3 {
     owner: NodeId,
-    body: CapsuleBody3D,
+    body: OrientedCapsuleBody3D,
 }
 
 #[derive(Debug)]
@@ -343,21 +347,27 @@ pub struct Scene3dPhysics {
     sphere_statics: Vec<PhysicsStaticSphere3D>,
     sphere_static_owners: Vec<NodeId>,
     capsules: Vec<SceneCapsule3>,
-    capsule_statics: Vec<PhysicsStaticCapsule3D>,
+    capsule_statics: Vec<StaticOrientedCapsule3D>,
     capsule_static_owners: Vec<NodeId>,
     triangles: Vec<StaticTriangle3D>,
     triangle_owners: Vec<NodeId>,
     groups: Vec<CompositeGroup>,
     joints: Vec<constraints::Joint>,
-    /// True when the scene contains only boxes, spheres and static box
-    /// composites, so the oriented box/sphere solver can own a tick.
+    /// True when the scene contains only boxes, spheres, capsules and static
+    /// box composites (no dynamic composites, triangle meshes or joints), so
+    /// the oriented box/sphere/capsule solver can own a tick.
     oriented_capable: bool,
-    /// True once the oriented box/sphere solver has run, a box angular command
-    /// succeeded, or a v4 checkpoint was restored. Oriented mode is sticky: an
-    /// identity reset still publishes through the oriented path and checkpoints
-    /// keep the exact v4 box angular layout even when the current state is
-    /// axis-aligned. Carried across rebinds.
+    /// True once the oriented box/sphere/capsule solver has run, a box angular
+    /// command succeeded, or a v4/v5 checkpoint was restored. Oriented mode is
+    /// sticky: an identity reset still publishes through the oriented path and
+    /// checkpoints keep the exact v4/v5 box angular layout even when the current
+    /// state is axis-aligned. Carried across rebinds.
     oriented_ever: bool,
+    /// True once a capsule angular command succeeded or a v5 checkpoint was
+    /// restored. Sticky so a capsule identity reset still publishes through the
+    /// oriented path and checkpoints keep the v5 capsule angular layout. Carried
+    /// across rebinds.
+    capsule_oriented_ever: bool,
     scene: voxy_scene::SceneId,
     bindings: crate::body_bindings::Bindings,
 }
@@ -367,9 +377,10 @@ impl Scene3dPhysics {
     /// Rebuild after changing the scene topology, activity or authored body sizes.
     /// # Errors
     /// Rejects malformed descriptors, non-root boxes/capsules/composites,
-    /// rotated capsules/composites, capacity overflow, non-finite transforms
-    /// and non-finite or zero rotations. A box or sphere reads its root
-    /// rotation as its initial orientation.
+    /// rotated composites, capacity overflow, non-finite transforms and
+    /// non-finite or zero rotations. A box, sphere or capsule reads its root
+    /// rotation as its initial orientation (a capsule's axis is rotated local
+    /// `+Y`).
     pub fn build(scene: &SceneGraph, max_bodies: usize) -> Result<Self, GameplayError> {
         Self::build_with_joints(scene, max_bodies, |_| None)
     }
@@ -444,15 +455,13 @@ impl Scene3dPhysics {
             joints: Vec::new(),
             oriented_capable: false,
             oriented_ever: false,
+            capsule_oriented_ever: false,
             scene: scene.identity(),
             bindings: crate::body_bindings::Bindings::spatial(scene, max_bodies)?,
         };
         state.bind(scene, resolve)?;
-        state.oriented_capable = state.capsules.is_empty()
-            && state.capsule_statics.is_empty()
-            && state.groups.is_empty()
-            && state.triangles.is_empty()
-            && state.joints.is_empty();
+        state.oriented_capable =
+            state.groups.is_empty() && state.triangles.is_empty() && state.joints.is_empty();
         Ok(state)
     }
 
@@ -527,23 +536,29 @@ impl Scene3dPhysics {
                 .iter_mut()
                 .map(|entry| (entry.owner, &mut entry.body)),
         );
-        // Oriented mode and the v4 checkpoint layout are solver-lifetime
+        // Oriented mode and the v4/v5 checkpoint layouts are solver-lifetime
         // properties, not scene properties: keep them across a topology rebind
-        // so an identity-box scene that already ran oriented ticks does not
-        // silently drop to the v2/v3 layout.
+        // so an identity-box or identity-capsule scene that already ran oriented
+        // ticks does not silently drop to the legacy checkpoint layout.
         next.oriented_ever = self.oriented_ever;
+        next.capsule_oriented_ever = self.capsule_oriented_ever;
         Ok(Some(next))
     }
 
     /// Preserve exact centres, velocities, angular state, sleep, mass and
-    /// material by owner. A checkpoint of a scene that entered oriented mode
-    /// (ran the oriented solver, accepted a box angular command or restored a
-    /// v4 save) or carries an oriented/spinning dynamic box is written as
-    /// version 4, carrying each box's angular velocity and exact orientation
-    /// bits.
-    /// Otherwise checkpoints containing dynamic spheres are version 3; box-only
-    /// or capsule-only checkpoints stay version 2; empty physics is version 1.
-    /// Legacy versions 1-3 are still accepted by [`Scene3dPhysics::restore`].
+    /// material by owner.
+    ///
+    /// Version 5 is written for a scene that entered capsule-oriented mode
+    /// (accepted a capsule angular command, restored a v5 save) or carries an
+    /// oriented/spinning capsule; it stores angular velocity and exact
+    /// orientation bits for capsules as well as boxes and spheres. A scene that
+    /// entered box-oriented mode (ran the oriented solver, accepted a box
+    /// angular command or restored a v4 save) or carries an oriented/spinning
+    /// box is written as version 4 (boxes and spheres; vertical capsules have no
+    /// angular records). Otherwise checkpoints containing dynamic spheres are
+    /// version 3; box-only or capsule-only checkpoints stay version 2; empty
+    /// physics is version 1. Legacy versions 1-4 are still accepted by
+    /// [`Scene3dPhysics::restore`].
     /// # Errors
     /// Rejects unidentifiable bodies and invalid solver state.
     pub fn checkpoint(
@@ -554,9 +569,17 @@ impl Scene3dPhysics {
             || self.bodies.iter().any(|entry| {
                 entry.body.orientation != QUAT_IDENTITY || entry.body.angular_velocity != [0.0; 3]
             });
+        let capsule_angular = self.capsule_oriented_ever
+            || self.capsules.iter().any(|entry| {
+                entry.body.orientation != QUAT_IDENTITY
+                    || entry.body.angular_velocity != [0.0; 3]
+                    || entry.body.axis != [0.0, 1.0, 0.0]
+            });
         let version =
             if self.bodies.is_empty() && self.spheres.is_empty() && self.capsules.is_empty() {
                 1
+            } else if capsule_angular {
+                5
             } else if box_angular {
                 4
             } else if self.spheres.is_empty() {
@@ -595,6 +618,9 @@ impl Scene3dPhysics {
     /// Version 4 additionally restores exact angular velocity and orientation
     /// bits for every dynamic box; v1-v3 records restore boxes with zero
     /// angular velocity and the orientation read from the rebuilt scene.
+    /// Version 5 additionally restores exact angular velocity and orientation
+    /// bits for every dynamic capsule; v1-v4 records restore capsules with zero
+    /// angular velocity and the orientation/axis read from the rebuilt scene.
     /// # Errors
     /// Rejects invalid versions, values, identities and shape counts.
     pub fn restore(
@@ -632,20 +658,21 @@ impl Scene3dPhysics {
         for (target, body) in self.capsules.iter_mut().zip(capsules) {
             target.body = body;
         }
-        // Keep a v4 decoding idempotent: restoring a v4 save means the box
+        // Keep v4/v5 decoding idempotent: restoring a v4/v5 save means that
         // angular layout is part of this solver's checkpoint contract even when
         // the encoded state is axis-aligned and at rest.
         self.oriented_ever = checkpoint.version >= 4;
+        self.capsule_oriented_ever = checkpoint.version >= 5;
         Ok(())
     }
 
     /// Verify both participants of a scene save after staging solver state.
     /// Standalone solver rollback may legitimately precede a scene rewind.
-    /// Box orientations must match the published scene rotation within f32
-    /// publishing precision.
+    /// Box and capsule orientations must match the published scene rotation
+    /// within f32 publishing precision.
     /// # Errors
     /// Rejects a missing owner, foreign scene, different published centre or a
-    /// box orientation that does not match the published scene rotation.
+    /// box/capsule orientation that does not match the published scene rotation.
     pub fn validate_scene_positions(&self, scene: &SceneGraph) -> Result<(), GameplayError> {
         self.ensure_scene(scene)?;
         let singles = &self.bodies[..self.single_boxes()];
@@ -656,9 +683,15 @@ impl Scene3dPhysics {
                 return Err("saved body orientation differs from the scene transform".into());
             }
         }
+        for entry in &self.capsules {
+            body_checkpoint::check_position(scene, entry.owner, entry.body.center)?;
+            let expected = build::orientation_3d(scene.local(entry.owner)?.rotation)?;
+            if quat_angle_between(entry.body.orientation, expected) > SCENE_ROTATION_TOLERANCE {
+                return Err("saved body orientation differs from the scene transform".into());
+            }
+        }
         let spheres = self.spheres.iter().map(|s| (s.owner, s.body.center));
-        let capsules = self.capsules.iter().map(|c| (c.owner, c.body.center));
-        for (owner, center) in spheres.chain(capsules) {
+        for (owner, center) in spheres {
             body_checkpoint::check_position(scene, owner, center)?;
         }
         for group in &self.groups {
@@ -729,7 +762,8 @@ impl Scene3dPhysics {
     }
 
     /// Copies authored/edited root translations into the solver before a step
-    /// and re-reads each box's authored rotation as its orientation while
+    /// and re-reads each box's and capsule's authored rotation as its
+    /// orientation (and a capsule's symmetry axis from that rotation) while
     /// keeping its angular velocity. Sphere angular state is owned by the
     /// solver and is not read from the scene here; use the angular commands to
     /// change it.
@@ -750,8 +784,10 @@ impl Scene3dPhysics {
         for entry in &self.spheres {
             centers.push(scene.local_translation_f64(entry.owner)?);
         }
+        let mut capsule_orientations = Vec::with_capacity(self.capsules.len());
         for entry in &self.capsules {
             centers.push(scene.local_translation_f64(entry.owner)?);
+            capsule_orientations.push(build::orientation_3d(scene.local(entry.owner)?.rotation)?);
         }
         let singles = self.single_boxes();
         let mut positions = centers.into_iter();
@@ -771,8 +807,15 @@ impl Scene3dPhysics {
         for (entry, pos) in self.spheres.iter_mut().zip(positions.by_ref()) {
             entry.body.center = pos.to_array();
         }
-        for (entry, pos) in self.capsules.iter_mut().zip(positions) {
+        for ((entry, pos), orientation) in self
+            .capsules
+            .iter_mut()
+            .zip(positions)
+            .zip(capsule_orientations)
+        {
             entry.body.center = pos.to_array();
+            entry.body.orientation = orientation;
+            entry.body.axis = build::capsule_axis(orientation);
         }
         Ok(())
     }
@@ -821,9 +864,10 @@ impl Scene3dPhysics {
     }
 
     /// Runs the legacy mixed solver: boxes as axis-aligned bodies (conservative
-    /// world AABB when rotated), spheres with angular state, vertical capsules,
-    /// rigid composites, static triangles and joints. Box orientation and
-    /// angular velocity are preserved but not integrated in this path.
+    /// world AABB when rotated), spheres with angular state, vertical capsules
+    /// (conservative vertical bounding capsule when tilted), rigid composites,
+    /// static triangles and joints. Box/capsule orientation and angular velocity
+    /// are preserved but not integrated in this path.
     fn step_legacy(
         &mut self,
         scene: &mut SceneGraph,
@@ -838,8 +882,17 @@ impl Scene3dPhysics {
             .map(|entry| build::legacy_box(&entry.body))
             .collect();
         let mut spheres: Vec<_> = self.spheres.iter().map(|entry| entry.body).collect();
-        let mut capsules: Vec<_> = self.capsules.iter().map(|entry| entry.body).collect();
+        let mut capsules: Vec<_> = self
+            .capsules
+            .iter()
+            .map(|entry| build::legacy_capsule(&entry.body))
+            .collect();
         let statics: Vec<StaticBox3D> = self.statics.iter().map(build::legacy_static).collect();
+        let capsule_statics: Vec<PhysicsStaticCapsule3D> = self
+            .capsule_statics
+            .iter()
+            .map(build::legacy_static_capsule)
+            .collect();
         let compounds: Vec<_> = self
             .groups
             .iter()
@@ -859,7 +912,7 @@ impl Scene3dPhysics {
             linear_3d::Statics {
                 boxes: &statics,
                 spheres: &self.sphere_statics,
-                capsules: &self.capsule_statics,
+                capsules: &capsule_statics,
                 triangles: &self.triangles,
             },
             gravity,
@@ -944,7 +997,14 @@ impl Scene3dPhysics {
             entry.body = b;
         }
         for (entry, b) in self.capsules.iter_mut().zip(capsules) {
-            entry.body = b;
+            // Legacy capsules are translation-only: keep orientation, axis and
+            // angular velocity (identity/zero on the historical path).
+            entry.body.center = b.center;
+            entry.body.velocity = b.velocity;
+            entry.body.mass = b.mass;
+            entry.body.friction = b.friction;
+            entry.body.restitution = b.restitution;
+            entry.body.sleeping = b.sleeping;
         }
         Ok(())
     }
@@ -1085,6 +1145,9 @@ pub fn body_transform_3d(center: [f32; 3]) -> voxy_scene::Transform {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod capsule_tests;
 
 #[cfg(test)]
 mod oriented_tests;

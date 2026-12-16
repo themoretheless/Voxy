@@ -5,9 +5,12 @@
 //! per owner and is still accepted on an explicitly v1 read. Version two stored
 //! exact linear state only; version three adds angular velocity and orientation
 //! for spherical bodies; version four adds angular velocity and orientation for
-//! oriented boxes. Angular records are version-gated per body family: a v3
-//! checkpoint must not carry box angular state, and a v4 record must carry it
-//! for every angular-capable body.
+//! oriented boxes; version five adds angular velocity and orientation for
+//! oriented capsules. Angular records are version-gated per body family: a v3
+//! checkpoint must not carry box angular state, a v4 record carries it for
+//! boxes and spheres but not capsules, and a v5 record carries it for boxes,
+//! spheres and capsules. Legacy v1-v4 saves restore capsules with zero angular
+//! velocity and the orientation read from the rebuilt scene transform.
 
 use crate::GameplayError;
 use serde::{Deserialize, Serialize};
@@ -201,6 +204,62 @@ impl Dynamic<3> for physics::oriented_3d::ObbBody3D {
     }
 }
 
+impl Dynamic<3> for physics::oriented_capsule_3d::OrientedCapsuleBody3D {
+    const ANGULAR_VERSION: u32 = 5;
+
+    fn snapshot(self) -> Exact<3> {
+        // The capsule axis is authoritative, matching the capsule solver: a
+        // stale orientation is resynchronised from `axis` before encoding so
+        // the saved orientation reflects the geometry that will be simulated.
+        let mut body = self;
+        let _ = body.sync_orientation_from_axis();
+        Motion {
+            center: body.center.map(f64::to_bits),
+            velocity: body.velocity.map(f64::to_bits),
+            mass: body.mass.to_bits(),
+            friction: body.friction.to_bits(),
+            restitution: body.restitution.to_bits(),
+            sleeping: body.sleeping,
+            angular_velocity: Some(body.angular_velocity.map(f64::to_bits)),
+            orientation: Some(body.orientation.map(f64::to_bits)),
+        }
+    }
+
+    fn snapshot_for(self, version: u32) -> Exact<3> {
+        let mut state = self.snapshot();
+        if version < Self::ANGULAR_VERSION {
+            state.angular_velocity = None;
+            state.orientation = None;
+        }
+        state
+    }
+
+    fn restore(&mut self, state: &Exact<3>) {
+        self.center = state.center.map(f64::from_bits);
+        self.velocity = state.velocity.map(f64::from_bits);
+        self.mass = f64::from_bits(state.mass);
+        self.friction = f64::from_bits(state.friction);
+        self.restitution = f64::from_bits(state.restitution);
+        self.sleeping = state.sleeping;
+        match (state.angular_velocity, state.orientation) {
+            (Some(velocity), Some(orientation)) => {
+                let orientation = orientation.map(f64::from_bits);
+                self.angular_velocity = velocity.map(f64::from_bits);
+                self.orientation = orientation;
+                // The capsule symmetry axis is the rotated local +Y of the unit
+                // orientation; keep both fields in sync.
+                self.axis = physics::oriented_3d::quat_rotate(orientation, [0.0, 1.0, 0.0]);
+            }
+            // Legacy v1-v4 records predate capsule rotation: zero angular
+            // velocity and keep the orientation/axis read from the rebuilt
+            // scene transform.
+            _ => {
+                self.angular_velocity = [0.0; 3];
+            }
+        }
+    }
+}
+
 impl<const N: usize> Exact<N> {
     fn angular_present(&self) -> bool {
         self.angular_velocity.is_some() || self.orientation.is_some()
@@ -271,7 +330,7 @@ pub(super) fn prepare<const N: usize, B: Dynamic<N>>(
     bodies: impl Iterator<Item = (NodeId, B)>,
     resolve: &impl Fn(&ObjectId) -> Option<NodeId>,
 ) -> Result<Vec<B>, GameplayError> {
-    if !matches!(version, 1..=4) || (N != 3 && version > 2) {
+    if !matches!(version, 1..=5) || (N != 3 && version > 2) {
         return Err("unsupported rigid body checkpoint version".into());
     }
     let mut grouped = BTreeMap::<NodeId, Vec<usize>>::new();

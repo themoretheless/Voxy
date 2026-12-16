@@ -7,9 +7,11 @@ pub use far_lod::{
     DEFAULT_FAR_LOD_CACHE_BYTES, DEFAULT_FAR_LOD_CACHE_CHUNKS, DEFAULT_FAR_LOD_NEAR_RADIUS,
     FarLodBudgetUsage, FarLodCache, FarLodCacheStats, FarLodConfig, FarLodError, FarLodLayer,
     FarLodMacro, FarLodMetrics, FarLodWindow, MAX_FAR_LOD_LAYERS, MAX_FAR_LOD_MACRO_CHUNKS,
-    MAX_FAR_LOD_RADIUS, MAX_FAR_LOD_SOURCE_CHUNKS, build_far_lod_window,
-    build_far_lod_window_with_cache, far_lod_budget_usage, near_block_bounds,
-    select_far_macro_chunks,
+    MAX_FAR_LOD_RADIUS, MAX_FAR_LOD_SOURCE_CHUNKS, MAX_NEAR_VERTICAL_LAYERS, build_far_lod_window,
+    build_far_lod_window_layered, build_far_lod_window_with_cache,
+    build_far_lod_window_with_cache_layered, far_lod_budget_usage, far_lod_budget_usage_layered,
+    far_lod_chunk_edits_affect_far, near_block_bounds, refresh_far_lod_after_edits,
+    select_far_macro_chunks, select_far_macro_chunks_layered,
 };
 pub use frame_loop::{
     AdaptiveQualityPidController, FrameLoop, FrameWork, snap_frame_delta_to_refresh_rate,

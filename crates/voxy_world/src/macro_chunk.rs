@@ -43,6 +43,12 @@ use crate::world::{VoxelView, World};
 pub const MACRO_EDGE: usize = CHUNK_EDGE as usize;
 /// Coarse cells per macro chunk (`32^3`, shared with canonical chunk volume).
 pub const MACRO_VOLUME: usize = CHUNK_VOLUME;
+/// Number of `u64` words in a [`MacroCellMask`] (`32^3 / 64`).
+pub const MACRO_MASK_WORDS: usize = MACRO_VOLUME / 64;
+/// One bit per coarse macro cell: bit `x + 32 * (z + 32 * y)` is set when that cell was
+/// marked for removal by a near/inner cutout. The far mesher uses this to identify real
+/// cutout boundaries (as opposed to natural air) for stitching skirts.
+pub type MacroCellMask = [u64; MACRO_MASK_WORDS];
 /// Smallest supported hierarchical macro LOD (2 blocks per coarse cell).
 pub const MIN_MACRO_LOD: u8 = 1;
 /// Largest supported hierarchical macro LOD (4 blocks per coarse cell).
@@ -298,20 +304,23 @@ pub fn downsample_macro_chunk(world: &World, pos: MacroChunkPos) -> Option<Macro
     })
 }
 
-/// Clears every coarse cell whose whole block range lies inside `cutout` and returns the
-/// number of cleared cells.
+/// Marks every coarse cell whose whole block range lies inside `cutout` in `mask` and
+/// returns the number of newly marked cells.
 ///
 /// Callers align `cutout` to the macro cell grid (the near window and inner LOD regions
 /// are multiples of 32 blocks, which is divisible by both LOD cell sizes). Cells that
 /// straddle the cutout boundary stay unchanged, so a far mesh never loses a partially
-/// visible cell. Masked cells become air and therefore read as open space for face
-/// culling and AO, producing a closed far wall at the cutout boundary.
-pub fn mask_macro_cells(cells: &mut MacroCells, pos: MacroChunkPos, cutout: &BlockBounds) -> usize {
+/// visible cell.
+pub fn mark_macro_cells(
+    pos: MacroChunkPos,
+    cutout: &BlockBounds,
+    mask: &mut MacroCellMask,
+) -> usize {
     let Some(origin) = pos.block_origin() else {
         return 0;
     };
     let cell = pos.cell_size();
-    let mut masked = 0_usize;
+    let mut marked = 0_usize;
     for y in 0..MACRO_EDGE {
         for z in 0..MACRO_EDGE {
             for x in 0..MACRO_EDGE {
@@ -328,15 +337,56 @@ pub fn mask_macro_cells(cells: &mut MacroCells, pos: MacroChunkPos, cutout: &Blo
                     ])
                 {
                     let index = x + MACRO_EDGE * (z + MACRO_EDGE * y);
-                    if cells[index] != BlockStateId::AIR {
-                        cells[index] = BlockStateId::AIR;
-                        masked += 1;
+                    let word = index / 64;
+                    let bit = 1_u64 << (index % 64);
+                    if mask[word] & bit == 0 {
+                        mask[word] |= bit;
+                        marked += 1;
                     }
                 }
             }
         }
     }
-    masked
+    marked
+}
+
+/// Clears every coarse cell whose bit is set in `mask` and returns the number of non-air
+/// cells cleared. Masked cells become air, so they read as open space for face culling
+/// and AO and produce a closed far wall at the cutout boundary.
+pub fn clear_masked_macro_cells(cells: &mut MacroCells, mask: &MacroCellMask) -> usize {
+    let mut cleared = 0_usize;
+    for (word_index, &word) in mask.iter().enumerate() {
+        let mut bits = word;
+        while bits != 0 {
+            let bit = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let index = word_index * 64 + bit;
+            if cells[index] != BlockStateId::AIR {
+                cells[index] = BlockStateId::AIR;
+                cleared += 1;
+            }
+        }
+    }
+    cleared
+}
+
+/// Marks every cell fully inside `cutout`, clears the marked cells, and returns the number
+/// of non-air cells cleared. This is the one-shot form of [`mark_macro_cells`] +
+/// [`clear_masked_macro_cells`].
+pub fn mask_macro_cells_marked(
+    cells: &mut MacroCells,
+    pos: MacroChunkPos,
+    cutout: &BlockBounds,
+) -> usize {
+    let mut mask: MacroCellMask = [0; MACRO_MASK_WORDS];
+    mark_macro_cells(pos, cutout, &mut mask);
+    clear_masked_macro_cells(cells, &mask)
+}
+
+/// Clears every coarse cell whose whole block range lies inside `cutout` and returns the
+/// number of cleared cells.
+pub fn mask_macro_cells(cells: &mut MacroCells, pos: MacroChunkPos, cutout: &BlockBounds) -> usize {
+    mask_macro_cells_marked(cells, pos, cutout)
 }
 
 /// Returns true when every coarse cell is air.

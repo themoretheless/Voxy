@@ -223,20 +223,40 @@ fn box_angular_commands_reject_invalid_inputs_static_and_translation_only_shapes
             },
         )
         .unwrap();
-    // A capsule makes the scene legacy-only: the box stays translation-only.
+    let composite = scene
+        .spawn(None, body_transform_3d([5.0, 2.0, 0.0]))
+        .unwrap();
+    scene
+        .insert_component(
+            composite,
+            crate::RigidComposite3D {
+                parts: vec![crate::CompositePart3D {
+                    center: [0.0; 3],
+                    size: [1.0; 3],
+                }],
+                mass: 1.0,
+                restitution: 0.0,
+                friction: 0.5,
+            },
+        )
+        .unwrap();
+    // A rigid composite makes the scene legacy-only: boxes and capsules stay
+    // translation-only there.
     let mut mixed = Scene3dPhysics::build(&scene, 8).unwrap();
-    assert!(mixed.angular_state(body).is_none());
-    assert!(!mixed.set_angular_velocity(body, [1.0, 0.0, 0.0]).unwrap());
-    assert!(!mixed.apply_angular_impulse(body, [1.0, 0.0, 0.0]).unwrap());
-    assert!(!mixed.apply_torque(body, [1.0, 0.0, 0.0], 0.1).unwrap());
-    assert!(!mixed.set_orientation(body, [0.0, 0.0, 0.5, 0.5]).unwrap());
-    assert!(
-        !mixed
-            .apply_impulse_at_point(body, [0.0, 1.0, 0.0], [0.5, 0.0, 0.0])
-            .unwrap()
-    );
+    for owner in [body, capsule, composite, _ground] {
+        assert!(mixed.angular_state(owner).is_none(), "owner {owner:?}");
+        assert!(!mixed.set_angular_velocity(owner, [1.0, 0.0, 0.0]).unwrap());
+        assert!(!mixed.apply_angular_impulse(owner, [1.0, 0.0, 0.0]).unwrap());
+        assert!(!mixed.apply_torque(owner, [1.0, 0.0, 0.0], 0.1).unwrap());
+        assert!(!mixed.set_orientation(owner, [0.0, 0.0, 0.5, 0.5]).unwrap());
+        assert!(
+            !mixed
+                .apply_impulse_at_point(owner, [0.0, 1.0, 0.0], [0.5, 0.0, 0.0])
+                .unwrap()
+        );
+    }
 
-    // Remove the capsule by building a box/sphere-only scene instead.
+    // A composite-free scene lets the box use the angular API.
     let mut scene = SceneGraph::new(3);
     let ground = floor(&mut scene);
     let body = unit_box(&mut scene, [0.0, 3.0, 0.0], Quat::IDENTITY);
@@ -681,9 +701,9 @@ fn checkpoint_v4_tamper_and_legacy_restore_rules() {
             "invalid {family}.{key}"
         );
     }
-    // Unsupported versions are rejected (v5).
+    // Unsupported versions are rejected (v6; v5 adds capsule angular state).
     let mut future = wire.clone();
-    future["version"] = 5.into();
+    future["version"] = 6.into();
     assert!(
         restored
             .restore(&serde_json::from_value(future).unwrap(), resolve)
@@ -848,15 +868,39 @@ fn oriented_queries_cover_static_and_dynamic_rotated_boxes() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn oriented_scene_modes_keep_legacy_mixed_scenes_conservative() {
-    // A rotated dynamic box mixed with a capsule runs the legacy solver: the
-    // box stays oriented in scene state but its contacts use the enclosing AABB
+    // A rotated dynamic box and a tilted dynamic capsule mixed with a rigid
+    // composite run the legacy solver: contacts use the conservative world AABB
+    // for the box and a conservative vertical bounding capsule for the capsule,
     // and angular commands are unavailable.
-    let mut scene = SceneGraph::new(3);
+    let mut scene = SceneGraph::new(5);
     floor(&mut scene);
-    let capsule = scene
+    let composite = scene
         .spawn(None, body_transform_3d([0.0, 2.0, 0.0]))
         .unwrap();
+    scene
+        .insert_component(
+            composite,
+            crate::RigidComposite3D {
+                parts: vec![crate::CompositePart3D {
+                    center: [0.0; 3],
+                    size: [1.0; 3],
+                }],
+                mass: 1.0,
+                restitution: 0.0,
+                friction: 0.6,
+            },
+        )
+        .unwrap();
+    let body = unit_box(&mut scene, [3.0, 2.0, 0.0], Quat::from_rotation_z(0.5));
+    let capsule_rotation = Quat::from_rotation_z(1.0);
+    let capsule = scene
+        .spawn(None, body_transform_3d([6.0, 2.0, 0.0]))
+        .unwrap();
+    let mut local = scene.local(capsule).unwrap();
+    local.rotation = capsule_rotation;
+    scene.set_local(capsule, local).unwrap();
     scene
         .insert_component(
             capsule,
@@ -869,42 +913,56 @@ fn oriented_scene_modes_keep_legacy_mixed_scenes_conservative() {
             },
         )
         .unwrap();
-    let body = unit_box(&mut scene, [3.0, 2.0, 0.0], Quat::from_rotation_z(0.5));
     let mut physics = Scene3dPhysics::build(&scene, 8).unwrap();
     assert!(!physics.use_oriented_step());
-    assert!(physics.angular_state(body).is_none());
-    assert!(!physics.apply_torque(body, [0.0, 0.0, 1.0], 0.1).unwrap());
-    for _ in 0..120 {
+    for owner in [body, capsule] {
+        assert!(physics.angular_state(owner).is_none(), "owner {owner:?}");
+        assert!(!physics.apply_torque(owner, [0.0, 0.0, 1.0], 0.1).unwrap());
+    }
+    for _ in 0..180 {
         physics
             .step(&mut scene, [0.0, -9.81, 0.0], 1.0 / 60.0, 8)
             .unwrap();
     }
-    let (capsule_center, _, _) = physics.capsule_state(capsule).unwrap();
+    let (composite_center, _, _) = physics.composite_state(composite).unwrap();
     assert!(
-        (capsule_center[1] - 0.8).abs() < 0.05,
-        "capsule={capsule_center:?}"
+        (composite_center[1] - 0.5).abs() < 0.06,
+        "composite={composite_center:?}"
     );
     let (box_center, _, _) = physics.body_state(body).unwrap();
-    // Rotated 1 m cube about Z by 0.5 has an AABB half height of
-    // 0.5 * (cos 0.5 + sin 0.5) ~ 0.6785; the legacy path rests it on that
-    // conservative AABB.
-    let aabb_half = 0.5 * (0.5_f64.cos() + 0.5_f64.sin());
+    // Rotated 1 m cube about Z by 0.5: AABB half height 0.5*(cos 0.5 + sin 0.5).
+    let box_aabb_half = 0.5 * (0.5_f64.cos() + 0.5_f64.sin());
     assert!(
-        (box_center[1] - aabb_half).abs() < 0.05,
-        "box={box_center:?} half={aabb_half}"
+        (box_center[1] - box_aabb_half).abs() < 0.06,
+        "box={box_center:?} half={box_aabb_half}"
+    );
+    let (capsule_center, _, _) = physics.capsule_state(capsule).unwrap();
+    // Tilted capsule (rotation Z by 1.0): axis = (-sin 1, cos 1, 0). The
+    // conservative vertical bounding capsule has radius' = 0.3 + 0.5*sin(1)
+    // and half_height' = 0.5*cos(1), so it rests at their sum.
+    let capsule_rest = 0.5 * 1.0_f64.cos() + 0.3 + 0.5 * 1.0_f64.sin();
+    assert!(
+        (capsule_center[1] - capsule_rest).abs() < 0.08,
+        "capsule={capsule_center:?} expected={capsule_rest}"
     );
     assert_eq!(
         scene.local(body).unwrap().rotation,
         Quat::from_rotation_z(0.5)
     );
+    assert_eq!(scene.local(capsule).unwrap().rotation, capsule_rotation);
     physics.validate_scene_positions(&scene).unwrap();
-    // Queries still use the true oriented geometry even in legacy mode.
+    // Queries use the true oriented geometry even in legacy mode: the AABB
+    // corner of the box is empty for the rotated OBB.
     let hits = physics
         .overlap_sphere([3.0 + 0.707, 0.0, 0.0], 0.05, 8)
         .unwrap();
     assert!(hits.iter().all(|hit| hit.owner != Some(body)));
+    // The true tilted capsule does not reach the floor-level point where its
+    // conservative vertical bounding capsule would overlap.
+    let hits = physics.overlap_sphere([6.0, 0.15, 0.0], 0.05, 8).unwrap();
+    assert!(hits.iter().all(|hit| hit.owner != Some(capsule)));
 
-    // A rotated static box mixed with a capsule is conservative too.
+    // A rotated static box mixed with a rigid composite is conservative too.
     let mut scene = SceneGraph::new(2);
     let ramp = scene
         .spawn(None, body_transform_3d([0.0, 0.0, 0.0]))
@@ -922,15 +980,17 @@ fn oriented_scene_modes_keep_legacy_mixed_scenes_conservative() {
             },
         )
         .unwrap();
-    let capsule = scene
-        .spawn(None, body_transform_3d([0.0, 2.0, 0.0]))
+    let composite = scene
+        .spawn(None, body_transform_3d([0.0, 4.0, 0.0]))
         .unwrap();
     scene
         .insert_component(
-            capsule,
-            RigidCapsule3D {
-                radius: 0.3,
-                half_height: 0.5,
+            composite,
+            crate::RigidComposite3D {
+                parts: vec![crate::CompositePart3D {
+                    center: [0.0; 3],
+                    size: [1.0; 3],
+                }],
                 mass: 1.0,
                 restitution: 0.0,
                 friction: 0.6,
@@ -939,17 +999,17 @@ fn oriented_scene_modes_keep_legacy_mixed_scenes_conservative() {
         .unwrap();
     let mut physics = Scene3dPhysics::build(&scene, 4).unwrap();
     assert!(!physics.use_oriented_step());
-    for _ in 0..150 {
+    for _ in 0..240 {
         physics
             .step(&mut scene, [0.0, -9.81, 0.0], 1.0 / 60.0, 8)
             .unwrap();
     }
-    let (capsule_center, _, _) = physics.capsule_state(capsule).unwrap();
+    let (center, _, _) = physics.composite_state(composite).unwrap();
     // AABB half height of the rotated slab is 0.5*cos(0.4) + 4*sin(0.4) ~ 2.02.
     let aabb_half = 0.5 * 0.4_f64.cos() + 4.0 * 0.4_f64.sin();
     assert!(
-        capsule_center[1] > aabb_half,
-        "capsule penetrated conservative AABB: {capsule_center:?} half={aabb_half}"
+        center[1] > aabb_half,
+        "composite penetrated conservative AABB: {center:?} half={aabb_half}"
     );
     assert_eq!(
         scene.local(ramp).unwrap().rotation,
@@ -1086,8 +1146,10 @@ fn validate_scene_positions_detects_orientation_mismatch_and_mixed_rotated_box_c
     scene.set_local(body, saved).unwrap();
     physics.validate_scene_positions(&scene).unwrap();
 
-    // A rotated box in a capsule-mixed scene keeps its orientation in the
-    // legacy solver and round-trips it through a v4 checkpoint.
+    // A rotated box plus a vertical capsule runs the oriented solver; the
+    // vertical capsule has no angular state, so the checkpoint stays v4 and
+    // round-trips the box orientation while the capsule orientation comes from
+    // the rebuilt scene.
     let mut scene = SceneGraph::new(3);
     let _ground = floor(&mut scene);
     let capsule = scene
@@ -1107,7 +1169,7 @@ fn validate_scene_positions_detects_orientation_mismatch_and_mixed_rotated_box_c
         .unwrap();
     let body = unit_box(&mut scene, [0.0, 2.0, 0.0], Quat::from_rotation_z(0.4));
     let mut physics = Scene3dPhysics::build(&scene, 8).unwrap();
-    assert!(!physics.use_oriented_step());
+    assert!(physics.use_oriented_step());
     for _ in 0..5 {
         physics
             .step(&mut scene, [0.0, -9.81, 0.0], 1.0 / 60.0, 8)

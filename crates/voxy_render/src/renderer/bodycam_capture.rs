@@ -1,3 +1,19 @@
+//! Photoreal/bodycam capture passes.
+//!
+//! # Far LOD layer scope
+//!
+//! The far-LOD macro layer is intentionally drawn only by the primary voxel pass
+//! (`encode_resident_voxels_to_targets`). This capture path uses the HDR `Rgba16Float`
+//! photoreal PBR pipeline with the 320-byte `PhotorealCamera` uniform (view_proj 64 B +
+//! 3 × vec4 48 B + subject_spheres 192 B + viewport 16 B), flashlight/wetness
+//! optics and the CIE overcast sky/CMOS post chain. The far layer currently shares the
+//! neutral LCD shader (`far_lod.wgsl` + `voxel.wgsl` palette) and the compact 64-byte
+//! voxel camera layout, so drawing it here would inject neutral monochrome far terrain
+//! into an otherwise PBR/optically graded frame. Adding far support to this path requires
+//! a dedicated far photoreal PBR shader (overcast sky + flashlight + material PBR) using
+//! `PhotorealCamera`; that remains a documented gap rather than mixing incompatible
+//! shading models.
+
 use glam::Vec3;
 
 use super::camera_math::{perspective_camera_view_projection, photoreal_camera_uniform};

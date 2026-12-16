@@ -1,11 +1,11 @@
 //! Exact overlap and distance geometry for scene queries: axis-aligned boxes,
-//! oriented boxes, spheres, vertical capsules and static triangles.
+//! oriented boxes, spheres, capsules and static triangles.
 //!
 //! Query shapes stay axis-aligned boxes, spheres or vertical capsules; targets
-//! may be oriented boxes (static or dynamic), spheres, vertical capsules or
-//! world-space triangles. Axis-aligned box targets keep the historical AABB
-//! paths; oriented targets use exact AABB/OBB and point/OBB distances and a
-//! local-frame segment/OBB distance.
+//! may be oriented boxes or capsules (static or dynamic), spheres, vertical
+//! capsules or world-space triangles. Axis-aligned box and vertical capsule
+//! targets keep the historical AABB/vertical-segment paths; oriented targets use
+//! exact AABB/OBB, point/OBB, segment/OBB and oriented-capsule distances.
 use super::*;
 use physics::math::{add, scale, sub};
 use physics::oriented_3d::{Obb3, aabb_obb_distance_3d, point_obb_distance_3d};
@@ -101,6 +101,21 @@ pub(super) fn oriented_box_scale(
     });
     (0..3).fold(0.0_f64, |scale, axis| {
         scale.max(finite_scale(center[axis].abs() + reach[axis]))
+    })
+}
+
+/// Largest coordinate or extent reached by an oriented capsule: its enclosing
+/// world AABB. For a vertical axis this equals [`capsule_scale`] exactly.
+pub(super) fn oriented_capsule_scale(
+    center: [f64; 3],
+    axis: [f64; 3],
+    half_segment: f64,
+    radius: f64,
+) -> f64 {
+    let reach =
+        std::array::from_fn::<f64, 3, _>(|component| axis[component].abs() * half_segment + radius);
+    (0..3).fold(0.0_f64, |scale, axis_index| {
+        scale.max(finite_scale(center[axis_index].abs() + reach[axis_index]))
     })
 }
 
@@ -575,6 +590,59 @@ impl OverlapShape {
                 radius: query_radius,
             } => {
                 let (query_start, query_end) = capsule_segment(query_center, query_half_height);
+                segment_segment_distance(query_start, query_end, start, end)
+                    <= query_radius + radius + tolerance
+            }
+        }
+    }
+
+    /// Overlap against a static or dynamic capsule target. A vertical target
+    /// (`axis == +Y`, including yaw-rotated capsules whose geometry is the
+    /// historical vertical capsule) keeps the original vertical-capsule path
+    /// and tolerance; a tilted target uses exact segment/AABB, segment/point
+    /// and segment/segment distances with the relative border tolerance over
+    /// the capsule's enclosing extent.
+    pub(super) fn overlaps_oriented_capsule(
+        self,
+        center: [f64; 3],
+        axis: [f64; 3],
+        half_segment: f64,
+        radius: f64,
+    ) -> bool {
+        if axis == [0.0, 1.0, 0.0] {
+            return self.overlaps_capsule(center, half_segment, radius);
+        }
+        let offset = scale(axis, half_segment);
+        let start = sub(center, offset);
+        let end = add(center, offset);
+        let tolerance = pair_tolerance(
+            self.scale(),
+            oriented_capsule_scale(center, axis, half_segment, radius),
+        );
+        match self {
+            Self::Box {
+                center: query_center,
+                half_extents,
+            } => {
+                segment_aabb_distance(
+                    start,
+                    end,
+                    Aabb3 {
+                        center: query_center,
+                        half_extents,
+                    },
+                ) <= radius + tolerance
+            }
+            Self::Sphere {
+                center: query_center,
+                radius: query_radius,
+            } => segment_distance(query_center, start, end) <= query_radius + radius + tolerance,
+            Self::Capsule {
+                center: query_center,
+                half_height,
+                radius: query_radius,
+            } => {
+                let (query_start, query_end) = capsule_segment(query_center, half_height);
                 segment_segment_distance(query_start, query_end, start, end)
                     <= query_radius + radius + tolerance
             }

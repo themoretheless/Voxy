@@ -13,8 +13,8 @@ byte-identical.
 Final `web/pkg` rebuilt from the current tree with
 `VOXY_WEB_PROFILE=dev VOXY_WASM_BINDGEN=/tmp/voxy-wasm-bindgen-0.2.127/bin/wasm-bindgen web/build.sh`:
 
-- `web/pkg/voxy_web_bg.wasm`: 42,336,573 B, SHA-256
-  `7ba95ab141e41af1a5d26ecbc5c5c8327adc3602fd825979660aaeb2700954a0`
+- `web/pkg/voxy_web_bg.wasm`: 42,443,187 B, SHA-256
+  `0958f0b91e1b0e87adc9639fa12f4299ded89e2dec2bd0567f0f073791ad5374`
 - `web/pkg/voxy_web.js`: 169,426 B, SHA-256
   `1cf7dc218b158e24941c397a37f1a285e4704c5963fa18ab91fef42cc72b7c31`
 - Browser: `Google Chrome Canary.app` (`Chrome/161.0.8219.4`) and

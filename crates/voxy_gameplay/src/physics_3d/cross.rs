@@ -2,6 +2,7 @@
 use super::*;
 use glam::Vec3;
 use physics::oriented_3d::{Obb3, QUAT_IDENTITY, ray_obb_3d_obb};
+use physics::oriented_capsule_3d::{OrientedCapsule3, ray_capsule};
 
 use super::overlap::{OverlapShape, dot3};
 
@@ -30,7 +31,9 @@ impl Scene3dPhysics {
     /// shape. From inside a closed shape, return the first positive exit.
     /// Normals always oppose the incident direction. Axis-aligned boxes keep
     /// the original AABB slab path; oriented static or dynamic boxes use
-    /// ray/OBB slabs against their stored orientation.
+    /// ray/OBB slabs against their stored orientation. Vertical capsules keep
+    /// the original rounded-segment path; tilted capsules use the exact
+    /// ray/capsule sweep against their stored symmetry axis.
     /// # Errors
     /// Rejects nonfinite origin/direction, zero direction or a nonpositive
     /// distance budget.
@@ -100,7 +103,15 @@ impl Scene3dPhysics {
             offer(
                 RaycastTarget::Static,
                 owner,
-                cast(body.center, [0., body.half_height, 0.], body.radius),
+                cast_capsule(
+                    origin,
+                    direction,
+                    body.center,
+                    body.axis,
+                    body.half_segment,
+                    body.radius,
+                    max_distance,
+                ),
             );
         }
         for (triangle, &owner) in self.triangles.iter().zip(&self.triangle_owners) {
@@ -138,7 +149,15 @@ impl Scene3dPhysics {
             offer(
                 RaycastTarget::Capsule(entry.owner),
                 entry.owner,
-                cast(b.center, [0., b.half_height, 0.], b.radius),
+                cast_capsule(
+                    origin,
+                    direction,
+                    b.center,
+                    b.axis,
+                    b.half_segment,
+                    b.radius,
+                    max_distance,
+                ),
             );
         }
         Ok(best)
@@ -192,6 +211,43 @@ fn cast_oriented(
     }
     ray_obb_3d_obb(origin, direction, Obb3::new(center, half_extents, rotation))
         .filter(|(distance, _)| *distance > 0.0 && *distance <= max_distance)
+}
+
+/// Ray against a static or dynamic capsule. A vertical capsule (`axis == +Y`,
+/// including yaw-rotated capsules) keeps the original rounded-box/segment
+/// path and normals; a tilted capsule uses the capsule core's exact ray sweep
+/// returning the entry (or exit when starting inside) and its outward normal.
+#[allow(clippy::too_many_arguments)]
+fn cast_capsule(
+    origin: [f64; 3],
+    direction: [f64; 3],
+    center: [f64; 3],
+    axis: [f64; 3],
+    half_segment: f64,
+    radius: f64,
+    max_distance: f64,
+) -> Option<(f64, [f64; 3])> {
+    if axis == [0.0, 1.0, 0.0] {
+        return physics::linear_3d::raycast_rounded_box(
+            origin,
+            direction,
+            center,
+            [0.0, half_segment, 0.0],
+            radius,
+            max_distance,
+        );
+    }
+    ray_capsule(
+        origin,
+        direction,
+        OrientedCapsule3 {
+            center,
+            axis,
+            half_segment,
+            radius,
+        },
+    )
+    .filter(|(distance, _)| *distance > 0.0 && *distance <= max_distance)
 }
 
 fn ray_triangle(
@@ -325,13 +381,14 @@ impl Scene3dPhysics {
     /// dynamic capsules. Within a family, the build's storage order is kept.
     /// Each unique `(target, owner)` pair is reported at its first matching
     /// shape, and the list is capped at `max_results` hits. Geometry is the
-    /// sampled solver state: dynamic body centres, half extents and stored
-    /// orientations, vertical capsules centred on their body centres, and
-    /// world-space static triangles. Axis-aligned box targets keep the
-    /// historical AABB path and tolerance; oriented box targets use exact
-    /// AABB/OBB, point/OBB and segment/OBB distances with the relative border
-    /// tolerance over the target's enclosing world extent. The query mutates
-    /// neither physics nor scene state.
+    /// sampled solver state: dynamic body centres, half extents, capsule axes
+    /// and stored orientations, and world-space static triangles. Axis-aligned
+    /// box targets and vertical capsule targets keep the historical paths and
+    /// tolerances; oriented box targets use exact AABB/OBB, point/OBB and
+    /// segment/OBB distances and tilted capsule targets use exact
+    /// segment/AABB, segment/point and segment/segment distances, with the
+    /// relative border tolerance over the target's enclosing world extent. The
+    /// query mutates neither physics nor scene state.
     /// # Errors
     /// Rejects nonfinite or out-of-range inputs: each centre component must
     /// satisfy `|c| <= 1e6`, each half extent `0 < h <= 1e6`, and
@@ -410,6 +467,7 @@ impl Scene3dPhysics {
         Ok(self.collect_overlaps(OverlapShape::Sphere { center, radius }, max_results))
     }
 
+    #[allow(clippy::too_many_lines)]
     fn collect_overlaps(&self, query: OverlapShape, max_results: usize) -> Vec<OverlapHit> {
         let mut hits = Vec::new();
         for (index, floor) in self.statics.iter().enumerate() {
@@ -445,7 +503,12 @@ impl Scene3dPhysics {
                 max_results,
                 RaycastTarget::Static,
                 self.capsule_static_owners.get(index).copied(),
-                query.overlaps_capsule(capsule.center, capsule.half_height, capsule.radius),
+                query.overlaps_oriented_capsule(
+                    capsule.center,
+                    capsule.axis,
+                    capsule.half_segment,
+                    capsule.radius,
+                ),
             );
         }
         for (index, triangle) in self.triangles.iter().enumerate() {
@@ -499,7 +562,12 @@ impl Scene3dPhysics {
                 max_results,
                 RaycastTarget::Capsule(scene_capsule.owner),
                 Some(scene_capsule.owner),
-                query.overlaps_capsule(body.center, body.half_height, body.radius),
+                query.overlaps_oriented_capsule(
+                    body.center,
+                    body.axis,
+                    body.half_segment,
+                    body.radius,
+                ),
             );
         }
         hits

@@ -874,6 +874,16 @@ impl VoxyApp {
     }
 
     pub(super) fn refresh_world_geometry(&mut self, event_loop: &ActiveEventLoop) {
+        if self.far_lod.is_some() && !self.dirty_chunks.is_empty() {
+            let edited: Vec<ChunkPos> = self.dirty_chunks.iter().copied().collect();
+            if voxy_runtime::far_lod_chunk_edits_affect_far(
+                self.terrain_center,
+                self.terrain_radius,
+                &edited,
+            ) {
+                self.far_lod_dirty = true;
+            }
+        }
         let Some(next_epoch) = self.derivation_epoch.checked_add(1) else {
             eprintln!("Voxy derived-data epoch exhausted");
             event_loop.exit();

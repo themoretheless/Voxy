@@ -30,6 +30,7 @@ pub mod moisture;
 pub mod oriented_2d;
 pub mod oriented_3d;
 pub mod oriented_capsule_3d;
+pub mod oriented_composite_3d;
 pub mod planar;
 #[doc(hidden)]
 pub mod positive_transport;

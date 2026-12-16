@@ -271,8 +271,8 @@ fn uniform_scale_reaches_spherical_and_capsule_colliders() {
     assert_eq!(p.sphere_statics[0].radius, 0.375);
     assert_eq!(p.capsules[0].body.radius, 0.375);
     assert_eq!(p.capsule_statics[0].radius, 0.375);
-    assert_eq!(p.capsules[0].body.half_height, 1.125);
-    assert_eq!(p.capsule_statics[0].half_height, 1.125);
+    assert_eq!(p.capsules[0].body.half_segment, 1.125);
+    assert_eq!(p.capsule_statics[0].half_segment, 1.125);
     let mut local = scene.local(a).unwrap();
     local.scale.y = 2.;
     scene.set_local(a, local).unwrap();
