@@ -18,24 +18,40 @@
 //! path.
 //!
 //! Boxes, spheres, capsules and composites share one oriented solver pass when
-//! a scene consists only of dynamic/static boxes, spheres, capsules and
-//! composites (no triangle meshes or joints), and oriented mode is active: the
-//! scene already ran an oriented tick, accepted a box/capsule/composite angular
-//! command (including an orientation reset back to identity) or restored a
-//! v4/v5/v6 checkpoint, or a box/capsule/composite carries orientation or
-//! angular velocity, or a static box/capsule/composite is rotated. Composite-free
-//! oriented scenes keep the box/sphere/capsule solver; scenes with a dynamic
-//! composite use the composite-inclusive oriented solver. Oriented mode is
-//! sticky, so resetting the last rotated body to identity still publishes the
-//! scene rotation and keeps the v4/v5/v6 checkpoint layout.
+//! a scene consists only of dynamic/static boxes, spheres, capsules, composites
+//! and (optionally) a representable static triangle mesh, with no joints, and
+//! oriented mode is active: the scene already ran an oriented tick, accepted a
+//! box/capsule/composite angular command (including an orientation reset back to
+//! identity) or restored a v4/v5/v6/v7 checkpoint, or a box/capsule/composite
+//! carries orientation or angular velocity, or a static box/capsule/composite is
+//! rotated. Composite-free oriented scenes keep the box/sphere/capsule solver;
+//! scenes with a dynamic composite use the composite-inclusive oriented solver.
+//! Oriented mode is sticky, so resetting the last rotated body to identity
+//! still publishes the scene rotation and keeps the v4/v5/v6/v7 checkpoint
+//! layout. Triangle-mesh scenes use the mesh-inclusive oriented path (see
+//! below); identity mesh scenes without any oriented state keep the historical
+//! legacy path bit for bit.
 //!
-//! Otherwise the legacy mixed solver runs: it covers static triangle meshes and
-//! joints, and treats rotated boxes as their conservative world AABB and tilted
-//! capsules as a conservative vertical bounding capsule with angular disabled
-//! there. Identity composites keep the historical compound path; a rotated
-//! dynamic composite is rejected in a legacy-only scene because that solver
-//! cannot rotate a compound. Inactive nodes are excluded at build time; rebuild
-//! after changing activity or topology.
+//! Scenes with a static triangle mesh component additionally run the oriented
+//! mesh path when oriented mode is active and the scene has no joints: the
+//! scene triangles are converted to the bounded
+//! [`physics::oriented_triangle_3d::TriangleMesh3D`] (world-space, in component
+//! and triangle order) and dynamic boxes, capsules, spheres and composites
+//! resolve exact triangle-mesh contacts and conservative CCD alongside their
+//! oriented pair contacts (`step_oriented_scene_with_mesh_3d_ccd`). Oriented
+//! mesh mode is sticky and checkpoints use version 7; legacy v1-v5 saves of
+//! mesh scenes restore on the historical legacy-mixed layout, while v6 requires
+//! a mesh-free scene. A triangle mesh whose descriptors cannot form a valid
+//! bounded mesh (degenerate triangles, or coordinates/extent beyond the mesh
+//! limits) keeps the scene on the legacy path.
+//!
+//! Otherwise the legacy mixed solver runs: it covers joints (and unconvertible
+//! triangle meshes), and treats rotated boxes as their conservative world AABB
+//! and tilted capsules as a conservative vertical bounding capsule with angular
+//! disabled there. Identity composites keep the historical compound path; a
+//! rotated dynamic composite is rejected in a legacy-only scene because that
+//! solver cannot rotate a compound. Inactive nodes are excluded at build time;
+//! rebuild after changing activity or topology.
 mod angular;
 mod build;
 mod composite;
@@ -48,6 +64,7 @@ use physics::capsule_3d::{CapsuleBody3D, StaticCapsule3D as PhysicsStaticCapsule
 use physics::linear_3d;
 use physics::oriented_3d::{ObbBody3D, QUAT_IDENTITY, StaticObb3D, quat_angle_between};
 use physics::oriented_capsule_3d::{OrientedCapsuleBody3D, StaticOrientedCapsule3D};
+use physics::oriented_triangle_3d::TriangleMesh3D as OrientedTriangleMesh3D;
 use physics::rigid_3d::{Body3D, StaticBox3D};
 use physics::sphere_3d::{SphereBody3D, StaticSphere3D as PhysicsStaticSphere3D};
 use physics::triangle_3d::StaticTriangle3D;
@@ -404,11 +421,16 @@ pub struct Scene3dPhysics {
     capsule_static_owners: Vec<NodeId>,
     triangles: Vec<StaticTriangle3D>,
     triangle_owners: Vec<NodeId>,
+    /// Bounded oriented triangle mesh built from `triangles` (same order).
+    /// `None` when the scene has no triangles or they cannot form a valid
+    /// bounded mesh.
+    oriented_mesh: Option<OrientedTriangleMesh3D>,
     groups: Vec<CompositeGroup>,
     joints: Vec<constraints::Joint>,
-    /// True when the scene contains no triangle meshes or joints, so the
-    /// oriented solver (box/sphere/capsule, or composite-inclusive when a
-    /// dynamic composite is present) can own a tick.
+    /// True when the scene has no joints and either no triangle mesh or a
+    /// representable one, so the oriented solver (box/sphere/capsule,
+    /// composite-inclusive, and mesh-inclusive when triangles exist) can own a
+    /// tick.
     oriented_capable: bool,
     /// True once the oriented solver has run, a box angular command succeeded,
     /// or a v4/v5/v6 checkpoint was restored. Oriented mode is sticky: an
@@ -426,6 +448,14 @@ pub struct Scene3dPhysics {
     /// the oriented path and checkpoints keep the v6 composite angular layout.
     /// Carried across rebinds.
     composite_oriented_ever: bool,
+    /// True when a scene with a representable triangle mesh entered oriented
+    /// mesh mode: an oriented mesh tick ran, a box/capsule/composite angular
+    /// command or orientation edit was accepted, the authored state is already
+    /// oriented, or a v7 checkpoint was restored. Sticky so an identity reset
+    /// still publishes through the oriented mesh solver and keeps the v7
+    /// layout. Legacy v1-v5 saves of mesh scenes restore on the historical
+    /// legacy-mixed path and leave this false. Carried across rebinds.
+    mesh_oriented_ever: bool,
     scene: voxy_scene::SceneId,
     bindings: crate::body_bindings::Bindings,
 }
@@ -435,12 +465,15 @@ impl Scene3dPhysics {
     /// Rebuild after changing the scene topology, activity or authored body sizes.
     /// # Errors
     /// Rejects malformed descriptors, non-root boxes/capsules/composites,
-    /// rotated dynamic composites in a legacy-only scene (triangle mesh or
-    /// joint), capacity overflow, non-finite transforms and non-finite or zero
-    /// rotations. A box, sphere or capsule reads its root rotation as its
-    /// initial orientation (a capsule's axis is rotated local `+Y`); a dynamic
-    /// composite reads its root rotation as the assembly orientation and a
-    /// static composite's world transform places and rotates its parts.
+    /// rotated dynamic composites in a legacy-only scene (joint, or a triangle
+    /// mesh that cannot form a valid bounded mesh), capacity overflow,
+    /// non-finite transforms and non-finite or zero rotations. A box, sphere or
+    /// capsule reads its root rotation as its initial orientation (a capsule's
+    /// axis is rotated local `+Y`); a dynamic composite reads its root rotation
+    /// as the assembly orientation and a static composite's world transform
+    /// places and rotates its parts. Static triangle meshes are converted to a
+    /// bounded oriented mesh (in component/triangle order); scenes with a valid
+    /// mesh and any authored oriented state start in oriented mesh mode.
     pub fn build(scene: &SceneGraph, max_bodies: usize) -> Result<Self, GameplayError> {
         Self::build_with_joints(scene, max_bodies, |_| None)
     }
@@ -499,6 +532,7 @@ impl Scene3dPhysics {
             &mut statics,
             &mut static_owners,
         )?;
+        let oriented_mesh = build::oriented_triangle_mesh(&triangles);
         let mut state = Self {
             bodies,
             statics,
@@ -511,17 +545,22 @@ impl Scene3dPhysics {
             capsule_static_owners,
             triangles,
             triangle_owners,
+            oriented_mesh,
             groups,
             joints: Vec::new(),
             oriented_capable: false,
             oriented_ever: false,
             capsule_oriented_ever: false,
             composite_oriented_ever: false,
+            mesh_oriented_ever: false,
             scene: scene.identity(),
             bindings: crate::body_bindings::Bindings::spatial(scene, max_bodies)?,
         };
         state.bind(scene, resolve)?;
-        state.oriented_capable = state.triangles.is_empty() && state.joints.is_empty();
+        state.oriented_capable = state.joints.is_empty()
+            && (state.triangles.is_empty() || state.oriented_mesh.is_some());
+        state.mesh_oriented_ever =
+            state.oriented_capable && state.mesh_available() && state.has_initial_oriented_state();
         state.check_rotated_composites_supported()?;
         Ok(state)
     }
@@ -628,17 +667,28 @@ impl Scene3dPhysics {
         next.oriented_ever = self.oriented_ever;
         next.capsule_oriented_ever = self.capsule_oriented_ever;
         next.composite_oriented_ever = self.composite_oriented_ever;
+        next.mesh_oriented_ever = next.mesh_oriented_ever
+            || (self.mesh_oriented_ever && next.oriented_capable && next.mesh_available());
         Ok(Some(next))
     }
 
     /// Preserve exact centres, velocities, angular state, sleep, mass and
     /// material by owner.
     ///
-    /// Version 6 is written for a scene with dynamic composites that entered
-    /// composite-oriented mode (accepted a composite angular command, restored
-    /// a v6 save) or carries an oriented/spinning composite; it stores angular
-    /// velocity and exact orientation bits for composite parts as well as
-    /// boxes, spheres and capsules, plus the exact f64 root origin of every
+    /// Version 7 is written for a scene with a representable static triangle
+    /// mesh that entered oriented mesh mode (an oriented mesh tick ran, an
+    /// angular/orientation command was accepted, the authored state is oriented
+    /// or a v7 save was restored). It stores the same dynamic records as v6
+    /// (angular velocity and exact orientation bits for boxes, spheres,
+    /// capsules and composite parts plus exact `composite_roots`); the static
+    /// triangle mesh has no checkpoint records because it is scene data. Legacy
+    /// v1-v5 saves of mesh scenes restore on the historical legacy-mixed layout
+    /// instead, and v6 requires a mesh-free scene.
+    /// Version 6 is written for a mesh-free scene with dynamic composites that
+    /// entered composite-oriented mode (accepted a composite angular command,
+    /// restored a v6 save) or carries an oriented/spinning composite; it stores
+    /// angular velocity and exact orientation bits for composite parts as well
+    /// as boxes, spheres and capsules, plus the exact f64 root origin of every
     /// dynamic composite in `composite_roots`. Version 5 is written for a composite-free
     /// scene that entered capsule-oriented mode (accepted a capsule angular
     /// command, restored a v5 save) or carries an oriented/spinning capsule; it
@@ -675,9 +725,12 @@ impl Scene3dPhysics {
                     .groups
                     .iter()
                     .any(|group| group.has_orientation(&self.bodies)));
+        let mesh_oriented = self.mesh_available() && self.mesh_oriented_ever;
         let version =
             if self.bodies.is_empty() && self.spheres.is_empty() && self.capsules.is_empty() {
                 1
+            } else if mesh_oriented {
+                7
             } else if composite_angular {
                 6
             } else if capsule_angular {
@@ -705,7 +758,7 @@ impl Scene3dPhysics {
             &identify,
         )?;
         let mut composite_roots = Vec::new();
-        if version == 6 {
+        if matches!(version, 6 | 7) {
             // Composite part centres are `root + R * offset`; storing the exact
             // root bits keeps precise f64 roots and deterministic continuation
             // free of reconstruction roundoff.
@@ -752,17 +805,37 @@ impl Scene3dPhysics {
     /// keep composites on the legacy translation-only layout (identity
     /// orientation, zero angular velocity, unrotated part offsets) and reject
     /// stray `composite_roots`; their root origin is reconstructed from the
-    /// part centres. Rotated dynamic
-    /// composites are rejected when the rebuilt scene is legacy-only (triangle
-    /// mesh or joint).
+    /// part centres. Version 7 is the oriented triangle-mesh layout: it requires
+    /// a scene with a convertible triangle mesh, no joints and oriented mesh
+    /// capability, carries the same dynamic records and `composite_roots` rules
+    /// as v6 (empty composite roots are allowed when the scene has no dynamic
+    /// composites), and enters sticky oriented-mesh mode. v1-v5 saves of mesh
+    /// scenes restore on the historical legacy-mixed layout (v6 is rejected for
+    /// mesh scenes because round-20 mesh scenes were legacy-mixed and could
+    /// never produce v6). Rotated dynamic composites are rejected when the
+    /// rebuilt scene is legacy-only (joint, or unconvertible triangle mesh).
     /// # Errors
     /// Rejects invalid versions, values, identities and shape counts.
+    /// Version/mesh layout mismatches (v7 without an oriented mesh scene, v6
+    /// with a triangle-mesh scene) are rejected before owner resolution.
     #[allow(clippy::too_many_lines)]
     pub fn restore(
         &mut self,
         checkpoint: &Scene3dPhysicsCheckpoint,
         resolve: impl Fn(&ObjectId) -> Option<NodeId>,
     ) -> Result<(), GameplayError> {
+        // Reject version/layout mismatches before resolving owners: a v7 wire
+        // restored into a mesh-free (or joint/unconvertible-mesh) scene must
+        // fail for the layout reason even when the resolve mapping is stale or
+        // the records do not match the rebuilt scene.
+        let version = checkpoint.version;
+        let has_mesh = !self.triangles.is_empty();
+        if version == 7 && (!self.oriented_capable || !self.mesh_available()) {
+            return Err("oriented triangle-mesh checkpoint requires an oriented mesh scene".into());
+        }
+        if version == 6 && has_mesh {
+            return Err("rigid body checkpoint layout mismatch".into());
+        }
         let bodies = body_checkpoint::prepare(
             checkpoint.version,
             &checkpoint.bodies,
@@ -781,7 +854,6 @@ impl Scene3dPhysics {
             self.capsules.iter().map(|b| (b.owner, b.body)),
             &resolve,
         )?;
-        let version = checkpoint.version;
         for group in &self.groups {
             group.validate_parts(&bodies, version)?;
         }
@@ -794,15 +866,15 @@ impl Scene3dPhysics {
             })
         {
             return Err(
-                "rotated 3D rigid composites require an oriented scene (no triangle meshes or joints)"
+                "rotated 3D rigid composites require an oriented scene (no joints and a representable triangle mesh)"
                     .into(),
             );
         }
-        // Version 6 stores the exact composite root origin; versions 1-5 keep
-        // the historical reconstruction from part centres.
+        // Versions 6 and 7 store the exact composite root origin; versions 1-5
+        // keep the historical reconstruction from part centres.
         let mut restored_roots: Vec<[f64; 3]> = Vec::with_capacity(self.groups.len());
-        if version == 6 {
-            if self.groups.is_empty() {
+        if matches!(version, 6 | 7) {
+            if version == 6 && self.groups.is_empty() {
                 return Err("rigid body checkpoint layout mismatch".into());
             }
             let mut roots = BTreeMap::new();
@@ -858,7 +930,7 @@ impl Scene3dPhysics {
         // Keep v4/v5 decoding idempotent: restoring a v4/v5 save means that
         // angular layout is part of this solver's checkpoint contract even when
         // the encoded state is axis-aligned and at rest.
-        if version == 6 {
+        if matches!(version, 6 | 7) {
             for (group, root) in self.groups.iter_mut().zip(restored_roots) {
                 group.root = root;
             }
@@ -873,8 +945,20 @@ impl Scene3dPhysics {
             }
         }
         self.oriented_ever = checkpoint.version >= 4;
-        self.capsule_oriented_ever = checkpoint.version >= 5;
-        self.composite_oriented_ever = checkpoint.version >= 6;
+        if version == 7 {
+            // v7 enters sticky oriented-mesh mode. Only families present in the
+            // mesh save keep their sticky layout flags, so removing the mesh on
+            // a later rebind does not invent an empty capsule/composite layout.
+            self.capsule_oriented_ever = !self.capsules.is_empty();
+            self.composite_oriented_ever = !self.groups.is_empty();
+            self.mesh_oriented_ever = true;
+        } else {
+            self.capsule_oriented_ever = checkpoint.version >= 5;
+            self.composite_oriented_ever = checkpoint.version >= 6;
+            // Legacy v1-v5 mesh saves and mesh-free saves stay off the oriented
+            // mesh path.
+            self.mesh_oriented_ever = false;
+        }
         Ok(())
     }
 
@@ -1008,9 +1092,11 @@ impl Scene3dPhysics {
     /// rotation as its orientation (and a capsule's symmetry axis from that
     /// rotation) while keeping angular velocity. Composite part centres follow
     /// the new root rotation and offsets; rotating a composite in a legacy-only
-    /// scene (triangle mesh or joint) is rejected because that solver cannot
-    /// rotate a compound. Sphere angular state is owned by the solver and is
-    /// not read from the scene here; use the angular commands to change it.
+    /// scene (joint, or unconvertible triangle mesh) is rejected because that
+    /// solver cannot rotate a compound. In a mesh scene a non-identity authored
+    /// orientation enters sticky oriented-mesh mode. Sphere angular state is
+    /// owned by the solver and is not read from the scene here; use the angular
+    /// commands to change it.
     /// # Errors
     /// Rejects a scene-generation mismatch, missing owners, non-finite
     /// transforms or a rotated dynamic composite in a legacy-only scene.
@@ -1032,7 +1118,7 @@ impl Scene3dPhysics {
             let orientation = build::orientation_3d(scene.local(group.owner)?.rotation)?;
             if !self.oriented_capable && orientation != QUAT_IDENTITY {
                 return Err(
-                    "rotated 3D rigid composites require an oriented scene (no triangle meshes or joints)"
+                    "rotated 3D rigid composites require an oriented scene (no joints and a representable triangle mesh)"
                         .into(),
                 );
             }
@@ -1046,6 +1132,11 @@ impl Scene3dPhysics {
             centers.push(scene.local_translation_f64(entry.owner)?);
             capsule_orientations.push(build::orientation_3d(scene.local(entry.owner)?.rotation)?);
         }
+        let oriented_edit = box_orientations
+            .iter()
+            .chain(&group_orientations)
+            .chain(&capsule_orientations)
+            .any(|orientation| *orientation != QUAT_IDENTITY);
         let singles = self.single_boxes();
         let mut positions = centers.into_iter();
         for ((entry, pos), orientation) in self.bodies[..singles]
@@ -1087,6 +1178,9 @@ impl Scene3dPhysics {
             entry.body.center = pos.to_array();
             entry.body.orientation = orientation;
             entry.body.axis = build::capsule_axis(orientation);
+        }
+        if oriented_edit {
+            self.enter_mesh_oriented();
         }
         Ok(())
     }
@@ -1355,6 +1449,9 @@ mod capsule_tests;
 
 #[cfg(test)]
 mod composite_tests;
+
+#[cfg(test)]
+mod mesh_tests;
 
 #[cfg(test)]
 mod oriented_tests;

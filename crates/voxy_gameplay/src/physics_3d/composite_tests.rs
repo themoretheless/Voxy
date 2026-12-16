@@ -26,13 +26,15 @@ fn floor(scene: &mut SceneGraph) -> NodeId {
     owner
 }
 
-fn triangle_mesh(scene: &mut SceneGraph, center: [f32; 3]) -> NodeId {
+/// A degenerate (collinear) triangle mesh: the scene keeps the legacy mixed
+/// path because the descriptors cannot form a valid bounded oriented mesh.
+fn legacy_triangle_mesh(scene: &mut SceneGraph, center: [f32; 3]) -> NodeId {
     let owner = scene.spawn(None, body_transform_3d(center)).unwrap();
     scene
         .insert_component(
             owner,
             crate::TriangleMesh3D {
-                triangles: vec![[[-5.0, 0.0, -5.0], [5.0, 0.0, -5.0], [-5.0, 0.0, 5.0]]],
+                triangles: vec![[[-5.0, 0.0, -5.0], [0.0, 0.0, -5.0], [5.0, 0.0, -5.0]]],
             },
         )
         .unwrap();
@@ -1377,7 +1379,7 @@ fn composite_checkpoint_v6_roundtrip_legacy_tamper_and_continuation() {
 
     // Future versions are rejected; v1-v5 must not carry composite_roots.
     let mut future = wire.clone();
-    future["version"] = 7.into();
+    future["version"] = 8.into();
     reject(&mut restored, future, "future version");
     let mut stray = wire.clone();
     stray["version"] = 5.into();
@@ -1890,11 +1892,12 @@ fn oriented_composite_queries_cover_rotated_dynamic_and_static_parts() {
 #[test]
 #[allow(clippy::too_many_lines)]
 fn composite_mixed_scene_fallback_and_rotated_rejection() {
-    // Triangle mesh makes the scene legacy-only. A rotated box, tilted capsule
-    // and identity composite stay on the legacy path with angular disabled.
+    // An unconvertible (degenerate) triangle mesh keeps the scene legacy-only.
+    // A rotated box, tilted capsule and identity composite stay on the legacy
+    // path with angular disabled.
     let mut scene = SceneGraph::new(6);
     let _ground = floor(&mut scene);
-    let _mesh = triangle_mesh(&mut scene, [100.0, 0.0, 0.0]);
+    let _mesh = legacy_triangle_mesh(&mut scene, [100.0, 0.0, 0.0]);
     let composite = bar(&mut scene, [0.0, 0.5, 0.0], Quat::IDENTITY, 2.0, 0.6);
     let body = box_at(
         &mut scene,
@@ -2003,10 +2006,11 @@ fn composite_mixed_scene_fallback_and_rotated_rejection() {
     restored.restore(&saved, resolve).unwrap();
     restored.validate_scene_positions(&scene).unwrap();
     assert_eq!(restored.checkpoint(identify).unwrap(), saved);
-    // A rotated static composite in a legacy scene is allowed and conservative:
+    // A rotated static composite in a legacy-only (degenerate-mesh) scene is
+    // allowed and conservative:
     // the sphere rests on the enclosing AABB; queries still use the true OBB.
     let mut scene = SceneGraph::new(3);
-    let _mesh = triangle_mesh(&mut scene, [100.0, 0.0, 0.0]);
+    let _mesh = legacy_triangle_mesh(&mut scene, [100.0, 0.0, 0.0]);
     let slab = static_composite(
         &mut scene,
         [0.0, 0.0, 0.0],
@@ -2055,9 +2059,10 @@ fn composite_mixed_scene_fallback_and_rotated_rejection() {
         "AABB-only overlap would hit; true OBB must not"
     );
 
-    // A rotated dynamic composite is rejected in a legacy-only scene.
+    // A rotated dynamic composite is rejected in a legacy-only scene (joints or
+    // an unconvertible mesh).
     let mut scene = SceneGraph::new(2);
-    let _mesh = triangle_mesh(&mut scene, [100.0, 0.0, 0.0]);
+    let _mesh = legacy_triangle_mesh(&mut scene, [100.0, 0.0, 0.0]);
     let _composite = bar(
         &mut scene,
         [0.0, 2.0, 0.0],
@@ -2128,7 +2133,7 @@ fn composite_mixed_scene_fallback_and_rotated_rejection() {
     // Rotating a composite through a scene edit is rejected by sync in a
     // legacy-only scene; angular commands stay unavailable there.
     let mut scene = SceneGraph::new(2);
-    let _mesh = triangle_mesh(&mut scene, [100.0, 0.0, 0.0]);
+    let _mesh = legacy_triangle_mesh(&mut scene, [100.0, 0.0, 0.0]);
     let composite = bar(&mut scene, [0.0, 2.0, 0.0], Quat::IDENTITY, 2.0, 0.6);
     let mut physics = Scene3dPhysics::build(&scene, 4).unwrap();
     assert!(

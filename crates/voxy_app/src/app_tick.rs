@@ -1,5 +1,6 @@
 //! Fixed-tick gameplay simulation, background chunk rebuilds, water, projectiles and autopilot.
 use super::*;
+use voxy_world::VoxelView;
 
 impl VoxyApp {
     #[expect(
@@ -875,7 +876,25 @@ impl VoxyApp {
 
     pub(super) fn refresh_world_geometry(&mut self, event_loop: &ActiveEventLoop) {
         if self.far_lod.is_some() && !self.dirty_chunks.is_empty() {
-            let edited: Vec<ChunkPos> = self.dirty_chunks.iter().copied().collect();
+            // Far macro content only changes for chunks whose own revision changed (edited
+            // chunks); neighbor entries in `dirty_chunks` are derived-data invalidations
+            // only. Filtering them avoids a full far rebuild for near-cutout-only edits
+            // whose neighbor lies outside the near column box.
+            let world = self.world.as_ref();
+            let edited: Vec<ChunkPos> = self
+                .dirty_chunks
+                .iter()
+                .copied()
+                .filter(|pos| {
+                    world
+                        .and_then(|world| world.chunk(*pos))
+                        .is_none_or(|chunk| {
+                            self.derived_chunks
+                                .get(pos)
+                                .is_none_or(|derived| derived.light.stamp.center != chunk.revision)
+                        })
+                })
+                .collect();
             if voxy_runtime::far_lod_chunk_edits_affect_far(
                 self.terrain_center,
                 self.terrain_radius,

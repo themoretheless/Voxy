@@ -1,0 +1,993 @@
+#!/usr/bin/env python3
+"""Windowed 1920x1080 frame-budget stress qualification for voxy_app far LOD.
+
+Runs the release app in profile mode (`--profile CSV --profile-scenario terrain
+--stream-terrain`) in alternating baseline / far-lod+layered arms, parses the frame
+profile JSON + CSV + GPU CSV, and reports presented-interval percentiles, strict
+8.33 ms / 120 Hz budget misses, CPU preparation stages, GPU pass timings and near/far
+workload. Always runs windowed at 1920x1080; an offscreen/headless host cannot run this
+tool (use the Metal offscreen tests documented in README output instead).
+
+Examples:
+  tools/qualify_window_stress.py --output docs/engine-status-2026-12-12/window-stress --pairs 3
+  tools/qualify_window_stress.py --clean --pairs 1            # drop stale runs/summary first
+  tools/qualify_window_stress.py --arms baseline,layered,far-lod --pairs 2
+  tools/qualify_window_stress.py --compare-before before/summary.json --compare-after after/summary.json
+"""
+import argparse
+import csv
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import platform
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_APP = ROOT / "target" / "release" / "voxy_app"
+DEFAULT_OUTPUT = ROOT / "docs" / "engine-status-2026-12-12" / "window-stress"
+REFRESH_HZ = 120.0
+REFRESH_MS = 1000.0 / REFRESH_HZ
+STRICT_TARGET_MS = 8.33
+ARM_ARGS = {
+    "baseline": ["--stream-terrain", "--terrain-layers", "1"],
+    "layered": ["--stream-terrain", "--terrain-layers", "2"],
+    "far-lod": ["--stream-terrain", "--far-lod", "--terrain-layers", "2"],
+}
+DEFAULT_ARMS = ("baseline", "far-lod")
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def percentile(sorted_values, fraction):
+    """Nearest-rank percentile matching voxy_shell::frame_profile::percentile."""
+    if not sorted_values:
+        return None
+    index = max(0, min(len(sorted_values) - 1, math.ceil(len(sorted_values) * fraction) - 1))
+    return sorted_values[index]
+
+
+def stats(values):
+    if not values:
+        return None
+    ordered = sorted(values)
+    return {
+        "samples": len(ordered),
+        "p50_ms": percentile(ordered, 0.50),
+        "p95_ms": percentile(ordered, 0.95),
+        "p99_ms": percentile(ordered, 0.99),
+        "max_ms": ordered[-1],
+        "min_ms": ordered[0],
+        "mean_ms": sum(ordered) / len(ordered),
+    }
+
+
+def presented_intervals(rows):
+    """Replicates frame_profile::presented_intervals from CSV rows.
+
+    CSV `frame_ms` is the interval since the previous attempted frame; presented
+    intervals sum intervening attempts between two successful presents.
+    """
+    intervals = []
+    previous_presented = False
+    elapsed = 0.0
+    for row in rows:
+        elapsed += row["frame_ms"]
+        if row["presented"]:
+            if previous_presented:
+                intervals.append(elapsed)
+            previous_presented = True
+            elapsed = 0.0
+    return intervals
+
+
+def parse_csv(path):
+    rows = []
+    with path.open(newline="", encoding="utf-8") as handle:
+        for raw in csv.DictReader(handle):
+            def number(key):
+                value = raw.get(key, "")
+                return float(value) if value not in ("", None) else None
+
+            rows.append(
+                {
+                    "frame": int(raw["frame"]),
+                    "frame_ms": number("frame_ms"),
+                    "simulation_ms": number("simulation_ms"),
+                    "preparation_ms": number("preparation_ms"),
+                    "render_cpu_ms": number("render_cpu_ms"),
+                    "acquire_ms": number("acquire_ms"),
+                    "presented": raw.get("presented", "").lower() == "true",
+                    "gpu_ms": number("gpu_ms"),
+                    "upload_bytes": number("upload_bytes"),
+                    "peak_memory_bytes": number("peak_memory_bytes"),
+                }
+            )
+    return rows
+
+
+def parse_gpu_csv(path):
+    rows = []
+    if not path.exists():
+        return rows
+    with path.open(newline="", encoding="utf-8") as handle:
+        for raw in csv.DictReader(handle):
+            def number(key):
+                value = raw.get(key, "")
+                return float(value) if value not in ("", None) else None
+
+            rows.append(
+                {
+                    "sample": int(raw["sample"]),
+                    "scene_ms": number("scene_or_primary_pass_ms"),
+                    "opaque_ms": number("opaque_ms"),
+                    "transparent_ms": number("transparent_ms"),
+                }
+            )
+    return rows
+
+
+def summarize_run(run_dir, args):
+    """Parse one profile run directory into a structured summary."""
+    run_dir = Path(run_dir)
+    report_path = run_dir / "frames.json"
+    csv_path = run_dir / "frames.csv"
+    log_path = run_dir / "stdout.log"
+    report = json.loads(report_path.read_text(encoding="utf-8"))
+    rows = parse_csv(csv_path)
+    gpu_rows = parse_gpu_csv(run_dir / "frames.gpu.csv")
+    log = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
+    if report.get("scenario") != "terrain":
+        raise ValueError(f"{run_dir.name}: expected terrain scenario, got {report.get('scenario')}")
+    if report.get("frames", 0) <= 0 or report.get("presented_frames", 0) <= 0:
+        raise ValueError(f"{run_dir.name}: no measured presented frames")
+    workload = report.get("voxel_workload") or {}
+    transitions = workload.get("terrain_transitions", 0)
+    if transitions < 2:
+        raise ValueError(
+            f"{run_dir.name}: terrain profile observed {transitions} window transitions (<2); "
+            "increase --warmup/--seconds or check startup"
+        )
+    intervals = presented_intervals(rows)
+    interval_stats = stats(intervals)
+    if interval_stats is None:
+        raise ValueError(f"{run_dir.name}: no presented intervals")
+    # Cross-check CSV reconstruction against the JSON report percentiles.
+    for key in ("p50_ms", "p95_ms", "p99_ms", "max_ms"):
+        reported = report.get(key)
+        derived = interval_stats[key]
+        if reported is None or abs(reported - derived) > max(0.05, abs(reported) * 0.01):
+            raise ValueError(
+                f"{run_dir.name}: interval {key} mismatch report={reported} csv={derived}"
+            )
+    over_refresh = [value for value in intervals if value > REFRESH_MS]
+    over_strict = [value for value in intervals if value > STRICT_TARGET_MS]
+    skipped = report.get("skipped_frames", 0)
+    strict_pass = skipped == 0 and len(over_strict) == 0
+    refresh_pass = skipped == 0 and len(over_refresh) == 0
+    cpu_stages = report.get("cpu_stages") or {}
+    gpu_stats = report.get("gpu_pass_statistics") or []
+    gpu_primary = gpu_stats[0] if gpu_stats and gpu_stats[0] else None
+    gpu_vegetation = report.get("vegetation_gpu_stages") or {}
+    stage_stats = {}
+    for key in ("simulation_ms", "preparation_ms", "render_cpu_ms", "acquire_ms", "frame_ms"):
+        stage_stats[key] = stats([row[key] for row in rows if row[key] is not None])
+    spikes = sorted(
+        (
+            {
+                "frame": row["frame"],
+                "preparation_ms": row["preparation_ms"],
+                "render_cpu_ms": row["render_cpu_ms"],
+                "simulation_ms": row["simulation_ms"],
+                "frame_ms": row["frame_ms"],
+            }
+            for row in rows
+            if row["preparation_ms"] is not None
+        ),
+        key=lambda row: row["preparation_ms"],
+        reverse=True,
+    )[:8]
+    render_spikes = sorted(
+        (
+            {
+                "frame": row["frame"],
+                "render_cpu_ms": row["render_cpu_ms"],
+                "preparation_ms": row["preparation_ms"],
+                "frame_ms": row["frame_ms"],
+            }
+            for row in rows
+            if row["render_cpu_ms"] is not None
+        ),
+        key=lambda row: row["render_cpu_ms"],
+        reverse=True,
+    )[:8]
+    workspace = {
+        "near_layers": workload.get("near_layers"),
+        "near_quads": workload.get("near_quads"),
+        "resident_chunks": workload.get("resident_chunks"),
+        "far_lod": workload.get("far_lod"),
+        "terrain_transitions": transitions,
+        "destruction_commits": workload.get("destruction_commits"),
+        "water_commits": workload.get("water_commits"),
+        "full_publications": workload.get("full_publications"),
+        "partial_publications": workload.get("partial_publications"),
+    }
+    logs = {
+        "terrain_prepared": [line for line in log.splitlines() if "terrain window prepared:" in line],
+        "terrain_published": [line for line in log.splitlines() if "terrain window published:" in line],
+        "far_build": [line for line in log.splitlines() if line.startswith("Voxy far LOD:")],
+        "far_refresh": [line for line in log.splitlines() if "far LOD edit refresh" in line],
+        "rebuild": [line for line in log.splitlines() if line.startswith("Voxy background rebuild:")],
+        "errors": [line for line in log.splitlines() if "Error:" in line or "failed" in line.lower()],
+    }
+    return {
+        "label": run_dir.name,
+        "arm": args["arm"],
+        "app": args["app"],
+        "args": args["extra_args"],
+        "warmup_seconds": args["warmup"],
+        "seconds": args["seconds"],
+        "adapter": report.get("adapter"),
+        "scenario": report.get("scenario"),
+        "frames": report.get("frames"),
+        "presented_frames": report.get("presented_frames"),
+        "skipped_frames": skipped,
+        "presented_intervals": report.get("presented_intervals"),
+        "mean_presented_fps": report.get("mean_presented_fps"),
+        "sampled_seconds": report.get("sampled_seconds"),
+        "intervals": interval_stats,
+        "json_report": {
+            key: report.get(key)
+            for key in (
+                "p50_ms",
+                "p95_ms",
+                "p99_ms",
+                "max_ms",
+                "attempt_p99_ms",
+                "over_120hz",
+                "over_60hz",
+                "frame_budget_met",
+                "gpu_scope",
+                "gpu_samples",
+                "limitations",
+            )
+        },
+        "budget": {
+            "refresh_hz": REFRESH_HZ,
+            "refresh_ms": REFRESH_MS,
+            "strict_target_ms": STRICT_TARGET_MS,
+            "misses_over_refresh": len(over_refresh),
+            "misses_over_strict": len(over_strict),
+            "over_60hz": report.get("over_60hz"),
+            "strict_8_33_pass": strict_pass,
+            "refresh_budget_pass": refresh_pass,
+            "max_ms": interval_stats["max_ms"],
+            "p99_ms": interval_stats["p99_ms"],
+        },
+        "evidence": {
+            "strict_8_33_pass": strict_pass,
+            "refresh_budget_pass": refresh_pass,
+            "over_10ms": sum(1 for value in intervals if value > 10.0),
+            "over_12ms": sum(1 for value in intervals if value > 12.0),
+            "over_15ms": sum(1 for value in intervals if value > 15.0),
+            "over_20ms": sum(1 for value in intervals if value > 20.0),
+            "over_30ms": sum(1 for value in intervals if value > 30.0),
+        },
+        "cpu_stages": cpu_stages,
+        "csv_stages": stage_stats,
+        "gpu_primary": gpu_primary,
+        "gpu_vegetation": gpu_vegetation,
+        "gpu_csv_samples": len(gpu_rows),
+        "prepare_spikes": spikes,
+        "render_spikes": render_spikes,
+        "workload": workspace,
+        "logs": logs,
+        "adapter_raw": report.get("adapter"),
+    }
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def prepare_output_dir(output, clean):
+    """Create `output/runs` and optionally drop stale artifacts from an earlier run.
+
+    By default existing per-run artifacts are kept (a re-run overwrites matching
+    `pairNN-arm` directories). With `clean=True` the whole `runs/` directory and the
+    generated root metadata (`summary.json`, `README.md`, `compare.json`,
+    `ab_comparison.json`) are removed first, so re-running with fewer pairs/arms cannot
+    leave stale evidence behind.
+    """
+    output.mkdir(parents=True, exist_ok=True)
+    runs_dir = output / "runs"
+    if clean:
+        if runs_dir.exists():
+            shutil.rmtree(runs_dir)
+        for name in ("summary.json", "README.md", "compare.json", "ab_comparison.json"):
+            stale = output / name
+            if stale.exists():
+                stale.unlink()
+    runs_dir.mkdir(parents=True, exist_ok=True)
+    return runs_dir
+
+
+def median(values):
+    ordered = sorted(values)
+    if not ordered:
+        return None
+    middle = len(ordered) // 2
+    if len(ordered) % 2:
+        return ordered[middle]
+    return (ordered[middle - 1] + ordered[middle]) / 2.0
+
+
+def aggregate_arm(runs):
+    """Median-across-runs summary per arm."""
+    arms = {}
+    for run in runs:
+        arms.setdefault(run["arm"], []).append(run)
+    summary = {}
+    for arm, arm_runs in arms.items():
+        def med_runs(extract):
+            values = [extract(run) for run in arm_runs]
+            values = [value for value in values if value is not None]
+            return median(values)
+
+        summary[arm] = {
+            "runs": len(arm_runs),
+            "p50_ms": med_runs(lambda run: run["intervals"]["p50_ms"]),
+            "p95_ms": med_runs(lambda run: run["intervals"]["p95_ms"]),
+            "p99_ms": med_runs(lambda run: run["intervals"]["p99_ms"]),
+            "max_ms": med_runs(lambda run: run["intervals"]["max_ms"]),
+            "worst_max_ms": max(run["intervals"]["max_ms"] for run in arm_runs),
+            "mean_presented_fps": med_runs(lambda run: run["mean_presented_fps"]),
+            "misses_over_refresh": med_runs(lambda run: run["budget"]["misses_over_refresh"]),
+            "misses_over_strict": med_runs(lambda run: run["budget"]["misses_over_strict"]),
+            "over_60hz": med_runs(lambda run: run["budget"]["over_60hz"]),
+            "over_10ms": med_runs(lambda run: run["evidence"]["over_10ms"]),
+            "over_12ms": med_runs(lambda run: run["evidence"]["over_12ms"]),
+            "over_15ms": med_runs(lambda run: run["evidence"]["over_15ms"]),
+            "over_20ms": med_runs(lambda run: run["evidence"]["over_20ms"]),
+            "over_30ms": med_runs(lambda run: run["evidence"]["over_30ms"]),
+            "strict_8_33_pass_any": any(
+                run["budget"]["strict_8_33_pass"] for run in arm_runs
+            ),
+            "strict_8_33_pass_all": all(
+                run["budget"]["strict_8_33_pass"] for run in arm_runs
+            ),
+            "refresh_budget_pass_all": all(
+                run["budget"]["refresh_budget_pass"] for run in arm_runs
+            ),
+            "frame_budget_met_any": any(
+                run["json_report"].get("frame_budget_met") for run in arm_runs
+            ),
+        }
+        # Median CPU-stage and far/near workload numbers across runs.
+        stage_keys = sorted({key for run in arm_runs for key in run["cpu_stages"]})
+        stages = {}
+        for key in stage_keys:
+            values = [
+                run["cpu_stages"][key]
+                for run in arm_runs
+                if key in run["cpu_stages"] and run["cpu_stages"][key]
+            ]
+            stages[key] = {
+                "p50_ms": median([value.get("p50_ms") for value in values]),
+                "p99_ms": median([value.get("p99_ms") for value in values]),
+                "max_ms": max(value.get("max_ms") for value in values),
+                "samples": median([value.get("samples") for value in values]),
+            }
+        summary[arm]["cpu_stages"] = stages
+        summary[arm]["prepare_spike_max_ms"] = max(
+            (run["prepare_spikes"][0]["preparation_ms"] for run in arm_runs if run["prepare_spikes"]),
+            default=None,
+        )
+        summary[arm]["prepare_spikes"] = sorted(
+            (
+                dict(spike, label=run["label"])
+                for run in arm_runs
+                for spike in run["prepare_spikes"][:3]
+            ),
+            key=lambda spike: spike["preparation_ms"],
+            reverse=True,
+        )[:6]
+        near_layers = med_runs(lambda run: run["workload"].get("near_layers"))
+        near_quads = med_runs(lambda run: run["workload"].get("near_quads"))
+        far = [run["workload"].get("far_lod") for run in arm_runs if run["workload"].get("far_lod")]
+        summary[arm]["workload"] = {
+            "near_layers": near_layers,
+            "near_quads": near_quads,
+            "far_lod": far[0] if far else None,
+            "terrain_transitions": med_runs(
+                lambda run: run["workload"].get("terrain_transitions")
+            ),
+            "resident_chunks": med_runs(lambda run: run["workload"].get("resident_chunks")),
+        }
+        gpu_runs = [run["gpu_primary"] for run in arm_runs if run.get("gpu_primary")]
+        summary[arm]["gpu_primary"] = (
+            {
+                key: median([gpu.get(key) for gpu in gpu_runs])
+                for key in ("p50_ms", "p95_ms", "p99_ms", "max_ms")
+            }
+            if gpu_runs
+            else None
+        )
+    return summary
+
+
+def compare_pair(summary, left, right):
+    """A/B deltas between two arms in an aggregate summary mapping."""
+    if left not in summary or right not in summary:
+        return None
+    a, b = summary[left], summary[right]
+
+    def delta(key):
+        av, bv = a.get(key), b.get(key)
+        if av is None or bv is None:
+            return None
+        return {
+            "a": av,
+            "b": bv,
+            "abs_delta": bv - av,
+            "change_percent": ((bv / av - 1.0) * 100.0) if av else None,
+        }
+
+    return {
+        "a_arm": left,
+        "b_arm": right,
+        "metrics": {
+            key: delta(key)
+            for key in (
+                "p50_ms",
+                "p95_ms",
+                "p99_ms",
+                "max_ms",
+                "mean_presented_fps",
+                "misses_over_refresh",
+                "misses_over_strict",
+                "over_10ms",
+                "over_12ms",
+                "over_15ms",
+                "over_20ms",
+                "over_30ms",
+            )
+        },
+        "workload": {"a": a.get("workload"), "b": b.get("workload")},
+    }
+
+
+def compare_arms(summary, order):
+    """A/B deltas between the first two arms in `order`."""
+    arms = [arm for arm in order if arm in summary]
+    if len(arms) < 2:
+        return None
+    return compare_pair(summary, arms[0], arms[1])
+
+
+def compare_summaries(before, after, label_a="before", label_b="after"):
+    """Compare two summary.json documents for optimization A/B evidence."""
+    arms_before = before.get("arms") or {}
+    arms_after = after.get("arms") or {}
+    result = {}
+    for arm in sorted(set(arms_before) & set(arms_after)):
+        a, b = arms_before[arm], arms_after[arm]
+        metrics = {}
+        for key in (
+            "p50_ms",
+            "p95_ms",
+            "p99_ms",
+            "max_ms",
+            "worst_max_ms",
+            "mean_presented_fps",
+            "misses_over_refresh",
+            "over_10ms",
+            "over_12ms",
+            "over_15ms",
+            "over_20ms",
+            "over_30ms",
+            "prepare_spike_max_ms",
+        ):
+            av, bv = a.get(key), b.get(key)
+            metrics[key] = {
+                label_a: av,
+                label_b: bv,
+                "abs_delta": (bv - av) if av is not None and bv is not None else None,
+                "change_percent": (
+                    (bv / av - 1.0) * 100.0
+                    if av not in (None, 0) and bv is not None
+                    else None
+                ),
+            }
+        result[arm] = metrics
+    return {
+        "before": before.get("output"),
+        "after": after.get("output"),
+        "arms": result,
+    }
+
+
+def format_readme(summary, compare=None):
+    lines = []
+    lines.append("# Windowed 1920x1080 frame-budget stress (far LOD + layered near)")
+    lines.append("")
+    lines.append(f"- Generated: {summary['generated_at']} (local)")
+    lines.append(f"- Host: {summary['host']}")
+    if isinstance(summary["app_sha256"], dict):
+        for arm in summary["arm_order"]:
+            lines.append(
+                f"- App ({arm}): `{summary['apps'][arm]}` sha256 `{summary['app_sha256'][arm]}`"
+            )
+    else:
+        lines.append(f"- App: `{summary['app']}` sha256 `{summary['app_sha256']}`")
+    lines.append(
+        f"- Display refresh assumption: {REFRESH_HZ:.0f} Hz (period {REFRESH_MS:.4f} ms); "
+        f"strict target {STRICT_TARGET_MS:.2f} ms"
+    )
+    lines.append(
+        "- Mode: windowed 1920x1080 profile (`--profile-scenario terrain --stream-terrain`), "
+        "physical window; not offscreen."
+    )
+    lines.append(f"- Runs: {summary['runs']} ({summary['pairs']} alternating A/B pairs)")
+    if summary.get("extra_args"):
+        lines.append(f"- Extra app arguments: `{' '.join(summary['extra_args'])}`")
+    provenance = summary.get("provenance") or []
+    if isinstance(provenance, str):
+        provenance = [provenance]
+    for item in provenance:
+        lines.append(f"- Provenance: {item}")
+    lines.append("")
+    lines.append("## Strict 8.33 ms target status")
+    lines.append("")
+    lines.append(
+        "The strict 8.33 ms target requires every presented interval to be below the "
+        "120 Hz refresh period (8.3333 ms). On a 120 Hz paced window the refresh quantum "
+        "itself is 8.333 ms, so intervals cluster around 8.33 ms and any compositor/timer "
+        "jitter exceeds 8.33 ms; strict pass is expected to fail unless the display runs "
+        "faster than 120 Hz. Measured separately: median-cadence health (p50 ~8.33), "
+        "p99/max and long-stall counts (>10/12/15/20/30 ms)."
+    )
+    lines.append("")
+    lines.append("| arm | strict pass | refresh budget pass | p50 ms | p95 ms | p99 ms | median max ms | worst max ms | >8.3333 ms | >8.33 ms | >10 ms | >12 ms | >15 ms | >20 ms | >30 ms | FPS |")
+    lines.append("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    for arm in summary["arm_order"]:
+        data = summary["arms"].get(arm)
+        if not data:
+            continue
+        lines.append(
+            "| {arm} | {strict} | {refresh} | {p50:.3f} | {p95:.3f} | {p99:.3f} | {maxmed:.3f} | {worst:.3f} | {mref:.0f} | {mstr:.0f} | {o10:.0f} | {o12:.0f} | {o15:.0f} | {o20:.0f} | {o30:.0f} | {fps:.2f} |".format(
+                arm=arm,
+                strict="pass" if data["strict_8_33_pass_all"] else "FAIL",
+                refresh="pass" if data["refresh_budget_pass_all"] else "FAIL",
+                p50=data["p50_ms"],
+                p95=data["p95_ms"],
+                p99=data["p99_ms"],
+                maxmed=data["max_ms"],
+                worst=data["worst_max_ms"],
+                mref=data["misses_over_refresh"],
+                mstr=data["misses_over_strict"],
+                o10=data["over_10ms"],
+                o12=data["over_12ms"],
+                o15=data["over_15ms"],
+                o20=data["over_20ms"],
+                o30=data["over_30ms"],
+                fps=data["mean_presented_fps"],
+            )
+        )
+    lines.append("")
+    comparisons = compare if isinstance(compare, list) else ([compare] if compare else [])
+    for comparison in comparisons:
+        lines.append(f"## A/B comparison: {comparison['a_arm']} vs {comparison['b_arm']} (medians across runs)")
+        lines.append("")
+        lines.append(f"- A: `{comparison['a_arm']}`")
+        lines.append(f"- B: `{comparison['b_arm']}`")
+        lines.append("")
+        lines.append("| metric | A | B | delta | change % |")
+        lines.append("|---|---:|---:|---:|---:|")
+        for key, item in comparison["metrics"].items():
+            if item is None:
+                continue
+            change = "n/a" if item["change_percent"] is None else f"{item['change_percent']:+.2f}%"
+            lines.append(
+                f"| {key} | {item['a']:.3f} | {item['b']:.3f} | {item['abs_delta']:+.3f} | {change} |"
+            )
+        lines.append("")
+    lines.append("## Near / far workload")
+    lines.append("")
+    for arm in summary["arm_order"]:
+        data = summary["arms"].get(arm)
+        if not data:
+            continue
+        workload = data["workload"]
+        lines.append(
+            f"- **{arm}**: near_layers={workload['near_layers']}, near_quads={workload['near_quads']}, "
+            f"resident_chunks={workload['resident_chunks']}, terrain_transitions={workload['terrain_transitions']}"
+        )
+        if workload.get("far_lod"):
+            far = workload["far_lod"]
+            lines.append(
+                "  - far_lod: layers={layers}, macro_candidates={macro_candidates}, macro_chunks={macro_chunks}, quads={quads}, "
+                "masked_cells={masked_cells}, source_generated={source_chunks_generated}, cache_hits={cache_hits}, cache_misses={cache_misses}".format(
+                    **far
+                )
+            )
+    lines.append("")
+    lines.append("## CPU preparation stages (median per-run p99 / max across runs)")
+    lines.append("")
+    for arm in summary["arm_order"]:
+        data = summary["arms"].get(arm)
+        if not data:
+            continue
+        lines.append(f"### {arm}")
+        lines.append("")
+        lines.append("| stage | p50 ms | p99 ms | max ms | samples |")
+        lines.append("|---|---:|---:|---:|---:|")
+        for name, stage in sorted(data["cpu_stages"].items()):
+            lines.append(
+                f"| {name} | {stage['p50_ms']:.4f} | {stage['p99_ms']:.4f} | {stage['max_ms']:.4f} | {stage['samples']:.0f} |"
+            )
+        lines.append("")
+        lines.append(
+            "Top preparation spikes (ms, CSV frame): "
+            + ", ".join(
+                f"f{spike['frame']}={spike['preparation_ms']:.2f}"
+                for spike in (data.get("prepare_spikes") or [])
+            )
+        )
+        lines.append("")
+    lines.append("## Per-run results")
+    lines.append("")
+    lines.append("| run | arm | frames | skipped | p50 | p95 | p99 | max | >8.3333 | >8.33 | >12 | >20 | FPS | transitions | near/far chunks |")
+    lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
+    for run in summary["run_details"]:
+        workload = run["workload"]
+        far = workload.get("far_lod")
+        far_chunks = far["macro_chunks"] if far else 0
+        lines.append(
+            "| {label} | {arm} | {frames} | {skipped} | {p50:.3f} | {p95:.3f} | {p99:.3f} | {max:.3f} | {mref} | {mstr} | {o12} | {o20} | {fps:.2f} | {tr} | {near}/{far} |".format(
+                label=run["label"],
+                arm=run["arm"],
+                frames=run["presented_frames"],
+                skipped=run["skipped_frames"],
+                p50=run["intervals"]["p50_ms"],
+                p95=run["intervals"]["p95_ms"],
+                p99=run["intervals"]["p99_ms"],
+                max=run["intervals"]["max_ms"],
+                mref=run["budget"]["misses_over_refresh"],
+                mstr=run["budget"]["misses_over_strict"],
+                o12=run["evidence"]["over_12ms"],
+                o20=run["evidence"]["over_20ms"],
+                fps=run["mean_presented_fps"],
+                tr=workload["terrain_transitions"],
+                near=workload["resident_chunks"],
+                far=far_chunks,
+            )
+        )
+    lines.append("")
+    lines.append("## GPU (delayed Metal timestamps; primary resident voxel pass)")
+    lines.append("")
+    for arm in summary["arm_order"]:
+        data = summary["arms"].get(arm)
+        if not data:
+            continue
+        gpu = data.get("gpu_primary")
+        if gpu:
+            lines.append(
+                f"- **{arm}**: p50={gpu['p50_ms']:.3f} ms, p95={gpu['p95_ms']:.3f} ms, p99={gpu['p99_ms']:.3f} ms, max={gpu.get('max_ms', float('nan')):.3f} ms"
+            )
+        else:
+            lines.append(f"- **{arm}**: GPU timestamp queries unavailable")
+    lines.append("")
+    lines.append("## Notes / limitations")
+    lines.append("")
+    lines.append("- Windowed run requires a real desktop window and physical GPU; headless CI cannot run this tool. Use `cargo test --locked -p voxy_render --lib metal_offscreen_...` for offscreen far/bodycam GPU checks.")
+    lines.append("- Presented intervals end at application present, include intervening skipped attempts, and are paced by the 120 Hz display/compositor; they are not display scanout timestamps and include compositor jitter.")
+    lines.append("- `render_cpu_ms` includes submission/presentation/acquire wait (median ~refresh period); it is not GPU execution time.")
+    lines.append("- GPU timestamps are delayed samples of the primary resident voxel pass only; vegetation stages are separate.")
+    lines.append("- Far edit refreshes run on a coalesced background worker; the main loop only polls and uploads the finished layer. Only edited chunks outside the near cutout columns trigger a refresh; near-cutout-only and neighbor-only invalidations are filtered to avoid a rebuild.")
+    lines.append("")
+    return "\n".join(lines) + "\n"
+
+
+def run_one(app, arm, run_dir, extra_args, warmup, seconds, timeout, profile_scenario="terrain"):
+    run_dir.mkdir(parents=True, exist_ok=True)
+    csv_path = run_dir / "frames.csv"
+    log_path = run_dir / "stdout.log"
+    command = [
+        str(app),
+        "--profile",
+        str(csv_path),
+        "--profile-scenario",
+        profile_scenario,
+        "--profile-warmup",
+        str(warmup),
+        "--profile-seconds",
+        str(seconds),
+        *extra_args,
+    ]
+    started = time.monotonic()
+    with log_path.open("wb") as log:
+        proc = subprocess.Popen(
+            command,
+            cwd=ROOT,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        try:
+            returncode = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            proc.wait()
+            elapsed = time.monotonic() - started
+            raise RuntimeError(
+                f"{arm} run timed out after {timeout}s ({elapsed:.1f}s wall); see {log_path}"
+            )
+    elapsed = time.monotonic() - started
+    if returncode != 0:
+        text = log_path.read_text(encoding="utf-8", errors="replace")
+        tail = "\n".join(text.splitlines()[-12:])
+        hint = ""
+        if "could not create a desktop window" in text or "no display" in text.lower():
+            hint = (
+                " (no window/display session: this tool requires a real 1920x1080 "
+                "window and GPU; use the Metal offscreen tests for headless hosts)"
+            )
+        raise RuntimeError(
+            f"{arm} run failed with exit {returncode}{hint}; see {log_path}\n{tail}"
+        )
+    report_path = csv_path.with_suffix(".json")
+    if not report_path.exists():
+        raise RuntimeError(f"{arm} run exited 0 but produced no report {report_path}")
+    return {
+        "arm": arm,
+        "extra_args": list(extra_args),
+        "warmup": warmup,
+        "seconds": seconds,
+        "app": str(app),
+        "wall_seconds": elapsed,
+    }
+
+
+def execute(args):
+    if args.compare_before and args.compare_after:
+        before = json.loads(Path(args.compare_before).read_text(encoding="utf-8"))
+        after = json.loads(Path(args.compare_after).read_text(encoding="utf-8"))
+        result = compare_summaries(before, after)
+        output = args.output if args.output else Path(args.compare_after).parent
+        write_json(Path(output) / "compare.json", result)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0
+    if (args.before_app is None) != (args.after_app is None):
+        raise SystemExit("--before-app and --after-app must be provided together")
+    if args.before_app is not None:
+        if args.compare_arm not in ARM_ARGS:
+            raise SystemExit(f"unknown --compare-arm {args.compare_arm}")
+        arms = ["before", "after"]
+        extra = shlex.split(args.extra_args) if args.extra_args else []
+        app_config = {
+            "before": (args.before_app.resolve(), [*ARM_ARGS[args.compare_arm], *extra]),
+            "after": (args.after_app.resolve(), [*ARM_ARGS[args.compare_arm], *extra]),
+        }
+    else:
+        app = args.app.resolve()
+        if not app.exists():
+            raise SystemExit(
+                f"app binary not found: {app}; build with `cargo build --locked --release -p voxy_app`"
+            )
+        if not args.arms:
+            raise SystemExit("no arms selected")
+        arms = [arm.strip() for arm in args.arms.split(",") if arm.strip()]
+        unknown = [arm for arm in arms if arm not in ARM_ARGS]
+        if unknown:
+            raise SystemExit(f"unknown arm(s) {unknown}; choose from {', '.join(ARM_ARGS)}")
+        extra = shlex.split(args.extra_args) if args.extra_args else []
+        app_config = {arm: (app, [*ARM_ARGS[arm], *extra]) for arm in arms}
+    if len(arms) < 1:
+        raise SystemExit("choose at least one arm")
+    for arm in arms:
+        binary = app_config[arm][0]
+        if not binary.exists():
+            raise SystemExit(
+                f"app binary not found for {arm}: {binary}; build with "
+                "`cargo build --locked --release -p voxy_app`"
+            )
+    if args.pairs < 1:
+        raise SystemExit("--pairs must be >= 1")
+    output = args.output.resolve()
+    runs_dir = prepare_output_dir(output, args.clean)
+    run_details = []
+    orders = []
+    for pair in range(args.pairs):
+        order = arms if pair % 2 == 0 else list(reversed(arms))
+        orders.append(order)
+        for arm in order:
+            label = f"pair{pair + 1:02d}-{arm}"
+            run_dir = runs_dir / label
+            binary, extra_args = app_config[arm]
+            meta = run_one(
+                binary,
+                arm,
+                run_dir,
+                extra_args,
+                args.warmup,
+                args.seconds,
+                args.timeout,
+                args.profile_scenario,
+            )
+            meta["arm"] = arm
+            meta["app"] = str(binary)
+            meta["extra_args"] = list(extra_args)
+            run = summarize_run(run_dir, meta)
+            run["pair"] = pair + 1
+            run["order"] = "".join(arm[0].upper() for arm in order)
+            run_details.append(run)
+            print(
+                f"pair {pair + 1:02d} {run['order']} {arm:8s}: "
+                f"p50={run['intervals']['p50_ms']:.3f} p95={run['intervals']['p95_ms']:.3f} "
+                f"p99={run['intervals']['p99_ms']:.3f} max={run['intervals']['max_ms']:.3f} ms, "
+                f">8.3333={run['budget']['misses_over_refresh']} >12={run['evidence']['over_12ms']} "
+                f">20={run['evidence']['over_20ms']} fps={run['mean_presented_fps']:.1f}",
+                flush=True,
+            )
+    if args.before_app is not None:
+        app_summary = "; ".join(
+            f"{arm}={app_config[arm][0]}" for arm in arms
+        )
+        app_hashes = {arm: sha256(app_config[arm][0]) for arm in arms}
+        apps = {arm: str(app_config[arm][0]) for arm in arms}
+    else:
+        app_summary = str(app_config[arms[0]][0])
+        app_hashes = sha256(app_config[arms[0]][0])
+        apps = {arms[0]: str(app_config[arms[0]][0])}
+    summary = {
+        "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+        "host": f"{platform.platform()} ({platform.machine()})",
+        "app": app_summary,
+        "apps": apps,
+        "app_sha256": app_hashes,
+        "output": str(output),
+        "pairs": args.pairs,
+        "runs": len(run_details),
+        "arm_order": arms,
+        "orders": orders,
+        "warmup_seconds": args.warmup,
+        "seconds": args.seconds,
+        "extra_args": shlex.split(args.extra_args) if args.extra_args else [],
+        "strict_target_ms": STRICT_TARGET_MS,
+        "refresh_hz": REFRESH_HZ,
+        "refresh_ms": REFRESH_MS,
+        "arms": aggregate_arm(run_details),
+        "pairs_detail": [
+            {
+                "pair": pair + 1,
+                "order": "".join(arm[0].upper() for arm in order),
+                "runs": {
+                    run["arm"]: {
+                        "label": run["label"],
+                        "p50_ms": run["intervals"]["p50_ms"],
+                        "p95_ms": run["intervals"]["p95_ms"],
+                        "p99_ms": run["intervals"]["p99_ms"],
+                        "max_ms": run["intervals"]["max_ms"],
+                        "misses_over_refresh": run["budget"]["misses_over_refresh"],
+                        "over_12ms": run["evidence"]["over_12ms"],
+                        "over_20ms": run["evidence"]["over_20ms"],
+                        "mean_presented_fps": run["mean_presented_fps"],
+                    }
+                    for run in run_details
+                    if run["pair"] == pair + 1
+                },
+            }
+            for pair, order in enumerate(orders)
+        ],
+        "run_details": run_details,
+    }
+    comparisons = (
+        [compare_pair(summary["arms"], arms[0], arm) for arm in arms[1:]]
+        if len(arms) >= 2
+        else []
+    )
+    comparisons = [item for item in comparisons if item]
+    compare = comparisons[0] if comparisons else None
+    if compare:
+        summary["compare"] = compare
+    if comparisons:
+        summary["comparisons"] = comparisons
+    write_json(output / "summary.json", summary)
+    readme = format_readme(summary, comparisons)
+    (output / "README.md").write_text(readme, encoding="utf-8")
+    print("")
+    print(readme)
+    print(f"summary: {output / 'summary.json'}")
+    print(f"readme:  {output / 'README.md'}")
+    # Strict 8.33 ms gate is reported honestly; exit 2 only when --strict is requested.
+    failed_strict = any(
+        not data["strict_8_33_pass_all"] for data in summary["arms"].values()
+    )
+    if args.strict and failed_strict:
+        print(
+            f"STRICT TARGET FAILED: presented intervals exceed {STRICT_TARGET_MS:.2f} ms "
+            f"(refresh period {REFRESH_MS:.4f} ms at {REFRESH_HZ:.0f} Hz)",
+            file=sys.stderr,
+        )
+        return 2
+    return 0
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--app", type=Path, default=DEFAULT_APP, help="release voxy_app binary")
+    parser.add_argument(
+        "--before-app",
+        type=Path,
+        help="optimization A/B: baseline app binary; alternates with --after-app",
+    )
+    parser.add_argument(
+        "--after-app", type=Path, help="optimization A/B: candidate app binary"
+    )
+    parser.add_argument(
+        "--compare-arm",
+        default="far-lod",
+        help="arm arguments used with --before-app/--after-app (default far-lod)",
+    )
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT, help="evidence output dir")
+    parser.add_argument(
+        "--arms",
+        default=",".join(DEFAULT_ARMS),
+        help="comma list from baseline,layered,far-lod (default baseline,far-lod)",
+    )
+    parser.add_argument("--pairs", type=int, default=3, help="alternating A/B pairs (default 3)")
+    parser.add_argument("--warmup", type=float, default=5.0, help="profile warmup seconds")
+    parser.add_argument("--seconds", type=float, default=30.0, help="measured seconds")
+    parser.add_argument("--timeout", type=float, default=120.0, help="per-run wall timeout seconds")
+    parser.add_argument(
+        "--extra-args",
+        default="",
+        help="extra app arguments appended to every arm (e.g. '--terrain-radius 0')",
+    )
+    parser.add_argument(
+        "--profile-scenario",
+        default="terrain",
+        choices=("terrain",),
+        help="profile scenario (terrain requires --stream-terrain and >=2 window transitions)",
+    )
+    parser.add_argument(
+        "--clean",
+        action="store_true",
+        help="remove existing runs/ and generated summary/README metadata before running",
+    )
+    parser.add_argument("--strict", action="store_true", help="exit 2 when strict 8.33 ms target fails")
+    parser.add_argument("--compare-before", type=Path, help="optimization A/B: before summary.json")
+    parser.add_argument("--compare-after", type=Path, help="optimization A/B: after summary.json")
+    return parser
+
+
+def main():
+    args = build_parser().parse_args()
+    args.output = args.output if args.output else None
+    return execute(args)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (RuntimeError, ValueError) as error:
+        print(f"qualify_window_stress: {error}", file=sys.stderr)
+        sys.exit(1)

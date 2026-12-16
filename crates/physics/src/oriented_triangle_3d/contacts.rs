@@ -133,7 +133,7 @@ pub(super) fn tri_geom(triangle: &StaticTriangle3D) -> Option<TriGeom> {
     })
 }
 
-pub(super) fn shape_rotation_radius(shape: CompositeWorldShape) -> f64 {
+pub(crate) fn shape_rotation_radius(shape: CompositeWorldShape) -> f64 {
     match shape {
         CompositeWorldShape::Box(obb) => {
             obb.half_extents[0] + obb.half_extents[1] + obb.half_extents[2]
@@ -145,7 +145,7 @@ pub(super) fn shape_rotation_radius(shape: CompositeWorldShape) -> f64 {
 
 /// Radius of a sphere centred on the shape's reference centre that encloses
 /// the shape.
-pub(super) fn shape_bounding_radius(shape: CompositeWorldShape) -> f64 {
+pub(crate) fn shape_bounding_radius(shape: CompositeWorldShape) -> f64 {
     match shape {
         CompositeWorldShape::Box(obb) => norm(obb.half_extents),
         CompositeWorldShape::Capsule(capsule) => capsule.half_segment + capsule.radius,
@@ -1249,7 +1249,7 @@ pub fn shape_overlaps_triangle(shape: CompositeWorldShape, triangle: &StaticTria
 
 /// `(gap, normal)` between a world shape and a triangle, where `normal` points
 /// from the shape toward the triangle. `None` for invalid geometry.
-pub(super) fn shape_triangle_proximity(
+pub(crate) fn shape_triangle_proximity(
     shape: CompositeWorldShape,
     triangle: &StaticTriangle3D,
 ) -> Option<(f64, [f64; 3])> {

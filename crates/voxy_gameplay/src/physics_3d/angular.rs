@@ -8,14 +8,15 @@
 //! centre of mass (the root rotation orients the assembly and off-centre
 //! impulses act through the full 3x3 inverse inertia), and spheres through the
 //! shared angular pipeline. Static bodies and boxes/capsules/composites in
-//! mixed scenes that use the legacy solver (static triangle meshes or joints)
-//! stay translation-only: angular commands return `Ok(false)` for them and
+//! mixed scenes that use the legacy solver (joints, or a triangle mesh that
+//! cannot form a valid bounded mesh) stay translation-only: angular commands
+//! return `Ok(false)` for them and
 //! [`Scene3dPhysics::angular_state`] returns `None`. Commands validate their
 //! inputs before checking the owner and wake a sleeping body. A successful box,
 //! capsule or composite angular command enters sticky oriented mode for the
 //! solver lifetime: the next tick uses the oriented solver (so an orientation
 //! reset back to identity is published to the scene) and checkpoints keep the
-//! v4/v5/v6 layout. A sphere merged into a spring-free rigid joint is
+//! v4/v5/v6 layout (v7 when a representable triangle mesh is present). A sphere merged into a spring-free rigid joint is
 //! rotation-locked by the solver, matching the existing joint rotation check,
 //! so angular commands do not spin it while that joint is active; such a scene
 //! also runs the legacy path, so box/capsule/composite angular commands are
@@ -94,10 +95,12 @@ impl Scene3dPhysics {
                 .set_angular_velocity(angular_velocity)
                 .map_err(|error| GameplayError::from(error.to_string()))?;
             self.oriented_ever = true;
+            self.enter_mesh_oriented();
             return Ok(true);
         }
         if self.composite_set_angular_velocity(owner, angular_velocity)? {
             self.oriented_ever = true;
+            self.enter_mesh_oriented();
             self.composite_oriented_ever = true;
             return Ok(true);
         }
@@ -107,6 +110,7 @@ impl Scene3dPhysics {
                 .set_angular_velocity(angular_velocity)
                 .map_err(|error| GameplayError::from(error.to_string()))?;
             self.oriented_ever = true;
+            self.enter_mesh_oriented();
             self.capsule_oriented_ever = true;
             return Ok(true);
         }
@@ -140,10 +144,12 @@ impl Scene3dPhysics {
                 .apply_angular_impulse(impulse)
                 .map_err(|error| GameplayError::from(error.to_string()))?;
             self.oriented_ever = true;
+            self.enter_mesh_oriented();
             return Ok(true);
         }
         if self.composite_apply_angular_impulse(owner, impulse)? {
             self.oriented_ever = true;
+            self.enter_mesh_oriented();
             self.composite_oriented_ever = true;
             return Ok(true);
         }
@@ -153,6 +159,7 @@ impl Scene3dPhysics {
                 .apply_angular_impulse(impulse)
                 .map_err(|error| GameplayError::from(error.to_string()))?;
             self.oriented_ever = true;
+            self.enter_mesh_oriented();
             self.capsule_oriented_ever = true;
             return Ok(true);
         }
@@ -194,10 +201,12 @@ impl Scene3dPhysics {
                 .apply_torque(torque, dt)
                 .map_err(|error| GameplayError::from(error.to_string()))?;
             self.oriented_ever = true;
+            self.enter_mesh_oriented();
             return Ok(true);
         }
         if self.composite_apply_torque(owner, torque, dt)? {
             self.oriented_ever = true;
+            self.enter_mesh_oriented();
             self.composite_oriented_ever = true;
             return Ok(true);
         }
@@ -207,6 +216,7 @@ impl Scene3dPhysics {
                 .apply_torque(torque, dt)
                 .map_err(|error| GameplayError::from(error.to_string()))?;
             self.oriented_ever = true;
+            self.enter_mesh_oriented();
             self.capsule_oriented_ever = true;
             return Ok(true);
         }
@@ -247,6 +257,7 @@ impl Scene3dPhysics {
             // validated and round-tripped instead of leaving a stale scene
             // rotation behind on the legacy path.
             self.oriented_ever = true;
+            self.enter_mesh_oriented();
             return Ok(true);
         }
         if self.composite_set_orientation(owner, orientation)? {
@@ -255,6 +266,7 @@ impl Scene3dPhysics {
             // solver and v6 checkpoint layout sticky so the reset orientation is
             // published, validated and round-tripped.
             self.oriented_ever = true;
+            self.enter_mesh_oriented();
             self.composite_oriented_ever = true;
             return Ok(true);
         }
@@ -268,6 +280,7 @@ impl Scene3dPhysics {
             // solver and v5 checkpoint layout sticky so the reset axis is
             // published, validated and round-tripped.
             self.oriented_ever = true;
+            self.enter_mesh_oriented();
             self.capsule_oriented_ever = true;
             return Ok(true);
         }
@@ -311,10 +324,12 @@ impl Scene3dPhysics {
             body.apply_impulse_at_point(impulse, point)
                 .map_err(|error| GameplayError::from(error.to_string()))?;
             self.oriented_ever = true;
+            self.enter_mesh_oriented();
             return Ok(true);
         }
         if self.composite_apply_impulse_at_point(owner, impulse, point)? {
             self.oriented_ever = true;
+            self.enter_mesh_oriented();
             self.composite_oriented_ever = true;
             return Ok(true);
         }
@@ -323,6 +338,7 @@ impl Scene3dPhysics {
             body.apply_impulse_at_point(impulse, point)
                 .map_err(|error| GameplayError::from(error.to_string()))?;
             self.oriented_ever = true;
+            self.enter_mesh_oriented();
             self.capsule_oriented_ever = true;
             return Ok(true);
         }
@@ -553,8 +569,9 @@ mod tests {
         let box_owner = box_body(&mut scene, [0.0, 2.0, 0.0]);
         let capsule_owner = capsule(&mut scene, [2.0, 2.0, 0.0]);
         let composite_owner = composite(&mut scene, [4.0, 2.0, 0.0]);
-        // A static triangle mesh makes the scene legacy-only: boxes, capsules
-        // and composites stay translation-only there.
+        // An unconvertible (degenerate) triangle mesh keeps the scene on the
+        // legacy-only path: boxes, capsules and composites stay translation-only
+        // there.
         let mesh = scene
             .spawn(None, body_transform_3d([0.0, 0.0, -50.0]))
             .unwrap();
@@ -562,7 +579,7 @@ mod tests {
             .insert_component(
                 mesh,
                 crate::TriangleMesh3D {
-                    triangles: vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]],
+                    triangles: vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]],
                 },
             )
             .unwrap();

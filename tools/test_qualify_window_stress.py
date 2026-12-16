@@ -1,0 +1,396 @@
+#!/usr/bin/env python3
+"""Unit tests for tools/qualify_window_stress.py report parsing and A/B summaries."""
+import csv
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+TOOL = Path(__file__).resolve().parent / "qualify_window_stress.py"
+SPEC = importlib.util.spec_from_file_location("qualify_window_stress", TOOL)
+qws = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(qws)
+
+
+def make_run(root, intervals, *, skipped=0, transitions=2, far=True, arm="far-lod"):
+    """Write synthetic frames.csv/json/gpu.csv/log matching voxy_shell profile output."""
+    samples = []
+    for index, interval in enumerate(intervals):
+        if skipped and index == 2:
+            samples.append((interval / 2.0, False))
+            samples.append((interval / 2.0, True))
+        else:
+            samples.append((interval, True))
+    csv_path = root / "frames.csv"
+    with csv_path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(
+            [
+                "frame",
+                "frame_ms",
+                "simulation_ms",
+                "preparation_ms",
+                "render_cpu_ms",
+                "acquire_ms",
+                "presented",
+                "gpu_ms",
+                "upload_bytes",
+                "peak_memory_bytes",
+            ]
+        )
+        for index, (frame_ms, presented) in enumerate(samples):
+            writer.writerow(
+                [
+                    index,
+                    f"{frame_ms:.6f}",
+                    "0.100000",
+                    "0.200000" if index != 1 else "12.000000",
+                    "7.900000",
+                    "7.500000",
+                    "true" if presented else "false",
+                    "",
+                    "",
+                    "",
+                ]
+            )
+    rows = qws.parse_csv(csv_path)
+    presented = qws.presented_intervals(rows)
+    stats = qws.stats(presented)
+    report = {
+        "scenario": "terrain",
+        "adapter": 'AdapterInfo { name: "Test GPU", backend: Metal }',
+        "frames": len(rows),
+        "presented_frames": sum(1 for row in rows if row["presented"]),
+        "skipped_frames": len(rows) - sum(1 for row in rows if row["presented"]),
+        "presented_intervals": len(presented),
+        "mean_presented_fps": reported_fps(rows),
+        "warmup_seconds": 1.0,
+        "measurement_seconds": 1.0,
+        "sampled_seconds": sum(row["frame_ms"] for row in rows) / 1000.0,
+        "p50_ms": stats["p50_ms"],
+        "p95_ms": stats["p95_ms"],
+        "p99_ms": stats["p99_ms"],
+        "max_ms": stats["max_ms"],
+        "attempt_p99_ms": 8.0,
+        "over_120hz": sum(1 for value in presented if value > 1000.0 / 120.0),
+        "over_60hz": sum(1 for value in presented if value > 1000.0 / 60.0),
+        "frame_budget_met": False,
+        "gpu_scope": "primary resident voxel pass only",
+        "cpu_stages": {
+            "rebuild_poll": {"samples": 2, "p50_ms": 0.001, "p95_ms": 0.002, "p99_ms": 0.002, "max_ms": 0.003},
+            "far_refresh": {"samples": 2, "p50_ms": 0.0, "p95_ms": 0.0, "p99_ms": 0.0, "max_ms": 12.0},
+        },
+        "gpu_samples": 2,
+        "gpu_pass_statistics": [
+            {"samples": 2, "p50_ms": 1.2, "p95_ms": 2.0, "p99_ms": 2.2, "max_ms": 2.5},
+            None,
+            None,
+        ],
+        "gpu_ms": None,
+        "upload_bytes": None,
+        "peak_memory_bytes": None,
+        "limitations": ["test"],
+        "voxel_workload": {
+            "includes_warmup": True,
+            "simulation_ticks": 600,
+            "destruction_commits": 1,
+            "water_commits": 2,
+            "resident_chunks": 18,
+            "partial_publications": 1,
+            "full_publications": 2,
+            "terrain_transitions": transitions,
+            "near_layers": 2 if far else 1,
+            "near_quads": 2000,
+            "far_lod": {
+                "layers": 2,
+                "macro_candidates": 49,
+                "macro_chunks": 45,
+                "quads": 20446,
+                "opaque_quads": 19711,
+                "cutout_quads": 0,
+                "translucent_quads": 735,
+                "elided_macro_chunks": 4,
+                "masked_cells": 27820,
+                "source_chunks_generated": 181,
+                "source_chunks_resident": 75,
+                "cache_hits": 19,
+                "cache_misses": 26,
+                "cache_entries": 64,
+                "cache_bytes": 449964,
+                "cache_volume_entries": 68,
+                "cache_volume_bytes": 8912896,
+            }
+            if far
+            else None,
+        },
+    }
+    (root / "frames.json").write_text(json.dumps(report), encoding="utf-8")
+    (root / "frames.gpu.csv").write_text(
+        "sample,scene_or_primary_pass_ms,opaque_ms,transparent_ms\n0,1.2,0.0,\n", encoding="utf-8"
+    )
+    (root / "stdout.log").write_text(
+        "Voxy terrain window prepared: center=ChunkPos { x: 0, y: 0, z: 0 }\n"
+        "Voxy terrain window published: center=ChunkPos { x: 0, y: 0, z: 0 }\n",
+        encoding="utf-8",
+    )
+    return dict(
+        arm=arm,
+        app="test",
+        extra_args=["--stream-terrain"],
+        warmup=1.0,
+        seconds=1.0,
+    )
+
+
+def reported_fps(rows):
+    presented = sum(1 for row in rows if row["presented"])
+    elapsed = sum(row["frame_ms"] for row in rows)
+    return presented * 1000.0 / elapsed
+
+
+class PresentIntervalsTest(unittest.TestCase):
+    def test_skipped_attempts_sum_between_presents(self):
+        rows = [
+            {"frame_ms": 2.0, "presented": True},
+            {"frame_ms": 4.0, "presented": False},
+            {"frame_ms": 5.0, "presented": True},
+            {"frame_ms": 2.0, "presented": True},
+            {"frame_ms": 3.0, "presented": False},
+            {"frame_ms": 4.0, "presented": False},
+            {"frame_ms": 5.0, "presented": True},
+        ]
+        self.assertEqual(qws.presented_intervals(rows), [9.0, 2.0, 12.0])
+
+    def test_percentile_is_nearest_rank(self):
+        values = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0]
+        self.assertEqual(qws.percentile(values, 0.50), 5.0)
+        self.assertEqual(qws.percentile(values, 0.95), 10.0)
+        self.assertEqual(qws.percentile(values, 0.99), 10.0)
+        self.assertIsNone(qws.percentile([], 0.5))
+
+
+class SummarizeRunTest(unittest.TestCase):
+    def test_strict_and_refresh_budgets(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            meta = make_run(root, [8.0, 8.2, 8.4, 9.0, 12.0])
+            run = qws.summarize_run(root, meta)
+            self.assertEqual(run["intervals"]["p50_ms"], 8.4)
+            self.assertEqual(run["intervals"]["max_ms"], 12.0)
+            self.assertEqual(run["budget"]["misses_over_refresh"], 3)  # 8.4, 9.0, 12.0
+            self.assertEqual(run["budget"]["misses_over_strict"], 3)
+            self.assertFalse(run["budget"]["strict_8_33_pass"])
+            self.assertFalse(run["budget"]["refresh_budget_pass"])
+            self.assertEqual(run["evidence"]["over_10ms"], 1)
+            self.assertEqual(run["evidence"]["over_12ms"], 0)
+            self.assertEqual(run["workload"]["near_layers"], 2)
+            self.assertEqual(run["workload"]["far_lod"]["macro_chunks"], 45)
+            self.assertEqual(run["workload"]["terrain_transitions"], 2)
+            self.assertEqual(run["gpu_primary"]["p99_ms"], 2.2)
+            self.assertIn("rebuild_poll", run["cpu_stages"])
+            self.assertEqual(run["prepare_spikes"][0]["preparation_ms"], 12.0)
+
+    def test_strict_pass_when_all_intervals_within_target(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            meta = make_run(root, [8.0, 8.1, 8.2])
+            run = qws.summarize_run(root, meta)
+            self.assertTrue(run["budget"]["strict_8_33_pass"])
+            self.assertTrue(run["budget"]["refresh_budget_pass"])
+            self.assertEqual(run["budget"]["misses_over_refresh"], 0)
+
+    def test_skipped_frames_prevent_budget_pass(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            meta = make_run(root, [8.0, 8.1, 8.2], skipped=1)
+            run = qws.summarize_run(root, meta)
+            self.assertEqual(run["skipped_frames"], 1)
+            self.assertFalse(run["budget"]["strict_8_33_pass"])
+            # The intervening attempt is summed into the presented interval.
+            self.assertEqual(run["intervals"]["max_ms"], 8.2)
+
+    def test_missing_transitions_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            meta = make_run(root, [8.0, 8.1], transitions=1)
+            with self.assertRaises(ValueError):
+                qws.summarize_run(root, meta)
+
+
+class AggregateTest(unittest.TestCase):
+    def test_aggregate_and_compare_arms(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            runs = []
+            for index, (arm, intervals) in enumerate(
+                [
+                    ("baseline", [8.2, 8.4, 9.0]),
+                    ("far-lod", [8.2, 8.5, 12.0]),
+                    ("far-lod", [8.2, 8.6, 13.0]),
+                ]
+            ):
+                run_dir = root / f"run{index}"
+                run_dir.mkdir()
+                meta = make_run(run_dir, intervals, far=arm == "far-lod", arm=arm)
+                run = qws.summarize_run(run_dir, meta)
+                run["label"] = run_dir.name
+                runs.append(run)
+        summary = qws.aggregate_arm(runs)
+        self.assertEqual(summary["baseline"]["runs"], 1)
+        self.assertEqual(summary["far-lod"]["runs"], 2)
+        self.assertEqual(summary["far-lod"]["p99_ms"], 12.5)
+        self.assertEqual(summary["far-lod"]["max_ms"], 12.5)
+        self.assertEqual(summary["far-lod"]["worst_max_ms"], 13.0)
+        self.assertEqual(summary["far-lod"]["prepare_spikes"][0]["preparation_ms"], 12.0)
+        compare = qws.compare_arms(summary, ["baseline", "far-lod"])
+        self.assertEqual(compare["a_arm"], "baseline")
+        self.assertEqual(compare["b_arm"], "far-lod")
+        self.assertGreater(compare["metrics"]["max_ms"]["abs_delta"], 0)
+
+    def test_compare_summaries_reports_deltas(self):
+        before = {
+            "output": "before",
+            "arms": {
+                "far-lod": {
+                    "p99_ms": 12.0,
+                    "max_ms": 32.0,
+                    "worst_max_ms": 35.0,
+                    "over_20ms": 3.0,
+                    "prepare_spike_max_ms": 32.0,
+                }
+            },
+        }
+        after = {
+            "output": "after",
+            "arms": {
+                "far-lod": {
+                    "p99_ms": 9.0,
+                    "max_ms": 11.0,
+                    "worst_max_ms": 12.0,
+                    "over_20ms": 0.0,
+                    "prepare_spike_max_ms": 2.0,
+                }
+            },
+        }
+        result = qws.compare_summaries(before, after)
+        metrics = result["arms"]["far-lod"]
+        self.assertEqual(metrics["p99_ms"]["abs_delta"], -3.0)
+        self.assertEqual(metrics["p99_ms"]["change_percent"], -25.0)
+        self.assertEqual(metrics["over_20ms"]["abs_delta"], -3.0)
+        self.assertEqual(metrics["over_20ms"]["change_percent"], -100.0)
+
+    def test_readme_contains_target_and_workload(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            meta = make_run(root, [8.0, 8.2, 8.4, 8.6], far=True)
+            run = qws.summarize_run(root, meta)
+            run["label"] = "run"
+            summary = {
+                "generated_at": "now",
+                "host": "test",
+                "app": "voxy_app",
+                "app_sha256": "0" * 64,
+                "output": str(root),
+                "pairs": 1,
+                "runs": 2,
+                "arm_order": ["baseline", "far-lod"],
+                "orders": [["baseline", "far-lod"]],
+                "arms": qws.aggregate_arm([run]),
+                "run_details": [run],
+            }
+            readme = qws.format_readme(summary)
+            self.assertIn("Strict 8.33 ms target status", readme)
+            self.assertIn("far-lod", readme)
+            self.assertIn("near/far chunks", readme)
+            self.assertIn("far_lod", readme)
+            self.assertIn("preparation spikes", readme)
+
+    def test_readme_lists_multiple_arm_comparisons_and_app_hashes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            base = qws.summarize_run(root, make_run(root, [8.0, 8.2, 8.4, 8.6], far=False, arm="baseline"))
+            base["label"] = "b"
+            far = qws.summarize_run(root, make_run(root, [8.0, 8.3, 9.0, 9.2], far=True, arm="far-lod"))
+            far["label"] = "f"
+            summary = {
+                "generated_at": "now",
+                "host": "test",
+                "app": "a; b",
+                "apps": {"baseline": "/tmp/a", "far-lod": "/tmp/b"},
+                "app_sha256": {"baseline": "0" * 64, "far-lod": "1" * 64},
+                "output": str(root),
+                "pairs": 1,
+                "runs": 2,
+                "arm_order": ["baseline", "far-lod"],
+                "orders": [["baseline", "far-lod"]],
+                "arms": qws.aggregate_arm([base, far]),
+                "run_details": [base, far],
+                "extra_args": ["--terrain-radius", "0"],
+            }
+            comparisons = [qws.compare_pair(summary["arms"], "baseline", "far-lod")]
+            readme = qws.format_readme(summary, comparisons)
+            self.assertIn("App (baseline): `/tmp/a`", readme)
+            self.assertIn("A/B comparison: baseline vs far-lod", readme)
+            self.assertIn("--terrain-radius 0", readme)
+
+
+class OutputDirTest(unittest.TestCase):
+    def test_clean_removes_stale_runs_and_generated_metadata(self):
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+            (output / "runs" / "pair03-baseline").mkdir(parents=True)
+            (output / "runs" / "pair03-baseline" / "frames.csv").write_text("stale")
+            (output / "runs" / "pair09-far-lod").mkdir()
+            for name in ("summary.json", "README.md", "compare.json", "ab_comparison.json"):
+                (output / name).write_text("stale")
+            # Default: keep existing artifacts and just ensure runs/ exists.
+            runs_dir = qws.prepare_output_dir(output, clean=False)
+            self.assertTrue((runs_dir / "pair03-baseline" / "frames.csv").exists())
+            self.assertTrue((runs_dir / "pair09-far-lod").exists())
+            self.assertTrue((output / "summary.json").exists())
+            # Clean: remove runs/ and generated root metadata, then recreate runs/.
+            runs_dir = qws.prepare_output_dir(output, clean=True)
+            self.assertTrue(runs_dir.is_dir())
+            self.assertEqual(list(runs_dir.iterdir()), [])
+            for name in ("summary.json", "README.md", "compare.json", "ab_comparison.json"):
+                self.assertFalse((output / name).exists())
+
+    def test_clean_flag_defaults_off_and_keep_runs_is_gone(self):
+        parser = qws.build_parser()
+        args = parser.parse_args(["--output", "/tmp/example"])
+        self.assertFalse(args.clean)
+        args = parser.parse_args(["--clean", "--output", "/tmp/example"])
+        self.assertTrue(args.clean)
+        with self.assertRaises(SystemExit):
+            parser.parse_args(["--keep-runs", "--output", "/tmp/example"])
+
+    def test_readme_includes_provenance_lines(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            run = qws.summarize_run(root, make_run(root, [8.0, 8.2, 8.4], far=True))
+            run["label"] = "r"
+            summary = {
+                "generated_at": "now",
+                "host": "test",
+                "app": "target/release/voxy_app",
+                "app_sha256": "0" * 64,
+                "output": str(root),
+                "pairs": 1,
+                "runs": 1,
+                "arm_order": ["far-lod"],
+                "orders": [["far-lod"]],
+                "arms": qws.aggregate_arm([run]),
+                "run_details": [run],
+                "provenance": [
+                    "Archived from /tmp/run; hashes recorded.",
+                    "ab_comparison.json is summary['compare'].",
+                ],
+            }
+            readme = qws.format_readme(summary)
+            self.assertIn("- Provenance: Archived from /tmp/run; hashes recorded.", readme)
+            self.assertIn("ab_comparison.json is summary['compare'].", readme)
+
+
+if __name__ == "__main__":
+    unittest.main()

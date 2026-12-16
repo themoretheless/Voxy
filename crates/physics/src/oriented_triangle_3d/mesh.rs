@@ -516,7 +516,7 @@ impl TriangleMesh3D {
     /// Appends triangle indices whose bounds overlap `[min, max]` to `out`,
     /// sorted ascending by triangle index. Used by the solver and mesh-contact
     /// queries; the caller controls the buffer.
-    pub(super) fn query_aabb_raw(&self, min: [f64; 3], max: [f64; 3], out: &mut Vec<u32>) {
+    pub(crate) fn query_aabb_raw(&self, min: [f64; 3], max: [f64; 3], out: &mut Vec<u32>) {
         out.clear();
         if self.nodes.is_empty() || !finite3(min) || !finite3(max) {
             return;

@@ -216,7 +216,7 @@ fn box_angular_commands_reject_invalid_inputs_static_and_translation_only_shapes
         .insert_component(
             _mesh,
             crate::TriangleMesh3D {
-                triangles: vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]],
+                triangles: vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]],
             },
         )
         .unwrap();
@@ -252,8 +252,8 @@ fn box_angular_commands_reject_invalid_inputs_static_and_translation_only_shapes
             },
         )
         .unwrap();
-    // A triangle mesh makes the scene legacy-only: boxes, capsules and
-    // composites stay translation-only there.
+    // An unconvertible (degenerate) triangle mesh keeps the scene legacy-only:
+    // boxes, capsules and composites stay translation-only there.
     let mut mixed = Scene3dPhysics::build(&scene, 8).unwrap();
     for owner in [body, capsule, composite, _ground] {
         assert!(mixed.angular_state(owner).is_none(), "owner {owner:?}");
@@ -715,7 +715,7 @@ fn checkpoint_v4_tamper_and_legacy_restore_rules() {
     }
     // Unsupported versions are rejected (v7; v6 adds composite angular state).
     let mut future = wire.clone();
-    future["version"] = 7.into();
+    future["version"] = 8.into();
     assert!(
         restored
             .restore(&serde_json::from_value(future).unwrap(), resolve)
@@ -882,20 +882,20 @@ fn oriented_queries_cover_static_and_dynamic_rotated_boxes() {
 #[test]
 #[allow(clippy::too_many_lines)]
 fn oriented_scene_modes_keep_legacy_mixed_scenes_conservative() {
-    // A static triangle mesh makes the scene legacy-only: a rotated box and a
-    // tilted capsule stay translation-only and use conservative bounds while
-    // an identity composite keeps the historical compound path. Queries still
-    // use the true oriented geometry.
-    let mut scene = SceneGraph::new(5);
-    let mesh = scene.spawn(None, body_transform_3d([0.0; 3])).unwrap();
+    // An unconvertible (degenerate) triangle mesh keeps the scene legacy-only:
+    // a rotated box and a tilted capsule stay translation-only and use
+    // conservative bounds while an identity composite keeps the historical
+    // compound path. Queries still use the true oriented geometry.
+    let mut scene = SceneGraph::new(6);
+    let _ground = floor(&mut scene);
+    let mesh = scene
+        .spawn(None, body_transform_3d([100.0, 0.0, 0.0]))
+        .unwrap();
     scene
         .insert_component(
             mesh,
             crate::TriangleMesh3D {
-                triangles: vec![
-                    [[-8.0, 0.0, -8.0], [8.0, 0.0, -8.0], [-8.0, 0.0, 8.0]],
-                    [[8.0, 0.0, -8.0], [8.0, 0.0, 8.0], [-8.0, 0.0, 8.0]],
-                ],
+                triangles: vec![[[-5.0, 0.0, -5.0], [0.0, 0.0, -5.0], [5.0, 0.0, -5.0]]],
             },
         )
         .unwrap();
@@ -1012,8 +1012,9 @@ fn oriented_scene_modes_keep_legacy_mixed_scenes_conservative() {
     restored.validate_scene_positions(&scene).unwrap();
     assert_eq!(restored.checkpoint(identify).unwrap(), saved);
 
-    // A rotated static box ramp mixed with a triangle mesh and an identity
-    // composite keeps the conservative AABB fallback for the ramp.
+    // A rotated static box ramp mixed with an unconvertible (degenerate)
+    // triangle mesh and an identity composite keeps the conservative AABB
+    // fallback for the ramp.
     let mut scene = SceneGraph::new(4);
     let _mesh = scene
         .spawn(None, body_transform_3d([100.0, 0.0, 0.0]))
@@ -1022,7 +1023,7 @@ fn oriented_scene_modes_keep_legacy_mixed_scenes_conservative() {
         .insert_component(
             _mesh,
             crate::TriangleMesh3D {
-                triangles: vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]],
+                triangles: vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]],
             },
         )
         .unwrap();

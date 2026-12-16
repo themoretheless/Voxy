@@ -355,7 +355,7 @@ pub fn composite_overlaps_mesh(body: &OrientedCompositeBody3D, mesh: &TriangleMe
 /// `(gap, normal, triangle index)` for a shape against its closest mesh
 /// triangle, used by position projection and sweeps. `None` for an empty mesh
 /// or invalid geometry.
-pub(super) fn shape_mesh_nearest(
+pub(crate) fn shape_mesh_nearest(
     shape: CompositeWorldShape,
     mesh: &TriangleMesh3D,
 ) -> Option<(f64, [f64; 3], usize)> {

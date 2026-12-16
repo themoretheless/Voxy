@@ -8,16 +8,21 @@
 //! oriented boxes; version five adds angular velocity and orientation for
 //! oriented capsules; version six adds angular velocity and orientation for
 //! oriented composite parts (composites are stored as records in the `bodies`
-//! family, one motion per part). Angular records are version-gated per body
-//! family: a v3 checkpoint must not carry box angular state, a v4 record
+//! family, one motion per part); version seven is the oriented triangle-mesh
+//! scene layout. Version seven carries the same dynamic records as version six
+//! (angular state for boxes, spheres, capsules and composite parts plus exact
+//! composite root origins); the static triangle mesh itself lives in the scene
+//! save, so it has no checkpoint records. Angular records are version-gated per
+//! body family: a v3 checkpoint must not carry box angular state, a v4 record
 //! carries it for boxes and spheres but not capsules, and a v5 record carries
 //! it for boxes, spheres and capsules. Composite parts are box records, so v4
 //! and v5 require their identity/zero angular fields (legacy composites are
-//! translation-only) while a non-identity/rotating composite requires v6 and a
-//! v6 record carries angular state for every family. Legacy v1-v4 saves restore
-//! capsules with zero angular velocity and the orientation read from the
-//! rebuilt scene transform; legacy v1-v5 saves restore composites on the
-//! translation-only layout with the orientation read from the rebuilt scene.
+//! translation-only) while a non-identity/rotating composite requires v6 or v7,
+//! and a v6/v7 record carries angular state for every family. Legacy v1-v4
+//! saves restore capsules with zero angular velocity and the orientation read
+//! from the rebuilt scene transform; legacy v1-v5 saves restore composites on
+//! the translation-only layout with the orientation read from the rebuilt
+//! scene.
 
 use crate::GameplayError;
 use serde::{Deserialize, Serialize};
@@ -337,7 +342,7 @@ pub(super) fn prepare<const N: usize, B: Dynamic<N>>(
     bodies: impl Iterator<Item = (NodeId, B)>,
     resolve: &impl Fn(&ObjectId) -> Option<NodeId>,
 ) -> Result<Vec<B>, GameplayError> {
-    if !matches!(version, 1..=6) || (N != 3 && version > 2) {
+    if !matches!(version, 1..=7) || (N != 3 && version > 2) {
         return Err("unsupported rigid body checkpoint version".into());
     }
     let mut grouped = BTreeMap::<NodeId, Vec<usize>>::new();

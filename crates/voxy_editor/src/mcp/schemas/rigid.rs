@@ -140,7 +140,7 @@ fn round_and_compound(restitution: f32, friction: f32, mass: f32) -> Vec<SchemaE
         entry(
             "game.triangle-mesh-3d.v1",
             "physics",
-            "Local triangles for static collisions.",
+            "Local triangles for static collisions; the root transform places and rotates the mesh.",
             &TriangleMesh3D {
                 triangles: vec![[[0., 0., 0.], [0., 0., 1.], [1., 0., 0.]]],
             },

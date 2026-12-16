@@ -1,14 +1,16 @@
-//! Oriented 3D stepping: boxes, spheres, capsules and rigid composites.
+//! Oriented 3D stepping: boxes, spheres, capsules, rigid composites and static
+//! triangle meshes.
 //!
-//! A scene containing boxes, spheres, capsules and composites (dynamic or
-//! static, no triangle meshes or joints) is simulated by the oriented solver
-//! once oriented mode is active: it already ran an oriented tick, a box,
-//! capsule or composite angular command succeeded (including `set_orientation`
-//! resetting the last rotated body back to identity), a v4/v5/v6 checkpoint was
-//! restored, or a box, capsule or composite carries orientation/angular
-//! velocity, or a static box, capsule or static composite is rotated.
+//! A scene without joints and with boxes, spheres, capsules, composites
+//! (dynamic or static) and optionally a representable static triangle mesh is
+//! simulated by the oriented solver once oriented mode is active: it already
+//! ran an oriented tick, a box, capsule or composite angular command succeeded
+//! (including `set_orientation` resetting the last rotated body back to
+//! identity), a v4/v5/v6/v7 checkpoint was restored, or a box, capsule or
+//! composite carries orientation/angular velocity, or a static box, capsule,
+//! static composite or static triangle mesh is oriented.
 //!
-//! Composite-free scenes use
+//! Composite-free scenes without triangles use
 //! [`physics::oriented_3d::step_oriented_scene_with_capsules_3d_ccd`] with the
 //! round-19 semantics (solid-cuboid/solid-capsule inertia, exact box/capsule/
 //! sphere contacts and conservative capsule sweeps). Scenes with a dynamic
@@ -17,19 +19,25 @@
 //! composite boxes/capsules share one world with single boxes, capsules and
 //! spheres, with parallel-axis composite inertia, exact composite-vs-composite
 //! and composite-vs-box/capsule/sphere/static contacts and conservative CCD.
-//! Static composites are expanded into oriented static box parts in both paths.
-//! Root rotations are published back to the scene with precise translation
-//! preservation and unchanged-bit no-ops. Oriented mode is sticky so an identity
-//! reset still publishes the scene rotation and keeps the v4/v5/v6 checkpoint
-//! layout.
+//! Scenes with a static triangle mesh use the mesh-inclusive oriented solver
+//! [`physics::oriented_composite_3d::step_oriented_scene_with_mesh_3d_ccd`]:
+//! the same oriented world extended with exact per-part triangle contacts and
+//! conservative mesh CCD from `oriented_triangle_3d` (including the composite
+//! orbit bound). Static composites are expanded into oriented static box parts
+//! in every path. Root rotations are published back to the scene with precise
+//! translation preservation and unchanged-bit no-ops. Oriented mode is sticky so
+//! an identity reset still publishes the scene rotation and keeps the checkpoint
+//! layout (v4/v5/v6, or v7 for oriented triangle-mesh scenes).
 //!
 //! Scenes with no oriented state keep the historical legacy path (and
-//! checkpoint versions) bit for bit. Scenes mixing oriented bodies with static
-//! triangle meshes or joints also run the legacy path: boxes participate as
-//! conservative world AABBs, tilted capsules as conservative vertical bounding
-//! capsules, identity composites as compounds, and angular state is held
-//! without integration (documented residual). Rotated dynamic composites are
-//! rejected in legacy-only scenes.
+//! checkpoint versions) bit for bit: identity bodies on a triangle mesh still
+//! run the legacy mixed solver. Scenes mixing oriented bodies with joints, or
+//! with a triangle mesh whose descriptors cannot form a valid bounded mesh
+//! (degenerate triangles or coordinates/extent beyond the mesh limits), also run
+//! the legacy path: boxes participate as conservative world AABBs, tilted
+//! capsules as conservative vertical bounding capsules, identity composites as
+//! compounds, and angular state is held without integration (documented
+//! residual). Rotated dynamic composites are rejected in legacy-only scenes.
 use super::*;
 use physics::oriented_3d::quat_rotate as composite_rotate;
 use physics::oriented_3d::{
@@ -39,23 +47,71 @@ use physics::oriented_capsule_3d::OrientedCapsuleBody3D;
 use physics::oriented_composite_3d::OrientedCompositeBody3D;
 
 impl Scene3dPhysics {
+    /// True when the scene has static triangles and a valid bounded oriented
+    /// mesh built from them.
+    pub(super) fn mesh_available(&self) -> bool {
+        !self.triangles.is_empty() && self.oriented_mesh.is_some()
+    }
+
+    /// True when the authored/sampled state already carries oriented body or
+    /// static rotation that should start an oriented-mesh scene directly.
+    pub(super) fn has_initial_oriented_state(&self) -> bool {
+        self.bodies.iter().any(|entry| {
+            entry.body.orientation != QUAT_IDENTITY || entry.body.angular_velocity != [0.0; 3]
+        }) || self
+            .statics
+            .iter()
+            .any(|fixed| fixed.rotation != QUAT_IDENTITY)
+            || self.capsules.iter().any(|entry| {
+                entry.body.orientation != QUAT_IDENTITY
+                    || entry.body.angular_velocity != [0.0; 3]
+                    || entry.body.axis != [0.0, 1.0, 0.0]
+            })
+            || self
+                .capsule_statics
+                .iter()
+                .any(|fixed| fixed.axis != [0.0, 1.0, 0.0])
+            || self
+                .groups
+                .iter()
+                .any(|group| group.has_orientation(&self.bodies))
+    }
+
+    /// Enters sticky oriented-mesh mode when the scene has a usable triangle
+    /// mesh. Called by angular/orientation commands; a no-op for non-mesh
+    /// scenes and for scenes whose mesh converted to the legacy path.
+    pub(super) fn enter_mesh_oriented(&mut self) {
+        if self.oriented_capable && self.mesh_available() {
+            self.mesh_oriented_ever = true;
+        }
+    }
+
     /// Whether this tick is owned by the oriented solver.
     ///
-    /// A scene without triangle meshes or joints switches to the oriented
-    /// solver when it has entered oriented mode (it already ran an oriented
-    /// tick, accepted a box/capsule/composite angular command or restored a
-    /// v4/v5/v6 checkpoint), when any dynamic box, capsule or composite carries
-    /// non-identity orientation/axis or nonzero angular velocity, when any
-    /// static box is rotated, when any static capsule is tilted off the vertical
-    /// axis, or when any static composite part is rotated. Oriented mode stays
-    /// sticky: resetting the last rotated body back to identity with zero
-    /// angular velocity still runs one oriented tick so the reset orientation is
-    /// published to the scene, and the checkpoint stays on its layout. Otherwise
-    /// the historical legacy path runs unchanged, so axis-aligned scenes keep
-    /// their exact behaviour and checkpoint versions.
+    /// A scene without joints and with no triangle mesh or a representable one
+    /// switches to the oriented solver when it has entered oriented mode (it
+    /// already ran an oriented tick, accepted a box/capsule/composite angular
+    /// command or restored a v4/v5/v6/v7 checkpoint), when any dynamic box,
+    /// capsule or composite carries non-identity orientation/axis or nonzero
+    /// angular velocity, when any static box is rotated, when any static capsule
+    /// is tilted off the vertical axis, or when any static composite part is
+    /// rotated. Triangle-mesh scenes only enter the oriented path through the
+    /// sticky oriented-mesh flag (authored/applied oriented state, an oriented
+    /// mesh tick or a v7 restore); legacy v1-v5 mesh saves stay on the legacy
+    /// path. Oriented mode stays sticky: resetting the last rotated body back to
+    /// identity with zero angular velocity still runs one oriented tick so the
+    /// reset orientation is published to the scene, and the checkpoint stays on
+    /// its layout. Otherwise the historical legacy path runs unchanged, so
+    /// axis-aligned scenes keep their exact behaviour and checkpoint versions.
     pub(super) fn use_oriented_step(&self) -> bool {
         if !self.oriented_capable {
             return false;
+        }
+        // Mesh scenes only enter the oriented path through explicit oriented
+        // mesh mode: an oriented tick/command, authored oriented state or a v7
+        // restore. Legacy v1-v5 mesh saves stay on the historical mixed path.
+        if !self.triangles.is_empty() {
+            return self.mesh_oriented_ever;
         }
         self.oriented_ever
             || self.capsule_oriented_ever
@@ -79,9 +135,9 @@ impl Scene3dPhysics {
     }
 
     /// Advances the scene with the oriented solver and publishes centres and
-    /// orientations to the scene. Dynamic composites route to the
-    /// composite-inclusive solver; composite-free scenes keep the
-    /// box/sphere/capsule solver path unchanged.
+    /// orientations to the scene. Mesh scenes route to the mesh-inclusive
+    /// solver, dynamic-composite scenes to the composite-inclusive solver, and
+    /// composite-free scenes keep the box/sphere/capsule solver path unchanged.
     pub(super) fn step_oriented(
         &mut self,
         scene: &mut SceneGraph,
@@ -89,6 +145,9 @@ impl Scene3dPhysics {
         dt: f64,
         iterations: usize,
     ) -> Result<(), GameplayError> {
+        if self.mesh_available() {
+            return self.step_oriented_mesh(scene, gravity, dt, iterations);
+        }
         if !self.groups.is_empty() {
             return self.step_oriented_composites(scene, gravity, dt, iterations);
         }

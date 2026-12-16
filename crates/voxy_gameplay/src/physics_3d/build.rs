@@ -22,6 +22,23 @@ use physics::oriented_3d::{
     ObbBody3D, QUAT_IDENTITY, StaticObb3D, quat_axes, quat_normalize, quat_rotate,
 };
 use physics::oriented_capsule_3d::{OrientedCapsuleBody3D, StaticOrientedCapsule3D};
+use physics::oriented_triangle_3d::TriangleMesh3D as OrientedTriangleMesh3D;
+
+/// Builds the bounded oriented triangle mesh from the scene's world-space
+/// static triangles, preserving `collect_triangles` order so mesh triangle
+/// indices match the scene's triangle/owner lists. Returns `None` when there
+/// are no triangles or the descriptors cannot form a valid bounded mesh
+/// (degenerate triangle, or vertices/extent beyond the mesh core limits); such
+/// scenes keep the historical legacy mixed path.
+pub(super) fn oriented_triangle_mesh(
+    triangles: &[StaticTriangle3D],
+) -> Option<OrientedTriangleMesh3D> {
+    if triangles.is_empty() {
+        return None;
+    }
+    let raw: Vec<[[f64; 3]; 3]> = triangles.iter().map(|t| [t.a, t.b, t.c]).collect();
+    OrientedTriangleMesh3D::from_triangles(&raw).ok()
+}
 
 pub(super) fn dynamic_boxes(
     scene: &SceneGraph,

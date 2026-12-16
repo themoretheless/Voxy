@@ -4,7 +4,7 @@
 //! World construction lives in `world`; the public scene step entry points are
 //! re-exported from this module.
 use super::contacts::part_pair_manifold;
-use super::part::{part_pair_band, part_pair_tolerance};
+use super::part::{CompositeWorldShape, part_pair_band, part_pair_tolerance};
 use super::sweep::{pair_closing_bound, pair_sweep_lower_bound, shape_pair_gap};
 use super::world::{CompositeBodies3D, CompositeStatics3D, Motion3, WORLD, World};
 use super::{
@@ -13,6 +13,11 @@ use super::{
 };
 use crate::math::{add, cholesky_solve_in_place, cross, dot, finite3, norm, scale, sub};
 use crate::oriented_3d::{advance_orientation, quat_rotate};
+use crate::oriented_triangle_3d::{
+    MAX_BROADPHASE_CANDIDATES_3D, TriangleMesh3D, shape_bounding_radius, shape_mesh_nearest,
+    shape_triangle_contact_with_tolerance, shape_triangle_gap, shape_triangle_proximity,
+    swept_lower_bound, triangle_contact_band, triangle_contact_tolerance,
+};
 
 #[derive(Clone, Copy, Debug)]
 struct PointState {
@@ -133,7 +138,11 @@ impl World {
     /// Linear position correction along the contact normal (penetration split
     /// by inverse mass). Both the body origin and the centre of mass move by
     /// the same delta.
-    fn project_positions(&mut self, iterations: usize) {
+    fn project_positions(
+        &mut self,
+        iterations: usize,
+        mesh: Option<&TriangleMesh3D>,
+    ) -> Result<(), OrientedComposite3dError> {
         for _ in 0..iterations {
             let pairs = self.contact_pairs();
             let mut corrected = false;
@@ -177,14 +186,42 @@ impl World {
                     corrected = true;
                 }
             }
+            if let Some(mesh) = mesh {
+                for part_index in 0..self.parts.len() {
+                    let owner = self.parts[part_index].owner;
+                    if owner == WORLD {
+                        continue;
+                    }
+                    let shape = self.world_shape(part_index);
+                    let Some((gap, normal, _)) = shape_mesh_nearest(shape, mesh) else {
+                        continue;
+                    };
+                    if !gap.is_finite() || !finite3(normal) {
+                        return Err(OrientedComposite3dError::InvalidBody);
+                    }
+                    if gap >= 0.0 {
+                        continue;
+                    }
+                    let penetration = -gap;
+                    let motion = &mut self.motions[owner];
+                    let shift = scale(normal, penetration);
+                    motion.center = sub(motion.center, shift);
+                    motion.com = sub(motion.com, shift);
+                    corrected = true;
+                }
+            }
             if !corrected {
                 break;
             }
         }
+        Ok(())
     }
 
     #[allow(clippy::too_many_lines)]
-    fn collect_contacts(&self) -> Result<Vec<Constraint>, OrientedComposite3dError> {
+    fn collect_contacts(
+        &self,
+        mesh: Option<&TriangleMesh3D>,
+    ) -> Result<Vec<Constraint>, OrientedComposite3dError> {
         let mut constraints = Vec::new();
         for (a, b) in self.contact_pairs() {
             let shape_a = self.world_shape(a);
@@ -301,7 +338,132 @@ impl World {
                 count,
             });
         }
+        if let Some(mesh) = mesh {
+            self.collect_mesh_contacts(mesh, &mut constraints)?;
+        }
         Ok(constraints)
+    }
+
+    /// Appends one static-mesh contact constraint per penetrating/touching
+    /// triangle manifold for every dynamic part, matching the triangle core's
+    /// normal convention (normal from the dynamic shape toward the mesh) and
+    /// per-triangle tolerance/band. Mesh contacts have `b == WORLD`, use the
+    /// part's own restitution and friction against the material-less mesh, and
+    /// are ordered by part index, then ascending triangle index.
+    #[allow(clippy::too_many_lines)]
+    fn collect_mesh_contacts(
+        &self,
+        mesh: &TriangleMesh3D,
+        constraints: &mut Vec<Constraint>,
+    ) -> Result<(), OrientedComposite3dError> {
+        if mesh.is_empty() {
+            return Ok(());
+        }
+        let mut examined = 0usize;
+        let mut candidates: Vec<u32> = Vec::new();
+        for part_index in 0..self.parts.len() {
+            let part = self.parts[part_index];
+            let owner_a = part.owner;
+            if owner_a == WORLD {
+                continue;
+            }
+            let shape = self.world_shape(part_index);
+            mesh_candidates(
+                shape,
+                mesh,
+                self.tolerance_margin,
+                &mut candidates,
+                &mut examined,
+            )?;
+            let motion_a = self.motions[owner_a];
+            for &triangle_raw in &candidates {
+                let triangle = mesh.triangle(triangle_raw as usize);
+                let tolerance = triangle_contact_tolerance(shape, &triangle);
+                let Some(manifold) =
+                    shape_triangle_contact_with_tolerance(shape, &triangle, tolerance)
+                else {
+                    continue;
+                };
+                if constraints.len() >= MAX_CONTACTS_3D {
+                    return Err(OrientedComposite3dError::Capacity);
+                }
+                let normal = manifold.normal;
+                if !finite3(normal) || (norm(normal) - 1.0).abs() > 1e-6 {
+                    return Err(OrientedComposite3dError::InvalidBody);
+                }
+                let (t1, t2) = tangent_basis(normal);
+                let mut points = [PointState::default(); 4];
+                let mut count = 0usize;
+                for index in 0..manifold.count {
+                    let contact = manifold.points[index];
+                    if !finite3(contact.position) || !contact.penetration.is_finite() {
+                        return Err(OrientedComposite3dError::InvalidBody);
+                    }
+                    let arm_a = sub(contact.position, motion_a.com);
+                    let a_cross_n = cross(arm_a, normal);
+                    let a_n = motion_a.apply_inverse_inertia(a_cross_n);
+                    let a_cross_t1 = cross(arm_a, t1);
+                    let a_cross_t2 = cross(arm_a, t2);
+                    let a_t1 = motion_a.apply_inverse_inertia(a_cross_t1);
+                    let a_t2 = motion_a.apply_inverse_inertia(a_cross_t2);
+                    let k_n = motion_a.inv_mass + dot(a_cross_n, a_n);
+                    let k_t11 = motion_a.inv_mass + dot(a_cross_t1, a_t1);
+                    let k_t12 = dot(a_cross_t1, a_t2);
+                    let k_t22 = motion_a.inv_mass + dot(a_cross_t2, a_t2);
+                    if !k_n.is_finite()
+                        || k_n <= 0.0
+                        || !k_t11.is_finite()
+                        || k_t11 <= 0.0
+                        || !k_t12.is_finite()
+                        || !k_t22.is_finite()
+                        || k_t22 <= 0.0
+                    {
+                        return Err(OrientedComposite3dError::InvalidBody);
+                    }
+                    let normal_speed = dot(motion_a.point_velocity(arm_a), normal);
+                    let target_vn = if normal_speed > RESTITUTION_VELOCITY_THRESHOLD {
+                        -part.restitution * normal_speed
+                    } else {
+                        0.0
+                    };
+                    points[count] = PointState {
+                        position: contact.position,
+                        r_a: arm_a,
+                        r_b: [0.0; 3],
+                        a_cross_n,
+                        b_cross_n: [0.0; 3],
+                        a_n,
+                        b_n: [0.0; 3],
+                        a_t1,
+                        b_t1: [0.0; 3],
+                        a_t2,
+                        b_t2: [0.0; 3],
+                        k_n,
+                        k_t11,
+                        k_t12,
+                        k_t22,
+                        target_vn,
+                        jn: 0.0,
+                        jt: [0.0; 2],
+                    };
+                    count += 1;
+                }
+                if count == 0 {
+                    continue;
+                }
+                constraints.push(Constraint {
+                    a: owner_a,
+                    b: WORLD,
+                    normal,
+                    t1,
+                    t2,
+                    friction: part.friction,
+                    points,
+                    count,
+                });
+            }
+        }
+        Ok(())
     }
 
     fn normal_velocity(&self, constraint: &Constraint, index: usize) -> f64 {
@@ -500,7 +662,13 @@ impl World {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn settle(&mut self, constraints: &[Constraint], gravity: [f64; 3]) {
+    fn settle(
+        &mut self,
+        constraints: &[Constraint],
+        gravity: [f64; 3],
+        dt: f64,
+        mesh_contacts: bool,
+    ) {
         let count = self.motions.len();
         if constraints.is_empty() {
             for motion in &mut self.motions[1..] {
@@ -549,6 +717,21 @@ impl World {
         } else {
             gravity_plane_basis(gravity)
         };
+        // Mesh scenes use the triangle core's slope-sleep safeguard: a supported
+        // body may only sleep when its post-solve residual speed is at most 5%
+        // of the gravity impulse for this tick (or the usual linear threshold).
+        // This keeps low-friction bodies sliding on slopes awake while leaving
+        // the composite-only sleep model bit-for-bit unchanged.
+        let equilibrium_limit = if mesh_contacts {
+            let gravity_impulse = norm(gravity) * dt;
+            if gravity_impulse > 0.0 {
+                (0.05 * gravity_impulse).min(SLEEP_LINEAR_VELOCITY_3D)
+            } else {
+                SLEEP_LINEAR_VELOCITY_3D
+            }
+        } else {
+            SLEEP_LINEAR_VELOCITY_3D
+        };
         for (index, (motion, rest)) in self.motions.iter_mut().zip(supported).enumerate().skip(1) {
             let contacts = &contact_positions[index];
             let tolerance = 1e-6 * motion.sleep_radius.max(1.0);
@@ -574,7 +757,7 @@ impl World {
                     motion.velocity,
                     motion.angular_velocity,
                     motion.sleep_radius,
-                ) <= SLEEP_LINEAR_VELOCITY_3D;
+                ) <= equilibrium_limit;
             if motion.sleeping {
                 motion.velocity = [0.0; 3];
                 motion.angular_velocity = [0.0; 3];
@@ -582,9 +765,15 @@ impl World {
         }
     }
 
-    /// Conservative lower bound on the earliest part-pair impact time over all
-    /// dynamic body pairs (dynamic-dynamic and dynamic-static).
-    fn earliest_impact(&self, remaining: f64) -> Option<f64> {
+    /// Conservative lower bound on the earliest impact time over all dynamic
+    /// body pairs (dynamic-dynamic and dynamic-static) and, when a static
+    /// triangle mesh is present, every dynamic part against candidate mesh
+    /// triangles.
+    fn earliest_impact(
+        &self,
+        remaining: f64,
+        mesh: Option<&TriangleMesh3D>,
+    ) -> Result<Option<f64>, OrientedComposite3dError> {
         let mut earliest: Option<f64> = None;
         let dynamic_count = self.dynamic_ranges.len();
         for i in 0..dynamic_count {
@@ -616,7 +805,94 @@ impl World {
                 }
             }
         }
-        earliest
+        if let Some(mesh) = mesh
+            && let Some(time) = self.mesh_earliest_impact(mesh, remaining)?
+        {
+            earliest = Some(earliest.map_or(time, |current| current.min(time)));
+        }
+        Ok(earliest)
+    }
+
+    /// Conservative lower bound on the earliest dynamic-part/mesh impact over
+    /// the remaining horizon, mirroring the standalone triangle solver's broad
+    /// phase reach and `swept_lower_bound` (including the composite orbit term).
+    fn mesh_earliest_impact(
+        &self,
+        mesh: &TriangleMesh3D,
+        remaining: f64,
+    ) -> Result<Option<f64>, OrientedComposite3dError> {
+        if mesh.is_empty() {
+            return Ok(None);
+        }
+        let mut earliest: Option<f64> = None;
+        let mut examined = 0usize;
+        let mut candidates: Vec<u32> = Vec::new();
+        for part_index in 0..self.parts.len() {
+            let part = self.parts[part_index];
+            if part.owner == WORLD {
+                continue;
+            }
+            let shape = self.world_shape(part_index);
+            let motion = self.motions[part.owner];
+            let (center, _) = self.part_pose(part_index);
+            let arm = sub(center, motion.com);
+            let com_velocity = motion.velocity;
+            let angular_velocity = motion.angular_velocity;
+            if !finite3(center)
+                || !finite3(com_velocity)
+                || !finite3(angular_velocity)
+                || !finite3(arm)
+            {
+                continue;
+            }
+            let spin = norm(angular_velocity) * (norm(arm) + shape_bounding_radius(shape));
+            let reach = (norm(com_velocity) + spin) * remaining + self.tolerance_margin;
+            let aabb = shape.aabb();
+            let min = [
+                aabb.center[0] - aabb.half_extents[0] - reach,
+                aabb.center[1] - aabb.half_extents[1] - reach,
+                aabb.center[2] - aabb.half_extents[2] - reach,
+            ];
+            let max = [
+                aabb.center[0] + aabb.half_extents[0] + reach,
+                aabb.center[1] + aabb.half_extents[1] + reach,
+                aabb.center[2] + aabb.half_extents[2] + reach,
+            ];
+            mesh.query_aabb_raw(min, max, &mut candidates);
+            examined += candidates.len();
+            if examined > MAX_BROADPHASE_CANDIDATES_3D {
+                return Err(OrientedComposite3dError::Capacity);
+            }
+            for &triangle_raw in &candidates {
+                let triangle = mesh.triangle(triangle_raw as usize);
+                let band = triangle_contact_band(shape, &triangle);
+                let Some((gap, normal)) = shape_triangle_proximity(shape, &triangle) else {
+                    continue;
+                };
+                if gap <= band {
+                    continue;
+                }
+                let tolerance = triangle_contact_tolerance(shape, &triangle);
+                if let Some(lower) = swept_lower_bound(
+                    shape,
+                    center,
+                    com_velocity,
+                    angular_velocity,
+                    norm(arm),
+                    &triangle,
+                    normal,
+                    tolerance,
+                    remaining,
+                ) {
+                    let candidate = lower.max(0.0);
+                    earliest = Some(match earliest {
+                        Some(current) => current.min(candidate),
+                        None => candidate,
+                    });
+                }
+            }
+        }
+        Ok(earliest)
     }
 
     fn pair_sweep_time(&self, a: usize, b: usize, remaining: f64) -> Option<f64> {
@@ -636,8 +912,13 @@ impl World {
         Some(time.max(0.0))
     }
 
-    /// Safe substep limit for pairs currently inside their near-contact band.
-    fn contact_advance_limit(&self, remaining: f64) -> f64 {
+    /// Safe substep limit for pairs currently inside their near-contact band,
+    /// including dynamic parts inside a mesh triangle's near-contact band.
+    fn contact_advance_limit(
+        &self,
+        remaining: f64,
+        mesh: Option<&TriangleMesh3D>,
+    ) -> Result<f64, OrientedComposite3dError> {
         let mut limit = remaining;
         for (a, b) in self.contact_pairs() {
             let shape_a = self.world_shape(a);
@@ -657,7 +938,49 @@ impl World {
                 }
             }
         }
-        limit
+        if let Some(mesh) = mesh
+            && !mesh.is_empty()
+        {
+            {
+                let mut examined = 0usize;
+                let mut candidates: Vec<u32> = Vec::new();
+                for part_index in 0..self.parts.len() {
+                    let part = self.parts[part_index];
+                    if part.owner == WORLD {
+                        continue;
+                    }
+                    let shape = self.world_shape(part_index);
+                    mesh_candidates(
+                        shape,
+                        mesh,
+                        self.tolerance_margin,
+                        &mut candidates,
+                        &mut examined,
+                    )?;
+                    if candidates.is_empty() {
+                        continue;
+                    }
+                    let kin = self.part_kinematics(part_index);
+                    let closing = norm(kin.velocity) + kin.spin;
+                    if closing <= 0.0 || !closing.is_finite() {
+                        continue;
+                    }
+                    let allowance = shape.min_feature();
+                    if allowance <= 0.0 || !allowance.is_finite() {
+                        continue;
+                    }
+                    for &triangle_raw in &candidates {
+                        let triangle = mesh.triangle(triangle_raw as usize);
+                        let band = triangle_contact_band(shape, &triangle);
+                        if shape_triangle_gap(shape, &triangle) <= band {
+                            limit = limit.min(allowance / closing);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        Ok(limit)
     }
 
     fn run(
@@ -666,39 +989,43 @@ impl World {
         dt: f64,
         iterations: usize,
         continuous: bool,
+        mesh: Option<&TriangleMesh3D>,
     ) -> Result<(), OrientedComposite3dError> {
         if !continuous {
             self.advance(dt)?;
-            self.project_positions(iterations);
-            let mut constraints = self.collect_contacts()?;
+            self.project_positions(iterations, mesh)?;
+            let mut constraints = self.collect_contacts(mesh)?;
             self.solve_contacts(&mut constraints, iterations);
-            self.settle(&constraints, gravity);
+            self.settle(&constraints, gravity, dt, mesh.is_some());
             return Ok(());
         }
         let mut remaining = dt;
         for _ in 0..MAX_IMPACTS_3D {
-            self.project_positions(iterations);
-            let mut constraints = self.collect_contacts()?;
+            self.project_positions(iterations, mesh)?;
+            let mut constraints = self.collect_contacts(mesh)?;
             self.solve_contacts(&mut constraints, iterations);
             if remaining <= 0.0 {
-                self.settle(&constraints, gravity);
+                self.settle(&constraints, gravity, dt, mesh.is_some());
                 return Ok(());
             }
-            let contact_limit = self.contact_advance_limit(remaining);
-            let impact = self.earliest_impact(remaining);
-            if impact == Some(0.0) {
-                // A pair outside the near-contact band reported no positive
-                // separating gap; advancing could tunnel, so fail explicitly.
-                return Err(OrientedComposite3dError::Capacity);
-            }
+            let contact_limit = self.contact_advance_limit(remaining, mesh)?;
+            let impact = self.earliest_impact(remaining, mesh)?;
             let advance = match impact {
-                Some(time) if time > 0.0 && time < contact_limit => time,
-                _ => contact_limit,
+                Some(time) if time > 0.0 => time.min(contact_limit).min(remaining),
+                Some(_) if mesh.is_some() => {
+                    (remaining * 1e-9).max(f64::MIN_POSITIVE).min(remaining)
+                }
+                Some(_) => {
+                    // Composite-only scenes keep the historical guard: a pair
+                    // outside the near-contact band reported no positive
+                    // separating gap, so advancing could tunnel.
+                    return Err(OrientedComposite3dError::Capacity);
+                }
+                None => contact_limit.min(remaining),
             };
             if advance <= 0.0 || !advance.is_finite() {
                 return Err(OrientedComposite3dError::Capacity);
             }
-            let advance = advance.min(remaining);
             self.advance(advance)?;
             remaining -= advance;
         }
@@ -918,9 +1245,40 @@ fn gravity_plane_basis(gravity: [f64; 3]) -> Option<([f64; 3], [f64; 3])> {
     Some((e1, e2))
 }
 
+/// AABB candidate query for one part against the mesh; `margin` is the world's
+/// `tolerance_margin` (a superset of the contact band, see the divergence notes
+/// on [`step_oriented_scene_with_mesh_3d`]).
+fn mesh_candidates(
+    shape: CompositeWorldShape,
+    mesh: &TriangleMesh3D,
+    margin: f64,
+    candidates: &mut Vec<u32>,
+    examined: &mut usize,
+) -> Result<(), OrientedComposite3dError> {
+    let aabb = shape.aabb();
+    let min = [
+        aabb.center[0] - aabb.half_extents[0] - margin,
+        aabb.center[1] - aabb.half_extents[1] - margin,
+        aabb.center[2] - aabb.half_extents[2] - margin,
+    ];
+    let max = [
+        aabb.center[0] + aabb.half_extents[0] + margin,
+        aabb.center[1] + aabb.half_extents[1] + margin,
+        aabb.center[2] + aabb.half_extents[2] + margin,
+    ];
+    mesh.query_aabb_raw(min, max, candidates);
+    *examined += candidates.len();
+    if *examined > MAX_BROADPHASE_CANDIDATES_3D {
+        return Err(OrientedComposite3dError::Capacity);
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
 fn step_world(
     bodies: &mut CompositeBodies3D<'_>,
     statics: &CompositeStatics3D<'_>,
+    mesh: Option<&TriangleMesh3D>,
     gravity: [f64; 3],
     dt: f64,
     iterations: usize,
@@ -928,7 +1286,7 @@ fn step_world(
 ) -> Result<(), OrientedComposite3dError> {
     let mut world = World::build(bodies, statics)?;
     world.prepare(gravity, dt, iterations)?;
-    world.run(gravity, dt, iterations, continuous)?;
+    world.run(gravity, dt, iterations, continuous, mesh)?;
     world.publish(bodies)
 }
 
@@ -958,7 +1316,7 @@ pub fn step_oriented_composites_3d(
     iterations: usize,
     continuous: bool,
 ) -> Result<(), OrientedComposite3dError> {
-    step_world(bodies, statics, gravity, dt, iterations, continuous)
+    step_world(bodies, statics, None, gravity, dt, iterations, continuous)
 }
 
 /// Continuous composite scene step; see [`step_oriented_composites_3d`].
@@ -972,5 +1330,82 @@ pub fn step_oriented_composites_3d_ccd(
     dt: f64,
     iterations: usize,
 ) -> Result<(), OrientedComposite3dError> {
-    step_world(bodies, statics, gravity, dt, iterations, true)
+    step_world(bodies, statics, None, gravity, dt, iterations, true)
+}
+
+/// Advances oriented composites, boxes, capsules and spheres against static
+/// composites, boxes, capsules, spheres **and a static oriented triangle mesh**
+/// in one sequential-impulse pass.
+///
+/// This is the composite-inclusive scene step extended with the exact
+/// triangle-mesh contacts and conservative CCD of [`crate::oriented_triangle_3d`]:
+/// dynamic-dynamic and dynamic-static pairs use the composite world's exact
+/// manifolds, while every dynamic part (composite parts included, with the
+/// orbit-aware sweep bound) additionally resolves contacts against the mesh
+/// triangles. Mesh contacts use the part's own friction/restitution against the
+/// material-less mesh; mesh scenes use the triangle core's slope-sleep speed
+/// limit in the `settle` pass. `continuous = false` integrates the whole
+/// tick at the end pose; `continuous = true` advances conservatively to the
+/// earliest pair or mesh impact. All inputs are validated before mutation; an
+/// error leaves every slice unchanged.
+///
+/// # Divergence from the standalone triangle core
+/// The mesh contacts, tolerances, sweep bound and slope-sleep speed limit come
+/// from [`crate::oriented_triangle_3d`], but this combined world intentionally
+/// differs from `step_oriented_bodies_against_mesh_3d[_ccd]` in a few ways:
+/// - **Candidate culling**: mesh queries use the world's `tolerance_margin`
+///   (4x the largest dynamic/static part extent) instead of the standalone
+///   per-part broadphase margin. Every triangle inside a part's contact band is
+///   guaranteed to be a candidate (the band is bounded by a fraction of the
+///   part extent plus epsilon), so this can only add candidates, never miss a
+///   contact; candidates are examined per part index in BVH query order.
+/// - **Sleep**: resting uses the composite support graph, the COM-in-contact-
+///   hull balance and the triangle core's slope speed limit (`0.05*|g|*dt` for
+///   mesh scenes) rather than the standalone single-body wrench model. Like the
+///   standalone core, a tilted capsule contacting a mesh at one rounded end cap
+///   can keep slowly rolling (no rolling resistance).
+/// - **Contact order**: pair constraints are generated first, then mesh
+///   constraints in part-index order and candidate-triangle order; mesh
+///   contacts are material-less and use each part's own friction/restitution.
+/// - **CCD**: each part's conservative reach is
+///   `(|v_com| + |omega|*(|arm| + bounding_radius))*remaining + tolerance_margin`
+///   with a band substep limit, combined with the pair sweeps in the same
+///   sequential loop rather than a closed-form time of impact. This is the
+///   same conservative lower-bound scheme as the standalone core.
+///
+/// # Errors
+/// Returns [`OrientedComposite3dError::Capacity`] when a body, static, part,
+/// contact, candidate or impact budget is exceeded,
+/// [`OrientedComposite3dError::InvalidBody`] for malformed bodies, statics,
+/// mesh contacts or non-finite motion, and
+/// [`OrientedComposite3dError::InvalidConfig`] for a bad timestep, gravity or
+/// iteration count.
+#[allow(clippy::too_many_arguments)]
+pub fn step_oriented_scene_with_mesh_3d(
+    bodies: &mut CompositeBodies3D<'_>,
+    statics: &CompositeStatics3D<'_>,
+    mesh: &TriangleMesh3D,
+    gravity: [f64; 3],
+    dt: f64,
+    iterations: usize,
+) -> Result<(), OrientedComposite3dError> {
+    step_world(bodies, statics, Some(mesh), gravity, dt, iterations, false)
+}
+
+/// Continuous variant of [`step_oriented_scene_with_mesh_3d`] with
+/// conservative CCD for dynamic shapes and composite parts against the mesh
+/// combined with the composite world's pair sweeps.
+///
+/// # Errors
+/// Same validation and capacity errors as [`step_oriented_scene_with_mesh_3d`].
+#[allow(clippy::too_many_arguments)]
+pub fn step_oriented_scene_with_mesh_3d_ccd(
+    bodies: &mut CompositeBodies3D<'_>,
+    statics: &CompositeStatics3D<'_>,
+    mesh: &TriangleMesh3D,
+    gravity: [f64; 3],
+    dt: f64,
+    iterations: usize,
+) -> Result<(), OrientedComposite3dError> {
+    step_world(bodies, statics, Some(mesh), gravity, dt, iterations, true)
 }

@@ -44,6 +44,19 @@
 //! velocity is treated as constant between contacts (no gyroscopic term),
 //! matching [`crate::oriented_3d`] and [`crate::oriented_capsule_3d`].
 //!
+//! # Static triangle-mesh extension
+//!
+//! [`step_oriented_scene_with_mesh_3d`] / [`step_oriented_scene_with_mesh_3d_ccd`]
+//! extend the same world with an optional static
+//! [`crate::oriented_triangle_3d::TriangleMesh3D`]: dynamic boxes, capsules,
+//! spheres and composites (and composites' parts, including the orbit-aware
+//! sweep bound) resolve exact per-triangle contacts and conservative mesh CCD
+//! alongside their oriented pair contacts against static composites, boxes,
+//! capsules and spheres. Mesh contacts are material-less (each part uses its
+//! own friction and restitution), are ordered by part index then ascending
+//! triangle index, and mesh scenes use the triangle core's slope-sleep speed
+//! limit. The mesh-free entry points keep their original behaviour bit for bit.
+//!
 //! # Contacts and solver
 //!
 //! Part-pair contact manifolds reuse the exact helpers of the two round-17

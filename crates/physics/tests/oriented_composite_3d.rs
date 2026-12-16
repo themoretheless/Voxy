@@ -12,6 +12,7 @@ use physics::oriented_capsule_3d::{
     OrientedCapsuleBody3D, StaticOrientedCapsule3D, capsule_inertia_3d, capsule_inertia_tensor_3d,
 };
 use physics::oriented_composite_3d::*;
+use physics::oriented_triangle_3d::TriangleMesh3D;
 use physics::rigid_3d::Aabb3;
 use physics::sphere_3d::{SphereBody3D, StaticSphere3D};
 
@@ -3483,4 +3484,263 @@ fn capsule_axis_mutation_is_authoritative_in_the_composite_world() {
     vec_close(after.axis, [1.0, 0.0, 0.0], 1e-9, "axis");
     let mapped = quat_rotate(after.orientation, [0.0, 1.0, 0.0]);
     vec_close(mapped, [1.0, 0.0, 0.0], 1e-6, "orientation +Y");
+}
+
+fn flat_mesh(half: f64, y: f64) -> TriangleMesh3D {
+    TriangleMesh3D::from_triangles(&[
+        [[-half, y, -half], [half, y, -half], [half, y, half]],
+        [[-half, y, -half], [half, y, half], [-half, y, half]],
+    ])
+    .unwrap()
+}
+
+fn wall_mesh(half: f64) -> TriangleMesh3D {
+    TriangleMesh3D::from_triangles(&[
+        [[0.0, -half, -half], [0.0, half, -half], [0.0, half, half]],
+        [[0.0, -half, -half], [0.0, half, half], [0.0, -half, half]],
+    ])
+    .unwrap()
+}
+
+fn boxed_bar(
+    center: [f64; 3],
+    orientation: [f64; 4],
+    mass: f64,
+    friction: f64,
+) -> OrientedCompositeBody3D {
+    OrientedCompositeBody3D::from_parts(
+        vec![
+            CompositePart::box_at([-0.5, 0.0, 0.0], [0.5; 3], mass * 0.5, 0.0, friction).unwrap(),
+            CompositePart::box_at([0.5, 0.0, 0.0], [0.5; 3], mass * 0.5, 0.0, friction).unwrap(),
+        ],
+        center,
+        orientation,
+    )
+    .unwrap()
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn mesh_scene_rests_all_four_dynamic_kinds_and_mixes_statics() {
+    let mesh = flat_mesh(12.0, 0.0);
+    let statics = CompositeStatics3D {
+        composites: &[],
+        obbs: &[StaticObb3D::new([10.0, -0.5, 0.0], [1.0, 0.5, 1.0], 0.0, 0.7).unwrap()],
+        capsules: &[],
+        spheres: &[],
+    };
+    let mut obbs = [ObbBody3D::new_oriented(
+        [0.0, 1.5, 0.0],
+        [0.5; 3],
+        quat_axis([1.0, 0.0, 0.0], 0.4),
+        1.0,
+        0.0,
+        0.6,
+    )
+    .unwrap()];
+    // Horizontal capsule dropped a short distance: symmetric two-point contact
+    // (a capsule landing with residual tilt may keep slowly rolling on its
+    // rounded end cap, which is a documented rolling-resistance residual).
+    let mut capsules = [OrientedCapsuleBody3D::new_with_orientation(
+        [3.0, 0.45, 0.0],
+        quat_axis([0.0, 0.0, 1.0], std::f64::consts::FRAC_PI_2),
+        0.5,
+        0.3,
+        1.0,
+        0.0,
+        0.6,
+    )
+    .unwrap()];
+    let mut spheres = [
+        SphereBody3D::new([-3.0, 1.5, 0.0], 0.5, 1.0, 0.0, 0.6).unwrap(),
+        SphereBody3D::new([10.0, 1.5, 0.0], 0.5, 1.0, 0.0, 0.6).unwrap(),
+    ];
+    let mut composites = [boxed_bar(
+        [6.0, 1.8, 0.0],
+        quat_axis([1.0, 0.0, 0.0], 0.5),
+        2.0,
+        0.6,
+    )];
+    for _ in 0..420 {
+        let mut bodies = CompositeBodies3D {
+            composites: &mut composites,
+            obbs: &mut obbs,
+            capsules: &mut capsules,
+            spheres: &mut spheres,
+        };
+        step_oriented_scene_with_mesh_3d_ccd(
+            &mut bodies,
+            &statics,
+            &mesh,
+            [0.0, -9.81, 0.0],
+            1.0 / 60.0,
+            12,
+        )
+        .unwrap();
+    }
+    // Box tips flat on the mesh floor.
+    close(obbs[0].center[1], 0.5, 0.06, "box y");
+    assert!(
+        quat_angle_between(obbs[0].orientation, quat_identity()) < 0.08,
+        "box orientation {:?}",
+        obbs[0].orientation
+    );
+    assert!(obbs[0].sleeping);
+    // Capsule lies on its side at radius height.
+    close(capsules[0].center[1], 0.3, 0.08, "capsule y");
+    assert!(capsules[0].sleeping);
+    // Sphere on the mesh floor and sphere on the static OBB both rest at 0.5.
+    close(spheres[0].center[1], 0.5, 0.06, "mesh sphere y");
+    close(spheres[1].center[1], 0.5, 0.06, "static sphere y");
+    assert!(spheres[0].sleeping && spheres[1].sleeping);
+    // Composite bar settles flat on the mesh floor.
+    close(composites[0].center[1], 0.5, 0.06, "composite y");
+    assert!(
+        quat_angle_between(composites[0].orientation, quat_identity()) < 0.08,
+        "composite orientation {:?}",
+        composites[0].orientation
+    );
+    assert!(composites[0].sleeping);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn mesh_scene_ccd_blocks_fast_translated_and_spinning_bodies() {
+    let mesh = wall_mesh(10.0);
+    let statics = CompositeStatics3D::default();
+    let mut obbs = [ObbBody3D::new_oriented(
+        [-3.0, 0.0, 0.0],
+        [0.5; 3],
+        quat_axis([1.0, 0.0, 0.0], 0.3),
+        1.0,
+        0.0,
+        0.0,
+    )
+    .unwrap()];
+    obbs[0].velocity = [300.0, 0.0, 0.0];
+    obbs[0].angular_velocity = [0.0, 80.0, 0.0];
+    let mut capsules = [OrientedCapsuleBody3D::new_with_orientation(
+        [-3.0, 3.0, 0.0],
+        quat_axis([1.0, 0.0, 0.0], 0.4),
+        0.5,
+        0.3,
+        1.0,
+        0.0,
+        0.0,
+    )
+    .unwrap()];
+    capsules[0].velocity = [300.0, 0.0, 0.0];
+    capsules[0].angular_velocity = [0.0, 0.0, 60.0];
+    let mut spheres = [SphereBody3D::new([-3.0, -3.0, 0.0], 0.5, 1.0, 0.0, 0.0).unwrap()];
+    spheres[0].velocity = [300.0, 0.0, 0.0];
+    let mut composites = [boxed_bar(
+        [-4.0, 6.0, 0.0],
+        quat_axis([1.0, 0.0, 0.0], 0.4),
+        2.0,
+        0.0,
+    )];
+    composites[0].velocity = [300.0, 0.0, 0.0];
+    composites[0].angular_velocity = [0.0, 120.0, 0.0];
+    let mut bodies = CompositeBodies3D {
+        composites: &mut composites,
+        obbs: &mut obbs,
+        capsules: &mut capsules,
+        spheres: &mut spheres,
+    };
+    step_oriented_scene_with_mesh_3d_ccd(&mut bodies, &statics, &mesh, [0.0; 3], 1.0 / 60.0, 8)
+        .unwrap();
+    assert!(
+        obbs[0].center[0] < -0.3 && obbs[0].center[0] > -5.0,
+        "box tunneled through mesh wall: {:?}",
+        obbs[0].center
+    );
+    assert!(
+        capsules[0].center[0] < -0.3 && capsules[0].center[0] > -5.0,
+        "capsule tunneled through mesh wall: {:?}",
+        capsules[0].center
+    );
+    assert!(
+        spheres[0].center[0] < -0.2 && spheres[0].center[0] > -5.0,
+        "sphere tunneled through mesh wall: {:?}",
+        spheres[0].center
+    );
+    assert!(
+        composites[0].center[0] < -0.3 && composites[0].center[0] > -6.0,
+        "composite tunneled through mesh wall: {:?}",
+        composites[0].center
+    );
+}
+
+#[test]
+fn mesh_slope_holds_high_friction_box_and_slides_low_friction_box() {
+    let theta = 0.3_f64;
+    let (sin, cos) = theta.sin_cos();
+    let corner = |lx: f64, lz: f64| [lx * cos, lx * sin, lz];
+    let mesh = TriangleMesh3D::from_triangles(&[
+        [corner(-8.0, -4.0), corner(8.0, -4.0), corner(8.0, 4.0)],
+        [corner(-8.0, -4.0), corner(8.0, 4.0), corner(-8.0, 4.0)],
+    ])
+    .unwrap();
+    let normal = [-sin, cos, 0.0];
+    let place = |lx: f64, offset: f64| {
+        let base = corner(lx, 0.0);
+        [
+            base[0] + normal[0] * offset,
+            base[1] + normal[1] * offset,
+            base[2],
+        ]
+    };
+    let orientation = quat_axis([0.0, 0.0, 1.0], theta);
+    let mut obbs = [
+        ObbBody3D::new_oriented(place(-4.0, 0.51), [0.5; 3], orientation, 1.0, 0.0, 0.9).unwrap(),
+        ObbBody3D::new_oriented(place(4.0, 0.51), [0.5; 3], orientation, 1.0, 0.0, 0.05).unwrap(),
+    ];
+    let statics = CompositeStatics3D::default();
+    let start_high = obbs[0].center[0];
+    let start_low = obbs[1].center[0];
+    for _ in 0..90 {
+        let mut bodies = CompositeBodies3D {
+            obbs: &mut obbs,
+            ..Default::default()
+        };
+        step_oriented_scene_with_mesh_3d_ccd(
+            &mut bodies,
+            &statics,
+            &mesh,
+            [0.0, -9.81, 0.0],
+            1.0 / 60.0,
+            12,
+        )
+        .unwrap();
+    }
+    let height = |center: [f64; 3]| physics::math::dot(center, normal);
+    // High friction holds and sleeps on the slope.
+    assert!(
+        (obbs[0].center[0] - start_high).abs() < 0.15,
+        "high-friction box should hold: start={start_high} now={:?}",
+        obbs[0].center
+    );
+    assert!(
+        (height(obbs[0].center) - 0.5).abs() < 0.08,
+        "high-friction box height {:?}",
+        obbs[0].center
+    );
+    assert!(obbs[0].sleeping, "high-friction box should sleep on slope");
+    // Low friction slides downhill (toward -x) and stays awake at the right
+    // contact height without penetrating the mesh.
+    assert!(
+        obbs[1].center[0] < start_low - 0.3,
+        "low-friction box should slide downhill: start={start_low} now={:?}",
+        obbs[1].center
+    );
+    assert!(
+        !obbs[1].sleeping,
+        "sliding box must stay awake: {:?}",
+        obbs[1].center
+    );
+    let contact_height = height(obbs[1].center);
+    assert!(
+        contact_height > 0.42 && contact_height < 0.8,
+        "sliding box lost contact with slope: height={contact_height}"
+    );
 }

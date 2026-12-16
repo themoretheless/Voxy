@@ -83,6 +83,21 @@ struct FarLodBuild {
     cache: Arc<std::sync::Mutex<voxy_runtime::FarLodCache>>,
 }
 
+/// Background far-LOD edit refresh coalesced by `far_lod_dirty`.
+///
+/// The worker builds a cached layered far window from a snapshot of the world and the
+/// shared macro cache; the main loop only polls, validates far-relevant revisions and
+/// uploads the finished layer, so a far refresh never stalls a frame.
+#[derive(Debug)]
+pub(super) struct PendingFarRefresh {
+    center: ChunkPos,
+    radius: i32,
+    layers: i32,
+    cancel: voxy_core::CancelToken,
+    source_revisions: BTreeMap<ChunkPos, voxy_world::ChunkRevision>,
+    worker: std::thread::JoinHandle<Result<voxy_runtime::FarLodWindow, String>>,
+}
+
 impl TerrainPreparation {
     fn prepare(
         source: &voxy_runtime::BootstrapTerrainSource,
@@ -318,6 +333,7 @@ impl VoxyApp {
             let archive = Arc::clone(self.terrain_archive.as_ref().expect("terrain archive"));
             let cancel = voxy_core::CancelToken::new();
             let far_lod = self.far_lod_build()?;
+            self.cancel_pending_far_refresh();
             let request = TerrainRequest {
                 requested,
                 center,
@@ -525,45 +541,157 @@ impl VoxyApp {
         }
     }
 
-    /// Refreshes the resident far layer after edits when affected chunks reached far
-    /// volumes, reusing the shared cache so only edited macros and their same-LOD
-    /// neighbors are rebuilt and uploaded, without re-deriving the near window.
+    /// Coalesced background refresh of the resident far layer after edits.
+    ///
+    /// Far macro content only changes for edited chunks outside the near cutout columns
+    /// (`far_lod_chunk_edits_affect_far`). Those refreshes run on a worker thread using a
+    /// world snapshot + the shared cache; the main loop only polls the worker, checks that
+    /// far-relevant revisions are unchanged, and uploads the finished layer (a few
+    /// hundred microseconds). Edits arriving while a refresh is running keep
+    /// `far_lod_dirty` set and coalesce into one follow-up refresh; near-cutout-only edits
+    /// never start a refresh.
     pub(super) fn refresh_far_lod_after_edits(&mut self) -> Result<(), String> {
-        if !self.far_lod_dirty {
-            return Ok(());
-        }
-        if self.pending_terrain.is_some() {
-            return Ok(());
-        }
-        let center = self.terrain_center;
-        let near_radius = self.terrain_radius;
-        let near_layers = self.terrain_layers;
-        let cancel = voxy_core::CancelToken::new();
-        let window = {
-            let source = self
-                .far_lod_source
-                .as_ref()
-                .or(self.terrain_source.as_ref());
-            let (Some(config), Some(cache), Some(source), Some(world)) =
-                (&self.far_lod, &self.far_lod_cache, source, &self.world)
-            else {
-                self.far_lod_dirty = false;
+        if let Some(pending) = self.pending_far_refresh.take() {
+            let stale = pending.center != self.terrain_center
+                || pending.radius != self.terrain_radius
+                || pending.layers != self.terrain_layers;
+            if !pending.worker.is_finished() {
+                if stale {
+                    pending.cancel.cancel();
+                }
+                self.pending_far_refresh = Some(pending);
                 return Ok(());
-            };
-            let mut cache = cache.lock().map_err(|_| "far LOD cache poisoned")?;
-            voxy_runtime::refresh_far_lod_after_edits_layered(
-                source,
-                world,
-                center,
-                near_radius,
-                near_layers,
-                config,
-                &mut cache,
-                &cancel,
-            )
-            .map_err(|error| error.to_string())?
+            }
+            let joined = pending
+                .worker
+                .join()
+                .map_err(|_| "far LOD refresh worker panicked".to_string())?;
+            if !stale && !pending.cancel.is_cancelled() {
+                let changed = self.far_lod_inputs_changed(
+                    &pending.source_revisions,
+                    pending.center,
+                    pending.radius,
+                );
+                if changed {
+                    // Edits outside the near cutout landed while the worker ran; rebuild
+                    // from the newer world instead of uploading a stale far layer.
+                    self.far_lod_dirty = true;
+                } else {
+                    self.apply_far_lod_refresh(joined?, pending.center)?;
+                }
+            }
+        }
+        if self.far_lod_dirty && self.pending_terrain.is_none() {
+            self.start_far_lod_refresh()?;
+        }
+        Ok(())
+    }
+
+    fn cancel_pending_far_refresh(&mut self) {
+        if let Some(pending) = &self.pending_far_refresh {
+            pending.cancel.cancel();
+        }
+    }
+
+    /// Resident revisions of chunks outside the near column cutout (the only chunks whose
+    /// content can change far macro cells).
+    fn far_outside_revisions(
+        &self,
+        center: ChunkPos,
+        radius: i32,
+    ) -> BTreeMap<ChunkPos, voxy_world::ChunkRevision> {
+        let Some(world) = &self.world else {
+            return BTreeMap::new();
         };
+        world
+            .resident_chunk_positions()
+            .filter(|&pos| voxy_runtime::far_lod_chunk_edits_affect_far(center, radius, &[pos]))
+            .filter_map(|pos| world.chunk(pos).map(|chunk| (pos, chunk.revision)))
+            .collect()
+    }
+
+    /// True when any far-relevant input changed since `revisions` was captured.
+    fn far_lod_inputs_changed(
+        &self,
+        revisions: &BTreeMap<ChunkPos, voxy_world::ChunkRevision>,
+        center: ChunkPos,
+        radius: i32,
+    ) -> bool {
+        let Some(world) = &self.world else {
+            return true;
+        };
+        let outside =
+            |pos: ChunkPos| voxy_runtime::far_lod_chunk_edits_affect_far(center, radius, &[pos]);
+        world
+            .resident_chunk_positions()
+            .filter(|&pos| outside(pos))
+            .any(|pos| {
+                revisions
+                    .get(&pos)
+                    .is_none_or(|&rev| world.chunk(pos).is_none_or(|c| c.revision != rev))
+            })
+            || revisions
+                .iter()
+                .any(|(&pos, &rev)| world.chunk(pos).is_none_or(|c| c.revision != rev))
+    }
+
+    fn start_far_lod_refresh(&mut self) -> Result<(), String> {
+        let center = self.terrain_center;
+        let radius = self.terrain_radius;
+        let layers = self.terrain_layers;
+        let source = self
+            .far_lod_source
+            .clone()
+            .or_else(|| self.terrain_source.clone());
+        let (Some(config), Some(cache), Some(source), Some(world)) = (
+            self.far_lod.clone(),
+            self.far_lod_cache.clone(),
+            source,
+            self.world.clone(),
+        ) else {
+            self.far_lod_dirty = false;
+            return Ok(());
+        };
+        let source_revisions = self.far_outside_revisions(center, radius);
+        let cancel = voxy_core::CancelToken::new();
+        let worker_cancel = cancel.clone();
+        let worker_cache = Arc::clone(&cache);
+        let worker = std::thread::Builder::new()
+            .name("voxy-far-refresh".into())
+            .spawn(move || {
+                let mut cache = worker_cache
+                    .lock()
+                    .map_err(|_| "far LOD cache poisoned".to_string())?;
+                voxy_runtime::refresh_far_lod_after_edits_layered(
+                    &source,
+                    &world,
+                    center,
+                    radius,
+                    layers,
+                    &config,
+                    &mut cache,
+                    &worker_cancel,
+                )
+                .map_err(|error| error.to_string())
+            })
+            .map_err(|error| error.to_string())?;
         self.far_lod_dirty = false;
+        self.pending_far_refresh = Some(PendingFarRefresh {
+            center,
+            radius,
+            layers,
+            cancel,
+            source_revisions,
+            worker,
+        });
+        Ok(())
+    }
+
+    fn apply_far_lod_refresh(
+        &mut self,
+        window: voxy_runtime::FarLodWindow,
+        center: ChunkPos,
+    ) -> Result<(), String> {
         let fingerprint = window.fingerprint();
         if self.far_lod_fingerprint == Some(fingerprint) {
             return Ok(());
@@ -732,6 +860,7 @@ impl VoxyApp {
         self.rebuild_pending = None;
         self.dirty_chunks.clear();
         self.terrain_center = center;
+        self.cancel_pending_far_refresh();
         if self.profile.is_some() {
             self.profile_full_publications += 1;
             self.profile_terrain_transitions += 1;
@@ -836,5 +965,125 @@ mod tests {
             far.metrics.source_chunks_generated + far.metrics.source_chunks_resident
                 <= budget.source_chunks
         );
+    }
+
+    #[test]
+    fn far_refresh_inputs_ignore_near_cutout_edits() {
+        let (scene, source) =
+            crate::bootstrap::build_startup_scene(voxy_render::GraphicsOptions::default(), 0, 2)
+                .unwrap();
+        let anchor = scene.anchor;
+        let mut app = VoxyApp {
+            world: Some(scene.world),
+            far_lod_source: Some(Arc::new(source)),
+            terrain_center: anchor,
+            terrain_radius: 0,
+            terrain_layers: 2,
+            ..Default::default()
+        };
+        let revisions = app.far_outside_revisions(anchor, 0);
+        assert!(
+            !revisions.is_empty(),
+            "halo chunks lie outside the near cutout"
+        );
+        assert!(!app.far_lod_inputs_changed(&revisions, anchor, 0));
+        let registry = app.world.as_ref().unwrap().registry_handle();
+        let air = registry
+            .find(&voxy_world::ResourceKey::parse("voxy:air").unwrap())
+            .unwrap();
+        let stone = registry
+            .find(&voxy_world::ResourceKey::parse("voxy:stone").unwrap())
+            .unwrap();
+        let edit = |app: &mut VoxyApp, x: i64, y: i64, z: i64| {
+            let world = app.world.as_mut().unwrap();
+            let pos = voxy_core::VoxelPos { x, y, z };
+            let current = match world.sample(pos) {
+                voxy_world::Sample::Loaded(block) => block,
+                _ => stone,
+            };
+            let block = if current == stone { air } else { stone };
+            world
+                .commit(voxy_world::EditTxn {
+                    source: voxy_world::EditSource::Simulation,
+                    expected: Vec::new(),
+                    writes: vec![voxy_world::VoxelWrite { pos, block }],
+                })
+                .unwrap();
+        };
+        // Edit in the near column chunk (0,0,0): outside-near revisions stay identical, so
+        // no far rebuild is scheduled (the cutout masks those columns).
+        edit(&mut app, 16, 20, 16);
+        assert!(!app.far_lod_inputs_changed(&revisions, anchor, 0));
+        // Edit in a halo chunk (-1,0,0) outside the near cutout: far inputs changed.
+        edit(&mut app, -16, 20, 16);
+        assert!(app.far_lod_inputs_changed(&revisions, anchor, 0));
+    }
+
+    #[test]
+    fn far_refresh_runs_off_main_thread_and_coalesces_edits() {
+        let (scene, source) =
+            crate::bootstrap::build_startup_scene(voxy_render::GraphicsOptions::default(), 0, 2)
+                .unwrap();
+        let anchor = scene.anchor;
+        let config = voxy_runtime::FarLodConfig::single(1, 1).unwrap();
+        let expected = voxy_runtime::build_far_lod_window_layered(
+            &source,
+            &scene.world,
+            anchor,
+            0,
+            2,
+            &config,
+            &voxy_core::CancelToken::new(),
+        )
+        .unwrap();
+        let expected_fingerprint = expected.fingerprint();
+        let mut app = VoxyApp {
+            world: Some(scene.world),
+            far_lod: Some(config),
+            far_lod_cache: Some(Arc::new(std::sync::Mutex::new(
+                voxy_runtime::FarLodCache::default(),
+            ))),
+            far_lod_source: Some(Arc::new(source)),
+            terrain_center: anchor,
+            terrain_radius: 0,
+            terrain_layers: 2,
+            far_lod_fingerprint: Some(expected_fingerprint),
+            far_lod_dirty: true,
+            ..Default::default()
+        };
+        let started = Instant::now();
+        app.refresh_far_lod_after_edits().unwrap();
+        assert!(
+            started.elapsed() < Duration::from_millis(20),
+            "starting far refresh must not block on the build"
+        );
+        assert!(app.pending_far_refresh.is_some());
+        // Simulate an edit arriving while the worker runs: it coalesces into a follow-up.
+        app.far_lod_dirty = true;
+        let wait_finished = |app: &mut VoxyApp| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while app
+                .pending_far_refresh
+                .as_ref()
+                .is_some_and(|pending| !pending.worker.is_finished())
+            {
+                assert!(
+                    Instant::now() < deadline,
+                    "far refresh worker did not finish"
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        wait_finished(&mut app);
+        // First completion applies (fingerprint unchanged -> no renderer needed) and
+        // immediately starts the coalesced follow-up because dirty was set again.
+        app.refresh_far_lod_after_edits().unwrap();
+        assert!(app.pending_far_refresh.is_some());
+        assert_eq!(app.far_lod_fingerprint, Some(expected_fingerprint));
+        wait_finished(&mut app);
+        app.refresh_far_lod_after_edits().unwrap();
+        assert!(app.pending_far_refresh.is_none());
+        assert!(!app.far_lod_dirty);
+        assert_eq!(app.far_lod_fingerprint, Some(expected_fingerprint));
     }
 }

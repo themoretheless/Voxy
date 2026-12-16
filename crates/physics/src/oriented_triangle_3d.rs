@@ -42,12 +42,16 @@
 //!
 //! # Scope
 //!
-//! The solver handles dynamic bodies against the static triangle mesh only:
-//! body-body contacts between dynamic shapes and collisions against static
-//! OBBs, capsules, spheres or composites remain the responsibility of the
-//! existing oriented cores (`step_oriented_scene_with_capsules_3d`,
-//! `step_oriented_composites_3d`). Triangle meshes are static and
-//! material-less; they are not integrated as dynamic bodies.
+//! The solver in this module handles dynamic bodies against the static triangle
+//! mesh only: body-body contacts between dynamic shapes and collisions against
+//! static OBBs, capsules, spheres or composites remain the responsibility of
+//! the existing oriented cores (`step_oriented_scene_with_capsules_3d`,
+//! `step_oriented_composites_3d`). Scene-level stepping that combines both is
+//! provided by the composite world's static-mesh extension
+//! (`oriented_composite_3d::step_oriented_scene_with_mesh_3d[_ccd]`), which
+//! reuses this module's triangle contacts, tolerances, sweep bound and sleep
+//! speed limit alongside the oriented pair solver. Triangle meshes are static
+//! and material-less; they are not integrated as dynamic bodies.
 //!
 //! # Contact pair matrix
 //!
@@ -119,6 +123,12 @@ pub use mesh::*;
 pub use mesh_contacts::*;
 pub use solver::*;
 pub use sweep::*;
+
+// Internal helpers shared with the composite-inclusive scene step that
+// combines static triangle-mesh contacts with oriented body/static contacts.
+pub(crate) use contacts::{shape_bounding_radius, shape_triangle_proximity};
+pub(crate) use mesh_contacts::shape_mesh_nearest;
+pub(crate) use sweep::swept_lower_bound;
 
 /// Maximum number of triangles in one mesh.
 pub const MAX_MESH_TRIANGLES: usize = 65_536;

@@ -183,30 +183,59 @@ Measured output (2026-12-16):
 
 - `cargo test --locked -p voxy_world -p voxy_mesher -p voxy_runtime -p voxy_render --lib`
   → world 39, mesher 19, runtime 60, render 417 passed / 76 ignored.
-- `cargo test --locked -p voxy_app --bin voxy_app` → 54 passed / 3 ignored.
+- `cargo test --locked -p voxy_app --bin voxy_app` → 56 passed / 3 ignored;
+  `-p voxy_shell --lib` → 32 passed.
 - `cargo test --locked -p voxy_render --lib metal_offscreen_draws_far_and_near_to_far_handoff`
   and `metal_offscreen_bodycam_photoreal_pass_draws_far_and_near_occludes_handoff` → ok
   (both run 64x64 and 1920x1080).
 - `cargo clippy --locked --no-deps -p voxy_world -p voxy_mesher -p voxy_runtime -p
   voxy_render -p voxy_app --all-targets -- -D warnings` → clean for all changed crates.
-  Full workspace clippy at hand-off is blocked only by concurrent external
-  `voxy_gameplay`/physics-3D edits (`physics_3d.rs`, `angular.rs`, `composite_tests.rs`,
-  `oriented_tests.rs`), outside this task's scope.
+  Full workspace clippy at task-133 hand-off had one remaining external lint in
+  concurrent physics-joints work (`crates/physics/src/oriented_joints_3d/solver.rs`),
+  outside this task's scope; re-run once the physics agents settle. The app/runtime/
+  render/shell/tools changes in this task are clippy-clean.
 - `cargo test --locked -p voxy_depgraph --offline` → all module-tree and production
   line-budget checks pass (no oversized files in this task; `far_lod.rs` + `far_lod/cache.rs`
   both under 1500 production lines).
-- `rustfmt --edition 2024 --check` on changed files → 0; `git diff --check` → 0.
+- rustfmt check on changed files → clean; `git diff --check` → 0;
+  `python3 -m unittest tools/test_qualify_window_stress.py` → 13 tests OK. Full
+  `cargo fmt --all -- --check` at task-133 hand-off had only an external physics-joints
+  test file (`crates/physics/tests/oriented_joints_3d.rs`).
+
+## Windowed 1920x1080 stress qualification (round 21)
+
+Windowed runs on this Mac's built-in 120 Hz display with `--far-lod --terrain-layers 2`
+are documented in [`window-stress.md`](../window-stress.md) with raw artifacts under
+`window-stress/feature/` and `window-stress/optimization/`:
+
+- 3-pair baseline/layered/far-lod feature run: baseline p99 8.82 ms / median max 10.30 ms;
+  layered p99 8.91 ms; far-lod p99 9.72 ms / median max 11.92 ms; mean presented FPS
+  120.0; GPU primary pass p99 5.0–5.3 ms. Strict 8.33 ms target fails on 120 Hz pacing
+  (refresh quantum 8.3333 ms; ~50% of intervals exceed 8.33 ms by quantization/jitter).
+- 5-pair before/after optimization A/B (far-lod): far-dirty revision filtering + coalesced
+  background far refresh cut median max from **32.17 ms → 10.82 ms** (−66.4%), p99 from
+  **9.37 → 8.70 ms** (−7.2%), >12 ms intervals from **48 total (median 8/run) → 1 total
+  (median 0/run; one 16.65 ms render spike)**, `far_refresh` stage max from **median
+  31.530 ms → 0.092 ms** (max across runs 31.583 → 0.094 ms). Remaining tail is
+  render/acquire/compositor, not far/terrain preparation (`terrain_window` max 0.82 ms,
+  `rebuild_poll` 0.42 ms).
 
 ## Gaps / residuals
 
-- No live windowed `--far-lod --terrain-layers` run was possible in this environment
-  (window/display and 120 Hz monitor gate not exercised); 1920x1080 evidence is the Metal
-  offscreen HDR bodycam capture test above, not a full app frame with CMOS/ISP post.
+- Live windowed `--far-lod --terrain-layers` runs are now available and archived
+  (`window-stress/feature`, `window-stress/optimization`, 9 + 10 runs at physical
+  1920×1080 on the built-in 120 Hz display). Remaining display/post gap: the terrain
+  profile measures the primary voxel pass, not a bodycam frame through CMOS/ISP post;
+  photoreal/bodycam far draws are covered by the Metal offscreen HDR tests above.
 - Far photoreal shading is the subset above, not full `voxel_photoreal.wgsl`: distant far
   terrain omits per-voxel light, ray shadows, puddles/reflections and dust, so near/far
   photoreal brightness can differ slightly at the horizon.
-- App far edit refresh uploads a full far-layer buffer replacement (CPU/cache rebuild is
-  incremental); far refresh runs synchronously on the main loop when dirty.
+- App far edit refresh runs on a coalesced background worker (`PendingFarRefresh`) and
+  only uploads the finished layer on the main loop (a full far-buffer replacement; CPU/cache
+  rebuild is incremental). Edits while a refresh runs coalesce into one follow-up; only
+  edited chunks outside the near-cutout columns trigger a refresh (neighbor-only
+  invalidations and near-cutout edits no longer cause false far rebuilds). See
+  `docs/engine-status-2026-12-12/window-stress.md` for windowed measurements.
 - Layered incremental rebuilds recompute the complete visible layered window (correct
   overhang/cave lighting) rather than only dirty columns; this is bounded by the visible
   window cap and runs on the background rebuild worker, but is more work than a

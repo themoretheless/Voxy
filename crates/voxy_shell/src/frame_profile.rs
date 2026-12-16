@@ -26,6 +26,28 @@ impl Scenario {
         }
     }
 }
+/// Far-LOD workload snapshot attached to a voxel profile report.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FarWorkload {
+    pub layers: usize,
+    pub macro_candidates: usize,
+    pub macro_chunks: usize,
+    pub quads: usize,
+    pub opaque_quads: usize,
+    pub cutout_quads: usize,
+    pub translucent_quads: usize,
+    pub elided_macro_chunks: usize,
+    pub masked_cells: usize,
+    pub source_chunks_generated: usize,
+    pub source_chunks_resident: usize,
+    pub cache_hits: usize,
+    pub cache_misses: usize,
+    pub cache_entries: usize,
+    pub cache_bytes: usize,
+    pub cache_volume_entries: usize,
+    pub cache_volume_bytes: usize,
+}
+
 /// Voxel scenario counters accumulated before and during the measured interval.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VoxelWorkload {
@@ -36,6 +58,12 @@ pub struct VoxelWorkload {
     pub partial_publications: u64,
     pub full_publications: u64,
     pub terrain_transitions: u64,
+    /// Near-window vertical chunk layers (`--terrain-layers`).
+    pub near_layers: i32,
+    /// Total greedy quads resident in derived near chunks.
+    pub near_quads: usize,
+    /// Far-LOD workload from the resident far layer, when `--far-lod` is enabled.
+    pub far_lod: Option<FarWorkload>,
 }
 
 #[derive(Debug)]
@@ -276,11 +304,11 @@ impl Profile {
             )?;
         }
         gpu_csv.flush()?;
-        let gpu_stats: Vec<_> = (0..3).map(|i| { let mut values:Vec<_>=self.gpu_samples.iter().filter_map(|s|s[i]).collect(); values.sort_by(f64::total_cmp); if values.is_empty() { serde_json::Value::Null } else {serde_json::json!({"p50_ms":percentile(&values,0.5),"p95_ms":percentile(&values,0.95),"p99_ms":percentile(&values,0.99)})} }).collect();
+        let gpu_stats: Vec<_> = (0..3).map(|i| { let mut values:Vec<_>=self.gpu_samples.iter().filter_map(|s|s[i]).collect(); values.sort_by(f64::total_cmp); if values.is_empty() { serde_json::Value::Null } else {serde_json::json!({"samples":values.len(),"p50_ms":percentile(&values,0.5),"p95_ms":percentile(&values,0.95),"p99_ms":percentile(&values,0.99),"max_ms":values.last()})} }).collect();
         let cpu_stats: std::collections::BTreeMap<_,_> = self.cpu_stages.iter().map(|(name, samples)| {
             let mut values = samples.clone();
             values.sort_by(f64::total_cmp);
-            (*name, serde_json::json!({"p50_ms":percentile(&values,0.5),"p95_ms":percentile(&values,0.95),"p99_ms":percentile(&values,0.99)}))
+            (*name, serde_json::json!({"samples":values.len(),"p50_ms":percentile(&values,0.5),"p95_ms":percentile(&values,0.95),"p99_ms":percentile(&values,0.99),"max_ms":values.last()}))
         }).collect();
         let mut report = serde_json::json!({
             "scenario": self.scenario.name(),
@@ -358,6 +386,27 @@ impl Profile {
                 "partial_publications": workload.partial_publications,
                 "full_publications": workload.full_publications,
                 "terrain_transitions": workload.terrain_transitions,
+                "near_layers": workload.near_layers,
+                "near_quads": workload.near_quads,
+                "far_lod": workload.far_lod.map(|far| serde_json::json!({
+                    "layers": far.layers,
+                    "macro_candidates": far.macro_candidates,
+                    "macro_chunks": far.macro_chunks,
+                    "quads": far.quads,
+                    "opaque_quads": far.opaque_quads,
+                    "cutout_quads": far.cutout_quads,
+                    "translucent_quads": far.translucent_quads,
+                    "elided_macro_chunks": far.elided_macro_chunks,
+                    "masked_cells": far.masked_cells,
+                    "source_chunks_generated": far.source_chunks_generated,
+                    "source_chunks_resident": far.source_chunks_resident,
+                    "cache_hits": far.cache_hits,
+                    "cache_misses": far.cache_misses,
+                    "cache_entries": far.cache_entries,
+                    "cache_bytes": far.cache_bytes,
+                    "cache_volume_entries": far.cache_volume_entries,
+                    "cache_volume_bytes": far.cache_volume_bytes,
+                })),
             });
         }
         std::fs::write(
@@ -511,6 +560,7 @@ mod tests {
                 partial_publications: 2,
                 full_publications: 1,
                 terrain_transitions: 2,
+                ..Default::default()
             },
         )
         .unwrap();

@@ -625,7 +625,7 @@ impl World {
         Ok(world)
     }
 
-    fn part_pose(&self, index: usize) -> ([f64; 3], [f64; 4]) {
+    pub(super) fn part_pose(&self, index: usize) -> ([f64; 3], [f64; 4]) {
         let part = self.parts[index];
         let motion = self.motions[part.owner];
         let center = add(

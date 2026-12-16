@@ -308,8 +308,8 @@ fn capsule_angular_commands_use_solid_capsule_inertia() {
 #[test]
 #[allow(clippy::too_many_lines)]
 fn capsule_angular_commands_reject_static_unknown_and_mixed_shapes() {
-    // A static triangle mesh makes the scene legacy-only: capsules, boxes and
-    // composites stay translation-only there.
+    // An unconvertible (degenerate) triangle mesh keeps the scene legacy-only:
+    // capsules, boxes and composites stay translation-only there.
     let mut scene = SceneGraph::new(5);
     let _ground = floor(&mut scene);
     let capsule = capsule_at(
@@ -328,7 +328,7 @@ fn capsule_angular_commands_reject_static_unknown_and_mixed_shapes() {
         .insert_component(
             _mesh,
             crate::TriangleMesh3D {
-                triangles: vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]],
+                triangles: vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]]],
             },
         )
         .unwrap();
@@ -859,7 +859,7 @@ fn checkpoint_v5_roundtrip_legacy_tamper_and_continuation() {
         );
     }
     let mut future = wire.clone();
-    future["version"] = 7.into();
+    future["version"] = 8.into();
     assert!(
         restored_v4
             .restore(&serde_json::from_value(future).unwrap(), resolve)
@@ -1405,17 +1405,20 @@ fn capsule_scene_is_deterministic() {
 }
 
 #[test]
-fn tilted_capsule_in_triangle_mixed_scene_is_conservative() {
-    // A static triangle mesh makes the scene legacy-only: a tilted capsule is
-    // represented by its conservative vertical bounding capsule and angular
-    // commands are unavailable.
-    let mut scene = SceneGraph::new(2);
-    let mesh = scene.spawn(None, body_transform_3d([0.0; 3])).unwrap();
+fn tilted_capsule_in_unconvertible_mesh_mixed_scene_is_conservative() {
+    // A degenerate (unconvertible) triangle mesh keeps the scene legacy-only: a
+    // tilted capsule is represented by its conservative vertical bounding
+    // capsule and angular commands are unavailable.
+    let mut scene = SceneGraph::new(3);
+    let _ground = floor(&mut scene);
+    let mesh = scene
+        .spawn(None, body_transform_3d([100.0, 0.0, 0.0]))
+        .unwrap();
     scene
         .insert_component(
             mesh,
             crate::TriangleMesh3D {
-                triangles: vec![[[-8.0, 0.0, -8.0], [8.0, 0.0, -8.0], [-8.0, 0.0, 8.0]]],
+                triangles: vec![[[-8.0, 0.0, -8.0], [0.0, 0.0, -8.0], [8.0, 0.0, -8.0]]],
             },
         )
         .unwrap();

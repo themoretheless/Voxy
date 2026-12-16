@@ -61,7 +61,7 @@ fn normalize3(vector: [f64; 3]) -> Option<[f64; 3]> {
 /// part's support radius on `n` grows at rate at most
 /// `|omega| * rotation_radius`. The closing rate used below is the sum.
 #[allow(clippy::too_many_arguments)]
-fn swept_lower_bound(
+pub(crate) fn swept_lower_bound(
     shape: CompositeWorldShape,
     center: [f64; 3],
     com_velocity: [f64; 3],

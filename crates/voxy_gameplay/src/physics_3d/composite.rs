@@ -1,9 +1,11 @@
 //! Oriented rigid-composite scene integration.
 //!
 //! A dynamic [`RigidComposite3D`] is a rigid assembly of local boxes sharing
-//! one root transform. In oriented-capable scenes (no triangle meshes or
-//! joints) it is integrated by
-//! [`physics::oriented_composite_3d::step_oriented_composites_3d_ccd`]:
+//! one root transform. In oriented-capable scenes (no joints, and no triangle
+//! mesh or a representable one) it is integrated by
+//! [`physics::oriented_composite_3d::step_oriented_composites_3d_ccd`] or, when
+//! a static triangle mesh is present,
+//! [`physics::oriented_composite_3d::step_oriented_scene_with_mesh_3d_ccd`]:
 //! composites, single boxes, capsules and spheres share one scene world with
 //! exact composite-vs-box/capsule/sphere/composite/static contacts, mass
 //! properties about the centre of mass (parallel-axis inertia, full 3x3
@@ -15,14 +17,15 @@
 //! existing query paths see exact part OBBs) that mirror the composite body
 //! state: every part shares the body orientation, angular velocity, centre-of-
 //! mass velocity and sleeping flag, and its centre is
-//! `root + R * local_offset`. Legacy mixed scenes (triangle meshes or joints)
-//! keep identity composites on the historical compound path; rotated dynamic
-//! composites are rejected there because that solver cannot rotate a compound.
+//! `root + R * local_offset`. Legacy mixed scenes (joints, or a triangle mesh
+//! that cannot form a valid bounded mesh) keep identity composites on the
+//! historical compound path; rotated dynamic composites are rejected there
+//! because that solver cannot rotate a compound.
 use super::*;
 use physics::oriented_3d::quat_rotate;
 use physics::oriented_composite_3d::{
     CompositeBodies3D, CompositePart, CompositeStatics3D, OrientedCompositeBody3D,
-    step_oriented_composites_3d_ccd,
+    step_oriented_composites_3d_ccd, step_oriented_scene_with_mesh_3d_ccd,
 };
 
 impl CompositeGroup {
@@ -339,10 +342,72 @@ impl Scene3dPhysics {
             .any(|group| group.has_orientation(&self.bodies))
         {
             return Err(
-                "rotated 3D rigid composites require an oriented scene (no triangle meshes or joints)"
+                "rotated 3D rigid composites require an oriented scene (no joints and a representable triangle mesh)"
                     .into(),
             );
         }
+        Ok(())
+    }
+
+    /// Advances the scene along a static oriented triangle mesh: composites,
+    /// single boxes, capsules and spheres resolve exact triangle contacts and
+    /// conservative mesh CCD together with their oriented pair contacts against
+    /// the scene's static composites/boxes/capsules/spheres, then publishes
+    /// root poses and part states.
+    pub(super) fn step_oriented_mesh(
+        &mut self,
+        scene: &mut SceneGraph,
+        gravity: [f64; 3],
+        dt: f64,
+        iterations: usize,
+    ) -> Result<(), GameplayError> {
+        let mut composites = Vec::with_capacity(self.groups.len());
+        for group in &self.groups {
+            composites.push(group.oriented_body(&self.bodies)?);
+        }
+        let singles = self.single_boxes();
+        let mut boxes: Vec<ObbBody3D> = self.bodies[..singles]
+            .iter()
+            .map(|entry| entry.body)
+            .collect();
+        let mut spheres: Vec<SphereBody3D> = self.spheres.iter().map(|entry| entry.body).collect();
+        let mut capsules: Vec<OrientedCapsuleBody3D> =
+            self.capsules.iter().map(|entry| entry.body).collect();
+        for capsule in &mut capsules {
+            if !capsule.sync_orientation_from_axis() {
+                return Err("invalid 3D capsule state".into());
+            }
+        }
+        let statics = CompositeStatics3D {
+            composites: &[],
+            obbs: &self.statics,
+            capsules: &self.capsule_statics,
+            spheres: &self.sphere_statics,
+        };
+        {
+            let mesh = self
+                .oriented_mesh
+                .as_ref()
+                .ok_or("missing oriented triangle mesh")?;
+            let mut packed = CompositeBodies3D {
+                composites: &mut composites,
+                obbs: &mut boxes,
+                capsules: &mut capsules,
+                spheres: &mut spheres,
+            };
+            step_oriented_scene_with_mesh_3d_ccd(
+                &mut packed,
+                &statics,
+                mesh,
+                gravity,
+                dt,
+                iterations,
+            )
+            .map_err(|error| error.to_string())?;
+        }
+        self.publish_oriented(scene, boxes, spheres, capsules, composites)?;
+        self.oriented_ever = true;
+        self.mesh_oriented_ever = true;
         Ok(())
     }
 

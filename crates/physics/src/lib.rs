@@ -31,6 +31,7 @@ pub mod oriented_2d;
 pub mod oriented_3d;
 pub mod oriented_capsule_3d;
 pub mod oriented_composite_3d;
+pub mod oriented_joints_3d;
 pub mod oriented_triangle_3d;
 pub mod planar;
 #[doc(hidden)]

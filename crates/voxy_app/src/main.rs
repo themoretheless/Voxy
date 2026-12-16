@@ -89,6 +89,7 @@ struct VoxyApp {
     far_lod_source: Option<Arc<voxy_runtime::BootstrapTerrainSource>>,
     terrain_source: Option<Arc<voxy_runtime::BootstrapTerrainSource>>,
     pending_terrain: Option<terrain_window::PendingTerrain>,
+    pending_far_refresh: Option<terrain_window::PendingFarRefresh>,
     terrain_center: ChunkPos,
     terrain_archive: Option<Arc<voxy_runtime::TerrainArchive>>,
     archived_terrain: usize,
@@ -719,7 +720,10 @@ impl ApplicationHandler for VoxyApp {
                 self.advance_animation(event_loop);
                 let simulation_time = profile_started.elapsed();
                 let preparation_started = Instant::now();
+                let rebuild_started = Instant::now();
                 self.poll_rebuild(event_loop);
+                let profile_rebuild = rebuild_started.elapsed();
+                let terrain_started = Instant::now();
                 if let Err(error) = self.follow_terrain_window() {
                     eprintln!("Voxy terrain window rejected: {error}");
                     if self.profile.is_some() {
@@ -729,19 +733,26 @@ impl ApplicationHandler for VoxyApp {
                     }
                     self.terrain_source = None;
                 }
+                let profile_terrain = terrain_started.elapsed();
+                let far_started = Instant::now();
                 if let Err(error) = self.refresh_far_lod_after_edits() {
                     eprintln!("Voxy far LOD edit refresh failed: {error}");
                     self.startup_failure = Some(error);
                     event_loop.exit();
                     return;
                 }
+                let profile_far = far_started.elapsed();
                 let mut profile_preparation = Duration::ZERO;
                 let mut profile_render = Duration::ZERO;
+                let mut profile_vegetation = Duration::ZERO;
                 let mut vegetation_edited = false;
                 if let Some(renderer) = &mut self.renderer {
                     if let (Some(plants), Some(world)) = (&mut self.native_plants, &mut self.world)
                     {
-                        match plants.sync(world, renderer) {
+                        let vegetation_started = Instant::now();
+                        let sync = plants.sync(world, renderer);
+                        profile_vegetation = vegetation_started.elapsed();
+                        match sync {
                             Ok(Some(receipt)) => {
                                 self.dirty_chunks
                                     .extend(invalidated_derived_chunks(&receipt));
@@ -992,6 +1003,10 @@ impl ApplicationHandler for VoxyApp {
                     profile.cpu_stage(Instant::now(), "water", self.profile_water);
                     profile.cpu_stage(Instant::now(), "actor_animation", self.profile_animation);
                     profile.cpu_stage(Instant::now(), "pose_publication", self.profile_pose);
+                    profile.cpu_stage(Instant::now(), "rebuild_poll", profile_rebuild);
+                    profile.cpu_stage(Instant::now(), "terrain_window", profile_terrain);
+                    profile.cpu_stage(Instant::now(), "far_refresh", profile_far);
+                    profile.cpu_stage(Instant::now(), "vegetation_sync", profile_vegetation);
                     if let Some((pose, writes)) = self
                         .renderer
                         .as_mut()
@@ -1057,6 +1072,33 @@ impl ApplicationHandler for VoxyApp {
                             partial_publications: self.profile_partial_publications,
                             full_publications: self.profile_full_publications,
                             terrain_transitions: self.profile_terrain_transitions,
+                            near_layers: self.terrain_layers,
+                            near_quads: self
+                                .derived_chunks
+                                .values()
+                                .map(|chunk| chunk.mesh.quad_count())
+                                .sum(),
+                            far_lod: self.far_lod_metrics.map(|metrics| {
+                                frame_profile::FarWorkload {
+                                    layers: metrics.layers,
+                                    macro_candidates: metrics.macro_candidates,
+                                    macro_chunks: metrics.macro_chunks,
+                                    quads: metrics.quads,
+                                    opaque_quads: metrics.opaque_quads,
+                                    cutout_quads: metrics.cutout_quads,
+                                    translucent_quads: metrics.translucent_quads,
+                                    elided_macro_chunks: metrics.elided_macro_chunks,
+                                    masked_cells: metrics.masked_cells,
+                                    source_chunks_generated: metrics.source_chunks_generated,
+                                    source_chunks_resident: metrics.source_chunks_resident,
+                                    cache_hits: metrics.cache_hits,
+                                    cache_misses: metrics.cache_misses,
+                                    cache_entries: metrics.cache_entries,
+                                    cache_bytes: metrics.cache_bytes,
+                                    cache_volume_entries: metrics.cache_volume_entries,
+                                    cache_volume_bytes: metrics.cache_volume_bytes,
+                                }
+                            }),
                         };
                         if let Err(error) = profile.finish_voxel(&adapter, workload) {
                             self.startup_failure = Some(error.to_string());
