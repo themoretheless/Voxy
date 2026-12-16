@@ -1,8 +1,8 @@
 {
   "passed": true,
   "host": "macOS-27.3-arm64-arm-64bit-Mach-O",
-  "editor_sha256": "a8c1b508660f8ecbec876a90157cb5bf6322ea00389b5237261f29d2b6601bc2",
-  "player_sha256": "fbca55422f2b7b80294e627b4e5dbd4f2030ddfd974e92f6f2b09902cc044534",
+  "editor_sha256": "528c4c15fa5dc966bc16656fd426d1072e3fa746d72d68690b04111534fe1c57",
+  "player_sha256": "d6dbe734d8e59167f21fe0178f27c585b32eea4024b62d5bfb6a0b364fe44159",
   "capture": false,
   "window": false,
   "benchmark": false,
@@ -204,7 +204,7 @@
       "relocated_game": {
         "executable": "Contents/MacOS/voxy_player",
         "licenses_sha256": {},
-        "player_sha256": "5ba206d527f1d46a3c58851247bc71a41615bdb554a3203d07f430f5ac2753b6"
+        "player_sha256": "1e3fc40a00b4976fc83f3a6a35e71e7771e4916bd6ea686315f5c23ef941464c"
       },
       "slot_sha256": "67964ba8ea7fbd766f0b84cd11fb61b041ab96b3d804391ec7248ea71e2a03a1",
       "ticks": 222,
@@ -406,7 +406,7 @@
       "relocated_game": {
         "executable": "Contents/MacOS/voxy_player",
         "licenses_sha256": {},
-        "player_sha256": "7639129ea226b27f38580fc901e726376e10ea1905521d09101746f024e8bb8a"
+        "player_sha256": "b14f75370485f9aa3d6bcd5eb1cf0274cf81ec7ee5aefeebde803a1e47108416"
       },
       "slot_sha256": "7db88be22b1152d3fb98f342012120d7717dc80a84a5f72c08f6cd07a2aa53c7",
       "ticks": 173,
@@ -605,7 +605,7 @@
       "relocated_game": {
         "executable": "Contents/MacOS/voxy_player",
         "licenses_sha256": {},
-        "player_sha256": "3c9bc8c022c7da3e4dcc932f2d6b49e2329aec5c132d96f2b02413ff2de1a0b2"
+        "player_sha256": "72ed4da7795d3d3823980553545c1db3c51616fa87658927c3fb275a706737de"
       },
       "slot_sha256": "7e2df596b6bb64c09de492193bb8c0e1595cf7dc09f4000fca579dc76f5e077e",
       "ticks": 111,

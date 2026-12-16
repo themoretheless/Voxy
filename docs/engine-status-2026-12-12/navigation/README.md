@@ -143,7 +143,7 @@ determinism; route semantics match the editor/native tests.
 Recorded run (`evidence/summary.json`, Chrome Canary `161.0.8219.4`, headless,
 `browser-navigation.vpak` SHA-256
 `0db450b7dbd6220c5cae20913b187e2fb0112a8843d0dc32345eef6f76340ed5`, wasm
-SHA-256 `74ecaa82e2341e5fa2eff0ae89b8b29b73858b336bded97d6f27070f812e4db0`):
+SHA-256 `1e85c7dff28e7a9482f6882a510b100e506ee41bc9923e75520e74cc91aef0b8`):
 
 - **WebGPU** (`BrowserWebGpu`) and **WebGL** (`Gl`) both passed at 119 ticks;
   `cross_backend_equal: true`.

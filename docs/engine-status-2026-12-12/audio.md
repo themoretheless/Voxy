@@ -468,11 +468,10 @@ wet падает с 0.6 до 0 при выходе из зоны, а pinna ос�
 [Edge WebGL](audio/browser-e2e/edge/webgl/test.log);
 сводные `report.json` лежат в `audio/browser-e2e/{chrome-canary,edge}/`.
 `report.json` фиксирует SHA-256 wasm/JS-пакета и фикстуры. Оба browser-E2E
-(project-audio и terrain-audio) выполнены на приватной dev-сборке
-`/tmp/audio_pkg` из текущего дерева (`wasm-bindgen-cli 0.2.127`,
-`web/build.sh`-совместимая сборка): `voxy_web_bg.wasm` `e8ff9663e46e…`,
-`voxy_web.js` `664985d45104…`; `web/pkg` в дереве не перезаписывался —
-финальная пересборка остаётся за lead.
+(project-audio и terrain-audio) перегенерированы на финальной пересборке
+`web/pkg` (`wasm-bindgen-cli 0.2.127`): `voxy_web_bg.wasm`
+`1e85c7dff28e7a94…`, 44 736 982 B; `voxy_web.js` `664985d45104…`,
+174 780 B; отчёты фиксируют этот hash.
 
 ## `qualify_desktop.py`: Doppler vs portable audio RMS
 
@@ -508,8 +507,8 @@ target/debug --output ...`, без `--window`/`--capture`):
 серия «до» — бинарники до исправления (`d6a99ece…` / `ca0ef45e…`).
 
 Повторный headless-прогон после round-27 pinna notch / elevation ITD+ILD и
-external-cache (текущие debug-бинарники `voxy_editor` `a8c1b508…`,
-`voxy_player` `fbca5542…`): `sky-relay` — 17 совпадающих состояний,
+external-cache (текущие debug-бинарники `voxy_editor` `528c4c15…`,
+`voxy_player` `d6dbe734…`): `sky-relay` — 17 совпадающих состояний,
 `river-run` — 19, `atelier` — 19, все passed; native и portable `audio_rms`
 совпадают побитово: `0.01455655763082418`, `0.00542222570282843`,
 `0.011079706477800672` (значения изменились относительно round-26 из-за
@@ -555,10 +554,9 @@ python3 tools/test_web_terrain_audio.py --pkg /tmp/audio_pkg --browser \
   `portable_play::tests`: 2/2. Полный `voxy_editor --lib`: 758 прошли, 0 упали,
   61 ignored.
 - `cargo test --locked -p voxy_native_player --lib`: 98 прошли, 8 ignored;
-  `-p voxy_player --lib`: 28; `-p voxy_web --lib`: 9; `cargo build --locked -p
-  voxy_web --target wasm32-unknown-unknown --profile dev` — успешно (приватный
-  `/tmp/audio_pkg` `e8ff9663e46e…`, `wasm-bindgen-cli 0.2.127`); `web/pkg` не
-  перезаписывался — финальная пересборка за lead.
+  `-p voxy_player --lib`: 28; `-p voxy_web --lib`: 9; `web/pkg` пересобран финально (`wasm-bindgen-cli 0.2.127`; `voxy_web_bg.wasm`
+  `1e85c7df…`, 44 736 982 B; `voxy_web.js` `664985d4…`, 174 780 B), evidence
+  перегенерированы.
 - `python3 tools/test_qualify_desktop.py` — 10/10; headless
   `tools/qualify_desktop.py` — 3/3 игры (см. выше); браузерный project-audio
   E2E `tools/test_web_audio.py` — 4/4; terrain-audio E2E

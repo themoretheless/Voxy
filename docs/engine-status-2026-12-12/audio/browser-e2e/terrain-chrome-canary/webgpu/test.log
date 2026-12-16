@@ -1,1 +1,1 @@
-{"backend":"BrowserWebGpu","ticks":130,"destroyed":91,"audio":{"frames":290400,"peak":0.37925052642822266,"rms":0.18033574549026785},"cache":{"builds":204,"entries":8,"evictions":196,"invalidations":0,"reuses":642,"revision":1}}
+{"backend":"BrowserWebGpu","ticks":130,"destroyed":91,"audio":{"frames":236800,"peak":0.37925052642822266,"rms":0.19064210269415138},"cache":{"builds":204,"entries":8,"evictions":196,"invalidations":0,"reuses":636,"revision":1}}

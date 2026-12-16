@@ -147,7 +147,7 @@ Chrome Canary 161.0.8219.4 и Edge 159.0.4402.55 в WebGPU и WebGL:
 [terrain Chrome Canary](audio/browser-e2e/terrain-chrome-canary/report.json),
 [terrain Edge](audio/browser-e2e/terrain-edge/report.json). E2E выполнен на
 приватной dev-сборке `/tmp/audio_pkg` (`voxy_web_bg.wasm`
-`e8ff9663e46e…`, `wasm-bindgen-cli 0.2.127`); отчёты фиксируют SHA-256
+`1e85c7df…`, `wasm-bindgen-cli 0.2.127`); отчёты фиксируют SHA-256
 wasm/JS; финальная пересборка `web/pkg` остаётся за lead.
 
 Границы: аудио есть только в режиме `voxel=1` (не в `terrain=1`/`gravity=1`/

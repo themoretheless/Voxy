@@ -5,7 +5,7 @@
     "version": "Edg/159.0.4402.55"
   },
   "runtime": {
-    "wasm_sha256": "e8ff9663e46ee7c288bdd5cbb8a169fb170b1d860b1ef799767345172d622a77",
+    "wasm_sha256": "1e85c7dff28e7a9482f6882a510b100e506ee41bc9923e75520e74cc91aef0b8",
     "bindings_sha256": "664985d4510474450a7d1866c234aa28cd1153b5fe99196d322da3c11f83db8a",
     "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
     "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",
@@ -23,9 +23,9 @@
         "ticks": 130,
         "destroyed": 91,
         "audio": {
-          "frames": 237600,
+          "frames": 236800,
           "peak": 0.37925052642822266,
-          "rms": 0.1908899355572508
+          "rms": 0.19064210269415138
         },
         "phases": {
           "settled": {
@@ -34,10 +34,10 @@
               "entries": 8,
               "evictions": 196,
               "invalidations": 0,
-              "reuses": 579,
+              "reuses": 576,
               "revision": 1
             },
-            "frames": 208800,
+            "frames": 208000,
             "listenerLocal": [
               0,
               0.05624999850988388,
@@ -54,8 +54,8 @@
               16
             ],
             "peak": 0.37925052642822266,
-            "rms": 0.19758758915431604,
-            "samples": 417600,
+            "rms": 0.1973455858661453,
+            "samples": 416000,
             "sources": [
               {
                 "headShadow": 0,
@@ -74,7 +74,7 @@
                 ],
                 "role": "clear-above",
                 "staticGain": 1,
-                "time": 0.3499999940395355,
+                "time": 0.3333333432674408,
                 "voxelGain": 1
               },
               {
@@ -94,7 +94,7 @@
                 ],
                 "role": "occluded-below",
                 "staticGain": 1,
-                "time": 0.3499999940395355,
+                "time": 0.3333333432674408,
                 "voxelGain": 0.015848932787775993
               },
               {
@@ -114,11 +114,11 @@
                 ],
                 "role": "rear-right-above",
                 "staticGain": 1,
-                "time": 0.3499791622161865,
+                "time": 0.3333125114440918,
                 "voxelGain": 1
               }
             ],
-            "steps": 261,
+            "steps": 260,
             "worldRevision": 1
           },
           "idle": {
@@ -127,10 +127,10 @@
               "entries": 8,
               "evictions": 196,
               "invalidations": 0,
-              "reuses": 639,
+              "reuses": 636,
               "revision": 1
             },
-            "frames": 224800,
+            "frames": 224000,
             "listenerLocal": [
               0,
               0.05624999850988388,
@@ -147,8 +147,8 @@
               16
             ],
             "peak": 0.37925052642822266,
-            "rms": 0.19318672216470315,
-            "samples": 449600,
+            "rms": 0.19294495958522176,
+            "samples": 448000,
             "sources": [
               {
                 "headShadow": 0,
@@ -167,7 +167,7 @@
                 ],
                 "role": "clear-above",
                 "staticGain": 1,
-                "time": 0.6833333373069763,
+                "time": 0.6666666865348816,
                 "voxelGain": 1
               },
               {
@@ -187,7 +187,7 @@
                 ],
                 "role": "occluded-below",
                 "staticGain": 1,
-                "time": 0.6833333373069763,
+                "time": 0.6666666865348816,
                 "voxelGain": 0.015848932787775993
               },
               {
@@ -207,11 +207,11 @@
                 ],
                 "role": "rear-right-above",
                 "staticGain": 1,
-                "time": 0.6833124756813049,
+                "time": 0.6666458249092102,
                 "voxelGain": 1
               }
             ],
-            "steps": 281,
+            "steps": 280,
             "worldRevision": 1
           },
           "moved": {
@@ -220,10 +220,10 @@
               "entries": 8,
               "evictions": 208,
               "invalidations": 0,
-              "reuses": 669,
+              "reuses": 666,
               "revision": 1
             },
-            "frames": 236000,
+            "frames": 235200,
             "listenerLocal": [
               0.02083333395421505,
               0.05624999850988388,
@@ -240,8 +240,8 @@
               16
             ],
             "peak": 0.37925052642822266,
-            "rms": 0.19041338402471455,
-            "samples": 472000,
+            "rms": 0.19016879914282311,
+            "samples": 470400,
             "sources": [
               {
                 "headShadow": 0,
@@ -260,7 +260,7 @@
                 ],
                 "role": "clear-above",
                 "staticGain": 1,
-                "time": 0.9166666865348816,
+                "time": 0.8999999761581421,
                 "voxelGain": 1
               },
               {
@@ -280,7 +280,7 @@
                 ],
                 "role": "occluded-below",
                 "staticGain": 1,
-                "time": 0.9166666865348816,
+                "time": 0.8999999761581421,
                 "voxelGain": 0.015848932787775993
               },
               {
@@ -300,11 +300,11 @@
                 ],
                 "role": "rear-right-above",
                 "staticGain": 1,
-                "time": 0.9166458249092102,
+                "time": 0.8999791741371155,
                 "voxelGain": 1
               }
             ],
-            "steps": 295,
+            "steps": 294,
             "worldRevision": 1
           },
           "edited": {
@@ -313,10 +313,10 @@
               "entries": 3,
               "evictions": 208,
               "invalidations": 8,
-              "reuses": 672,
+              "reuses": 669,
               "revision": 3
             },
-            "frames": 237600,
+            "frames": 236800,
             "listenerLocal": [
               0.02083333395421505,
               0.05624999850988388,
@@ -333,8 +333,8 @@
               16
             ],
             "peak": 0.37925052642822266,
-            "rms": 0.1908899355572508,
-            "samples": 475200,
+            "rms": 0.19064210269415138,
+            "samples": 473600,
             "sources": [
               {
                 "headShadow": 0,
@@ -353,7 +353,7 @@
                 ],
                 "role": "clear-above",
                 "staticGain": 1,
-                "time": 0.949999988079071,
+                "time": 0.9333333373069763,
                 "voxelGain": 1
               },
               {
@@ -373,7 +373,7 @@
                 ],
                 "role": "occluded-below",
                 "staticGain": 1,
-                "time": 0.949999988079071,
+                "time": 0.9333333373069763,
                 "voxelGain": 1
               },
               {
@@ -393,11 +393,11 @@
                 ],
                 "role": "rear-right-above",
                 "staticGain": 1,
-                "time": 0.9499791860580444,
+                "time": 0.9333124756813049,
                 "voxelGain": 1
               }
             ],
-            "steps": 297,
+            "steps": 296,
             "worldRevision": 3
           }
         }

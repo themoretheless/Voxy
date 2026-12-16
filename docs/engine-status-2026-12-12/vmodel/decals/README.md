@@ -126,9 +126,9 @@ done
 Build the wasm package and run all four cases headless (no main-screen
 window). The final evidence below was generated against `web/pkg` with
 `voxy_web_bg.wasm` SHA-256
-`74ecaa82e2341e5fa2eff0ae89b8b29b73858b336bded97d6f27070f812e4db0` and
+`1e85c7dff28e7a9482f6882a510b100e506ee41bc9923e75520e74cc91aef0b8` and
 `voxy_web.js` SHA-256
-`0a3c3d86c6ab069a37a9e56a5530094a550165b58a082febbe2d8c24ee3d590c`:
+`664985d4510474450a7d1866c234aa28cd1153b5fe99196d322da3c11f83db8a`:
 
 ```sh
 VOXY_WEB_PROFILE=dev VOXY_WASM_BINDGEN=/tmp/voxy-wasm-bindgen-0.2.127/bin/wasm-bindgen web/build.sh

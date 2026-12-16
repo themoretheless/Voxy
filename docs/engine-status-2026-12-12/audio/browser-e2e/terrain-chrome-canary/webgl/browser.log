@@ -1,21 +1,13 @@
-[1216/193339.023604:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
-[1216/193339.023978:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
-[80338:5831965:1216/193339.102890:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[1216/195038.459008:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[1216/195038.459284:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[97224:6001568:1216/195038.505302:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
 
-DevTools listening on ws://127.0.0.1:53058/devtools/browser/f1f8804c-3ec4-4660-a81b-69ebdc667117
+DevTools listening on ws://127.0.0.1:59786/devtools/browser/c902b773-e10a-440a-953a-9cd744d9e3ad
 Trying to load the allocator multiple times. This is *not* supported.
-[80396:5832469:1216/193341.175300:ERROR:sandbox/mac/system_services.cc:31] SetApplicationIsDaemon: Error Domain=NSOSStatusErrorDomain Code=-50 "paramErr: error in user parameter list" (-50)
-[80338:5831975:1216/193341.902711:ERROR:base/process/process_mac.cc:45] task_policy_set TASK_CATEGORY_POLICY: (os/kern) invalid argument (4)
-[80338:5831975:1216/193341.903036:ERROR:base/process/process_mac.cc:90] task_policy_set TASK_SUPPRESSION_POLICY: (os/kern) invalid argument (4)
-[80345:5831977:1216/193342.012024:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
-[80345:5831977:1216/193342.012312:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
-[80345:5831977:1216/193342.012325:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
-[80345:5831977:1216/193342.012340:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
-[80345:5831977:1216/193342.012457:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
-[80345:5831977:1216/193342.012468:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
-[80345:5831977:1216/193342.012481:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
-[80345:5831977:1216/193342.012496:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
-[80345:5831977:1216/193342.012794:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
-[80345:5831977:1216/193342.012811:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
-[80345:5831977:1216/193342.012828:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
-[80345:5831977:1216/193342.012905:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
+[97244:6001872:1216/195039.787991:ERROR:sandbox/mac/system_services.cc:31] SetApplicationIsDaemon: Error Domain=NSOSStatusErrorDomain Code=-50 "paramErr: error in user parameter list" (-50)
+[97224:6001574:1216/195040.203415:ERROR:base/process/process_mac.cc:45] task_policy_set TASK_CATEGORY_POLICY: (os/kern) invalid argument (4)
+[97224:6001574:1216/195040.203457:ERROR:base/process/process_mac.cc:90] task_policy_set TASK_SUPPRESSION_POLICY: (os/kern) invalid argument (4)
+[97230:6001577:1216/195040.338379:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
+[97230:6001577:1216/195040.338576:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
+[97230:6001577:1216/195040.338590:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
+[97230:6001577:1216/195040.338599:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
