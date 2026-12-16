@@ -59,8 +59,15 @@ impl SceneDynamics<'_> {
         if !delta.is_finite() || delta <= 0. {
             return Err("invalid scene dynamics timestep".into());
         }
-        // Sprite updates touch component revisions but do not move geometry.
+        // Capture the platform receipt before streaming toggles activity: the
+        // kinematic phase already recorded this token and streaming changes no
+        // transforms, so adoption below must still see the same token.
         let before = scene.change_token();
+        // Distance-driven group streaming runs before this tick's derived work;
+        // newly admitted or released nodes are visible to animation, particles
+        // and physics below.
+        crate::scene_streaming::step(scene)?;
+        // Sprite updates touch component revisions but do not move geometry.
         if let Some(animation) = self.animation {
             animation.step(scene, delta)?;
             for event in animation.take_events() {

@@ -41,6 +41,7 @@ mod scene_resources;
 pub use scene_resources::{
     SceneClips, SceneFonts, load_scene_clips, load_scene_fonts, load_scene_liquid, scene_font_ids,
 };
+mod scene_streaming;
 mod scene_switch;
 mod scene_voxels;
 mod staged_tick;
@@ -143,7 +144,10 @@ pub use navigation::{
     SceneNavigationGrid, SceneNavigationSettings, prepare_npc_routes,
     prepare_npc_routes_with_resolver, step_navigation_followers,
 };
-pub use particles_3d::{Particle3D, ParticleEmitter3D, ParticleShape3D, ParticleSystem};
+pub use particles_3d::{
+    Particle3D, ParticleEmitter3D, ParticleFieldShape3D, ParticleModule3D, ParticleShape3D,
+    ParticleSystem,
+};
 pub use physics_2d::{
     Cast2dHit, Overlap2dHit, Ray2dTarget, Raycast2dHit, RigidBody2D, Scene2dBodyCheckpoint,
     Scene2dPhysics, Scene2dPhysicsCheckpoint, StaticBody2D, body_transform_2d,
@@ -162,6 +166,9 @@ pub use scene_2d::{
     Scene2dAnimation, Scene2dAnimationCheckpoint, Scene2dOptions, Scene2dSnapshot, Sprite2D,
     SpriteAnimation2D, SpriteFrame2D, SpriteQuad, Tile2D, TileMap2D, extract_scene_2d,
     sprite_transform_2d,
+};
+pub use scene_streaming::{
+    MAX_STREAM_DISTANCE, MAX_STREAM_GROUPS, MAX_STREAM_ZONES, SceneStreamViewer, SceneStreamZone,
 };
 pub use scene_switch::{SCENE_SWITCH_ACTION, SceneGroup, SceneSwitch};
 pub use scene_voxels::{SceneVoxels, VOXEL_EDIT_ACTION, VoxelCell, VoxelEdit, VoxelEditResult};
@@ -440,6 +447,8 @@ pub fn register_routes_and_triggers(registry: &mut ComponentRegistry) -> Result<
 pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(), DocumentError> {
     registry.register::<SceneGroup>("game.group.v1")?;
     registry.register::<SceneSwitch>("game.switch.v1")?;
+    registry.register::<SceneStreamViewer>("game.scene-stream-viewer.v1")?;
+    registry.register::<SceneStreamZone>("game.scene-stream-zone.v1")?;
     registry.register::<AudioBus>("game.audio-bus.v1")?;
     registry.register::<AudioListener>("game.audio-listener.v1")?;
     registry.register::<AudioSource>("game.audio-source.v1")?;
@@ -707,6 +716,13 @@ fn validate_common_game_descriptors(
 ) -> Result<(), GameplayError> {
     scene_voxels::validate(scene, capacity)?;
     scene_switch::validate(scene)?;
+    scene_streaming::validate(scene)?;
+    if scene
+        .components::<ParticleEmitter3D>()
+        .any(|(_, emitter)| !emitter.valid())
+    {
+        return Err("invalid game.particle-emitter-3d.v1 descriptor".into());
+    }
     if scene
         .components::<Decal3D>()
         .any(|(_, decal)| !decal.valid())

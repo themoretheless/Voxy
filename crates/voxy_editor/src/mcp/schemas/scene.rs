@@ -2,9 +2,9 @@ use super::{SchemaEntry, entry};
 use crate::ModelAnimationGraph;
 use voxy_animation::{StateDocument, StateMachineDocument};
 use voxy_gameplay::{
-    ActiveCamera, Decal3D, NavLinkElement, ParticleEmitter3D, SceneGroup, SceneSwitch,
-    SecondaryCamera, Sprite2D, SpriteAnimation2D, SpriteFrame2D, Tile2D, TileMap2D, TriggerDecal3D,
-    VoxelCell, VoxelEdit,
+    ActiveCamera, Decal3D, NavLinkElement, ParticleEmitter3D, SceneGroup, SceneStreamViewer,
+    SceneStreamZone, SceneSwitch, SecondaryCamera, Sprite2D, SpriteAnimation2D, SpriteFrame2D,
+    Tile2D, TileMap2D, TriggerDecal3D, VoxelCell, VoxelEdit,
 };
 
 pub(super) fn entries() -> Vec<SchemaEntry> {
@@ -54,6 +54,22 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
             },
         ),
         entry(
+            "game.scene-stream-viewer.v1",
+            "gameplay",
+            "Marker on the scene node whose world position drives streamed groups.",
+            &SceneStreamViewer,
+        ),
+        entry(
+            "game.scene-stream-zone.v1",
+            "gameplay",
+            "Radius around this node that loads a scene group within load_distance and releases it beyond unload_distance.",
+            &SceneStreamZone {
+                group: "detail".into(),
+                load_distance: 16.,
+                unload_distance: 24.,
+            },
+        ),
+        entry(
             "game.voxel-cell.v1",
             "voxel",
             "Editable cell marker on a world-aligned block.",
@@ -98,13 +114,13 @@ fn effects() -> Vec<SchemaEntry> {
         entry(
             "game.particle-emitter-3d.v1",
             "effects",
-            "Particle source with rate, lifetime, shape and color.",
+            "Particle source with rate, lifetime, shape, color and optional force-field/collider modules.",
             &ParticleEmitter3D {
                 rate: 8.,
                 lifetime: 1.,
                 speed: 1.,
                 spread: 0.1,
-                gravity: 0.,
+                gravity: -9.81,
                 color: [1.; 4],
                 size: 0.1,
                 color_end: None,
@@ -117,6 +133,31 @@ fn effects() -> Vec<SchemaEntry> {
                 damping: 0.,
                 color_jitter: 0.,
                 size_jitter: 0.,
+                modules: vec![
+                    voxy_gameplay::ParticleModule3D::ForceField {
+                        shape: voxy_gameplay::ParticleFieldShape3D::Sphere { radius: 1. },
+                        offset: [0.; 3],
+                        strength_inside: 1.,
+                        strength_outside: 0.,
+                        falloff_start: 0.,
+                        falloff_end: 1.,
+                        directed: 1.,
+                        vortex: 0.,
+                        repulsive: 0.,
+                        fixed: [0.; 3],
+                        energy_conservation: 1.,
+                    },
+                    voxy_gameplay::ParticleModule3D::Collider {
+                        shape: voxy_gameplay::ParticleFieldShape3D::Box {
+                            half_extents: [1.; 3],
+                        },
+                        offset: [0.; 3],
+                        hollow: false,
+                        kill: false,
+                        restitution: 0.5,
+                        friction: 0.1,
+                    },
+                ],
             },
         ),
         entry(
