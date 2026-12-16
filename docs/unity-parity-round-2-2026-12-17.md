@@ -111,3 +111,10 @@ UI-текстурный кэш и его бюджеты; правила скры
 - MCP-каталог расширен с 86 до 90 схем (3 localization + 1 video);
   `docs/voxy-mcp.md` и счётчики в `tools/test_voxy_mcp.py` /
   `tools/test_author_routes.py` / `mcp/mod.rs` обновлены.
+- Финальный чистый worktree: `cargo fmt --all -- --check`, `cargo clippy
+  --locked --workspace --all-targets -- -D warnings`, depgraph source-budget,
+  `tools/check_engine_boundaries.py` — OK; `cargo test --locked --workspace
+  --lib --bins --tests` — **6922 passed, 0 failed, 432 ignored**.
+  `server_auth` — отдельный прогон 27/27 (3 раза подряд); в общем параллельном
+  прогоне один раз наблюдался timing-flaky `scoped_unkeyed_…_epoch_contract`
+  (в изолированном и повторном полном прогоне проходит).
