@@ -104,3 +104,10 @@ death-правила.
 - `cargo test -p voxy_native_player --lib ui_` — 7 passed / 1 ignored;
   частицы редактора и нативного плеера проверены отдельными тестами.
 - `cargo check -p voxy_web --target wasm32-unknown-unknown --lib --tests` — OK.
+- Финальный чистый worktree: `cargo fmt --all -- --check`, `cargo clippy
+  --locked --workspace --all-targets -- -D warnings`, depgraph source-budget и
+  `tools/check_engine_boundaries.py` — OK; `cargo test --locked --workspace
+  --lib --bins --tests` — **6876 passed, 0 failed, 432 ignored**. Крупные файлы
+  разбиты на подмодули, чтобы уложиться в лимит 1500 production-строк:
+  `particles_3d/helpers.rs`, `audio_scene/components.rs`,
+  `voxy_audio/src/voice_filters.rs`.
