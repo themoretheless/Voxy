@@ -16,7 +16,7 @@ use std::{
 type BuildResult<T> = Result<T, String>;
 const LOG_BYTES: usize = 32 * 1024;
 const MAX_MESSAGE: usize = 256 * 1024;
-const CANCELLED: &str = "Build cancelled.";
+pub(super) const CANCELLED: &str = "Build cancelled.";
 
 #[derive(Default, Clone)]
 struct Output(Arc<Mutex<String>>);
@@ -46,22 +46,39 @@ pub(super) struct Build {
     cancelled: Arc<AtomicBool>,
     output: Output,
     task: JoinHandle<BuildResult<PathBuf>>,
+    debug: bool,
 }
 
 impl Build {
     pub(super) fn start(revision: Revision, offline: bool) -> BuildResult<Self> {
+        Self::start_profile(revision, offline, false)
+    }
+
+    /// Builds the debug profile (`target/debug/host-game`) with debug symbols
+    /// for the source-line debugger. Release and debug artifacts use distinct
+    /// Cargo profile directories and never overwrite each other.
+    pub(super) fn start_debug(revision: Revision, offline: bool) -> BuildResult<Self> {
+        Self::start_profile(revision, offline, true)
+    }
+
+    fn start_profile(revision: Revision, offline: bool, debug: bool) -> BuildResult<Self> {
         let output = Output::default();
         let cancelled = Arc::new(AtomicBool::new(false));
         let (stop, log) = (cancelled.clone(), output.clone());
         let task = thread::Builder::new()
             .name("voxy-rust-game-build".into())
-            .spawn(move || compile(&revision, offline, &stop, &log))
+            .spawn(move || compile(&revision, offline, debug, &stop, &log))
             .map_err(|e| e.to_string())?;
         Ok(Self {
             cancelled,
             output,
             task,
+            debug,
         })
+    }
+
+    pub(super) fn is_debug(&self) -> bool {
+        self.debug
     }
 
     pub(super) fn cancel(&self) {
@@ -135,6 +152,7 @@ fn diagnostics(mut reader: impl Read, output: &Output) -> BuildResult<()> {
 fn compile(
     revision: &Revision,
     offline: bool,
+    debug: bool,
     stop: &AtomicBool,
     log: &Output,
 ) -> BuildResult<PathBuf> {
@@ -142,26 +160,7 @@ fn compile(
     if stop.load(Ordering::Acquire) {
         return Err(CANCELLED.into());
     }
-    let mut command = Command::new("cargo");
-    command
-        .current_dir(&revision.root)
-        .args([
-            "build",
-            "--locked",
-            "--release",
-            "--bin",
-            "host-game",
-            "--message-format=json-render-diagnostics",
-            "--color",
-            "never",
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env_remove("VOXY_EDITOR_LIVE_DIR");
-    if offline {
-        command.arg("--offline");
-    }
+    let mut command = build_command(&revision.root, offline, debug);
     let mut child = command
         .spawn()
         .map_err(|e| format!("Cannot start Cargo. Check the Rust installation and PATH. {e}"))?;
@@ -199,6 +198,33 @@ fn compile(
     Ok(program)
 }
 
+fn build_command(root: &std::path::Path, offline: bool, debug: bool) -> Command {
+    let mut command = Command::new("cargo");
+    command.current_dir(root).args([
+        "build",
+        "--locked",
+        "--bin",
+        "host-game",
+        "--message-format=json-render-diagnostics",
+        "--color",
+        "never",
+    ]);
+    if debug {
+        command.args(["--profile", "dev"]);
+    } else {
+        command.arg("--release");
+    }
+    command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env_remove("VOXY_EDITOR_LIVE_DIR");
+    if offline {
+        command.arg("--offline");
+    }
+    command
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,5 +251,31 @@ mod tests {
         assert!(artifact(record.repeat(2).as_bytes()).is_err());
         assert!(artifact(record.replace("host-game", "another").as_bytes()).is_err());
         assert!(artifact(b"{}".as_slice()).is_err());
+    }
+
+    #[test]
+    fn debug_build_uses_dev_profile_and_keeps_release_args() {
+        let root = std::env::temp_dir();
+        let args = |command: &Command| -> Vec<String> {
+            command
+                .get_args()
+                .map(|argument| argument.to_string_lossy().into_owned())
+                .collect()
+        };
+        let debug = build_command(&root, true, true);
+        let debug_args = args(&debug);
+        assert!(debug_args.iter().any(|arg| arg == "--profile"));
+        assert!(debug_args.iter().any(|arg| arg == "dev"));
+        assert!(debug_args.iter().any(|arg| arg == "--offline"));
+        assert!(debug_args.iter().any(|arg| arg == "--locked"));
+        assert!(debug_args.iter().any(|arg| arg == "host-game"));
+        assert!(!debug_args.iter().any(|arg| arg == "--release"));
+        assert_eq!(debug.get_current_dir(), Some(root.as_path()));
+
+        let release = build_command(&root, false, false);
+        let release_args = args(&release);
+        assert!(release_args.iter().any(|arg| arg == "--release"));
+        assert!(!release_args.iter().any(|arg| arg == "--profile"));
+        assert!(!release_args.iter().any(|arg| arg == "--offline"));
     }
 }

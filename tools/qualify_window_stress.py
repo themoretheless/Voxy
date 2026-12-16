@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Windowed 1920x1080 frame-budget stress qualification for voxy_app far LOD.
 
-Runs the release app in profile mode (`--profile CSV --profile-scenario terrain
+Runs the release app in profile mode (`--profile CSV --profile-scenario terrain|far-edit
 --stream-terrain`) in alternating baseline / far-lod+layered arms, parses the frame
 profile JSON + CSV + GPU CSV, and reports presented-interval percentiles, strict
 8.33 ms / 120 Hz budget misses, CPU preparation stages, GPU pass timings and near/far
@@ -12,6 +12,8 @@ Examples:
   tools/qualify_window_stress.py --output docs/engine-status-2026-12-12/window-stress --pairs 3
   tools/qualify_window_stress.py --clean --pairs 1            # drop stale runs/summary first
   tools/qualify_window_stress.py --arms baseline,layered,far-lod --pairs 2
+  tools/qualify_window_stress.py --profile-scenario far-edit --arms far-sync,far-async --pairs 5
+  tools/qualify_window_stress.py --profile-scenario far-edit --arms far-lod,bodycam --pairs 3
   tools/qualify_window_stress.py --compare-before before/summary.json --compare-after after/summary.json
 """
 import argparse
@@ -39,7 +41,31 @@ ARM_ARGS = {
     "baseline": ["--stream-terrain", "--terrain-layers", "1"],
     "layered": ["--stream-terrain", "--terrain-layers", "2"],
     "far-lod": ["--stream-terrain", "--far-lod", "--terrain-layers", "2"],
+    "far-async": ["--stream-terrain", "--far-lod", "--terrain-layers", "2"],
+    "far-sync": [
+        "--stream-terrain",
+        "--far-lod",
+        "--terrain-layers",
+        "2",
+        "--far-refresh-sync",
+    ],
+    "bodycam": ["--stream-terrain", "--far-lod", "--terrain-layers", "2", "--bodycam"],
 }
+
+
+def validate_arm_scenario(arms, profile_scenario):
+    """Reject arm/scenario combinations that cannot produce a valid profile.
+
+    The bodycam/photoreal arm needs the deterministic `far-edit` scenario: a
+    `--profile-scenario terrain --bodycam` run does not cross chunk boundaries
+    (profile walking follows the primary camera basis, not the bodycam rig) and
+    the app rejects terrain profiles with fewer than two window transitions.
+    """
+    if "bodycam" in arms and profile_scenario != "far-edit":
+        raise ValueError(
+            "bodycam arm requires --profile-scenario far-edit: terrain bodycam "
+            "profiles observe 0 window transitions and are rejected by the app"
+        )
 DEFAULT_ARMS = ("baseline", "far-lod")
 
 
@@ -149,16 +175,27 @@ def summarize_run(run_dir, args):
     rows = parse_csv(csv_path)
     gpu_rows = parse_gpu_csv(run_dir / "frames.gpu.csv")
     log = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else ""
-    if report.get("scenario") != "terrain":
-        raise ValueError(f"{run_dir.name}: expected terrain scenario, got {report.get('scenario')}")
+    expected_scenario = args.get("profile_scenario", "terrain")
+    if report.get("scenario") != expected_scenario:
+        raise ValueError(
+            f"{run_dir.name}: expected {expected_scenario} scenario, got {report.get('scenario')}"
+        )
     if report.get("frames", 0) <= 0 or report.get("presented_frames", 0) <= 0:
         raise ValueError(f"{run_dir.name}: no measured presented frames")
     workload = report.get("voxel_workload") or {}
+    far_refresh = workload.get("far_refresh") or {}
     transitions = workload.get("terrain_transitions", 0)
-    if transitions < 2:
+    if expected_scenario == "terrain" and transitions < 2:
         raise ValueError(
             f"{run_dir.name}: terrain profile observed {transitions} window transitions (<2); "
             "increase --warmup/--seconds or check startup"
+        )
+    if expected_scenario == "far-edit" and (
+        far_refresh.get("edit_commits", 0) <= 0 or far_refresh.get("started", 0) <= 0
+    ):
+        raise ValueError(
+            f"{run_dir.name}: far-edit profile observed no far edits/refreshes "
+            f"(commits={far_refresh.get('edit_commits', 0)}, started={far_refresh.get('started', 0)})"
         )
     intervals = presented_intervals(rows)
     interval_stats = stats(intervals)
@@ -223,6 +260,7 @@ def summarize_run(run_dir, args):
         "water_commits": workload.get("water_commits"),
         "full_publications": workload.get("full_publications"),
         "partial_publications": workload.get("partial_publications"),
+        "far_refresh": far_refresh,
     }
     logs = {
         "terrain_prepared": [line for line in log.splitlines() if "terrain window prepared:" in line],
@@ -237,6 +275,9 @@ def summarize_run(run_dir, args):
         "arm": args["arm"],
         "app": args["app"],
         "args": args["extra_args"],
+        "profile_scenario": expected_scenario,
+        "bodycam": "--bodycam" in args["extra_args"],
+        "sync": bool(far_refresh.get("sync", False)),
         "warmup_seconds": args["warmup"],
         "seconds": args["seconds"],
         "adapter": report.get("adapter"),
@@ -418,6 +459,35 @@ def aggregate_arm(runs):
             ),
             "resident_chunks": med_runs(lambda run: run["workload"].get("resident_chunks")),
         }
+        fr_keys = (
+            "edit_commits",
+            "started",
+            "completed",
+            "uploads",
+            "stale_discarded",
+            "cancelled",
+            "coalesced",
+        )
+        fr_runs = [run["workload"].get("far_refresh") or {} for run in arm_runs]
+        summary[arm]["far_refresh"] = {
+            "sync": all(bool(fr.get("sync", False)) for fr in fr_runs),
+            "totals": {key: sum(fr.get(key, 0) or 0 for fr in fr_runs) for key in fr_keys},
+            "medians": {
+                key: median([fr.get(key, 0) or 0 for fr in fr_runs]) for key in fr_keys
+            },
+            "per_run": [
+                {
+                    "label": run["label"],
+                    **{
+                        key: (run["workload"].get("far_refresh") or {}).get(key, 0) or 0
+                        for key in fr_keys
+                    },
+                }
+                for run in arm_runs
+            ],
+            "stage_max_ms": (stages.get("far_refresh") or {}).get("max_ms"),
+        }
+        summary[arm]["bodycam"] = any(run.get("bodycam") for run in arm_runs)
         gpu_runs = [run["gpu_primary"] for run in arm_runs if run.get("gpu_primary")]
         summary[arm]["gpu_primary"] = (
             {
@@ -436,8 +506,16 @@ def compare_pair(summary, left, right):
         return None
     a, b = summary[left], summary[right]
 
-    def delta(key):
-        av, bv = a.get(key), b.get(key)
+    def nested(source, path):
+        value = source
+        for part in path:
+            if not isinstance(value, dict):
+                return None
+            value = value.get(part)
+        return value
+
+    def delta(path):
+        av, bv = nested(a, path), nested(b, path)
         if av is None or bv is None:
             return None
         return {
@@ -447,26 +525,32 @@ def compare_pair(summary, left, right):
             "change_percent": ((bv / av - 1.0) * 100.0) if av else None,
         }
 
+    metric_paths = [
+        ("p50_ms", ("p50_ms",)),
+        ("p95_ms", ("p95_ms",)),
+        ("p99_ms", ("p99_ms",)),
+        ("max_ms", ("max_ms",)),
+        ("mean_presented_fps", ("mean_presented_fps",)),
+        ("misses_over_refresh", ("misses_over_refresh",)),
+        ("misses_over_strict", ("misses_over_strict",)),
+        ("over_10ms", ("over_10ms",)),
+        ("over_12ms", ("over_12ms",)),
+        ("over_15ms", ("over_15ms",)),
+        ("over_20ms", ("over_20ms",)),
+        ("over_30ms", ("over_30ms",)),
+        ("far_refresh_stage_max_ms", ("far_refresh", "stage_max_ms")),
+        ("far_refresh_edits_total", ("far_refresh", "totals", "edit_commits")),
+        ("far_refresh_started_total", ("far_refresh", "totals", "started")),
+        ("far_refresh_completed_total", ("far_refresh", "totals", "completed")),
+        ("far_refresh_uploads_total", ("far_refresh", "totals", "uploads")),
+        ("far_refresh_stale_total", ("far_refresh", "totals", "stale_discarded")),
+        ("far_refresh_cancelled_total", ("far_refresh", "totals", "cancelled")),
+        ("far_refresh_coalesced_total", ("far_refresh", "totals", "coalesced")),
+    ]
     return {
         "a_arm": left,
         "b_arm": right,
-        "metrics": {
-            key: delta(key)
-            for key in (
-                "p50_ms",
-                "p95_ms",
-                "p99_ms",
-                "max_ms",
-                "mean_presented_fps",
-                "misses_over_refresh",
-                "misses_over_strict",
-                "over_10ms",
-                "over_12ms",
-                "over_15ms",
-                "over_20ms",
-                "over_30ms",
-            )
-        },
+        "metrics": {name: delta(path) for name, path in metric_paths},
         "workload": {"a": a.get("workload"), "b": b.get("workload")},
     }
 
@@ -539,8 +623,8 @@ def format_readme(summary, compare=None):
         f"strict target {STRICT_TARGET_MS:.2f} ms"
     )
     lines.append(
-        "- Mode: windowed 1920x1080 profile (`--profile-scenario terrain --stream-terrain`), "
-        "physical window; not offscreen."
+        f"- Mode: windowed 1920x1080 profile (`--profile-scenario {summary.get('profile_scenario', 'terrain')}`, "
+        "physical window; not offscreen)."
     )
     lines.append(f"- Runs: {summary['runs']} ({summary['pairs']} alternating A/B pairs)")
     if summary.get("extra_args"):
@@ -626,6 +710,70 @@ def format_readme(summary, compare=None):
                 )
             )
     lines.append("")
+    far_edit_arms = [
+        arm
+        for arm in summary["arm_order"]
+        if (summary["arms"].get(arm, {}).get("far_refresh") or {}).get("totals", {}).get("started", 0) > 0
+        or summary.get("profile_scenario") == "far-edit"
+    ]
+    if far_edit_arms:
+        lines.append("## Far edit-refresh workload (genuine far-affecting edits)")
+        lines.append("")
+        lines.append(
+            "Per-arm totals across runs; `far_refresh` CPU stage is the foreground time "
+            "spent polling/starting/uploading (async) or building (sync)."
+        )
+        lines.append("")
+        lines.append("| arm | sync | edits | started | completed | uploads | stale | cancelled | coalesced | far_refresh stage max ms |")
+        lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for arm in summary["arm_order"]:
+            data = summary["arms"].get(arm)
+            if not data:
+                continue
+            fr = data.get("far_refresh") or {}
+            totals = fr.get("totals") or {}
+            stage_max = fr.get("stage_max_ms")
+            lines.append(
+                "| {arm} | {sync} | {edits} | {started} | {completed} | {uploads} | {stale} | {cancelled} | {coalesced} | {stage} |".format(
+                    arm=arm,
+                    sync="yes" if fr.get("sync") else "no",
+                    edits=totals.get("edit_commits", 0),
+                    started=totals.get("started", 0),
+                    completed=totals.get("completed", 0),
+                    uploads=totals.get("uploads", 0),
+                    stale=totals.get("stale_discarded", 0),
+                    cancelled=totals.get("cancelled", 0),
+                    coalesced=totals.get("coalesced", 0),
+                    stage="n/a" if stage_max is None else f"{stage_max:.3f}",
+                )
+            )
+        lines.append("")
+        lines.append(
+            "| run | arm | sync | edits | started | completed | uploads | stale | cancelled | coalesced | far_refresh max ms | foreground max ms | >12 ms | >20 ms |"
+        )
+        lines.append("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for run in summary["run_details"]:
+            fr = (run["workload"].get("far_refresh") or {})
+            stage = (run["cpu_stages"].get("far_refresh") or {}).get("max_ms")
+            lines.append(
+                "| {label} | {arm} | {sync} | {edits} | {started} | {completed} | {uploads} | {stale} | {cancelled} | {coalesced} | {stage} | {fmax:.3f} | {o12} | {o20} |".format(
+                    label=run["label"],
+                    arm=run["arm"],
+                    sync="yes" if fr.get("sync") else "no",
+                    edits=fr.get("edit_commits", 0),
+                    started=fr.get("started", 0),
+                    completed=fr.get("completed", 0),
+                    uploads=fr.get("uploads", 0),
+                    stale=fr.get("stale_discarded", 0),
+                    cancelled=fr.get("cancelled", 0),
+                    coalesced=fr.get("coalesced", 0),
+                    stage="n/a" if stage is None else f"{stage:.3f}",
+                    fmax=run["intervals"]["max_ms"],
+                    o12=run["evidence"]["over_12ms"],
+                    o20=run["evidence"]["over_20ms"],
+                )
+            )
+        lines.append("")
     lines.append("## CPU preparation stages (median per-run p99 / max across runs)")
     lines.append("")
     for arm in summary["arm_order"]:
@@ -699,6 +847,12 @@ def format_readme(summary, compare=None):
     lines.append("- `render_cpu_ms` includes submission/presentation/acquire wait (median ~refresh period); it is not GPU execution time.")
     lines.append("- GPU timestamps are delayed samples of the primary resident voxel pass only; vegetation stages are separate.")
     lines.append("- Far edit refreshes run on a coalesced background worker; the main loop only polls and uploads the finished layer. Only edited chunks outside the near cutout columns trigger a refresh; near-cutout-only and neighbor-only invalidations are filtered to avoid a rebuild.")
+    lines.append("- `far-edit` scenario: an 11-tick (odd) burst every 120 ticks toggles stone/air at fixed positions in the four corner halo chunks at distance `terrain_radius + 1` (one chunk outside the near cutout in both X and Z), committing four far-affecting block edits per edit tick without invalidating near resident chunks.")
+    lines.append("- `far-sync` arm forces synchronous main-loop far rebuilds (`--far-refresh-sync`) as the A/B baseline; `far-async` uses the coalesced `PendingFarRefresh` worker.")
+    if any(run.get("bodycam") for run in summary["run_details"]):
+        lines.append("- Bodycam arm requires `--profile-scenario far-edit` and adds `--bodycam` (photoreal HDR pass with the far photoreal shader + CMOS/ISP post). When GPU timestamp samples are present in a bodycam run they come from the HDR photoreal scene pass timestamp slot (pre-CMOS/ISP post), while the profile's generic `gpu_scope` label still reads 'primary resident voxel pass only'; frame intervals/CPU stages remain the foreground metrics.")
+    if summary.get("profile_scenario") == "far-edit":
+        lines.append("- In far-edit arms `far-sync` produces fewer presented intervals because every edit burst stalls frames; compare p99/max and long-stall counts/FPS rather than raw >8.33 ms miss totals alone.")
     lines.append("")
     return "\n".join(lines) + "\n"
 
@@ -780,6 +934,10 @@ def execute(args):
     if args.before_app is not None:
         if args.compare_arm not in ARM_ARGS:
             raise SystemExit(f"unknown --compare-arm {args.compare_arm}")
+        try:
+            validate_arm_scenario([args.compare_arm], args.profile_scenario)
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
         arms = ["before", "after"]
         extra = shlex.split(args.extra_args) if args.extra_args else []
         app_config = {
@@ -798,6 +956,10 @@ def execute(args):
         unknown = [arm for arm in arms if arm not in ARM_ARGS]
         if unknown:
             raise SystemExit(f"unknown arm(s) {unknown}; choose from {', '.join(ARM_ARGS)}")
+        try:
+            validate_arm_scenario(arms, args.profile_scenario)
+        except ValueError as error:
+            raise SystemExit(str(error)) from error
         extra = shlex.split(args.extra_args) if args.extra_args else []
         app_config = {arm: (app, [*ARM_ARGS[arm], *extra]) for arm in arms}
     if len(arms) < 1:
@@ -835,6 +997,7 @@ def execute(args):
             meta["arm"] = arm
             meta["app"] = str(binary)
             meta["extra_args"] = list(extra_args)
+            meta["profile_scenario"] = args.profile_scenario
             run = summarize_run(run_dir, meta)
             run["pair"] = pair + 1
             run["order"] = "".join(arm[0].upper() for arm in order)
@@ -864,6 +1027,7 @@ def execute(args):
         "apps": apps,
         "app_sha256": app_hashes,
         "output": str(output),
+        "profile_scenario": args.profile_scenario,
         "pairs": args.pairs,
         "runs": len(run_details),
         "arm_order": arms,
@@ -951,7 +1115,7 @@ def build_parser():
     parser.add_argument(
         "--arms",
         default=",".join(DEFAULT_ARMS),
-        help="comma list from baseline,layered,far-lod (default baseline,far-lod)",
+        help="comma list from baseline,layered,far-lod,far-async,far-sync,bodycam (default baseline,far-lod); far-sync/far-async A/B and bodycam need --profile-scenario far-edit (bodycam rejects terrain)",
     )
     parser.add_argument("--pairs", type=int, default=3, help="alternating A/B pairs (default 3)")
     parser.add_argument("--warmup", type=float, default=5.0, help="profile warmup seconds")
@@ -965,8 +1129,8 @@ def build_parser():
     parser.add_argument(
         "--profile-scenario",
         default="terrain",
-        choices=("terrain",),
-        help="profile scenario (terrain requires --stream-terrain and >=2 window transitions)",
+        choices=("terrain", "far-edit"),
+        help="profile scenario (terrain: walking + >=2 window transitions; far-edit: deterministic far-affecting edit bursts for far-sync/far-async/bodycam arms)",
     )
     parser.add_argument(
         "--clean",

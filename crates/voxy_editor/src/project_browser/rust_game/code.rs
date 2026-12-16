@@ -10,6 +10,7 @@ use egui::{
 const KEYWORD: Color32 = Color32::from_rgb(210, 171, 255);
 const STRING: Color32 = Color32::from_rgb(246, 195, 133);
 const TYPE: Color32 = Color32::from_rgb(137, 203, 251);
+const BREAKPOINT: Color32 = Color32::from_rgb(255, 121, 108);
 
 #[derive(Default)]
 struct Highlight;
@@ -90,7 +91,31 @@ pub(super) fn text_id(editor_id: u64, rel: &str) -> egui::Id {
     egui::Id::new(("voxy-rust-source", editor_id, rel))
 }
 
-pub(super) fn edit(ui: &mut Ui, id: u64, rel: &str, text: &mut String, enabled: bool) -> bool {
+pub(super) struct CodeEdit {
+    pub(super) changed: bool,
+    pub(super) cursor_line: Option<u32>,
+}
+
+/// One-based line containing the character offset `index`.
+fn line_at(text: &str, index: usize) -> u32 {
+    let lines = text
+        .chars()
+        .take(index)
+        .filter(|character| *character == '\n')
+        .count();
+    u32::try_from(lines)
+        .unwrap_or(u32::MAX - 1)
+        .saturating_add(1)
+}
+
+pub(super) fn edit(
+    ui: &mut Ui,
+    id: u64,
+    rel: &str,
+    text: &mut String,
+    enabled: bool,
+    breakpoints: &[u32],
+) -> CodeEdit {
     let size = ui.available_size();
     let response = ScrollArea::both()
         .id_salt(("code-scroll", id, rel))
@@ -127,17 +152,30 @@ pub(super) fn edit(ui: &mut Ui, id: u64, rel: &str, text: &mut String, enabled: 
                     break;
                 }
                 if y + 22. > clip.top() {
+                    let number = line + 1;
                     ui.painter().text(
                         pos2(region.left() - 17., y),
                         Align2::RIGHT_TOP,
-                        (line + 1).to_string(),
+                        number.to_string(),
                         FontId::monospace(14.),
                         MUTED,
                     );
+                    if breakpoints.contains(&(number as u32)) {
+                        ui.painter().circle_filled(
+                            pos2(region.left() - 44., y + 8.),
+                            4.,
+                            BREAKPOINT,
+                        );
+                    }
                 }
             }
             ui.advance_cursor_after_rect(edit.response.rect);
-            edit.response.changed()
+            CodeEdit {
+                changed: edit.response.changed(),
+                cursor_line: edit
+                    .cursor_range
+                    .map(|range| line_at(text, range.primary.index.0)),
+            }
         });
     response.inner
 }
@@ -166,5 +204,16 @@ mod tests {
             }
             assert_eq!(position, sample.len());
         }
+    }
+
+    #[test]
+    fn cursor_character_offsets_map_to_one_based_lines() {
+        let text = "first\nsecond\nthird";
+        assert_eq!(line_at(text, 0), 1);
+        assert_eq!(line_at(text, 5), 1);
+        assert_eq!(line_at(text, 6), 2);
+        assert_eq!(line_at(text, 13), 3);
+        assert_eq!(line_at(text, text.chars().count()), 3);
+        assert_eq!(line_at("привет\nмир", 7), 2);
     }
 }

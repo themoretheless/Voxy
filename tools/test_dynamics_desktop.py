@@ -132,6 +132,13 @@ def qualify(binary, output, work, assembly=False):
         compare(expected, previous_a, "v2 with the former spring integrator")
         compare(previous_a, previous_b, "v2 cross-host spring continuation")
         same_slot(migrated_a, migrated_b)
+        for path in (from_editor, final):
+            slot = json.loads(path.read_bytes()[40:])
+            require(slot["physics_2d"]["version"] in (2, 3) and slot["physics_3d"]["version"] == 8,
+                    "assembly save did not persist oriented-joint v8 body state")
+        migrated = json.loads(migrated_a.read_bytes()[40:])
+        require(migrated["physics_3d"]["version"] == 3,
+                "historical v2 assembly migration must stay on the legacy v3 layout")
         checks.update(previous_samples=len(previous_a), previous_final_slot=digest(migrated_a))
         (output / "assembly.vpak").write_bytes(package.read_bytes())
         trace = [dict(tick=s["tick"], positions={k: v["translation"] for k, v in s["watch"].items()})
@@ -154,8 +161,8 @@ def qualify(binary, output, work, assembly=False):
     same_slot(upgraded_a, upgraded_b)
     for path in (from_editor, final, upgraded_a):
         slot = json.loads(path.read_bytes()[40:])
-        require(all(slot[key]["version"] in (2, 3) for key in ("physics_2d", "physics_3d")),
-                "save did not persist exact body state")
+        require(slot["physics_2d"]["version"] in (2, 3) and slot["physics_3d"]["version"] == 3,
+                "jointless base save did not persist expected v3 body state")
     return dict(ticks=TICKS, split_tick=CUT, checked_samples=len(direct),
                 legacy_samples=len(old_a), upgraded_slot=digest(upgraded_a),
                 final_height={k: direct[-1]["watch"][k]["translation"][1] for k in FALLERS},
@@ -237,6 +244,8 @@ def toggle_bodies(binary, output, work):
         saved = json.loads(slot.read_bytes()[40:])
         for key in ("physics_2d", "physics_3d"):
             require(not saved[key]["bodies"], f"inactive bodies persisted in {key}")
+        require(saved["physics_2d"]["version"] in (1, 2, 3) and saved["physics_3d"]["version"] == 3,
+                "group-switch start save did not persist expected v3 body state")
         rows, resumed = play(label+"-resumed", b, TICKS, slot)
         compare(expected, rows, label+" resumed through group switch")
         same_slot(final, resumed)

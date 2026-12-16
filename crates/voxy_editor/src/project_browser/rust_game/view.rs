@@ -1,5 +1,5 @@
 use super::super::view::{self, BG, BORDER, MINT, MUTED, PANEL, TEXT};
-use super::{Action, Result, RustGame, Source, code, source};
+use super::{Action, Result, RustGame, Source, code, debug_view, source};
 use egui::{
     Align2, Color32, FontId, Key, Modifiers, Rect, RichText, ScrollArea, Sense, TextEdit, Ui,
     UiBuilder, pos2, vec2,
@@ -29,6 +29,10 @@ pub(super) fn file_list_height(files: usize) -> f32 {
 /// Top edge of the code editor for a project with `files` source files.
 pub(super) fn code_top(files: usize) -> f32 {
     FILE_TOP + file_list_height(files) + CODE_GAP
+}
+
+pub(super) fn debug_button_rect(window_width: f32) -> Rect {
+    Rect::from_min_size(pos2(window_width - 284., 13.), vec2(82., 34.))
 }
 
 /// Screen-space rectangle reserved for the bounded file list.
@@ -379,7 +383,7 @@ impl RustGame {
         if let Err(e) = self.poll() {
             self.report(e.to_string());
         }
-        if self.build.is_some() || self.child.is_some() {
+        if self.build.is_some() || self.child.is_some() || self.debug_active() {
             ui.ctx().request_repaint_after(Duration::from_millis(150));
         }
         let r = ui.max_rect();
@@ -514,17 +518,20 @@ impl RustGame {
             if dirty { MINT } else { MUTED },
         );
         if !busy {
-            if view::button(ui, action(458., 86.), "Games", false) {
+            if view::button(ui, action(548., 86.), "Games", false) {
                 request = Some(Action::New);
             }
-            if view::button(ui, action(364., 82.), "Reload", false) {
+            if view::button(ui, action(454., 82.), "Reload", false) {
                 request = Some(Action::Reload);
             }
             let direct = self.prompt.is_none();
-            if view::button(ui, action(274., 72.), "Save", false)
+            if view::button(ui, action(364., 72.), "Save", false)
                 || (direct && command_key(ui, Key::S))
             {
                 save = true;
+            }
+            if view::button(ui, debug_button_rect(w), "Debug", self.debug.open) {
+                self.debug_toggle();
             }
             if self.child.is_none() {
                 if view::button(ui, action(194., 177.), "Build & open…", true)
@@ -541,7 +548,10 @@ impl RustGame {
             build.cancel();
             self.notify("Cancelling Cargo…");
         }
+        let panel_focused =
+            ui.memory(|memory| memory.has_focus(debug_view::input_id(self.editor_id)));
         let switch_key = if self.prompt.is_none()
+            && !panel_focused
             && self.source.as_ref().is_some_and(|doc| doc.files.len() > 1)
         {
             if alt_key(ui, Key::ArrowDown) {
@@ -557,13 +567,15 @@ impl RustGame {
         let mut new_file_key = false;
         let mut delete_key = None;
         if self.prompt.is_none() && !busy {
-            if self.source.is_some() {
+            if self.source.is_some() && !panel_focused {
                 new_file_key = command_key(ui, Key::N);
             }
             if let Some(doc) = self.source.as_ref() {
                 let id = code::text_id(self.editor_id, &doc.active().rel);
                 let focused = ui.memory(|memory| memory.has_focus(id));
-                if !focused && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Delete))
+                if !focused
+                    && !panel_focused
+                    && ui.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Delete))
                 {
                     delete_key = Some(Action::Delete(doc.active_index()));
                 }
@@ -571,6 +583,11 @@ impl RustGame {
         }
         let top = self.pane_top(rect, busy);
         self.source_pane(ui, rect, top, busy, save, switch_key)?;
+        if self.debug.open && self.source.is_some() {
+            let files = self.source.as_ref().map_or(1, |doc| doc.files.len());
+            let panel = debug_view::panel_rect(w, files, top);
+            self.draw_debug_panel(ui, panel);
+        }
         let request = request
             .or(new_file_key.then_some(Action::NewFile))
             .or(delete_key);
@@ -617,14 +634,20 @@ impl RustGame {
     ) -> Result<()> {
         let w = rect.width();
         let selectable = self.prompt.is_none();
+        let debug_open = self.debug.open;
         let reveal = self.file_scroll_to.take();
         let actions = {
             let Some(doc) = self.source.as_mut() else {
                 return Ok(());
             };
             let list_area = file_list_area(w, doc.files.len());
+            let right = if debug_open {
+                w - 8. - debug_view::PANEL_WIDTH - 8.
+            } else {
+                w - 8.
+            };
             let code_area =
-                Rect::from_min_max(pos2(0., code_top(doc.files.len())), pos2(w - 8., top - 7.));
+                Rect::from_min_max(pos2(0., code_top(doc.files.len())), pos2(right, top - 7.));
             let actions = file_list(
                 ui,
                 &doc.files,
@@ -638,16 +661,31 @@ impl RustGame {
                 },
             );
             let active_rel = doc.active().rel.clone();
+            let breakpoints: Vec<u32> = self
+                .debug
+                .breakpoints
+                .iter()
+                .filter(|breakpoint| breakpoint.rel == active_rel)
+                .map(|breakpoint| breakpoint.line)
+                .collect();
             let mut region = ui.new_child(UiBuilder::new().id_salt("source").max_rect(code_area));
             region.set_clip_rect(code_area);
-            if code::edit(
+            let edit = code::edit(
                 &mut region,
                 self.editor_id,
                 &active_rel,
                 &mut doc.active_mut().code,
                 !busy && selectable,
-            ) {
+                &breakpoints,
+            );
+            if let Some(line) = edit.cursor_line {
+                self.debug.cursor_line = line;
+            }
+            if edit.changed {
                 self.message.clear();
+                if self.debug.session_active() {
+                    self.debug.stale = true;
+                }
             }
             actions
         };
@@ -775,6 +813,19 @@ impl RustGame {
                 "cargo build --locked --release --bin host-game\nhost-game --editor project.voxy",
             );
             "Trust, build and open"
+        } else if action == Action::Debug {
+            ui.heading("Build and debug this Rust game?");
+            if let Some(source) = &self.source {
+                ui.monospace(source.root.display().to_string());
+            }
+            ui.label("Cargo can execute build scripts and dependencies with your permissions. Continue only if you trust this project and its dependencies.");
+            if !self.offline {
+                ui.label("Cargo may download missing dependencies.");
+            }
+            ui.monospace(
+                "cargo build --locked --profile dev --bin host-game\nhost-game --editor project.voxy under LLDB/GDB",
+            );
+            "Trust, build and debug"
         } else if let Action::Delete(index) = action {
             let file = self
                 .source
@@ -849,6 +900,8 @@ impl RustGame {
                 self.new_file_name.clear();
                 self.new_file_error = None;
                 self.file_scroll_to = Some(index);
+                self.debug.cursor_line = 1;
+                self.mark_debug_stale();
                 self.notify(&format!("Created {rel}"));
             }
             Err(error) => self.new_file_error = Some(error.to_string()),

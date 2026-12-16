@@ -8,9 +8,11 @@
 //! 3 × vec4 48 B + subject_spheres 192 B + viewport 16 B), with the same material atlas,
 //! layer ordering (opaque/cutout before near, translucent back-to-front before near
 //! translucent) and reverse-Z depth policy as near chunks. The shader implements the
-//! consistent photoreal subset documented at its top (overcast CIE sky, sun lobe, material
-//! palette, wetness, coarse AO, flashlight, fog); it omits far-unavailable per-voxel light,
-//! ray-marched shadows, FBM micro-relief, puddles, sky reflections and volumetric dust.
+//! near-parity terrain shading documented at its top (overcast CIE sky, sun lobe,
+//! multi-scale FBM palette/relief, specular AA, wet clearcoat, puddles + ripples, sky
+//! reflection approximation, flashlight and volumetric dust, fog); it omits only
+//! far-unavailable per-voxel light-field exposure, ray-marched voxel shadows/puddle wall
+//! occlusion, warm block light and skin/hair/eye coat paths.
 
 use glam::Vec3;
 

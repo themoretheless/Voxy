@@ -1,8 +1,9 @@
 //! Oriented rigid-composite scene integration.
 //!
 //! A dynamic [`RigidComposite3D`] is a rigid assembly of local boxes sharing
-//! one root transform. In oriented-capable scenes (no joints, and no triangle
-//! mesh or a representable one) it is integrated by
+//! one root transform. In oriented-capable scenes (no joints with a
+//! representable triangle mesh, or a mesh-free scene, or mesh-free joint scenes
+//! in oriented joint mode) it is integrated by
 //! [`physics::oriented_composite_3d::step_oriented_composites_3d_ccd`] or, when
 //! a static triangle mesh is present,
 //! [`physics::oriented_composite_3d::step_oriented_scene_with_mesh_3d_ccd`]:
@@ -17,10 +18,10 @@
 //! existing query paths see exact part OBBs) that mirror the composite body
 //! state: every part shares the body orientation, angular velocity, centre-of-
 //! mass velocity and sleeping flag, and its centre is
-//! `root + R * local_offset`. Legacy mixed scenes (joints, or a triangle mesh
-//! that cannot form a valid bounded mesh) keep identity composites on the
-//! historical compound path; rotated dynamic composites are rejected there
-//! because that solver cannot rotate a compound.
+//! `root + R * local_offset`. Legacy mixed scenes (a mesh scene with joints, or
+//! a triangle mesh that cannot form a valid bounded mesh) keep identity
+//! composites on the historical compound path; rotated dynamic composites are
+//! rejected there because that solver cannot rotate a compound.
 use super::*;
 use physics::oriented_3d::quat_rotate;
 use physics::oriented_composite_3d::{
@@ -204,7 +205,10 @@ impl CompositeGroup {
                     .max(1.);
                 let roundoff = f64::EPSILON * scale * (self.body_indices.len() + 6) as f64;
                 if (origin[axis] + rotated[axis] - body.center[axis]).abs() > roundoff {
-                    return Err("rigid compound shape changed in checkpoint".into());
+                    return Err(
+                        "rigid compound shape changed in checkpoint: saved body position differs from the composite root and part offsets"
+                            .into(),
+                    );
                 }
             }
         }
@@ -342,7 +346,7 @@ impl Scene3dPhysics {
             .any(|group| group.has_orientation(&self.bodies))
         {
             return Err(
-                "rotated 3D rigid composites require an oriented scene (no joints and a representable triangle mesh)"
+                "rotated 3D rigid composites require an oriented scene (a mesh-free scene or a representable triangle mesh without joints)"
                     .into(),
             );
         }

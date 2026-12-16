@@ -14,6 +14,12 @@ Raw tool output (summary JSON, README, per-run `frames.csv` / `frames.json` /
   after (`f46b4fbc…`) far-lod, 5 alternating pairs (10 runs); `ab_comparison.json` is
   `summary["compare"]` (aggregate before-vs-after), **not** the
   `--compare-before/--compare-after` mode output.
+- `docs/engine-status-2026-12-12/window-stress/far-edit/` — round-22 genuine far-affecting
+  edit stress, `far-sync` vs `far-async`, 5 alternating pairs (10 runs); evidence binary
+  sha256 `e1d29a45…` (pre-photoreal-shader build; far-edit arms run the primary LCD pass).
+- `docs/engine-status-2026-12-12/window-stress/bodycam/` — round-22 windowed bodycam /
+  photoreal stress at 1920×1080, `far-async` vs `bodycam`, 3 alternating pairs (6 runs),
+  evidence binary sha256 `3a264b25…` (upgraded `far_photoreal.wgsl` + far-edit scenario).
 
 ## Environment / command / provenance
 
@@ -51,10 +57,26 @@ Raw tool output (summary JSON, README, per-run `frames.csv` / `frames.json` /
   - `far-lod`: `--stream-terrain --far-lod --terrain-layers 2`
 - Optimization A/B:
   `python3 tools/qualify_window_stress.py --before-app <before> --after-app <after> --compare-arm far-lod --pairs 5 --warmup 5 --seconds 30 --output <dir>`
+- Round-22 genuine far-edit A/B (same binary, explicit sync toggle):
+  `python3 tools/qualify_window_stress.py --app <binary> --profile-scenario far-edit --arms far-sync,far-async --pairs 5 --warmup 5 --seconds 20 --output <dir>`
+  — binary `e1d29a45…` (pre-photoreal-shader build).
+- Round-22 windowed bodycam stress:
+  `python3 tools/qualify_window_stress.py --app <binary> --profile-scenario far-edit --arms far-async,bodycam --pairs 3 --warmup 5 --seconds 20 --output <dir>`
+  — binary `3a264b25…` (current source with upgraded `far_photoreal.wgsl`).
+- Tool arms: `baseline`, `layered`, `far-lod`, `far-async`, `far-sync` (adds
+  `--far-refresh-sync`), `bodycam` (adds `--bodycam`). Scenarios: `terrain` (walking +
+  ≥2 window transitions) and `far-edit` (deterministic far-affecting edit bursts).
 - Tool modes: feature (`--arms`), optimization A/B (`--before-app/--after-app`), summary
   comparison (`--compare-before/--compare-after`, compares two summary files by matching
   arm names), `--clean` (drops stale `runs/` and generated root metadata before a run;
   default keeps existing artifacts and overwrites matching `pairNN-arm` directories).
+- Final round-22 source rebuild: `3d9c1a86…` (`target/release/voxy_app`). After the
+  far-edit/bodycam evidence runs, `app_tick` far-edit code moved verbatim to
+  `crates/voxy_app/src/app_tick/far_edit.rs` to stay under the 1500-line production
+  budget, and one `frame_profile` test assertion was reworded for clippy — no behavior
+  change; render/bodycam sources are unchanged since `3a264b25…`. A 1-pair far-edit smoke
+  on `3d9c1a86…` reproduced the A/B (far-sync p99 51.6 ms / max 61.5 ms; far-async p99
+  8.73 ms / max 8.87 ms; 109 edits; 49 started / 10 completed / 39 stale / 99 coalesced).
 - The tool requires a real window/GPU/display session; on a headless host the app fails
   with no desktop window and the tool reports that limitation (no offscreen fallback for
   the app). Use the Metal offscreen tests for headless far/bodycam GPU coverage.
@@ -70,6 +92,11 @@ intervals > 8.3333 ms, 50.6%; before A/B: 9063 / 17971, 50.4%). The report's own
 `frame_budget_met` is also `false` (`p99 <= 8.3333 ms` is not met). Meeting a strict
 8.33 ms per-interval budget would require a >120 Hz display mode and a faster present
 path, not a code change in this budget.
+
+Round-22 arms below refine this picture: `far-sync` misses the 120 Hz cadence badly
+(p99 ~52 ms, ~107.6 FPS), `far-async` restores 120 Hz cadence (p99 8.59 ms, 0 >12 ms),
+and the windowed bodycam/photoreal arm is GPU-bound at 1080p (p95/p99 ~16.6/16.7 ms,
+~112 FPS, HDR scene GPU p95 ~13.1 ms) — see the round-22 sections.
 
 What *is* met / measured separately:
 
@@ -221,11 +248,13 @@ Per-run counts:
    the shared `FarLodCache`. The main loop only polls (`is_finished`), validates that
    far-relevant resident revisions are unchanged, and uploads the finished layer (~0.1 ms
    measured stage max). Edits arriving while the worker runs leave `far_lod_dirty` set and
-   coalesce into one follow-up; terrain-window publication cancels stale pending refreshes;
+   coalesce into one follow-up; terrain-window publication cancels stale pending refreshes
+   (code path; cancellation is not directly tested — see residual);
    near-cutout-only edits never start a worker. Unit tests:
    `far_refresh_inputs_ignore_near_cutout_edits` (outside-near revision detection),
    `far_refresh_runs_off_main_thread_and_coalesces_edits` (non-blocking spawn, coalesced
-   follow-up, fingerprint-skip apply).
+   follow-up, fingerprint-skip apply). These cover coalescing/stale-revision handling only,
+   not cancellation.
 3. **Telemetry**: `frame_profile` JSON now reports `cpu_stages` with `samples` + `max_ms`
    (`rebuild_poll`, `terrain_window`, `far_refresh`, `vegetation_sync` added in the app),
    GPU stage `max_ms`, and `voxel_workload.{near_layers, near_quads, far_lod}`; the tool
@@ -236,26 +265,158 @@ Other terrain/main-loop stages stayed tiny in all runs: `terrain_window` max 0.8
 (publish/upload/far upload), `rebuild_poll` 0.42 ms, `vegetation_sync` 0.13 ms,
 `water` 1.58 ms, `pose_*` ≤3.1 ms.
 
+## Round-22 genuine far-edit scenario and real A/B (5 alternating pairs)
+
+The round-21 A/B removed false-positive far rebuilds; round-22 adds a scenario that
+actually edits far terrain during the measured window and compares synchronous
+main-loop far refresh (`far-sync`, `--far-refresh-sync`) against the coalesced background
+worker (`far-async`). Raw evidence: `window-stress/far-edit/` (10 runs, binary
+sha256 `e1d29a45f8019c642f6cd884c56cecd95310bff32da78936cf85c11df801be9a`).
+
+**Scenario (`--profile-scenario far-edit`)**: a stationary 1920×1080 window at
+`terrain_center` (anchor 0,0,0, radius 1, near layers 2); every 120 ticks (2 s) an
+11-tick (odd) burst runs where each edit tick commits four stone/air toggles at fixed
+local `(16,12,16)` positions in the four corner halo chunks at distance
+`terrain_radius + 1` — chunks `(±2,0,±2)` at radius 1, one chunk outside the near cutout
+in **both** X and Z. Neither the edited chunks nor any face neighbor are near resident
+chunks, so no near rebuild is triggered; terrain transitions stay 0 and the camera does
+not move. Each 25 s run issues **142 edit commits × 4 writes = 568 far-affecting block
+edits**; each commit invalidates the far macro containing its chunk and cache neighbors.
+The profile report gained `voxel_workload.far_refresh` counters (`sync`, `edit_commits`,
+`started`, `completed`, `uploads`, `stale_discarded`, `cancelled`, `coalesced`) plus the
+`far_refresh` CPU stage (`p50/p95/p99/max`).
+
+**A/B result (5 alternating pairs, medians across runs unless labelled totals)**:
+
+| metric | far-sync | far-async | delta | change |
+|---|---:|---:|---:|---:|
+| p50 ms | 8.337 | 8.334 | −0.003 | −0.03% |
+| p95 ms | 8.605 | 8.460 | −0.146 | −1.69% |
+| p99 ms | 51.977 | 8.588 | −43.389 | **−83.48%** |
+| median max ms | 57.146 | 10.415 | −46.731 | **−81.78%** |
+| worst max ms | 58.260 | 10.534 | −47.726 | −81.92% |
+| >12 ms intervals (median/run) | 53 | 0 | −53 | −100% |
+| >20 ms intervals (median/run) | 50 | 0 | −50 | −100% |
+| >30 ms intervals (median/run) | 50 | 0 | −50 | −100% |
+| >10 ms intervals (median/run) | 55 | 4 | −51 | −92.7% |
+| mean presented FPS | 107.55 | 120.00 | +12.45 | +11.58% |
+| `far_refresh` stage max (max across runs) | 57.585 ms | 1.232 ms | −56.353 | −97.86% |
+| GPU primary p99 ms | 5.687 | 5.693 | +0.006 | +0.11% |
+
+Totals across the 5 runs: far-sync had 10749 presented intervals (FPS 107.55) with
+**265 >12 ms, 251 >15 ms, 248 >20 ms, 248 >30 ms, 248 >60 Hz** (per-run >12
+`[55,53,52,54,51]`, >30 `[50,49,50,50,49]`; `far_refresh` per-run max
+`[57.585,56.663,52.391,53.698,57.032]` ms, median 56.663 ms). far-async had **11995**
+intervals (FPS 120.00) with **16 >10 ms and 0 >12/>15/>20/>30/>60 Hz** (per-run >10
+`[4,3,1,4,4]`; `far_refresh` per-run max `[1.232,0.348,0.426,0.419,0.331]` ms, median
+0.419 ms). `far_refresh` foreground p99: far-sync ~51 ms, far-async ~0.06 ms.
+
+Far-refresh counters (totals across 5 runs): **far-sync**: edits 710, started 316,
+completed 316, uploads 304, stale 0, cancelled 0, coalesced 0 — every edit batch built
+and uploaded synchronously on the main loop, stalling ~50–57 ms per burst tick.
+**far-async**: edits 710, started 318, completed 65, uploads 60, stale_discarded 253,
+cancelled 0, coalesced 645 — edits during an in-flight build coalesce (`coalesced` 645,
+~129/run); most intermediate builds are discarded as stale because further edits landed
+while they ran (`stale_discarded` 253); the layer converges to the toggled state at the
+end of each odd burst (`uploads` 60, ~12/run = one per burst) while the main loop only
+polls/starts/uploads (≤1.23 ms max, median per-run 0.42 ms). `cancelled` is 0 because
+the scenario has no terrain window publication/center changes. **Cancellation is not
+exercised by any stress run and has no dedicated unit test**: the round-21 unit test
+covers coalescing and stale-revision handling only, while `cancel_pending_far_refresh`
+(terrain publication / stale-center cancellation) remains untested — listed as a
+residual.
+
+## Windowed bodycam / photoreal stress at 1920×1080 (3 alternating pairs)
+
+Raw evidence: `window-stress/bodycam/` (6 runs, final binary sha256
+`3a264b25ee48424e94645c32d382bd5baf5b80e308e887a28ae0bf83d8166b5c`).
+Command:
+`python3 tools/qualify_window_stress.py --app target/release/voxy_app --profile-scenario far-edit --arms far-async,bodycam --pairs 3 --warmup 5 --seconds 20 --output <dir>`
+(`bodycam` arm adds `--bodycam`: photoreal HDR pass with the upgraded far photoreal
+shader + near photoreal + CMOS/ISP post; `far-async` is the primary LCD pass baseline on
+the same far-edit stress). A `--profile-scenario terrain --bodycam` probe was run first
+and produced a valid 3600-frame profile (p99 8.86 ms, GPU HDR p99 5.42 ms) but
+`terrain_transitions=0`: profile walking uses the primary camera basis, and the bodycam
+camera does not drive the terrain transition path, so the app rejects terrain profiles
+with <2 transitions. The deterministic `far-edit` scenario avoids that dependency and
+also exercises far refresh during bodycam rendering.
+
+| arm | p50 | p95 | p99 | median max | worst max | >12 ms (total) | >20 ms | >60 Hz | FPS | GPU p50 / p95 / p99 / max |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| far-async | 8.334 | 8.603 | 8.783 | 10.533 | 13.599 | 1 (7196 intervals) | 0 | 0 | 120.00 | 1.834 / 4.690 / 5.688 / 6.689 ms (primary LCD pass) |
+| bodycam | 8.342 | 16.614 | 16.733 | 25.061 | 25.104 | 555 (6715 intervals) | 2 | 209 | 111.95 | 6.989 / 13.097 / 14.990 / 15.958 ms (HDR photoreal scene slot, pre-CMOS/ISP) |
+
+- Far refresh stayed off the frame loop in both arms: 190 bodycam starts, 39 completed,
+  36 uploads, 151 stale, 386 coalesced across 3 runs (far-async: 192/39/36/153/387);
+  `far_refresh` stage max 0.389 ms (bodycam) / 4.865 ms (far-async, one outlier run);
+  CPU `terrain_window`/`rebuild_poll`/`vegetation_sync` are sub-millisecond in both arms.
+- **Honest strict/120 Hz status**: the primary LCD far-edit arm holds 120 Hz cadence
+  (p99 8.78 ms, 0 >12 ms except one 13.6 ms spike). The bodycam/photoreal arm at
+  1920×1080 is **GPU-bound**: the HDR photoreal scene pass itself has p50 ~7.0 ms,
+  p95 ~13.1 ms, p99 ~15.0 ms (max ~16–17 ms), so ~182 intervals/run take two refresh
+  periods (p95/p99 ≈ 16.6/16.7 ms, mixed mean 112 FPS; 555 >12 ms, 209 >60 Hz, 2 >20 ms;
+  worst single interval 25.1 ms). Strict 8.33 ms fails for the bodycam arm (and cannot
+  pass on 120 Hz pacing anyway); this is photoreal GPU cost, not far edit refresh
+  (foreground far prep ≤0.39 ms; far layer uploads coalesce in the background).
+- GPU note: in bodycam mode the profile's GPU timestamp samples come from the HDR
+  photoreal scene pass timestamp slot (pre-CMOS/ISP post), while the generic
+  `gpu_scope` string still says "primary resident voxel pass only"; frame intervals and
+  CPU stages remain the foreground metrics.
+
+## Far photoreal shader fidelity upgrade
+
+`far_photoreal.wgsl` was extended from the round-20 subset toward near parity with
+`voxel_photoreal.wgsl` while keeping the far constraints:
+
+- added the shared multi-scale FBM detail (`hash31`/`value_noise_3d`/`fbm3`), rock/moss/
+  soil/water palette calibration with mineral/stain detail, FBM normal-gradient relief
+  projected to the tangent plane and **Tokuyoshi/Kaplanyan screen-space specular AA**;
+- added **puddles + concentric rain ripples** (`puddle_mask` from macro FBM, ripple
+  gradient, porous wet darkening, roughness → 0.03), **dual-lobe wet clearcoat** (wet
+  sun/flashlight GGX + clearcoat lobe + Fresnel), **sky/environment reflection
+  approximation** with Lagarde specular occlusion, and the **IES tactical flashlight +
+  Henyey-Greenstein volumetric dust cone** (8-step ray-march);
+- kept the documented far omissions: no per-voxel light field (sky exposure approximated
+  from coarse macro AO), no ray-marched voxel sun shadow or puddle wall occlusion, no
+  warm block light, and no skin/hair/eye coat paths (far terrain only). Policy constant
+  `FAR_LOD_PHOTOREAL_POLICY` and shader/module docs updated.
+
+Metal offscreen bodycam evidence (`cargo test --locked -p voxy_render --lib
+metal_offscreen_bodycam_photoreal -- --nocapture`, 2.1–2.5 s):
+
+- 64×64: `far_lit=1404 near_lit=264 both_far=1224 both_near=264`; wet/dry
+  `differing_pixels=1404` (wetness/clearcoat/puddle path active).
+- 1920×1080: `far_lit=438482 near_lit=78320 both_far=382554 both_near=78320`; wet/dry
+  `differing_pixels=438482`.
+- The near-occludes-far handoff centre assertion and far/near shading difference still
+  hold; `noop_backend_validates_far_photoreal_pipeline_in_bodycam_pass` validates the
+  upgraded WGSL. Far build/upload costs are unchanged by the shader (far-edit and
+  bodycam runs show same far workload: 45 macros / 20,446 quads / 27,822 masked cells);
+  the added shading cost is captured by the bodycam GPU measurements above.
+
 ## Verification / artifacts
 
-- `python3 -m unittest tools/test_qualify_window_stress.py` → **13 tests OK**: interval
+- `python3 -m unittest tools/test_qualify_window_stress.py` → **17 tests OK**: interval
   reconstruction, nearest-rank percentiles, strict/refresh budgets, skipped attempts,
   transitions validation, arm aggregation, A/B comparisons, README rendering (including
   multiple arm comparisons/app hashes/provenance), `prepare_output_dir` keep/`--clean`
-  behavior, parser default `--clean` off and removal of `--keep-runs`.
+  behavior, parser default `--clean` off and removal of `--keep-runs`, far-edit
+  scenario/counter validation and bodycam-requires-far-edit validation.
 - Archived artifacts: `docs/engine-status-2026-12-12/window-stress/{feature,optimization}/`
   (`summary.json`, `README.md`, `runs/pairNN-arm/{frames.csv,frames.json,frames.gpu.csv,stdout.log}`;
   `optimization/ab_comparison.json` = `summary["compare"]`). Provenance metadata is in each
   `summary.json` (`output`, `archived_from`, `provenance`, apps/hashes) and repeated in
   the READMEs.
-- Rust gates for the same tree (task-130): `voxy_app` 56 tests (3 ignored), `voxy_shell`
-  32, runtime 60, render 417 (76 ignored), world 39, mesher 19, GPU far/bodycam tests,
-  affected no-deps clippy clean, depgraph, fmt and diff clean.
-- Task-133 (this fix) runs: tool unit tests (13), `git diff --check`, depgraph; no
-  production app/runtime code changed. rustfmt on changed files is clean; full
-  `cargo fmt --all -- --check` and workspace clippy at hand-off had only external
-  physics-joints files (`crates/physics/tests/oriented_joints_3d.rs`,
-  `crates/physics/src/oriented_joints_3d/solver.rs`).
+- Rust gates for the current tree (task-140): `voxy_app` **57** tests (3 ignored),
+  `voxy_shell` **33**, runtime 60, render 417 (76 ignored), world 39, mesher 19, GPU
+  far/bodycam tests (both Metal tests pass; far photoreal now includes wet/dry assertion),
+  affected no-deps clippy clean, `cargo fmt --all -- --check` clean, `git diff --check`
+  clean, `tools/test_qualify_window_stress.py` **17** OK. Current tree also passes
+  **workspace clippy** (`cargo clippy --locked --workspace --lib --tests -- -D warnings`)
+  and **depgraph** (`cargo test --locked -p voxy_depgraph --offline`); `physics_3d.rs` is
+  now 1001 lines (split into `physics_3d/*` submodules) and under the 1500-line budget.
+  Earlier round-22 hand-off notes that listed external gameplay clippy errors or
+  `physics_3d.rs` at 1600 lines are stale and resolved in the current tree.
 
 ## Exact residual gaps
 
@@ -267,22 +428,37 @@ Other terrain/main-loop stages stayed tiny in all runs: `terrain_window` max 0.8
   median max 10.82 ms, one 16.65 ms frame across 5 runs; 1 total >12/>15 ms, 0 >20/>30 ms),
   plus host contention from other agents building concurrently. Far/terrain main-loop
   preparation is ≤0.8 ms.
-- **Genuine far-refresh A/B not exercised by the terrain profile**: in the default
-  `--terrain-radius 1` terrain stress, edits stay inside the near cutout or are superseded
-  by a window publication, so the true far-refresh path (async worker) was validated by
-  unit tests rather than a stress-run spike; the ~31.5 ms spikes removed in A/B were
-  false-positive far rebuilds eliminated by revision filtering. A radius-0/water-bed probe
-  also produced no genuine far refresh (edits inside near column or pending window).
-  Coverage note: the stale-revision discard path uses the tested `far_lod_inputs_changed`
-  predicate and snapshot/revision logic from the terrain worker; the stale-center /
-  cancellation branch (`cancel_pending_far_refresh` on terrain publish) is exercised by
-  code paths but has no dedicated unit test.
+- **Bodycam/photoreal 1080p is GPU-bound**: HDR photoreal scene pass p95 ~13.1 ms /
+  p99 ~15.0 ms at 1920×1080 (far photoreal + near PBR + vegetation), so bodycam frames
+  often take two 120 Hz refresh periods (frame p95/p99 ~16.6/16.7 ms, mixed ~112 FPS,
+  555 >12 ms intervals across 3 runs) while far edit refresh stays ≤0.4 ms foreground.
+  A strict 8.33 ms bodycam target would need GPU cost reductions in the photoreal pass
+  (near PBR/vegetation/far FBM+clearcoat+dust), not far refresh scheduling; no attempt
+  was made to weaken the gate.
+- **Far-edit A/B provenance**: far-edit `far-sync`/`far-async` evidence used binary
+  `e1d29a45…` built before the far photoreal shader upgrade and GPU-test edits; far-edit
+  arms exercise the primary LCD far path only, so the A/B behavior is unaffected by the
+  bodycam shader change (final binary `3a264b25…` used for bodycam rows). Stale-revision
+  discard (`stale_discarded=253` in far-edit A/B) and coalescing (`coalesced=645`) are
+  exercised by the stress scenario itself.
+- **Cancellation path untested**: `cancelled=0` in every far-edit/bodycam run because the
+  scenario has no terrain window publication or center change.
+  `cancel_pending_far_refresh` (called on terrain publish / stale center) has no dedicated
+  unit test and no stress evidence; only coalescing, stale-revision discard and
+  fingerprint-skip apply are covered (`far_refresh_runs_off_main_thread_and_coalesces_edits`,
+  `far_refresh_inputs_ignore_near_cutout_edits`). A terrain-publication-while-pending
+  unit test is the concrete follow-up.
+- **Far photoreal fidelity gaps remain** by design: no per-voxel light field (sky exposure
+  approximated from coarse AO), no ray-marched sun shadow / puddle wall occlusion, no
+  warm block light, no skin/hair/eye coats; far terrain matches near's FBM/wet/puddle/
+  reflection/flashlight/dust model up to those omissions.
 - GPU timestamps cover the primary resident voxel pass only (delayed samples; vegetation
   stages separate; external post-processing excluded); presented intervals end at
   application present and are not display scanout timestamps.
 - `tools/qualify_window_stress.py` is windowed-only; headless CI cannot run it (documented
   in tool/READMEs), offscreen GPU coverage remains the Metal far/bodycam tests.
-- Archived evidence binaries are temp copies identified by sha256, not committed; current
-  `target/release/voxy_app` hash changed after a later rebuild due to workspace dependency
-  updates, so exact reproduction requires the recorded source state/dependency state or
-  the recorded hashes (source-level optimization and production app source are unchanged).
+- Archived evidence binaries are temp copies identified by sha256, not committed; the
+  final round-22 rebuild is `3d9c1a86…` (see Environment/provenance above), which differs
+  from `e1d29a45…` / `3a264b25…` only by the verbatim `app_tick/far_edit.rs` extraction and
+  a test-assertion wording change. Exact reproduction requires the recorded source state
+  or binary hashes.

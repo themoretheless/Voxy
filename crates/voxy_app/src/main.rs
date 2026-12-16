@@ -85,6 +85,15 @@ struct VoxyApp {
     far_lod_fingerprint: Option<u64>,
     /// Set when committed edits touch chunks that can reach far macro volumes.
     far_lod_dirty: bool,
+    /// Force synchronous main-loop far refresh (A/B baseline for coalesced worker).
+    far_refresh_sync: bool,
+    far_refresh_started: u64,
+    far_refresh_completed: u64,
+    far_refresh_uploads: u64,
+    far_refresh_stale: u64,
+    far_refresh_cancelled: u64,
+    far_refresh_coalesced: u64,
+    far_edit_commits: u64,
     /// Retained generator for far-LOD edit refreshes even without `--stream-terrain`.
     far_lod_source: Option<Arc<voxy_runtime::BootstrapTerrainSource>>,
     terrain_source: Option<Arc<voxy_runtime::BootstrapTerrainSource>>,
@@ -1078,6 +1087,16 @@ impl ApplicationHandler for VoxyApp {
                                 .values()
                                 .map(|chunk| chunk.mesh.quad_count())
                                 .sum(),
+                            far_refresh: frame_profile::FarRefreshWorkload {
+                                sync: self.far_refresh_sync,
+                                edit_commits: self.far_edit_commits,
+                                started: self.far_refresh_started,
+                                completed: self.far_refresh_completed,
+                                uploads: self.far_refresh_uploads,
+                                stale_discarded: self.far_refresh_stale,
+                                cancelled: self.far_refresh_cancelled,
+                                coalesced: self.far_refresh_coalesced,
+                            },
                             far_lod: self.far_lod_metrics.map(|metrics| {
                                 frame_profile::FarWorkload {
                                     layers: metrics.layers,
@@ -1108,6 +1127,14 @@ impl ApplicationHandler for VoxyApp {
                             self.startup_failure = Some(format!(
                                 "terrain profile expected two published windows, observed {}",
                                 workload.terrain_transitions
+                            ));
+                        } else if profile.scenario == frame_profile::Scenario::FarEdit
+                            && (workload.far_refresh.edit_commits == 0
+                                || workload.far_refresh.started == 0)
+                        {
+                            self.startup_failure = Some(format!(
+                                "far-edit profile expected far edits and refreshes, observed commits={} started={}",
+                                workload.far_refresh.edit_commits, workload.far_refresh.started
                             ));
                         }
                         event_loop.exit();
@@ -1339,6 +1366,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         terrain_options::terrain_layers(std::env::args().skip(1)).map_err(std::io::Error::other)?;
     let far_lod =
         terrain_options::far_lod(std::env::args().skip(1)).map_err(std::io::Error::other)?;
+    let far_refresh_sync = std::env::args().any(|arg| arg == "--far-refresh-sync");
     terrain_options::validate_options(terrain_radius, terrain_layers, far_lod.as_ref())
         .map_err(std::io::Error::other)?;
     let autopilot_requested = std::env::args().any(|arg| arg == "--autopilot")
@@ -1383,12 +1411,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if profile.is_some() && autopilot_requested {
         return Err("--profile and --autopilot are mutually exclusive".into());
     }
+    if profile.as_ref().is_some_and(|p| {
+        matches!(
+            p.scenario,
+            frame_profile::Scenario::Terrain | frame_profile::Scenario::FarEdit
+        )
+    }) && !std::env::args().any(|arg| arg == "--stream-terrain")
+    {
+        return Err("terrain/far-edit profile requires --stream-terrain".into());
+    }
     if profile
         .as_ref()
-        .is_some_and(|p| p.scenario == frame_profile::Scenario::Terrain)
-        && !std::env::args().any(|arg| arg == "--stream-terrain")
+        .is_some_and(|p| p.scenario == frame_profile::Scenario::FarEdit)
+        && far_lod.is_none()
     {
-        return Err("terrain profile requires --stream-terrain".into());
+        return Err("far-edit profile requires --far-lod".into());
     }
     let shadow_audit = std::env::var("VOXY_VEGETATION_SHADOW_ROUTE_AUDIT").as_deref() == Ok("1");
     if shadow_audit
@@ -1407,6 +1444,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         terrain_radius,
         terrain_layers,
         far_lod,
+        far_refresh_sync,
         motion_compute,
         cuda_water,
         cuda_projectiles: std::env::args().any(|arg| arg == "--cuda-projectiles"),

@@ -166,7 +166,11 @@ fn capsule_follows_nested_target_and_releases_when_target_is_inactive() {
 }
 
 #[test]
-fn impossible_weld_does_not_rotate_an_axis_aligned_body_behind_the_solver() {
+fn weld_with_authored_relative_rotation_runs_oriented_joints_and_v8() {
+    // A mesh-free weld with a non-identity relative rotation is a valid
+    // oriented joint: preflight accepts it, the owner is projected onto the
+    // target anchor and rotated to `target_rotation * relative_rotation`, and
+    // the scene checkpoints the v8 joint layout.
     let mut scene = SceneGraph::new(2);
     let target = scene.spawn(None, body_transform_3d([0.; 3])).unwrap();
     let owner = dynamic(&mut scene, [0., 2., 0.]);
@@ -181,8 +185,34 @@ fn impossible_weld_does_not_rotate_an_axis_aligned_body_behind_the_solver() {
             },
         )
         .unwrap();
-    assert!(crate::validate_physics_joints(&scene, |_| Some(target)).is_err());
-    assert!(Scene3dPhysics::build_with_joints(&scene, 2, |_| Some(target)).is_err());
+    crate::validate_physics_joints(&scene, |_| Some(target)).unwrap();
+    let mut solver = Scene3dPhysics::build_with_joints(&scene, 2, |_| Some(target)).unwrap();
+    assert!(solver.use_oriented_step());
+    assert!(solver.angular_state(owner).is_some());
+    solver.step(&mut scene, [0.; 3], 1. / 60., 8).unwrap();
+    let (center, _, _) = solver.body_state(owner).unwrap();
+    assert!(
+        center[0].abs() < 0.02 && center[1].abs() < 0.02 && center[2].abs() < 0.02,
+        "weld must bring the owner anchor onto the target anchor: {center:?}"
+    );
+    let (_, orientation) = solver.angular_state(owner).unwrap();
+    let expected = Quat::from_rotation_z(0.2).to_array().map(f64::from);
+    let dot = (0..4)
+        .map(|i| orientation[i] * expected[i])
+        .sum::<f64>()
+        .abs();
+    assert!(1.0 - dot < 1e-6, "weld orientation {orientation:?}");
+    solver.validate_scene_positions(&scene).unwrap();
+    let identify = |node: NodeId| (node == owner).then(|| ObjectId("owner".into()));
+    let saved = solver.checkpoint(identify).unwrap();
+    assert_eq!(serde_json::to_value(&saved).unwrap()["version"], 8);
+    let mut restored = Scene3dPhysics::build_with_joints(&scene, 2, |_| Some(target)).unwrap();
+    restored
+        .restore(&saved, |id| (id.0 == "owner").then_some(owner))
+        .unwrap();
+    assert!(restored.use_oriented_step());
+    restored.validate_scene_positions(&scene).unwrap();
+    assert_eq!(restored.checkpoint(identify).unwrap(), saved);
 }
 
 #[test]

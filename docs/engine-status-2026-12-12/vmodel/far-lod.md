@@ -135,14 +135,22 @@ the linear HDR `Rgba16Float` target, with the same material atlas, reverse-Z dep
 opaque/cutout-before-near and back-to-front translucent ordering and macro frustum culling
 as the primary far path.
 
-Lighting is a documented **consistent subset** of `voxel_photoreal.wgsl`: the same CIE
-overcast sky radiance (`zenith (1.52,1.70,1.96)`, ground `(0.25,0.21,0.17)`), cloud-break
-sun direction `(0.42,0.82,0.38)` at 0.55× radiance, rock/moss/soil/water palette, porous
-wet darkening, coarse macro AO, tactical flashlight hotspot/spill + GGX specular, and
-atmospheric fog. Omitted because far macros carry no per-voxel light or fine detail:
-3D light-field sampling, ray-marched sun shadows, FBM micro-relief/anti-aliased normals,
-puddles/ripples, sky/environment reflections, and the volumetric dust beam. Material
-roughness/specular use simplified constants. The near photoreal path is unchanged.
+Round 22 brought the shader to **near parity for terrain** with `voxel_photoreal.wgsl`:
+shared CIE overcast sky (`zenith (1.52,1.70,1.96)`, ground `(0.25,0.21,0.17)`), cloud-break
+sun direction `(0.42,0.82,0.38)`, rock/moss/soil/water palette with multi-scale FBM
+detail/mineral stains, FBM gradient relief projected to the tangent plane with
+Tokuyoshi/Kaplanyan screen-space specular AA, porous wet darkening, **puddles + concentric
+rain ripples** (puddle mask from macro FBM, ripple gradient, roughness → 0.03), **dual-lobe
+wet clearcoat** (sun/flashlight GGX + clearcoat lobe + Fresnel), **sky/environment
+reflection approximation** with Lagarde specular occlusion, IES tactical flashlight
+(hotspot/spill/ring + GGX/clearcoat) and the 8-step Henyey-Greenstein **volumetric dust
+cone**, plus overcast aerial-perspective fog (`1.18,1.28,1.44`).
+
+Deliberate far omissions (documented at the shader top and in `FAR_LOD_PHOTOREAL_POLICY`):
+no per-voxel light field (sky exposure is approximated from coarse macro AO rather than a
+3D light volume), no ray-marched voxel sun shadow or puddle wall ray-march occlusion, no
+warm block light, and no skin/hair/eye coat paths (far macros are terrain). Those remain
+near-only features. The near photoreal path is unchanged.
 
 GPU evidence (Metal offscreen, HDR Rgba16Float target, far-only / near-only / both):
 
@@ -164,8 +172,11 @@ Measured output (2026-12-16):
   near-only (near occludes far) and far/near shading differ.
 - 1920x1080: far_lit=438482, near_lit=78320, both_far=382554, both_near=78320; same
   occlusion/handoff assertions at full HD.
+- Wetness/clearcoat/puddle path (round-22): rendering far-only with wetness 0 vs 0.65
+  differs on `1404` pixels at 64×64 and `438482` pixels at 1920×1080 (all lit far pixels),
+  asserting the puddle/clearcoat/porous-darkening path is active in the bodycam shader.
 - `noop_backend_validates_far_photoreal_pipeline_in_bodycam_pass` validates the pipeline
-  and encoded layers on the noop backend.
+  and encoded layers on the noop backend (also validates the upgraded WGSL).
 
 ## Other round-19/20 behavior (retained)
 
@@ -183,30 +194,36 @@ Measured output (2026-12-16):
 
 - `cargo test --locked -p voxy_world -p voxy_mesher -p voxy_runtime -p voxy_render --lib`
   → world 39, mesher 19, runtime 60, render 417 passed / 76 ignored.
-- `cargo test --locked -p voxy_app --bin voxy_app` → 56 passed / 3 ignored;
-  `-p voxy_shell --lib` → 32 passed.
+- `cargo test --locked -p voxy_app --bin voxy_app` → 57 passed / 3 ignored;
+  `-p voxy_shell --lib` → 33 passed.
 - `cargo test --locked -p voxy_render --lib metal_offscreen_draws_far_and_near_to_far_handoff`
   and `metal_offscreen_bodycam_photoreal_pass_draws_far_and_near_occludes_handoff` → ok
   (both run 64x64 and 1920x1080).
 - `cargo clippy --locked --no-deps -p voxy_world -p voxy_mesher -p voxy_runtime -p
   voxy_render -p voxy_app --all-targets -- -D warnings` → clean for all changed crates.
-  Full workspace clippy at task-133 hand-off had one remaining external lint in
-  concurrent physics-joints work (`crates/physics/src/oriented_joints_3d/solver.rs`),
-  outside this task's scope; re-run once the physics agents settle. The app/runtime/
-  render/shell/tools changes in this task are clippy-clean.
+  Full workspace clippy (`cargo clippy --locked --workspace --lib --tests -- -D warnings`)
+  is also clean in the current tree (verified at task-140). Earlier round-22 hand-off
+  notes about external physics/gameplay clippy failures are stale.
 - `cargo test --locked -p voxy_depgraph --offline` → all module-tree and production
-  line-budget checks pass (no oversized files in this task; `far_lod.rs` + `far_lod/cache.rs`
-  both under 1500 production lines).
+  line-budget checks pass for this task's files (`app_tick.rs` far-edit code was moved to
+  `app_tick/far_edit.rs`; `far_lod.rs` + `far_lod/cache.rs` both under 1500 production
+  lines). `crates/voxy_gameplay/src/physics_3d.rs` is now 1001 lines (split into
+  `physics_3d/*` submodules) and depgraph passes cleanly — the earlier 1600-line
+  oversized note is obsolete.
 - rustfmt check on changed files → clean; `git diff --check` → 0;
-  `python3 -m unittest tools/test_qualify_window_stress.py` → 13 tests OK. Full
-  `cargo fmt --all -- --check` at task-133 hand-off had only an external physics-joints
-  test file (`crates/physics/tests/oriented_joints_3d.rs`).
+  `python3 -m unittest tools/test_qualify_window_stress.py` → **17** tests OK (includes
+  far-edit scenario/counters, bodycam flag/scenario validation, `--clean` and README
+  coverage). Full `cargo fmt --all -- --check` is clean; workspace clippy and depgraph are
+  clean in the current tree. Evidence binaries `e1d29a45…` / `3a264b25…` predate the verbatim
+  `app_tick/far_edit.rs` extraction; the final rebuild is `3d9c1a86…` and a 1-pair
+  far-edit smoke on it reproduced the A/B.
 
 ## Windowed 1920x1080 stress qualification (round 21)
 
 Windowed runs on this Mac's built-in 120 Hz display with `--far-lod --terrain-layers 2`
 are documented in [`window-stress.md`](../window-stress.md) with raw artifacts under
-`window-stress/feature/` and `window-stress/optimization/`:
+`window-stress/feature/`, `window-stress/optimization/`, `window-stress/far-edit/` and
+`window-stress/bodycam/`:
 
 - 3-pair baseline/layered/far-lod feature run: baseline p99 8.82 ms / median max 10.30 ms;
   layered p99 8.91 ms; far-lod p99 9.72 ms / median max 11.92 ms; mean presented FPS
@@ -219,17 +236,37 @@ are documented in [`window-stress.md`](../window-stress.md) with raw artifacts u
   31.530 ms → 0.092 ms** (max across runs 31.583 → 0.094 ms). Remaining tail is
   render/acquire/compositor, not far/terrain preparation (`terrain_window` max 0.82 ms,
   `rebuild_poll` 0.42 ms).
+- **Round-22 genuine far-edit A/B** (`window-stress/far-edit`, 5 alternating pairs,
+  binary `e1d29a45…`): `--profile-scenario far-edit` commits 142 far-affecting edit
+  batches (4 corner-halo-chunk toggles each) per run, 0 terrain transitions. `far-sync`
+  (`--far-refresh-sync`) p99 51.98 ms / median max 57.15 ms / 107.55 FPS / 265 intervals
+  >12 ms total; `far-async` p99 8.59 ms / median max 10.42 ms / 120.00 FPS / **0 >12 ms**;
+  `far_refresh` stage max median 56.66 ms → 0.42 ms; far-async counters: edits 710,
+  started 318, completed 65, uploads 60, stale_discarded 253, coalesced 645, cancelled 0.
+  This closes the round-21 residual where genuine far refreshes were not exercised.
+  **Cancellation is untested**: `cancelled=0` in every run because there is no terrain
+  publication/center change; `cancel_pending_far_refresh` has no dedicated unit test.
+  Coalescing, stale-revision discard and fingerprint-skip apply are the tested paths.
+- **Round-22 windowed bodycam stress** (`window-stress/bodycam`, 3 pairs,
+  binary `3a264b25…`): same far-edit stress with `--bodycam`; primary `far-async` holds
+  p99 8.78 ms / 120.0 FPS (0 >12 ms except one 13.6 ms frame), while bodycam at
+  1920×1080 is GPU-bound: HDR photoreal scene pass p50 6.99 / p95 13.10 / p99 14.99 ms
+  (max ~16–17 ms), frame p95/p99 16.61/16.73 ms, mixed 111.95 FPS, 555 >12 ms intervals
+  across 3 runs; foreground far refresh ≤0.39 ms and coalesces. Strict 8.33 ms fails for
+  bodycam (and 120 Hz pacing cannot meet 8.33 ms anyway).
 
 ## Gaps / residuals
 
-- Live windowed `--far-lod --terrain-layers` runs are now available and archived
-  (`window-stress/feature`, `window-stress/optimization`, 9 + 10 runs at physical
-  1920×1080 on the built-in 120 Hz display). Remaining display/post gap: the terrain
-  profile measures the primary voxel pass, not a bodycam frame through CMOS/ISP post;
-  photoreal/bodycam far draws are covered by the Metal offscreen HDR tests above.
-- Far photoreal shading is the subset above, not full `voxel_photoreal.wgsl`: distant far
-  terrain omits per-voxel light, ray shadows, puddles/reflections and dust, so near/far
-  photoreal brightness can differ slightly at the horizon.
+- Windowed stress now covers primary LCD feature/optimization/far-edit arms and a
+  windowed bodycam/photoreal arm at physical 1920×1080 (`window-stress/{feature,
+  optimization,far-edit,bodycam}`). **Bodycam 1920×1080 is GPU-bound** (HDR photoreal
+  pass p95 ~13.1 ms; frame p95/p99 ~16.6/16.7 ms, ~112 FPS) — far edit refresh is not
+  the bottleneck; strict 8.33 ms cannot be met by this bodycam path on this GPU, and the
+  120 Hz refresh quantum (8.3333 ms) prevents any strict 8.33 ms pass anyway.
+- Far photoreal omissions remain deliberate: no per-voxel light field (sky exposure from
+  coarse AO), no ray-marched voxel sun shadow or puddle wall occlusion, no warm block
+  light, and no skin/hair/eye coats; near/far photoreal can therefore still differ
+  slightly at the horizon or under deep macro overhangs.
 - App far edit refresh runs on a coalesced background worker (`PendingFarRefresh`) and
   only uploads the finished layer on the main loop (a full far-buffer replacement; CPU/cache
   rebuild is incremental). Edits while a refresh runs coalesce into one follow-up; only

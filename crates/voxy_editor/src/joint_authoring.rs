@@ -39,6 +39,8 @@ pub(crate) fn field_label(path: &str) -> Option<String> {
         ("/kind", "damping") => "Spring damping".into(),
         ("/kind", "min_angle_rad") => "Min angle (rad)".into(),
         ("/kind", "max_angle_rad") => "Max angle (rad)".into(),
+        ("/kind", "motor_target_velocity") => "Motor speed (rad/s)".into(),
+        ("/kind", "motor_max_torque") => "Motor max torque (N m)".into(),
         ("/target_anchor", _) => format!("Target anchor {}", axis()?),
         ("/local_anchor", _) => format!("Own anchor {}", axis()?),
         ("/kind/axis", _) => format!("Hinge axis {}", axis()?),
@@ -220,6 +222,8 @@ impl App {
                 axis: [0., 1., 0.],
                 min_angle_rad: -std::f32::consts::FRAC_PI_2,
                 max_angle_rad: std::f32::consts::FRAC_PI_2,
+                motor_target_velocity: 0.,
+                motor_max_torque: 0.,
             },
             PhysicsJointKind::Hinge { .. } => PhysicsJointKind::DistanceSpring {
                 rest_length: target_world

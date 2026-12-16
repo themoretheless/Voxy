@@ -551,6 +551,16 @@ impl VoxyApp {
     /// `far_lod_dirty` set and coalesce into one follow-up refresh; near-cutout-only edits
     /// never start a refresh.
     pub(super) fn refresh_far_lod_after_edits(&mut self) -> Result<(), String> {
+        if self.far_refresh_sync {
+            if let Some(pending) = self.pending_far_refresh.take() {
+                pending.cancel.cancel();
+                let _ = pending
+                    .worker
+                    .join()
+                    .map_err(|_| "far LOD refresh worker panicked".to_string())?;
+            }
+            return self.sync_far_lod_refresh();
+        }
         if let Some(pending) = self.pending_far_refresh.take() {
             let stale = pending.center != self.terrain_center
                 || pending.radius != self.terrain_radius
@@ -566,7 +576,9 @@ impl VoxyApp {
                 .worker
                 .join()
                 .map_err(|_| "far LOD refresh worker panicked".to_string())?;
-            if !stale && !pending.cancel.is_cancelled() {
+            if stale || pending.cancel.is_cancelled() {
+                self.far_refresh_cancelled += 1;
+            } else {
                 let changed = self.far_lod_inputs_changed(
                     &pending.source_revisions,
                     pending.center,
@@ -575,6 +587,7 @@ impl VoxyApp {
                 if changed {
                     // Edits outside the near cutout landed while the worker ran; rebuild
                     // from the newer world instead of uploading a stale far layer.
+                    self.far_refresh_stale += 1;
                     self.far_lod_dirty = true;
                 } else {
                     self.apply_far_lod_refresh(joined?, pending.center)?;
@@ -585,6 +598,38 @@ impl VoxyApp {
             self.start_far_lod_refresh()?;
         }
         Ok(())
+    }
+
+    /// A/B baseline: build the far refresh synchronously on the main loop (pre-round-21
+    /// behavior), used by `--far-refresh-sync` and the `far-sync` stress arm.
+    fn sync_far_lod_refresh(&mut self) -> Result<(), String> {
+        if !self.far_lod_dirty || self.pending_terrain.is_some() {
+            return Ok(());
+        }
+        let center = self.terrain_center;
+        let radius = self.terrain_radius;
+        let layers = self.terrain_layers;
+        let source = self
+            .far_lod_source
+            .as_ref()
+            .or(self.terrain_source.as_ref());
+        let (Some(config), Some(cache), Some(source), Some(world)) =
+            (&self.far_lod, &self.far_lod_cache, source, &self.world)
+        else {
+            self.far_lod_dirty = false;
+            return Ok(());
+        };
+        let cancel = voxy_core::CancelToken::new();
+        let window = {
+            let mut cache = cache.lock().map_err(|_| "far LOD cache poisoned")?;
+            voxy_runtime::refresh_far_lod_after_edits_layered(
+                source, world, center, radius, layers, config, &mut cache, &cancel,
+            )
+            .map_err(|error| error.to_string())?
+        };
+        self.far_lod_dirty = false;
+        self.far_refresh_started += 1;
+        self.apply_far_lod_refresh(window, center)
     }
 
     fn cancel_pending_far_refresh(&mut self) {
@@ -676,6 +721,7 @@ impl VoxyApp {
             })
             .map_err(|error| error.to_string())?;
         self.far_lod_dirty = false;
+        self.far_refresh_started += 1;
         self.pending_far_refresh = Some(PendingFarRefresh {
             center,
             radius,
@@ -692,6 +738,7 @@ impl VoxyApp {
         window: voxy_runtime::FarLodWindow,
         center: ChunkPos,
     ) -> Result<(), String> {
+        self.far_refresh_completed += 1;
         let fingerprint = window.fingerprint();
         if self.far_lod_fingerprint == Some(fingerprint) {
             return Ok(());
@@ -708,6 +755,7 @@ impl VoxyApp {
         renderer
             .upload_far_lod(&uploads, self.camera_anchor)
             .map_err(|error| error.to_string())?;
+        self.far_refresh_uploads += 1;
         println!(
             "Voxy far LOD edit refresh: center={center:?} macro_chunks={} quads={} cache_hits={} cache_misses={} cache_volume_entries={}",
             window.metrics.macro_chunks,

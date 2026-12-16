@@ -148,15 +148,41 @@ fn joint_parameters_edit_through_component_fields_and_reject_invalid_values() ->
     change_kind(&mut app)?;
     edit(&mut app, "/kind/max_angle_rad", "1")?;
     edit(&mut app, "/kind/min_angle_rad", "-0.5")?;
-    let hinge = app.authoring_document()?;
     assert_eq!(
         joint(&app, 1)?.kind,
         PhysicsJointKind::Hinge {
             axis: [0., 1., 0.],
             min_angle_rad: -0.5,
             max_angle_rad: 1.,
+            motor_target_velocity: 0.,
+            motor_max_torque: 0.,
         }
     );
+    // Hinge motor fields are ordinary numeric component members.
+    edit(&mut app, "/kind/motor_target_velocity", "2.5")?;
+    edit(&mut app, "/kind/motor_max_torque", "4")?;
+    let motorized = app.authoring_document()?;
+    assert_eq!(
+        joint(&app, 1)?.kind,
+        PhysicsJointKind::Hinge {
+            axis: [0., 1., 0.],
+            min_angle_rad: -0.5,
+            max_angle_rad: 1.,
+            motor_target_velocity: 2.5,
+            motor_max_torque: 4.,
+        }
+    );
+    for (path, text) in [
+        ("/kind/motor_max_torque", "-1"),
+        ("/kind/motor_target_velocity", "nan"),
+    ] {
+        assert!(edit(&mut app, path, text).is_err(), "{path} = {text}");
+        assert_eq!(app.authoring_document()?, motorized);
+    }
+    // Restore the motor defaults, then check the limit validation below.
+    edit(&mut app, "/kind/motor_target_velocity", "0")?;
+    edit(&mut app, "/kind/motor_max_torque", "0")?;
+    let hinge = app.authoring_document()?;
     // Limits out of order, non-numbers and overflow leave the scene untouched.
     for (path, text) in [
         ("/kind/min_angle_rad", "2"),

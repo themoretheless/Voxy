@@ -3,15 +3,15 @@
   "split_tick": 17,
   "checked_samples": 64,
   "legacy_samples": 47,
-  "upgraded_slot": "89ff65d7a6ab59b19590b3ee0b3c75eec4a0bc322107d4cf0cf74576d7572771",
+  "upgraded_slot": "2738b4346c42fe13640acfd632af04b4d5088ce6e5f411cc71520a33ea7d7db6",
   "final_height": {
     "box": 0.5,
     "capsule": 0.75,
     "sphere": 0.5,
     "flat": 0.5
   },
-  "interrupted_slot": "238497de58d4f66ec4ff99e7d3a28aceb0d5cdc2489b6ba1d8d751e8291e41f9",
-  "final_slot": "1c4346ef9fe1c63abfec43093e24ed593f546717fd8260fb0829d628160a6db1",
+  "interrupted_slot": "4f69f08786ea8c82dfc8a329715a614a942e7020126bd3c35e6ff87cc46fd06e",
+  "final_slot": "6255c68eeb2c8d6c89f95c6f641f1615aaf0dd43326ee4837d9154c5332ec63a",
   "package": "cb91d996849f36f9bf86997de6a9162e4a227c719940d0cae758ae77cfac5cda",
   "final_scene": "744a7fc6fd547739ddd97d14e2cfc6924266034273f0e94f77e9ce5977118a6a",
   "assembly": {
@@ -25,11 +25,11 @@
       4.042771339416504
     ],
     "previous_samples": 47,
-    "previous_final_slot": "b0432f141a756c1dd82b56c859686d3eb7505321695b236edb660186835ce27e",
-    "interrupted_slot": "52b26f0ba61d13260b645beb859c91b2791cf6304a2c1a2188224f8e6a03c4f5",
-    "final_slot": "3b9057b71118f74505c6c8fb09cc9068473353b313d2a7f6e3e4553a0a738e59",
+    "previous_final_slot": "bb38c0c112842a7bb15d1c248a3b850a3a239f21f623bfd686a2d93e692fe753",
+    "interrupted_slot": "c30313872e6b69d95e7cbe88c4f6d6d208ebb5d4981e5bf60509c4ed0cc952f6",
+    "final_slot": "11712b1da5e7c3c4585296e470164adf800f10fae4f76df17a08b25976db645b",
     "package": "b6525a8f0a8fec9be5c86813aa52c97c09051a0b7e649f50a0166addf3eca930",
-    "final_scene": "0e8b4574ab091190c8c68af8d8fb28ea54f4f180ad63ec8bd5f103b4cc3e4ba7"
+    "final_scene": "9af3d1d8e01eb35828aa9cb775a30456460a8cfdd269e7782da82571cb3e5106"
   },
   "switches": {
     "package": "652c2772216ca6438c1e55ff7ffa06bbca147022221beeff7bac5d81c1a29db7",
@@ -41,7 +41,8 @@
       25
     ],
     "ground_removed": 81,
-    "final_slot": "0c7c905cbdcc9d21fd58043a984a83133036e5c66eb7dd763410f6570aec4f5e",
+    "final_slot": "fcf81653de53a478dea0025cdb4af54fa3b79d34dbcff50fdc5737625cadcd69",
+    "interrupted_slot": "bb4de9c2afa39806c026aba18c8ed619506a9758a7a26d8dade4fdcfc8c31089",
     "final_scene": "3d5de7b38da9a5d0f3d64782d4bc1e5502115bf667eebdf051a02c90bced70b8",
     "continued_samples": 47
   }

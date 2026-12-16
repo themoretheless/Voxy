@@ -1379,7 +1379,7 @@ fn composite_checkpoint_v6_roundtrip_legacy_tamper_and_continuation() {
 
     // Future versions are rejected; v1-v5 must not carry composite_roots.
     let mut future = wire.clone();
-    future["version"] = 8.into();
+    future["version"] = 9.into();
     reject(&mut restored, future, "future version");
     let mut stray = wire.clone();
     stray["version"] = 5.into();
@@ -2071,42 +2071,40 @@ fn composite_mixed_scene_fallback_and_rotated_rejection() {
         0.6,
     );
     assert!(Scene3dPhysics::build(&scene, 4).is_err());
-    // A rotated composite with a joint is rejected as well; the same joint
-    // scene with an identity composite stays on the legacy compound path.
-    let mut scene = SceneGraph::new(3);
-    let anchor = static_box_at(&mut scene, [0.0, 0.0, 0.0], [0.5; 3], Quat::IDENTITY);
-    let composite = bar(
-        &mut scene,
-        [0.0, 3.0, 0.0],
-        Quat::from_rotation_x(0.4),
-        2.0,
-        0.6,
-    );
-    scene
-        .insert_component(
-            composite,
-            crate::PhysicsJoint {
-                target: ObjectId("anchor".into()),
-                target_anchor: [0.0; 3],
-                local_anchor: [0.0; 3],
-                kind: crate::PhysicsJointKind::DistanceSpring {
-                    rest_length: 3.0,
-                    stiffness: 20.0,
-                    damping: 2.0,
+    // A rotated composite with a joint now runs the oriented joint solver:
+    // the weld holds the root and the composite keeps full angular state and
+    // the v8 joint layout.
+    let make_joint_scene = |rotation: Quat| {
+        let mut scene = SceneGraph::new(3);
+        let anchor = static_box_at(&mut scene, [0.0, 0.0, 0.0], [0.5; 3], Quat::IDENTITY);
+        let composite = bar(&mut scene, [0.0, 3.0, 0.0], rotation, 2.0, 0.6);
+        scene
+            .insert_component(
+                composite,
+                crate::PhysicsJoint {
+                    target: ObjectId("anchor".into()),
+                    target_anchor: [0.0; 3],
+                    local_anchor: [0.0; 3],
+                    kind: crate::PhysicsJointKind::DistanceSpring {
+                        rest_length: 3.0,
+                        stiffness: 20.0,
+                        damping: 2.0,
+                    },
                 },
-            },
-        )
-        .unwrap();
+            )
+            .unwrap();
+        (scene, anchor, composite)
+    };
+    let (mut scene, anchor, composite) = make_joint_scene(Quat::from_rotation_x(0.4));
     let resolve = |id: &ObjectId| (id.0 == "anchor").then_some(anchor);
-    assert!(Scene3dPhysics::build_with_joints(&scene, 4, resolve).is_err());
-    let mut local = scene.local(composite).unwrap();
-    local.rotation = Quat::IDENTITY;
-    scene.set_local(composite, local).unwrap();
     let mut physics = Scene3dPhysics::build_with_joints(&scene, 4, resolve).unwrap();
-    assert!(!physics.use_oriented_step());
-    assert!(physics.angular_state(composite).is_none());
     assert!(
-        !physics
+        physics.use_oriented_step(),
+        "a rotated jointed composite enters oriented joint mode"
+    );
+    assert!(physics.angular_state(composite).unwrap().1 != QUAT_IDENTITY);
+    assert!(
+        physics
             .apply_torque(composite, [1.0, 0.0, 0.0], 0.1)
             .unwrap()
     );
@@ -2118,6 +2116,46 @@ fn composite_mixed_scene_fallback_and_rotated_rejection() {
         [0.0, 3.0, 0.0],
         0.02,
         "joint-held composite root",
+    );
+    assert!(
+        physics.angular_state(composite).unwrap().0[0].abs() > 0.05,
+        "oriented joint path integrates torque on the composite"
+    );
+    physics.validate_scene_positions(&scene).unwrap();
+    let identify = |node: NodeId| (node == composite).then(|| ObjectId("frame".into()));
+    let saved = physics.checkpoint(identify).unwrap();
+    assert_eq!(serde_json::to_value(&saved).unwrap()["version"], 8);
+    let mut restored = Scene3dPhysics::build_with_joints(&scene, 4, resolve).unwrap();
+    restored
+        .restore(&saved, |id| (id.0 == "frame").then_some(composite))
+        .unwrap();
+    assert!(restored.use_oriented_step());
+    restored.validate_scene_positions(&scene).unwrap();
+    assert_eq!(restored.checkpoint(identify).unwrap(), saved);
+
+    // The same joint scene with an identity composite and no oriented state
+    // keeps the legacy compound path and the historical v2 layout.
+    let (mut scene, anchor, composite) = make_joint_scene(Quat::IDENTITY);
+    let resolve = |id: &ObjectId| (id.0 == "anchor").then_some(anchor);
+    let mut physics = Scene3dPhysics::build_with_joints(&scene, 4, resolve).unwrap();
+    assert!(!physics.use_oriented_step());
+    // The scene is oriented-capable, so angular state is readable, but the
+    // legacy path owns this tick until an angular command or oriented edit
+    // enters oriented joint mode (not issued here so the legacy layout stays
+    // v2).
+    assert_eq!(
+        physics.angular_state(composite),
+        Some(([0.0; 3], QUAT_IDENTITY))
+    );
+    for _ in 0..30 {
+        physics.step(&mut scene, [0.0; 3], 1.0 / 60.0, 8).unwrap();
+    }
+    assert!(!physics.use_oriented_step());
+    assert_close(
+        physics.composite_state(composite).unwrap().0,
+        [0.0, 3.0, 0.0],
+        0.02,
+        "joint-held legacy composite root",
     );
     physics.validate_scene_positions(&scene).unwrap();
     let identify = |node: NodeId| (node == composite).then(|| ObjectId("frame".into()));

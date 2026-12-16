@@ -10,6 +10,8 @@ use std::{
 
 mod cargo;
 mod code;
+mod debug;
+mod debug_view;
 mod source;
 #[cfg(test)]
 mod tests;
@@ -22,6 +24,7 @@ enum Action {
     Reload,
     New,
     Build,
+    Debug,
     NewFile,
     Delete(usize),
 }
@@ -46,6 +49,7 @@ pub(super) struct RustGame {
     file_scroll_to: Option<usize>,
     new_file_name: String,
     new_file_error: Option<String>,
+    debug: debug::DebugUi,
 }
 
 impl RustGame {
@@ -74,6 +78,7 @@ impl RustGame {
             file_scroll_to: None,
             new_file_name: String::new(),
             new_file_error: None,
+            debug: debug::DebugUi::default(),
         })
     }
 
@@ -87,11 +92,18 @@ impl RustGame {
     }
 
     fn replace(&mut self, source: Option<Source>) {
+        self.stop_debug();
         self.source = source;
         self.editor_id = self.editor_id.wrapping_add(1);
         self.file_scroll_to = None;
         self.new_file_name.clear();
         self.new_file_error = None;
+        if let Some(source) = &self.source {
+            self.debug.retain_valid_breakpoints(source);
+            self.debug.cursor_line = 0;
+        } else {
+            self.debug.reset();
+        }
         self.log.clear();
         self.notify("");
     }
@@ -102,6 +114,7 @@ impl RustGame {
             .as_mut()
             .ok_or("Open a Rust game first.")?
             .save()?;
+        self.mark_debug_stale();
         self.notify(&format!("Saved {rel}"));
         Ok(())
     }
@@ -112,6 +125,7 @@ impl RustGame {
             .as_mut()
             .ok_or("Open a Rust game first.")?
             .save_all()?;
+        self.mark_debug_stale();
         match saved.as_slice() {
             [] => self.notify(""),
             [rel] => self.notify(&format!("Saved {rel}")),
@@ -160,26 +174,42 @@ impl RustGame {
             .ok_or("Select the Voxy source folder first.")?;
         let root = target(&self.parent, &self.name)?;
         self.replace(Some(source::create(engine, &root)?));
+        self.debug.reset();
         self.notify("Created the Rust game. Review the code before building.");
         Ok(())
     }
 
     fn request(&mut self, action: Action) -> Result<()> {
+        if self.debug_session_active()
+            && matches!(
+                action,
+                Action::Close | Action::Projects | Action::New | Action::Reload
+            )
+        {
+            self.stop_debug();
+        }
         if self.build.is_some() {
             if action == Action::Close {
                 self.prompt = Some(action);
+            } else if action == Action::Debug {
+                return Err("Wait for the build to finish before debugging.".into());
             } else if matches!(action, Action::NewFile | Action::Delete(_)) {
                 return Err("Wait for the build to finish before changing source files.".into());
             }
             return Ok(());
         }
         if action == Action::Build {
+            if self.debug_session_active() {
+                return Err("Stop debugging before building.".into());
+            }
             if self.child.is_some() {
                 return Err("Close the running game editor before rebuilding.".into());
             }
             let source = self.source.as_ref().ok_or("Choose a Rust game.")?;
             source.revision()?.check()?;
             self.prompt = Some(action);
+        } else if action == Action::Debug {
+            self.request_debug()?;
         } else if action == Action::NewFile {
             self.source.as_ref().ok_or("Choose a Rust game.")?;
             self.new_file_name.clear();
@@ -215,6 +245,7 @@ impl RustGame {
         self.prompt = None;
         match action {
             Action::Close => {
+                self.stop_debug();
                 if let Some(task) = &self.build {
                     task.cancel();
                     self.notify("Cancelling Cargo…");
@@ -222,9 +253,18 @@ impl RustGame {
                 }
                 self.done = true;
             }
-            Action::Projects => self.back = true,
-            Action::New => self.replace(None),
-            Action::Reload => self.reload()?,
+            Action::Projects => {
+                self.stop_debug();
+                self.back = true;
+            }
+            Action::New => {
+                self.stop_debug();
+                self.replace(None);
+            }
+            Action::Reload => {
+                self.stop_debug();
+                self.reload()?;
+            }
             Action::NewFile => {}
             Action::Delete(index) => {
                 let rel = self
@@ -233,8 +273,11 @@ impl RustGame {
                     .ok_or("Choose a Rust game.")?
                     .delete_file(index)?;
                 self.file_scroll_to = self.source.as_ref().map(Source::active_index);
+                self.revalidate_debug_breakpoints();
+                self.mark_debug_stale();
                 self.notify(&format!("Deleted {rel}"));
             }
+            Action::Debug => self.start_debug_build()?,
             Action::Build => {
                 if self.build.is_some() || self.child.is_some() {
                     return Err("A Rust game editor or build is already running.".into());
@@ -256,18 +299,43 @@ impl RustGame {
                 let job = self.build.take().expect("completed Rust build");
                 self.log = job.log();
                 self.started = None;
-                let program = job.finish()?;
-                let source = self.source.as_ref().ok_or("Choose a Rust game.")?;
-                source.revision()?.check()?;
-                if !self.done {
-                    let child = Command::new(program)
-                        .current_dir(&source.root)
-                        .arg("--editor")
-                        .arg(source.root.join("project.voxy"))
-                        .env_remove("VOXY_EDITOR_LIVE_DIR")
-                        .spawn()?;
-                    self.child = Some(child);
-                    self.notify("Game editor open. Use F6 for Play and F3 for the profiler.");
+                let debug = job.is_debug();
+                match job.finish() {
+                    Ok(program) => {
+                        if debug {
+                            self.finish_debug_build(program)?;
+                        } else {
+                            let source = self.source.as_ref().ok_or("Choose a Rust game.")?;
+                            source.revision()?.check()?;
+                            if !self.done {
+                                let child = Command::new(program)
+                                    .current_dir(&source.root)
+                                    .arg("--editor")
+                                    .arg(source.root.join("project.voxy"))
+                                    .env_remove("VOXY_EDITOR_LIVE_DIR")
+                                    .spawn()?;
+                                self.child = Some(child);
+                                self.notify(
+                                    "Game editor open. Use F6 for Play and F3 for the profiler.",
+                                );
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        if debug {
+                            if error == cargo::CANCELLED {
+                                self.debug.session = None;
+                                self.debug.state = debug::DebugState::Idle;
+                                self.debug.stale = false;
+                                self.notify("Build cancelled.");
+                            } else {
+                                self.debug_build_failed(&error);
+                                return Err(error.into());
+                            }
+                        } else {
+                            return Err(error.into());
+                        }
+                    }
                 }
             }
         }
@@ -280,16 +348,18 @@ impl RustGame {
             }
             self.notify("Game editor closed");
         }
+        self.poll_debug();
         Ok(())
     }
 
     pub(super) fn finished(&self) -> bool {
-        self.done && self.build.is_none()
+        self.done && self.build.is_none() && !self.debug_session_active()
     }
 }
 
 impl Drop for RustGame {
     fn drop(&mut self) {
+        self.stop_debug();
         if let Some(build) = &self.build {
             build.cancel();
         }

@@ -1,0 +1,587 @@
+//! Checkpoint capture, restore and scene-position validation for
+//! `Scene3dPhysics`: exact f64 dynamic state, versioned layouts (v1-v8),
+//! composite roots, joint/mesh layout gating and tamper rejection.
+use super::*;
+
+impl Scene3dPhysics {
+    /// Preserve exact centres, velocities, angular state, sleep, mass and
+    /// material by owner.
+    ///
+    /// Version 8 is written for a mesh-free scene with joints that entered
+    /// oriented joint mode (an oriented-joint tick ran, an angular/orientation
+    /// command succeeded, a weld/hinge frame or authored oriented state
+    /// required it, or a v8 save was restored). It stores the same dynamic
+    /// records as v6/v7 (angular velocity and exact orientation bits for boxes,
+    /// spheres, capsules and composite parts plus exact `composite_roots`); the
+    /// joint descriptors themselves are scene components and are rebuilt from
+    /// the scene, not stored in the checkpoint. Legacy v1-v6 saves of joint
+    /// scenes restore on the historical legacy-mixed path; v6 is accepted on a
+    /// joint scene only with an identity/rest legacy layout. Version 7 is
+    /// written for a scene with a representable static triangle mesh that
+    /// entered oriented mesh mode (an oriented mesh tick ran, an
+    /// angular/orientation command was accepted, the authored state is oriented
+    /// or a v7 save was restored). It stores the same dynamic records as v6
+    /// (angular velocity and exact orientation bits for boxes, spheres,
+    /// capsules and composite parts plus exact `composite_roots`); the static
+    /// triangle mesh has no checkpoint records because it is scene data. Legacy
+    /// v1-v5 saves of mesh scenes restore on the historical legacy-mixed layout
+    /// instead, and v6 requires a mesh-free scene.
+    /// Version 6 is written for a mesh-free scene with dynamic composites that
+    /// entered composite-oriented mode (accepted a composite angular command,
+    /// restored a v6 save) or carries an oriented/spinning composite; it stores
+    /// angular velocity and exact orientation bits for composite parts as well
+    /// as boxes, spheres and capsules, plus the exact f64 root origin of every
+    /// dynamic composite in `composite_roots`. Version 5 is written for a composite-free
+    /// scene that entered capsule-oriented mode (accepted a capsule angular
+    /// command, restored a v5 save) or carries an oriented/spinning capsule; it
+    /// stores angular velocity and exact orientation bits for capsules as well
+    /// as boxes and spheres. A scene that entered box-oriented mode (ran the
+    /// oriented solver, accepted a box angular command or restored a v4 save) or
+    /// carries an oriented/spinning box is written as version 4 (boxes and
+    /// spheres; identity composites and vertical capsules have no composite/
+    /// capsule angular records, though composite part records carry the legacy
+    /// identity/zero angular fields required for box records). Otherwise
+    /// checkpoints containing dynamic spheres are version 3; box-only,
+    /// capsule-only or identity-composite-only checkpoints stay version 2; empty
+    /// physics is version 1. Legacy versions 1-5 are still accepted by
+    /// [`Scene3dPhysics::restore`].
+    /// # Errors
+    /// Rejects unidentifiable bodies and invalid solver state.
+    pub fn checkpoint(
+        &self,
+        identify: impl Fn(NodeId) -> Option<ObjectId>,
+    ) -> Result<Scene3dPhysicsCheckpoint, GameplayError> {
+        let box_angular = self.oriented_ever
+            || self.bodies.iter().any(|entry| {
+                entry.body.orientation != QUAT_IDENTITY || entry.body.angular_velocity != [0.0; 3]
+            });
+        let capsule_angular = self.capsule_oriented_ever
+            || self.capsules.iter().any(|entry| {
+                entry.body.orientation != QUAT_IDENTITY
+                    || entry.body.angular_velocity != [0.0; 3]
+                    || entry.body.axis != [0.0, 1.0, 0.0]
+            });
+        let composite_angular = !self.groups.is_empty()
+            && (self.composite_oriented_ever
+                || self
+                    .groups
+                    .iter()
+                    .any(|group| group.has_orientation(&self.bodies)));
+        let mesh_oriented = self.mesh_available() && self.mesh_oriented_ever;
+        let joint_oriented = self.oriented_capable
+            && !self.joints.is_empty()
+            && self.triangles.is_empty()
+            && self.joint_oriented_ever;
+        let version =
+            if self.bodies.is_empty() && self.spheres.is_empty() && self.capsules.is_empty() {
+                1
+            } else if joint_oriented {
+                8
+            } else if mesh_oriented {
+                7
+            } else if composite_angular {
+                6
+            } else if capsule_angular {
+                5
+            } else if box_angular {
+                4
+            } else if self.spheres.is_empty() {
+                2
+            } else {
+                3
+            };
+        let bodies = body_checkpoint::capture(
+            version,
+            self.bodies.iter().map(|b| (b.owner, b.body)),
+            &identify,
+        )?;
+        let spheres = body_checkpoint::capture(
+            version,
+            self.spheres.iter().map(|b| (b.owner, b.body)),
+            &identify,
+        )?;
+        let capsules = body_checkpoint::capture(
+            version,
+            self.capsules.iter().map(|b| (b.owner, b.body)),
+            &identify,
+        )?;
+        let mut composite_roots = Vec::new();
+        if matches!(version, 6..=8) {
+            // Composite part centres are `root + R * offset`; storing the exact
+            // root bits keeps precise f64 roots and deterministic continuation
+            // free of reconstruction roundoff.
+            let mut roots = BTreeMap::new();
+            for group in &self.groups {
+                let owner = identify(group.owner).ok_or("unidentified physics body")?;
+                if roots
+                    .insert(owner.clone(), group.root.map(f64::to_bits))
+                    .is_some()
+                {
+                    return Err("duplicate rigid body identity".into());
+                }
+            }
+            composite_roots = roots
+                .into_iter()
+                .map(|(owner, root)| Scene3dCompositeRootCheckpoint { owner, root })
+                .collect();
+        }
+        Ok(Scene3dPhysicsCheckpoint {
+            version,
+            bodies,
+            spheres,
+            capsules,
+            composite_roots,
+        })
+    }
+
+    /// Stage all owners before committing. Legacy v1 saves use the rebuilt
+    /// scene positions and their stored f32 velocity and sleeping state.
+    /// Version 2 exact saves omit angular state and restore spheres with zero
+    /// angular velocity and identity orientation. Version 3 restores the exact
+    /// angular velocity and orientation bits of every dynamic sphere.
+    /// Version 4 additionally restores exact angular velocity and orientation
+    /// bits for every dynamic box; v1-v3 records restore boxes with zero
+    /// angular velocity and the orientation read from the rebuilt scene.
+    /// Version 5 additionally restores exact angular velocity and orientation
+    /// bits for every dynamic capsule; v1-v4 records restore capsules with zero
+    /// angular velocity and the orientation/axis read from the rebuilt scene.
+    /// Version 6 additionally restores exact angular velocity and orientation
+    /// bits for every dynamic composite part and the exact root origin from
+    /// `composite_roots`; those roots must be finite, unique, cover every
+    /// composite owner and be consistent with the restored part centres, and a
+    /// v6 restore into a scene without composites is rejected. v1-v5 records
+    /// keep composites on the legacy translation-only layout (identity
+    /// orientation, zero angular velocity, unrotated part offsets) and reject
+    /// stray `composite_roots`; their root origin is reconstructed from the
+    /// part centres. Version 7 is the oriented triangle-mesh layout: it requires
+    /// a scene with a convertible triangle mesh, no joints and oriented mesh
+    /// capability, carries the same dynamic records and `composite_roots` rules
+    /// as v6 (empty composite roots are allowed when the scene has no dynamic
+    /// composites), and enters sticky oriented-mesh mode. v1-v5 saves of mesh
+    /// scenes restore on the historical legacy-mixed layout (v6 is rejected for
+    /// mesh scenes because round-20 mesh scenes were legacy-mixed and could
+    /// never produce v6). Version 8 is the oriented joint layout: it requires a
+    /// mesh-free oriented-capable scene with at least one joint, carries the
+    /// same dynamic records and `composite_roots` rules as v7 (empty composite
+    /// roots allowed), and enters sticky oriented-joint mode; v8 is rejected on
+    /// mesh-free jointless scenes and on mesh+joint scenes. v1-v6 saves of joint
+    /// scenes restore on the historical legacy-mixed layout; a v6 wire on a
+    /// joint scene is accepted only when all dynamic records are identity/rest
+    /// (the only v6 layout a legacy joint scene can produce) so the restore
+    /// stays legacy and idempotent. Rotated dynamic composites are rejected
+    /// when the rebuilt scene is legacy-only (a mesh scene with joints, or an
+    /// unconvertible triangle mesh).
+    /// # Errors
+    /// Rejects invalid versions, values, identities and shape counts.
+    /// Version/layout mismatches (v8 without an oriented joint scene, v7
+    /// without an oriented mesh scene, v6 with a triangle-mesh scene, oriented
+    /// v6 on a joint scene) are rejected before owner resolution.
+    #[allow(clippy::too_many_lines)]
+    pub fn restore(
+        &mut self,
+        checkpoint: &Scene3dPhysicsCheckpoint,
+        resolve: impl Fn(&ObjectId) -> Option<NodeId>,
+    ) -> Result<(), GameplayError> {
+        // Reject version/layout mismatches before resolving owners: a v7 wire
+        // restored into a mesh-free (or joint/unconvertible-mesh) scene must
+        // fail for the layout reason even when the resolve mapping is stale or
+        // the records do not match the rebuilt scene.
+        let version = checkpoint.version;
+        let has_mesh = !self.triangles.is_empty();
+        let has_joints = !self.joints.is_empty();
+        if version == 8 && (!self.oriented_capable || has_mesh || !has_joints) {
+            return Err("oriented joint checkpoint requires an oriented joint scene".into());
+        }
+        if version == 7 && (!self.oriented_capable || !self.mesh_available()) {
+            return Err("oriented triangle-mesh checkpoint requires an oriented mesh scene".into());
+        }
+        if version == 6 && has_mesh {
+            return Err("rigid body checkpoint layout mismatch".into());
+        }
+        let bodies = body_checkpoint::prepare(
+            checkpoint.version,
+            &checkpoint.bodies,
+            self.bodies.iter().map(|b| (b.owner, b.body)),
+            &resolve,
+        )?;
+        let spheres = body_checkpoint::prepare(
+            checkpoint.version,
+            &checkpoint.spheres,
+            self.spheres.iter().map(|b| (b.owner, b.body)),
+            &resolve,
+        )?;
+        let capsules = body_checkpoint::prepare(
+            checkpoint.version,
+            &checkpoint.capsules,
+            self.capsules.iter().map(|b| (b.owner, b.body)),
+            &resolve,
+        )?;
+        // On a joint scene a v6 wire can only describe the legacy identity/rest
+        // layout that legacy joint scenes could write; an oriented v6 record
+        // belongs to a non-joint or oriented-mesh scene and is rejected here so
+        // the legacy path never simulates rotated state. This layout gate runs
+        // before compound part validation and owner-side checks.
+        if version == 6 && has_joints {
+            let oriented =
+                bodies.iter().any(|body| {
+                    body.orientation != QUAT_IDENTITY || body.angular_velocity != [0.0; 3]
+                }) || spheres.iter().any(|body| {
+                    body.orientation != QUAT_IDENTITY || body.angular_velocity != [0.0; 3]
+                }) || capsules.iter().any(|body| {
+                    body.orientation != QUAT_IDENTITY || body.angular_velocity != [0.0; 3]
+                });
+            if oriented {
+                return Err("rigid body checkpoint layout mismatch".into());
+            }
+        }
+        for group in &self.groups {
+            group.validate_parts(&bodies, version)?;
+        }
+        if !self.oriented_capable
+            && self.groups.iter().any(|group| {
+                group.body_indices.iter().any(|&index| {
+                    bodies[index].orientation != QUAT_IDENTITY
+                        || bodies[index].angular_velocity != [0.0; 3]
+                })
+            })
+        {
+            return Err(
+                "rotated 3D rigid composites require an oriented scene (a mesh-free scene or a representable triangle mesh without joints)"
+                    .into(),
+            );
+        }
+        // Versions 6, 7 and 8 store the exact composite root origin; versions
+        // 1-5 keep the historical reconstruction from part centres.
+        let mut restored_roots: Vec<[f64; 3]> = Vec::with_capacity(self.groups.len());
+        if matches!(version, 6..=8) {
+            if version == 6 && self.groups.is_empty() {
+                return Err("rigid body checkpoint layout mismatch".into());
+            }
+            let mut roots = BTreeMap::new();
+            for record in &checkpoint.composite_roots {
+                let node = resolve(&record.owner).ok_or("unresolved physics owner")?;
+                let root = record.root.map(f64::from_bits);
+                if !root
+                    .iter()
+                    .all(|value| value.is_finite() && (*value as f32).is_finite())
+                {
+                    return Err("invalid rigid body checkpoint state".into());
+                }
+                if roots.insert(node, root).is_some() {
+                    return Err("missing or duplicate physics owner".into());
+                }
+            }
+            if roots.len() != self.groups.len() {
+                return Err("rigid body checkpoint count mismatch".into());
+            }
+            for group in &self.groups {
+                let root = *roots
+                    .get(&group.owner)
+                    .ok_or("missing or duplicate physics owner")?;
+                let scale = root
+                    .iter()
+                    .chain(group.offsets.iter().flatten())
+                    .fold(1.0_f64, |best, value| best.max(value.abs()));
+                let tolerance = f64::EPSILON * scale * (group.body_indices.len() + 8) as f64 * 64.0;
+                for (&index, &offset) in group.body_indices.iter().zip(&group.offsets) {
+                    let part = bodies[index];
+                    let rotated = physics::oriented_3d::quat_rotate(part.orientation, offset);
+                    for axis in 0..3 {
+                        let expected = root[axis] + rotated[axis];
+                        if (part.center[axis] - expected).abs() > tolerance {
+                            return Err(
+                        "rigid compound shape changed in checkpoint: saved body position differs from the composite root and part offsets"
+                            .into(),
+                    );
+                        }
+                    }
+                }
+                restored_roots.push(root);
+            }
+        } else if !checkpoint.composite_roots.is_empty() {
+            return Err("rigid body checkpoint layout mismatch".into());
+        }
+        for (target, body) in self.bodies.iter_mut().zip(bodies) {
+            target.body = body;
+        }
+        for (target, body) in self.spheres.iter_mut().zip(spheres) {
+            target.body = body;
+        }
+        for (target, body) in self.capsules.iter_mut().zip(capsules) {
+            target.body = body;
+        }
+        // Keep v4/v5 decoding idempotent: restoring a v4/v5 save means that
+        // angular layout is part of this solver's checkpoint contract even when
+        // the encoded state is axis-aligned and at rest.
+        if matches!(version, 6..=8) {
+            for (group, root) in self.groups.iter_mut().zip(restored_roots) {
+                group.root = root;
+            }
+        } else {
+            let roots = self
+                .groups
+                .iter()
+                .map(|group| group.state(|index| self.bodies[index].body).0)
+                .collect::<Vec<_>>();
+            for (group, root) in self.groups.iter_mut().zip(roots) {
+                group.root = root;
+            }
+        }
+        self.oriented_ever = checkpoint.version >= 4;
+        if version == 8 {
+            // v8 enters sticky oriented-joint mode. Only families present in
+            // the save keep their sticky layout flags, so removing the joints
+            // on a later rebind does not invent an empty capsule/composite
+            // layout.
+            self.capsule_oriented_ever = !self.capsules.is_empty();
+            self.composite_oriented_ever = !self.groups.is_empty();
+            self.mesh_oriented_ever = false;
+            self.joint_oriented_ever = true;
+        } else if version == 7 {
+            // v7 enters sticky oriented-mesh mode. Only families present in the
+            // mesh save keep their sticky layout flags, so removing the mesh on
+            // a later rebind does not invent an empty capsule/composite layout.
+            self.capsule_oriented_ever = !self.capsules.is_empty();
+            self.composite_oriented_ever = !self.groups.is_empty();
+            self.mesh_oriented_ever = true;
+            self.joint_oriented_ever = false;
+        } else {
+            self.capsule_oriented_ever = checkpoint.version >= 5;
+            self.composite_oriented_ever = checkpoint.version >= 6;
+            // Legacy v1-v6 saves of joint scenes, legacy v1-v5 mesh saves and
+            // plain saves stay off the oriented mesh/joint paths.
+            self.mesh_oriented_ever = false;
+            self.joint_oriented_ever = false;
+        }
+        Ok(())
+    }
+
+    /// Verify both participants of a scene save after staging solver state.
+    /// Standalone solver rollback may legitimately precede a scene rewind.
+    /// Box, capsule and composite-part orientations must match the published
+    /// scene rotation within f32 publishing precision; a composite root origin
+    /// is reconstructed from its part centres and checked like a body centre.
+    /// # Errors
+    /// Rejects a missing owner, foreign scene, different published centre or an
+    /// orientation that does not match the published scene rotation.
+    pub fn validate_scene_positions(&self, scene: &SceneGraph) -> Result<(), GameplayError> {
+        self.ensure_scene(scene)?;
+        let singles = &self.bodies[..self.single_boxes()];
+        for entry in singles {
+            body_checkpoint::check_position(scene, entry.owner, entry.body.center)?;
+            let expected = build::orientation_3d(scene.local(entry.owner)?.rotation)?;
+            if quat_angle_between(entry.body.orientation, expected) > SCENE_ROTATION_TOLERANCE {
+                return Err("saved body orientation differs from the scene transform".into());
+            }
+        }
+        for entry in &self.capsules {
+            body_checkpoint::check_position(scene, entry.owner, entry.body.center)?;
+            let expected = build::orientation_3d(scene.local(entry.owner)?.rotation)?;
+            if quat_angle_between(entry.body.orientation, expected) > SCENE_ROTATION_TOLERANCE {
+                return Err("saved body orientation differs from the scene transform".into());
+            }
+        }
+        let spheres = self.spheres.iter().map(|s| (s.owner, s.body.center));
+        for (owner, center) in spheres {
+            body_checkpoint::check_position(scene, owner, center)?;
+        }
+        for group in &self.groups {
+            let expected_orientation = build::orientation_3d(scene.local(group.owner)?.rotation)?;
+            for &index in &group.body_indices {
+                if quat_angle_between(self.bodies[index].body.orientation, expected_orientation)
+                    > SCENE_ROTATION_TOLERANCE
+                {
+                    return Err(
+                        "saved composite orientation differs from the scene transform".into(),
+                    );
+                }
+            }
+            // The root origin is authoritative. Ordinary scene roots are f32;
+            // precise roots keep f64 bits (a restore reconstructs the root from
+            // part centres, so a small roundoff band is accepted for them).
+            let expected_origin = scene.local_translation_f64(group.owner)?.to_array();
+            let scale = expected_origin
+                .iter()
+                .chain(group.root.iter())
+                .fold(1.0_f64, |best, value| best.max(value.abs()));
+            let tolerance = if scene.precise_translation_bits(group.owner)?.is_some() {
+                f64::EPSILON * scale * (group.body_indices.len() + 8) as f64 * 64.0
+            } else {
+                f64::from(f32::EPSILON) * scale * 2.0
+            };
+            if (0..3).any(|axis| (group.root[axis] - expected_origin[axis]).abs() > tolerance) {
+                return Err("saved body position differs from the scene transform".into());
+            }
+            let center_tolerance =
+                f64::EPSILON * scale * (group.body_indices.len() + 8) as f64 * 64.0;
+            for (&index, &offset) in group.body_indices.iter().zip(&group.offsets) {
+                let part = self.bodies[index].body;
+                let rotated = physics::oriented_3d::quat_rotate(part.orientation, offset);
+                for axis in 0..3 {
+                    let expected = group.root[axis] + rotated[axis];
+                    if (part.center[axis] - expected).abs() > center_tolerance {
+                        return Err(
+                            "saved rigid compound shape differs from the scene transform".into(),
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Current centre, velocity and sleeping state for a dynamic body.
+    #[must_use]
+    pub fn body_state(&self, owner: NodeId) -> Option<([f64; 3], [f64; 3], bool)> {
+        self.bodies
+            .iter()
+            .find(|body| body.owner == owner)
+            .map(|body| (body.body.center, body.body.velocity, body.body.sleeping))
+    }
+
+    /// Root origin, centre-of-mass velocity and sleeping state for a dynamic
+    /// composite. The root origin is the authoritative body-frame origin: the
+    /// scene root translation for built/synchronised composites, the published
+    /// root after a step or restore, and the current root after `set_translation`
+    /// or an orientation command (part offsets rotate around it).
+    #[must_use]
+    pub fn composite_state(&self, owner: NodeId) -> Option<([f64; 3], [f64; 3], bool)> {
+        let group = self.groups.iter().find(|group| group.owner == owner)?;
+        let (_, velocity, sleeping) = group.state(|i| self.bodies[i].body);
+        Some((group.root, velocity, sleeping))
+    }
+
+    /// Current centre, velocity and sleeping state for a dynamic capsule.
+    #[must_use]
+    pub fn capsule_state(&self, owner: NodeId) -> Option<([f64; 3], [f64; 3], bool)> {
+        self.capsules
+            .iter()
+            .find(|capsule| capsule.owner == owner)
+            .map(|capsule| {
+                (
+                    capsule.body.center,
+                    capsule.body.velocity,
+                    capsule.body.sleeping,
+                )
+            })
+    }
+
+    /// Current centre, velocity and sleeping state for a dynamic sphere.
+    #[must_use]
+    pub fn sphere_state(&self, owner: NodeId) -> Option<([f64; 3], [f64; 3], bool)> {
+        self.spheres
+            .iter()
+            .find(|sphere| sphere.owner == owner)
+            .map(|sphere| {
+                (
+                    sphere.body.center,
+                    sphere.body.velocity,
+                    sphere.body.sleeping,
+                )
+            })
+    }
+
+    /// Copies authored/edited root translations into the solver before a step
+    /// and re-reads each box's, capsule's and dynamic composite's authored
+    /// rotation as its orientation (and a capsule's symmetry axis from that
+    /// rotation) while keeping angular velocity. Composite part centres follow
+    /// the new root rotation and offsets; rotating a composite in a legacy-only
+    /// scene (joint, or unconvertible triangle mesh) is rejected because that
+    /// solver cannot rotate a compound. In a mesh scene a non-identity authored
+    /// orientation enters sticky oriented-mesh mode. Sphere angular state is
+    /// owned by the solver and is not read from the scene here; use the angular
+    /// commands to change it.
+    /// # Errors
+    /// Rejects a scene-generation mismatch, missing owners, non-finite
+    /// transforms or a rotated dynamic composite in a legacy-only scene.
+    pub fn sync_from_scene(&mut self, scene: &SceneGraph) -> Result<(), GameplayError> {
+        self.ensure_scene(scene)?;
+        let mut centers =
+            Vec::with_capacity(self.bodies.len() + self.spheres.len() + self.capsules.len());
+        let mut box_orientations = Vec::with_capacity(self.single_boxes());
+        for entry in &self.bodies[..self.single_boxes()] {
+            centers.push(scene.local_translation_f64(entry.owner)?);
+            box_orientations.push(build::orientation_3d(scene.local(entry.owner)?.rotation)?);
+        }
+        let mut group_origins = Vec::with_capacity(self.groups.len());
+        let mut group_orientations = Vec::with_capacity(self.groups.len());
+        for group in &self.groups {
+            let origin = scene.local_translation_f64(group.owner)?;
+            centers.push(origin);
+            group_origins.push(origin.to_array());
+            let orientation = build::orientation_3d(scene.local(group.owner)?.rotation)?;
+            if !self.oriented_capable && orientation != QUAT_IDENTITY {
+                return Err(
+                    "rotated 3D rigid composites require an oriented scene (no joints and a representable triangle mesh)"
+                        .into(),
+                );
+            }
+            group_orientations.push(orientation);
+        }
+        for entry in &self.spheres {
+            centers.push(scene.local_translation_f64(entry.owner)?);
+        }
+        let mut capsule_orientations = Vec::with_capacity(self.capsules.len());
+        for entry in &self.capsules {
+            centers.push(scene.local_translation_f64(entry.owner)?);
+            capsule_orientations.push(build::orientation_3d(scene.local(entry.owner)?.rotation)?);
+        }
+        let oriented_edit = box_orientations
+            .iter()
+            .chain(&group_orientations)
+            .chain(&capsule_orientations)
+            .any(|orientation| *orientation != QUAT_IDENTITY);
+        let singles = self.single_boxes();
+        let mut positions = centers.into_iter();
+        for ((entry, pos), orientation) in self.bodies[..singles]
+            .iter_mut()
+            .zip(positions.by_ref())
+            .zip(box_orientations)
+        {
+            entry.body.center = pos.to_array();
+            entry.body.orientation = orientation;
+        }
+        for ((group, origin), orientation) in self
+            .groups
+            .iter_mut()
+            .zip(group_origins)
+            .zip(group_orientations)
+        {
+            let _ = positions.next();
+            group.root = origin;
+            let rotated_offsets: Vec<[f64; 3]> = group
+                .offsets
+                .iter()
+                .map(|&offset| physics::oriented_3d::quat_rotate(orientation, offset))
+                .collect();
+            for (&i, &offset) in group.body_indices.iter().zip(&rotated_offsets) {
+                let part = &mut self.bodies[i].body;
+                part.center = std::array::from_fn(|axis| origin[axis] + offset[axis]);
+                part.orientation = orientation;
+            }
+        }
+        for (entry, pos) in self.spheres.iter_mut().zip(positions.by_ref()) {
+            entry.body.center = pos.to_array();
+        }
+        for ((entry, pos), orientation) in self
+            .capsules
+            .iter_mut()
+            .zip(positions)
+            .zip(capsule_orientations)
+        {
+            entry.body.center = pos.to_array();
+            entry.body.orientation = orientation;
+            entry.body.axis = build::capsule_axis(orientation);
+        }
+        if oriented_edit {
+            self.enter_oriented_mode();
+        }
+        Ok(())
+    }
+
+    pub(super) fn single_boxes(&self) -> usize {
+        self.groups
+            .first()
+            .map_or(self.bodies.len(), |g| g.body_indices[0])
+    }
+}

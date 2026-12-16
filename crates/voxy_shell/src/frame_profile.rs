@@ -13,6 +13,7 @@ pub enum Scenario {
     Motion,
     Water,
     Terrain,
+    FarEdit,
     Street,
 }
 impl Scenario {
@@ -22,9 +23,30 @@ impl Scenario {
             Self::Motion => "motion",
             Self::Water => "water",
             Self::Terrain => "terrain",
+            Self::FarEdit => "far-edit",
             Self::Street => "street",
         }
     }
+}
+/// Far-LOD incremental refresh counters attached to a voxel profile report.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FarRefreshWorkload {
+    /// True when the run forced synchronous main-loop far refresh (`--far-refresh-sync`).
+    pub sync: bool,
+    /// Far-edit commits issued by the profile scenario.
+    pub edit_commits: u64,
+    /// Far refresh builds started (sync builds or spawned background workers).
+    pub started: u64,
+    /// Accepted far builds (including fingerprint-unchanged skips).
+    pub completed: u64,
+    /// Accepted builds whose fingerprint changed and were uploaded.
+    pub uploads: u64,
+    /// Background builds discarded because far-relevant inputs changed while running.
+    pub stale_discarded: u64,
+    /// Pending background builds cancelled by a terrain publication or stale center.
+    pub cancelled: u64,
+    /// Far-affecting edits that arrived while a refresh was already pending.
+    pub coalesced: u64,
 }
 /// Far-LOD workload snapshot attached to a voxel profile report.
 #[derive(Clone, Copy, Debug, Default)]
@@ -64,6 +86,8 @@ pub struct VoxelWorkload {
     pub near_quads: usize,
     /// Far-LOD workload from the resident far layer, when `--far-lod` is enabled.
     pub far_lod: Option<FarWorkload>,
+    /// Far edit-refresh scenario/coalescing counters.
+    pub far_refresh: FarRefreshWorkload,
 }
 
 #[derive(Debug)]
@@ -121,10 +145,11 @@ impl Profile {
                         Some("motion") => Scenario::Motion,
                         Some("water") => Scenario::Water,
                         Some("terrain") => Scenario::Terrain,
+                        Some("far-edit") => Scenario::FarEdit,
                         Some("street") => Scenario::Street,
                         _ => {
                             return Err(
-                                "--profile-scenario expects idle|motion|water|terrain|street"
+                                "--profile-scenario expects idle|motion|water|terrain|far-edit|street"
                                     .into(),
                             );
                         }
@@ -388,6 +413,16 @@ impl Profile {
                 "terrain_transitions": workload.terrain_transitions,
                 "near_layers": workload.near_layers,
                 "near_quads": workload.near_quads,
+                "far_refresh": {
+                    "sync": workload.far_refresh.sync,
+                    "edit_commits": workload.far_refresh.edit_commits,
+                    "started": workload.far_refresh.started,
+                    "completed": workload.far_refresh.completed,
+                    "uploads": workload.far_refresh.uploads,
+                    "stale_discarded": workload.far_refresh.stale_discarded,
+                    "cancelled": workload.far_refresh.cancelled,
+                    "coalesced": workload.far_refresh.coalesced,
+                },
                 "far_lod": workload.far_lod.map(|far| serde_json::json!({
                     "layers": far.layers,
                     "macro_candidates": far.macro_candidates,
@@ -483,6 +518,15 @@ mod tests {
             assert!(parse(&args).is_err());
         }
         assert!(parse(&[]).unwrap().is_none());
+    }
+    #[test]
+    fn far_edit_scenario_parses_and_names_itself() {
+        let profile = parse(&["--profile", "out.csv", "--profile-scenario", "far-edit"])
+            .unwrap()
+            .unwrap();
+        assert_eq!(profile.scenario, Scenario::FarEdit);
+        assert_eq!(profile.scenario.name(), "far-edit");
+        assert!(parse(&["--profile", "out.csv", "--profile-scenario", "far-edits"]).is_err());
     }
     #[test]
     fn excludes_warmup_and_counts_skips() {

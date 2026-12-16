@@ -1,9 +1,15 @@
-//! Resolve scene anchors for the common translation and contact solver.
+//! Resolve scene anchors for the common translation and contact solver, and
+//! convert `game.physics-joint.v1` descriptors into oriented joint primitives.
 use super::{CompositeGroup, GameplayError, NodeId, ObjectId, Scene3dPhysics, SceneGraph};
 use crate::{PhysicsJoint, PhysicsJointKind, PlatformMotion, joints};
-use glam::{DVec3, Vec3};
+use glam::{DVec3, Quat, Vec3};
 use physics::linear_3d::{Handle, Link, Spring, Target};
+use physics::oriented_3d::{quat_mul, quat_normalize, quat_rotate};
+use physics::oriented_joints_3d::{
+    DistanceJoint3D, FixedJoint3D, HingeJoint3D, JointBodyHandle, JointEndpoint, OrientedJoint3D,
+};
 use std::collections::BTreeMap;
+use std::f64::consts::PI;
 
 #[derive(Clone, Copy, Debug)]
 enum Slot {
@@ -96,6 +102,15 @@ impl Slot {
             Self::Compound(i) => Handle::Box(groups[i].body_indices[0]),
         }
     }
+
+    fn body_handle(self) -> JointBodyHandle {
+        match self {
+            Self::Box(i) => JointBodyHandle::Obb(i),
+            Self::Sphere(i) => JointBodyHandle::Sphere(i),
+            Self::Capsule(i) => JointBodyHandle::Capsule(i),
+            Self::Compound(i) => JointBodyHandle::Composite(i),
+        }
+    }
 }
 
 impl Scene3dPhysics {
@@ -154,4 +169,338 @@ impl Scene3dPhysics {
         }
         Ok(links)
     }
+
+    /// True when any active joint follows a support whose anchor moves in this
+    /// platform tick. Oriented joints attach to fixed world anchors, so such a
+    /// tick falls back to the legacy link solver that carries the platform
+    /// velocity (a documented residual for moving-platform joint scenes).
+    pub(super) fn has_moving_support(
+        &self,
+        scene: &SceneGraph,
+        platform: Option<&PlatformMotion>,
+    ) -> Result<bool, GameplayError> {
+        let Some(platform) = platform else {
+            return Ok(false);
+        };
+        for joint in &self.joints {
+            if joint.other.is_some() {
+                continue;
+            }
+            if !scene.active_in_hierarchy(joint.owner)?
+                || !scene.active_in_hierarchy(joint.target)?
+            {
+                continue;
+            }
+            let descriptor = &joint.descriptor;
+            let matrix = scene.precise_world_matrix(joint.target)?;
+            let external =
+                matrix.transform_vector3(Vec3::from_array(descriptor.target_anchor).as_dvec3());
+            let center = matrix.w_axis.truncate();
+            let velocity = platform.anchor_velocity(scene, joint.target, center + external)?;
+            if velocity.length_squared() > 0.0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Converts every active joint whose owner and target are active into an
+    /// oriented joint primitive. Inactive owner/target joints are skipped like
+    /// the legacy link solver. World and static targets become fixed world
+    /// anchors placed by the target's world transform; dynamic targets become
+    /// body-local anchors in the target's body frame.
+    pub(super) fn oriented_joints(
+        &self,
+        scene: &SceneGraph,
+    ) -> Result<Vec<OrientedJoint3D>, GameplayError> {
+        let mut joints = Vec::with_capacity(self.joints.len());
+        for joint in &self.joints {
+            if !scene.active_in_hierarchy(joint.owner)?
+                || !scene.active_in_hierarchy(joint.target)?
+            {
+                continue;
+            }
+            let primitive = joint.oriented(self, scene)?;
+            if !primitive.valid() {
+                return Err("invalid game.physics-joint.v1 descriptor".into());
+            }
+            validate_hinge_axes(self, primitive)?;
+            joints.push(primitive);
+        }
+        Ok(joints)
+    }
+
+    /// Whether any bound joint needs the oriented joint solver in an
+    /// axis-aligned scene (non-identity weld frame, non-vertical hinge axis,
+    /// restrictive hinge limits or an active motor).
+    pub(super) fn joints_need_oriented(&self, scene: &SceneGraph) -> Result<bool, GameplayError> {
+        for joint in &self.joints {
+            if joint.requires_oriented(scene)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Rejects an oriented joint conversion that cannot be simulated: invalid
+    /// handles/frames or near-antiparallel hinge axes at the current pose.
+    /// Returns the number of converted joints.
+    pub(super) fn validate_oriented_joints(
+        &self,
+        scene: &SceneGraph,
+    ) -> Result<usize, GameplayError> {
+        Ok(self.oriented_joints(scene)?.len())
+    }
+}
+
+impl Scene3dPhysics {
+    fn bodies_owner(&self, index: usize) -> Result<NodeId, GameplayError> {
+        if index >= self.bodies.len() {
+            return Err("invalid game.physics-joint.v1 owner".into());
+        }
+        Ok(self.bodies[index].owner)
+    }
+
+    fn group_owner(&self, index: usize) -> Result<NodeId, GameplayError> {
+        if index >= self.groups.len() {
+            return Err("invalid game.physics-joint.v1 owner".into());
+        }
+        Ok(self.groups[index].owner)
+    }
+
+    fn sphere_owner(&self, index: usize) -> Result<NodeId, GameplayError> {
+        if index >= self.spheres.len() {
+            return Err("invalid game.physics-joint.v1 owner".into());
+        }
+        Ok(self.spheres[index].owner)
+    }
+
+    fn capsule_owner(&self, index: usize) -> Result<NodeId, GameplayError> {
+        if index >= self.capsules.len() {
+            return Err("invalid game.physics-joint.v1 owner".into());
+        }
+        Ok(self.capsules[index].owner)
+    }
+}
+
+impl Joint {
+    fn body_endpoint(
+        &self,
+        physics: &Scene3dPhysics,
+        scene: &SceneGraph,
+        slot: Slot,
+        anchor: [f32; 3],
+    ) -> Result<JointEndpoint, GameplayError> {
+        let owner = match slot {
+            Slot::Box(i) => physics.bodies_owner(i)?,
+            Slot::Compound(i) => physics.group_owner(i)?,
+            Slot::Sphere(i) => physics.sphere_owner(i)?,
+            Slot::Capsule(i) => physics.capsule_owner(i)?,
+        };
+        let local = scene.local(owner)?;
+        let local_anchor = [
+            f64::from(anchor[0]) * f64::from(local.scale.x),
+            f64::from(anchor[1]) * f64::from(local.scale.y),
+            f64::from(anchor[2]) * f64::from(local.scale.z),
+        ];
+        if !local_anchor.iter().all(|value| value.is_finite()) {
+            return Err("invalid game.physics-joint.v1 anchor".into());
+        }
+        Ok(JointEndpoint::dynamic(slot.body_handle(), local_anchor))
+    }
+
+    fn requires_oriented(&self, scene: &SceneGraph) -> Result<bool, GameplayError> {
+        joints::oriented_joint_required(scene, self.owner, self.target, self.descriptor.kind)
+            .map_err(Into::into)
+    }
+
+    fn oriented(
+        &self,
+        physics: &Scene3dPhysics,
+        scene: &SceneGraph,
+    ) -> Result<OrientedJoint3D, GameplayError> {
+        let owner =
+            self.body_endpoint(physics, scene, self.source, self.descriptor.local_anchor)?;
+        match self.descriptor.kind {
+            PhysicsJointKind::DistanceSpring {
+                rest_length,
+                stiffness,
+                damping,
+            } => {
+                let target = match self.other {
+                    Some(slot) => {
+                        self.body_endpoint(physics, scene, slot, self.descriptor.target_anchor)?
+                    }
+                    None => {
+                        let (anchor, frame) =
+                            world_anchor_frame(scene, self.target, self.descriptor.target_anchor)?;
+                        JointEndpoint::world_with_frame(anchor, frame)
+                    }
+                };
+                Ok(DistanceJoint3D::spring(
+                    owner,
+                    target,
+                    f64::from(rest_length),
+                    f64::from(stiffness),
+                    f64::from(damping),
+                )
+                .into())
+            }
+            PhysicsJointKind::Fixed { relative_rotation } => {
+                let raw = Quat::from_array(relative_rotation).normalize();
+                let relative = quat_normalize([
+                    f64::from(raw.x),
+                    f64::from(raw.y),
+                    f64::from(raw.z),
+                    f64::from(raw.w),
+                ])
+                .ok_or("invalid game.physics-joint.v1 relative rotation")?;
+                // Weld frame: target frame composed with the authored relative
+                // rotation; the owner attachment frame stays identity.
+                let target = match self.other {
+                    Some(slot) => self
+                        .body_endpoint(physics, scene, slot, self.descriptor.target_anchor)?
+                        .with_frame(relative),
+                    None => {
+                        let (anchor, frame) =
+                            world_anchor_frame(scene, self.target, self.descriptor.target_anchor)?;
+                        JointEndpoint::world_with_frame(anchor, quat_mul(frame, relative))
+                    }
+                };
+                Ok(FixedJoint3D::locked(owner, target).into())
+            }
+            PhysicsJointKind::Hinge {
+                axis,
+                min_angle_rad,
+                max_angle_rad,
+                motor_target_velocity,
+                motor_max_torque,
+            } => {
+                let axis = Vec3::from_array(axis).normalize();
+                let axis = [f64::from(axis.x), f64::from(axis.y), f64::from(axis.z)];
+                // `PhysicsJoint` measures the hinge angle as the owner's twist
+                // relative to the target about the target-space axis, with
+                // limits applied to that absolute angle and the motor driving
+                // the owner relative to the target. The oriented hinge measures
+                // the angle from endpoint `a` to endpoint `b` and drives `b`
+                // relative to `a`, so `a` is the target and `b` the owner;
+                // reference angle zero makes limits absolute.
+                let target = match self.other {
+                    Some(slot) => {
+                        self.body_endpoint(physics, scene, slot, self.descriptor.target_anchor)?
+                    }
+                    None => {
+                        let (anchor, frame) =
+                            world_anchor_frame(scene, self.target, self.descriptor.target_anchor)?;
+                        JointEndpoint::world_with_frame(anchor, frame)
+                    }
+                };
+                let min = f64::from(min_angle_rad).clamp(-PI, PI);
+                let max = f64::from(max_angle_rad).clamp(-PI, PI).max(min);
+                let mut hinge = HingeJoint3D::new(target, owner, axis, axis)
+                    .with_limits(min, max)
+                    .with_reference_angle(0.0);
+                if motor_max_torque > 0.0 {
+                    hinge = hinge.with_motor(
+                        f64::from(motor_target_velocity),
+                        f64::from(motor_max_torque),
+                    );
+                }
+                Ok(hinge.into())
+            }
+        }
+    }
+}
+
+/// World-space anchor point and frame of a non-dynamic target: the target's
+/// world transform places the authored local anchor and rotates its frame.
+fn world_anchor_frame(
+    scene: &SceneGraph,
+    target: NodeId,
+    anchor: [f32; 3],
+) -> Result<([f64; 3], [f64; 4]), GameplayError> {
+    let matrix = scene.precise_world_matrix(target)?;
+    let point = matrix.transform_point3(DVec3::from_array(anchor.map(f64::from)));
+    let (_, rotation, _) = matrix.to_scale_rotation_translation();
+    let frame = quat_normalize([rotation.x, rotation.y, rotation.z, rotation.w])
+        .ok_or("invalid physics joint target frame")?;
+    let anchor = point.to_array();
+    if !anchor.iter().all(|value| value.is_finite()) {
+        return Err("invalid game.physics-joint.v1 anchor".into());
+    }
+    Ok((anchor, frame))
+}
+
+/// World orientation of an endpoint's attachment frame for the current body
+/// poses (used for build-time hinge-axis validation).
+fn endpoint_world_frame(
+    physics: &Scene3dPhysics,
+    endpoint: JointEndpoint,
+) -> Result<[f64; 4], GameplayError> {
+    let identity = [0.0, 0.0, 0.0, 1.0];
+    let (orientation, local_frame) = match endpoint {
+        JointEndpoint::World { frame, .. } => return Ok(frame),
+        JointEndpoint::Static { .. } => return Err("unsupported static joint endpoint".into()),
+        JointEndpoint::Dynamic {
+            body, local_frame, ..
+        } => {
+            let orientation = match body {
+                JointBodyHandle::Obb(index) => physics
+                    .bodies
+                    .get(index)
+                    .map(|entry| entry.body.orientation)
+                    .ok_or("invalid game.physics-joint.v1 owner")?,
+                JointBodyHandle::Capsule(index) => physics
+                    .capsules
+                    .get(index)
+                    .map(|entry| entry.body.orientation)
+                    .ok_or("invalid game.physics-joint.v1 owner")?,
+                JointBodyHandle::Sphere(index) => physics
+                    .spheres
+                    .get(index)
+                    .map(|entry| entry.body.orientation)
+                    .ok_or("invalid game.physics-joint.v1 owner")?,
+                JointBodyHandle::Composite(index) => physics
+                    .groups
+                    .get(index)
+                    .map(|group| {
+                        let first = group.body_indices[0];
+                        physics.bodies[first].body.orientation
+                    })
+                    .ok_or("invalid game.physics-joint.v1 owner")?,
+            };
+            (orientation, local_frame)
+        }
+    };
+    if local_frame == identity {
+        Ok(orientation)
+    } else {
+        quat_normalize(quat_mul(orientation, local_frame))
+            .ok_or("invalid game.physics-joint.v1 frame".into())
+    }
+}
+
+/// Rejects a hinge whose resolved world axes are near-antiparallel at the
+/// current pose; the oriented solver would reject it on the first step, so
+/// build rejects it with the same layout reason instead of failing later.
+fn validate_hinge_axes(
+    physics: &Scene3dPhysics,
+    primitive: OrientedJoint3D,
+) -> Result<(), GameplayError> {
+    let OrientedJoint3D::Hinge(hinge) = primitive else {
+        return Ok(());
+    };
+    let axis_a = quat_rotate(endpoint_world_frame(physics, hinge.a)?, hinge.axis_a);
+    let axis_b = quat_rotate(endpoint_world_frame(physics, hinge.b)?, hinge.axis_b);
+    let dot = axis_a[0] * axis_b[0] + axis_a[1] * axis_b[1] + axis_a[2] * axis_b[2];
+    let cross = [
+        axis_a[1] * axis_b[2] - axis_a[2] * axis_b[1],
+        axis_a[2] * axis_b[0] - axis_a[0] * axis_b[2],
+        axis_a[0] * axis_b[1] - axis_a[1] * axis_b[0],
+    ];
+    let cross_length = (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt();
+    if dot < 0.0 && cross_length <= physics::oriented_joints_3d::HINGE_ANTIPARALLEL_TOLERANCE {
+        return Err("invalid game.physics-joint.v1 descriptor: hinge axes are antiparallel".into());
+    }
+    Ok(())
 }

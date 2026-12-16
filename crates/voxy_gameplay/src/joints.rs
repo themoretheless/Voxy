@@ -10,6 +10,12 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use voxy_scene::{NodeId, ObjectId, SceneGraph};
 
+/// True for the default-valued motor fields so legacy JSON omits them.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero_f32(value: &f32) -> bool {
+    *value == 0.0
+}
+
 /// Physical joint constraint connecting its owning scene node to a `target` object.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,11 +36,20 @@ pub struct PhysicsJoint {
 pub enum PhysicsJointKind {
     /// Rigid weld keeping the owner at a fixed relative position and orientation to `target`.
     Fixed { relative_rotation: [f32; 4] },
-    /// Revolute hinge joint around `axis` (unit vector in target space) with angular limits `[min_rad, max_rad]`.
+    /// Revolute hinge joint around `axis` (unit vector in target space) with angular limits `[min_rad, max_rad]` and an optional velocity motor.
     Hinge {
         axis: [f32; 3],
         min_angle_rad: f32,
         max_angle_rad: f32,
+        /// Target relative angular velocity of the owner about `axis` (rad/s).
+        /// Zero holds the hinge at rest when a torque cap is given; the fields
+        /// are `serde` defaults so existing saved scenes and documents keep
+        /// their exact serialized form when no motor is authored.
+        #[serde(default, skip_serializing_if = "is_zero_f32")]
+        motor_target_velocity: f32,
+        /// Maximum motor torque magnitude (N m); `0` disables the motor.
+        #[serde(default, skip_serializing_if = "is_zero_f32")]
+        motor_max_torque: f32,
     },
     /// Compliant distance spring-damper (XPBD / Hooke relaxation) maintaining `rest_length`.
     DistanceSpring {
@@ -66,6 +81,8 @@ impl PhysicsJoint {
                 axis,
                 min_angle_rad,
                 max_angle_rad,
+                motor_target_velocity,
+                motor_max_torque,
             } => {
                 let a = Vec3::from_array(axis);
                 a.is_finite()
@@ -73,6 +90,9 @@ impl PhysicsJoint {
                     && min_angle_rad.is_finite()
                     && max_angle_rad.is_finite()
                     && min_angle_rad <= max_angle_rad
+                    && motor_target_velocity.is_finite()
+                    && motor_max_torque.is_finite()
+                    && motor_max_torque >= 0.0
             }
             PhysicsJointKind::DistanceSpring {
                 rest_length,
@@ -213,19 +233,109 @@ fn world_rotation(scene: &SceneGraph, mut node: NodeId) -> Result<Quat, String> 
     }
 }
 
+/// True when the scene has an active triangle mesh. Joint scenes with a mesh
+/// stay on the legacy mixed path, where a rigid link can only keep an
+/// axis-aligned body unrotated; mesh-free joint scenes run the oriented joint
+/// solver and support arbitrary weld frames and hinge axes.
+fn has_active_triangle_mesh(scene: &SceneGraph) -> bool {
+    scene
+        .active_components::<crate::TriangleMesh3D>()
+        .next()
+        .is_some()
+}
+
+/// Whether a hinge carries features the legacy rigid-link fallback cannot
+/// simulate: a non-vertical axis (the fallback only point-locks translation and
+/// locks sphere rotation), restrictive angular limits, or an authored motor.
+/// Free vertical-axis hinges without limits or motor keep the legacy point-link
+/// behavior.
+fn hinge_needs_oriented(
+    axis: [f32; 3],
+    min_angle_rad: f32,
+    max_angle_rad: f32,
+    motor_target_velocity: f32,
+    motor_max_torque: f32,
+) -> bool {
+    let axis = Vec3::from_array(axis).normalize();
+    let non_vertical = (axis - Vec3::Y).length() > 1e-3 && (axis + Vec3::Y).length() > 1e-3;
+    let limited =
+        min_angle_rad > -std::f32::consts::PI + 1e-4 || max_angle_rad < std::f32::consts::PI - 1e-4;
+    let motor = motor_max_torque > 0.0 || motor_target_velocity != 0.0;
+    non_vertical || limited || motor
+}
+
 pub(crate) fn validate_axis_joint(
     scene: &SceneGraph,
     owner: NodeId,
     target: NodeId,
     kind: PhysicsJointKind,
 ) -> Result<(), String> {
-    if !matches!(kind, PhysicsJointKind::DistanceSpring { .. }) {
+    // Mesh-free joint scenes are handled by the oriented joint solver, which
+    // supports arbitrary fixed relative rotations and hinge axes, limits and
+    // motors. The legacy mesh+joint fallback only point-locks translation, so
+    // it must reject hinge features it would silently ignore instead of
+    // accepting them and simulating a different joint.
+    if has_active_triangle_mesh(scene) && !matches!(kind, PhysicsJointKind::DistanceSpring { .. }) {
+        if let PhysicsJointKind::Hinge {
+            axis,
+            min_angle_rad,
+            max_angle_rad,
+            motor_target_velocity,
+            motor_max_torque,
+        } = kind
+            && hinge_needs_oriented(
+                axis,
+                min_angle_rad,
+                max_angle_rad,
+                motor_target_velocity,
+                motor_max_torque,
+            )
+        {
+            return Err(
+                "mesh+joint scenes cannot simulate oriented hinge features (non-vertical axis, angular limits or motor); remove the triangle mesh or the hinge features"
+                    .into(),
+            );
+        }
         let rotation = constrained_rotation(scene, owner, target, kind)?;
         if !rotation.is_finite() || rotation.angle_between(Quat::IDENTITY).abs() > 1e-3 {
             return Err("joint would rotate an axis-aligned rigid body".into());
         }
     }
     Ok(())
+}
+
+/// Whether a joint needs the oriented joint solver even when every body is
+/// axis-aligned: a weld whose authored relative rotation is non-identity, a
+/// hinge about a non-vertical axis, restrictive angular limits, or an active
+/// motor. Mesh-free joint scenes can run the oriented solver; a mesh+joint
+/// scene stays on the legacy path and rejects such joints through
+/// [`validate_axis_joint`].
+pub(crate) fn oriented_joint_required(
+    scene: &SceneGraph,
+    owner: NodeId,
+    target: NodeId,
+    kind: PhysicsJointKind,
+) -> Result<bool, String> {
+    Ok(match kind {
+        PhysicsJointKind::DistanceSpring { .. } => false,
+        PhysicsJointKind::Fixed { .. } => {
+            let rotation = constrained_rotation(scene, owner, target, kind)?;
+            !rotation.is_finite() || rotation.angle_between(Quat::IDENTITY).abs() > 1e-3
+        }
+        PhysicsJointKind::Hinge {
+            axis,
+            min_angle_rad,
+            max_angle_rad,
+            motor_target_velocity,
+            motor_max_torque,
+        } => hinge_needs_oriented(
+            axis,
+            min_angle_rad,
+            max_angle_rad,
+            motor_target_velocity,
+            motor_max_torque,
+        ),
+    })
 }
 
 fn constrained_rotation(
@@ -243,6 +353,7 @@ fn constrained_rotation(
             axis,
             min_angle_rad,
             max_angle_rad,
+            ..
         } => {
             let axis = Vec3::from_array(axis).normalize();
             let relative = target_rotation.inverse() * world_rotation(scene, owner)?;
@@ -485,6 +596,8 @@ mod tests {
                     axis: [0.0, 1.0, 0.0],
                     min_angle_rad: -0.5,
                     max_angle_rad: 0.5,
+                    motor_target_velocity: 0.0,
+                    motor_max_torque: 0.0,
                 },
             };
             let saved = serde_json::to_vec(&hinge).unwrap();
@@ -631,6 +744,8 @@ mod tests {
                 axis: [0.0, 1.0, 0.0],
                 min_angle_rad: -0.5,
                 max_angle_rad: 0.5,
+                motor_target_velocity: 0.0,
+                motor_max_torque: 0.0,
             },
             ..fixed
         };
@@ -737,6 +852,8 @@ mod tests {
                 axis: [0.0, 1.0, 0.0],
                 min_angle_rad: -1.0,
                 max_angle_rad: 1.0,
+                motor_target_velocity: 0.0,
+                motor_max_torque: 0.0,
             },
         };
         scene.insert_component(bob, joint.clone()).unwrap();
@@ -758,6 +875,8 @@ mod tests {
             axis: [0.0, 2.0, 0.0],
             min_angle_rad: -1.0,
             max_angle_rad: 1.0,
+            motor_target_velocity: 0.0,
+            motor_max_torque: 0.0,
         };
         scene.insert_component(bob, joint).unwrap();
         assert!(validate_physics_joints(&scene, resolve).is_err());
@@ -767,5 +886,73 @@ mod tests {
                 .to_string()
                 .contains("invalid game.physics-joint.v1 descriptor")
         );
+    }
+
+    #[test]
+    fn hinge_motor_fields_default_serialize_compactly_and_validate() {
+        let legacy: PhysicsJointKind = serde_json::from_value(serde_json::json!({
+            "type": "hinge",
+            "axis": [0.0, 1.0, 0.0],
+            "min_angle_rad": -0.5,
+            "max_angle_rad": 0.5,
+        }))
+        .unwrap();
+        assert_eq!(
+            legacy,
+            PhysicsJointKind::Hinge {
+                axis: [0.0, 1.0, 0.0],
+                min_angle_rad: -0.5,
+                max_angle_rad: 0.5,
+                motor_target_velocity: 0.0,
+                motor_max_torque: 0.0,
+            }
+        );
+        // Defaults are omitted, keeping legacy saved scenes byte-identical.
+        assert_eq!(
+            serde_json::to_value(legacy).unwrap(),
+            serde_json::json!({
+                "type": "hinge",
+                "axis": [0.0, 1.0, 0.0],
+                "min_angle_rad": -0.5,
+                "max_angle_rad": 0.5,
+            })
+        );
+        let joint = PhysicsJoint {
+            target: ObjectId("post".into()),
+            target_anchor: [0.0; 3],
+            local_anchor: [0.0; 3],
+            kind: PhysicsJointKind::Hinge {
+                axis: [0.0, 1.0, 0.0],
+                min_angle_rad: -0.5,
+                max_angle_rad: 0.5,
+                motor_target_velocity: 2.0,
+                motor_max_torque: 4.0,
+            },
+        };
+        assert!(joint.valid());
+        let encoded = serde_json::to_value(&joint).unwrap();
+        assert_eq!(encoded["kind"]["motor_target_velocity"], 2.0);
+        assert_eq!(encoded["kind"]["motor_max_torque"], 4.0);
+        assert_eq!(
+            serde_json::from_value::<PhysicsJoint>(encoded).unwrap(),
+            joint
+        );
+        let mut bad = joint.clone();
+        bad.kind = PhysicsJointKind::Hinge {
+            axis: [0.0, 1.0, 0.0],
+            min_angle_rad: -0.5,
+            max_angle_rad: 0.5,
+            motor_target_velocity: 0.0,
+            motor_max_torque: -1.0,
+        };
+        assert!(!bad.valid());
+        bad.kind = PhysicsJointKind::Hinge {
+            axis: [0.0, 1.0, 0.0],
+            min_angle_rad: -0.5,
+            max_angle_rad: 0.5,
+            motor_target_velocity: f32::NAN,
+            motor_max_torque: 1.0,
+        };
+        assert!(!bad.valid());
     }
 }

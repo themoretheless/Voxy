@@ -1,3 +1,7 @@
+use super::debug::{
+    BackendEvent, DebugCommand, DebugState, DebugStop, DebugValue, LaunchSpec, StackFrame,
+    StopReason, ThreadInfo, fake::FakeBackend,
+};
 use super::*;
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
 use std::{
@@ -1999,4 +2003,520 @@ fn x11_rust_workspace_click_stays_inside_the_code_editor() {
     assert!(new_file.left() > click_x);
     assert!(row.left() <= click_x && click_x <= row.right());
     assert!(row.bottom() <= view::code_top(1));
+}
+
+fn fake_stop(reason: StopReason, rel: &str, line: u32) -> DebugStop {
+    DebugStop {
+        reason,
+        thread: ThreadInfo {
+            id: 1,
+            name: "main".into(),
+        },
+        frames: vec![
+            StackFrame {
+                index: 0,
+                function: "main::add".into(),
+                file: Some(rel.into()),
+                line: Some(line),
+            },
+            StackFrame {
+                index: 1,
+                function: "main::compute".into(),
+                file: Some("src/main.rs".into()),
+                line: Some(8),
+            },
+        ],
+        locals: vec![
+            DebugValue {
+                name: "a".into(),
+                type_name: "i32".into(),
+                value: "5".into(),
+                argument: true,
+            },
+            DebugValue {
+                name: "sum".into(),
+                type_name: "i32".into(),
+                value: "5".into(),
+                argument: false,
+            },
+        ],
+        ..Default::default()
+    }
+}
+
+fn debug_spec(root: &Path) -> LaunchSpec {
+    LaunchSpec {
+        program: root.join("target/debug/host-game"),
+        args: vec![
+            "--editor".into(),
+            root.join("project.voxy").display().to_string(),
+        ],
+        cwd: root.to_path_buf(),
+        stop_at_entry: false,
+    }
+}
+
+#[test]
+fn debug_panel_adds_breakpoints_from_input_and_cursor() -> Result<()> {
+    let temp = Temp::new();
+    let root = template(&temp, "Rust")?;
+    let mut game = RustGame::new(Some(&root))?;
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut game, vec![]);
+    assert!(!game.debug.open);
+
+    click(&ctx, &mut game, view::debug_button_rect(976.).center());
+    assert!(game.debug.open);
+    frame(&ctx, &mut game, vec![]);
+
+    // The breakpoint input accepts `file:line`, adds a breakpoint and clears.
+    let input = ctx
+        .read_response(debug_view::input_id(game.editor_id))
+        .ok_or("missing debug breakpoint input")?;
+    click(&ctx, &mut game, input.rect.center());
+    frame(&ctx, &mut game, vec![Event::Text("src/main.rs:12".into())]);
+    frame(
+        &ctx,
+        &mut game,
+        vec![key_event(Key::Enter, Modifiers::NONE)],
+    );
+    assert_eq!(game.debug.breakpoints.len(), 1);
+    assert_eq!(game.debug.breakpoints[0].label(), "src/main.rs:12");
+    assert!(game.debug.input.is_empty());
+
+    // Invalid input keeps the inline error and adds nothing.
+    let input = ctx
+        .read_response(debug_view::input_id(game.editor_id))
+        .ok_or("missing debug breakpoint input")?;
+    click(&ctx, &mut game, input.rect.center());
+    frame(&ctx, &mut game, vec![Event::Text("missing.rs:1".into())]);
+    frame(
+        &ctx,
+        &mut game,
+        vec![key_event(Key::Enter, Modifiers::NONE)],
+    );
+    assert_eq!(game.debug.breakpoints.len(), 1);
+    assert!(
+        game.debug
+            .input_error
+            .as_deref()
+            .is_some_and(|error| error.contains("Unknown source file")),
+        "{:?}",
+        game.debug.input_error
+    );
+
+    // Clicking a code line tracks the cursor line; "add at cursor" uses it.
+    let code_top = view::code_top(1);
+    click(&ctx, &mut game, pos2(140., code_top + 24.));
+    assert_eq!(game.debug.cursor_line, 2);
+    let id = game.debug_add_breakpoint_at_cursor()?;
+    assert!(
+        game.debug
+            .breakpoints
+            .iter()
+            .any(|breakpoint| breakpoint.id == id && breakpoint.label() == "src/main.rs:2")
+    );
+    assert!(game.debug.input_error.is_none());
+    Ok(())
+}
+
+#[test]
+fn debug_fake_session_renders_stale_and_drives_commands() -> Result<()> {
+    let temp = Temp::new();
+    let root = template(&temp, "Rust")?;
+    let mut game = RustGame::new(Some(&root))?;
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut game, vec![]);
+    click(&ctx, &mut game, view::debug_button_rect(976.).center());
+    assert!(game.debug.open);
+    let first = game.debug_add_breakpoint("src/main.rs", 2)?;
+    game.debug_add_breakpoint("src/main.rs", 12)?;
+
+    let stop = fake_stop(StopReason::Breakpoint, "src/main.rs", 12);
+    let fake = FakeBackend::new()
+        .events([BackendEvent::Running, BackendEvent::Stopped(stop)])
+        .on_command([
+            BackendEvent::Running,
+            BackendEvent::Exited {
+                code: Some(0),
+                success: true,
+            },
+        ]);
+    let log = fake.log();
+    game.debug_start_session(debug_spec(&root), Some(Box::new(fake)))
+        .unwrap();
+    assert!(debug_view::wait_until(|| {
+        game.poll_debug();
+        matches!(game.debug.state, DebugState::Stopped(_))
+    }));
+    assert!(game.debug_session_active());
+    assert!(!game.finished());
+    frame(&ctx, &mut game, vec![]);
+    assert!(game.message.contains("Paused"), "{}", game.message);
+    let DebugState::Stopped(state) = &game.debug.state else {
+        panic!("expected stopped state, got {:?}", game.debug.state);
+    };
+    assert_eq!(state.location().as_deref(), Some("src/main.rs:12"));
+    assert_eq!(state.frames.len(), 2);
+    assert_eq!(state.locals.len(), 2);
+
+    // Command gating and build/session conflicts.
+    assert!(!game.debug_command(DebugCommand::Pause));
+    let error = game.request(Action::Build).unwrap_err().to_string();
+    assert!(error.contains("Stop debugging before building"), "{error}");
+    let error = game.request(Action::Debug).unwrap_err().to_string();
+    assert!(error.contains("Stop the current debug session"), "{error}");
+    assert!(game.prompt.is_none());
+
+    // Editing source while stopped marks the debug build stale.
+    let code_top = view::code_top(1);
+    click(&ctx, &mut game, pos2(140., code_top + 24.));
+    frame(&ctx, &mut game, vec![Event::Text("// stale".into())]);
+    assert!(game.debug.stale);
+    frame(&ctx, &mut game, vec![]);
+
+    {
+        let log = log.lock().unwrap();
+        let sent = &log.breakpoints[0];
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[0].label(), "src/main.rs:2");
+        assert_eq!(sent[1].label(), "src/main.rs:12");
+        assert_eq!(sent[0].id, first);
+    }
+
+    assert!(game.debug_command(DebugCommand::Continue));
+    assert!(debug_view::wait_until(|| {
+        game.poll_debug();
+        matches!(
+            game.debug.state,
+            DebugState::Exited {
+                code: Some(0),
+                success: true
+            }
+        )
+    }));
+    assert!(debug_view::wait_until(|| {
+        game.poll_debug();
+        !game.debug_session_active()
+    }));
+    frame(&ctx, &mut game, vec![]);
+    assert_eq!(game.message, "Debugged game exited.");
+    assert!(!game.debug_session_active());
+    {
+        let log = log.lock().unwrap();
+        assert_eq!(log.commands, vec![DebugCommand::Continue]);
+        assert!(log.shutdown);
+    }
+    Ok(())
+}
+
+#[test]
+fn debug_prompt_close_back_and_toggle_stop_sessions_cleanly() -> Result<()> {
+    let temp = Temp::new();
+    let root = template(&temp, "Rust")?;
+    let mut game = RustGame::new(Some(&root))?;
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut game, vec![]);
+
+    // Unsaved edits must be saved or discarded before debugging.
+    game.source
+        .as_mut()
+        .unwrap()
+        .active_mut()
+        .code
+        .push_str("// dirty\n");
+    let error = game.request(Action::Debug).unwrap_err().to_string();
+    assert!(error.contains("Save or discard unsaved edits"), "{error}");
+    assert!(game.prompt.is_none());
+    game.request(Action::Reload)?;
+    assert!(matches!(game.prompt, Some(Action::Reload)));
+    game.prompt = None;
+    game.apply(Action::Reload)?;
+    assert!(game.prompt.is_none());
+    assert!(!game.dirty());
+
+    // Debugging opens the same trust confirmation as building.
+    game.request(Action::Debug)?;
+    assert!(matches!(game.prompt, Some(Action::Debug)));
+    frame(&ctx, &mut game, vec![]);
+    assert!(matches!(game.prompt, Some(Action::Debug)));
+    frame(
+        &ctx,
+        &mut game,
+        vec![key_event(Key::Escape, Modifiers::NONE)],
+    );
+    assert!(game.prompt.is_none());
+
+    // Close terminates a live session before closing the window.
+    let fake = FakeBackend::new().events([BackendEvent::Stopped(fake_stop(
+        StopReason::Entry,
+        "src/main.rs",
+        1,
+    ))]);
+    let log = fake.log();
+    let shutdown = fake.shutdown_seen();
+    game.debug_start_session(debug_spec(&root), Some(Box::new(fake)))
+        .unwrap();
+    assert!(debug_view::wait_until(|| {
+        game.poll_debug();
+        matches!(game.debug.state, DebugState::Stopped(_))
+    }));
+    assert!(game.debug_session_active());
+    game.request_close();
+    assert!(game.done && game.finished());
+    assert!(!game.debug_session_active());
+    assert_eq!(game.debug.state, DebugState::Terminated);
+    assert!(shutdown.load(Ordering::Acquire));
+    assert!(log.lock().unwrap().shutdown);
+
+    // Back (Projects) also terminates a live session cleanly.
+    let mut game = RustGame::new(Some(&root))?;
+    frame(&ctx, &mut game, vec![]);
+    let fake = FakeBackend::new().events([BackendEvent::Stopped(fake_stop(
+        StopReason::Entry,
+        "src/main.rs",
+        1,
+    ))]);
+    let shutdown = fake.shutdown_seen();
+    game.debug_start_session(debug_spec(&root), Some(Box::new(fake)))
+        .unwrap();
+    assert!(debug_view::wait_until(|| {
+        game.poll_debug();
+        matches!(game.debug.state, DebugState::Stopped(_))
+    }));
+    game.request(Action::Projects)?;
+    assert!(game.back);
+    assert!(!game.debug_session_active());
+    assert_eq!(game.debug.state, DebugState::Terminated);
+    assert!(shutdown.load(Ordering::Acquire));
+
+    // Toggling the panel off while debugging stops the process too.
+    let mut game = RustGame::new(Some(&root))?;
+    frame(&ctx, &mut game, vec![]);
+    let fake = FakeBackend::new().events([BackendEvent::Stopped(fake_stop(
+        StopReason::Entry,
+        "src/main.rs",
+        1,
+    ))]);
+    let shutdown = fake.shutdown_seen();
+    game.debug_start_session(debug_spec(&root), Some(Box::new(fake)))
+        .unwrap();
+    assert!(debug_view::wait_until(|| {
+        game.poll_debug();
+        matches!(game.debug.state, DebugState::Stopped(_))
+    }));
+    game.debug_toggle();
+    assert!(!game.debug.open);
+    assert!(!game.debug_session_active());
+    assert!(shutdown.load(Ordering::Acquire));
+    Ok(())
+}
+
+#[test]
+fn debug_finish_build_checks_revision_and_reload_prunes_breakpoints() -> Result<()> {
+    let temp = Temp::new();
+    let root = template(&temp, "Rust")?;
+    write_source(&root, "src/helper.rs", "pub fn helper() {}\n")?;
+    let mut game = RustGame::new(Some(&root))?;
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut game, vec![]);
+    game.debug.open = true;
+    game.debug_add_breakpoint("main.rs", 2)?;
+    game.debug_add_breakpoint("helper.rs", 1)?;
+    assert_eq!(game.debug.breakpoints.len(), 2);
+
+    // A clean reload keeps valid breakpoints.
+    game.request(Action::Reload)?;
+    assert!(game.prompt.is_none());
+    assert_eq!(game.debug.breakpoints.len(), 2);
+
+    // Deleting a file prunes breakpoints that pointed into it.
+    let list = view::file_list_area(976., 2);
+    click(&ctx, &mut game, view::file_delete_rect(list, 1).center());
+    assert!(matches!(game.prompt, Some(Action::Delete(1))));
+    frame(
+        &ctx,
+        &mut game,
+        vec![key_event(Key::Enter, Modifiers::NONE)],
+    );
+    assert_eq!(game.debug.breakpoints.len(), 1);
+    assert_eq!(game.debug.breakpoints[0].label(), "src/main.rs:2");
+    assert!(
+        game.debug
+            .input_error
+            .as_deref()
+            .is_some_and(|error| error.contains("Removed 1 breakpoint")),
+        "{:?}",
+        game.debug.input_error
+    );
+
+    // A debug build whose project changed on disk is rejected before launch.
+    fs::write(
+        root.join("src/main.rs"),
+        "fn main() { println!(\"changed\"); }\n",
+    )?;
+    let error = game
+        .finish_debug_build(root.join("target/debug/host-game"))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("changed") || error.contains("Reload"),
+        "{error}"
+    );
+    assert!(matches!(game.debug.state, DebugState::Error(_)));
+
+    // Reloading picks up the disk change and keeps valid breakpoints.
+    game.request(Action::Reload)?;
+    assert_eq!(game.debug.breakpoints.len(), 1);
+    // Starting a new project resets debugger UI and breakpoints.
+    game.request(Action::New)?;
+    assert!(game.source.is_none());
+    assert!(!game.debug.open);
+    assert_eq!(game.debug.state, DebugState::Idle);
+    assert!(game.debug.breakpoints.is_empty());
+    Ok(())
+}
+
+#[test]
+fn debug_header_and_panel_keep_x11_click_and_controls_separate() {
+    let w = 1120.;
+    let debug = view::debug_button_rect(w);
+    let build = Rect::from_min_size(pos2(w - 194., 13.), vec2(177., 34.));
+    let save = Rect::from_min_size(pos2(w - 364., 13.), vec2(72., 34.));
+    let reload = Rect::from_min_size(pos2(w - 454., 13.), vec2(82., 34.));
+    let games = Rect::from_min_size(pos2(w - 548., 13.), vec2(86., 34.));
+    assert!(games.right() < reload.left());
+    assert!(reload.right() < save.left());
+    assert!(save.right() < debug.left());
+    assert!(debug.right() < build.left());
+    assert!(debug.left() > 164.);
+
+    // The panel sits on the right of the source area and never covers the X11
+    // click at (164, 132); with the debugger closed the editor keeps full width.
+    let click = pos2(164., 132.);
+    let panel = debug_view::panel_rect(w, 1, 547.);
+    assert!(panel.left() > click.x);
+    assert!(panel.top() >= view::code_top(1));
+    assert!(panel.bottom() <= 720. - 35. - 7.);
+    assert!(panel.right() <= w - 8.);
+    let editor_bottom = 720. - 35. - 68. - 7.;
+    assert!(view::code_top(1) <= click.y && click.y <= editor_bottom);
+    let closed_right = w - 8.;
+    assert!(closed_right > panel.left());
+}
+
+#[cfg(target_os = "macos")]
+const DEBUG_REAL_FIXTURE: &str = r#"#[inline(never)]
+fn add(a: i32, b: i32) -> i32 {
+    let sum = a + b;
+    sum
+}
+#[inline(never)]
+fn compute(seed: i32) -> i32 {
+    let mut total = seed;
+    for i in 0..3 {
+        total = add(total, i);
+    }
+    total
+}
+fn main() {
+    println!("smoke-start");
+    let result = compute(5);
+    println!("smoke-result={result}");
+}
+"#;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn debug_real_lldb_session_runs_through_rust_game_and_panel() -> Result<()> {
+    let temp = Temp::new();
+    let root = template(&temp, "Rust")?;
+    fs::write(root.join("src/main.rs"), DEBUG_REAL_FIXTURE)?;
+    let rustc = std::process::Command::new("rustc")
+        .args(["-g", "-C", "opt-level=0", "src/main.rs", "-o", "host-game"])
+        .current_dir(&root)
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    if !rustc.is_ok_and(|status| status.success()) {
+        return Ok(());
+    }
+    let lldb = std::process::Command::new("lldb")
+        .arg("--version")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status();
+    if !lldb.is_ok_and(|status| status.success()) {
+        return Ok(());
+    }
+    let mut game = RustGame::new(Some(&root))?;
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut game, vec![]);
+    game.debug.open = true;
+    game.debug_add_breakpoint("src/main.rs", 3)?;
+    game.debug_start_session(
+        LaunchSpec {
+            program: root.join("host-game"),
+            args: Vec::new(),
+            cwd: root.clone(),
+            stop_at_entry: false,
+        },
+        None,
+    )
+    .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+    let stopped = debug_view::wait_until(|| {
+        game.poll_debug();
+        matches!(game.debug.state, DebugState::Stopped(_))
+    });
+    assert!(stopped, "state: {:?}", game.debug.state);
+    frame(&ctx, &mut game, vec![]);
+    let DebugState::Stopped(stop) = &game.debug.state else {
+        panic!("expected stopped state, got {:?}", game.debug.state);
+    };
+    assert_eq!(stop.reason, StopReason::Breakpoint);
+    assert!(
+        stop.frames
+            .iter()
+            .any(|frame| frame.function.contains("add"))
+    );
+    assert!(
+        stop.frames
+            .iter()
+            .any(|frame| frame.function.contains("compute"))
+    );
+    assert!(stop.frames.iter().any(|frame| frame.function == "main"));
+    assert!(
+        stop.locals
+            .iter()
+            .any(|local| local.name == "a" && local.argument)
+    );
+    assert!(
+        stop.locals
+            .iter()
+            .any(|local| local.name == "b" && local.argument)
+    );
+    let breakpoint_id = stop
+        .breakpoint
+        .unwrap_or_else(|| game.debug.breakpoints[0].id);
+    assert!(game.debug_remove_breakpoint(breakpoint_id));
+    assert!(game.debug_command(DebugCommand::Continue));
+    let exited = debug_view::wait_until(|| {
+        game.poll_debug();
+        matches!(
+            game.debug.state,
+            DebugState::Exited {
+                code: Some(0),
+                success: true
+            }
+        )
+    });
+    assert!(exited, "state: {:?}", game.debug.state);
+    let _ = debug_view::wait_until(|| {
+        game.poll_debug();
+        !game.debug_session_active()
+    });
+    frame(&ctx, &mut game, vec![]);
+    assert!(game.debug.output.stdout.contains("smoke-start"));
+    assert!(game.debug.output.stdout.contains("smoke-result=8"));
+    Ok(())
 }

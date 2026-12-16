@@ -713,9 +713,9 @@ fn checkpoint_v4_tamper_and_legacy_restore_rules() {
             "invalid {family}.{key}"
         );
     }
-    // Unsupported versions are rejected (v7; v6 adds composite angular state).
+    // Unsupported versions are rejected (v9; v8 adds the oriented joint layout).
     let mut future = wire.clone();
-    future["version"] = 8.into();
+    future["version"] = 9.into();
     assert!(
         restored
             .restore(&serde_json::from_value(future).unwrap(), resolve)

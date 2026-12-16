@@ -1205,6 +1205,26 @@ pub(crate) fn fields(object: &SceneObject) -> Result<Vec<ComponentField>, &'stat
     let mut out = Vec::new();
     for (schema, value) in &object.components {
         visit(schema, String::new(), value, 0, &mut out)?;
+        // Hinge motor fields are serde defaults omitted from the stored JSON, so
+        // the inspector synthesizes zero-valued rows for a hinge without a
+        // motor; editing one materializes the field in the component.
+        if schema == "game.physics-joint.v1"
+            && value.pointer("/kind/type").and_then(Value::as_str) == Some("hinge")
+        {
+            for key in ["motor_target_velocity", "motor_max_torque"] {
+                let path = format!("/kind/{key}");
+                if !out
+                    .iter()
+                    .any(|field| field.schema == "game.physics-joint.v1" && field.path == path)
+                {
+                    out.push(ComponentField {
+                        schema: schema.clone(),
+                        path,
+                        value: Value::from(0.0),
+                    });
+                }
+            }
+        }
     }
     Ok(out)
 }
@@ -1341,11 +1361,38 @@ impl ComponentField {
         {
             return Err("component field type cannot change".into());
         }
-        let current = object
+        let value = object
             .components
             .get_mut(&self.schema)
-            .and_then(|value| value.pointer_mut(&self.path))
             .ok_or("component field disappeared")?;
+        let motor_key = if self.schema == "game.physics-joint.v1" {
+            match self.path.as_str() {
+                "/kind/motor_target_velocity" => Some("motor_target_velocity"),
+                "/kind/motor_max_torque" => Some("motor_max_torque"),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let current = match value.pointer_mut(&self.path) {
+            Some(current) => current,
+            None => {
+                let Some(key) = motor_key else {
+                    return Err("component field disappeared".into());
+                };
+                let kind = value
+                    .get_mut("kind")
+                    .and_then(Value::as_object_mut)
+                    .ok_or("component field disappeared")?;
+                if kind.get("type").and_then(Value::as_str) != Some("hinge") {
+                    return Err("component field disappeared".into());
+                }
+                kind.insert(key.into(), Value::from(0.0));
+                value
+                    .pointer_mut(&self.path)
+                    .ok_or("component field disappeared")?
+            }
+        };
         if current != &self.value {
             return Err("component field changed during editing".into());
         }

@@ -2,6 +2,8 @@
 use super::*;
 use voxy_world::VoxelView;
 
+mod far_edit;
+
 impl VoxyApp {
     #[expect(
         clippy::too_many_lines,
@@ -30,7 +32,11 @@ impl VoxyApp {
                 self.profile_tick += 1;
                 self.input.cancel_all();
                 let tick = self.profile_tick;
-                if scenario == frame_profile::Scenario::Terrain {
+                if scenario == frame_profile::Scenario::FarEdit {
+                    if tick % 120 < 11 {
+                        self.profile_far_edit(event_loop);
+                    }
+                } else if scenario == frame_profile::Scenario::Terrain {
                     if let Some(character) = self.character
                         && let Some(key) = terrain_profile_direction(
                             self.profile_terrain_transitions,
@@ -900,6 +906,9 @@ impl VoxyApp {
                 self.terrain_radius,
                 &edited,
             ) {
+                if self.pending_far_refresh.is_some() {
+                    self.far_refresh_coalesced += 1;
+                }
                 self.far_lod_dirty = true;
             }
         }

@@ -13,7 +13,18 @@ qws = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(qws)
 
 
-def make_run(root, intervals, *, skipped=0, transitions=2, far=True, arm="far-lod"):
+def make_run(
+    root,
+    intervals,
+    *,
+    skipped=0,
+    transitions=2,
+    far=True,
+    arm="far-lod",
+    far_refresh=None,
+    extra_args=None,
+    stage_far_refresh=None,
+):
     """Write synthetic frames.csv/json/gpu.csv/log matching voxy_shell profile output."""
     samples = []
     for index, interval in enumerate(intervals):
@@ -58,7 +69,7 @@ def make_run(root, intervals, *, skipped=0, transitions=2, far=True, arm="far-lo
     presented = qws.presented_intervals(rows)
     stats = qws.stats(presented)
     report = {
-        "scenario": "terrain",
+        "scenario": "far-edit" if far_refresh else "terrain",
         "adapter": 'AdapterInfo { name: "Test GPU", backend: Metal }',
         "frames": len(rows),
         "presented_frames": sum(1 for row in rows if row["presented"]),
@@ -79,7 +90,13 @@ def make_run(root, intervals, *, skipped=0, transitions=2, far=True, arm="far-lo
         "gpu_scope": "primary resident voxel pass only",
         "cpu_stages": {
             "rebuild_poll": {"samples": 2, "p50_ms": 0.001, "p95_ms": 0.002, "p99_ms": 0.002, "max_ms": 0.003},
-            "far_refresh": {"samples": 2, "p50_ms": 0.0, "p95_ms": 0.0, "p99_ms": 0.0, "max_ms": 12.0},
+            "far_refresh": {
+                "samples": 2,
+                "p50_ms": 0.0,
+                "p95_ms": 0.0,
+                "p99_ms": 0.0,
+                "max_ms": 12.0 if stage_far_refresh is None else stage_far_refresh,
+            },
         },
         "gpu_samples": 2,
         "gpu_pass_statistics": [
@@ -102,6 +119,17 @@ def make_run(root, intervals, *, skipped=0, transitions=2, far=True, arm="far-lo
             "terrain_transitions": transitions,
             "near_layers": 2 if far else 1,
             "near_quads": 2000,
+            "far_refresh": far_refresh
+            or {
+                "sync": False,
+                "edit_commits": 0,
+                "started": 0,
+                "completed": 0,
+                "uploads": 0,
+                "stale_discarded": 0,
+                "cancelled": 0,
+                "coalesced": 0,
+            },
             "far_lod": {
                 "layers": 2,
                 "macro_candidates": 49,
@@ -137,7 +165,8 @@ def make_run(root, intervals, *, skipped=0, transitions=2, far=True, arm="far-lo
     return dict(
         arm=arm,
         app="test",
-        extra_args=["--stream-terrain"],
+        extra_args=extra_args if extra_args is not None else ["--stream-terrain"],
+        profile_scenario="far-edit" if far_refresh else "terrain",
         warmup=1.0,
         seconds=1.0,
     )
@@ -390,6 +419,159 @@ class OutputDirTest(unittest.TestCase):
             readme = qws.format_readme(summary)
             self.assertIn("- Provenance: Archived from /tmp/run; hashes recorded.", readme)
             self.assertIn("ab_comparison.json is summary['compare'].", readme)
+
+
+class FarEditTest(unittest.TestCase):
+    def test_bodycam_arm_requires_far_edit_scenario(self):
+        qws.validate_arm_scenario(["far-async", "far-sync"], "terrain")
+        qws.validate_arm_scenario(["far-lod", "bodycam"], "far-edit")
+        with self.assertRaises(ValueError):
+            qws.validate_arm_scenario(["bodycam"], "terrain")
+        with self.assertRaises(ValueError):
+            qws.validate_arm_scenario(["far-async", "bodycam"], "terrain")
+        self.assertIn("--profile-scenario far-edit --arms far-lod,bodycam", qws.__doc__)
+        help_text = " ".join(qws.build_parser().format_help().split())
+        self.assertIn("bodycam rejects terrain", help_text)
+        self.assertIn("far-edit: deterministic far-affecting edit bursts", help_text)
+
+    def test_far_edit_requires_far_refresh_counters(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            zero = {
+                "sync": False,
+                "edit_commits": 0,
+                "started": 0,
+                "completed": 0,
+                "uploads": 0,
+                "stale_discarded": 0,
+                "cancelled": 0,
+                "coalesced": 0,
+            }
+            meta = make_run(root, [8.0, 8.2, 8.4], transitions=0, far_refresh=zero)
+            with self.assertRaises(ValueError):
+                qws.summarize_run(root, meta)
+            # Editing/refreshing counters make the far-edit run valid.
+            active = dict(zero, edit_commits=12, started=2, completed=1, uploads=1, coalesced=6)
+            meta = make_run(root, [8.0, 8.2, 8.4], transitions=0, far_refresh=active)
+            run = qws.summarize_run(root, meta)
+            self.assertEqual(run["profile_scenario"], "far-edit")
+            self.assertEqual(run["workload"]["far_refresh"]["edit_commits"], 12)
+            self.assertEqual(run["workload"]["far_refresh"]["coalesced"], 6)
+            self.assertFalse(run["sync"])
+            self.assertFalse(run["bodycam"])
+
+    def test_far_refresh_aggregate_compare_and_readme(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            runs = []
+            for index, (arm, sync, stage, max_ms, counts) in enumerate(
+                [
+                    ("far-sync", True, 31.0, 32.0, dict(edit_commits=24, started=24, completed=24, uploads=24)),
+                    ("far-async", False, 0.2, 10.5, dict(edit_commits=24, started=3, completed=1, uploads=1, stale_discarded=2, coalesced=18)),
+                    ("far-sync", True, 29.0, 30.0, dict(edit_commits=24, started=24, completed=24, uploads=24)),
+                    ("far-async", False, 0.1, 9.5, dict(edit_commits=24, started=2, completed=1, uploads=1, stale_discarded=1, coalesced=19)),
+                ]
+            ):
+                run_dir = root / f"run{index}"
+                run_dir.mkdir()
+                counters = {
+                    "sync": sync,
+                    "edit_commits": 0,
+                    "started": 0,
+                    "completed": 0,
+                    "uploads": 0,
+                    "stale_discarded": 0,
+                    "cancelled": 0,
+                    "coalesced": 0,
+                    **counts,
+                }
+                meta = make_run(
+                    run_dir,
+                    [8.0, 8.3, max_ms],
+                    transitions=0,
+                    far_refresh=counters,
+                    arm=arm,
+                    stage_far_refresh=stage,
+                )
+                run = qws.summarize_run(run_dir, meta)
+                run["label"] = f"pair{index // 2 + 1:02d}-{arm}"
+                runs.append(run)
+            summary = qws.aggregate_arm(runs)
+            self.assertEqual(summary["far-sync"]["far_refresh"]["sync"], True)
+            self.assertEqual(summary["far-async"]["far_refresh"]["sync"], False)
+            self.assertEqual(summary["far-async"]["far_refresh"]["totals"]["coalesced"], 37)
+            self.assertEqual(summary["far-async"]["far_refresh"]["totals"]["stale_discarded"], 3)
+            self.assertEqual(summary["far-sync"]["far_refresh"]["totals"]["uploads"], 48)
+            self.assertEqual(summary["far-sync"]["far_refresh"]["stage_max_ms"], 31.0)
+            self.assertEqual(summary["far-async"]["far_refresh"]["stage_max_ms"], 0.2)
+            compare = qws.compare_pair(summary, "far-sync", "far-async")
+            metrics = compare["metrics"]
+            self.assertEqual(metrics["max_ms"]["a"], 31.0)
+            self.assertEqual(metrics["max_ms"]["b"], 10.0)
+            self.assertLess(metrics["far_refresh_stage_max_ms"]["b"], metrics["far_refresh_stage_max_ms"]["a"])
+            self.assertEqual(metrics["far_refresh_coalesced_total"]["b"] - metrics["far_refresh_coalesced_total"]["a"], 37)
+            readme = qws.format_readme(
+                {
+                    "generated_at": "now",
+                    "host": "test",
+                    "app": "target/release/voxy_app",
+                    "app_sha256": "0" * 64,
+                    "output": str(root),
+                    "profile_scenario": "far-edit",
+                    "pairs": 2,
+                    "runs": 4,
+                    "arm_order": ["far-sync", "far-async"],
+                    "orders": [["far-sync", "far-async"], ["far-async", "far-sync"]],
+                    "arms": summary,
+                    "run_details": runs,
+                },
+                [compare],
+            )
+            self.assertIn("## Far edit-refresh workload", readme)
+            self.assertIn("| far-sync | yes | 48 | 48 | 48 | 48 | 0 | 0 | 0 | 31.000 |", readme)
+            self.assertIn("far_refresh_stage_max_ms", readme)
+
+    def test_bodycam_arm_flag_and_parser_scenario(self):
+        parser = qws.build_parser()
+        args = parser.parse_args(["--profile-scenario", "far-edit", "--arms", "far-sync,far-async"])
+        self.assertEqual(args.profile_scenario, "far-edit")
+        args = parser.parse_args(["--arms", "far-lod,bodycam"])
+        self.assertEqual(args.arms, "far-lod,bodycam")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            run_dir = root / "bodycam"
+            run_dir.mkdir()
+            meta = make_run(
+                run_dir,
+                [8.0, 8.2, 8.4],
+                far=True,
+                arm="bodycam",
+                extra_args=["--stream-terrain", "--far-lod", "--bodycam"],
+            )
+            run = qws.summarize_run(run_dir, meta)
+            self.assertTrue(run["bodycam"])
+            summary = qws.aggregate_arm([run])
+            self.assertTrue(summary["bodycam"]["bodycam"])
+            readme = qws.format_readme(
+                {
+                    "generated_at": "now",
+                    "host": "test",
+                    "app": "app",
+                    "app_sha256": "0" * 64,
+                    "output": str(root),
+                    "profile_scenario": "terrain",
+                    "pairs": 1,
+                    "runs": 1,
+                    "arm_order": ["far-lod"],
+                    "orders": [["far-lod"]],
+                    "arms": summary,
+                    "run_details": [run],
+                }
+            )
+            self.assertIn(
+                "Bodycam arm requires `--profile-scenario far-edit` and adds `--bodycam`",
+                readme,
+            )
 
 
 if __name__ == "__main__":

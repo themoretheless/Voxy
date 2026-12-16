@@ -1,0 +1,70 @@
+Voxy profile enabled: Profile { scenario: FarEdit, output: "/private/tmp/ws_faredit/runs/pair02-far-sync/frames.csv", warmup: 5s, duration: 20s, start: None, previous: None, samples: [], gpu_samples: [], vegetation_gpu_samples: [], completed: Cell { value: false }, cpu_stages: {} }
+Voxy far LOD: layers=2 near_layers=2 macro_candidates=49 macro_chunks=45 quads=20446 opaque=19711 cutout=0 translucent=735 elided=4 generated_source_chunks=1525 resident_source_chunks=75 masked_source_chunks=410 radius_blocks=256 far_build_ms=262.065 cache_hits=0 cache_misses=45 cache_evictions=0 cache_entries=45 cache_bytes=297764 cache_volume_entries=49 cache_volume_bytes=6422528
+Voxy GPU: Apple M4 Max (Metal), 18 chunks, 2000 greedy quads
+Native vegetation: 13 seeded plants, 4 shared mesh variants
+Voxy water activation: 8217 cells
+Voxy loaded in 7.63 seconds
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy startup frame deferred: SkippedOccluded
+Voxy first voxel frame presented (Presented)
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20470 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy far LOD edit refresh: center=ChunkPos { x: 0, y: 0, z: 0 } macro_chunks=45 quads=20446 cache_hits=21 cache_misses=24 cache_volume_entries=49
+Voxy GPU timestamp readbacks scheduled=1364 valid=1363 rejected=0 map_failures=0 pending=1
+FRAME PROFILE {"adapter":"AdapterInfo { name: \"Apple M4 Max\", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }","attempt_p99_ms":51.977458999999996,"cpu_stages":{"actor_animation":{"max_ms":0.181667,"p50_ms":0.047958,"p95_ms":0.089792,"p99_ms":0.13583399999999998,"samples":2155},"far_refresh":{"max_ms":56.662667,"p50_ms":0.000334,"p95_ms":0.000542,"p99_ms":51.35125,"samples":2155},"pose_admission":{"max_ms":0.16699999999999998,"p50_ms":0.042375,"p95_ms":0.0945,"p99_ms":0.10358400000000001,"samples":1102},"pose_caller_cpu":{"max_ms":0.158875,"p50_ms":0.044791,"p95_ms":0.097958,"p99_ms":0.105292,"samples":1102},"pose_family_certificate":{"max_ms":0.16699999999999998,"p50_ms":0.042375,"p95_ms":0.0945,"p99_ms":0.10358400000000001,"samples":1102},"pose_join_cpu":{"max_ms":0.0,"p50_ms":0.0,"p95_ms":0.0,"p99_ms":0.0,"samples":1102},"pose_join_wall":{"max_ms":0.0,"p50_ms":0.0,"p95_ms":0.0,"p99_ms":0.0,"samples":1102},"pose_publication":{"max_ms":0.25212500000000004,"p50_ms":0.06629199999999999,"p95_ms":0.094541,"p99_ms":0.176042,"samples":2155},"pose_queue_writes":{"max_ms":0.109084,"p50_ms":0.031875,"p95_ms":0.060042,"p99_ms":0.076042,"samples":1102},"pose_spawn_wall":{"max_ms":0.0,"p50_ms":0.0,"p95_ms":0.0,"p99_ms":0.0,"samples":1102},"pose_worker_cpu_sum":{"max_ms":0.0,"p50_ms":0.0,"p95_ms":0.0,"p99_ms":0.0,"samples":1102},"pose_worker_launch_max":{"max_ms":0.0,"p50_ms":0.0,"p95_ms":0.0,"p99_ms":0.0,"samples":1102},"rebuild_poll":{"max_ms":0.005334,"p50_ms":0.000833,"p95_ms":0.0012079999999999999,"p99_ms":0.0014160000000000002,"samples":2155},"terrain_window":{"max_ms":0.002291,"p50_ms":0.00025,"p95_ms":0.000375,"p99_ms":0.0005,"samples":2155},"vegetation_sync":{"max_ms":0.009333000000000001,"p50_ms":0.002125,"p95_ms":0.003375,"p99_ms":0.003917,"samples":2155},"water":{"max_ms":0.000583,"p50_ms":0.000083,"p95_ms":0.00033299999999999996,"p99_ms":0.00041600000000000003,"samples":2155}},"frame_budget_met":false,"frames":2154,"gpu_ms":null,"gpu_pass_statistics":[{"max_ms":6.108708,"p50_ms":1.835209,"p95_ms":4.694458,"p99_ms":5.69725,"samples":1093},null,null],"gpu_samples":1093,"gpu_scope":"primary resident voxel pass only","limitations":["Frame intervals use successful application presents and include intervening skips","CPU render includes submission/presentation; not GPU execution time","Presentation completion is not display scanout","GPU scene span excludes external postprocessing; delayed samples may cross warmup boundary","Upload/memory counters unavailable"],"max_ms":57.14595799999999,"mean_presented_fps":107.70100005225095,"measurement_seconds":20.0,"over_120hz":1120,"over_60hz":49,"p50_ms":8.337041,"p95_ms":8.605125,"p99_ms":51.977458999999996,"peak_memory_bytes":null,"presented_frames":2154,"presented_intervals":2153,"sampled_seconds":19.999814291,"scenario":"far-edit","skipped_frames":0,"upload_bytes":null,"vegetation_gpu_stages":{"plant_surfaces":{"p50_ms":0.837542,"p95_ms":1.801667,"p99_ms":2.092625,"samples":175},"shadow_casters":{"p50_ms":1.457583,"p95_ms":4.91025,"p99_ms":5.426542,"samples":1093},"shadow_receivers":{"p50_ms":1.005083,"p95_ms":2.123083,"p99_ms":3.013041,"samples":637}},"voxel_workload":{"destruction_commits":0,"far_lod":{"cache_bytes":297764,"cache_entries":45,"cache_hits":21,"cache_misses":24,"cache_volume_bytes":6422528,"cache_volume_entries":49,"cutout_quads":0,"elided_macro_chunks":4,"layers":2,"macro_candidates":49,"macro_chunks":45,"masked_cells":27822,"opaque_quads":19711,"quads":20446,"source_chunks_generated":181,"source_chunks_resident":75,"translucent_quads":735},"far_refresh":{"cancelled":0,"coalesced":0,"completed":62,"edit_commits":142,"stale_discarded":0,"started":62,"sync":true,"uploads":60},"full_publications":0,"includes_warmup":true,"near_layers":2,"near_quads":2000,"partial_publications":0,"resident_chunks":18,"simulation_ticks":1504,"terrain_transitions":0,"water_commits":0},"warmup_seconds":5.0}

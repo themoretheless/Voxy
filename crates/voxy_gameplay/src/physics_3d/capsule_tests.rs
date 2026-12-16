@@ -859,7 +859,7 @@ fn checkpoint_v5_roundtrip_legacy_tamper_and_continuation() {
         );
     }
     let mut future = wire.clone();
-    future["version"] = 8.into();
+    future["version"] = 9.into();
     assert!(
         restored_v4
             .restore(&serde_json::from_value(future).unwrap(), resolve)
@@ -1458,11 +1458,11 @@ fn tilted_capsule_in_unconvertible_mesh_mixed_scene_is_conservative() {
 }
 
 #[test]
-fn rotated_capsule_in_joint_mixed_scene_is_conservative() {
-    // A joint makes the scene legacy-only: the rotated capsule is translation-
-    // only there (its conservative vertical bound never contacts anything in
-    // this zero-gravity spring equilibrium), while its authored rotation is
-    // preserved and round-tripped through a version 5 checkpoint.
+fn rotated_capsule_in_joint_scene_runs_oriented_joints_and_v8() {
+    // A mesh-free joint scene with an authored rotated capsule enters oriented
+    // joint mode: the capsule keeps its angular state, torque is accepted and
+    // the distance spring holds it at its rest length while it spins; the
+    // checkpoint uses the v8 joint layout.
     let mut scene = SceneGraph::new(3);
     let anchor = scene
         .spawn(None, body_transform_3d([0.0, 0.0, 0.0]))
@@ -1505,28 +1505,42 @@ fn rotated_capsule_in_joint_mixed_scene_is_conservative() {
         Scene3dPhysics::build_with_joints(&scene, 4, |id| (id.0 == "anchor").then_some(anchor))
             .unwrap();
     assert_eq!(physics.joint_count(), 1);
-    assert!(!physics.use_oriented_step());
-    assert!(physics.angular_state(capsule).is_none());
-    assert!(!physics.apply_torque(capsule, [1.0, 0.0, 0.0], 0.1).unwrap());
+    assert!(
+        physics.use_oriented_step(),
+        "authored rotated capsule enters oriented joint mode"
+    );
+    assert!(physics.angular_state(capsule).is_some());
+    assert!(physics.apply_torque(capsule, [1.0, 0.0, 0.0], 0.1).unwrap());
     for _ in 0..60 {
         physics.step(&mut scene, [0.0; 3], 1.0 / 60.0, 8).unwrap();
     }
     let (center, _, _) = physics.capsule_state(capsule).unwrap();
     assert!(
-        (center[0]).abs() < 0.15 && (center[1] - 2.0).abs() < 0.15,
+        center[0].abs() < 0.2 && (center[1] - 2.0).abs() < 0.2,
         "capsule drifted from the spring equilibrium: {center:?}"
     );
-    assert_eq!(
-        scene.local(capsule).unwrap().rotation,
-        Quat::from_rotation_z(1.0)
+    let (omega, _) = physics.angular_state(capsule).unwrap();
+    assert!(
+        omega.iter().any(|value| value.abs() > 0.05),
+        "oriented joint path must integrate the applied torque: omega={omega:?}"
+    );
+    assert!(
+        scene
+            .local(capsule)
+            .unwrap()
+            .rotation
+            .angle_between(Quat::from_rotation_z(1.0))
+            .abs()
+            > 0.01,
+        "capsule orientation must be published"
     );
     physics.validate_scene_positions(&scene).unwrap();
     let identify = |node: NodeId| (node == capsule).then(|| ObjectId("capsule".into()));
     let saved = physics.checkpoint(identify).unwrap();
     assert_eq!(
         serde_json::to_value(&saved).unwrap()["version"],
-        5,
-        "a rotated capsule keeps the capsule angular layout even in a mixed scene"
+        8,
+        "a rotated capsule in an oriented joint scene uses the v8 layout"
     );
     let mut restored =
         Scene3dPhysics::build_with_joints(&scene, 4, |id| (id.0 == "anchor").then_some(anchor))
@@ -1534,6 +1548,7 @@ fn rotated_capsule_in_joint_mixed_scene_is_conservative() {
     restored
         .restore(&saved, |id| (id.0 == "capsule").then_some(capsule))
         .unwrap();
+    assert!(restored.use_oriented_step());
     assert_eq!(restored.checkpoint(identify).unwrap(), saved);
     restored.validate_scene_positions(&scene).unwrap();
 }

@@ -26,11 +26,14 @@
 //! Far chunks are drawn by the primary voxel pass (`encode_resident_voxels_to_targets`)
 //! using `far_lod.wgsl`, and by the photoreal/bodycam capture pass using
 //! `far_photoreal.wgsl` + `far_photoreal_pipeline` with the 320-byte `PhotorealCamera`
-//! uniform and the HDR `Rgba16Float` target. The photoreal shader implements a documented
-//! consistent subset of `voxel_photoreal.wgsl` (overcast CIE sky, sun lobe, material
-//! palette, wetness, coarse AO, flashlight, fog); far macros carry no per-voxel light, so
-//! ray-marched sun shadows, FBM relief, puddles, sky reflections and the dust beam are
-//! omitted.
+//! uniform and the HDR `Rgba16Float` target. The photoreal shader follows
+//! `voxel_photoreal.wgsl` for overcast CIE sky/sun, the rock/moss/soil/water palette with
+//! multi-scale FBM detail, porous wet darkening, dual-lobe wet clearcoat, screen-space
+//! specular AA, puddle masks + rain ripples, sky/environment reflection approximation with
+//! Lagarde specular occlusion, IES tactical flashlight and the volumetric dust cone. Far
+//! macros carry no per-voxel light volume, so only the light-field exposure, ray-marched
+//! voxel sun shadow/puddle wall occlusion, warm block light and skin/hair/eye coat paths
+//! are omitted (documented at the shader top).
 
 use super::*;
 use bytemuck::{Pod, Zeroable};
@@ -41,7 +44,7 @@ use voxy_mesher::{ChunkMesh, MacroChunkPos, Quad, QuadDiagonal};
 pub const FAR_LOD_LIGHTING_POLICY: &str =
     "sun + full-sky ambient (no block light) with coarse macro AO; LCD palette shared with near";
 /// Human-readable lighting policy for the far photoreal/bodycam capture path.
-pub const FAR_LOD_PHOTOREAL_POLICY: &str = "overcast CIE sky + sun lobe + wetness + coarse AO + tactical flashlight; consistent subset of voxel_photoreal (no per-voxel light/shadows/FBM/puddles/reflections/dust)";
+pub const FAR_LOD_PHOTOREAL_POLICY: &str = "overcast CIE sky + sun lobe + FBM palette/AA normals + wet clearcoat + puddles/ripples + sky reflection + flashlight + dust/fog; omits per-voxel light field, ray-marched shadows, block light and skin/hair/eye coats";
 /// Human-readable translucent policy for evidence and diagnostics.
 pub const FAR_LOD_TRANSLUCENT_POLICY: &str =
     "opaque/cutout before near; far translucent back-to-front before near translucent";
@@ -1011,6 +1014,28 @@ mod tests {
                 &chunk_meta,
                 &light_data,
             );
+            // Dry variant (wetness 0, same flashlight) exercises the wet-clearcoat /
+            // puddle / porous-darkening path against the wet far render.
+            let dry_camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("far photoreal metal dry camera"),
+                contents: bytemuck::bytes_of(&photoreal_camera_uniform(
+                    width,
+                    height,
+                    camera,
+                    &rig,
+                    Vec3::new(16.0, 20.0, 30.0),
+                    Vec3::new(0.0, -20.0, -14.0).normalize(),
+                    0.0,
+                )),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let dry_camera_bind = create_camera_bind_group(
+                &device,
+                &photoreal_camera_layout,
+                &dry_camera_buffer,
+                &chunk_meta,
+                &light_data,
+            );
             let color = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("far photoreal metal hdr color"),
                 size: wgpu::Extent3d {
@@ -1028,14 +1053,17 @@ mod tests {
             let color_view = color.create_view(&Default::default());
             let (_depth, depth_view) = create_depth(&device, width, height);
             let row_bytes: u32 = width * 8;
-            let staging = device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("far photoreal metal readback"),
-                size: u64::from(row_bytes) * u64::from(height),
-                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-                mapped_at_creation: false,
-            });
             let view_projection = perspective_camera_view_projection(width, height, camera);
-            let render = |draw_far: bool, draw_near: bool| -> Vec<u8> {
+            let render = |draw_far: bool,
+                          draw_near: bool,
+                          camera_bind: &wgpu::BindGroup|
+             -> Vec<u8> {
+                let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("far photoreal metal readback"),
+                    size: u64::from(row_bytes) * u64::from(height),
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
                 let mut encoder = device.create_command_encoder(&Default::default());
                 {
                     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1065,7 +1093,7 @@ mod tests {
                         pipelines::encode_far_layers(
                             &mut pass,
                             &far_pipeline,
-                            &camera_bind,
+                            camera_bind,
                             &material_bind,
                             &far_quads,
                             &prepared.draws,
@@ -1076,7 +1104,7 @@ mod tests {
                     }
                     if draw_near {
                         pass.set_pipeline(&photoreal_pipeline.opaque);
-                        pass.set_bind_group(0, &camera_bind, &[]);
+                        pass.set_bind_group(0, camera_bind, &[]);
                         pass.set_bind_group(1, &material_bind, &[]);
                         pass.set_vertex_buffer(0, near_quads.slice(..));
                         pass.draw(0..6, 0..1);
@@ -1126,9 +1154,9 @@ mod tests {
                 };
                 (channel(0), channel(1), channel(2))
             };
-            let far_only = render(true, false);
-            let near_only = render(false, true);
-            let both = render(true, true);
+            let far_only = render(true, false, &camera_bind);
+            let near_only = render(false, true, &camera_bind);
+            let both = render(true, true, &camera_bind);
             let mut far_lit = 0;
             let mut near_lit = 0;
             let mut both_far = 0;
@@ -1174,6 +1202,24 @@ mod tests {
             assert!(
                 close(both_center, near_center),
                 "near photoreal occludes far at handoff centre: both={both_center:?} near={near_center:?}"
+            );
+            // Wetness/clearcoat/puddle path: dry far differs from wet far on many pixels.
+            let far_dry = render(true, false, &dry_camera_bind);
+            let mut wet_diff_pixels = 0;
+            for y in 0..height as usize {
+                for x in 0..width as usize {
+                    let wet = pixel(&far_only, x, y);
+                    let dry = pixel(&far_dry, x, y);
+                    if (wet.0 - dry.0).abs() + (wet.1 - dry.1).abs() + (wet.2 - dry.2).abs() > 0.01
+                    {
+                        wet_diff_pixels += 1;
+                    }
+                }
+            }
+            println!("far photoreal wet/dry {width}x{height}: differing_pixels={wet_diff_pixels}");
+            assert!(
+                wet_diff_pixels > total / 100,
+                "wetness/clearcoat/puddle shading should differ from dry: {wet_diff_pixels} pixels"
             );
         }
         let validation_error = pollster::block_on(scope.pop());
