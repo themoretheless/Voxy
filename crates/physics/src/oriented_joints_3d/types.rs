@@ -31,8 +31,8 @@ pub enum JointStaticHandle {
     Composite(usize),
 }
 
-/// One side of a joint: a rigid frame attached to a world point, a dynamic
-/// body or a static body.
+/// One side of a joint: a rigid frame attached to a world point, a moving
+/// world anchor (kinematic platform/marker), a dynamic body or a static body.
 ///
 /// `local_anchor` (or `anchor` for a world endpoint) is the attachment point in
 /// the endpoint's parent frame: body-local for body endpoints and world-space
@@ -41,10 +41,30 @@ pub enum JointStaticHandle {
 /// identity by default. Hinge axes are expressed in this attachment frame, and
 /// a fixed joint's orientation lock aligns the two attachment frames in world
 /// space.
+///
+/// A [`JointEndpoint::MovingWorld`] endpoint is a moving world-space anchor: its
+/// pose (`anchor`, `frame`) is fixed for the step (the caller updates it to the
+/// platform's current pose), while `velocity` (world m/s at the anchor point) and
+/// `angular_velocity` (world rad/s of the anchor frame) tell the joint solver how
+/// the target is moving. Joint velocity constraints drive the dynamic side to
+/// inherit that anchor velocity/angular velocity, and the adaptive CCD movement
+/// bound includes the anchor speed so a fast platform cannot pull a body across a
+/// thin obstacle in one substep. The moving target never receives impulses.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum JointEndpoint {
     /// Fixed world-space anchor and reference frame (`frame` is world-space).
     World { anchor: [f64; 3], frame: [f64; 4] },
+    /// Moving world-space anchor: current pose (`anchor`, `frame`) plus anchor
+    /// point `velocity` (world m/s) and frame `angular_velocity` (world rad/s),
+    /// e.g. a kinematic platform or marker below it. The target pose is fixed
+    /// for the step and never receives impulses; joint constraints inherit its
+    /// motion.
+    MovingWorld {
+        anchor: [f64; 3],
+        frame: [f64; 4],
+        velocity: [f64; 3],
+        angular_velocity: [f64; 3],
+    },
     /// Anchor rigidly attached to a dynamic body.
     Dynamic {
         body: JointBodyHandle,
@@ -75,6 +95,37 @@ impl JointEndpoint {
     #[must_use]
     pub const fn world_with_frame(anchor: [f64; 3], frame: [f64; 4]) -> Self {
         Self::World { anchor, frame }
+    }
+
+    /// Moving world-space anchor with identity reference frame and the given
+    /// anchor point velocity (world m/s) and frame angular velocity (world
+    /// rad/s). Zero velocities are equivalent to [`JointEndpoint::world`].
+    #[must_use]
+    pub const fn moving_world(anchor: [f64; 3], velocity: [f64; 3]) -> Self {
+        Self::MovingWorld {
+            anchor,
+            frame: IDENTITY_FRAME,
+            velocity,
+            angular_velocity: [0.0; 3],
+        }
+    }
+
+    /// Moving world-space anchor with an explicit reference frame (unit
+    /// quaternion), anchor point velocity (world m/s) and frame angular
+    /// velocity (world rad/s).
+    #[must_use]
+    pub const fn moving_world_with_frame(
+        anchor: [f64; 3],
+        frame: [f64; 4],
+        velocity: [f64; 3],
+        angular_velocity: [f64; 3],
+    ) -> Self {
+        Self::MovingWorld {
+            anchor,
+            frame,
+            velocity,
+            angular_velocity,
+        }
     }
 
     /// Dynamic-body anchor with identity attachment frame.
@@ -152,6 +203,17 @@ impl JointEndpoint {
     pub const fn with_frame(self, frame: [f64; 4]) -> Self {
         match self {
             Self::World { anchor, .. } => Self::World { anchor, frame },
+            Self::MovingWorld {
+                anchor,
+                velocity,
+                angular_velocity,
+                ..
+            } => Self::MovingWorld {
+                anchor,
+                frame,
+                velocity,
+                angular_velocity,
+            },
             Self::Dynamic {
                 body, local_anchor, ..
             } => Self::Dynamic {
@@ -173,7 +235,7 @@ impl JointEndpoint {
     #[must_use]
     pub const fn anchor(self) -> [f64; 3] {
         match self {
-            Self::World { anchor, .. } => anchor,
+            Self::World { anchor, .. } | Self::MovingWorld { anchor, .. } => anchor,
             Self::Dynamic { local_anchor, .. } | Self::Static { local_anchor, .. } => local_anchor,
         }
     }
@@ -183,17 +245,42 @@ impl JointEndpoint {
     #[must_use]
     pub const fn frame(self) -> [f64; 4] {
         match self {
-            Self::World { frame, .. } => frame,
+            Self::World { frame, .. } | Self::MovingWorld { frame, .. } => frame,
             Self::Dynamic { local_frame, .. } | Self::Static { local_frame, .. } => local_frame,
         }
     }
 
-    /// True for a finite anchor and a finite unit reference frame.
+    /// Anchor point velocity for a moving world endpoint (world m/s); zero for
+    /// fixed world, dynamic and static endpoints.
+    #[must_use]
+    pub const fn anchor_velocity(self) -> [f64; 3] {
+        match self {
+            Self::MovingWorld { velocity, .. } => velocity,
+            _ => [0.0; 3],
+        }
+    }
+
+    /// Reference frame angular velocity for a moving world endpoint (world
+    /// rad/s); zero for fixed world, dynamic and static endpoints.
+    #[must_use]
+    pub const fn frame_angular_velocity(self) -> [f64; 3] {
+        match self {
+            Self::MovingWorld {
+                angular_velocity, ..
+            } => angular_velocity,
+            _ => [0.0; 3],
+        }
+    }
+
+    /// True for a finite anchor, a finite unit reference frame and (for moving
+    /// world endpoints) finite anchor and frame velocities.
     #[must_use]
     pub fn valid(self) -> bool {
         finite3(self.anchor())
             && self.frame().iter().all(|value| value.is_finite())
             && (quat_length(self.frame()) - 1.0).abs() <= ORIENTATION_UNIT_TOLERANCE
+            && finite3(self.anchor_velocity())
+            && finite3(self.frame_angular_velocity())
     }
 }
 

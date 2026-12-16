@@ -54,6 +54,7 @@ impl Renderer {
             self.bodycam_wetness,
         );
         uniform.viewport[2] = if self.far_photoreal_fast { 1.0 } else { 0.0 };
+        uniform.viewport[3] = if self.near_photoreal_fast { 1.0 } else { 0.0 };
         uniform.subject_spheres = self.bodycam_subject_spheres;
         let camera_group = if let Some(shared) = &self.shared_photoreal_camera {
             shared.select(
@@ -240,6 +241,20 @@ impl Renderer {
     #[must_use]
     pub const fn bodycam_render_size(&self) -> (u32, u32) {
         self.bodycam_post.render_size()
+    }
+
+    /// Selects the opt-in near-PBR detail LOD (`--near-photoreal-fast`): single-octave
+    /// macro/fine noise + one-octave normal gradient, no mineral stain/micro noise/specular
+    /// AA/puddle ripples and 2-step dust in the near shader; world palette, puddle mask,
+    /// porous wetness, wet clearcoat, sky reflection, flashlight and fog stay shared.
+    pub fn set_near_photoreal_fast(&mut self, fast: bool) {
+        self.near_photoreal_fast = fast;
+    }
+
+    /// Whether the near-PBR detail LOD is enabled.
+    #[must_use]
+    pub const fn near_photoreal_fast(&self) -> bool {
+        self.near_photoreal_fast
     }
 
     /// Selects the opt-in far photoreal detail LOD: single-octave macro/fine FBM and

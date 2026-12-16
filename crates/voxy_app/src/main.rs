@@ -177,9 +177,13 @@ struct VoxyApp {
     load_time_seconds: f32,
     bodycam_mode: bool,
     far_photoreal_fast: bool,
+    near_photoreal_fast: bool,
+    vegetation_reduced: bool,
     photoreal_scale: f32,
     bodycam_quality: &'static str,
     far_refresh_prepacked: u64,
+    terrain_stats: terrain_window::TerrainPublicationStats,
+    pending_near_upload: Option<app_tick::near_upload::PendingNearUpload>,
     clean_cam_mode: bool,
     camcorder_mode: bool,
     was_grounded: bool,
@@ -417,6 +421,7 @@ impl ApplicationHandler for VoxyApp {
                 }
                 renderer.set_bodycam_enabled(self.bodycam_mode);
                 renderer.set_far_photoreal_fast(self.far_photoreal_fast);
+                renderer.set_near_photoreal_fast(self.near_photoreal_fast);
                 renderer.set_bodycam_render_scale(self.photoreal_scale);
                 if self.camcorder_mode {
                     renderer
@@ -448,6 +453,7 @@ impl ApplicationHandler for VoxyApp {
                         &scene.world,
                         &scene.chunks,
                         0x56_4f_58_59,
+                        self.vegetation_reduced,
                     );
                     if let Some(error) = pollster::block_on(validation.pop()) {
                         self.startup_failure =
@@ -1007,9 +1013,11 @@ impl ApplicationHandler for VoxyApp {
                 if vegetation_edited {
                     self.refresh_world_geometry(event_loop);
                 }
+                let profile_workload = self.profile.is_some().then(|| self.profile_workload());
                 if !self.shadow_audit
                     && let Some(profile) = &mut self.profile
                 {
+                    let workload = profile_workload.expect("profile workload");
                     profile.cpu_stage(Instant::now(), "water", self.profile_water);
                     profile.cpu_stage(Instant::now(), "actor_animation", self.profile_animation);
                     profile.cpu_stage(Instant::now(), "pose_publication", self.profile_pose);
@@ -1074,63 +1082,6 @@ impl ApplicationHandler for VoxyApp {
                             ),
                             None => eprintln!("Voxy GPU timestamp queries unavailable"),
                         }
-                        let workload = frame_profile::VoxelWorkload {
-                            simulation_ticks: self.profile_completed_ticks,
-                            destruction_commits: self.explosion_commits,
-                            water_commits: self.water_commits,
-                            resident_chunks: self.derived_chunks.len(),
-                            partial_publications: self.profile_partial_publications,
-                            full_publications: self.profile_full_publications,
-                            terrain_transitions: self.profile_terrain_transitions,
-                            near_layers: self.terrain_layers,
-                            near_quads: self
-                                .derived_chunks
-                                .values()
-                                .map(|chunk| chunk.mesh.quad_count())
-                                .sum(),
-                            far_refresh: frame_profile::FarRefreshWorkload {
-                                sync: self.far_refresh_sync,
-                                edit_commits: self.far_edit_commits,
-                                started: self.far_refresh_started,
-                                completed: self.far_refresh_completed,
-                                uploads: self.far_refresh_uploads,
-                                stale_discarded: self.far_refresh_stale,
-                                cancelled: self.far_refresh_cancelled,
-                                coalesced: self.far_refresh_coalesced,
-                                prepacked: self.far_refresh_prepacked,
-                            },
-                            photoreal_scale: self.photoreal_scale,
-                            bodycam_quality: self.bodycam_quality,
-                            present_requested: graphics_options::present_preference_name(
-                                self.graphics.present,
-                            ),
-                            present_mode: self.renderer.as_ref().map_or("unknown", |renderer| {
-                                graphics_options::present_mode_name(
-                                    renderer.configured_present_mode(),
-                                )
-                            }),
-                            far_lod: self.far_lod_metrics.map(|metrics| {
-                                frame_profile::FarWorkload {
-                                    layers: metrics.layers,
-                                    macro_candidates: metrics.macro_candidates,
-                                    macro_chunks: metrics.macro_chunks,
-                                    quads: metrics.quads,
-                                    opaque_quads: metrics.opaque_quads,
-                                    cutout_quads: metrics.cutout_quads,
-                                    translucent_quads: metrics.translucent_quads,
-                                    elided_macro_chunks: metrics.elided_macro_chunks,
-                                    masked_cells: metrics.masked_cells,
-                                    source_chunks_generated: metrics.source_chunks_generated,
-                                    source_chunks_resident: metrics.source_chunks_resident,
-                                    cache_hits: metrics.cache_hits,
-                                    cache_misses: metrics.cache_misses,
-                                    cache_entries: metrics.cache_entries,
-                                    cache_bytes: metrics.cache_bytes,
-                                    cache_volume_entries: metrics.cache_volume_entries,
-                                    cache_volume_bytes: metrics.cache_volume_bytes,
-                                }
-                            }),
-                        };
                         if let Err(error) = profile.finish_voxel(&adapter, workload) {
                             self.startup_failure = Some(error.to_string());
                         } else if profile.scenario == frame_profile::Scenario::Terrain
@@ -1412,6 +1363,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         clean_cam: clean_cam_mode,
         camcorder: camcorder_mode,
         far_photoreal_fast,
+        near_photoreal_fast,
+        vegetation_reduced,
         photoreal_scale,
         bodycam_quality,
     } = app_tick::present_pacing::parse_window_modes().map_err(std::io::Error::other)?;
@@ -1469,6 +1422,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cuda_vehicle_motion: std::env::args().any(|arg| arg == "--cuda-vehicle-motion"),
         bodycam_mode,
         far_photoreal_fast,
+        near_photoreal_fast,
+        vegetation_reduced,
         photoreal_scale,
         bodycam_quality,
         clean_cam_mode,

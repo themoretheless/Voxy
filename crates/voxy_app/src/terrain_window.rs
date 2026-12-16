@@ -274,8 +274,8 @@ impl TerrainPreparation {
             .values()
             .map(|c| (c.pos, &c.mesh, &c.light))
             .collect::<Vec<_>>();
-        content.packed =
-            voxy_render::PreparedLitWindow::try_pack(&inputs, center).map_err(|e| e.to_string())?;
+        content.packed = voxy_render::PreparedLitWindow::try_pack(&inputs, camera_anchor)
+            .map_err(|e| e.to_string())?;
         Ok(Self {
             generated,
             retained,
@@ -295,12 +295,79 @@ impl TerrainPreparation {
     }
 }
 
+/// Maximum worker refresh rounds after the source changes while a terrain preparation
+/// is in flight; only then does the app fall back to a main-loop derive (rare liveness
+/// fallback; normal transitions never derive/pack on the main loop).
+const MAX_TERRAIN_WORKER_REFRESHES: u8 = 2;
+
+/// Whether a source change should re-run the terrain worker instead of a main-loop derive.
+const fn source_change_uses_worker_refresh(refreshes: u8) -> bool {
+    refreshes < MAX_TERRAIN_WORKER_REFRESHES
+}
+
+/// Publication/near-upload telemetry accumulated on the main loop (reported in
+/// `voxel_workload.terrain` and publication logs).
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct TerrainPublicationStats {
+    pub publications: u64,
+    pub near_prepacked: u64,
+    pub near_raw_fallbacks: u64,
+    pub last_near_upload_ms: f32,
+    pub max_near_upload_ms: f32,
+    pub last_near_upload_bytes: u64,
+    pub max_near_upload_bytes: u64,
+    pub last_content_ms: f32,
+    pub max_content_ms: f32,
+    pub last_far_upload_ms: f32,
+    pub max_far_upload_ms: f32,
+    pub last_publish_ms: f32,
+    pub max_publish_ms: f32,
+    pub worker_refresh_rounds: u64,
+    pub main_derive_fallbacks: u64,
+    pub max_main_derive_ms: f32,
+    /// Successful worker-packed near updates (stale/error attempts are not counted).
+    pub rebuild_prepacked: u64,
+    pub rebuild_batches: u64,
+    pub rebuild_upload_bytes: u64,
+    pub rebuild_deferred_batches: u64,
+    /// Atomic full-window fallback publications after a stale layout/worker failure.
+    pub rebuild_full_fallbacks: u64,
+}
+
+impl TerrainPublicationStats {
+    pub(super) fn workload(&self) -> voxy_shell::frame_profile::TerrainWorkload {
+        voxy_shell::frame_profile::TerrainWorkload {
+            publications: self.publications,
+            near_prepacked: self.near_prepacked,
+            near_raw_fallbacks: self.near_raw_fallbacks,
+            last_near_upload_ms: self.last_near_upload_ms,
+            max_near_upload_ms: self.max_near_upload_ms,
+            last_near_upload_bytes: self.last_near_upload_bytes,
+            max_near_upload_bytes: self.max_near_upload_bytes,
+            last_content_ms: self.last_content_ms,
+            max_content_ms: self.max_content_ms,
+            last_far_upload_ms: self.last_far_upload_ms,
+            max_far_upload_ms: self.max_far_upload_ms,
+            last_publish_ms: self.last_publish_ms,
+            max_publish_ms: self.max_publish_ms,
+            worker_refresh_rounds: self.worker_refresh_rounds,
+            main_derive_fallbacks: self.main_derive_fallbacks,
+            max_main_derive_ms: self.max_main_derive_ms,
+            rebuild_prepacked: self.rebuild_prepacked,
+            rebuild_batches: self.rebuild_batches,
+            rebuild_upload_bytes: self.rebuild_upload_bytes,
+            rebuild_deferred_batches: self.rebuild_deferred_batches,
+            rebuild_full_fallbacks: self.rebuild_full_fallbacks,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct PendingTerrain {
     requested: Instant,
     center: ChunkPos,
     cancel: voxy_core::CancelToken,
-    refreshed: bool,
+    refreshes: u8,
     worker: std::thread::JoinHandle<Result<TerrainPreparation, String>>,
 }
 
@@ -397,7 +464,7 @@ impl VoxyApp {
                 requested,
                 center,
                 cancel,
-                refreshed: false,
+                refreshes: 0,
                 worker,
             });
             return Ok(());
@@ -448,7 +515,8 @@ impl VoxyApp {
         if source_changed {
             // Never submit staged bytes from a superseded snapshot, even on a full stamp hit.
             background.content.packed = None;
-            if !pending.refreshed {
+            if source_change_uses_worker_refresh(pending.refreshes) {
+                self.terrain_stats.worker_refresh_rounds += 1;
                 self.pending_terrain = Some(self.refresh_terrain_window(
                     world,
                     water,
@@ -456,13 +524,24 @@ impl VoxyApp {
                     pending.cancel,
                     center,
                     background,
+                    pending.refreshes + 1,
                 )?);
                 return Ok(());
             }
+            // Liveness fallback after repeated source changes: derive on the main loop.
+            // Counters expose this rare path; normal transitions publish worker-prepared
+            // near content/far layers without main-loop packing.
+            self.terrain_stats.main_derive_fallbacks += 1;
+            let derive_started = Instant::now();
             let prepared = background
                 .generated
                 .derive_reusing(world, &background.retained, epoch, &background.meshes)
                 .map_err(|error| error.to_string())?;
+            let main_derive_ms = derive_started.elapsed().as_secs_f64() * 1000.;
+            self.terrain_stats.max_main_derive_ms = self
+                .terrain_stats
+                .max_main_derive_ms
+                .max(main_derive_ms as f32);
             self.publish_terrain_window(
                 center,
                 epoch,
@@ -504,6 +583,10 @@ impl VoxyApp {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "terrain refresh carries request, background preparation and retry round"
+    )]
     fn refresh_terrain_window(
         &self,
         world: &World,
@@ -512,6 +595,7 @@ impl VoxyApp {
         cancel: voxy_core::CancelToken,
         center: ChunkPos,
         background: TerrainPreparation,
+        refreshes: u8,
     ) -> Result<PendingTerrain, String> {
         let world = world.clone();
         let archive = Arc::clone(self.terrain_archive.as_ref().expect("terrain archive"));
@@ -553,7 +637,7 @@ impl VoxyApp {
             requested,
             center,
             cancel,
-            refreshed: true,
+            refreshes,
             worker,
         })
     }
@@ -837,6 +921,7 @@ impl VoxyApp {
         far_lod: Option<PreparedFarLayer>,
         archived: &BTreeMap<ChunkPos, voxy_world::ChunkRevision>,
     ) -> Result<(), String> {
+        let publish_started = Instant::now();
         let renderer = self
             .renderer
             .as_mut()
@@ -879,6 +964,11 @@ impl VoxyApp {
                 .map_err(|error| error.to_string())?;
         }
         let upload_started = Instant::now();
+        let near_prepacked = content.packed.is_some();
+        let near_bytes = content
+            .packed
+            .as_ref()
+            .map_or(0, |packed| packed.bytes() as u64);
         if let Some(packed) = content.packed {
             renderer.upload_prepared_lit_window(packed, self.camera_anchor, content.vegetation)
         } else {
@@ -891,7 +981,8 @@ impl VoxyApp {
         }
         .map_err(|error| error.to_string())?;
         let upload_time = upload_started.elapsed();
-        let far_started = Instant::now();
+        let near_upload_ms = upload_time.as_secs_f64() * 1000.;
+        let mut far_upload_ms = 0.0_f32;
         match far_lod {
             Some(layer) => {
                 let PreparedFarLayer {
@@ -904,6 +995,7 @@ impl VoxyApp {
                     .upload_prepared_far_lod(prepared)
                     .map_err(|error| error.to_string())?;
                 let upload_ms = upload_started.elapsed().as_secs_f64() * 1000.;
+                far_upload_ms = upload_ms as f32;
                 self.far_refresh_prepacked += 1;
                 println!(
                     "Voxy far LOD: layers={} macro_candidates={} macro_chunks={} quads={} opaque={} cutout={} translucent={} elided={} generated_source_chunks={} resident_source_chunks={} masked_source_chunks={} cache_hits={} cache_misses={} cache_evictions={} cache_entries={} cache_bytes={} cache_volume_entries={} cache_volume_bytes={} prepacked=true upload_ms={upload_ms:.3}",
@@ -941,7 +1033,6 @@ impl VoxyApp {
                 self.far_lod_dirty = false;
             }
         }
-        let far_time = far_started.elapsed();
 
         self.native_plants = content.plants;
         self.archived_terrain += prepared.evicted.len();
@@ -966,8 +1057,27 @@ impl VoxyApp {
             self.profile_full_publications += 1;
             self.profile_terrain_transitions += 1;
         }
+        let content_ms = content_time.as_secs_f64() * 1000.;
+        let publish_ms = publish_started.elapsed().as_secs_f64() * 1000.;
+        let stats = &mut self.terrain_stats;
+        stats.publications += 1;
+        if near_prepacked {
+            stats.near_prepacked += 1;
+        } else {
+            stats.near_raw_fallbacks += 1;
+        }
+        stats.last_near_upload_ms = near_upload_ms as f32;
+        stats.max_near_upload_ms = stats.max_near_upload_ms.max(near_upload_ms as f32);
+        stats.last_near_upload_bytes = near_bytes;
+        stats.max_near_upload_bytes = stats.max_near_upload_bytes.max(near_bytes);
+        stats.last_content_ms = content_ms as f32;
+        stats.max_content_ms = stats.max_content_ms.max(content_ms as f32);
+        stats.last_far_upload_ms = far_upload_ms;
+        stats.max_far_upload_ms = stats.max_far_upload_ms.max(far_upload_ms);
+        stats.last_publish_ms = publish_ms as f32;
+        stats.max_publish_ms = stats.max_publish_ms.max(publish_ms as f32);
         println!(
-            "Voxy terrain window published: center={center:?} visible={} near_quads={} far_chunks={} far_quads={} retained={} reused={} derive_ms={:.3} content_reused={content_reused} content_ms={:.3} upload_ms={:.3} far_upload_ms={:.3}",
+            "Voxy terrain window published: center={center:?} visible={} near_quads={} far_chunks={} far_quads={} retained={} reused={} derive_ms={:.3} content_reused={content_reused} content_ms={content_ms:.3} upload_ms={near_upload_ms:.3} near_prepacked={near_prepacked} near_bytes={near_bytes} far_upload_ms={far_upload_ms:.3} publish_ms={publish_ms:.3}",
             near_chunks,
             near_quads,
             self.far_lod_chunks,
@@ -975,9 +1085,6 @@ impl VoxyApp {
             self.archived_terrain,
             prepared.reused_chunks,
             derivation.as_secs_f64() * 1000.,
-            content_time.as_secs_f64() * 1000.,
-            upload_time.as_secs_f64() * 1000.,
-            far_time.as_secs_f64() * 1000.,
         );
         Ok(())
     }
@@ -1066,6 +1173,92 @@ mod tests {
             far.metrics.source_chunks_generated + far.metrics.source_chunks_resident
                 <= budget.source_chunks
         );
+    }
+
+    #[test]
+    fn terrain_prepare_packs_near_and_far_off_main_with_camera_anchor() {
+        let (scene, source) =
+            crate::bootstrap::build_startup_scene(voxy_render::GraphicsOptions::default(), 0, 2)
+                .unwrap();
+        let archive = voxy_runtime::TerrainArchive::new().unwrap();
+        let water = crate::bootstrap::bootstrap_water_states(&scene.world).unwrap();
+        let center = scene.anchor;
+        let camera_anchor = ChunkPos {
+            x: center.x + 1,
+            y: center.y,
+            z: center.z - 1,
+        };
+        let config = voxy_runtime::FarLodConfig::single(1, 1).unwrap();
+        let request = TerrainRequest {
+            requested: Instant::now(),
+            center,
+            radius: 0,
+            layers: 2,
+            camera_anchor,
+            far_lod: Some(FarLodBuild {
+                config,
+                cache: Arc::new(std::sync::Mutex::new(voxy_runtime::FarLodCache::default())),
+            }),
+            cancel: voxy_core::CancelToken::new(),
+            existing: BTreeMap::new(),
+        };
+        let prepared =
+            TerrainPreparation::prepare(&source, &archive, &scene.world, request, water, None)
+                .unwrap();
+        let packed = prepared
+            .content
+            .packed
+            .as_ref()
+            .expect("near window must be packed in the worker");
+        assert_eq!(packed.camera_anchor(), camera_anchor);
+        assert!(packed.bytes() > 0);
+        assert!(prepared.far_lod.is_some());
+        // Worker-side pack is relative to the camera anchor; main-loop reanchor is a no-op.
+        let staged = prepared.content.packed.expect("packed near window");
+        assert!(staged.bytes() > 0);
+        assert_eq!(staged.camera_anchor(), camera_anchor);
+        // Quantify the CPU work moved off the main loop (packing ~all near quads/light).
+        let inputs: Vec<_> = prepared
+            .meshes
+            .values()
+            .map(|chunk| (chunk.pos, &chunk.mesh, &chunk.light))
+            .collect();
+        let quads: usize = inputs.iter().map(|(_, mesh, _)| mesh.quad_count()).sum();
+        let reserve: usize = inputs
+            .iter()
+            .map(|(_, mesh, _)| (mesh.quad_count() / 4).clamp(16, 64))
+            .sum();
+        assert!(
+            quads + reserve > quads.max(1).next_power_of_two(),
+            "test scene must exercise the reserve-overflow prepack path (quads={quads} reserve={reserve})"
+        );
+        let started = Instant::now();
+        let mut packed_bytes = 0usize;
+        for _ in 0..20 {
+            let packed = voxy_render::PreparedLitWindow::try_pack(&inputs, camera_anchor)
+                .unwrap()
+                .expect("prepack");
+            packed_bytes = packed.bytes();
+            assert_eq!(packed.camera_anchor(), camera_anchor);
+        }
+        let pack_cpu_ms = started.elapsed().as_secs_f64() * 1000.0 / 20.0;
+        println!(
+            "Voxy terrain near prepack (worker-side): chunks={} quads={} bytes={packed_bytes} pack_cpu_ms={pack_cpu_ms:.3}",
+            inputs.len(),
+            quads
+        );
+        let stats = TerrainPublicationStats::default();
+        assert_eq!(stats.publications, 0);
+    }
+
+    #[test]
+    fn source_change_retries_worker_before_main_derive_fallback() {
+        assert!(source_change_uses_worker_refresh(0));
+        assert!(source_change_uses_worker_refresh(1));
+        assert!(!source_change_uses_worker_refresh(
+            MAX_TERRAIN_WORKER_REFRESHES
+        ));
+        assert_eq!(MAX_TERRAIN_WORKER_REFRESHES, 2);
     }
 
     #[test]

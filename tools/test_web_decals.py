@@ -10,6 +10,9 @@ WebGPU and WebGL:
            timer/fade/expiry and oversized-dimension fallback;
   limits - 65-key count budget and 64 MiB mip-chain byte budget failures,
            clean recovery to valid packages and per-package texture replacement.
+  walk   - CharacterBody movement through trigger volumes (KeyD): enter spawn,
+           fade/timer expiry while inside, movement-driven exit despawn,
+           untextured exit decal, and despawn_on_exit=false retention.
 """
 import argparse
 from contextlib import contextmanager
@@ -56,6 +59,7 @@ DEFAULT_FIXTURE = DECALS / "browser-decals.vpak"
 DEFAULT_EXIT_FIXTURE = DECALS / "browser-decals-exit.vpak"
 DEFAULT_OVER_BUDGET_FIXTURE = DECALS / "browser-decals-over-budget.vpak"
 DEFAULT_BYTE_BUDGET_FIXTURE = DECALS / "browser-decals-byte-budget.vpak"
+DEFAULT_WALK_FIXTURE = DECALS / "browser-decals-walk.vpak"
 REQUIRED_ENTRIES = {
     "basic": [
         "project.voxy", "assets.json", "main.scene.json", "textures/burn.png",
@@ -69,6 +73,8 @@ REQUIRED_ENTRIES = {
                      "textures/tex-00.png", "textures/tex-64.png"],
     "byte_budget": ["project.voxy", "assets.json", "main.scene.json",
                     "textures/big-a.png", "textures/big-b.png"],
+    "walk": ["project.voxy", "assets.json", "main.scene.json",
+             "textures/trigger.png", "textures/soot.png"],
 }
 BASIC_REGIONS = {
     "burn": ([-3.6, 1.25], 2.0),
@@ -85,6 +91,12 @@ EXIT_REGIONS = {
     "exit_keep": ([4.5, 0.9], 1.8),
     "missing": ([-2.2, -1.35], 2.0),
     "oversized": ([2.2, -1.35], 2.0),
+}
+WALK_REGIONS = {
+    "fade": ([-2.5, 0.2], 0.65),
+    "textured": ([-2.5, 0.9], 0.65),
+    "untextured": ([0.0, 0.5], 0.9),
+    "keep": ([2.5, 0.5], 0.9),
 }
 
 
@@ -546,6 +558,163 @@ def run_limits_backend(args, browser_path, over_fixture, byte_fixture,
     }
 
 
+def walk_regions(data: bytes):
+    width, height, _, _ = decode_png(data)
+    return {name: region_pixels(width, height, center, size)
+            for name, (center, size) in WALK_REGIONS.items()}
+
+
+def validate_walk_stage(data: bytes, boxes, stage: str):
+    counts = {name: count_colors(data, box) for name, box in boxes.items()}
+    expected = {
+        "enter": {"fade": ("blue", 150), "textured": ("cyan", 150)},
+        "faded": {"fade": (None, 0), "textured": ("cyan", 150)},
+        "after_exit": {},
+        "untextured": {"untextured": ("yellow", 400)},
+        "keep": {"keep": ("magenta", 400)},
+        "keep_exit": {"keep": ("magenta", 400)},
+    }[stage]
+    for name, (color, minimum) in expected.items():
+        if counts[name].get(color, 0) < minimum:
+            raise ValueError(f"walk {stage} {name} expected {color}>={minimum}: {counts[name]}")
+    for name in ("fade", "textured", "untextured", "keep"):
+        if name in expected:
+            continue
+        for color in ("blue", "cyan", "yellow", "magenta"):
+            if counts[name].get(color, 0) > 20:
+                raise ValueError(f"walk {stage} {name} expected empty, got {counts[name]}")
+    return counts
+
+
+def run_walk_backend(args, browser_path, fixture, url, backend, output):
+    folder = output / backend / "walk"
+    folder.mkdir(parents=True, exist_ok=True)
+    names = {
+        "enter": "enter.png", "faded": "faded.png", "after_exit": "after-exit.png",
+        "untextured": "untextured.png", "keep": "keep.png", "keep_exit": "keep-exit.png",
+    }
+    paths = {key: folder / name for key, name in names.items()}
+    state_path = folder / "state.json"
+    for path in (*paths.values(), state_path, folder / "test.log", folder / "browser.log"):
+        path.unlink(missing_ok=True)
+    with browser(browser_path, folder / "browser.log") as port:
+        version = read_browser_version(port)
+        command = [
+            args.node, str(WEB / "tests/project-decals-walk.mjs"), port,
+            f"{url}?backend={backend}", str(fixture), str(state_path),
+            *(str(paths[key]) for key in ("enter", "faded", "after_exit",
+                                          "untextured", "keep", "keep_exit")),
+        ]
+        with (folder / "test.log").open("xb") as log:
+            subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, check=True,
+                           timeout=args.timeout, env=dict(os.environ, VOXY_WEB_HEADED="0"))
+    state = json.loads(state_path.read_bytes())
+    if state.get("backend") != EXPECTED_BACKENDS[backend]:
+        raise ValueError(f"walk backend mismatch: {state.get('backend')}")
+    milestones = state["milestones"]
+    authored = state["authored"]
+    if authored["walk-fade-trigger"]["despawn_on_exit"] is not True:
+        raise ValueError("walk-fade trigger must use despawn_on_exit")
+    if authored["walk-textured-trigger"]["despawn_on_exit"] is not True:
+        raise ValueError("walk-textured trigger must use despawn_on_exit")
+    if authored["walk-untextured-trigger"]["despawn_on_exit"] is not True:
+        raise ValueError("walk-untextured trigger must use despawn_on_exit")
+    if authored["walk-keep-trigger"]["despawn_on_exit"] is not False:
+        raise ValueError("walk-keep trigger must not use despawn_on_exit")
+    start, enter, faded = milestones["start"], milestones["enter"], milestones["faded"]
+    after_exit, untextured = milestones["after_exit"], milestones["untextured"]
+    keep, keep_exit = milestones["keep"], milestones["keep_exit"]
+    if start["runtime"] or start["player"][0] >= -3.9:
+        raise ValueError(f"unexpected walk start: {start}")
+    if len(enter["runtime"]) != 2 or not (-3.46 <= enter["player"][0] <= -1.54):
+        raise ValueError(f"unexpected walk enter: {enter}")
+    fade = next((item for item in enter["runtime"]
+                 if item["texture"] is None and item["lifetime"] == 0.5), None)
+    textured = next((item for item in enter["runtime"]
+                     if item["texture"] == "decal-trigger"), None)
+    if fade is None or textured is None or fade["color"] != [0.25, 0.5, 1, 1]:
+        raise ValueError(f"unexpected enter decals: {enter['runtime']}")
+    if sorted(item["id"] for item in faded["runtime"]) != sorted(
+            item["id"] for item in enter["runtime"]):
+        raise ValueError(f"expired fade node was not kept suppressed: {faded}")
+    if not (-3.46 <= faded["player"][0] <= -1.54):
+        raise ValueError(f"player left station 1 during fade wait: {faded}")
+    if after_exit["runtime"] or after_exit["player"][0] <= -1.6:
+        raise ValueError(f"station 1 exit did not remove decals: {after_exit}")
+    if len(untextured["runtime"]) != 1 or untextured["runtime"][0]["texture"] is not None:
+        raise ValueError(f"unexpected untextured station: {untextured}")
+    if untextured["runtime"][0]["color"] != [1, 1, 0, 1]:
+        raise ValueError(f"untextured station color mismatch: {untextured}")
+    if not (-0.96 <= untextured["player"][0] <= 0.96):
+        raise ValueError(f"player not inside station 2: {untextured}")
+    if len(keep["runtime"]) != 1 or keep["runtime"][0]["texture"] != "decal-soot":
+        raise ValueError(f"unexpected keep station: {keep}")
+    if not (1.54 <= keep["player"][0] <= 3.46):
+        raise ValueError(f"player not inside station 3: {keep}")
+    if (len(keep_exit["runtime"]) != 1
+            or keep_exit["runtime"][0]["id"] != keep["runtime"][0]["id"]
+            or keep_exit["runtime"][0] != keep["runtime"][0]):
+        raise ValueError(f"despawn_on_exit=false decal did not survive exit: {keep_exit}")
+    if keep_exit["player"][0] <= 3.6:
+        raise ValueError(f"player did not exit station 3: {keep_exit}")
+    ticks = {name: milestones[name]["ticks"] for name in
+             ("start", "enter", "faded", "after_exit", "untextured", "keep", "keep_exit")}
+    if not (ticks["start"] < ticks["enter"] < ticks["faded"] < ticks["after_exit"]
+            < ticks["untextured"] < ticks["keep"] < ticks["keep_exit"]):
+        raise ValueError(f"milestone ticks not monotonic: {ticks}")
+
+    captures = {key: path.read_bytes() for key, path in paths.items()}
+    boxes = walk_regions(captures["enter"])
+    counts = {stage: validate_walk_stage(captures[stage], boxes, stage) for stage in paths}
+    enter_faded, enter_faded_outside = changed_outside(
+        captures["enter"], captures["faded"], [boxes["fade"], boxes["textured"]])
+    faded_exit, faded_exit_outside = changed_outside(
+        captures["faded"], captures["after_exit"], [boxes["fade"], boxes["textured"]])
+    exit_untextured, exit_untextured_outside = changed_outside(
+        captures["after_exit"], captures["untextured"], [boxes["untextured"]])
+    untextured_keep, untextured_keep_outside = changed_outside(
+        captures["untextured"], captures["keep"], [boxes["untextured"], boxes["keep"]])
+    keep_exit_changed, keep_exit_outside = changed_outside(
+        captures["keep"], captures["keep_exit"], [boxes["keep"]])
+    if enter_faded < 100 or enter_faded_outside != 0:
+        raise ValueError(f"fade changed unexpected pixels: {enter_faded}/{enter_faded_outside}")
+    if faded_exit < 100 or faded_exit_outside != 0:
+        raise ValueError(f"walk exit changed unexpected pixels: {faded_exit}/{faded_exit_outside}")
+    if exit_untextured < 100 or exit_untextured_outside != 0:
+        raise ValueError(f"untextured enter changed unexpected pixels: "
+                         f"{exit_untextured}/{exit_untextured_outside}")
+    if untextured_keep < 100 or untextured_keep_outside != 0:
+        raise ValueError(f"keep enter changed unexpected pixels: "
+                         f"{untextured_keep}/{untextured_keep_outside}")
+    if keep_exit_outside != 0 or keep_exit_changed != 0:
+        raise ValueError(f"keep decal changed after exit: {keep_exit_changed}/{keep_exit_outside}")
+    return {
+        "passed": True,
+        "backend": state["backend"],
+        "browser_version": version,
+        "ticks": ticks,
+        "milestones": milestones,
+        "authored": authored,
+        "captures": {
+            key: {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data),
+                  "path": str(paths[key].relative_to(output))}
+            for key, data in captures.items()
+        },
+        "regions": {stage: {"boxes": {name: list(box) for name, box in boxes.items()},
+                            "counts": counts[stage]} for stage in paths},
+        "changes": {
+            "enter_to_faded": {"pixels": enter_faded, "outside": enter_faded_outside},
+            "faded_to_after_exit": {"pixels": faded_exit, "outside": faded_exit_outside},
+            "after_exit_to_untextured": {"pixels": exit_untextured,
+                                         "outside": exit_untextured_outside},
+            "untextured_to_keep": {"pixels": untextured_keep,
+                                   "outside": untextured_keep_outside},
+            "keep_to_keep_exit": {"pixels": keep_exit_changed,
+                                  "outside": keep_exit_outside},
+        },
+    }
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", type=Path, help="Chromium browser executable")
@@ -554,20 +723,23 @@ def main():
     parser.add_argument("--exit-fixture", type=Path, default=DEFAULT_EXIT_FIXTURE)
     parser.add_argument("--over-budget-fixture", type=Path, default=DEFAULT_OVER_BUDGET_FIXTURE)
     parser.add_argument("--byte-budget-fixture", type=Path, default=DEFAULT_BYTE_BUDGET_FIXTURE)
-    parser.add_argument("--cases", default="basic,exit,limits",
-                        help="comma-separated subset of basic,exit,limits")
+    parser.add_argument("--walk-fixture", type=Path, default=DEFAULT_WALK_FIXTURE)
+    parser.add_argument("--cases", default="basic,exit,limits,walk",
+                        help="comma-separated subset of basic,exit,limits,walk")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--backends", default="webgpu,webgl")
     parser.add_argument("--node", default="node")
     parser.add_argument("--timeout", type=int, default=180)
     args = parser.parse_args()
     cases = [value.strip() for value in args.cases.split(",") if value.strip()]
-    if not cases or set(cases) - {"basic", "exit", "limits"}:
-        parser.error("--cases must list basic, exit and/or limits")
+    if not cases or set(cases) - {"basic", "exit", "limits", "walk"}:
+        parser.error("--cases must list basic, exit, limits and/or walk")
     for item in (args.pkg / "voxy_web.js", args.pkg / "voxy_web_bg.wasm", args.fixture,
                  args.exit_fixture, args.over_budget_fixture, args.byte_budget_fixture,
+                 args.walk_fixture,
                  WEB / "game.html", WEB / "tests/project-decals.mjs",
-                 WEB / "tests/project-decals-exit.mjs", WEB / "tests/project-decals-limits.mjs"):
+                 WEB / "tests/project-decals-exit.mjs", WEB / "tests/project-decals-limits.mjs",
+                 WEB / "tests/project-decals-walk.mjs"):
         if not item.is_file():
             parser.error(f"missing required file: {item}")
     backends = [value.strip() for value in args.backends.split(",") if value.strip()]
@@ -583,6 +755,7 @@ def main():
         "exit": args.exit_fixture,
         "count_budget": args.over_budget_fixture,
         "byte_budget": args.byte_budget_fixture,
+        "walk": args.walk_fixture,
     }
     fixture_info = {}
     for name, path in fixture_paths.items():
@@ -610,6 +783,8 @@ def main():
                 "limits": lambda: run_limits_backend(
                     args, browser_path, args.over_budget_fixture, args.byte_budget_fixture,
                     args.fixture, args.exit_fixture, url, backend, args.output),
+                "walk": lambda: run_walk_backend(
+                    args, browser_path, args.walk_fixture, url, backend, args.output),
             }
             for case in cases:
                 try:

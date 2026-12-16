@@ -293,6 +293,34 @@ fn anchor_world(center: [f64; 3], orientation: [f64; 4], local: [f64; 3]) -> [f6
     std::array::from_fn(|axis| center[axis] + rotated[axis])
 }
 
+fn kinematic_platform(
+    scene: &mut SceneGraph,
+    center: [f32; 3],
+    rotation: Quat,
+    velocity: [f64; 3],
+) -> NodeId {
+    let mut local = body_transform_3d(center);
+    local.rotation = rotation;
+    let platform = scene.spawn(None, local).unwrap();
+    scene
+        .insert_component(
+            platform,
+            crate::BoxCollider {
+                half_extents: [0.5, 0.25, 0.5],
+            },
+        )
+        .unwrap();
+    scene
+        .insert_component(
+            platform,
+            crate::KinematicBody {
+                velocity_m_s: velocity,
+            },
+        )
+        .unwrap();
+    platform
+}
+
 fn solid_box_inertia_z(mass: f64, half: [f64; 3]) -> f64 {
     mass / 3.0 * (half[0] * half[0] + half[1] * half[1])
 }
@@ -2995,8 +3023,9 @@ fn moving_platform_oriented_joint_does_not_degrade_rotated_bystander()
         last_dx = dx;
     }
     physics.validate_scene_positions(&scene)?;
-    // Welded owner follows the platform pose, but does not inherit its velocity
-    // (oriented joint ticks use fixed world anchors).
+    // Welded owner follows the platform pose and inherits its velocity through
+    // the moving world anchor: the oriented tick is continuous, not a
+    // position-only projection.
     let (center, velocity, _) = physics.body_state(owner).unwrap();
     assert!(
         (center[0] - f64::from(last_dx)).abs() < 0.06,
@@ -3007,8 +3036,8 @@ fn moving_platform_oriented_joint_does_not_degrade_rotated_bystander()
         "welded owner height should be preserved: {center:?}"
     );
     assert!(
-        velocity[0].abs() < 0.15,
-        "oriented moving-platform tick must not carry the platform velocity: velocity={velocity:?}"
+        (velocity[0] - 0.6).abs() < 0.15,
+        "oriented moving-platform tick must inherit the platform velocity: velocity={velocity:?}"
     );
     // The bystander falls and settles flat on the floor at y ~ 0.5 (not the
     // legacy AABB rest 0.6785 with the authored 0.5 rad rotation frozen).
@@ -3120,7 +3149,8 @@ fn moving_platform_legacy_fallback_requires_legacy_safe_state()
     assert_eq!(checkpoint_version(&physics.checkpoint(identify)?), 8);
 
     // Stop the platform: the next tick has no moving support and runs oriented
-    // joints, which hold the weld without inheriting the platform velocity.
+    // joints with a fixed anchor, which holds the weld and decelerates the
+    // owner (the platform is no longer moving).
     let mut kinematic = *scene
         .component::<crate::KinematicBody>(platform)?
         .ok_or("missing kinematic body")?;
@@ -3138,7 +3168,7 @@ fn moving_platform_legacy_fallback_requires_legacy_safe_state()
     );
     assert!(
         velocity[0].abs() < 0.15,
-        "oriented joint path must not inherit the platform velocity: velocity={velocity:?}"
+        "stationary oriented joint tick should decelerate the owner: velocity={velocity:?}"
     );
     Ok(())
 }
@@ -3341,8 +3371,8 @@ fn legacy_safe_for_moving_support_rejects_bystanders_and_rotated_targets()
 
     // End-to-end: a legacy-compatible compensating weld to a rotated kinematic
     // anchor (target frame rotation is the only oriented property) enters
-    // sticky oriented mode and on a moving tick follows the platform pose
-    // without inheriting its velocity.
+    // sticky oriented mode and on a moving tick follows the platform pose and
+    // inherits its velocity through the moving world anchor.
     let (mut scene, platform, owner, mut physics) = make_scene("weld-rotated-target")?;
     assert!(
         !physics.legacy_safe_for_moving_support(&scene)?,
@@ -3373,8 +3403,8 @@ fn legacy_safe_for_moving_support_rejects_bystanders_and_rotated_targets()
         "compensating weld should preserve height: before={before:?} center={center:?}"
     );
     assert!(
-        velocity[0].abs() < 0.15,
-        "oriented tick must not inherit the platform velocity: velocity={velocity:?}"
+        (velocity[0] - 0.6).abs() < 0.15,
+        "oriented moving-platform tick must inherit the platform velocity: velocity={velocity:?}"
     );
     assert!(
         quat_angle_between(orientation, [0.0, 0.0, 0.0, 1.0]) < 0.08,
@@ -3594,5 +3624,417 @@ fn rotated_target_free_hinge_runs_oriented_and_matches_static_target()
             "{label} build: {error}"
         );
     }
+    Ok(())
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn moving_platform_oriented_owners_inherit_velocity() -> Result<(), Box<dyn std::error::Error>> {
+    let dt = 1.0 / 60.0;
+    let speed = 0.6;
+    // 1. Oriented hinge: rotated box hanging from a moving pivot.
+    {
+        let mut scene = SceneGraph::new(4);
+        let platform = kinematic_platform(
+            &mut scene,
+            [0.0, 2.0, 0.0],
+            Quat::IDENTITY,
+            [speed, 0.0, 0.0],
+        );
+        // Owner rotated about Z by 0.3 with its local [0,0.5,0] arm pointing at
+        // the pivot at the platform centre [0,2,0].
+        let rotation = axis_angle([0.0, 0.0, 1.0], 0.3);
+        let arm = quat_rotate(
+            [
+                rotation.x as f64,
+                rotation.y as f64,
+                rotation.z as f64,
+                rotation.w as f64,
+            ],
+            [0.0, 0.5, 0.0],
+        );
+        let center = [-arm[0] as f32, 2.0 - arm[1] as f32, 0.0];
+        let owner = box_at(&mut scene, center, [1.0; 3], rotation, 1.0, 0.6);
+        scene.insert_component(
+            owner,
+            hinge(
+                ObjectId("platform".into()),
+                [0.0; 3],
+                [0.0, 0.5, 0.0],
+                [0.0, 0.0, 1.0],
+                -0.6,
+                0.6,
+                0.0,
+                0.0,
+            ),
+        )?;
+        let resolve = |id: &ObjectId| (id.0 == "platform").then_some(platform);
+        let mut physics = Scene3dPhysics::build_with_joints(&scene, 6, resolve)?;
+        assert!(physics.use_oriented_step());
+        assert!(!physics.legacy_safe_for_moving_support(&scene)?);
+        let mut last_dx = 0.0_f32;
+        for _ in 0..90 {
+            let motion = crate::step_kinematic_bodies(&mut scene, None, dt)?;
+            assert!(physics.has_moving_support(&scene, Some(&motion))?);
+            physics.step_with_platform(&mut scene, [0.0, -9.81, 0.0], dt, 8, Some(&motion))?;
+            last_dx = scene.local(platform)?.translation.x;
+        }
+        physics.validate_scene_positions(&scene)?;
+        let (center, velocity, _) = physics.body_state(owner).unwrap();
+        let (_, orientation) = physics.angular_state(owner).unwrap();
+        let pivot = anchor_world(center, orientation, [0.0, 0.5, 0.0]);
+        assert_vec_close(
+            pivot,
+            [f64::from(last_dx), 2.0, 0.0],
+            0.08,
+            "rotated hinge pivot tracks moving platform",
+        );
+        // A free-ish hinge also swings, so the centre-of-mass velocity is the
+        // inherited platform velocity plus the hinge's rotational contribution;
+        // it must clearly exceed the stationary value and stay bounded.
+        assert!(
+            velocity[0] > 0.3 && velocity[0] < 1.7,
+            "hinged rotated owner inherits platform velocity: {velocity:?}"
+        );
+        assert!(
+            center[0] > 0.3 && center[0] < 1.4,
+            "hinged owner follows the platform: {center:?}"
+        );
+    }
+    // 2. Tilted capsule welded to a moving platform: the capsule inherits the
+    // platform velocity and its orientation is driven to the target frame.
+    {
+        let mut scene = SceneGraph::new(4);
+        let platform = kinematic_platform(
+            &mut scene,
+            [0.0, 2.0, 0.0],
+            Quat::IDENTITY,
+            [speed, 0.0, 0.0],
+        );
+        let capsule = capsule_at(
+            &mut scene,
+            [0.0, 1.0, 0.0],
+            axis_angle([1.0, 0.0, 0.0], 0.35),
+            0.25,
+            0.4,
+            1.0,
+            0.6,
+        );
+        scene.insert_component(
+            capsule,
+            weld(
+                ObjectId("platform".into()),
+                [0.0, -1.0, 0.0],
+                [0.0; 3],
+                Quat::IDENTITY,
+            ),
+        )?;
+        let resolve = |id: &ObjectId| (id.0 == "platform").then_some(platform);
+        let mut physics = Scene3dPhysics::build_with_joints(&scene, 6, resolve)?;
+        assert!(physics.use_oriented_step());
+        assert!(!physics.legacy_safe_for_moving_support(&scene)?);
+        let mut last_dx = 0.0_f32;
+        for _ in 0..90 {
+            let motion = crate::step_kinematic_bodies(&mut scene, None, dt)?;
+            physics.step_with_platform(&mut scene, [0.0, -9.81, 0.0], dt, 8, Some(&motion))?;
+            last_dx = scene.local(platform)?.translation.x;
+        }
+        physics.validate_scene_positions(&scene)?;
+        let (center, velocity, _) = physics.capsule_state(capsule).unwrap();
+        let (_, orientation) = physics.angular_state(capsule).unwrap();
+        assert_vec_close(
+            center,
+            [f64::from(last_dx), 1.0, 0.0],
+            0.08,
+            "welded tilted capsule tracks moving platform",
+        );
+        assert!(
+            (velocity[0] - speed).abs() < 0.2,
+            "welded tilted capsule inherits platform velocity: {velocity:?}"
+        );
+        assert!(
+            quat_angle_between(orientation, [0.0, 0.0, 0.0, 1.0]) < 0.08,
+            "weld drives the tilted capsule to the platform frame: {orientation:?}"
+        );
+    }
+    // 3. Extended composite owner (capsule + rotated box parts) welded to a
+    // moving platform.
+    {
+        let mut scene = SceneGraph::new(4);
+        let platform = kinematic_platform(
+            &mut scene,
+            [0.0, 3.0, 0.0],
+            Quat::IDENTITY,
+            [speed, 0.0, 0.0],
+        );
+        let owner = scene
+            .spawn(None, body_transform_3d([0.0, 2.0, 0.0]))
+            .unwrap();
+        scene.insert_component(
+            owner,
+            crate::RigidComposite3D {
+                parts: vec![
+                    crate::CompositePart3D {
+                        center: [-0.5, 0.0, 0.0],
+                        size: [1.0; 3],
+                        local_rotation: axis_angle([0.0, 0.0, 1.0], 0.3).to_array(),
+                        ..Default::default()
+                    },
+                    crate::CompositePart3D {
+                        center: [0.5, 0.0, 0.0],
+                        shape: crate::CompositePartShape3D::Capsule,
+                        radius: 0.25,
+                        half_height: 0.4,
+                        ..Default::default()
+                    },
+                ],
+                mass: 2.0,
+                restitution: 0.0,
+                friction: 0.6,
+            },
+        )?;
+        scene.insert_component(
+            owner,
+            weld(
+                ObjectId("platform".into()),
+                [0.0, -1.0, 0.0],
+                [0.0; 3],
+                Quat::IDENTITY,
+            ),
+        )?;
+        let resolve = |id: &ObjectId| (id.0 == "platform").then_some(platform);
+        let mut physics = Scene3dPhysics::build_with_joints(&scene, 6, resolve)?;
+        assert!(physics.composite_parts_extended);
+        assert!(!physics.legacy_safe_for_moving_support(&scene)?);
+        let mut last_dx = 0.0_f32;
+        for _ in 0..90 {
+            let motion = crate::step_kinematic_bodies(&mut scene, None, dt)?;
+            physics.step_with_platform(&mut scene, [0.0, -9.81, 0.0], dt, 8, Some(&motion))?;
+            last_dx = scene.local(platform)?.translation.x;
+        }
+        physics.validate_scene_positions(&scene)?;
+        let (root, velocity, _) = physics.composite_state(owner).unwrap();
+        assert_vec_close(
+            root,
+            [f64::from(last_dx), 2.0, 0.0],
+            0.08,
+            "welded extended composite tracks moving platform",
+        );
+        assert!(
+            (velocity[0] - speed).abs() < 0.2,
+            "welded extended composite inherits platform velocity: {velocity:?}"
+        );
+    }
+    // 4. Oriented spring (rotated box owner) with damping relative to the
+    // moving anchor. At rest length with the anchor moving away, damping must
+    // already pull the body toward the anchor on the first tick (an absolute
+    // velocity damping term would see zero relative speed and only the tiny
+    // one-tick extension would act). The body is then dragged along and
+    // inherits the anchor velocity.
+    {
+        let mut scene = SceneGraph::new(4);
+        let platform = kinematic_platform(
+            &mut scene,
+            [0.0, 1.0, 0.0],
+            Quat::IDENTITY,
+            [speed, 0.0, 0.0],
+        );
+        let owner = box_at(
+            &mut scene,
+            [-1.0, 1.0, 0.0],
+            [1.0; 3],
+            axis_angle([1.0, 0.0, 0.0], 0.25),
+            1.0,
+            0.6,
+        );
+        scene.insert_component(
+            owner,
+            spring(ObjectId("platform".into()), [0.0; 3], [0.0; 3], 1.0),
+        )?;
+        let resolve = |id: &ObjectId| (id.0 == "platform").then_some(platform);
+        let mut physics = Scene3dPhysics::build_with_joints(&scene, 6, resolve)?;
+        assert!(physics.use_oriented_step());
+        assert!(!physics.legacy_safe_for_moving_support(&scene)?);
+        let motion = crate::step_kinematic_bodies(&mut scene, None, dt)?;
+        assert!(physics.has_moving_support(&scene, Some(&motion))?);
+        physics.step_with_platform(&mut scene, [0.0, 0.0, 0.0], dt, 12, Some(&motion))?;
+        let (_, first_velocity, _) = physics.body_state(owner).unwrap();
+        assert!(
+            first_velocity[0] > 0.04,
+            "spring damping must use the relative anchor velocity on the first tick: {first_velocity:?}"
+        );
+        let mut last_dx = scene.local(platform)?.translation.x;
+        for _ in 0..120 {
+            let motion = crate::step_kinematic_bodies(&mut scene, None, dt)?;
+            physics.step_with_platform(&mut scene, [0.0, 0.0, 0.0], dt, 12, Some(&motion))?;
+            last_dx = scene.local(platform)?.translation.x;
+        }
+        physics.validate_scene_positions(&scene)?;
+        let (center, velocity, _) = physics.body_state(owner).unwrap();
+        let dx = f64::from(last_dx);
+        let distance =
+            ((center[0] - dx).powi(2) + (center[1] - 1.0).powi(2) + center[2].powi(2)).sqrt();
+        assert!(
+            (distance - 1.0).abs() < 0.35,
+            "spring-dragged owner stays near the rest length: center={center:?} dx={dx} distance={distance}"
+        );
+        assert!(
+            center[0] > 0.2,
+            "spring-dragged owner follows the moving anchor: center={center:?} dx={dx}"
+        );
+        assert!(
+            velocity[0] > 0.15,
+            "spring-dragged oriented owner inherits anchor motion: {velocity:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn moving_platform_yaw_inherits_tangential_velocity_and_angular_velocity()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dt = 1.0 / 60.0;
+    let omega = 1.2_f32;
+    let mut scene = SceneGraph::new(5);
+    let platform = kinematic_platform(&mut scene, [0.0, 1.0, 0.0], Quat::IDENTITY, [0.0; 3]);
+    scene.insert_component(
+        platform,
+        crate::KinematicRotation {
+            angular_velocity_y_rad_s: f64::from(omega),
+        },
+    )?;
+    let marker = scene
+        .spawn(Some(platform), body_transform_3d([1.0, 0.0, 0.0]))
+        .unwrap();
+    // Owner centre hangs 0.5 m below the marker anchor; owner frame is welded
+    // to the rotating marker frame.
+    let owner = box_at(
+        &mut scene,
+        [1.0, 0.5, 0.0],
+        [1.0; 3],
+        Quat::IDENTITY,
+        1.0,
+        0.6,
+    );
+    scene.insert_component(
+        owner,
+        weld(
+            ObjectId("marker".into()),
+            [0.0; 3],
+            [0.0, 0.5, 0.0],
+            Quat::IDENTITY,
+        ),
+    )?;
+    let resolve = |id: &ObjectId| (id.0 == "marker").then_some(marker);
+    let mut physics = Scene3dPhysics::build_with_joints(&scene, 6, resolve)?;
+    let mut last_theta = 0.0_f32;
+    for _ in 0..90 {
+        let motion = crate::step_kinematic_bodies(&mut scene, None, dt)?;
+        assert!(physics.has_moving_support(&scene, Some(&motion))?);
+        // As soon as the platform yaws, the target world frame is non-identity,
+        // so the legacy moving-support fallback is rejected and the oriented
+        // joint tick runs with a moving world anchor (anchor + frame velocity).
+        assert!(
+            !physics.legacy_safe_for_moving_support(&scene)?,
+            "a rotating target frame must keep the oriented joint tick"
+        );
+        physics.step_with_platform(&mut scene, [0.0, 0.0, 0.0], dt, 12, Some(&motion))?;
+        last_theta = scene
+            .local(platform)?
+            .rotation
+            .to_euler(glam::EulerRot::XYZ)
+            .1;
+    }
+    physics.validate_scene_positions(&scene)?;
+    let (center, velocity, _) = physics.body_state(owner).unwrap();
+    let (angular, orientation) = physics.angular_state(owner).unwrap();
+    let theta = f64::from(omega) * 90.0 * dt;
+    let expected_frame = Quat::from_rotation_y((f64::from(omega) * 90.0 * dt) as f32);
+    // Target marker starts at [1,1,0] (platform [0,1,0] + local x) and yaws
+    // about the platform root's Y axis; the owner arm is [0,-0.5,0] in the
+    // rotating frame (Y rotation leaves it unchanged).
+    let marker_world = [theta.cos(), 1.0, -theta.sin()];
+    let owner_arm = [0.0, -0.5, 0.0];
+    let expected_center = [
+        marker_world[0] + owner_arm[0],
+        marker_world[1] + owner_arm[1],
+        marker_world[2] + owner_arm[2],
+    ];
+    assert_vec_close(center, expected_center, 0.12, "yawed welded owner centre");
+    assert!(
+        quat_angle_between(orientation, unit_from_rotation(expected_frame)) < 0.1,
+        "owner orientation follows the yawed target frame: {orientation:?} vs {expected_frame:?}"
+    );
+    assert!(
+        (angular[1] - f64::from(omega)).abs() < 0.15,
+        "owner inherits the platform angular velocity: {angular:?}"
+    );
+    // v = omega x (center - platform root [0,1,0]) for omega = [0,omega,0].
+    let r = [
+        expected_center[0],
+        expected_center[1] - 1.0,
+        expected_center[2],
+    ];
+    let expected_velocity = [f64::from(omega) * r[2], 0.0, -f64::from(omega) * r[0]];
+    assert_vec_close(
+        velocity,
+        expected_velocity,
+        0.25,
+        "owner inherits the platform tangential velocity",
+    );
+    assert!(
+        (center[0] - expected_center[0]).abs() < 0.12,
+        "owner tracks the rotated marker: center={center:?} theta={last_theta}"
+    );
+    Ok(())
+}
+
+#[test]
+fn moving_platform_oriented_joint_scene_is_deterministic() -> Result<(), Box<dyn std::error::Error>>
+{
+    let dt = 1.0 / 60.0;
+    let run = || -> Result<([f64; 3], [f64; 3], [f64; 4], [f64; 3]), Box<dyn std::error::Error>> {
+        let mut scene = SceneGraph::new(5);
+        let platform =
+            kinematic_platform(&mut scene, [0.0, 2.0, 0.0], Quat::IDENTITY, [0.6, 0.0, 0.0]);
+        let owner = box_at(
+            &mut scene,
+            [0.0, 1.0, 0.0],
+            [1.0; 3],
+            axis_angle([1.0, 0.0, 0.0], 0.3),
+            1.0,
+            0.6,
+        );
+        scene.insert_component(
+            owner,
+            hinge(
+                ObjectId("platform".into()),
+                [0.0, 0.0, 0.0],
+                [0.0, 0.5, 0.0],
+                [0.0, 0.0, 1.0],
+                -0.23,
+                0.23,
+                0.8,
+                3.0,
+            ),
+        )?;
+        let resolve = |id: &ObjectId| (id.0 == "platform").then_some(platform);
+        let mut physics = Scene3dPhysics::build_with_joints(&scene, 6, resolve)?;
+        for _ in 0..90 {
+            let motion = crate::step_kinematic_bodies(&mut scene, None, dt)?;
+            physics.step_with_platform(&mut scene, [0.0, -9.81, 0.0], dt, 8, Some(&motion))?;
+        }
+        let (center, velocity, _) = physics.body_state(owner).unwrap();
+        let (_, orientation) = physics.angular_state(owner).unwrap();
+        let (_, _, _) = physics.body_state(owner).unwrap();
+        let (angular, _) = physics.angular_state(owner).unwrap();
+        Ok((center, velocity, orientation, angular))
+    };
+    let first = run()?;
+    let second = run()?;
+    assert_eq!(
+        first, second,
+        "moving-platform oriented joint scene must be deterministic"
+    );
     Ok(())
 }

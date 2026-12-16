@@ -136,7 +136,7 @@ fn portable_editor_archive_roundtrip_preserves_runtime_trigger_decals()
            "translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],
            "components":{
              "game.box-trigger.v1":{"half_extents":[1,1,1]},
-             "game.trigger-decal-3d.v1":{"decal":{"size":[1,1],"color":[1,1,1,1],"lifetime":2.0,"fade":true},"despawn_on_exit":true}
+             "game.trigger-decal-3d.v1":{"decal":{"size":[1,1],"color":[1,1,1,1],"lifetime":2.0,"fade":true,"texture":"decal-trigger"},"despawn_on_exit":true}
            }},
           {"id":"collider","parent":null,"name":"Collider","active":true,
            "translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],
@@ -156,6 +156,10 @@ fn portable_editor_archive_roundtrip_preserves_runtime_trigger_decals()
     assert_eq!(
         value["decals"]["triggered"][0]["trigger"],
         serde_json::json!("trigger")
+    );
+    assert!(
+        value.to_string().contains("decal-trigger"),
+        "portable slot did not retain runtime decal texture key"
     );
     let archive = original.portable_editor_archive(std::time::Duration::from_secs(10))?;
     original.stop()?;
@@ -205,6 +209,113 @@ fn portable_editor_archive_roundtrip_preserves_runtime_trigger_decals()
     assert_eq!(
         restored_expired_value["decals"]["triggered"],
         expired["decals"]["triggered"]
+    );
+    assert!(
+        restored_expired_value.to_string().contains("decal-trigger"),
+        "restored portable slot lost decal texture key"
+    );
+    std::fs::remove_dir_all(&root)?;
+    Ok(())
+}
+
+#[test]
+fn portable_slot_after_trigger_exit_despawn_does_not_resurrect_runtime_decal()
+-> Result<(), Box<dyn std::error::Error>> {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let root =
+        std::env::temp_dir().join(format!("voxy-portable-exit-{}-{nonce}", std::process::id()));
+    let project = voxy_editor::project::create(&root, "portable exit despawn")?;
+    std::fs::write(
+        root.join("main.scene.json"),
+        r#"{"version":1,"objects":[
+          {"id":"trigger","parent":null,"name":"Trigger","active":true,
+           "translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],
+           "components":{
+             "game.box-trigger.v1":{"half_extents":[1,1,1]},
+             "game.trigger-decal-3d.v1":{"decal":{"size":[1,1],"color":[1,1,1,1],"lifetime":5.0,"fade":true,"texture":"decal-trigger"},"despawn_on_exit":true},
+             "game.switch.v1":{"actor":"exit-actor","enable":[],"disable":["exit-actor"]}
+           }},
+          {"id":"collider","parent":null,"name":"Collider","active":true,
+           "translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],
+           "components":{
+             "game.box.v1":{"half_extents":[0.25,0.25,0.25]},
+             "game.group.v1":"exit-actor"
+           }}
+        ]}"#,
+    )?;
+    let mut original = HeadlessGame::portable_project(&project, None)?;
+    // Tick 1: trigger enter disables the actor group and spawns the decal.
+    original.advance(1.0 / 60.0)?;
+    let entered = original.portable_checkpoint()?;
+    let entered_slot = serde_json::to_value(Slot::<EditorCamera>::decode(&entered)?)?;
+    assert_eq!(
+        entered_slot["decals"]["entries"].as_array().unwrap().len(),
+        1,
+        "trigger enter did not spawn a runtime decal"
+    );
+    assert_eq!(
+        entered_slot["decals"]["triggered"][0]["trigger"],
+        serde_json::json!("trigger")
+    );
+    // Tick 2: the disabled collider exits the trigger; despawn_on_exit removes
+    // the runtime node and its trigger binding.
+    original.advance(1.0 / 60.0)?;
+    let exited = original.portable_checkpoint()?;
+    original.stop()?;
+    let exited_slot = serde_json::to_value(Slot::<EditorCamera>::decode(&exited)?)?;
+    assert!(
+        exited_slot["decals"]["entries"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        exited_slot["decals"]["triggered"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        exited_slot["decals"]["suppressed"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !exited_slot.to_string().contains("runtime-decal-000000"),
+        "despawned runtime decal remained in the saved scene"
+    );
+    // Restoring the post-exit slot must not resurrect the decal or its binding.
+    let mut restored = HeadlessGame::portable_project(&project, Some(&exited))?;
+    for _ in 0..30 {
+        restored.advance(1.0 / 60.0)?;
+    }
+    let after = restored.portable_checkpoint()?;
+    restored.stop()?;
+    let after_slot = serde_json::to_value(Slot::<EditorCamera>::decode(&after)?)?;
+    assert!(
+        after_slot["decals"]["entries"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        after_slot["decals"]["triggered"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        after_slot["decals"]["suppressed"]
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !after_slot.to_string().contains("runtime-decal-000000"),
+        "despawned runtime decal resurrected after restore and ticks"
     );
     std::fs::remove_dir_all(&root)?;
     Ok(())

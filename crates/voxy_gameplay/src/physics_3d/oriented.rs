@@ -183,9 +183,10 @@ impl Scene3dPhysics {
         gravity: [f64; 3],
         dt: f64,
         iterations: usize,
+        platform: Option<&crate::PlatformMotion>,
     ) -> Result<(), GameplayError> {
         if !self.joints.is_empty() {
-            return self.step_oriented_joints(scene, gravity, dt, iterations);
+            return self.step_oriented_joints(scene, gravity, dt, iterations, platform);
         }
         if self.mesh_available() {
             return self.step_oriented_mesh(scene, gravity, dt, iterations);

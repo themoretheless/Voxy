@@ -202,7 +202,14 @@ pub(crate) struct Part3 {
 }
 
 /// Resolved endpoint: either a dynamic-body attachment (motion index and local
-/// anchor/frame) or a fixed world-space anchor/frame (world or static body).
+/// anchor/frame) or a fixed world-space anchor/frame (world/static body).
+///
+/// `fixed_velocity` and `fixed_angular_velocity` are the anchor point linear
+/// velocity (world m/s) and reference-frame angular velocity (world rad/s) for
+/// a moving world anchor; they are zero for fixed world and static endpoints.
+/// The endpoint's pose stays fixed for the step, so position projection never
+/// moves the target; only joint velocity constraints and CCD bounds consult
+/// these fields.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct EndpointBinding {
     pub(crate) motion: usize,
@@ -210,6 +217,8 @@ pub(crate) struct EndpointBinding {
     pub(crate) local_frame: [f64; 4],
     pub(crate) fixed_anchor: [f64; 3],
     pub(crate) fixed_frame: [f64; 4],
+    pub(crate) fixed_velocity: [f64; 3],
+    pub(crate) fixed_angular_velocity: [f64; 3],
 }
 
 /// Resolved joint kind with the joint parameters flattened.
@@ -264,6 +273,14 @@ pub(crate) struct World {
     /// semantics), so a hinge or weld never fights contact penetration at its
     /// own anchor.
     pub(crate) connected_pairs: Vec<(usize, usize)>,
+    /// Per dynamic motion: largest anchor point speed (m/s) among its joints
+    /// whose other endpoint is a moving world anchor. Adaptive CCD adds this
+    /// as a constant velocity term so a body following a fast platform substeps
+    /// before it can be projected across a thin obstacle.
+    pub(crate) anchor_linear_speed: Vec<f64>,
+    /// Per dynamic motion: largest target-frame angular speed (rad/s) among its
+    /// joints whose other endpoint is a moving world anchor.
+    pub(crate) anchor_angular_speed: Vec<f64>,
     pub(crate) tolerance_margin: f64,
     /// Smallest part feature over the whole scene, used by adaptive CCD.
     pub(crate) min_feature: f64,
@@ -434,6 +451,22 @@ fn resolve_endpoint(
             local_frame: identity,
             fixed_anchor: anchor,
             fixed_frame: frame,
+            fixed_velocity: fixed,
+            fixed_angular_velocity: fixed,
+        }),
+        JointEndpoint::MovingWorld {
+            anchor,
+            frame,
+            velocity,
+            angular_velocity,
+        } => Ok(EndpointBinding {
+            motion: WORLD,
+            local_anchor: fixed,
+            local_frame: identity,
+            fixed_anchor: anchor,
+            fixed_frame: frame,
+            fixed_velocity: velocity,
+            fixed_angular_velocity: angular_velocity,
         }),
         JointEndpoint::Dynamic {
             body,
@@ -454,6 +487,8 @@ fn resolve_endpoint(
                 local_frame,
                 fixed_anchor: fixed,
                 fixed_frame: identity,
+                fixed_velocity: fixed,
+                fixed_angular_velocity: fixed,
             })
         }
         JointEndpoint::Static {
@@ -477,6 +512,8 @@ fn resolve_endpoint(
                 local_frame: identity,
                 fixed_anchor,
                 fixed_frame,
+                fixed_velocity: fixed,
+                fixed_angular_velocity: fixed,
             })
         }
     }
@@ -854,6 +891,18 @@ impl World {
             resolved.push(ResolvedJoint { a, b, kind });
         }
 
+        let mut anchor_linear_speed = vec![0.0_f64; motions.len()];
+        let mut anchor_angular_speed = vec![0.0_f64; motions.len()];
+        for joint in &resolved {
+            for (dynamic, target) in [(&joint.a, &joint.b), (&joint.b, &joint.a)] {
+                if dynamic.motion != WORLD && target.motion == WORLD {
+                    anchor_linear_speed[dynamic.motion] =
+                        anchor_linear_speed[dynamic.motion].max(norm(target.fixed_velocity));
+                    anchor_angular_speed[dynamic.motion] = anchor_angular_speed[dynamic.motion]
+                        .max(norm(target.fixed_angular_velocity));
+                }
+            }
+        }
         connected_pairs.sort_unstable();
         connected_pairs.dedup();
         let margin = (BROADPHASE_MARGIN_FACTOR * extent)
@@ -872,6 +921,8 @@ impl World {
             jointed,
             joint_degrees,
             connected_pairs,
+            anchor_linear_speed,
+            anchor_angular_speed,
             tolerance_margin: margin,
             min_feature: if min_feature.is_finite() && min_feature > 0.0 {
                 min_feature

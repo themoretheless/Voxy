@@ -3,9 +3,9 @@
 //! biquad history travel inside each voice, so a restored runtime continues
 //! bit-identically until the next `synchronize` retunes from scene geometry.
 //! Current listener/source positions and `near`/`far` stay scene-owned; only the
-//! minimal previous-position Doppler baseline is serialized (below). Scene-static
-//! occlusion is derived from collider geometry and is
-//! not stored in this wire: saved channel gains carry the last applied attenuation,
+//! minimal previous-position Doppler baseline is serialized (below). Combined
+//! scene-static/voxel occlusion is derived from collider and voxel-world
+//! geometry and is not stored in this wire: saved channel gains carry the last applied attenuation,
 //! restored voices keep their saved cutoff/history, the restored occlusion getter
 //! reports `1.0`, and the next `synchronize` re-derives occlusion and the combined
 //! cutoff from the scene. Post-mix reverb settings and delay-buffer history are
@@ -4101,5 +4101,166 @@ mod archive_integration_tests {
         assert_eq!(legacy.source_cone_gain(legacy_owner), Some(1.0));
         assert_eq!(legacy.source_occlusion(legacy_owner), Some(0.5));
         legacy.render(&mut [[0.; 2]; 16]);
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers voxel+static checkpoint wire, bit-exact continuation and re-derived occlusion in one fixture"
+    )]
+    fn voxel_occlusion_checkpoint_preserves_cutoff_and_rederives_combined_gain() {
+        let build = || {
+            let mut scene = SceneGraph::new(3);
+            let listener = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new(0.5, 0.5, 0.5),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(listener, crate::AudioListener::default())
+                .unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new(4.5, 0.5, 4.5),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 0.8,
+                        looping: true,
+                        spatial: true,
+                        near: 1.0,
+                        far: 10.0,
+                        reverb_send: 1.0,
+                    },
+                )
+                .unwrap();
+            let cell = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new(2.5, 0.5, 2.5),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene.insert_component(cell, crate::VoxelCell {}).unwrap();
+            scene
+                .insert_component(
+                    cell,
+                    crate::BoxCollider {
+                        half_extents: [0.5; 3],
+                    },
+                )
+                .unwrap();
+            (scene, owner)
+        };
+        let clip = Clip::new(
+            48_000,
+            (0..480)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 330.0 / 48_000.0).sin() * 0.6;
+                    [x, -x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let expected = 10.0_f32.powf(-crate::VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL / 20.0);
+        let (scene, owner) = build();
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 2).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        assert!((original.source_occlusion(owner).unwrap() - expected).abs() < 1e-5);
+        let cutoff = original.source_lowpass(owner).unwrap();
+        original.render(&mut [[0.0; 2]; 53]);
+        let identify = |node| (node == owner).then(|| ObjectId("source".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+            .unwrap();
+        let json = saved.to_json(65_536).unwrap();
+        let saved = SceneAudioCheckpoint::from_json(&json, 65_536).unwrap();
+        let (target, fresh_owner) = build();
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 65_536,
+        };
+        let mut restored = saved
+            .prepare(
+                &target,
+                |id| (id.0 == "source").then_some(fresh_owner),
+                |_| Some(clip.clone()),
+                limits,
+            )
+            .unwrap();
+        // Derived occlusion is scene-owned: saved gains/cutoff continue, the
+        // getter reports unity and the next sync re-derives the voxel+static min.
+        assert_eq!(restored.source_occlusion(fresh_owner), Some(1.0));
+        assert_eq!(restored.source_lowpass(fresh_owner), Some(cutoff));
+        for block in 0..80 {
+            original
+                .synchronize_published(
+                    &crate::extract_scene_audio(&scene, 2).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("unchanged voxel publication must not restart"),
+                )
+                .unwrap();
+            restored
+                .synchronize_published(
+                    &crate::extract_scene_audio(&target, 2).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("restored voxel publication must not restart"),
+                )
+                .unwrap();
+            let mut a = vec![[0.0; 2]; [1, 7, 0, 11][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "voxel checkpoint block {block}"
+            );
+            assert_eq!(
+                original
+                    .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+                    .unwrap()
+                    .to_json(65_536)
+                    .unwrap(),
+                restored
+                    .checkpoint(
+                        |node| (node == fresh_owner).then(|| ObjectId("source".into())),
+                        |_| Some("pcm-v7".into()),
+                        65_536,
+                    )
+                    .unwrap()
+                    .to_json(65_536)
+                    .unwrap()
+            );
+        }
+        assert!((restored.source_occlusion(fresh_owner).unwrap() - expected).abs() < 1e-5);
+        assert_eq!(
+            restored.source_lowpass(fresh_owner),
+            original.source_lowpass(owner)
+        );
+        assert_eq!(original.source_cone_gain(owner), Some(1.0));
     }
 }

@@ -5,8 +5,8 @@
     "version": "Chrome/161.0.8219.4"
   },
   "runtime": {
-    "wasm_sha256": "15893bd309616e9880c75e4d7e42098b1856804d038d2eec97666620894c3c8a",
-    "bindings_sha256": "d3e44268821a4db8d3aebb4cd2071d32461e5db46546ce16bb1411db6011c430",
+    "wasm_sha256": "f78c77984b401b679bace76bd783e91e7ecab83bf1082e370644b6c558867d2a",
+    "bindings_sha256": "9a35cae5892a946642d6902a6ca13538ece8f17eac08d6a5a83454dfc2d64dfb",
     "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
     "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",
     "page_sha256": "af275d4ff9d63ec157392196bb215818d8754fbc5535443c322ae00efb9b0f83",
@@ -63,12 +63,25 @@
         "textures/big-a.png",
         "textures/big-b.png"
       ]
+    },
+    "walk": {
+      "path": "/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/vmodel/decals/browser-decals-walk.vpak",
+      "bytes": 21069,
+      "sha256": "2f55626f2f551773f60829e6785730014452b8e384ba53dc5c39925eb3a2b193",
+      "verified_entries": [
+        "project.voxy",
+        "assets.json",
+        "main.scene.json",
+        "textures/trigger.png",
+        "textures/soot.png"
+      ]
     }
   },
   "cases": [
     "basic",
     "exit",
-    "limits"
+    "limits",
+    "walk"
   ],
   "results": {
     "webgpu": {
@@ -715,6 +728,549 @@
             "height": 428
           }
         }
+      },
+      "walk": {
+        "passed": true,
+        "backend": "BrowserWebGpu",
+        "browser_version": "Chrome/161.0.8219.4",
+        "ticks": {
+          "start": 0,
+          "enter": 12,
+          "faded": 57,
+          "after_exit": 94,
+          "untextured": 107,
+          "keep": 157,
+          "keep_exit": 201
+        },
+        "milestones": {
+          "start": {
+            "ticks": 0,
+            "player": [
+              -4,
+              0.4,
+              0
+            ],
+            "runtime": []
+          },
+          "enter": {
+            "ticks": 12,
+            "player": [
+              -3.4,
+              0.4,
+              0
+            ],
+            "runtime": [
+              {
+                "id": "runtime-decal-000000",
+                "texture": null,
+                "color": [
+                  0.25,
+                  0.5,
+                  1,
+                  1
+                ],
+                "lifetime": 0.5,
+                "size": [
+                  0.6499999761581421,
+                  0.6499999761581421
+                ]
+              },
+              {
+                "id": "runtime-decal-000001",
+                "texture": "decal-trigger",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  0.6499999761581421,
+                  0.6499999761581421
+                ]
+              }
+            ]
+          },
+          "faded": {
+            "ticks": 57,
+            "player": [
+              -3.4,
+              0.4,
+              0
+            ],
+            "runtime": [
+              {
+                "id": "runtime-decal-000000",
+                "texture": null,
+                "color": [
+                  0.25,
+                  0.5,
+                  1,
+                  1
+                ],
+                "lifetime": 0.5,
+                "size": [
+                  0.6499999761581421,
+                  0.6499999761581421
+                ]
+              },
+              {
+                "id": "runtime-decal-000001",
+                "texture": "decal-trigger",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  0.6499999761581421,
+                  0.6499999761581421
+                ]
+              }
+            ]
+          },
+          "after_exit": {
+            "ticks": 94,
+            "player": [
+              -1.55,
+              0.4,
+              0
+            ],
+            "runtime": []
+          },
+          "untextured": {
+            "ticks": 107,
+            "player": [
+              -0.9,
+              0.4,
+              0
+            ],
+            "runtime": [
+              {
+                "id": "runtime-decal-000002",
+                "texture": null,
+                "color": [
+                  1,
+                  1,
+                  0,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  0.8999999761581421,
+                  0.8999999761581421
+                ]
+              }
+            ]
+          },
+          "keep": {
+            "ticks": 157,
+            "player": [
+              1.6,
+              0.4,
+              0
+            ],
+            "runtime": [
+              {
+                "id": "runtime-decal-000003",
+                "texture": "decal-soot",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  0.8999999761581421,
+                  0.8999999761581421
+                ]
+              }
+            ]
+          },
+          "keep_exit": {
+            "ticks": 201,
+            "player": [
+              3.65,
+              0.4,
+              0
+            ],
+            "runtime": [
+              {
+                "id": "runtime-decal-000003",
+                "texture": "decal-soot",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  0.8999999761581421,
+                  0.8999999761581421
+                ]
+              }
+            ]
+          }
+        },
+        "authored": {
+          "walk-fade-trigger": {
+            "texture": null,
+            "color": [
+              0.25,
+              0.5,
+              1,
+              1
+            ],
+            "lifetime": 0.5,
+            "despawn_on_exit": true
+          },
+          "walk-textured-trigger": {
+            "texture": "decal-trigger",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "lifetime": 10,
+            "despawn_on_exit": true
+          },
+          "walk-untextured-trigger": {
+            "texture": null,
+            "color": [
+              1,
+              1,
+              0,
+              1
+            ],
+            "lifetime": 10,
+            "despawn_on_exit": true
+          },
+          "walk-keep-trigger": {
+            "texture": "decal-soot",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "lifetime": 10,
+            "despawn_on_exit": false
+          }
+        },
+        "captures": {
+          "enter": {
+            "sha256": "c8ab655f5d780b57f4f17e0daab0ca6c615c67ecf9977466fe876b5763449ab4",
+            "bytes": 4245,
+            "path": "webgpu/walk/enter.png"
+          },
+          "faded": {
+            "sha256": "ceceb49b4131c7d2ea0c3086c44a0d926938998bd736426ddb207fcd9d2f84db",
+            "bytes": 4230,
+            "path": "webgpu/walk/faded.png"
+          },
+          "after_exit": {
+            "sha256": "19d6538ae660d1502f179ebcb23812d3e904b7dd7e16749b15e3b0d2380064ab",
+            "bytes": 4117,
+            "path": "webgpu/walk/after-exit.png"
+          },
+          "untextured": {
+            "sha256": "fcc1cf1c39e7a99e6ea3315d270ebaf940c5632819c83fd7a23d2bbd14362ea6",
+            "bytes": 4223,
+            "path": "webgpu/walk/untextured.png"
+          },
+          "keep": {
+            "sha256": "31f5ae52b3830793fec9825f006435d1aa4930b2a53317e60dfb1a571472e5d3",
+            "bytes": 4229,
+            "path": "webgpu/walk/keep.png"
+          },
+          "keep_exit": {
+            "sha256": "31f5ae52b3830793fec9825f006435d1aa4930b2a53317e60dfb1a571472e5d3",
+            "bytes": 4229,
+            "path": "webgpu/walk/keep-exit.png"
+          }
+        },
+        "regions": {
+          "enter": {
+            "boxes": {
+              "fade": [
+                384,
+                308,
+                430,
+                354
+              ],
+              "textured": [
+                384,
+                242,
+                430,
+                289
+              ],
+              "untextured": [
+                608,
+                271,
+                672,
+                335
+              ],
+              "keep": [
+                841,
+                271,
+                905,
+                335
+              ]
+            },
+            "counts": {
+              "fade": {
+                "blue": 2116
+              },
+              "textured": {
+                "cyan": 2162
+              },
+              "untextured": {
+                "other": 4096
+              },
+              "keep": {
+                "other": 4096
+              }
+            }
+          },
+          "faded": {
+            "boxes": {
+              "fade": [
+                384,
+                308,
+                430,
+                354
+              ],
+              "textured": [
+                384,
+                242,
+                430,
+                289
+              ],
+              "untextured": [
+                608,
+                271,
+                672,
+                335
+              ],
+              "keep": [
+                841,
+                271,
+                905,
+                335
+              ]
+            },
+            "counts": {
+              "fade": {
+                "other": 2116
+              },
+              "textured": {
+                "cyan": 2162
+              },
+              "untextured": {
+                "other": 4096
+              },
+              "keep": {
+                "other": 4096
+              }
+            }
+          },
+          "after_exit": {
+            "boxes": {
+              "fade": [
+                384,
+                308,
+                430,
+                354
+              ],
+              "textured": [
+                384,
+                242,
+                430,
+                289
+              ],
+              "untextured": [
+                608,
+                271,
+                672,
+                335
+              ],
+              "keep": [
+                841,
+                271,
+                905,
+                335
+              ]
+            },
+            "counts": {
+              "fade": {
+                "other": 2116
+              },
+              "textured": {
+                "other": 2162
+              },
+              "untextured": {
+                "other": 4096
+              },
+              "keep": {
+                "other": 4096
+              }
+            }
+          },
+          "untextured": {
+            "boxes": {
+              "fade": [
+                384,
+                308,
+                430,
+                354
+              ],
+              "textured": [
+                384,
+                242,
+                430,
+                289
+              ],
+              "untextured": [
+                608,
+                271,
+                672,
+                335
+              ],
+              "keep": [
+                841,
+                271,
+                905,
+                335
+              ]
+            },
+            "counts": {
+              "fade": {
+                "other": 2116
+              },
+              "textured": {
+                "other": 2162
+              },
+              "untextured": {
+                "yellow": 4096
+              },
+              "keep": {
+                "other": 4096
+              }
+            }
+          },
+          "keep": {
+            "boxes": {
+              "fade": [
+                384,
+                308,
+                430,
+                354
+              ],
+              "textured": [
+                384,
+                242,
+                430,
+                289
+              ],
+              "untextured": [
+                608,
+                271,
+                672,
+                335
+              ],
+              "keep": [
+                841,
+                271,
+                905,
+                335
+              ]
+            },
+            "counts": {
+              "fade": {
+                "other": 2116
+              },
+              "textured": {
+                "other": 2162
+              },
+              "untextured": {
+                "other": 4096
+              },
+              "keep": {
+                "magenta": 4096
+              }
+            }
+          },
+          "keep_exit": {
+            "boxes": {
+              "fade": [
+                384,
+                308,
+                430,
+                354
+              ],
+              "textured": [
+                384,
+                242,
+                430,
+                289
+              ],
+              "untextured": [
+                608,
+                271,
+                672,
+                335
+              ],
+              "keep": [
+                841,
+                271,
+                905,
+                335
+              ]
+            },
+            "counts": {
+              "fade": {
+                "other": 2116
+              },
+              "textured": {
+                "other": 2162
+              },
+              "untextured": {
+                "other": 4096
+              },
+              "keep": {
+                "magenta": 4096
+              }
+            }
+          }
+        },
+        "changes": {
+          "enter_to_faded": {
+            "pixels": 7260,
+            "outside": 0
+          },
+          "faded_to_after_exit": {
+            "pixels": 3660,
+            "outside": 0
+          },
+          "after_exit_to_untextured": {
+            "pixels": 7056,
+            "outside": 0
+          },
+          "untextured_to_keep": {
+            "pixels": 14112,
+            "outside": 0
+          },
+          "keep_to_keep_exit": {
+            "pixels": 0,
+            "outside": 0
+          }
+        }
       }
     },
     "webgl": {
@@ -1359,6 +1915,549 @@
             "y": 140,
             "width": 1006,
             "height": 428
+          }
+        }
+      },
+      "walk": {
+        "passed": true,
+        "backend": "Gl",
+        "browser_version": "Chrome/161.0.8219.4",
+        "ticks": {
+          "start": 0,
+          "enter": 12,
+          "faded": 57,
+          "after_exit": 94,
+          "untextured": 107,
+          "keep": 157,
+          "keep_exit": 201
+        },
+        "milestones": {
+          "start": {
+            "ticks": 0,
+            "player": [
+              -4,
+              0.4,
+              0
+            ],
+            "runtime": []
+          },
+          "enter": {
+            "ticks": 12,
+            "player": [
+              -3.4,
+              0.4,
+              0
+            ],
+            "runtime": [
+              {
+                "id": "runtime-decal-000000",
+                "texture": null,
+                "color": [
+                  0.25,
+                  0.5,
+                  1,
+                  1
+                ],
+                "lifetime": 0.5,
+                "size": [
+                  0.6499999761581421,
+                  0.6499999761581421
+                ]
+              },
+              {
+                "id": "runtime-decal-000001",
+                "texture": "decal-trigger",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  0.6499999761581421,
+                  0.6499999761581421
+                ]
+              }
+            ]
+          },
+          "faded": {
+            "ticks": 57,
+            "player": [
+              -3.4,
+              0.4,
+              0
+            ],
+            "runtime": [
+              {
+                "id": "runtime-decal-000000",
+                "texture": null,
+                "color": [
+                  0.25,
+                  0.5,
+                  1,
+                  1
+                ],
+                "lifetime": 0.5,
+                "size": [
+                  0.6499999761581421,
+                  0.6499999761581421
+                ]
+              },
+              {
+                "id": "runtime-decal-000001",
+                "texture": "decal-trigger",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  0.6499999761581421,
+                  0.6499999761581421
+                ]
+              }
+            ]
+          },
+          "after_exit": {
+            "ticks": 94,
+            "player": [
+              -1.55,
+              0.4,
+              0
+            ],
+            "runtime": []
+          },
+          "untextured": {
+            "ticks": 107,
+            "player": [
+              -0.9,
+              0.4,
+              0
+            ],
+            "runtime": [
+              {
+                "id": "runtime-decal-000002",
+                "texture": null,
+                "color": [
+                  1,
+                  1,
+                  0,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  0.8999999761581421,
+                  0.8999999761581421
+                ]
+              }
+            ]
+          },
+          "keep": {
+            "ticks": 157,
+            "player": [
+              1.6,
+              0.4,
+              0
+            ],
+            "runtime": [
+              {
+                "id": "runtime-decal-000003",
+                "texture": "decal-soot",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  0.8999999761581421,
+                  0.8999999761581421
+                ]
+              }
+            ]
+          },
+          "keep_exit": {
+            "ticks": 201,
+            "player": [
+              3.65,
+              0.4,
+              0
+            ],
+            "runtime": [
+              {
+                "id": "runtime-decal-000003",
+                "texture": "decal-soot",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  0.8999999761581421,
+                  0.8999999761581421
+                ]
+              }
+            ]
+          }
+        },
+        "authored": {
+          "walk-fade-trigger": {
+            "texture": null,
+            "color": [
+              0.25,
+              0.5,
+              1,
+              1
+            ],
+            "lifetime": 0.5,
+            "despawn_on_exit": true
+          },
+          "walk-textured-trigger": {
+            "texture": "decal-trigger",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "lifetime": 10,
+            "despawn_on_exit": true
+          },
+          "walk-untextured-trigger": {
+            "texture": null,
+            "color": [
+              1,
+              1,
+              0,
+              1
+            ],
+            "lifetime": 10,
+            "despawn_on_exit": true
+          },
+          "walk-keep-trigger": {
+            "texture": "decal-soot",
+            "color": [
+              1,
+              1,
+              1,
+              1
+            ],
+            "lifetime": 10,
+            "despawn_on_exit": false
+          }
+        },
+        "captures": {
+          "enter": {
+            "sha256": "c8ab655f5d780b57f4f17e0daab0ca6c615c67ecf9977466fe876b5763449ab4",
+            "bytes": 4245,
+            "path": "webgl/walk/enter.png"
+          },
+          "faded": {
+            "sha256": "ceceb49b4131c7d2ea0c3086c44a0d926938998bd736426ddb207fcd9d2f84db",
+            "bytes": 4230,
+            "path": "webgl/walk/faded.png"
+          },
+          "after_exit": {
+            "sha256": "19d6538ae660d1502f179ebcb23812d3e904b7dd7e16749b15e3b0d2380064ab",
+            "bytes": 4117,
+            "path": "webgl/walk/after-exit.png"
+          },
+          "untextured": {
+            "sha256": "fcc1cf1c39e7a99e6ea3315d270ebaf940c5632819c83fd7a23d2bbd14362ea6",
+            "bytes": 4223,
+            "path": "webgl/walk/untextured.png"
+          },
+          "keep": {
+            "sha256": "31f5ae52b3830793fec9825f006435d1aa4930b2a53317e60dfb1a571472e5d3",
+            "bytes": 4229,
+            "path": "webgl/walk/keep.png"
+          },
+          "keep_exit": {
+            "sha256": "31f5ae52b3830793fec9825f006435d1aa4930b2a53317e60dfb1a571472e5d3",
+            "bytes": 4229,
+            "path": "webgl/walk/keep-exit.png"
+          }
+        },
+        "regions": {
+          "enter": {
+            "boxes": {
+              "fade": [
+                384,
+                308,
+                430,
+                354
+              ],
+              "textured": [
+                384,
+                242,
+                430,
+                289
+              ],
+              "untextured": [
+                608,
+                271,
+                672,
+                335
+              ],
+              "keep": [
+                841,
+                271,
+                905,
+                335
+              ]
+            },
+            "counts": {
+              "fade": {
+                "blue": 2116
+              },
+              "textured": {
+                "cyan": 2162
+              },
+              "untextured": {
+                "other": 4096
+              },
+              "keep": {
+                "other": 4096
+              }
+            }
+          },
+          "faded": {
+            "boxes": {
+              "fade": [
+                384,
+                308,
+                430,
+                354
+              ],
+              "textured": [
+                384,
+                242,
+                430,
+                289
+              ],
+              "untextured": [
+                608,
+                271,
+                672,
+                335
+              ],
+              "keep": [
+                841,
+                271,
+                905,
+                335
+              ]
+            },
+            "counts": {
+              "fade": {
+                "other": 2116
+              },
+              "textured": {
+                "cyan": 2162
+              },
+              "untextured": {
+                "other": 4096
+              },
+              "keep": {
+                "other": 4096
+              }
+            }
+          },
+          "after_exit": {
+            "boxes": {
+              "fade": [
+                384,
+                308,
+                430,
+                354
+              ],
+              "textured": [
+                384,
+                242,
+                430,
+                289
+              ],
+              "untextured": [
+                608,
+                271,
+                672,
+                335
+              ],
+              "keep": [
+                841,
+                271,
+                905,
+                335
+              ]
+            },
+            "counts": {
+              "fade": {
+                "other": 2116
+              },
+              "textured": {
+                "other": 2162
+              },
+              "untextured": {
+                "other": 4096
+              },
+              "keep": {
+                "other": 4096
+              }
+            }
+          },
+          "untextured": {
+            "boxes": {
+              "fade": [
+                384,
+                308,
+                430,
+                354
+              ],
+              "textured": [
+                384,
+                242,
+                430,
+                289
+              ],
+              "untextured": [
+                608,
+                271,
+                672,
+                335
+              ],
+              "keep": [
+                841,
+                271,
+                905,
+                335
+              ]
+            },
+            "counts": {
+              "fade": {
+                "other": 2116
+              },
+              "textured": {
+                "other": 2162
+              },
+              "untextured": {
+                "yellow": 4096
+              },
+              "keep": {
+                "other": 4096
+              }
+            }
+          },
+          "keep": {
+            "boxes": {
+              "fade": [
+                384,
+                308,
+                430,
+                354
+              ],
+              "textured": [
+                384,
+                242,
+                430,
+                289
+              ],
+              "untextured": [
+                608,
+                271,
+                672,
+                335
+              ],
+              "keep": [
+                841,
+                271,
+                905,
+                335
+              ]
+            },
+            "counts": {
+              "fade": {
+                "other": 2116
+              },
+              "textured": {
+                "other": 2162
+              },
+              "untextured": {
+                "other": 4096
+              },
+              "keep": {
+                "magenta": 4096
+              }
+            }
+          },
+          "keep_exit": {
+            "boxes": {
+              "fade": [
+                384,
+                308,
+                430,
+                354
+              ],
+              "textured": [
+                384,
+                242,
+                430,
+                289
+              ],
+              "untextured": [
+                608,
+                271,
+                672,
+                335
+              ],
+              "keep": [
+                841,
+                271,
+                905,
+                335
+              ]
+            },
+            "counts": {
+              "fade": {
+                "other": 2116
+              },
+              "textured": {
+                "other": 2162
+              },
+              "untextured": {
+                "other": 4096
+              },
+              "keep": {
+                "magenta": 4096
+              }
+            }
+          }
+        },
+        "changes": {
+          "enter_to_faded": {
+            "pixels": 7260,
+            "outside": 0
+          },
+          "faded_to_after_exit": {
+            "pixels": 3660,
+            "outside": 0
+          },
+          "after_exit_to_untextured": {
+            "pixels": 7056,
+            "outside": 0
+          },
+          "untextured_to_keep": {
+            "pixels": 14112,
+            "outside": 0
+          },
+          "keep_to_keep_exit": {
+            "pixels": 0,
+            "outside": 0
           }
         }
       }

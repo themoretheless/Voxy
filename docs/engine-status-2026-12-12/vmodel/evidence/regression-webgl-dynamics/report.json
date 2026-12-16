@@ -1,6 +1,6 @@
 {
-  "wasm_sha256": "15893bd309616e9880c75e4d7e42098b1856804d038d2eec97666620894c3c8a",
-  "bindings_sha256": "d3e44268821a4db8d3aebb4cd2071d32461e5db46546ce16bb1411db6011c430",
+  "wasm_sha256": "f78c77984b401b679bace76bd783e91e7ecab83bf1082e370644b6c558867d2a",
+  "bindings_sha256": "9a35cae5892a946642d6902a6ca13538ece8f17eac08d6a5a83454dfc2d64dfb",
   "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
   "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",
   "page_sha256": "af275d4ff9d63ec157392196bb215818d8754fbc5535443c322ae00efb9b0f83",
@@ -15,10 +15,10 @@
       "backend": "webgl",
       "browser": "Chrome/161.0.8219.4",
       "passed": true,
-      "state_sha256": "371560cfe3e4cc74b16e203c57e64961dd612cd213299011e63efb7a6a89cbd9",
+      "state_sha256": "6498504434ef0f5ac2bb522d0d7e37b5429a2d343d9755cd3e5835c42d2f5c9c",
       "captures": {
-        "frame.png": "d483294ef4b646e6abd3b120b33f412b6aeb0477a0825e5d841048cfc776a544",
-        "scaled.png": "a775ad5f32bd91e5442cee23022b1e733aecaa1348c0c309a7688d8a3473ac77",
+        "frame.png": "f7bcf4d2e162cf3155f64b8cbc885f95dfe9dc707fb63b67dba1a1e89cfe3c9f",
+        "scaled.png": "ff08362c17af257f1970e3fe4d0cbba8a4c37eec732becedba5e59ef1ae1b0ee",
         "start.png": "54790f3a6529a042178509ce8cb7f3da728bc44640e114c34c3d9cacfa6781a7"
       }
     }

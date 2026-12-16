@@ -24,13 +24,22 @@
 //! (matching `RigidCapsule3D`) and `radius` the cap radius. A composite whose
 //! parts are all boxes with identity local rotations keeps the historical
 //! per-axis root scale and legacy identity-box layout bit for bit. Any capsule
-//! part or non-identity part rotation requires a uniform positive root scale
-//! (the part would otherwise shear) and selects the extended composite model:
-//! the core oriented composite solver builds every part with its own local
+//! part or non-identity part rotation selects the extended composite model: the
+//! core oriented composite solver builds every part with its own local
 //! offset/orientation, and the scene runs the oriented composite, mesh, or joint
-//! path with static extended composites as core static compounds. Legacy-only
-//! scenes (an unconvertible triangle mesh) reject capsule/rotated composite
-//! parts at build time instead of degrading them.
+//! path with static extended composites as core static compounds. Root scale is
+//! applied componentwise to each part's local dimensions before its local
+//! rotation: part centres scale by the root scale (`center * scale`); box half
+//! extents scale per axis (`size * |scale| / 2`) and are then rotated by the
+//! part's local rotation, so the part stays an exact OBB (this agrees bit for
+//! bit with the legacy identity-box layout when the local rotation is identity);
+//! a capsule's axis half-length scales with the root scale along local `+Y`
+//! (`half_height * |scale.y|`) and its radius scales with the root scale on the
+//! two perpendicular axes (`x` and `z`), which must be equal because an unequal
+//! perpendicular scale would make the circular cross-section elliptical and is
+//! rejected with an explicit error. Legacy-only scenes (an unconvertible
+//! triangle mesh) reject capsule/rotated composite parts at build time instead
+//! of degrading them.
 //!
 //! Boxes, spheres, capsules and composites share one oriented solver pass when
 //! a scene consists only of dynamic/static boxes, spheres, capsules, composites
@@ -94,7 +103,12 @@
 //! support ticks of legacy-safe joint scenes (see `step_with_platform`: also
 //! requiring unrotated/non-spinning dynamic bystanders and unrotated joint
 //! targets/parents/kinematic anchors, so no oriented state is silently
-//! degraded). It
+//! degraded; this round-22 fallback is kept only for exact legacy compatibility
+//! of axis-aligned legacy-compatible scenes). Oriented joint scenes with moving
+//! kinematic supports instead carry the accepted platform anchor velocity and
+//! frame angular velocity into the joint solver as `MovingWorld` endpoints, so
+//! hinge/weld/spring anchors both track the platform pose and inherit its
+//! motion continuously (see `oriented_joints`). It
 //! treats rotated boxes as their conservative world AABB and tilted capsules as
 //! a conservative vertical bounding capsule with angular disabled there.
 //! Identity box composites keep the historical compound path; a rotated dynamic
@@ -316,9 +330,12 @@ fn part_is_identity_rotation(value: &[f32; 4]) -> bool {
 /// and the box-part default layout serializes exactly like the historical
 /// `{center, size}` records.
 ///
-/// Capsule parts and non-identity local rotations require a uniform positive
-/// root scale (a rotated box or capsule cannot be represented under a
-/// non-uniform root scale without shear), and their scenes are oriented-only.
+/// Root scale acts componentwise on the part's local dimensions before its
+/// local rotation (`center * scale`; box extents `size * |scale| / 2`; capsule
+/// axis `half_height * |scale.y|` and radius scaled by the equal perpendicular
+/// `x`/`z` scale). Capsule parts under unequal perpendicular root scale are
+/// rejected with a clear error. Capsule parts and non-identity local rotations
+/// select the extended composite layout, and their scenes are oriented-only.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CompositePart3D {
@@ -415,8 +432,11 @@ pub fn composite_parts_extended(parts: &[CompositePart3D]) -> bool {
 /// Static compound collider: part centres are placed by the node's world
 /// transform; each part is a box or capsule with an optional local rotation in
 /// the root frame (the root transform supplies root translation, rotation and
-/// orthogonal positive scale). Non-uniform root scale is allowed only for
-/// identity-rotation box parts; capsule or rotated parts require uniform scale.
+/// orthogonal positive per-axis scale). Root scale acts componentwise on each
+/// part's local dimensions before its local rotation: centres scale by the root
+/// scale, box extents scale per axis, and a capsule scales its axis half-length
+/// with the local `y` scale and its radius with the equal `x`/`z` perpendicular
+/// scale (unequal perpendicular scale is rejected).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CompositeCollider3D {
@@ -436,10 +456,13 @@ impl CompositeCollider3D {
 /// assembly.
 ///
 /// The node's root translation is the body-frame origin, the root rotation is
-/// the assembly orientation, and the root scale scales part centres and sizes
-/// and part offsets in the root frame. Per-part `local_rotation` rotates the
-/// part about its own centre in the root frame; capsule parts require uniform
-/// root scale. `mass` is the total mass, split equally across parts;
+/// the assembly orientation, and the root scale acts componentwise on each
+/// part's local dimensions before its local rotation: part centres scale by the
+/// root scale, box extents scale per axis (then `local_rotation` orients the
+/// scaled box in the root frame), and a capsule scales its axis half-length
+/// with the local `y` scale and its radius with the equal `x`/`z` perpendicular
+/// scale (unequal perpendicular scale is rejected with a clear error). `mass`
+/// is the total mass, split equally across parts;
 /// `restitution` and `friction` apply to every part. The mass-weighted centre
 /// of mass is generally offset from the root origin, and dynamics (linear
 /// impulse, torque, off-centre impulse and inertia) act about that centre of
@@ -698,6 +721,16 @@ pub struct Scene3dPhysics {
     /// the historical legacy-mixed path and leave this false. Carried across
     /// rebinds; mesh-free scenes checkpoint v8, joint+mesh scenes v9.
     joint_oriented_ever: bool,
+    /// True when the current state came from restoring a historical legacy
+    /// save on the migration layout (joint scenes that did not restore into
+    /// sticky oriented joint mode). Such a scene stays on the legacy mixed path
+    /// until an angular/orientation command, an oriented tick or a rebind
+    /// upgrade it; a moving support tick does not silently opt it into the
+    /// oriented solver even if the authored scene carries oriented joint
+    /// features (the documented v1-v6 migration route). Built legacy scenes
+    /// have this false, so a moving platform that starts rotating can enter
+    /// oriented joint mode on demand.
+    legacy_migration: bool,
     scene: voxy_scene::SceneId,
     bindings: crate::body_bindings::Bindings,
 }
@@ -806,6 +839,7 @@ impl Scene3dPhysics {
             composite_oriented_ever: false,
             mesh_oriented_ever: false,
             joint_oriented_ever: false,
+            legacy_migration: false,
             scene: scene.identity(),
             bindings: crate::body_bindings::Bindings::spatial(scene, max_bodies)?,
         };
@@ -957,6 +991,7 @@ impl Scene3dPhysics {
                 && next.mesh_available());
         next.joint_oriented_ever = next.joint_oriented_ever
             || (self.joint_oriented_ever && next.oriented_capable && !next.joints.is_empty());
+        next.legacy_migration = self.legacy_migration && !next.use_oriented_step();
         Ok(Some(next))
     }
 
@@ -982,23 +1017,46 @@ impl Scene3dPhysics {
         platform: Option<&crate::PlatformMotion>,
     ) -> Result<(), GameplayError> {
         self.ensure_scene(scene)?;
-        if self.use_oriented_step() {
+        if self.oriented_capable
+            && !self.joints.is_empty()
+            && self.has_moving_support(scene, platform)?
+        {
             // Moving kinematic supports: a fully legacy-safe joint scene
             // (axis-aligned jointed owners/targets, legacy-compatible joints,
             // no rotated/spinning dynamic bodies, composites or statics, and
             // identity joint-target world frames including parents/kinematic
-            // anchors) keeps the round-22 legacy link fallback, which carries
-            // the platform anchor velocity. Any oriented state or feature keeps
-            // the oriented joint(+mesh) solver, with fixed world anchors at the
-            // platform's current pose (follows position, does not inherit the
-            // platform velocity — documented residual).
-            if !self.joints.is_empty()
-                && self.has_moving_support(scene, platform)?
-                && self.legacy_safe_for_moving_support(scene)?
-            {
+            // anchors) keeps the round-22 legacy link fallback for exact legacy
+            // compatibility; it carries the platform anchor velocity. Any
+            // oriented state or feature runs the oriented joint(+mesh) solver,
+            // whose moving world anchors carry the accepted anchor point
+            // velocity and frame angular velocity so oriented joints inherit
+            // platform motion continuously. A joint scene that was built on the
+            // legacy layout but whose moving support is not legacy-safe (for
+            // example a platform that starts yawing after build) enters sticky
+            // oriented joint mode on that tick instead of silently dropping the
+            // rotated target frame.
+            let legacy_safe = self.legacy_safe_for_moving_support(scene)?;
+            if legacy_safe {
                 return self.step_legacy(scene, gravity, dt, iterations, platform);
             }
-            return self.step_oriented(scene, gravity, dt, iterations);
+            if self.use_oriented_step() {
+                return self.step_oriented(scene, gravity, dt, iterations, platform);
+            }
+            // A built legacy-layout joint scene whose moving support becomes
+            // oriented after build (e.g. a platform that starts yawing) enters
+            // sticky oriented joint mode on this tick instead of silently
+            // dropping the rotated target frame. Historical legacy saves on the
+            // migration route keep the legacy path until an angular command or
+            // oriented tick upgrades them.
+            if !self.legacy_migration && self.has_rotated_moving_support(scene, platform)? {
+                self.oriented_ever = true;
+                self.joint_oriented_ever = true;
+                return self.step_oriented(scene, gravity, dt, iterations, platform);
+            }
+            return self.step_legacy(scene, gravity, dt, iterations, platform);
+        }
+        if self.use_oriented_step() {
+            return self.step_oriented(scene, gravity, dt, iterations, platform);
         }
         self.step_legacy(scene, gravity, dt, iterations, platform)
     }

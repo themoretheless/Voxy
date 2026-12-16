@@ -363,12 +363,20 @@ impl World {
     /// anchors, each divided by that body's own CCD displacement limit. A ratio
     /// at most 1.0 means every body respects its limit; larger values drive the
     /// substep shrink.
+    ///
+    /// For a body whose joint follows a moving world anchor, the target anchor
+    /// point speed and frame angular speed are added as constant velocity terms
+    /// (see [`World::anchor_linear_speed`]) so the body substeps enough to
+    /// inherit a fast platform's motion without being projected across a thin
+    /// obstacle.
     fn motion_ratio_with(&self, radii: &[f64], limits: &[f64], dt: f64) -> f64 {
         let mut worst = 0.0_f64;
         for (index, motion) in self.motions.iter().enumerate().skip(1) {
-            let linear = norm(motion.velocity) * dt;
+            let anchor_linear = self.anchor_linear_speed.get(index).copied().unwrap_or(0.0);
+            let anchor_angular = self.anchor_angular_speed.get(index).copied().unwrap_or(0.0);
+            let linear = (norm(motion.velocity) + anchor_linear) * dt;
             let radius = radii.get(index).copied().unwrap_or(0.0);
-            let angular = norm(motion.angular_velocity) * dt * radius;
+            let angular = (norm(motion.angular_velocity) + anchor_angular) * dt * radius;
             let bound = linear.max(angular);
             let limit = limits.get(index).copied().unwrap_or(0.0);
             if !(limit.is_finite() && limit > 0.0) {
@@ -481,9 +489,11 @@ impl World {
         let mut required_estimate = 1.0_f64;
         for index in 1..self.motions.len() {
             let state = initial[index - 1];
-            let linear =
-                norm(state.velocity) * dt + 0.5 * norm(linear_acceleration[index]) * dt * dt;
-            let angular = norm(state.angular_velocity) * dt * radii[index]
+            let anchor_linear = self.anchor_linear_speed.get(index).copied().unwrap_or(0.0);
+            let anchor_angular = self.anchor_angular_speed.get(index).copied().unwrap_or(0.0);
+            let linear = (norm(state.velocity) + anchor_linear) * dt
+                + 0.5 * norm(linear_acceleration[index]) * dt * dt;
+            let angular = (norm(state.angular_velocity) + anchor_angular) * dt * radii[index]
                 + 0.5 * norm(angular_acceleration[index]) * dt * dt * radii[index];
             let motion = linear.max(angular);
             let needed = (motion / limits[index]).ceil();
@@ -518,13 +528,15 @@ impl World {
                     sub(probe[index - 1].angular_velocity, state.angular_velocity),
                     dt.recip(),
                 );
+                let anchor_linear = self.anchor_linear_speed.get(index).copied().unwrap_or(0.0);
+                let anchor_angular = self.anchor_angular_speed.get(index).copied().unwrap_or(0.0);
                 let linear_dt = max_substep_duration(
-                    norm(state.velocity),
+                    norm(state.velocity) + anchor_linear,
                     norm(linear_acceleration),
                     limits[index],
                 );
                 let angular_dt = max_substep_duration(
-                    norm(state.angular_velocity) * radii[index],
+                    (norm(state.angular_velocity) + anchor_angular) * radii[index],
                     norm(angular_acceleration) * radii[index],
                     limits[index],
                 );

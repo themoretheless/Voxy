@@ -170,17 +170,16 @@ impl Scene3dPhysics {
         Ok(links)
     }
 
-    /// True when any active joint follows a support whose anchor moves in this
-    /// platform tick. A fully legacy-safe joint scene (see
-    /// [`Self::legacy_safe_for_moving_support`]: axis-aligned jointed owners,
-    /// legacy-compatible joints, no rotated/spinning dynamic bystanders,
-    /// composites or statics, identity target world frames) then falls back to
-    /// the legacy link solver, which carries the platform velocity. Oriented
-    /// joint scenes keep the oriented joint(+mesh) solver and treat the moved
-    /// anchor as a fixed world anchor for the tick: the joint follows the
-    /// platform's current pose but does not inherit its velocity (a documented
-    /// residual, tested in `oriented_joint_tests` and
-    /// `oriented_joint_mesh_tests`).
+    /// True when any active joint follows a support whose anchor point or
+    /// reference frame moves in this platform tick. A fully legacy-safe joint
+    /// scene (see [`Self::legacy_safe_for_moving_support`]: axis-aligned jointed
+    /// owners, legacy-compatible joints, no rotated/spinning dynamic bystanders,
+    /// composites or statics, identity target world frames) keeps the round-22
+    /// legacy link fallback, which carries the platform anchor velocity. Any
+    /// oriented state or feature runs the oriented joint(+mesh) solver with
+    /// [`JointEndpoint::MovingWorld`] targets carrying the accepted anchor
+    /// velocity and frame angular velocity, so the joint inherits the platform
+    /// motion continuously while the anchor tracks the platform pose.
     pub(super) fn has_moving_support(
         &self,
         scene: &SceneGraph,
@@ -204,7 +203,49 @@ impl Scene3dPhysics {
                 matrix.transform_vector3(Vec3::from_array(descriptor.target_anchor).as_dvec3());
             let center = matrix.w_axis.truncate();
             let velocity = platform.anchor_velocity(scene, joint.target, center + external)?;
-            if velocity.length_squared() > 0.0 {
+            let angular = platform.frame_angular_velocity(scene, joint.target)?;
+            if velocity.length_squared() > 0.0 || angular.length_squared() > 0.0 {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// True when any active joint follows a moving support whose target world
+    /// frame is rotated or rotating in this platform tick. Used to let a built
+    /// legacy-layout joint scene enter oriented joint mode when a moving
+    /// platform becomes oriented after build (for example a platform that
+    /// starts yawing); translation-only moving supports keep their legacy
+    /// fallback/migration path.
+    pub(super) fn has_rotated_moving_support(
+        &self,
+        scene: &SceneGraph,
+        platform: Option<&PlatformMotion>,
+    ) -> Result<bool, GameplayError> {
+        let Some(platform) = platform else {
+            return Ok(false);
+        };
+        for joint in &self.joints {
+            if joint.other.is_some() {
+                continue;
+            }
+            if !scene.active_in_hierarchy(joint.owner)?
+                || !scene.active_in_hierarchy(joint.target)?
+            {
+                continue;
+            }
+            let matrix = scene.precise_world_matrix(joint.target)?;
+            let (_, rotation, _) = matrix.to_scale_rotation_translation();
+            let rotated = rotation.angle_between(glam::DQuat::IDENTITY).abs() > 1e-3;
+            let target = {
+                let external = matrix
+                    .transform_vector3(Vec3::from_array(joint.descriptor.target_anchor).as_dvec3());
+                let center = matrix.w_axis.truncate();
+                platform.anchor_velocity(scene, joint.target, center + external)?
+            };
+            let angular = platform.frame_angular_velocity(scene, joint.target)?;
+            let moving = target.length_squared() > 0.0 || angular.length_squared() > 0.0;
+            if moving && (rotated || angular.length_squared() > 0.0) {
                 return Ok(true);
             }
         }
@@ -233,9 +274,9 @@ impl Scene3dPhysics {
     ///   kinematic/anchor transforms) to be identity, because the legacy link
     ///   ignores target frames while the oriented solver honours them.
     ///
-    /// Any violation keeps the oriented joint(+mesh) tick, with fixed world
-    /// anchors at the platform's current pose (documented moving-platform
-    /// residual: position follows, velocity is not inherited).
+    /// Any violation keeps the oriented joint(+mesh) tick, where moving world
+    /// anchors carry the accepted platform anchor velocity and frame angular
+    /// velocity into the joint solver (position and velocity both follow).
     pub(super) fn legacy_safe_for_moving_support(
         &self,
         scene: &SceneGraph,
@@ -317,12 +358,18 @@ impl Scene3dPhysics {
 
     /// Converts every active joint whose owner and target are active into an
     /// oriented joint primitive. Inactive owner/target joints are skipped like
-    /// the legacy link solver. World and static targets become fixed world
-    /// anchors placed by the target's world transform; dynamic targets become
-    /// body-local anchors in the target's body frame.
+    /// the legacy link solver. World and static targets become world anchors
+    /// placed by the target's world transform; when `platform` is present and
+    /// the target follows a moving platform/marker, the anchor carries the
+    /// platform's anchor-point velocity and frame angular velocity as a
+    /// [`JointEndpoint::MovingWorld`] so the oriented solver inherits the
+    /// platform motion continuously (fixed targets stay plain
+    /// [`JointEndpoint::World`] anchors). Dynamic targets become body-local
+    /// anchors in the target's body frame.
     pub(super) fn oriented_joints(
         &self,
         scene: &SceneGraph,
+        platform: Option<&PlatformMotion>,
     ) -> Result<Vec<OrientedJoint3D>, GameplayError> {
         let mut joints = Vec::with_capacity(self.joints.len());
         for joint in &self.joints {
@@ -331,7 +378,7 @@ impl Scene3dPhysics {
             {
                 continue;
             }
-            let primitive = joint.oriented(self, scene)?;
+            let primitive = joint.oriented(self, scene, platform)?;
             if !primitive.valid() {
                 return Err("invalid game.physics-joint.v1 descriptor".into());
             }
@@ -360,7 +407,7 @@ impl Scene3dPhysics {
         &self,
         scene: &SceneGraph,
     ) -> Result<usize, GameplayError> {
-        Ok(self.oriented_joints(scene)?.len())
+        Ok(self.oriented_joints(scene, None)?.len())
     }
 }
 
@@ -429,6 +476,7 @@ impl Joint {
         &self,
         physics: &Scene3dPhysics,
         scene: &SceneGraph,
+        platform: Option<&PlatformMotion>,
     ) -> Result<OrientedJoint3D, GameplayError> {
         let owner =
             self.body_endpoint(physics, scene, self.source, self.descriptor.local_anchor)?;
@@ -445,7 +493,7 @@ impl Joint {
                     None => {
                         let (anchor, frame) =
                             world_anchor_frame(scene, self.target, self.descriptor.target_anchor)?;
-                        JointEndpoint::world_with_frame(anchor, frame)
+                        world_joint_endpoint(scene, self.target, anchor, frame, platform)?
                     }
                 };
                 Ok(DistanceJoint3D::spring(
@@ -475,7 +523,13 @@ impl Joint {
                     None => {
                         let (anchor, frame) =
                             world_anchor_frame(scene, self.target, self.descriptor.target_anchor)?;
-                        JointEndpoint::world_with_frame(anchor, quat_mul(frame, relative))
+                        world_joint_endpoint(
+                            scene,
+                            self.target,
+                            anchor,
+                            quat_mul(frame, relative),
+                            platform,
+                        )?
                     }
                 };
                 Ok(FixedJoint3D::locked(owner, target).into())
@@ -503,7 +557,7 @@ impl Joint {
                     None => {
                         let (anchor, frame) =
                             world_anchor_frame(scene, self.target, self.descriptor.target_anchor)?;
-                        JointEndpoint::world_with_frame(anchor, frame)
+                        world_joint_endpoint(scene, self.target, anchor, frame, platform)?
                     }
                 };
                 let min = f64::from(min_angle_rad).clamp(-PI, PI);
@@ -521,6 +575,40 @@ impl Joint {
             }
         }
     }
+}
+
+/// World-space anchor point and frame of a non-dynamic target: the target's
+/// world transform places the authored local anchor and rotates its frame.
+///
+/// When `platform` is present and the target follows a moved platform root, the
+/// returned endpoint is a [`JointEndpoint::MovingWorld`] carrying the accepted
+/// anchor point velocity ([`PlatformMotion::anchor_velocity`]) and frame
+/// angular velocity ([`PlatformMotion::frame_angular_velocity`]). A target off
+/// the platform (both velocities zero) stays a fixed [`JointEndpoint::World`]
+/// anchor, preserving the historical fixed-target bit-exact path.
+fn world_joint_endpoint(
+    scene: &SceneGraph,
+    target: NodeId,
+    anchor: [f64; 3],
+    frame: [f64; 4],
+    platform: Option<&PlatformMotion>,
+) -> Result<JointEndpoint, GameplayError> {
+    let Some(motion) = platform else {
+        return Ok(JointEndpoint::world_with_frame(anchor, frame));
+    };
+    let velocity = motion
+        .anchor_velocity(scene, target, DVec3::from_array(anchor))?
+        .to_array();
+    let angular_velocity = motion.frame_angular_velocity(scene, target)?.to_array();
+    if velocity == [0.0; 3] && angular_velocity == [0.0; 3] {
+        return Ok(JointEndpoint::world_with_frame(anchor, frame));
+    }
+    Ok(JointEndpoint::moving_world_with_frame(
+        anchor,
+        frame,
+        velocity,
+        angular_velocity,
+    ))
 }
 
 /// World-space anchor point and frame of a non-dynamic target: the target's
@@ -550,7 +638,9 @@ fn endpoint_world_frame(
 ) -> Result<[f64; 4], GameplayError> {
     let identity = [0.0, 0.0, 0.0, 1.0];
     let (orientation, local_frame) = match endpoint {
-        JointEndpoint::World { frame, .. } => return Ok(frame),
+        JointEndpoint::World { frame, .. } | JointEndpoint::MovingWorld { frame, .. } => {
+            return Ok(frame);
+        }
         JointEndpoint::Static { .. } => return Err("unsupported static joint endpoint".into()),
         JointEndpoint::Dynamic {
             body, local_frame, ..

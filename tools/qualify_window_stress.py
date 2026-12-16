@@ -336,6 +336,8 @@ def summarize_run(run_dir, args):
             )
     photoreal_scale = float(report.get("photoreal_scale") or 1.0)
     bodycam_quality = report.get("bodycam_quality") or "full"
+    near_photoreal_fast = bool(report.get("photoreal_near_fast", False))
+    vegetation_reduced = bool(report.get("vegetation_reduced", False))
     present_fallback = present_requested not in ("auto", "default") and present_mode != present_requested
     transitions = workload.get("terrain_transitions", 0)
     if expected_scenario in ("terrain", "far-edit-race") and transitions < 2:
@@ -424,6 +426,7 @@ def summarize_run(run_dir, args):
         "full_publications": workload.get("full_publications"),
         "partial_publications": workload.get("partial_publications"),
         "far_refresh": far_refresh,
+        "terrain": workload.get("terrain"),
     }
     logs = {
         "terrain_prepared": [line for line in log.splitlines() if "terrain window prepared:" in line],
@@ -431,6 +434,9 @@ def summarize_run(run_dir, args):
         "far_build": [line for line in log.splitlines() if line.startswith("Voxy far LOD:")],
         "far_refresh": [line for line in log.splitlines() if "far LOD edit refresh" in line],
         "rebuild": [line for line in log.splitlines() if line.startswith("Voxy background rebuild:")],
+        "near_upload": [
+            line for line in log.splitlines() if "background rebuild near upload" in line
+        ],
         "errors": [line for line in log.splitlines() if "Error:" in line or "failed" in line.lower()],
     }
     return {
@@ -447,6 +453,8 @@ def summarize_run(run_dir, args):
         "display": display,
         "photoreal_scale": photoreal_scale,
         "bodycam_quality": bodycam_quality,
+        "near_photoreal_fast": near_photoreal_fast,
+        "vegetation_reduced": vegetation_reduced,
         "warmup_seconds": args["warmup"],
         "seconds": args["seconds"],
         "adapter": report.get("adapter"),
@@ -657,9 +665,42 @@ def aggregate_arm(runs):
             ],
             "stage_max_ms": (stages.get("far_refresh") or {}).get("max_ms"),
         }
+        terrain_runs = [run["workload"].get("terrain") or {} for run in arm_runs]
+        terrain_runs = [terrain for terrain in terrain_runs if terrain]
+        if terrain_runs:
+            terrain_sum = lambda key: sum(
+                terrain.get(key, 0) or 0 for terrain in terrain_runs
+            )
+            terrain_max = lambda key: max(
+                (terrain.get(key, 0) or 0 for terrain in terrain_runs), default=0
+            )
+            summary[arm]["terrain"] = {
+                "publications": terrain_sum("publications"),
+                "near_prepacked": terrain_sum("near_prepacked"),
+                "near_raw_fallbacks": terrain_sum("near_raw_fallbacks"),
+                "max_near_upload_ms": terrain_max("max_near_upload_ms"),
+                "max_near_upload_bytes": terrain_max("max_near_upload_bytes"),
+                "max_content_ms": terrain_max("max_content_ms"),
+                "max_far_upload_ms": terrain_max("max_far_upload_ms"),
+                "max_publish_ms": terrain_max("max_publish_ms"),
+                "worker_refresh_rounds": terrain_sum("worker_refresh_rounds"),
+                "main_derive_fallbacks": terrain_sum("main_derive_fallbacks"),
+                "max_main_derive_ms": terrain_max("max_main_derive_ms"),
+                "rebuild_prepacked": terrain_sum("rebuild_prepacked"),
+                "rebuild_batches": terrain_sum("rebuild_batches"),
+                "rebuild_upload_bytes": terrain_sum("rebuild_upload_bytes"),
+                "rebuild_deferred_batches": terrain_sum("rebuild_deferred_batches"),
+                "rebuild_full_fallbacks": terrain_sum("rebuild_full_fallbacks"),
+            }
         summary[arm]["bodycam"] = any(run.get("bodycam") for run in arm_runs)
         summary[arm]["photoreal_scale"] = arm_runs[0].get("photoreal_scale", 1.0)
         summary[arm]["bodycam_quality"] = arm_runs[0].get("bodycam_quality", "full")
+        summary[arm]["near_photoreal_fast"] = all(
+            run.get("near_photoreal_fast", False) for run in arm_runs
+        )
+        summary[arm]["vegetation_reduced"] = all(
+            run.get("vegetation_reduced", False) for run in arm_runs
+        )
         displays = [run.get("display") or {} for run in arm_runs]
         summary[arm]["display"] = displays[0] if displays and displays[0] else None
         present_modes = {run.get("present_mode", "unknown") for run in arm_runs}
@@ -862,7 +903,9 @@ def format_readme(summary, compare=None):
         data = summary.get("arms", {}).get(arm) or {}
         if data.get("bodycam"):
             quality_parts.append(
-                f"{arm}: scale {data.get('photoreal_scale', 1.0):g}, quality {data.get('bodycam_quality', 'full')}"
+                f"{arm}: scale {data.get('photoreal_scale', 1.0):g}, quality {data.get('bodycam_quality', 'full')}, "
+                f"near-LOD {'on' if data.get('near_photoreal_fast') else 'off'}, "
+                f"vegetation {'reduced' if data.get('vegetation_reduced') else 'full'}"
             )
     if quality_parts:
         lines.append("- Photoreal/bodycam quality: " + "; ".join(quality_parts))
@@ -1112,6 +1155,50 @@ def format_readme(summary, compare=None):
         else:
             lines.append(f"- **{arm}**: GPU timestamp queries unavailable")
     lines.append("")
+    terrain_arms = [
+        arm
+        for arm in summary.get("arm_order", [])
+        if (summary.get("arms", {}).get(arm) or {}).get("terrain")
+    ]
+    if terrain_arms:
+        lines.append("## Terrain publication / near upload")
+        lines.append("")
+        lines.append(
+            "Main-loop publication/near-upload counters (round 25): `near_prepacked` counts "
+            "publications using worker-packed near quads, `max_publish_ms` the foreground "
+            "publish span, `worker_refresh_rounds`/`main_derive_fallbacks` the source-change "
+            "retry path, and `rebuild_*` the worker-packed near-chunk update batches "
+            "(bounded chunks/bytes per frame; `full_fallbacks` = stale-layout atomic fallback)."
+        )
+        lines.append("")
+        lines.append(
+            "| arm | publications | near prepacked | near raw fallbacks | max near upload ms | max near bytes | max publish ms | max content ms | max far upload ms | worker refreshes | main derive fallbacks | max main derive ms | rebuild prepacked | rebuild batches | rebuild bytes | deferred | full fallbacks |"
+        )
+        lines.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for arm in terrain_arms:
+            terrain = summary["arms"][arm]["terrain"]
+            lines.append(
+                "| {arm} | {publications} | {near_prepacked} | {near_raw_fallbacks} | {max_near_upload_ms:.3f} | {max_near_upload_bytes} | {max_publish_ms:.3f} | {max_content_ms:.3f} | {max_far_upload_ms:.3f} | {worker_refresh_rounds} | {main_derive_fallbacks} | {max_main_derive_ms:.3f} | {rebuild_prepacked} | {rebuild_batches} | {rebuild_upload_bytes} | {rebuild_deferred_batches} | {rebuild_full_fallbacks} |".format(
+                    arm=arm,
+                    publications=terrain.get("publications", 0),
+                    near_prepacked=terrain.get("near_prepacked", 0),
+                    near_raw_fallbacks=terrain.get("near_raw_fallbacks", 0),
+                    max_near_upload_ms=float(terrain.get("max_near_upload_ms", 0) or 0),
+                    max_near_upload_bytes=terrain.get("max_near_upload_bytes", 0),
+                    max_publish_ms=float(terrain.get("max_publish_ms", 0) or 0),
+                    max_content_ms=float(terrain.get("max_content_ms", 0) or 0),
+                    max_far_upload_ms=float(terrain.get("max_far_upload_ms", 0) or 0),
+                    worker_refresh_rounds=terrain.get("worker_refresh_rounds", 0),
+                    main_derive_fallbacks=terrain.get("main_derive_fallbacks", 0),
+                    max_main_derive_ms=float(terrain.get("max_main_derive_ms", 0) or 0),
+                    rebuild_prepacked=terrain.get("rebuild_prepacked", 0),
+                    rebuild_batches=terrain.get("rebuild_batches", 0),
+                    rebuild_upload_bytes=terrain.get("rebuild_upload_bytes", 0),
+                    rebuild_deferred_batches=terrain.get("rebuild_deferred_batches", 0),
+                    rebuild_full_fallbacks=terrain.get("rebuild_full_fallbacks", 0),
+                )
+            )
+        lines.append("")
     lines.append("## Notes / limitations")
     lines.append("")
     lines.append("- Windowed run requires a real desktop window and physical GPU; headless CI cannot run this tool. Use `cargo test --locked -p voxy_render --lib metal_offscreen_...` for offscreen far/bodycam GPU checks.")
@@ -1134,7 +1221,7 @@ def format_readme(summary, compare=None):
             and float((summary["arms"].get(arm) or {}).get("photoreal_scale", 1.0)) < 1.0
         ]
         if scaled_arms:
-            lines.append("- Scaled photoreal arms render the HDR scene target at the listed fraction of the 1920x1080 output (0.75 = 1440x810, 0.5 = 960x540) and let the bodycam post linear sampler upscale to full output; LCD/default rendering and full-quality output are unchanged. Presets: `high`=0.85/full far detail, `balanced`=0.75+far-detail LOD, `performance`=0.5+far-detail LOD.")
+            lines.append("- Scaled photoreal arms render the HDR scene target at the listed fraction of the 1920x1080 output (0.75 = 1440x810, 0.5 = 960x540) and let the bodycam post linear sampler upscale to full output; LCD/default rendering and full-quality output are unchanged. Presets: `full`=1.0/full near+far+vegetation, `high`=0.85/full near+far+veg, `balanced`=0.75+near-PBR LOD+far-detail LOD+full vegetation, `performance`=0.5+near-PBR LOD+far-detail LOD+reduced vegetation (every other active plant instance).")
     if summary.get("profile_scenario") == "far-edit":
         lines.append("- In far-edit arms `far-sync` produces fewer presented intervals because every edit burst stalls frames; compare p99/max and long-stall counts/FPS rather than raw >8.33 ms miss totals alone.")
     fallback_arms = [

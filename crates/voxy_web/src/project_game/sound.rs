@@ -1,4 +1,7 @@
 //! Mix exactly one stereo block per simulated tick. The browser owns playback.
+//! Fixed 1/60 s steps feed elapsed-time Doppler (`synchronize_at`) and scene
+//! audio extraction also applies authored voxel-cell occlusion when a voxel
+//! world is present, matching editor/native/portable.
 use super::error;
 use voxy_assets::{AssetLocations, ResourcePackage};
 use voxy_gameplay::{SceneAudioRuntime, SceneClips, extract_scene_audio, load_scene_clips};

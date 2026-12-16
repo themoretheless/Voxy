@@ -2,17 +2,20 @@
 import json
 import math
 from pathlib import Path
+import struct
 import tempfile
 import unittest
 
 if __package__:
     from .benchmark_presentation import repeated
     from .benchmark_desktop import assess, caret_tape, verify_caret
-    from .qualify_desktop import FRAMES, display_result, verify_intervals, within_frame_budget
+    from .qualify_desktop import (
+        FRAMES, display_result, verify_audio_rms, verify_intervals, within_frame_budget)
 else:
     from benchmark_presentation import repeated
     from benchmark_desktop import assess, caret_tape, verify_caret
-    from qualify_desktop import FRAMES, display_result, verify_intervals, within_frame_budget
+    from qualify_desktop import (
+        FRAMES, display_result, verify_audio_rms, verify_intervals, within_frame_budget)
 
 
 class FrameBudget(unittest.TestCase):
@@ -165,6 +168,35 @@ class FrameBudget(unittest.TestCase):
             for change in (dict(device_type="Cpu"), dict(measured_retries=1),
                            {metric: dict(mean=7, p99=8.331)}):
                 self.assertFalse(within_frame_budget({**self.data, **change}, metric))
+
+    def test_portable_audio_rms_must_match_native_doppler_report(self):
+        rms = 0.0123456789
+        bits = struct.unpack("<Q", struct.pack("<d", rms))[0]
+
+        def write_slot(value):
+            return b"VOXYSAV1" + bytes(32) + json.dumps(value).encode()
+
+        with tempfile.TemporaryDirectory() as folder:
+            slot = Path(folder) / "portable.slot"
+            slot.write_bytes(write_slot({"rms": bits}))
+            self.assertEqual(verify_audio_rms({"audioRms": rms}, slot), rms)
+            # Non-Doppler portable playback used to fail later as a slot diff
+            # ["audio", "rms"]; it is now rejected explicitly at the RMS boundary.
+            with self.assertRaisesRegex(ValueError, "audio RMS mismatch"):
+                verify_audio_rms({"audioRms": rms + 1e-4}, slot)
+            for bad in (None, math.nan, math.inf, -1, "0.01"):
+                with self.assertRaises(ValueError):
+                    verify_audio_rms({"audioRms": bad}, slot)
+            for bad_bits in (None, -1, 1 << 64, "123"):
+                slot.write_bytes(write_slot({"rms": bad_bits}))
+                with self.assertRaises(ValueError):
+                    verify_audio_rms({"audioRms": rms}, slot)
+            slot.write_bytes(b"VOXYSAV1" + bytes(32) + b"{}")
+            with self.assertRaises(ValueError):
+                verify_audio_rms({"audioRms": rms}, slot)
+            slot.write_bytes(b"not a slot")
+            with self.assertRaises(ValueError):
+                verify_audio_rms({"audioRms": rms}, slot)
 
 
 if __name__ == "__main__":

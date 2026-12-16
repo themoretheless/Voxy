@@ -1,0 +1,324 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "camera",
+      "parent": null,
+      "name": "Camera",
+      "active": true,
+      "translation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "editor.camera.v1": {
+          "legacy": false,
+          "perspective": true,
+          "target": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "distance": 6.5,
+          "yaw": 0.0,
+          "pitch": 0.0
+        }
+      }
+    },
+    {
+      "id": "floor",
+      "parent": null,
+      "name": "Floor",
+      "active": true,
+      "translation": [
+        0.0,
+        -0.1,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            6.0,
+            0.1,
+            2.0
+          ]
+        },
+        "game.collision-layers.v1": {
+          "membership": 1,
+          "mask": 2
+        }
+      }
+    },
+    {
+      "id": "player",
+      "parent": null,
+      "name": "Player",
+      "active": true,
+      "translation": [
+        -4.0,
+        0.4,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.character.v1": {
+          "half_extents": [
+            0.25,
+            0.4,
+            0.25
+          ],
+          "speed": 3.0,
+          "gravity": -14.0,
+          "jump_speed": 5.0
+        },
+        "game.collision-layers.v1": {
+          "membership": 2,
+          "mask": 5
+        }
+      }
+    },
+    {
+      "id": "walk-fade-trigger",
+      "parent": null,
+      "name": "walk-fade-trigger",
+      "active": true,
+      "translation": [
+        -2.5,
+        0.2,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box-trigger.v1": {
+          "half_extents": [
+            0.7,
+            0.6,
+            0.6
+          ]
+        },
+        "game.trigger-decal-3d.v1": {
+          "decal": {
+            "size": [
+              0.65,
+              0.65
+            ],
+            "color": [
+              0.25,
+              0.5,
+              1.0,
+              1.0
+            ],
+            "lifetime": 0.5,
+            "fade": true
+          },
+          "despawn_on_exit": true
+        },
+        "game.collision-layers.v1": {
+          "membership": 4,
+          "mask": 2
+        }
+      }
+    },
+    {
+      "id": "walk-textured-trigger",
+      "parent": null,
+      "name": "walk-textured-trigger",
+      "active": true,
+      "translation": [
+        -2.5,
+        0.9,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box-trigger.v1": {
+          "half_extents": [
+            0.7,
+            0.6,
+            0.6
+          ]
+        },
+        "game.trigger-decal-3d.v1": {
+          "decal": {
+            "size": [
+              0.65,
+              0.65
+            ],
+            "color": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "lifetime": 10.0,
+            "fade": true,
+            "texture": "decal-trigger"
+          },
+          "despawn_on_exit": true
+        },
+        "game.collision-layers.v1": {
+          "membership": 4,
+          "mask": 2
+        }
+      }
+    },
+    {
+      "id": "walk-untextured-trigger",
+      "parent": null,
+      "name": "walk-untextured-trigger",
+      "active": true,
+      "translation": [
+        0.0,
+        0.5,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box-trigger.v1": {
+          "half_extents": [
+            0.7,
+            0.6,
+            0.6
+          ]
+        },
+        "game.trigger-decal-3d.v1": {
+          "decal": {
+            "size": [
+              0.9,
+              0.9
+            ],
+            "color": [
+              1.0,
+              1.0,
+              0.0,
+              1.0
+            ],
+            "lifetime": 10.0,
+            "fade": true
+          },
+          "despawn_on_exit": true
+        },
+        "game.collision-layers.v1": {
+          "membership": 4,
+          "mask": 2
+        }
+      }
+    },
+    {
+      "id": "walk-keep-trigger",
+      "parent": null,
+      "name": "walk-keep-trigger",
+      "active": true,
+      "translation": [
+        2.5,
+        0.5,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box-trigger.v1": {
+          "half_extents": [
+            0.7,
+            0.6,
+            0.6
+          ]
+        },
+        "game.trigger-decal-3d.v1": {
+          "decal": {
+            "size": [
+              0.9,
+              0.9
+            ],
+            "color": [
+              1.0,
+              1.0,
+              1.0,
+              1.0
+            ],
+            "lifetime": 10.0,
+            "fade": false,
+            "texture": "decal-soot"
+          },
+          "despawn_on_exit": false
+        },
+        "game.collision-layers.v1": {
+          "membership": 4,
+          "mask": 2
+        }
+      }
+    }
+  ]
+}

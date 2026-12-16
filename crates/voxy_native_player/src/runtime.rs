@@ -1376,6 +1376,173 @@ mod tests {
         assert!(runtime.audio_samples > 0);
     }
 
+    fn advance_source_toward_listener(runtime: &mut StandaloneRuntime) -> NodeId {
+        let owner = runtime
+            .project
+            .loaded
+            .graph
+            .components::<voxy_gameplay::AudioSource>()
+            .next()
+            .map(|(owner, _)| owner)
+            .expect("reference audio source");
+        let snapshot = extract_scene_audio(&runtime.project.loaded.graph, 128).unwrap();
+        let listener = Vec3::from_array(snapshot.listener.expect("listener").position);
+        let source = snapshot
+            .sources
+            .iter()
+            .find(|source| source.owner == owner)
+            .expect("audio source snapshot");
+        let position = Vec3::from_array(source.position);
+        let direction = (listener - position).normalize();
+        let mut local = runtime.project.loaded.graph.local(owner).unwrap();
+        local.translation += direction * 0.5;
+        runtime
+            .project
+            .loaded
+            .graph
+            .set_local(owner, local)
+            .unwrap();
+        runtime
+            .advance(FIXED_DT, Vec2::new(960.0, 540.0), None)
+            .unwrap();
+        owner
+    }
+
+    #[test]
+    fn audio_doppler_checkpoint_continuation_matches_uninterrupted() {
+        let target =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/reference-3d-action");
+        let registry = crate::loader::build_player_registry().unwrap();
+        let project = LoadedPlayerProject::open(&target, &registry).unwrap();
+        let mut original = StandaloneRuntime::start(registry.clone(), project, true).unwrap();
+        original
+            .advance(FIXED_DT, Vec2::new(960.0, 540.0), None)
+            .unwrap();
+        for _ in 0..3 {
+            let owner = advance_source_toward_listener(&mut original);
+            assert!(
+                original.audio_runtime.source_doppler_pitch(owner).unwrap() > 1.0,
+                "approaching source must raise native Doppler pitch"
+            );
+        }
+        let owner = original
+            .project
+            .loaded
+            .graph
+            .components::<voxy_gameplay::AudioSource>()
+            .next()
+            .unwrap()
+            .0;
+        let saved_pitch = original.audio_runtime.source_doppler_pitch(owner).unwrap();
+        let saved_rms = original.audio_rms;
+        let saved_samples = original.audio_samples;
+        let bytes = original.save_bytes().unwrap();
+        let restored_project = LoadedPlayerProject::open(&target, &registry).unwrap();
+        let mut restored =
+            StandaloneRuntime::load_bytes(&bytes, restored_project, registry.clone()).unwrap();
+        let restored_owner = restored
+            .project
+            .loaded
+            .graph
+            .components::<voxy_gameplay::AudioSource>()
+            .next()
+            .unwrap()
+            .0;
+        assert_eq!(
+            restored.audio_runtime.source_doppler_pitch(restored_owner),
+            Some(saved_pitch)
+        );
+        assert_eq!(restored.audio_rms.to_bits(), saved_rms.to_bits());
+        assert_eq!(restored.audio_samples, saved_samples);
+        for step in 0..5 {
+            let a_owner = advance_source_toward_listener(&mut original);
+            let b_owner = advance_source_toward_listener(&mut restored);
+            let a = original
+                .audio_runtime
+                .source_doppler_pitch(a_owner)
+                .unwrap();
+            let b = restored
+                .audio_runtime
+                .source_doppler_pitch(b_owner)
+                .unwrap();
+            assert_eq!(a.to_bits(), b.to_bits(), "native continuation pitch {step}");
+            assert_eq!(
+                original.audio_rms.to_bits(),
+                restored.audio_rms.to_bits(),
+                "native continuation RMS {step}"
+            );
+            assert_eq!(original.audio_samples, restored.audio_samples);
+            assert_eq!(
+                original.audio_runtime.source_time(a_owner),
+                restored.audio_runtime.source_time(b_owner)
+            );
+        }
+        assert_eq!(
+            original.save_bytes().unwrap(),
+            restored.save_bytes().unwrap()
+        );
+    }
+
+    #[test]
+    fn audio_voxel_occlusion_host_wiring_uses_scene_voxel_world() {
+        let target = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/reference-voxel-destruction");
+        let registry = crate::loader::build_player_registry().unwrap();
+        let project = LoadedPlayerProject::open(&target, &registry).unwrap();
+        let mut runtime = StandaloneRuntime::start(registry, project, false).unwrap();
+        let owner = runtime
+            .project
+            .loaded
+            .graph
+            .components::<voxy_gameplay::AudioSource>()
+            .next()
+            .map(|(owner, _)| owner)
+            .expect("reference audio source");
+        let snapshot = extract_scene_audio(&runtime.project.loaded.graph, 128).unwrap();
+        let expected = snapshot
+            .sources
+            .iter()
+            .find(|source| source.owner == owner)
+            .unwrap()
+            .occlusion_gain;
+        let occlusion = runtime.audio_runtime.source_occlusion(owner).unwrap();
+        assert_eq!(occlusion.to_bits(), expected.to_bits());
+        assert!(
+            occlusion < 0.5,
+            "voxel wall occlusion must apply in the native host: {occlusion}"
+        );
+        assert!(runtime.audio_runtime.source_lowpass(owner).is_some());
+        let voxel_nodes: Vec<_> = runtime
+            .project
+            .loaded
+            .graph
+            .components::<voxy_gameplay::VoxelCell>()
+            .map(|(node, _)| node)
+            .collect();
+        for node in voxel_nodes {
+            runtime
+                .project
+                .loaded
+                .graph
+                .remove_component::<voxy_gameplay::VoxelCell>(node)
+                .unwrap();
+        }
+        let static_only = extract_scene_audio(&runtime.project.loaded.graph, 128)
+            .unwrap()
+            .sources
+            .into_iter()
+            .find(|source| source.owner == owner)
+            .unwrap()
+            .occlusion_gain;
+        println!(
+            "NATIVE VOXEL OCCLUSION combined={occlusion} static_only={static_only} voxel_expected={expected}"
+        );
+        assert!(
+            static_only > occlusion,
+            "voxel DDA must contribute beyond scene-static occlusion: combined={occlusion} static={static_only}"
+        );
+    }
+
     fn inject_text_field(
         runtime: &mut StandaloneRuntime,
         text: &str,

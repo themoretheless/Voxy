@@ -11,7 +11,7 @@ decals. Usage:
   target/debug/voxy_editor --build-project \
     docs/engine-status-2026-12-12/vmodel/decals/project \
     docs/engine-status-2026-12-12/vmodel/decals/browser-decals.vpak
-  for name in exit over-budget byte-budget; do
+  for name in exit over-budget byte-budget walk; do
     rm -f "docs/engine-status-2026-12-12/vmodel/decals/browser-decals-${name}.vpak"
     target/debug/voxy_editor --build-project \
       "docs/engine-status-2026-12-12/vmodel/decals/browser-decals-${name}-project" \
@@ -322,10 +322,108 @@ def write_budget_projects() -> None:
     )
 
 
+def write_walk_project() -> None:
+    """Character walks through three trigger stations; exit despawns via movement."""
+    directory = DECALS / "browser-decals-walk-project"
+    textures = directory / "textures"
+    textures.mkdir(parents=True, exist_ok=True)
+    write_png(textures / "soot.png", 8, 8, solid((255, 0, 255, 255)))
+    write_png(textures / "trigger.png", 8, 8, solid((0, 255, 255, 255)))
+    assets = [
+        {"asset": "decal-trigger", "source": "textures/trigger.png"},
+        {"asset": "decal-soot", "source": "textures/soot.png"},
+    ]
+
+    # Layers: floor layer 1, actor layer 2, trigger layer 4. Triggers see only
+    # the actor; the actor walks on the floor; the floor cannot enter triggers.
+    floor_layers = {"membership": 1, "mask": 2}
+    actor_layers = {"membership": 2, "mask": 5}
+    trigger_layers = {"membership": 4, "mask": 2}
+
+    def walk_trigger(identifier: str, x: float, y: float, decal_component: dict,
+                     despawn: bool) -> dict:
+        return {
+            "id": identifier,
+            "parent": None,
+            "name": identifier,
+            "active": True,
+            "translation": [x, y, 0.0],
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+            "scale": [1.0, 1.0, 1.0],
+            "components": {
+                "game.box-trigger.v1": {"half_extents": [0.7, 0.6, 0.6]},
+                "game.trigger-decal-3d.v1": {
+                    "decal": decal_component,
+                    "despawn_on_exit": despawn,
+                },
+                "game.collision-layers.v1": trigger_layers,
+            },
+        }
+
+    objects = [
+        camera_object(),
+        {
+            "id": "floor",
+            "parent": None,
+            "name": "Floor",
+            "active": True,
+            "translation": [0.0, -0.1, 0.0],
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+            "scale": [1.0, 1.0, 1.0],
+            "components": {
+                "game.box.v1": {"half_extents": [6.0, 0.1, 2.0]},
+                "game.collision-layers.v1": floor_layers,
+            },
+        },
+        {
+            "id": "player",
+            "parent": None,
+            "name": "Player",
+            "active": True,
+            "translation": [-4.0, 0.4, 0.0],
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+            "scale": [1.0, 1.0, 1.0],
+            "components": {
+                "game.character.v1": {
+                    "half_extents": [0.25, 0.4, 0.25],
+                    "speed": 3.0,
+                    "gravity": -14.0,
+                    "jump_speed": 5.0,
+                },
+                "game.collision-layers.v1": actor_layers,
+            },
+        },
+        # First station: two triggers at the same X, separated in Y; the blue
+        # untextured decal expires while the player pauses inside, then both
+        # exit-remove when the player walks on.
+        walk_trigger("walk-fade-trigger", -2.5, 0.2, {
+            "size": [0.65, 0.65], "color": [0.25, 0.5, 1.0, 1.0],
+            "lifetime": 0.5, "fade": True,
+        }, True),
+        walk_trigger("walk-textured-trigger", -2.5, 0.9, {
+            "size": [0.65, 0.65], "color": [1.0, 1.0, 1.0, 1.0],
+            "lifetime": 10.0, "fade": True, "texture": "decal-trigger",
+        }, True),
+        # Second station: untextured yellow exit decal.
+        walk_trigger("walk-untextured-trigger", 0.0, 0.5, {
+            "size": [0.9, 0.9], "color": [1.0, 1.0, 0.0, 1.0],
+            "lifetime": 10.0, "fade": True,
+        }, True),
+        # Third station: despawn_on_exit=false keeps the magenta decal after the
+        # player has walked out.
+        walk_trigger("walk-keep-trigger", 2.5, 0.5, {
+            "size": [0.9, 0.9], "color": [1.0, 1.0, 1.0, 1.0],
+            "lifetime": 10.0, "fade": False, "texture": "decal-soot",
+        }, False),
+    ]
+    write_project(directory, "Browser Decal Walk", assets, objects)
+
+
 def main() -> None:
     write_basic_project()
     write_exit_project()
     write_budget_projects()
+    write_walk_project()
 
 
 if __name__ == "__main__":

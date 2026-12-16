@@ -1,0 +1,29 @@
+    Blocking waiting for file lock on build directory
+   Compiling voxy_render v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 48.55s
+     Running unittests src/lib.rs (target/debug/deps/voxy_render-a6c093ac0df634b6)
+
+running 1 test
+far photoreal bodycam 64x64: far_lit=1404 near_lit=264 both_far=1224 both_near=264
+far photoreal wet/dry 64x64: differing_pixels=1404
+far photoreal fast/full 64x64: fast_lit=1404 diff_pixels=1319 mean_abs_delta=0.03687 full_center=(0.8613281, 0.91308594, 0.99853516) fast_center=(0.84716797, 0.89990234, 0.98583984)
+bodycam quality high 0.85/full 1.0-vs 64x64: lit=2616 diff_pixels=536 mean_abs_delta=3.274 psnr_db=25.14
+bodycam quality scale 0.75/full 1.0-vs 64x64: lit=2630 diff_pixels=607 mean_abs_delta=3.944 psnr_db=24.04
+bodycam quality scale 0.5/full 1.0-vs 64x64: lit=2657 diff_pixels=761 mean_abs_delta=6.535 psnr_db=19.94
+bodycam quality near-LOD 1.0/full-far 1.0-vs 64x64: lit=2619 diff_pixels=4 mean_abs_delta=0.063 psnr_db=55.36
+bodycam quality balanced 0.75+near/far-LOD 1.0-vs 64x64: lit=2630 diff_pixels=692 mean_abs_delta=4.136 psnr_db=23.95
+bodycam quality performance 0.5+near/far-LOD 1.0-vs 64x64: lit=2656 diff_pixels=819 mean_abs_delta=6.650 psnr_db=19.87
+far photoreal bodycam 1920x1080: far_lit=438482 near_lit=78320 both_far=382554 both_near=78320
+far photoreal wet/dry 1920x1080: differing_pixels=438482
+far photoreal fast/full 1920x1080: fast_lit=438482 diff_pixels=406734 mean_abs_delta=0.02244 full_center=(0.76171875, 0.8129883, 0.8959961) fast_center=(0.8144531, 0.8671875, 0.9526367)
+bodycam quality high 0.85/full 1.0-vs 1920x1080: lit=1198430 diff_pixels=16834 mean_abs_delta=0.240 psnr_db=39.32
+bodycam quality scale 0.75/full 1.0-vs 1920x1080: lit=1198660 diff_pixels=17974 mean_abs_delta=0.277 psnr_db=37.98
+bodycam quality scale 0.5/full 1.0-vs 1920x1080: lit=1199333 diff_pixels=22601 mean_abs_delta=0.408 psnr_db=34.13
+bodycam quality near-LOD 1.0/full-far 1.0-vs 1920x1080: lit=1198217 diff_pixels=207 mean_abs_delta=0.026 psnr_db=59.58
+bodycam quality balanced 0.75+near/far-LOD 1.0-vs 1920x1080: lit=1198667 diff_pixels=92717 mean_abs_delta=0.669 psnr_db=37.22
+bodycam quality performance 0.5+near/far-LOD 1.0-vs 1920x1080: lit=1199337 diff_pixels=92728 mean_abs_delta=0.761 psnr_db=33.81
+bodycam near-shader offscreen cost 1920x1080: full=0.904 ms/iter near-LOD=0.417 ms/iter speedup=2.17x
+test renderer::far_lod::tests::bodycam_photoreal_tests::metal_offscreen_bodycam_photoreal_pass_draws_far_and_near_occludes_handoff ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 493 filtered out; finished in 3.78s
+

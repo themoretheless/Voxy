@@ -704,9 +704,10 @@ fn mesh_joint_moving_platform_follows_oriented_pose_without_legacy_fallback()
 -> Result<(), Box<dyn std::error::Error>> {
     // A hinge with limits/motor on a moving kinematic platform: the oriented
     // joint scene is not legacy-representable, so a moving-support tick runs
-    // the oriented joint+mesh solver with a fixed world anchor at the
-    // platform's current pose (follows position; does not inherit platform
-    // velocity), keeping hinge limits/motor and mesh contacts active.
+    // the oriented joint+mesh solver with a moving world anchor carrying the
+    // platform anchor velocity and frame angular velocity (position and
+    // velocity follow continuously), keeping hinge limits/motor and mesh
+    // contacts active.
     let mut scene = SceneGraph::new(4);
     let _floor = flat_mesh(&mut scene, [0.0; 3], Quat::IDENTITY, 10.0);
     let platform = scene
@@ -795,18 +796,17 @@ fn mesh_joint_moving_platform_follows_oriented_pose_without_legacy_fallback()
         twist > 0.1 && twist <= 0.55,
         "hinge motor/limit must stay active on moving-support ticks: twist={twist}"
     );
-    // Position follows the platform pose plus the rotated arm, without the
-    // extra per-tick platform-velocity drift a legacy velocity-carrying tick
-    // would add: the anchor moves with the platform, the body is projected onto
-    // it each tick.
+    // Position follows the platform pose plus the rotated arm, and the owner
+    // inherits the moving anchor's velocity (platform x velocity plus the
+    // rotational arm rate) through the oriented joint velocity constraint.
     let expected_center_x = f64::from(last_dx) + 0.5 * twist.sin();
     assert!(
         (center[0] - expected_center_x).abs() < 0.12,
-        "oriented joint tick must not inherit platform velocity: center={center:?} expected_x={expected_center_x} velocity={velocity:?}"
+        "oriented joint tick should track the moved pivot plus rotated arm: center={center:?} expected_x={expected_center_x} velocity={velocity:?}"
     );
     assert!(
-        velocity[0].abs() < 0.6,
-        "oriented joint tick must not carry the platform velocity: velocity={velocity:?}"
+        velocity[0] > 0.35 && velocity[0] < 1.3,
+        "oriented joint tick should inherit the platform velocity: velocity={velocity:?}"
     );
     let arm = ((center[0] - pivot_world[0]).powi(2)
         + (center[1] - pivot_world[1]).powi(2)
@@ -1761,8 +1761,8 @@ fn mesh_joint_moving_platform_does_not_degrade_oriented_state_and_keeps_legacy_s
         "welded owner follows the platform pose",
     );
     assert!(
-        velocity[0].abs() < 0.15,
-        "oriented moving tick must not inherit the platform velocity: velocity={velocity:?}"
+        (velocity[0] - 0.6).abs() < 0.15,
+        "oriented moving tick must inherit the platform velocity: velocity={velocity:?}"
     );
     let (bystander_center, bystander_velocity, _) = physics.body_state(bystander).unwrap();
     let (_, bystander_orientation) = physics.angular_state(bystander).unwrap();
@@ -1874,5 +1874,93 @@ fn mesh_joint_moving_platform_does_not_degrade_oriented_state_and_keeps_legacy_s
         velocity[0].abs() < 0.1,
         "stationary oriented tick must not inherit the platform velocity: velocity={velocity:?}"
     );
+    Ok(())
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn mesh_moving_platform_oriented_capsule_hinge_inherits_velocity_and_tracks_pivot()
+-> Result<(), Box<dyn std::error::Error>> {
+    // A tilted capsule hinged at its centre to a moving kinematic platform in
+    // a mesh scene: the oriented joint+mesh path carries the platform anchor
+    // velocity into the hinge, so the capsule tracks the moving pivot and
+    // inherits the platform velocity without falling through the mesh floor.
+    let mut scene = SceneGraph::new(4);
+    let _floor = flat_mesh(&mut scene, [0.0; 3], Quat::IDENTITY, 10.0);
+    let platform = scene
+        .spawn(None, body_transform_3d([0.0, 2.0, 0.0]))
+        .unwrap();
+    scene
+        .insert_component(
+            platform,
+            crate::BoxCollider {
+                half_extents: [0.5, 0.25, 0.5],
+            },
+        )
+        .unwrap();
+    scene
+        .insert_component(
+            platform,
+            crate::KinematicBody {
+                velocity_m_s: [0.6, 0.0, 0.0],
+            },
+        )
+        .unwrap();
+    let owner = capsule_at(
+        &mut scene,
+        [0.0, 1.2, 0.0],
+        axis_angle([1.0, 0.0, 0.0], 0.35),
+        0.25,
+        0.4,
+        1.0,
+        0.6,
+    );
+    scene.insert_component(
+        owner,
+        hinge(
+            ObjectId("platform".into()),
+            [0.0, -0.8, 0.0],
+            [0.0; 3],
+            [0.0, 0.0, 1.0],
+            -0.4,
+            0.4,
+            0.0,
+            0.0,
+        ),
+    )?;
+    let resolve = |id: &ObjectId| (id.0 == "platform").then_some(platform);
+    let mut physics = Scene3dPhysics::build_with_joints(&scene, 6, resolve)?;
+    assert!(physics.use_oriented_step());
+    assert!(physics.mesh_available());
+    let dt = 1.0 / 60.0;
+    let mut last_dx = 0.0_f32;
+    for _ in 0..90 {
+        let motion = crate::step_kinematic_bodies(&mut scene, None, dt)?;
+        assert!(physics.has_moving_support(&scene, Some(&motion))?);
+        assert!(!physics.legacy_safe_for_moving_support(&scene)?);
+        physics.step_with_platform(&mut scene, [0.0, -9.81, 0.0], dt, 12, Some(&motion))?;
+        last_dx = scene.local(platform)?.translation.x;
+    }
+    physics.validate_scene_positions(&scene)?;
+    let (center, velocity, _) = physics.capsule_state(owner).unwrap();
+    let (_, orientation) = physics.angular_state(owner).unwrap();
+    let pivot = anchor_world(center, orientation, [0.0; 3]);
+    assert_vec_close(
+        pivot,
+        [f64::from(last_dx), 1.2, 0.0],
+        0.06,
+        "capsule hinge pivot tracks moving platform",
+    );
+    assert!(
+        (velocity[0] - 0.6).abs() < 0.2,
+        "hinged capsule inherits platform velocity: {velocity:?}"
+    );
+    assert!(
+        center[1] > 0.7,
+        "capsule should stay above the mesh floor: {center:?}"
+    );
+    let identify = |node: NodeId| (node == owner).then(|| ObjectId("capsule".into()));
+    // Joint + mesh + moving platform keeps the v9 joint+mesh layout.
+    assert_eq!(checkpoint_version(&physics.checkpoint(identify)?), 9);
     Ok(())
 }

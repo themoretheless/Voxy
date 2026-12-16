@@ -499,6 +499,37 @@ mod tests {
                 .component::<Decal3D>(restored_runtime)
                 .is_err()
         );
+        // Saving after the trigger-exit despawn must not resurrect the runtime
+        // decal node or its trigger binding on the next restore.
+        let after_exit_bytes = reloaded.save_bytes()?;
+        let mut after_exit = reloaded.reloaded_slot_bytes(&after_exit_bytes)?;
+        assert!(
+            after_exit
+                .project
+                .loaded
+                .resolve(&ObjectId("runtime-decal-000000".into()))
+                .is_none(),
+            "despawned runtime decal resurrected on restore"
+        );
+        let after_exit_owner = after_exit
+            .project
+            .loaded
+            .resolve(&decal_id)
+            .ok_or("missing post-exit decal owner")?;
+        let after_exit_trigger = after_exit
+            .project
+            .loaded
+            .resolve(&trigger_id)
+            .ok_or("missing post-exit trigger owner")?;
+        assert_eq!(after_exit.decals.len(), 1);
+        assert_eq!(after_exit.decals.remaining(after_exit_owner), Some(1.5));
+        assert_eq!(
+            after_exit
+                .decals
+                .remove_triggered(&mut after_exit.project.loaded.graph, after_exit_trigger)?,
+            0,
+            "trigger binding resurrected after exit despawn"
+        );
         let mut legacy_value = serde_json::to_value(Slot::decode(&bytes)?)?;
         legacy_value.as_object_mut().unwrap().remove("decals");
         let legacy_bytes = serde_json::from_value::<Slot>(legacy_value)?.encode()?;
@@ -553,6 +584,65 @@ mod tests {
         assert_eq!(suppressed.decals.remaining(decal_owner), None);
         assert_eq!(suppressed.decals.remaining(suppressed_runtime_owner), None);
         let suppressed_bytes = suppressed.save_bytes()?;
+        // The checkpoint itself preserves both suppressed entries; a normal
+        // restore (with `decals`) keeps them suppressed and still honours a
+        // later trigger exit for the runtime decal.
+        let suppressed_slot = serde_json::to_value(Slot::decode(&suppressed_bytes)?)?;
+        assert!(
+            suppressed_slot["decals"]["entries"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            suppressed_slot["decals"]["suppressed"]
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        let mut suppressed_reloaded = suppressed.reloaded_slot_bytes(&suppressed_bytes)?;
+        let suppressed_reloaded_owner = suppressed_reloaded
+            .project
+            .loaded
+            .resolve(&decal_id)
+            .ok_or("missing restored suppressed decal owner")?;
+        let suppressed_reloaded_trigger = suppressed_reloaded
+            .project
+            .loaded
+            .resolve(&trigger_id)
+            .ok_or("missing restored suppressed trigger owner")?;
+        let suppressed_reloaded_runtime = suppressed_reloaded
+            .project
+            .loaded
+            .resolve(&ObjectId("runtime-decal-000000".into()))
+            .ok_or("missing restored suppressed runtime decal")?;
+        assert_eq!(
+            suppressed_reloaded
+                .decals
+                .remaining(suppressed_reloaded_owner),
+            None
+        );
+        assert_eq!(
+            suppressed_reloaded
+                .decals
+                .remaining(suppressed_reloaded_runtime),
+            None
+        );
+        assert_eq!(
+            suppressed_reloaded.decals.remove_triggered(
+                &mut suppressed_reloaded.project.loaded.graph,
+                suppressed_reloaded_trigger,
+            )?,
+            1
+        );
+        assert!(
+            suppressed_reloaded
+                .project
+                .loaded
+                .resolve(&ObjectId("runtime-decal-000000".into()))
+                .is_none()
+        );
         let mut suppressed_value = serde_json::to_value(Slot::decode(&suppressed_bytes)?)?;
         suppressed_value.as_object_mut().unwrap().remove("decals");
         let suppressed_legacy_bytes = serde_json::from_value::<Slot>(suppressed_value)?.encode()?;

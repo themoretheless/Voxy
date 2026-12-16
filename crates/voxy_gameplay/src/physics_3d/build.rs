@@ -8,13 +8,21 @@
 //! assembly orientation: part offsets and per-axis scales are applied in the
 //! root frame and then rotated into the world. Historical box-only parts share
 //! the root rotation and become oriented part boxes; extended parts (capsules
-//! or non-identity local rotations, requiring uniform root scale) become core
-//! oriented composite parts with their own local orientation, and the whole
-//! extended composite is kept as a core composite body rather than part boxes.
+//! or non-identity local rotations) become core oriented composite parts with
+//! their own local orientation, and the whole extended composite is kept as a
+//! core composite body rather than part boxes. Root scale acts componentwise on
+//! each part's local dimensions before its local rotation: box centres scale by
+//! the root scale and box half extents by the per-axis root scale; capsule
+//! axis half-length scales with the root scale along its local `+Y` axis, and
+//! its radius scales with the root scale on the perpendicular axes, which must
+//! be equal (`x` and `z` scale; an unequal perpendicular scale would make the
+//! circular cross-section elliptical and is rejected). See
+//! `composite_scene_parts` for the exact formulas.
 //! Static composites are placed by their world transform (translation, rotation
 //! and orthogonal positive scale): identity box parts become oriented static
-//! boxes; extended static parts become static core composites (uniform root
-//! scale required). The legacy mixed solver still
+//! boxes; extended static parts become static core composites with the same
+//! per-part scaling rules and are exact in oriented/mesh/joint paths. The legacy
+//! mixed solver still
 //! receives axis-aligned views: axis-aligned boxes and vertical capsules keep
 //! their exact geometry, while a rotated box is represented by its enclosing
 //! world AABB and a tilted capsule by a conservative vertical bounding capsule
@@ -177,10 +185,12 @@ pub(super) fn collect_spheres(
 /// is kept separately on the group. Identity roots produce exactly the
 /// historical axis-aligned part layout.
 ///
-/// Extended composites (any capsule part or non-identity local rotation)
-/// require a uniform positive root scale and become a `CompositePart` list on
-/// the group (`extended_parts`) with the group carrying the dynamic state; they
-/// contribute no part boxes to `bodies`.
+/// Extended composites (any capsule part or non-identity local rotation) become
+/// a `CompositePart` list on the group (`extended_parts`) with the group
+/// carrying the dynamic state; they contribute no part boxes to `bodies`. Root
+/// scale acts per axis on each part's local dimensions before its local
+/// rotation (see [`composite_scene_parts`]); capsules require equal root scale
+/// on the axes perpendicular to their local `+Y` axis.
 #[allow(clippy::too_many_lines)]
 pub(super) fn collect_rigid_composites(
     scene: &SceneGraph,
@@ -266,14 +276,11 @@ pub(super) fn collect_rigid_composites(
         if bodies.len() + extended_count + composite.parts.len() > max_bodies.min(MAX_3D_BODIES) {
             return Err("3D physics capacity exceeded".into());
         }
-        let scale = uniform_composite_scale(
-            [
-                f64::from(local.scale.x),
-                f64::from(local.scale.y),
-                f64::from(local.scale.z),
-            ],
-            "capsule or rotated 3D rigid composite parts require a uniform root scale",
-        )?;
+        let scale = [
+            f64::from(local.scale.x),
+            f64::from(local.scale.y),
+            f64::from(local.scale.z),
+        ];
         let parts = composite_scene_parts(
             &composite.parts,
             scale,
@@ -297,33 +304,45 @@ pub(super) fn collect_rigid_composites(
     Ok(())
 }
 
-/// Requires equal positive per-axis scale components (uniform root scale) and
-/// returns the common factor. Used by extended composite layouts, where a
-/// rotated box or capsule cannot be represented under non-uniform scale
-/// without shear.
-fn uniform_composite_scale(scale: [f64; 3], message: &str) -> Result<f64, GameplayError> {
-    let max = scale
-        .iter()
-        .fold(0.0_f64, |best, value| best.max(value.abs()));
-    let uniform = max > 0.0
-        && scale
-            .iter()
-            .all(|value| value.is_finite() && (value - max).abs() <= 1e-4 * max);
-    if uniform {
-        Ok(max)
-    } else {
-        Err(message.into())
+/// Per-axis scale factors for one capsule part. A capsule is a sweep of a
+/// sphere along its local `+Y` axis: the root scale along `+Y` stretches the
+/// swept segment (`half_height`), and the two perpendicular root-scale
+/// components (`x` and `z`) must be equal because they scale the circular
+/// cross-section radius. Unequal perpendicular scale would make the
+/// cross-section elliptical, which a capsule cannot represent, so it is
+/// rejected with an explicit error instead of approximated.
+fn capsule_part_scale(scale: [f64; 3], label: &str) -> Result<(f64, f64), GameplayError> {
+    let perpendicular = [scale[0].abs(), scale[2].abs()];
+    let max = perpendicular[0].max(perpendicular[1]);
+    if !(max > 0.0 && max.is_finite() && (perpendicular[0] - perpendicular[1]).abs() <= 1e-4 * max)
+    {
+        return Err(format!(
+            "capsule composite part requires equal root scale on the axes perpendicular to its local Y axis (x and z); {label} scale is {scale:?}"
+        )
+        .into());
     }
+    Ok((scale[1].abs(), max))
 }
 
-/// Builds core oriented composite parts for a scene composite. Each scaled
-/// local centre is relative to the composite root origin (the core body's
-/// centre for dynamic composites, and the `StaticOrientedComposite3D` root for
-/// static composites). `scale` is the uniform root scale; box half extents and
-/// capsule dimensions scale with it.
+/// Builds core oriented composite parts for a scene composite.
+///
+/// Root scale acts componentwise on each part's local dimensions before its
+/// local rotation `R`:
+/// - centre: `center * scale` (then the root rotation orients the root frame);
+/// - box: half extents `size * |scale| / 2`, local orientation `R` (the box is
+///   scaled in its local axes and then rotated, so the result stays an OBB);
+/// - capsule: `half_segment = half_height * |scale.y|` along local `+Y`,
+///   `radius = radius * |scale.x| = radius * |scale.z|` (requires equal `x`/`z`
+///   scale), local orientation `R`.
+///
+/// Offsets are relative to the composite root origin (the core body's centre
+/// for dynamic composites, and the `StaticOrientedComposite3D` root for static
+/// composites). The legacy identity-box layout keeps its per-axis scale bit for
+/// bit; for an identity local rotation this formula produces the same world
+/// part as the legacy path.
 fn composite_scene_parts(
     parts: &[CompositePart3D],
-    scale: f64,
+    scale: [f64; 3],
     mass: f64,
     restitution: f64,
     friction: f64,
@@ -332,9 +351,9 @@ fn composite_scene_parts(
     let mut out = Vec::with_capacity(parts.len());
     for part in parts {
         let offset = [
-            f64::from(part.center[0]) * scale,
-            f64::from(part.center[1]) * scale,
-            f64::from(part.center[2]) * scale,
+            f64::from(part.center[0]) * scale[0],
+            f64::from(part.center[1]) * scale[1],
+            f64::from(part.center[2]) * scale[2],
         ];
         let rotation = part.rotation_quat();
         let local_orientation = [
@@ -346,15 +365,16 @@ fn composite_scene_parts(
         let built = match part.shape {
             CompositePartShape3D::Box => {
                 let half = [
-                    f64::from(part.size[0]) * scale * 0.5,
-                    f64::from(part.size[1]) * scale * 0.5,
-                    f64::from(part.size[2]) * scale * 0.5,
+                    f64::from(part.size[0]) * scale[0].abs() * 0.5,
+                    f64::from(part.size[1]) * scale[1].abs() * 0.5,
+                    f64::from(part.size[2]) * scale[2].abs() * 0.5,
                 ];
                 CompositePart::boxed(offset, local_orientation, half, mass, restitution, friction)
             }
             CompositePartShape3D::Capsule => {
-                let half_segment = f64::from(part.half_height) * scale;
-                let radius = f64::from(part.radius) * scale;
+                let (axis_scale, radius_scale) = capsule_part_scale(scale, label)?;
+                let half_segment = f64::from(part.half_height) * axis_scale;
+                let radius = f64::from(part.radius) * radius_scale;
                 CompositePart::capsule(
                     offset,
                     local_orientation,
@@ -376,9 +396,13 @@ fn composite_scene_parts(
 /// Identity box parts are placed by the root world transform (translation,
 /// rotation and orthogonal positive scale) and expanded into oriented static
 /// boxes, so they are exact in oriented scenes and conservative AABBs in legacy
-/// scenes. Extended parts (capsules or non-identity local rotations) require a
-/// uniform positive root scale and become one core static composite compound in
-/// `static_composites` (exact in oriented/mesh/joint paths).
+/// scenes. Extended parts (capsules or non-identity local rotations) become one
+/// core static composite compound in `static_composites` (exact in
+/// oriented/mesh/joint paths) with the same per-axis root-scale semantics as
+/// dynamic extended composites: boxes scale their local extents per axis before
+/// the local rotation; capsules scale their axis half-length with the local `y`
+/// scale and their radius with the equal `x`/`z` perpendicular scale (unequal
+/// perpendicular scale is rejected).
 pub(super) fn collect_composite_statics(
     scene: &SceneGraph,
     max_bodies: usize,
@@ -397,10 +421,6 @@ pub(super) fn collect_composite_statics(
         let world = scene.precise_world_matrix(owner)?;
         let (orientation, scale) = static_composite_frame(world)?;
         if composite_parts_extended(&composite.parts) {
-            let uniform = uniform_composite_scale(
-                [scale.x, scale.y, scale.z],
-                "capsule or rotated 3D static composite parts require a uniform root scale",
-            )?;
             let extended_count: usize = static_composites
                 .iter()
                 .map(|composite| composite.body.world_part_count())
@@ -415,7 +435,7 @@ pub(super) fn collect_composite_statics(
             // origin, which `StaticOrientedComposite3D` carries separately.
             let parts = composite_scene_parts(
                 &composite.parts,
-                uniform,
+                [scale.x, scale.y, scale.z],
                 1.0,
                 0.0,
                 0.7,

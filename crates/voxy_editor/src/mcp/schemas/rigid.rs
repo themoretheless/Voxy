@@ -135,7 +135,7 @@ fn round_and_compound(restitution: f32, friction: f32, mass: f32) -> Vec<SchemaE
         entry(
             "game.composite-collider-3d.v1",
             "physics",
-            "Union of local box and capsule parts on a static collider; parts may carry local rotations in the root frame (capsule axis is local +Y; capsule/rotated parts require uniform root scale); the root transform places and rotates the compound.",
+            "Union of local box and capsule parts on a static collider; parts may carry local rotations in the root frame (capsule axis is local +Y; root scale applies per axis to part centres/extents, capsule axis and equal x/z radius scale before local rotation); the root transform places and rotates the compound.",
             &CompositeCollider3D {
                 parts: parts.clone(),
             },
@@ -143,7 +143,7 @@ fn round_and_compound(restitution: f32, friction: f32, mass: f32) -> Vec<SchemaE
         entry(
             "game.rigid-composite-3d.v1",
             "physics",
-            "Compound rigid body of local box and capsule parts with a shared mass and optional per-part local rotations (capsule axis is local +Y; capsule/rotated parts require uniform root scale); the root rotation orients the assembly.",
+            "Compound rigid body of local box and capsule parts with a shared mass and optional per-part local rotations (capsule axis is local +Y; root scale applies per axis to part centres/extents, capsule axis and equal x/z radius scale before local rotation); the root rotation orients the assembly.",
             &RigidComposite3D {
                 parts,
                 mass,

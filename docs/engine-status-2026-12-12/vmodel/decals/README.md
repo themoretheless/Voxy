@@ -6,7 +6,9 @@ orientation, untextured/missing/invalid-image/oversized-dimension white
 fallbacks, trigger-enter spawning, trigger-exit despawn vs
 `despawn_on_exit: false`, fade/timer expiry, texture count/byte limits with
 clean failure and recovery, per-package texture replacement, and legacy
-checkpoint/slot compatibility.
+checkpoint/slot compatibility. A movement-driven scenario additionally walks a
+`CharacterBody` through real trigger volumes with keyboard input and verifies
+enter spawn, in-volume fade expiry/suppression, exit despawn and keep behavior.
 
 ## Asset/key contract and limits
 
@@ -53,7 +55,7 @@ checkpoint/slot compatibility.
 
 ## Fixtures
 
-`make_fixture.py` deterministically generates four projects; the packages are
+`make_fixture.py` deterministically generates five projects; the packages are
 checked in and unignored in `.gitignore`:
 
 | Package | Purpose | Bytes | SHA-256 |
@@ -62,15 +64,17 @@ checked in and unignored in `.gitignore`:
 | `browser-decals-exit.vpak` | trigger-exit, keep, fade/expiry, oversized fallback | 29,120 | `26b66e27d61f68fbf2ada1b97e26578efc13871d7299657b0508eeeb615509d6` |
 | `browser-decals-over-budget.vpak` | 65 distinct texture keys | 171,234 | `06ab4a47d79461df9e64094e94f216aa82cb6bb9f445439c571a215b6df83b47` |
 | `browser-decals-byte-budget.vpak` | two 4096x2048 textures (2x44.7 MiB mip chains) | 231,617 | `180a0d9036280fcbcbfa89902c8a84c6a5839e411d6277f86318907bb6973c65` |
+| `browser-decals-walk.vpak` | walking `CharacterBody` movement through trigger stations | 21,069 | `2f55626f2f551773f60829e6785730014452b8e384ba53dc5c39925eb3a2b193` |
 
 Regenerate and package:
 
 ```sh
 python3 docs/engine-status-2026-12-12/vmodel/decals/make_fixture.py
+rm -f docs/engine-status-2026-12-12/vmodel/decals/browser-decals.vpak
 target/debug/voxy_editor --build-project \
   docs/engine-status-2026-12-12/vmodel/decals/project \
   docs/engine-status-2026-12-12/vmodel/decals/browser-decals.vpak
-for name in exit over-budget byte-budget; do
+for name in exit over-budget byte-budget walk; do
   rm -f "docs/engine-status-2026-12-12/vmodel/decals/browser-decals-${name}.vpak"
   target/debug/voxy_editor --build-project \
     "docs/engine-status-2026-12-12/vmodel/decals/browser-decals-${name}-project" \
@@ -103,15 +107,28 @@ done
   to 4096x2048 solid PNGs (`big-a.png`, `big-b.png`, 44,739,244 mip-chain bytes
   each) -> first upload succeeds, cross-texture total exceeds 64 MiB -> load
   fails on the byte budget.
+- **Walk** (`browser-decals-walk-project/`): `floor` is a static `BoxCollider`
+  on collision layer 1/2, `player` is a `CharacterBody` on layer 2/5, and all
+  triggers are on layer 4/2, so trigger queries include the walking actor but
+  exclude the floor. `player` starts at `[-4, 0.4, 0]`; holding `KeyD` walks it
+  along `+X` across three stations:
+  - Station 1 (`x=-2.5`): blue untextured 0.5 s fading decal at `y=0.2` plus
+    cyan textured 10 s decal at `y=0.9`, both `despawn_on_exit: true`. The
+    player pauses inside, the blue decal expires/suppresses, and walking out
+    removes both runtime nodes (including the suppressed one).
+  - Station 2 (`x=0`, `y=0.5`): untextured yellow 10 s `despawn_on_exit: true`
+    decal; removed when the player walks out.
+  - Station 3 (`x=2.5`, `y=0.5`): textured magenta 10 s `despawn_on_exit: false`
+    decal; remains visible after the player walks past the exit boundary.
 
 ## Browser E2E
 
-Build the wasm package and run all three cases headless (no main-screen
+Build the wasm package and run all four cases headless (no main-screen
 window). The final evidence below was generated against `web/pkg` with
 `voxy_web_bg.wasm` SHA-256
-`15893bd309616e9880c75e4d7e42098b1856804d038d2eec97666620894c3c8a` and
+`f78c77984b401b679bace76bd783e91e7ecab83bf1082e370644b6c558867d2a` and
 `voxy_web.js` SHA-256
-`d3e44268821a4db8d3aebb4cd2071d32461e5db46546ce16bb1411db6011c430`:
+`9a35cae5892a946642d6902a6ca13538ece8f17eac08d6a5a83454dfc2d64dfb`:
 
 ```sh
 VOXY_WEB_PROFILE=dev VOXY_WASM_BINDGEN=/tmp/voxy-wasm-bindgen-0.2.127/bin/wasm-bindgen web/build.sh
@@ -125,12 +142,14 @@ python3 tools/test_web_decals.py \
   --output docs/engine-status-2026-12-12/vmodel/evidence/decals/edge
 ```
 
-`--cases basic,exit,limits` (default all) selects cases. Evidence layout:
+`--cases basic,exit,limits,walk` (default all) selects cases. Evidence layout:
 `evidence/decals/{chrome,edge}/report.json`, plus per-backend
 `{webgpu,webgl}/` basic `initial.png`/`late.png`/`state.json`,
 `{webgpu,webgl}/exit/enter.png`/`after.png`/`late.png`/`state.json`, and
 `{webgpu,webgl}/limits/recovery-basic.png`/`recovery-exit.png`/`state.json`,
-with test/browser logs next to each capture set.
+`{webgpu,webgl}/walk/enter.png`/`faded.png`/`after-exit.png`/
+`untextured.png`/`keep.png`/`keep-exit.png`/`state.json`, with test/browser
+logs next to each capture set.
 
 Results (Chrome Canary `161.0.8219.4`, Edge `159.0.4402.55`; WebGPU and WebGL
 captures are byte-identical per browser for every case):
@@ -158,19 +177,38 @@ captures are byte-identical per browser for every case):
   pixel checks), with 248,598 px (Chrome) / 257,328 px (Edge) changed by the
   package replacement. This also exercises per-package `DecalGraphics`
   replacement/release after a failed load left no stale scene.
+- **Walk**: `KeyD` movement drives a real `CharacterBody` through station 1
+  (enter tick 12 at `x=-3.4`, pause; blue 0.5 s decal expires/suppresses by
+  tick 57 while still inside; exit at tick 94 at `x=-1.55` removes both
+  runtime nodes), station 2 (untextured yellow enters tick 107 at `x=-0.9` and
+  exits cleanly), and station 3 (magenta enters tick 157 at `x=1.6`; player
+  passes the exit boundary to `x=3.65` at tick 201, but the
+  `despawn_on_exit: false` decal remains). Runtime IDs are
+  `runtime-decal-000000/1` for station 1, `000002` for station 2 and `000003`
+  for station 3. Enter/faded captures show blue 2,116 px and cyan 2,162 px;
+  faded shows the blue decal gone while the cyan decal remains; after-exit
+  shows both removed; untextured/keep show yellow/magenta 4,096 px regions.
+  Changed pixels: enter->faded 7,260 (Chrome) / 7,626 (Edge) only in allowed
+  regions; faded->after-exit 3,660 / 3,844; after-exit->untextured 7,056 /
+  7,396; untextured->keep 14,112 / 14,706; keep->keep-exit **0** changed
+  pixels on both browsers (keep and keep-exit captures are byte-identical).
+  WebGPU/WebGL captures are byte-identical per browser.
 
 ## Editor/native hot reload and texture-cache tests
 
 - Editor GPU cache test
   `cargo test --locked -p voxy_editor --lib editor_decal_texture_cache_loads_reloads_evicts_and_bounds -- --ignored`
   covers direct and manifest resolution, no-rehash/no-read unchanged frames,
-  cached invalid/missing entries, changed-file and changed-manifest reloads,
-  eviction, 64-key budget and cross-texture mip-chain byte-budget error.
+  cached invalid/oversized/missing entries, changed-file and changed-manifest
+  reloads, eviction when the referenced texture key changes, 64-key budget and
+  cross-texture mip-chain byte-budget error.
 - Native GPU offscreen test
   `cargo test --locked -p voxy_native_player --lib offscreen_textured_decals_and_fallbacks_render_pixels -- --ignored`
-  covers decoded/uploaded textures, burn quadrant orientation, missing/invalid
-  fallbacks, unchanged-frame no-rehash reuse, changed-file reload, mip-chain
-  byte accounting and cross-texture budget error.
+  covers decoded/uploaded textures, burn quadrant orientation,
+  missing/invalid/oversized fallbacks, unchanged-frame no-rehash reuse,
+  changed-file reload, runtime texture-key change eviction, a mapped-missing
+  file appearing later (one stat change reloads it), mip-chain byte accounting
+  and cross-texture budget error.
 - Web host tests (`cargo test -p voxy_web --lib`) cover grouped mesh ordering,
   interleaved texture groups, mip-chain byte arithmetic and cross-texture
   budget rejection.
@@ -188,14 +226,26 @@ captures are byte-identical per browser for every case):
   is the documented compatibility behavior; it is covered by:
   - native slot regression
     `native_slot_roundtrip_preserves_decal_timers_trigger_bindings_and_legacy_absence`
-    (now also captures an expired/suppressed original and asserts fresh
-    `2.0`/`1.0` timers and `remove_triggered == 0` after legacy restore);
+    (captures an expired/suppressed original, verifies the checkpoint preserves
+    both suppressed entries and trigger exit still removes the suppressed
+    runtime decal after restore, asserts post-exit restore does not resurrect
+    it, and finally asserts fresh `2.0`/`1.0` timers and `remove_triggered == 0`
+    after legacy restore);
   - editor Play regression
     `legacy_play_checkpoint_without_decals_rebuilds_descriptors` (fresh timers
     `2.0`/`1.0`, textures preserved, `remove_triggered == 0`);
   - editor Play `play_checkpoint_preserves_decal_timers_and_runtime_trigger_bindings`
     for runtime IDs, mid-fade timers, trigger despawn, suppression/expiry and
     descriptor-revival durability;
+  - post-exit restore regressions proving despawn-on-exit does **not**
+    resurrect the runtime decal node or its trigger binding:
+    `native_slot_roundtrip_preserves_decal_timers_trigger_bindings_and_legacy_absence`
+    (saves after `remove_triggered` and re-restores),
+    `play_checkpoint_after_trigger_exit_despawn_does_not_resurrect_runtime_decal`,
+    and portable-slot
+    `portable_slot_after_trigger_exit_despawn_does_not_resurrect_runtime_decal`
+    (walks enter/exit via trigger switch, restores post-exit slot and continues
+    ticking without a resurrection);
   - gameplay `SceneDecalsCheckpoint` tests for roundtrip, suppression,
     trigger bindings, tamper/capacity/identity rejection and legacy absence.
 - Browser sessions have no persistent slot format; web runtime state and
@@ -208,9 +258,11 @@ captures are byte-identical per browser for every case):
   re-packaging/reloading the game (or opening another scene/package), which
   rebuilds `DecalGraphics` and releases the old table. Stat-based hot reload is
   covered for editor/native directory projects.
-- The trigger-exit E2E uses deterministic `SceneSwitch` collider-group
-  disabling to produce a real tracker Exit event; a walking-character exit is
-  not a separate browser scenario.
+- The walking E2E drives an invisible `CharacterBody` (movement asserted from
+  state translations; decal pixels are the visual evidence) through trigger
+  volumes using `KeyD`; the round-24 deterministic `SceneSwitch` collider
+  disable scenario remains as a separate exit case and both exercise the real
+  `TriggerTracker` exit → `despawn_on_exit` path.
 - Browser E2E covers oversized **dimension** fallback (4097 px) and invalid
   image bytes; a >16 MiB **source** fallback is covered by the shared read/limit
   and editor/native cache paths rather than a committed browser fixture.

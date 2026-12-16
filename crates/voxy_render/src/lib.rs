@@ -166,9 +166,9 @@ pub use material::{
     conductor_fresnel_complex_rgb, slope_variance_to_roughness,
 };
 pub use renderer::{
-    CameraView, FAR_LOD_LIGHTING_POLICY, FAR_LOD_PHOTOREAL_POLICY, FAR_LOD_TRANSLUCENT_POLICY,
-    FarGpuQuad, GpuQuad, PreparedFarLod, PreparedLitWindow, RenderOutcome, Renderer, RendererError,
-    SkinnedMotionOutput, SurfaceState,
+    CameraView, ChunkUpdateLayout, FAR_LOD_LIGHTING_POLICY, FAR_LOD_PHOTOREAL_POLICY,
+    FAR_LOD_TRANSLUCENT_POLICY, FarGpuQuad, GpuQuad, PreparedChunkUpdate, PreparedFarLod,
+    PreparedLitWindow, RenderOutcome, Renderer, RendererError, SkinnedMotionOutput, SurfaceState,
 };
 mod pose_admission_profile;
 mod pose_family_bound;

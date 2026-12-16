@@ -28,6 +28,7 @@ def make_run(
     present_mode="fifo",
     scenario=None,
     display_refresh_hz=120.0,
+    terrain_workload=None,
     photoreal_scale=1.0,
     bodycam_quality="full",
 ):
@@ -168,6 +169,7 @@ def make_run(
             }
             if far
             else None,
+            **({"terrain": terrain_workload} if terrain_workload is not None else {}),
         },
     }
     (root / "frames.json").write_text(json.dumps(report), encoding="utf-8")
@@ -712,6 +714,66 @@ class FarEditTest(unittest.TestCase):
             self.assertIn("Display warning", readme)
             self.assertNotIn("Display/window: monitor `test-monitor` refresh 160 Hz", readme)
 
+    def test_terrain_telemetry_extracted_into_readme(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            run_dir = root / "terrain"
+            run_dir.mkdir()
+            terrain = {
+                "publications": 3,
+                "near_prepacked": 3,
+                "near_raw_fallbacks": 0,
+                "last_near_upload_ms": 0.4,
+                "max_near_upload_ms": 0.52,
+                "last_near_upload_bytes": 70000,
+                "max_near_upload_bytes": 70400,
+                "last_content_ms": 0.4,
+                "max_content_ms": 0.45,
+                "last_far_upload_ms": 0.25,
+                "max_far_upload_ms": 0.3,
+                "last_publish_ms": 1.1,
+                "max_publish_ms": 1.4,
+                "worker_refresh_rounds": 2,
+                "main_derive_fallbacks": 0,
+                "max_main_derive_ms": 0.0,
+                "rebuild_prepacked": 3,
+                "rebuild_batches": 2,
+                "rebuild_upload_bytes": 12000,
+                "rebuild_deferred_batches": 1,
+                "rebuild_full_fallbacks": 0,
+            }
+            meta = make_run(
+                run_dir,
+                [6.2, 6.3, 6.4],
+                transitions=2,
+                arm="far-lod",
+                extra_args=["--stream-terrain", "--far-lod"],
+                terrain_workload=terrain,
+            )
+            run = qws.summarize_run(run_dir, meta)
+            summary = qws.aggregate_arm([run])
+            self.assertEqual(summary["far-lod"]["terrain"]["near_prepacked"], 3)
+            self.assertEqual(summary["far-lod"]["terrain"]["rebuild_deferred_batches"], 1)
+            readme = qws.format_readme(
+                {
+                    "generated_at": "now",
+                    "host": "test",
+                    "app": "app",
+                    "app_sha256": "0" * 64,
+                    "output": str(root),
+                    "profile_scenario": "terrain",
+                    "pairs": 1,
+                    "runs": 1,
+                    "arm_order": ["far-lod"],
+                    "orders": [["far-lod"]],
+                    "arms": summary,
+                    "run_details": [run],
+                }
+            )
+            self.assertIn("## Terrain publication / near upload", readme)
+            self.assertIn("near prepacked", readme)
+            self.assertIn("| far-lod | 3 | 3 | 0 | 0.520 | 70400 | 1.400 | 0.450 | 0.300 | 2 | 0 | 0.000 | 3 | 2 | 12000 | 1 | 0 |", readme)
+
     def test_scaled_photoreal_arms_are_reported(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -747,7 +809,10 @@ class FarEditTest(unittest.TestCase):
                     "run_details": [run],
                 }
             )
-            self.assertIn("Photoreal/bodycam quality: bodycam-75: scale 0.75, quality custom", readme)
+            self.assertIn(
+                "Photoreal/bodycam quality: bodycam-75: scale 0.75, quality custom, near-LOD off, vegetation full",
+                readme,
+            )
             self.assertIn("Scaled photoreal arms render the HDR scene target", readme)
             self.assertIn("0.75 = 1440x810", readme)
 

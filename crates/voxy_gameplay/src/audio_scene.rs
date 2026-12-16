@@ -1,11 +1,14 @@
 //! Durable scene audio descriptors and immutable extraction for the audio owner.
-//! Extraction also evaluates bounded scene-static occlusion for active spatial
-//! sources against active colliders and characters, and derives normalized
-//! source forward axes (local `-Z`, matching the engine camera/glTF convention)
-//! plus optional directional cone configuration. Reverb extraction selects the
-//! smallest-volume active axis-aligned zone whose bounds contain the active
-//! listener; when none contains it, zones with `falloff > 0` contribute an
-//! outside-distance smoothstep wet blend.
+//! Extraction also evaluates bounded occlusion for active spatial sources:
+//! scene-static raycasts against active colliders and characters, combined by
+//! minimum with voxel DDA attenuation through an available voxel world (the
+//! scene's authored [`crate::VoxelCell`] world by default, or an explicit
+//! `voxy_world::World` supplied by a host with a larger terrain world). It also
+//! derives normalized source forward axes (local `-Z`, matching the engine
+//! camera/glTF convention) plus optional directional cone configuration. Reverb
+//! extraction selects the smallest-volume active axis-aligned zone whose bounds
+//! contain the active listener; when none contains it, zones with `falloff > 0`
+//! contribute an outside-distance smoothstep wet blend.
 //! Listener atmosphere (temperature/humidity/pressure) travels in the snapshot
 //! and parameterizes ISO 9613 air absorption and the Doppler speed of sound.
 //! Spatial sources with an active listener also derive a signed Woodworth
@@ -13,7 +16,9 @@
 //! axis and the source delta; center/front/back geometry is an exact
 //! zero-delay, zero-shadow legacy path.
 use crate::support::{MAX_COLLIDERS, MAX_QUERIES};
-use crate::{GameplayError, PhysicsError, RayQuery, SceneQueries, SupportQueryBudget};
+use crate::{
+    GameplayError, PhysicsError, RayQuery, SceneQueries, SceneVoxels, SupportQueryBudget, VoxelCell,
+};
 use glam::{DVec3, Vec3};
 use serde::{Deserialize, Serialize};
 use voxy_audio::{
@@ -21,8 +26,11 @@ use voxy_audio::{
     AIR_ABSORPTION_REFERENCE_TEMP_C, ATMOSPHERE_MAX_TEMPERATURE_C, ATMOSPHERE_MIN_TEMPERATURE_C,
     REVERB_MAX_DAMPING, REVERB_MAX_PRE_DELAY_SECONDS, REVERB_MAX_RT60_SECONDS,
     REVERB_MIN_RT60_SECONDS, ReverbSettings, atmosphere_valid, sabine_eyring_rt60,
+    trace_voxel_occlusion_gain,
 };
+use voxy_core::VoxelPos;
 use voxy_scene::{NodeId, SceneGraph};
+use voxy_world::{CollisionShape, Sample, VoxelView, World};
 
 /// Gain multiplier applied for each blocking collider surface along the segment.
 const OCCLUSION_GAIN_PER_SURFACE: f32 = 0.5;
@@ -34,6 +42,14 @@ const MAX_OCCLUSION_SURFACES: usize = 4;
 const MAX_OCCLUSION_HITS: usize = 64;
 /// Endpoint margin (meters) trimmed from both ends of the occlusion segment.
 const OCCLUSION_ENDPOINT_EPSILON: f64 = 1.0e-3;
+/// Attenuation per solid voxel on the voxel DDA segment, in dB. One 1 m solid
+/// voxel is about `10^(-18/20) = 0.126` linear gain, stronger than one
+/// scene-static collider surface (`0.5`), so voxel occlusion is not masked by
+/// the `min` combination when both models see the same authored wall.
+pub const VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL: f32 = 18.0;
+/// Maximum voxel DDA steps per source/listener segment; longer segments stop
+/// after this bound and only count solid voxels visited within it.
+pub const VOXEL_OCCLUSION_MAX_STEPS: u32 = 32;
 /// Minimum authored reverb room extent per axis in meters.
 pub const AUDIO_REVERB_MIN_ROOM_M: f32 = 1.0;
 /// Maximum authored reverb room extent per axis in meters.
@@ -356,12 +372,15 @@ pub struct AudioSourceSnapshot {
     pub forward: Option<[f32; 3]>,
     /// Directional cone on the same owner, or `None` for a full sphere.
     pub cone: Option<AudioCone>,
-    /// Scene-static occlusion gain in `[0, 1]`: `1.0` for clear line of sight,
-    /// non-spatial or inactive sources, a missing listener, degenerate
-    /// zero-distance, or a query fallback. Active spatial sources with a listener
-    /// multiply the gain by `0.5` per blocking collider surface, capped at four
-    /// surfaces (`0.0625` floor). The runtime also derives its occlusion muffle
-    /// low-pass cutoff from this gain.
+    /// Combined occlusion gain in `[0, 1]` from scene-static raycasts and the
+    /// optional voxel-world DDA, taking the minimum of the two models. `1.0` for
+    /// clear line of sight, non-spatial or inactive sources, a missing listener,
+    /// degenerate zero-distance, or a fallback. Active spatial sources with a
+    /// listener multiply the static gain by `0.5` per blocking collider surface
+    /// (four-surface `0.0625` floor) and combine it by minimum with the voxel
+    /// gain (`10^(-18 * solid_voxels / 20)` for up to 32 DDA steps) when a voxel
+    /// world is available. The runtime also derives its occlusion muffle
+    /// low-pass cutoff from this combined gain.
     pub occlusion_gain: f32,
     /// Per-source post-mix reverb send echoed from the descriptor.
     pub reverb_send: f32,
@@ -585,6 +604,24 @@ fn select_reverb_zone(
 ///   collider capacity, unsupported coordinates), or a ray fails for budget or
 ///   geometry reasons, the affected sources keep gain `1.0` instead of failing
 ///   audio extraction.
+/// - Voxel occlusion then runs for the same active spatial sources whenever a
+///   voxel world is available: `trace_voxel_occlusion_gain` marches the
+///   listener-to-source voxel DDA for at most [`VOXEL_OCCLUSION_MAX_STEPS`]
+///   steps and counts loaded solid (`CollisionShape::FullCube`) cells, excluding
+///   the listener/source endpoint cells to mirror the static policy. Each solid
+///   voxel adds [`VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL`] dB. Unloaded/unavailable
+///   cells are treated as non-solid, and DDA/coordinate failures fall back to
+///   gain `1.0`. The voxel gain is combined with the scene-static gain by
+///   minimum, so whichever model reports stronger occlusion wins without
+///   double-attenuating the same wall; the pass still runs when the static
+///   query failed. [`extract_scene_audio`] automatically uses the scene's
+///   authored [`crate::VoxelCell`] world when any cell exists (falling back to
+///   the static result if that world cannot be built); hosts with a larger
+///   external `voxy_world::World` can pass it to
+///   [`extract_scene_audio_with_voxel_world`]. An explicit world takes
+///   precedence over authored cells. Voxel work is bounded by the 128-cell/
+///   8-chunk [`crate::SceneVoxels`] budget, the per-source step cap and the
+///   source capacity.
 /// # Errors
 /// Rejects invalid descriptors, capacity, competing active listeners or invalid
 /// world geometry. Missing listeners are explicit rather than a guessed camera.
@@ -605,6 +642,21 @@ fn select_reverb_zone(
 pub fn extract_scene_audio(
     scene: &SceneGraph,
     max_sources: usize,
+) -> Result<SceneAudioSnapshot, GameplayError> {
+    extract_scene_audio_with_voxel_world(scene, max_sources, None)
+}
+
+/// Like [`extract_scene_audio`], but a host with an external voxel world (for
+/// example terrain chunks outside the scene graph) may supply it for occlusion.
+/// `Some(world)` takes precedence over authored [`crate::VoxelCell`] geometry;
+/// `None` auto-detects the scene's authored voxel cells. Missing or malformed
+/// worlds fall back to the scene-static occlusion result.
+/// # Errors
+/// Same as [`extract_scene_audio`]; voxel world failures never fail extraction.
+pub fn extract_scene_audio_with_voxel_world(
+    scene: &SceneGraph,
+    max_sources: usize,
+    voxel_world: Option<&World>,
 ) -> Result<SceneAudioSnapshot, GameplayError> {
     let mut buses = Vec::new();
     for (owner, descriptor) in scene.components::<AudioBus>() {
@@ -687,13 +739,7 @@ pub fn extract_scene_audio(
         });
     }
     sources.sort_by_key(|source| source.owner);
-    if let (Some(listener), Some(listener_owner)) = (listener, listener_owner)
-        && sources
-            .iter()
-            .any(|source| source.active && source.descriptor.spatial)
-    {
-        apply_occlusion(scene, listener, listener_owner, &mut sources);
-    }
+    apply_occlusion_passes(scene, listener, listener_owner, voxel_world, &mut sources);
     Ok(SceneAudioSnapshot {
         listener,
         buses,
@@ -810,6 +856,103 @@ fn apply_occlusion(
             source_position,
             source.owner,
         );
+    }
+}
+
+fn voxel_cell(position: [f32; 3]) -> Option<[i32; 3]> {
+    const MIN: f64 = -2_147_483_648.0;
+    const MAX: f64 = 2_147_483_647.0;
+    let mut cell = [0_i32; 3];
+    for (index, value) in position.into_iter().enumerate() {
+        if !value.is_finite() {
+            return None;
+        }
+        let floored = f64::from(value).floor();
+        if !(MIN..=MAX).contains(&floored) {
+            return None;
+        }
+        cell[index] = floored as i32;
+    }
+    Some(cell)
+}
+
+fn voxel_solid(world: &World, cell: [i32; 3]) -> bool {
+    let position = VoxelPos {
+        x: i64::from(cell[0]),
+        y: i64::from(cell[1]),
+        z: i64::from(cell[2]),
+    };
+    matches!(
+        world.sample(position),
+        Sample::Loaded(block)
+            if world
+                .registry()
+                .get(block)
+                .is_some_and(|definition| definition.collision == CollisionShape::FullCube)
+    )
+}
+
+fn voxel_occlusion_gain(world: &World, listener: [f32; 3], source: [f32; 3]) -> f32 {
+    let (Some(listener_cell), Some(source_cell)) = (voxel_cell(listener), voxel_cell(source))
+    else {
+        return 1.0;
+    };
+    trace_voxel_occlusion_gain(
+        listener,
+        source,
+        VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL,
+        VOXEL_OCCLUSION_MAX_STEPS,
+        |cell| cell != listener_cell && cell != source_cell && voxel_solid(world, cell),
+    )
+    .unwrap_or(1.0)
+}
+
+fn apply_voxel_occlusion(
+    listener: AudioListenerSnapshot,
+    world: &World,
+    sources: &mut [AudioSourceSnapshot],
+) {
+    for source in sources {
+        if !source.active || !source.descriptor.spatial {
+            continue;
+        }
+        let gain = voxel_occlusion_gain(world, listener.position, source.position);
+        if gain < source.occlusion_gain {
+            source.occlusion_gain = gain;
+        }
+    }
+}
+
+fn apply_occlusion_passes(
+    scene: &SceneGraph,
+    listener: Option<AudioListenerSnapshot>,
+    listener_owner: Option<NodeId>,
+    voxel_world: Option<&World>,
+    sources: &mut [AudioSourceSnapshot],
+) {
+    let occludable = listener.is_some()
+        && sources
+            .iter()
+            .any(|source| source.active && source.descriptor.spatial);
+    if let (Some(listener), Some(listener_owner)) = (listener, listener_owner)
+        && occludable
+    {
+        apply_occlusion(scene, listener, listener_owner, sources);
+    }
+    // Build the authored voxel world only when needed: no explicit world, an
+    // active spatial source, an active listener and at least one VoxelCell.
+    let authored_voxels = if voxel_world.is_none()
+        && occludable
+        && scene.components::<VoxelCell>().next().is_some()
+    {
+        SceneVoxels::snapshot(scene).ok()
+    } else {
+        None
+    };
+    if let Some(listener) = listener
+        && let Some(world) = voxel_world.or(authored_voxels.as_ref().map(SceneVoxels::world))
+    {
+        apply_voxel_occlusion(listener, world, sources);
     }
 }
 
@@ -1061,6 +1204,64 @@ mod tests {
                 .unwrap();
         }
         extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain
+    }
+    fn voxel_cell(scene: &mut SceneGraph, cell: [i32; 3]) -> NodeId {
+        let node = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(
+                        cell[0] as f32 + 0.5,
+                        cell[1] as f32 + 0.5,
+                        cell[2] as f32 + 0.5,
+                    ),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(node, VoxelCell {}).unwrap();
+        scene
+            .insert_component(
+                node,
+                BoxCollider {
+                    half_extents: [0.5; 3],
+                },
+            )
+            .unwrap();
+        node
+    }
+    fn voxel_world_scene(cells: &[[i32; 3]]) -> SceneGraph {
+        let mut scene = SceneGraph::new(cells.len());
+        for &cell in cells {
+            voxel_cell(&mut scene, cell);
+        }
+        scene
+    }
+    fn audio_pair(listener: [f32; 3], source: [f32; 3]) -> (SceneGraph, NodeId, NodeId) {
+        let mut scene = SceneGraph::new(8);
+        let listener = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::from_array(listener),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let source = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::from_array(source),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(source, audio_source(true)).unwrap();
+        (scene, listener, source)
     }
     #[test]
     fn invalid_sources_and_competing_listeners_reject_without_mutation() {
@@ -1532,6 +1733,227 @@ mod tests {
         );
         let mid = inverse_distance_windowed_attenuation(6.0, 2.0, 20.0, 1.0);
         assert!(mid > 0.0 && mid < 1.0);
+    }
+    #[test]
+    fn scene_voxel_cells_combine_by_min_with_static_occlusion() {
+        let mut scene = SceneGraph::new(8);
+        let listener = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(0.5, 0.5, 0.5),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let source = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(4.5, 0.5, 0.5),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(source, audio_source(true)).unwrap();
+        let first = voxel_cell(&mut scene, [2, 0, 0]);
+        let second = voxel_cell(&mut scene, [3, 0, 0]);
+        scene.set_active(second, false).unwrap();
+        let one_voxel = 10.0_f32.powf(-VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL / 20.0);
+        let two_voxels = 10.0_f32.powf(-2.0 * VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL / 20.0);
+        // One solid voxel: static sees one 0.5 collider surface; voxel DDA sees
+        // about 0.126; min keeps the stronger voxel result.
+        let gain = extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain;
+        assert!((gain - one_voxel).abs() < 1e-5, "{gain} vs {one_voxel}");
+        assert!(gain < 0.5);
+        // Two solid voxels: static floors at 0.25, voxel at ~0.016; min again
+        // follows the voxel result rather than adding the two models.
+        scene.set_active(second, true).unwrap();
+        let gain = extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain;
+        assert!((gain - two_voxels).abs() < 1e-5, "{gain} vs {two_voxels}");
+        assert!(gain < 0.25);
+        // Deactivating one cell makes it air in the authored world and removes
+        // its static collider: only the remaining voxel (0.126) applies.
+        scene.set_active(second, false).unwrap();
+        let gain = extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain;
+        assert!((gain - one_voxel).abs() < 1e-5, "{gain} vs {one_voxel}");
+        // All cells inactive: neither static nor voxel blocks -> unity gain.
+        scene.set_active(first, false).unwrap();
+        assert_eq!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain,
+            1.0
+        );
+    }
+    #[test]
+    fn explicit_voxel_world_excludes_endpoints_bounds_steps_and_takes_precedence() {
+        // Listener cell [0,0,0], wall [2,0,0], source cell [4,0,0].
+        let world_scene = voxel_world_scene(&[[0, 0, 0], [2, 0, 0], [4, 0, 0]]);
+        let voxels = SceneVoxels::snapshot(&world_scene).unwrap();
+        let (mut scene, listener_node, source_node) = audio_pair([0.5, 0.5, 0.5], [4.5, 0.5, 0.5]);
+        let one_voxel = 10.0_f32.powf(-VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL / 20.0);
+        // No authored cells and no explicit world: static-only unity.
+        assert_eq!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain,
+            1.0
+        );
+        // Explicit world: endpoint cells [0,0,0] and [4,0,0] are excluded, so
+        // only the wall at [2,0,0] counts.
+        let gain = extract_scene_audio_with_voxel_world(&scene, 1, Some(voxels.world()))
+            .unwrap()
+            .sources[0]
+            .occlusion_gain;
+        assert!((gain - one_voxel).abs() < 1e-5, "{gain} vs {one_voxel}");
+        // Voxel occlusion only applies to active spatial sources with an active
+        // listener, matching the scene-static policy.
+        scene
+            .insert_component(source_node, audio_source(false))
+            .unwrap();
+        assert_eq!(
+            extract_scene_audio_with_voxel_world(&scene, 1, Some(voxels.world()))
+                .unwrap()
+                .sources[0]
+                .occlusion_gain,
+            1.0
+        );
+        scene
+            .insert_component(source_node, audio_source(true))
+            .unwrap();
+        scene.set_active(source_node, false).unwrap();
+        assert_eq!(
+            extract_scene_audio_with_voxel_world(&scene, 1, Some(voxels.world()))
+                .unwrap()
+                .sources[0]
+                .occlusion_gain,
+            1.0
+        );
+        scene.set_active(source_node, true).unwrap();
+        scene.set_active(listener_node, false).unwrap();
+        assert_eq!(
+            extract_scene_audio_with_voxel_world(&scene, 1, Some(voxels.world()))
+                .unwrap()
+                .sources[0]
+                .occlusion_gain,
+            1.0
+        );
+        // Bounded DDA: a wall only beyond VOXEL_OCCLUSION_MAX_STEPS is not
+        // reached, so the voxel gain falls back to unity.
+        let source_cell = i32::try_from(VOXEL_OCCLUSION_MAX_STEPS).unwrap() + 40;
+        let far_scene = voxel_world_scene(&[
+            [0, 0, 0],
+            [VOXEL_OCCLUSION_MAX_STEPS as i32 + 8, 0, 0],
+            [source_cell, 0, 0],
+        ]);
+        let far_world = SceneVoxels::snapshot(&far_scene).unwrap();
+        let far_source = source_cell as f32 + 0.5;
+        let (far_audio, _, _) = audio_pair([0.5, 0.5, 0.5], [far_source, 0.5, 0.5]);
+        assert_eq!(
+            extract_scene_audio_with_voxel_world(&far_audio, 1, Some(far_world.world()))
+                .unwrap()
+                .sources[0]
+                .occlusion_gain,
+            1.0
+        );
+        // A wall within the step bound still counts on the long segment.
+        let within_scene = voxel_world_scene(&[
+            [0, 0, 0],
+            [2, 0, 0],
+            [VOXEL_OCCLUSION_MAX_STEPS as i32 + 8, 0, 0],
+            [source_cell, 0, 0],
+        ]);
+        let within_world = SceneVoxels::snapshot(&within_scene).unwrap();
+        let gain = extract_scene_audio_with_voxel_world(&far_audio, 1, Some(within_world.world()))
+            .unwrap()
+            .sources[0]
+            .occlusion_gain;
+        assert!((gain - one_voxel).abs() < 1e-5, "{gain} vs {one_voxel}");
+        // Explicit world takes precedence over authored cells: the scene has
+        // one authored cell at [2,0,0], while the explicit world has two walls
+        // ([1,0,0] and [3,0,0]) between the endpoints.
+        let (mut authored_scene, _, _) = audio_pair([0.5, 0.5, 0.5], [4.5, 0.5, 0.5]);
+        voxel_cell(&mut authored_scene, [2, 0, 0]);
+        let explicit_scene = voxel_world_scene(&[[0, 0, 0], [1, 0, 0], [3, 0, 0], [4, 0, 0]]);
+        let explicit = SceneVoxels::snapshot(&explicit_scene).unwrap();
+        let two_voxels = 10.0_f32.powf(-2.0 * VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL / 20.0);
+        let auto_gain = extract_scene_audio(&authored_scene, 1).unwrap().sources[0].occlusion_gain;
+        assert!((auto_gain - one_voxel).abs() < 1e-5, "{auto_gain}");
+        let explicit_gain =
+            extract_scene_audio_with_voxel_world(&authored_scene, 1, Some(explicit.world()))
+                .unwrap()
+                .sources[0]
+                .occlusion_gain;
+        assert!(
+            (explicit_gain - two_voxels).abs() < 1e-5,
+            "{explicit_gain} vs {two_voxels}"
+        );
+        assert!(explicit_gain < auto_gain);
+    }
+    #[test]
+    fn malformed_voxels_fall_back_to_static_and_inactive_sources_skip_voxels() {
+        let (mut scene, listener, source) = audio_pair([0.5, 0.5, 0.5], [4.5, 0.5, 0.5]);
+        // Valid static wall independent of the malformed voxel cell.
+        let wall = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(2.5, 0.5, 0.5),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                wall,
+                BoxCollider {
+                    half_extents: [0.5; 3],
+                },
+            )
+            .unwrap();
+        // A far, off-grid VoxelCell makes SceneVoxels::snapshot fail; extraction
+        // must keep the static 0.5 occlusion and still succeed.
+        let malformed = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(100.25, 100.5, 100.5),
+                    scale: Vec3::splat(2.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(malformed, VoxelCell {}).unwrap();
+        scene
+            .insert_component(
+                malformed,
+                BoxCollider {
+                    half_extents: [0.5; 3],
+                },
+            )
+            .unwrap();
+        assert!(SceneVoxels::snapshot(&scene).is_err());
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(snapshot.sources[0].occlusion_gain, 0.5);
+        // Non-spatial, inactive and listenerless cases keep unity even though
+        // the voxel cell/wall exist.
+        scene.insert_component(source, audio_source(false)).unwrap();
+        assert_eq!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain,
+            1.0
+        );
+        scene.insert_component(source, audio_source(true)).unwrap();
+        scene.set_active(source, false).unwrap();
+        assert_eq!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain,
+            1.0
+        );
+        scene.set_active(source, true).unwrap();
+        scene.set_active(listener, false).unwrap();
+        assert_eq!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain,
+            1.0
+        );
     }
     #[test]
     fn clear_path_and_walls_outside_segment_keep_unity_occlusion() {

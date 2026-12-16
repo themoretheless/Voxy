@@ -23,7 +23,7 @@ pub use far_lod::{
     FAR_LOD_LIGHTING_POLICY, FAR_LOD_PHOTOREAL_POLICY, FAR_LOD_TRANSLUCENT_POLICY, FarGpuQuad,
     PreparedFarLod,
 };
-pub use packed_window::PreparedLitWindow;
+pub use packed_window::{ChunkUpdateLayout, PreparedChunkUpdate, PreparedLitWindow};
 #[path = "resident_frame_timing.rs"]
 mod resident_frame_timing;
 mod skinned_lod;
@@ -91,6 +91,9 @@ pub struct Renderer {
     chunk_upload_bytes: usize,
     chunk_draws: Vec<pipelines::ChunkLayerDraws>,
     resident_chunk_slots: BTreeMap<ChunkPos, ResidentChunkSlot>,
+    /// Bumped whenever the resident slot layout/origins are replaced; prepared near-chunk
+    /// updates validate against it so a stale worker result is never applied.
+    chunk_layout_epoch: u64,
     resident_camera_anchor: ChunkPos,
     far_pipeline: pipelines::VoxelLayerPipelines,
     far_photoreal_pipeline: pipelines::VoxelLayerPipelines,
@@ -107,6 +110,8 @@ pub struct Renderer {
     bodycam_enabled: bool,
     /// Opt-in far photoreal detail LOD (`--far-photoreal-fast`); false keeps full detail.
     far_photoreal_fast: bool,
+    /// Opt-in near PBR detail LOD (`--near-photoreal-fast`); false keeps full detail.
+    near_photoreal_fast: bool,
     bodycam_rig: BodycamRig,
     bodycam_flashlight_pos: Vec3,
     bodycam_flashlight_dir: Vec3,
@@ -427,6 +432,7 @@ impl Renderer {
             chunk_upload_bytes: 0,
             chunk_draws: Vec::new(),
             resident_chunk_slots: BTreeMap::new(),
+            chunk_layout_epoch: 0,
             resident_camera_anchor: ChunkPos { x: 0, y: 0, z: 0 },
             far_pipeline,
             far_photoreal_pipeline,
@@ -442,6 +448,7 @@ impl Renderer {
             native_vegetation: None,
             bodycam_enabled: false,
             far_photoreal_fast: false,
+            near_photoreal_fast: false,
             bodycam_rig,
             bodycam_flashlight_pos,
             bodycam_flashlight_dir,
@@ -629,49 +636,20 @@ impl Renderer {
         camera_anchor: ChunkPos,
     ) -> Result<bool, RendererError> {
         self.check_device()?;
-        if camera_anchor != self.resident_camera_anchor
-            || self.resident_chunk_slots.len() != self.chunk_draws.len()
-        {
+        if camera_anchor != self.resident_camera_anchor {
             return Ok(false);
         }
-        let mut updates = BTreeMap::new();
+        let layout = self.chunk_update_layout();
+        let mut updates = Vec::with_capacity(chunks.len());
         for &(pos, mesh, light) in chunks {
-            let Some(&slot) = self.resident_chunk_slots.get(&pos) else {
+            let Some(update) =
+                packed_window::PreparedChunkUpdate::prepare(&layout, pos, mesh, light.bytes())?
+            else {
                 return Ok(false);
             };
-            let Some(draw) = slot.draw_ranges(mesh, self.chunk_draws[slot.index].origin) else {
-                return Ok(false);
-            };
-            let mut light_words = Vec::new();
-            pack_light_words(Some(light.bytes()), &mut light_words)?;
-            let gpu_slot = u16::try_from(slot.index)
-                .map_err(|_| RendererError::TooManyChunks(self.chunk_draws.len()))?;
-            let quads: Vec<_> = mesh
-                .opaque
-                .iter()
-                .chain(&mesh.cutout)
-                .chain(&mesh.translucent)
-                .map(|&quad| GpuQuad::from(quad).with_chunk_slot(gpu_slot))
-                .collect();
-            updates.insert(slot.index, (slot, quads, light_words, draw));
+            updates.push(update);
         }
-        self.chunk_upload_bytes = 0;
-        for (index, (slot, quads, light, draw)) in updates {
-            self.chunk_upload_bytes +=
-                size_of_val(quads.as_slice()) + size_of_val(light.as_slice());
-            slot.write_update(
-                &self.queue,
-                &self.quad_buffer,
-                &self.light_buffer,
-                &quads,
-                &light,
-            );
-            self.quad_count = self.quad_count
-                - (self.chunk_draws[index].translucent.end - slot.start)
-                + (draw.translucent.end - slot.start);
-            self.chunk_draws[index] = draw;
-        }
-        Ok(true)
+        self.apply_prepared_chunk_updates(layout.anchor(), layout.epoch(), &updates)
     }
 
     fn upload_chunk_data(

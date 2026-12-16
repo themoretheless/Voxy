@@ -1,6 +1,9 @@
 //! Portable games use the editor's normal Play session with a fresh scene
 //! allocation and the standalone save participant codecs. The authoring
 //! document, project worker leases and GPU resources never cross the wire.
+//! Offline audio mixes in fixed 1/60 s steps and uses the same elapsed-time
+//! synchronization/pitch path as editor Play, the native player and the web
+//! host, so position-derived Doppler and audio RMS match the other hosts.
 use super::HeadlessGame;
 use crate::{App, EditorCamera, GameHost, scene_limits};
 use std::path::Path;
@@ -16,6 +19,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 type Slot = save::Slot<EditorCamera>;
 const RATE: u32 = 48_000;
 const FRAMES: usize = 800;
+const STEPS_PER_SECOND: f64 = 60.0;
 
 #[derive(Debug)]
 pub(crate) struct Transfer {
@@ -163,20 +167,34 @@ impl Transfer {
         steps: usize,
     ) -> Result<()> {
         let snapshot = extract_scene_audio(scene, 128)?;
+        let elapsed_seconds = steps as f64 / STEPS_PER_SECOND;
         let runtime = if let Some(play) = audio {
             if play.output_connection().is_some() || play.sample_rate() != RATE {
                 return Err("portable Play requires offline 48 kHz audio".into());
             }
-            play.runtime.synchronize(&snapshot, |id| {
+            let resolve = |id: &str| {
                 play.catalog
                     .snapshot(&voxy_assets::AssetId(id.to_owned()))
                     .map(|clip| clip.value().clone())
                     .ok_or_else(|| "missing portable audio source".into())
-            })?;
+            };
+            if steps == 0 {
+                play.runtime.synchronize(&snapshot, resolve)?;
+            } else {
+                play.runtime
+                    .synchronize_at(&snapshot, elapsed_seconds, resolve)?;
+            }
             &mut play.runtime
         } else {
-            self.silent
-                .synchronize(&snapshot, |_| Err("missing Play mixer".into()))?;
+            if steps == 0 {
+                self.silent
+                    .synchronize(&snapshot, |_| Err("missing Play mixer".into()))?;
+            } else {
+                self.silent
+                    .synchronize_at(&snapshot, elapsed_seconds, |_| {
+                        Err("missing Play mixer".into())
+                    })?;
+            }
             &mut self.silent
         };
         if steps != 0 {
@@ -193,6 +211,285 @@ impl Transfer {
             self.samples = self.samples.saturating_add((steps * FRAMES * 2) as u64);
             self.rms = ((previous + energy) / self.samples as f64).sqrt();
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::project_prefab_tests::Temp;
+    use glam::Vec3;
+    use std::path::PathBuf;
+    use voxy_gameplay::{AudioSource, VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL};
+    use voxy_scene::Transform;
+
+    fn audio_project(
+        listener: [f32; 3],
+        source: [f32; 3],
+        voxel: Option<[f32; 3]>,
+    ) -> std::result::Result<(Temp, PathBuf), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let project = crate::project::create(&temp.0.join("game"), "portable audio")?;
+        let root = project.parent().ok_or("missing project root")?;
+        std::fs::write(
+            root.join("tone.wav"),
+            crate::audio_session::checkpoint::tests::wav(),
+        )?;
+        std::fs::write(
+            root.join("assets.json"),
+            br#"{"version":1,"assets":[{"asset":"interface","source":"fonts/axis.ttf"},{"asset":"tone.wav","source":"tone.wav"}]}"#,
+        )?;
+        let mut objects = vec![
+            serde_json::json!({
+                "id": "listener", "parent": null, "name": "Listener", "active": true,
+                "translation": listener, "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0],
+                "components": {"game.audio-listener.v1": {}}
+            }),
+            serde_json::json!({
+                "id": "source", "parent": null, "name": "Source", "active": true,
+                "translation": source, "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0],
+                "components": {"game.audio-source.v1": {
+                    "asset": "tone.wav", "bus": 0, "gain": 0.8, "looping": true,
+                    "spatial": true, "near": 1.0, "far": 100.0
+                }}
+            }),
+        ];
+        if let Some(center) = voxel {
+            objects.push(serde_json::json!({
+                "id": "voxel-wall", "parent": null, "name": "Voxel Wall", "active": true,
+                "translation": center, "rotation": [0.0, 0.0, 0.0, 1.0], "scale": [1.0, 1.0, 1.0],
+                "components": {"game.voxel-cell.v1": {}, "game.box.v1": {"half_extents": [0.5, 0.5, 0.5]}}
+            }));
+        }
+        std::fs::write(
+            root.join("main.scene.json"),
+            serde_json::to_vec(&serde_json::json!({"version": 1, "objects": objects}))?,
+        )?;
+        Ok((temp, project))
+    }
+
+    fn node<T: std::any::Any + Send + Sync>(game: &HeadlessGame) -> Result<voxy_scene::NodeId> {
+        game.app
+            .scene
+            .components::<T>()
+            .next()
+            .map(|(node, _)| node)
+            .ok_or_else(|| "missing component node".into())
+    }
+
+    fn move_source(game: &mut HeadlessGame, position: [f32; 3]) -> Result<()> {
+        let source = node::<AudioSource>(game)?;
+        game.app.scene.set_local(
+            source,
+            Transform {
+                translation: Vec3::from_array(position),
+                ..Transform::default()
+            },
+        )?;
+        Ok(())
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers the moving-source pitch curve, slot RMS/motion state and bit-exact continuation in one project fixture"
+    )]
+    fn portable_play_derives_doppler_curve_and_restores_checkpoint_exactly()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let (_temp, project) = audio_project([0.0, 0.0, 0.0], [10.0, 0.0, 0.0], None)?;
+        let mut original = HeadlessGame::portable_project(&project, None)?;
+        assert!(original.app.audio.play().is_some());
+        let source = node::<AudioSource>(&original)?;
+        // Baseline frame: no motion, unit Doppler.
+        original.advance(1.0 / 60.0)?;
+        assert_eq!(
+            original
+                .app
+                .audio
+                .play()
+                .unwrap()
+                .runtime
+                .source_doppler_pitch(source),
+            Some(1.0)
+        );
+        assert_eq!(
+            original
+                .app
+                .audio
+                .play()
+                .unwrap()
+                .runtime
+                .source_velocity(source),
+            Some([0.0; 3])
+        );
+        // Move the source 0.1 m toward the listener every fixed 1/60 s step:
+        // -6 m/s approaching, matching editor/native/web elapsed-time Doppler.
+        for step in 0..6 {
+            let x = 10.0 - 0.1 * (step + 1) as f32;
+            move_source(&mut original, [x, 0.0, 0.0])?;
+            original.advance(1.0 / 60.0)?;
+            let runtime = &original.app.audio.play().unwrap().runtime;
+            let pitch = runtime.source_doppler_pitch(source).unwrap();
+            let target = voxy_gameplay::compute_doppler_pitch_shift(
+                [x, 0.0, 0.0],
+                [-6.0, 0.0, 0.0],
+                [0.0; 3],
+                [0.0; 3],
+                343.0,
+            );
+            assert!(
+                (pitch - target).abs() < 1e-5,
+                "portable pitch {pitch} vs editor/native/web target {target}"
+            );
+            assert!(pitch > 1.0);
+            let velocity = runtime.source_velocity(source).unwrap();
+            assert!((velocity[0] + 6.0).abs() < 0.05, "{velocity:?}");
+        }
+        // Mid-run portable checkpoint carries RMS, audio motion baseline and
+        // Doppler state; the decoded slot matches the live transfer RMS.
+        let checkpoint = original.portable_checkpoint()?;
+        let slot = Slot::decode(&checkpoint)?;
+        let value = serde_json::to_value(&slot)?;
+        let saved_rms = f64::from_bits(value["rms"].as_u64().ok_or("missing rms")?);
+        assert!(saved_rms > 0.0, "portable audio RMS {saved_rms}");
+        assert!(value.get("audio").is_some_and(|audio| !audio.is_null()));
+        assert_eq!(
+            saved_rms.to_bits(),
+            original.app.portable.as_ref().unwrap().rms.to_bits()
+        );
+        let checkpoint_pitch = original
+            .app
+            .audio
+            .play()
+            .unwrap()
+            .runtime
+            .source_doppler_pitch(source)
+            .unwrap();
+        let mut restored = HeadlessGame::portable_project(&project, Some(&checkpoint))?;
+        let restored_source = node::<AudioSource>(&restored)?;
+        let restored_runtime = &restored.app.audio.play().unwrap().runtime;
+        assert_eq!(
+            restored_runtime.source_doppler_pitch(restored_source),
+            Some(checkpoint_pitch)
+        );
+        assert_eq!(
+            restored.app.portable.as_ref().unwrap().rms.to_bits(),
+            saved_rms.to_bits()
+        );
+        // Continue both sessions through the same approaching motion: Doppler
+        // pitch, audio RMS and the final checkpoint stay bit-exact.
+        for step in 0..5 {
+            let x = 9.4 - 0.1 * (step + 1) as f32;
+            move_source(&mut original, [x, 0.0, 0.0])?;
+            original.advance(1.0 / 60.0)?;
+            move_source(&mut restored, [x, 0.0, 0.0])?;
+            restored.advance(1.0 / 60.0)?;
+            let a = original
+                .app
+                .audio
+                .play()
+                .unwrap()
+                .runtime
+                .source_doppler_pitch(source)
+                .unwrap();
+            let b = restored
+                .app
+                .audio
+                .play()
+                .unwrap()
+                .runtime
+                .source_doppler_pitch(restored_source)
+                .unwrap();
+            assert_eq!(a.to_bits(), b.to_bits(), "continuation pitch {step}");
+            let target = voxy_gameplay::compute_doppler_pitch_shift(
+                [x, 0.0, 0.0],
+                [-6.0, 0.0, 0.0],
+                [0.0; 3],
+                [0.0; 3],
+                343.0,
+            );
+            assert!(
+                (a - target).abs() < 1e-5,
+                "continuation target {a} vs {target}"
+            );
+            assert_eq!(
+                original.app.portable.as_ref().unwrap().rms.to_bits(),
+                restored.app.portable.as_ref().unwrap().rms.to_bits(),
+                "continuation RMS {step}"
+            );
+        }
+        assert_eq!(
+            original.portable_checkpoint()?,
+            restored.portable_checkpoint()?
+        );
+        original.stop()?;
+        restored.stop()?;
+        Ok(())
+    }
+
+    #[test]
+    fn portable_play_applies_scene_voxel_occlusion_and_restores_cutoff()
+    -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let (_temp, project) =
+            audio_project([0.5, 0.5, 0.5], [4.5, 0.5, 4.5], Some([2.5, 0.5, 2.5]))?;
+        let mut game = HeadlessGame::portable_project(&project, None)?;
+        let source = node::<AudioSource>(&game)?;
+        let expected = 10.0_f32.powf(-VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL / 20.0);
+        let runtime = &game.app.audio.play().unwrap().runtime;
+        assert!(
+            (runtime.source_occlusion(source).unwrap() - expected).abs() < 1e-5,
+            "portable voxel occlusion {:?} vs {expected}",
+            runtime.source_occlusion(source)
+        );
+        let cutoff = runtime.source_lowpass(source).unwrap();
+        game.advance(1.0 / 60.0)?;
+        let checkpoint = game.portable_checkpoint()?;
+        game.advance(1.0 / 60.0)?;
+        let mut restored = HeadlessGame::portable_project(&project, Some(&checkpoint))?;
+        let restored_source = node::<AudioSource>(&restored)?;
+        // Derived occlusion is scene-owned; saved cutoff continues until sync
+        // and the next fixed step re-derives the voxel+static combined gain.
+        assert_eq!(
+            restored
+                .app
+                .audio
+                .play()
+                .unwrap()
+                .runtime
+                .source_occlusion(restored_source),
+            Some(1.0)
+        );
+        assert!(
+            (restored
+                .app
+                .audio
+                .play()
+                .unwrap()
+                .runtime
+                .source_lowpass(restored_source)
+                .unwrap()
+                - cutoff)
+                .abs()
+                < 1e-3
+        );
+        restored.advance(1.0 / 60.0)?;
+        assert!(
+            (restored
+                .app
+                .audio
+                .play()
+                .unwrap()
+                .runtime
+                .source_occlusion(restored_source)
+                .unwrap()
+                - expected)
+                .abs()
+                < 1e-5
+        );
+        assert_eq!(game.portable_checkpoint()?, restored.portable_checkpoint()?);
+        game.stop()?;
+        restored.stop()?;
         Ok(())
     }
 }

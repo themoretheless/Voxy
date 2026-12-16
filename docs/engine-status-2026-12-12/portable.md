@@ -6,6 +6,15 @@
 River Run, по два состояния для трёх игр и шести длинных сессий, два состояния
 прерванного перехода графа и шесть состояний динамики и переключения групп.
 
+## Doppler и RMS portable Play
+
+Portable/offline Play теперь передаёт в `SceneAudioRuntime::synchronize_at`
+фиксированный шаг `steps / 60`, как editor Play, нативный плеер и web, поэтому
+позиционный Doppler и накопленный `rms` совпадают с остальными host-ами.
+[Headless-проверка qualify_desktop](audio.md)
+подтверждает равенство native `audioRms` и portable `rms` для `sky-relay`,
+`river-run` и `atelier`, а также побайтное совпадение слотов.
+
 | Сборка | Совпало файлов | Продолжение на Mac | Продолжение файла с Mac |
 |---|---:|---:|---:|
 | macOS ARM64, release | 106 из 106 | Исходная серия | Исходная серия |

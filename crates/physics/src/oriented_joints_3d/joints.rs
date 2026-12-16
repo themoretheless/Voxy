@@ -89,6 +89,36 @@ fn endpoint_state(
     }
 }
 
+/// Anchor point velocity of a moving world endpoint's fixed target (world m/s);
+/// zero for dynamic/static endpoints and for fixed world anchors.
+fn endpoint_offset_velocity(binding: &EndpointBinding) -> [f64; 3] {
+    if binding.motion == WORLD {
+        binding.fixed_velocity
+    } else {
+        [0.0; 3]
+    }
+}
+
+/// Reference-frame angular velocity of a moving world endpoint (world rad/s);
+/// zero for dynamic/static endpoints and for fixed world anchors.
+fn endpoint_offset_angular_velocity(binding: &EndpointBinding) -> [f64; 3] {
+    if binding.motion == WORLD {
+        binding.fixed_angular_velocity
+    } else {
+        [0.0; 3]
+    }
+}
+
+/// Adds a moving-target offset to a body point velocity, returning the body
+/// velocity unchanged (bit for bit) when the offset is zero.
+fn add_offset_velocity(base: [f64; 3], offset: [f64; 3]) -> [f64; 3] {
+    if offset == [0.0; 3] {
+        base
+    } else {
+        add(base, offset)
+    }
+}
+
 /// World hinge axis and its canonical perpendicular in an endpoint frame.
 fn hinge_frame_axes(frame: [f64; 4], local_axis: [f64; 3]) -> ([f64; 3], [f64; 3]) {
     let axis = normalize_or(quat_rotate(frame, local_axis), [0.0, 1.0, 0.0]);
@@ -217,17 +247,24 @@ pub(super) struct PointBlock {
     b: usize,
     arm_a: [f64; 3],
     arm_b: [f64; 3],
+    /// Moving world-target anchor velocities for `a`/`b` (zero for dynamic and
+    /// fixed endpoints).
+    offset_a: [f64; 3],
+    offset_b: [f64; 3],
     k_inv: Matrix,
     bias: [f64; 3],
 }
 
 impl PointBlock {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         motions: &[Motion3],
         a: usize,
         b: usize,
         arm_a: [f64; 3],
         arm_b: [f64; 3],
+        offset_a: [f64; 3],
+        offset_b: [f64; 3],
         error: [f64; 3],
         beta_over_dt: f64,
     ) -> Option<Self> {
@@ -238,14 +275,18 @@ impl PointBlock {
             b,
             arm_a,
             arm_b,
+            offset_a,
+            offset_b,
             k_inv,
             bias: scale(error, beta_over_dt),
         })
     }
 
     fn solve(&self, motions: &mut [Motion3]) -> bool {
-        let velocity_a = motions[self.a].point_velocity(self.arm_a);
-        let velocity_b = motions[self.b].point_velocity(self.arm_b);
+        let velocity_a =
+            add_offset_velocity(motions[self.a].point_velocity(self.arm_a), self.offset_a);
+        let velocity_b =
+            add_offset_velocity(motions[self.b].point_velocity(self.arm_b), self.offset_b);
         let relative = sub(velocity_a, velocity_b);
         let lambda = mat3_apply(self.k_inv, neg(add(relative, self.bias)));
         if lambda.iter().all(|value| *value == 0.0) || !finite3(lambda) {
@@ -268,6 +309,12 @@ pub(super) struct WeldBlock {
     b: usize,
     arm_a: [f64; 3],
     arm_b: [f64; 3],
+    /// Moving world-target anchor and frame velocities for `a`/`b` (zero for
+    /// dynamic and fixed endpoints).
+    offset_a: [f64; 3],
+    offset_b: [f64; 3],
+    angular_offset_a: [f64; 3],
+    angular_offset_b: [f64; 3],
     /// Row-major 6x6 effective mass matrix for unknowns `[P, L]`.
     k: [f64; 36],
     bias_anchor: [f64; 3],
@@ -282,6 +329,10 @@ impl WeldBlock {
         b: usize,
         arm_a: [f64; 3],
         arm_b: [f64; 3],
+        offset_a: [f64; 3],
+        offset_b: [f64; 3],
+        angular_offset_a: [f64; 3],
+        angular_offset_b: [f64; 3],
         anchor_error: [f64; 3],
         orientation_error: [f64; 3],
         beta_over_dt: f64,
@@ -317,6 +368,10 @@ impl WeldBlock {
             b,
             arm_a,
             arm_b,
+            offset_a,
+            offset_b,
+            angular_offset_a,
+            angular_offset_b,
             k,
             bias_anchor: scale(anchor_error, beta_over_dt),
             bias_orientation: scale(orientation_error, beta_over_dt),
@@ -324,12 +379,14 @@ impl WeldBlock {
     }
 
     fn solve(&self, motions: &mut [Motion3]) -> bool {
-        let velocity_a = motions[self.a].point_velocity(self.arm_a);
-        let velocity_b = motions[self.b].point_velocity(self.arm_b);
+        let velocity_a =
+            add_offset_velocity(motions[self.a].point_velocity(self.arm_a), self.offset_a);
+        let velocity_b =
+            add_offset_velocity(motions[self.b].point_velocity(self.arm_b), self.offset_b);
         let relative_anchor = sub(velocity_a, velocity_b);
         let relative_angular = sub(
-            motions[self.a].angular_velocity,
-            motions[self.b].angular_velocity,
+            add(motions[self.a].angular_velocity, self.angular_offset_a),
+            add(motions[self.b].angular_velocity, self.angular_offset_b),
         );
         let mut rhs = [0.0_f64; 6];
         for axis in 0..3 {
@@ -378,6 +435,7 @@ pub(super) struct HingeMotorState {
 }
 
 /// Per-joint velocity constraint state assembled at the current pose.
+#[allow(clippy::large_enum_variant)]
 #[derive(Clone, Copy, Debug)]
 pub(super) enum JointVelocityState {
     Distance {
@@ -385,6 +443,9 @@ pub(super) enum JointVelocityState {
         b: usize,
         arm_a: [f64; 3],
         arm_b: [f64; 3],
+        /// Moving world-target anchor velocities for `a`/`b`.
+        offset_a: [f64; 3],
+        offset_b: [f64; 3],
         normal: [f64; 3],
         k: f64,
         target: f64,
@@ -404,6 +465,9 @@ pub(super) enum JointVelocityState {
         axis_bias: [f64; 2],
         hinge_axis: [f64; 3],
         k_axis: f64,
+        /// Moving world-target frame angular velocities for `a`/`b`.
+        angular_offset_a: [f64; 3],
+        angular_offset_b: [f64; 3],
         limits: [HingeLimitState; 2],
         limit_count: usize,
         motor: Option<HingeMotorState>,
@@ -533,12 +597,15 @@ fn project_point_error(
 }
 
 /// Distance direction fallback when the anchors coincide.
+#[allow(clippy::too_many_arguments)]
 fn distance_direction(
     motions: &[Motion3],
     a: usize,
     b: usize,
     arm_a: [f64; 3],
     arm_b: [f64; 3],
+    offset_a: [f64; 3],
+    offset_b: [f64; 3],
     delta: [f64; 3],
     dist: f64,
 ) -> [f64; 3] {
@@ -546,8 +613,8 @@ fn distance_direction(
         return scale(delta, dist.recip());
     }
     let relative = sub(
-        motions[a].point_velocity(arm_a),
-        motions[b].point_velocity(arm_b),
+        add_offset_velocity(motions[a].point_velocity(arm_a), offset_a),
+        add_offset_velocity(motions[b].point_velocity(arm_b), offset_b),
     );
     normalize_or(relative, [0.0, 1.0, 0.0])
 }
@@ -579,15 +646,27 @@ pub(super) fn apply_spring_forces(world: &mut World, dt: f64) -> Result<(), Orie
         let (anchor_b, _, arm_b) = endpoint_state(&world.motions, &joint.b);
         let a = joint.a.motion;
         let b = joint.b.motion;
+        let offset_a = endpoint_offset_velocity(&joint.a);
+        let offset_b = endpoint_offset_velocity(&joint.b);
         let delta = sub(anchor_a, anchor_b);
         let dist = norm(delta);
         if !dist.is_finite() {
             return Err(OrientedJoints3dError::InvalidBody);
         }
-        let normal = distance_direction(&world.motions, a, b, arm_a, arm_b, delta, dist);
+        let normal = distance_direction(
+            &world.motions,
+            a,
+            b,
+            arm_a,
+            arm_b,
+            offset_a,
+            offset_b,
+            delta,
+            dist,
+        );
         let relative_velocity = sub(
-            world.motions[a].point_velocity(arm_a),
-            world.motions[b].point_velocity(arm_b),
+            add_offset_velocity(world.motions[a].point_velocity(arm_a), offset_a),
+            add_offset_velocity(world.motions[b].point_velocity(arm_b), offset_b),
         );
         let radial_velocity = dot(relative_velocity, normal);
         let extension = dist - rest_length;
@@ -626,6 +705,10 @@ pub(super) fn build_velocity_constraints(world: &World, dt: f64) -> Vec<JointVel
         let (anchor_b, frame_b, arm_b) = endpoint_state(&world.motions, &joint.b);
         let a = joint.a.motion;
         let b = joint.b.motion;
+        let offset_a = endpoint_offset_velocity(&joint.a);
+        let offset_b = endpoint_offset_velocity(&joint.b);
+        let angular_offset_a = endpoint_offset_angular_velocity(&joint.a);
+        let angular_offset_b = endpoint_offset_angular_velocity(&joint.b);
         match joint.kind {
             ResolvedKind::Distance {
                 rest_length,
@@ -638,7 +721,17 @@ pub(super) fn build_velocity_constraints(world: &World, dt: f64) -> Vec<JointVel
                 }
                 let delta = sub(anchor_a, anchor_b);
                 let dist = norm(delta);
-                let normal = distance_direction(&world.motions, a, b, arm_a, arm_b, delta, dist);
+                let normal = distance_direction(
+                    &world.motions,
+                    a,
+                    b,
+                    arm_a,
+                    arm_b,
+                    offset_a,
+                    offset_b,
+                    delta,
+                    dist,
+                );
                 let extension = dist - rest_length;
                 let k = radial_effective_mass(&world.motions, a, b, arm_a, arm_b, normal);
                 if !(k.is_finite() && k > 0.0) {
@@ -649,6 +742,8 @@ pub(super) fn build_velocity_constraints(world: &World, dt: f64) -> Vec<JointVel
                     b,
                     arm_a,
                     arm_b,
+                    offset_a,
+                    offset_b,
                     normal,
                     k,
                     target: -beta_over_dt * extension,
@@ -667,6 +762,10 @@ pub(super) fn build_velocity_constraints(world: &World, dt: f64) -> Vec<JointVel
                         b,
                         arm_a,
                         arm_b,
+                        offset_a,
+                        offset_b,
+                        angular_offset_a,
+                        angular_offset_b,
                         error,
                         orientation_error,
                         beta_over_dt,
@@ -674,7 +773,17 @@ pub(super) fn build_velocity_constraints(world: &World, dt: f64) -> Vec<JointVel
                     (None, weld)
                 } else {
                     (
-                        PointBlock::new(&world.motions, a, b, arm_a, arm_b, error, beta_over_dt),
+                        PointBlock::new(
+                            &world.motions,
+                            a,
+                            b,
+                            arm_a,
+                            arm_b,
+                            offset_a,
+                            offset_b,
+                            error,
+                            beta_over_dt,
+                        ),
                         None,
                     )
                 };
@@ -690,8 +799,17 @@ pub(super) fn build_velocity_constraints(world: &World, dt: f64) -> Vec<JointVel
                 reference_angle,
             } => {
                 let error = sub(anchor_a, anchor_b);
-                let point =
-                    PointBlock::new(&world.motions, a, b, arm_a, arm_b, error, beta_over_dt);
+                let point = PointBlock::new(
+                    &world.motions,
+                    a,
+                    b,
+                    arm_a,
+                    arm_b,
+                    offset_a,
+                    offset_b,
+                    error,
+                    beta_over_dt,
+                );
                 let (world_axis_a, perp_a) = hinge_frame_axes(frame_a, axis_a);
                 let (world_axis_b, perp_b) = hinge_frame_axes(frame_b, axis_b);
                 let hinge_axis = shared_hinge_axis(world_axis_a, world_axis_b);
@@ -755,6 +873,8 @@ pub(super) fn build_velocity_constraints(world: &World, dt: f64) -> Vec<JointVel
                     axis_bias,
                     hinge_axis,
                     k_axis,
+                    angular_offset_a,
+                    angular_offset_b,
                     limits: limit_states,
                     limit_count,
                     motor: motor_state,
@@ -771,6 +891,8 @@ fn solve_distance(motions: &mut [Motion3], state: &mut JointVelocityState) -> bo
         b,
         arm_a,
         arm_b,
+        offset_a,
+        offset_b,
         normal,
         k,
         target,
@@ -780,8 +902,8 @@ fn solve_distance(motions: &mut [Motion3], state: &mut JointVelocityState) -> bo
     else {
         return false;
     };
-    let velocity_a = motions[*a].point_velocity(*arm_a);
-    let velocity_b = motions[*b].point_velocity(*arm_b);
+    let velocity_a = add_offset_velocity(motions[*a].point_velocity(*arm_a), *offset_a);
+    let velocity_b = add_offset_velocity(motions[*b].point_velocity(*arm_b), *offset_b);
     let radial = dot(sub(velocity_a, velocity_b), *normal);
     let raw = (*target - radial) / *k;
     let next = match *max_impulse {
@@ -809,6 +931,8 @@ fn solve_hinge(motions: &mut [Motion3], state: &mut JointVelocityState) -> bool 
         axis_bias,
         hinge_axis,
         k_axis,
+        angular_offset_a,
+        angular_offset_b,
         limits,
         limit_count,
         motor,
@@ -820,6 +944,8 @@ fn solve_hinge(motions: &mut [Motion3], state: &mut JointVelocityState) -> bool 
     let b = *b;
     let hinge_axis = *hinge_axis;
     let k_axis = *k_axis;
+    let angular_offset_a = *angular_offset_a;
+    let angular_offset_b = *angular_offset_b;
     let mut changed = false;
     if let Some(point) = point.as_ref() {
         changed |= point.solve(motions);
@@ -827,7 +953,10 @@ fn solve_hinge(motions: &mut [Motion3], state: &mut JointVelocityState) -> bool 
     for index in 0..2 {
         let direction = axis_basis[index];
         let relative = dot(
-            sub(motions[a].angular_velocity, motions[b].angular_velocity),
+            sub(
+                add_offset_velocity(motions[a].angular_velocity, angular_offset_a),
+                add_offset_velocity(motions[b].angular_velocity, angular_offset_b),
+            ),
             direction,
         );
         let lambda = (axis_bias[index] - relative) / axis_k[index];
@@ -839,7 +968,10 @@ fn solve_hinge(motions: &mut [Motion3], state: &mut JointVelocityState) -> bool 
     }
     if let Some(motor) = motor.as_mut() {
         let relative = dot(
-            sub(motions[b].angular_velocity, motions[a].angular_velocity),
+            sub(
+                add_offset_velocity(motions[b].angular_velocity, angular_offset_b),
+                add_offset_velocity(motions[a].angular_velocity, angular_offset_a),
+            ),
             hinge_axis,
         );
         let raw = (motor.target - relative) / k_axis;
@@ -853,7 +985,10 @@ fn solve_hinge(motions: &mut [Motion3], state: &mut JointVelocityState) -> bool 
     }
     for limit in limits.iter_mut().take(*limit_count) {
         let relative = dot(
-            sub(motions[b].angular_velocity, motions[a].angular_velocity),
+            sub(
+                add_offset_velocity(motions[b].angular_velocity, angular_offset_b),
+                add_offset_velocity(motions[a].angular_velocity, angular_offset_a),
+            ),
             hinge_axis,
         );
         let raw = (limit.desired - relative) / k_axis;
@@ -937,7 +1072,17 @@ pub(super) fn project_joints_once(world: &mut World) -> Result<bool, OrientedJoi
                 {
                     continue;
                 }
-                let normal = distance_direction(&world.motions, a, b, arm_a, arm_b, delta, dist);
+                let normal = distance_direction(
+                    &world.motions,
+                    a,
+                    b,
+                    arm_a,
+                    arm_b,
+                    endpoint_offset_velocity(&joint.a),
+                    endpoint_offset_velocity(&joint.b),
+                    delta,
+                    dist,
+                );
                 let k = radial_effective_mass(&world.motions, a, b, arm_a, arm_b, normal);
                 if !(k.is_finite() && k > 0.0) {
                     continue;

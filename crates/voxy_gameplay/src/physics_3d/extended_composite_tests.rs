@@ -1252,8 +1252,9 @@ fn extended_composite_uniform_scale_dynamic_shape_pairs_and_commands()
     };
     assert_eq!(checkpoint_version(&physics.checkpoint(pair_identify)?), 10);
 
-    // 2. Capsule/rotated composite parts require a uniform positive root scale;
-    // historical box-only composites still accept non-uniform scaling.
+    // 2. Capsule parts require equal root scale on the axes perpendicular to
+    // their local +Y axis; unequal x/z scale would make the cross-section
+    // elliptical and is rejected with a clear error (dynamic and static).
     let mut scene = SceneGraph::new(3);
     let _floor = static_box_at(
         &mut scene,
@@ -1275,14 +1276,16 @@ fn extended_composite_uniform_scale_dynamic_shape_pairs_and_commands()
             },
         )
         .unwrap();
-    let error = Scene3dPhysics::build(&scene, 4).expect_err("capsule part non-uniform scale");
+    let error = Scene3dPhysics::build(&scene, 4).expect_err("capsule perpendicular scale mismatch");
     assert!(
-        error.to_string().contains("uniform root scale"),
-        "capsule non-uniform scale: {error}"
+        error
+            .to_string()
+            .contains("capsule composite part requires equal root scale on the axes perpendicular to its local Y axis (x and z)"),
+        "capsule x/z mismatch: {error}"
     );
     let mut scene = SceneGraph::new(3);
     let mut local = body_transform_3d([0.0, 1.0, 0.0]);
-    local.scale = Vec3::new(2.0, 1.0, 1.0);
+    local.scale = Vec3::new(1.0, 1.0, 2.0);
     let owner = scene.spawn(None, local).unwrap();
     scene
         .insert_component(
@@ -1292,12 +1295,17 @@ fn extended_composite_uniform_scale_dynamic_shape_pairs_and_commands()
             },
         )
         .unwrap();
-    let error = Scene3dPhysics::build(&scene, 4).expect_err("static capsule non-uniform scale");
+    let error =
+        Scene3dPhysics::build(&scene, 4).expect_err("static capsule perpendicular mismatch");
     assert!(
-        error.to_string().contains("uniform root scale"),
-        "static capsule non-uniform scale: {error}"
+        error
+            .to_string()
+            .contains("capsule composite part requires equal root scale on the axes perpendicular to its local Y axis (x and z)"),
+        "static capsule x/z mismatch: {error}"
     );
-    // Rotated box part under non-uniform scale is also rejected (it would shear).
+    // Equal perpendicular scale with a different axis scale is well-defined: a
+    // capsule stretched along its local +Y axis (scaled half-height) with its
+    // radius scaled by the equal x/z factor.
     let mut scene = SceneGraph::new(3);
     let _floor = static_box_at(
         &mut scene,
@@ -1306,25 +1314,58 @@ fn extended_composite_uniform_scale_dynamic_shape_pairs_and_commands()
         Quat::IDENTITY,
     );
     let mut local = body_transform_3d([0.0, 2.0, 0.0]);
-    local.scale = Vec3::new(2.0, 1.0, 1.0);
+    local.scale = Vec3::new(2.0, 1.5, 2.0);
     let owner = scene.spawn(None, local).unwrap();
     scene
         .insert_component(
             owner,
             crate::RigidComposite3D {
-                parts: vec![box_part([0.0; 3], [1.0; 3], Quat::from_rotation_z(0.3))],
+                parts: vec![capsule_part(
+                    [0.5, 0.0, 0.0],
+                    0.2,
+                    0.3,
+                    Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                )],
                 mass: 1.0,
                 restitution: 0.0,
                 friction: 0.6,
             },
         )
         .unwrap();
-    assert!(
-        Scene3dPhysics::build(&scene, 4)
-            .expect_err("rotated part non-uniform scale")
-            .to_string()
-            .contains("uniform root scale")
-    );
+    let mut scaled = Scene3dPhysics::build(&scene, 4)?;
+    assert!(scaled.use_oriented_step());
+    assert!(scaled.composite_parts_extended);
+    let parts = scaled.groups[0].extended_world_parts();
+    match parts[0] {
+        CompositeWorldShape::Capsule(capsule) => {
+            assert_vec_close(
+                capsule.center,
+                [1.0, 2.0, 0.0],
+                1e-6,
+                "stretched capsule centre",
+            );
+            assert!(
+                (capsule.half_segment - 0.45).abs() < 1e-6,
+                "axis half-length should scale with root y: {capsule:?}"
+            );
+            assert!(
+                (capsule.radius - 0.4).abs() < 1e-6,
+                "radius should scale with equal x/z root scale: {capsule:?}"
+            );
+            // Local Z quarter turn maps the local +Y axis to -X; the visual
+            // axis direction is symmetric.
+            assert!(
+                capsule.axis[0].abs() > 0.99 && capsule.axis[1].abs() < 1e-6,
+                "capsule axis should follow the local rotation after scaling: {capsule:?}"
+            );
+        }
+        other => panic!("expected stretched capsule part, got {other:?}"),
+    }
+    for _ in 0..30 {
+        scaled.step(&mut scene, [0.0, -9.81, 0.0], 1.0 / 60.0, 8)?;
+    }
+    scaled.validate_scene_positions(&scene)?;
+
     // Historical identity box composite keeps non-uniform scale support.
     let mut scene = SceneGraph::new(3);
     let _floor = static_box_at(
@@ -1521,5 +1562,443 @@ fn extended_composite_sleep_toggle_checkpoint_sleep_state_and_static_edges()
     static_physics.restore(&empty_saved, |_| None)?;
     assert_eq!(static_physics.is_sleeping(wall), None);
     assert_eq!(static_physics.checkpoint(static_identify)?, empty_saved);
+    Ok(())
+}
+
+fn quat64(q: Quat) -> [f64; 4] {
+    physics::oriented_3d::quat_normalize([
+        f64::from(q.x),
+        f64::from(q.y),
+        f64::from(q.z),
+        f64::from(q.w),
+    ])
+    .expect("unit quaternion")
+}
+
+fn expected_center(origin: [f64; 3], orientation: [f64; 4], offset: [f64; 3]) -> [f64; 3] {
+    let rotated = physics::oriented_3d::quat_rotate(orientation, offset);
+    std::array::from_fn(|axis| origin[axis] + rotated[axis])
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn extended_composite_non_uniform_root_scale_transforms_queries_and_checkpoint()
+-> Result<(), Box<dyn std::error::Error>> {
+    let make = |scale: Vec3| -> Result<(SceneGraph, NodeId), Box<dyn std::error::Error>> {
+        let mut scene = SceneGraph::new(4);
+        let _floor = static_box_at(
+            &mut scene,
+            [0.0, -0.5, 0.0],
+            [30.0, 1.0, 30.0],
+            Quat::IDENTITY,
+        );
+        let mut local = body_transform_3d([0.0, 2.5, 0.0]);
+        local.rotation = Quat::from_rotation_z(0.2);
+        local.scale = scale;
+        let owner = scene.spawn(None, local)?;
+        scene.insert_component(
+            owner,
+            crate::RigidComposite3D {
+                parts: vec![
+                    // Rotated box part: scaled per axis in its local frame,
+                    // then rotated 90 degrees about Z.
+                    box_part(
+                        [-0.5, 0.0, 0.0],
+                        [1.0, 2.0, 0.6],
+                        Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                    ),
+                    // Tilted capsule part: half-height scales with y, radius
+                    // with the equal x/z scale.
+                    capsule_part([0.6, 0.0, 0.0], 0.2, 0.4, Quat::from_rotation_x(0.3)),
+                    // Identity box part: root-frame per-axis scale, matching
+                    // the historical identity-box semantics.
+                    box_part([0.0, 0.5, 0.0], [0.4; 3], Quat::IDENTITY),
+                ],
+                mass: 3.0,
+                restitution: 0.0,
+                friction: 0.7,
+            },
+        )?;
+        Ok((scene, owner))
+    };
+    let (mut scene, bar) = make(Vec3::new(2.0, 1.5, 2.0))?;
+    let mut physics = Scene3dPhysics::build(&scene, 8)?;
+    assert!(physics.use_oriented_step());
+    assert!(physics.composite_parts_extended);
+    let root_q = quat64(Quat::from_rotation_z(0.2));
+    let origin = [0.0, 2.5, 0.0];
+    let offsets = [[-1.0, 0.0, 0.0], [1.2, 0.0, 0.0], [0.0, 0.75, 0.0]];
+    let parts = physics.groups[0].extended_world_parts();
+    assert_eq!(parts.len(), 3);
+    let expected_box_rotation = physics::oriented_3d::quat_mul(
+        root_q,
+        quat64(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2)),
+    );
+    let expected_capsule_rotation =
+        physics::oriented_3d::quat_mul(root_q, quat64(Quat::from_rotation_x(0.3)));
+    match parts[0] {
+        CompositeWorldShape::Box(obb) => {
+            assert_vec_close(
+                obb.center,
+                expected_center(origin, root_q, offsets[0]),
+                1e-6,
+                "rotated box centre",
+            );
+            assert_vec_close(
+                obb.half_extents,
+                [1.0, 1.5, 0.6],
+                1e-6,
+                "rotated box half extents",
+            );
+            assert!(
+                quat_angle_between(obb.rotation, expected_box_rotation) < 1e-4,
+                "rotated box orientation: {:?} vs {expected_box_rotation:?}",
+                obb.rotation
+            );
+        }
+        other => panic!("expected box part, got {other:?}"),
+    }
+    match parts[1] {
+        CompositeWorldShape::Capsule(capsule) => {
+            assert_vec_close(
+                capsule.center,
+                expected_center(origin, root_q, offsets[1]),
+                1e-6,
+                "capsule centre",
+            );
+            assert!(
+                (capsule.half_segment - 0.6).abs() < 1e-6,
+                "capsule half segment: {capsule:?}"
+            );
+            assert!(
+                (capsule.radius - 0.4).abs() < 1e-6,
+                "capsule radius: {capsule:?}"
+            );
+            let expected_axis =
+                physics::oriented_3d::quat_rotate(expected_capsule_rotation, [0.0, 1.0, 0.0]);
+            assert!(
+                capsule
+                    .axis
+                    .iter()
+                    .zip(expected_axis)
+                    .all(|(a, b)| (a - b).abs() < 1e-5),
+                "capsule axis: {:?} vs {expected_axis:?}",
+                capsule.axis
+            );
+        }
+        other => panic!("expected capsule part, got {other:?}"),
+    }
+    match parts[2] {
+        CompositeWorldShape::Box(obb) => {
+            assert_vec_close(
+                obb.center,
+                expected_center(origin, root_q, offsets[2]),
+                1e-6,
+                "identity box centre",
+            );
+            assert_vec_close(
+                obb.half_extents,
+                [0.4, 0.3, 0.4],
+                1e-6,
+                "identity box half extents",
+            );
+            assert!(
+                quat_angle_between(obb.rotation, root_q) < 1e-4,
+                "identity box orientation: {:?}",
+                obb.rotation
+            );
+        }
+        other => panic!("expected identity box part, got {other:?}"),
+    }
+    // Equal part masses make the COM the average scaled offset in the root
+    // frame: [-1+1.2+0, 0+0+0.75, 0] / 3.
+    let body = physics.groups[0].oriented_body(&physics.bodies)?;
+    assert_vec_close(
+        body.center_of_mass_local(),
+        [0.2 / 3.0, 0.25, 0.0],
+        1e-6,
+        "non-uniform composite COM",
+    );
+    let inertia = body.inertia_local();
+    assert!(inertia.iter().flatten().all(|value| value.is_finite()));
+    assert!(
+        (0..3).all(|axis| inertia[axis][axis] > 0.0),
+        "inertia diagonal should be positive: {inertia:?}"
+    );
+    // Queries hit the scaled rotated box and scaled capsule parts.
+    let box_center = expected_center(origin, root_q, offsets[0]);
+    let capsule_center = expected_center(origin, root_q, offsets[1]);
+    let box_hit = physics
+        .overlap_sphere(box_center, 0.25, 8)?
+        .into_iter()
+        .find(|hit| hit.owner == Some(bar))
+        .ok_or("overlap should hit the scaled rotated box part")?;
+    assert_eq!(box_hit.target, crate::RaycastTarget::Body(bar));
+    let capsule_hit = physics
+        .overlap_sphere(capsule_center, 0.2, 8)?
+        .into_iter()
+        .find(|hit| hit.owner == Some(bar))
+        .ok_or("overlap should hit the scaled capsule part")?;
+    assert_eq!(capsule_hit.target, crate::RaycastTarget::Body(bar));
+    let ray = physics
+        .raycast(
+            [box_center[0], origin[1] + 3.0, box_center[2]],
+            [0.0, -1.0, 0.0],
+            10.0,
+        )?
+        .ok_or("ray should hit the scaled rotated box part")?;
+    assert_eq!(ray.target, crate::RaycastTarget::Body(bar));
+    assert_eq!(ray.owner, Some(bar));
+
+    for _ in 0..240 {
+        physics.step(&mut scene, [0.0, -9.81, 0.0], 1.0 / 60.0, 12)?;
+    }
+    physics.validate_scene_positions(&scene)?;
+    let (rest_root, _, _) = physics.composite_state(bar).unwrap();
+    assert!(
+        rest_root[1] > 0.3 && rest_root[1] < 1.6,
+        "non-uniform composite root after settle: {rest_root:?}"
+    );
+    let bounds = world_part_bounds(&physics, bar);
+    let lowest = bounds
+        .iter()
+        .map(|(min, _)| min[1])
+        .fold(f64::INFINITY, f64::min);
+    assert!(
+        lowest > -0.12 && lowest < 0.35,
+        "non-uniform composite parts should rest on the floor: {bounds:?}"
+    );
+    let identify = |node: NodeId| (node == bar).then(|| ObjectId("bar".into()));
+    let saved = physics.checkpoint(identify)?;
+    assert_eq!(checkpoint_version(&saved), 10);
+    let wire = serde_json::to_value(&saved)?;
+    assert_eq!(wire["bodies"][0]["parts"].as_array().unwrap().len(), 3);
+    let mut restored = Scene3dPhysics::build(&scene, 8)?;
+    restored.restore(&saved, |id| (id.0 == "bar").then_some(bar))?;
+    restored.validate_scene_positions(&scene)?;
+    assert_eq!(restored.checkpoint(identify)?, saved);
+    for _ in 0..20 {
+        physics.step(&mut scene, [0.0, -9.81, 0.0], 1.0 / 60.0, 12)?;
+        restored.step(&mut scene, [0.0, -9.81, 0.0], 1.0 / 60.0, 12)?;
+    }
+    assert_eq!(
+        physics.checkpoint(identify)?,
+        restored.checkpoint(identify)?
+    );
+
+    // Root scale is scene data, not checkpoint data: restoring the v10 wire
+    // into a scene with different root scale must reject the changed part
+    // offsets instead of silently reinterpreting the saved world centres.
+    let (mut scaled_scene, scaled_bar) = make(Vec3::new(1.5, 1.5, 1.5))?;
+    let mut scaled_physics = Scene3dPhysics::build(&scaled_scene, 8)?;
+    let error = scaled_physics
+        .restore(&saved, |id| (id.0 == "bar").then_some(scaled_bar))
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("saved body position differs from the composite root and part offsets"),
+        "root scale change must be detected as a shape change: {error}"
+    );
+    scaled_physics.step(&mut scaled_scene, [0.0, -9.81, 0.0], 1.0 / 60.0, 8)?;
+    Ok(())
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn extended_static_composite_non_uniform_root_scale_contacts_and_queries()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Static composite with non-uniform root scale [2, 1.5, 2]: the flat box
+    // part has scaled extents and a dynamic probe box can rest on it, while the
+    // rotated box and capsule parts exercise per-part scaling and queries.
+    let mut scene = SceneGraph::new(5);
+    let _floor = static_box_at(
+        &mut scene,
+        [0.0, -0.5, 0.0],
+        [30.0, 1.0, 30.0],
+        Quat::IDENTITY,
+    );
+    let mut static_local = body_transform_3d([0.0, 0.5, 0.0]);
+    static_local.scale = Vec3::new(2.0, 1.5, 2.0);
+    let slab = scene.spawn(None, static_local)?;
+    scene.insert_component(
+        slab,
+        crate::CompositeCollider3D {
+            parts: vec![
+                // Flat support: local half extents [0.8,0.2,0.8] scaled to
+                // [1.6,0.3,1.6], top at y = 0.5 + 0.8*1.5 + 0.3 = 2.0.
+                box_part([0.0, 0.8, 0.0], [1.6, 0.4, 1.6], Quat::IDENTITY),
+                box_part([0.7, 0.0, 0.0], [1.0; 3], Quat::from_rotation_z(0.4)),
+                capsule_part(
+                    [-0.7, 0.0, 0.0],
+                    0.2,
+                    0.4,
+                    Quat::from_rotation_z(std::f32::consts::FRAC_PI_2),
+                ),
+            ],
+        },
+    )?;
+    let probe = scene.spawn(None, body_transform_3d([0.0, 2.8, 0.0]))?;
+    scene.insert_component(
+        probe,
+        RigidBody3D {
+            size: [0.5; 3],
+            mass: 1.0,
+            restitution: 0.0,
+            friction: 0.8,
+        },
+    )?;
+    let mut physics = Scene3dPhysics::build(&scene, 8)?;
+    assert!(physics.composite_parts_extended);
+    assert!(physics.use_oriented_step());
+    let parts = physics.static_composites[0].body.world_parts();
+    assert_eq!(parts.len(), 3);
+    match parts[0] {
+        CompositeWorldShape::Box(obb) => {
+            assert_vec_close(
+                obb.center,
+                [0.0, 0.5 + 0.8 * 1.5, 0.0],
+                1e-6,
+                "slab box centre",
+            );
+            assert_vec_close(
+                obb.half_extents,
+                [1.6, 0.3, 1.6],
+                1e-6,
+                "slab box half extents",
+            );
+        }
+        other => panic!("expected slab box, got {other:?}"),
+    }
+    match parts[1] {
+        CompositeWorldShape::Box(obb) => {
+            assert_vec_close(
+                obb.center,
+                [0.7 * 2.0, 0.5, 0.0],
+                1e-6,
+                "rotated static box centre",
+            );
+            assert_vec_close(
+                obb.half_extents,
+                [1.0, 0.75, 1.0],
+                1e-6,
+                "rotated static box half extents",
+            );
+            let expected = quat64(Quat::from_rotation_z(0.4));
+            assert!(
+                quat_angle_between(obb.rotation, expected) < 1e-4,
+                "rotated static box orientation: {:?}",
+                obb.rotation
+            );
+        }
+        other => panic!("expected rotated static box, got {other:?}"),
+    }
+    match parts[2] {
+        CompositeWorldShape::Capsule(capsule) => {
+            assert_vec_close(
+                capsule.center,
+                [-0.7 * 2.0, 0.5, 0.0],
+                1e-6,
+                "static capsule centre",
+            );
+            assert!(
+                (capsule.half_segment - 0.6).abs() < 1e-6,
+                "static capsule half segment"
+            );
+            assert!((capsule.radius - 0.4).abs() < 1e-6, "static capsule radius");
+            assert!(
+                capsule.axis[0].abs() > 0.99 && capsule.axis[1].abs() < 1e-6,
+                "static capsule axis: {:?}",
+                capsule.axis
+            );
+        }
+        other => panic!("expected static capsule part, got {other:?}"),
+    }
+    // Queries hit the scaled static parts above the floor.
+    // Cast at x = 0.6 (on the slab, clear of the falling probe box at x = 0).
+    let slab_ray = physics
+        .raycast([0.6, 4.0, 0.0], [0.0, -1.0, 0.0], 10.0)?
+        .ok_or("ray should hit the scaled static slab")?;
+    assert_eq!(slab_ray.target, crate::RaycastTarget::Static);
+    assert_eq!(slab_ray.owner, Some(slab));
+    assert!(
+        (slab_ray.point[1] - 2.0).abs() < 0.05,
+        "slab top should be y=2.0: {:?}",
+        slab_ray.point
+    );
+    let capsule_ray = physics
+        .raycast([-1.4, 4.0, 0.0], [0.0, -1.0, 0.0], 10.0)?
+        .ok_or("ray should hit the scaled static capsule")?;
+    assert_eq!(capsule_ray.target, crate::RaycastTarget::Static);
+    assert_eq!(capsule_ray.owner, Some(slab));
+    assert!(
+        capsule_ray.point[1] > 0.8,
+        "capsule ray should hit above the floor: {:?}",
+        capsule_ray.point
+    );
+    let overlap = physics.overlap_sphere([1.4, 0.5, 0.0], 0.6, 16)?;
+    assert!(
+        overlap.iter().any(|hit| hit.owner == Some(slab)),
+        "overlap should hit the scaled rotated static box: {overlap:?}"
+    );
+    // The probe box rests on the scaled slab top (y = 2.0 + 0.25 = 2.25), not
+    // on the floor.
+    for _ in 0..180 {
+        physics.step(&mut scene, [0.0, -9.81, 0.0], 1.0 / 60.0, 12)?;
+    }
+    physics.validate_scene_positions(&scene)?;
+    let (probe_center, _, _) = physics.body_state(probe).unwrap();
+    assert!(
+        probe_center[1] > 1.9 && probe_center[1] < 2.6,
+        "probe should rest on the scaled static slab, not the floor: {probe_center:?}"
+    );
+    let identify = |node: NodeId| (node == probe).then(|| ObjectId("probe".into()));
+    assert_eq!(checkpoint_version(&physics.checkpoint(identify)?), 10);
+
+    // A rotated root frame also scales offsets in the root frame before the
+    // root rotation: static composite with root Z 0.3 and scale [2,1.5,2] has
+    // its scaled rotated-box part at R * (c * scale).
+    let mut scene = SceneGraph::new(3);
+    let mut local = body_transform_3d([0.0, 0.0, 0.0]);
+    local.rotation = Quat::from_rotation_z(0.3);
+    local.scale = Vec3::new(2.0, 1.5, 2.0);
+    let rotated_slab = scene.spawn(None, local)?;
+    scene.insert_component(
+        rotated_slab,
+        crate::CompositeCollider3D {
+            parts: vec![box_part(
+                [0.5, 0.0, 0.0],
+                [1.0, 2.0, 1.0],
+                Quat::from_rotation_x(0.4),
+            )],
+        },
+    )?;
+    let physics = Scene3dPhysics::build(&scene, 4)?;
+    let parts = physics.static_composites[0].body.world_parts();
+    let root_q = quat64(Quat::from_rotation_z(0.3));
+    match parts[0] {
+        CompositeWorldShape::Box(obb) => {
+            assert_vec_close(
+                obb.center,
+                expected_center([0.0; 3], root_q, [1.0, 0.0, 0.0]),
+                1e-6,
+                "rotated-root static box centre",
+            );
+            assert_vec_close(
+                obb.half_extents,
+                [1.0, 1.5, 1.0],
+                1e-6,
+                "rotated-root static half extents",
+            );
+            let expected =
+                physics::oriented_3d::quat_mul(root_q, quat64(Quat::from_rotation_x(0.4)));
+            assert!(
+                quat_angle_between(obb.rotation, expected) < 1e-4,
+                "rotated-root static box orientation: {:?}",
+                obb.rotation
+            );
+        }
+        other => panic!("expected rotated-root static box, got {other:?}"),
+    }
     Ok(())
 }

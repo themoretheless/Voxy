@@ -74,6 +74,32 @@ pub struct FarWorkload {
     pub cache_volume_bytes: usize,
 }
 
+/// Terrain publication/near-upload telemetry (round-25 prepack + bounded batch upload).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TerrainWorkload {
+    pub publications: u64,
+    pub near_prepacked: u64,
+    pub near_raw_fallbacks: u64,
+    pub last_near_upload_ms: f32,
+    pub max_near_upload_ms: f32,
+    pub last_near_upload_bytes: u64,
+    pub max_near_upload_bytes: u64,
+    pub last_content_ms: f32,
+    pub max_content_ms: f32,
+    pub last_far_upload_ms: f32,
+    pub max_far_upload_ms: f32,
+    pub last_publish_ms: f32,
+    pub max_publish_ms: f32,
+    pub worker_refresh_rounds: u64,
+    pub main_derive_fallbacks: u64,
+    pub max_main_derive_ms: f32,
+    pub rebuild_prepacked: u64,
+    pub rebuild_batches: u64,
+    pub rebuild_upload_bytes: u64,
+    pub rebuild_deferred_batches: u64,
+    pub rebuild_full_fallbacks: u64,
+}
+
 /// Voxel scenario counters accumulated before and during the measured interval.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct VoxelWorkload {
@@ -92,6 +118,8 @@ pub struct VoxelWorkload {
     pub far_lod: Option<FarWorkload>,
     /// Far edit-refresh scenario/coalescing counters.
     pub far_refresh: FarRefreshWorkload,
+    /// Terrain publication/near-upload telemetry.
+    pub terrain: TerrainWorkload,
     /// Requested presentation preference (`auto|fifo|mailbox|immediate`).
     pub present_requested: &'static str,
     /// Effective surface present mode after capability fallback (`fifo|immediate|...`).
@@ -100,6 +128,10 @@ pub struct VoxelWorkload {
     pub photoreal_scale: f32,
     /// Bodycam quality preset label (`full|high|balanced|performance|custom`).
     pub bodycam_quality: &'static str,
+    /// Near-PBR detail LOD enabled (`--near-photoreal-fast` / balanced|performance).
+    pub near_photoreal_fast: bool,
+    /// Reduced vegetation tier (`--vegetation-reduced` / performance).
+    pub vegetation_reduced: bool,
 }
 
 #[derive(Debug)]
@@ -442,6 +474,8 @@ impl Profile {
             report["present_mode"] = serde_json::json!(workload.present_mode);
             report["photoreal_scale"] = serde_json::json!(workload.photoreal_scale);
             report["bodycam_quality"] = serde_json::json!(workload.bodycam_quality);
+            report["photoreal_near_fast"] = serde_json::json!(workload.near_photoreal_fast);
+            report["vegetation_reduced"] = serde_json::json!(workload.vegetation_reduced);
             report["voxel_workload"] = serde_json::json!({
                 "includes_warmup": true,
                 "simulation_ticks": workload.simulation_ticks,
@@ -463,6 +497,29 @@ impl Profile {
                     "cancelled": workload.far_refresh.cancelled,
                     "coalesced": workload.far_refresh.coalesced,
                     "prepacked": workload.far_refresh.prepacked,
+                },
+                "terrain": {
+                    "publications": workload.terrain.publications,
+                    "near_prepacked": workload.terrain.near_prepacked,
+                    "near_raw_fallbacks": workload.terrain.near_raw_fallbacks,
+                    "last_near_upload_ms": workload.terrain.last_near_upload_ms,
+                    "max_near_upload_ms": workload.terrain.max_near_upload_ms,
+                    "last_near_upload_bytes": workload.terrain.last_near_upload_bytes,
+                    "max_near_upload_bytes": workload.terrain.max_near_upload_bytes,
+                    "last_content_ms": workload.terrain.last_content_ms,
+                    "max_content_ms": workload.terrain.max_content_ms,
+                    "last_far_upload_ms": workload.terrain.last_far_upload_ms,
+                    "max_far_upload_ms": workload.terrain.max_far_upload_ms,
+                    "last_publish_ms": workload.terrain.last_publish_ms,
+                    "max_publish_ms": workload.terrain.max_publish_ms,
+                    "worker_refresh_rounds": workload.terrain.worker_refresh_rounds,
+                    "main_derive_fallbacks": workload.terrain.main_derive_fallbacks,
+                    "max_main_derive_ms": workload.terrain.max_main_derive_ms,
+                    "rebuild_prepacked": workload.terrain.rebuild_prepacked,
+                    "rebuild_batches": workload.terrain.rebuild_batches,
+                    "rebuild_upload_bytes": workload.terrain.rebuild_upload_bytes,
+                    "rebuild_deferred_batches": workload.terrain.rebuild_deferred_batches,
+                    "rebuild_full_fallbacks": workload.terrain.rebuild_full_fallbacks,
                 },
                 "far_lod": workload.far_lod.map(|far| serde_json::json!({
                     "layers": far.layers,

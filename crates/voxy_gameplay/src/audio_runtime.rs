@@ -1,11 +1,13 @@
 //! Scene-to-mixer ownership bridge. No device callback or asset registry here.
 //! Spatial sources with a listener combine pan/linear distance gain with a
-//! scene-static occlusion gain from the extraction snapshot and a low-pass formed by
+//! combined occlusion gain from the extraction snapshot (scene-static raycast
+//! and optional voxel DDA attenuation, combined by minimum) and a low-pass formed by
 //! the lower of the distance-dependent ISO 9613-1 air-absorption cutoff and the
 //! occlusion muffle cutoff. Air absorption bypasses inside `near`, but occlusion
 //! muffle still applies to occluded near sources, so only unoccluded near-field
 //! output stays an exact bit-identical bypass. Occlusion is derived during
-//! `extract_scene_audio` from authored scene geometry and is not stored in
+//! `extract_scene_audio` / `extract_scene_audio_with_voxel_world` from authored
+//! scene geometry (including scene voxel cells) and is not stored in
 //! checkpoint wires (the next `synchronize` re-derives it). Scene reverb from
 //! the selected active [`crate::AudioReverb`] zone is applied post-mix through
 //! the mixer's bounded stereo reverb: containing zones win, otherwise
@@ -137,7 +139,7 @@ fn derive_velocity(old: [f32; 3], new: [f32; 3], elapsed_seconds: f64) -> [f32; 
 /// directional cone gain, the signed Woodworth ITD seconds, and the
 /// head-shadow strength for one source.
 /// Spatial gains include the snapshot's
-/// scene-static occlusion gain and are multiplied by the cone gain first; the
+/// combined scene-static/voxel occlusion gain and are multiplied by the cone gain first; the
 /// cutoff is the lower of the air-absorption cutoff (which bypasses inside
 /// `near`) and the occlusion muffle cutoff (which applies even inside `near`
 /// when occluded and depends on occlusion alone, not on the cone). Non-spatial
@@ -322,7 +324,7 @@ impl SceneAudioRuntime {
     /// A changed revision restarts the source with the newly published clip. Gain,
     /// motion and activity changes keep the cursor; completed one-shots restart
     /// only for a new publication or playback identity. Spatial sources with a
-    /// listener apply the snapshot's cone gain and scene-static occlusion gain,
+    /// listener apply the snapshot's cone gain and combined static/voxel occlusion gain,
     /// and retune the combined air-absorption and occlusion-muffle low-pass from
     /// the snapshot geometry. Cone and occlusion changes are derived here from
     /// the snapshot and never restart voices.
@@ -833,9 +835,10 @@ impl SceneAudioRuntime {
         self.mixer.voice_lowpass(voice)
     }
 
-    /// Scene-static occlusion gain of one active source from the latest snapshot
-    /// in `[0, 1]`. Restored checkpoints report `1.0` until the next `synchronize`
-    /// re-derives occlusion from scene geometry.
+    /// Combined scene-static/voxel occlusion gain of one active source from the
+    /// latest snapshot in `[0, 1]`. Restored checkpoints report `1.0` until the
+    /// next `synchronize` re-derives occlusion from scene geometry (including
+    /// authored voxel cells when present).
     #[must_use]
     pub fn source_occlusion(&self, owner: NodeId) -> Option<f32> {
         self.sources.get(&owner).map(|entry| entry.occlusion_gain)
@@ -4772,6 +4775,144 @@ mod tests {
         runtime.render(&mut output);
         let attenuation = (10.0 - 4.0) / (10.0 - 1.0);
         assert!((output[127][1] - 0.25 * attenuation).abs() < 1e-5);
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers voxel muffle/amplitude, deactivation/rederivation and cursor continuity in one fixture"
+    )]
+    fn voxel_occlusion_applies_muffle_and_rederives_without_restart() {
+        let clip = Clip::new(48_000, vec![[0.25; 2]; 4_800]).unwrap();
+        let build = |with_voxel: bool| -> (SceneGraph, NodeId) {
+            let mut scene = SceneGraph::new(3);
+            let listener = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new(0.5, 0.5, 0.5),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(listener, AudioListener::default())
+                .unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new(4.5, 0.5, 4.5),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 1.0,
+                        looping: true,
+                        spatial: true,
+                        near: 1.0,
+                        far: 10.0,
+                        reverb_send: 1.0,
+                    },
+                )
+                .unwrap();
+            if with_voxel {
+                let cell = scene
+                    .spawn(
+                        None,
+                        Transform {
+                            translation: Vec3::new(2.5, 0.5, 2.5),
+                            ..Transform::default()
+                        },
+                    )
+                    .unwrap();
+                scene.insert_component(cell, crate::VoxelCell {}).unwrap();
+                scene
+                    .insert_component(
+                        cell,
+                        BoxCollider {
+                            half_extents: [0.5; 3],
+                        },
+                    )
+                    .unwrap();
+            }
+            (scene, owner)
+        };
+        let expected = 10.0_f32.powf(-crate::VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL / 20.0);
+        let (clear_scene, clear_owner) = build(false);
+        let mut clear = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        clear
+            .synchronize(&extract_scene_audio(&clear_scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let (mut scene, owner) = build(true);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert!((runtime.source_occlusion(owner).unwrap() - expected).abs() < 1e-5);
+        let muffle = runtime.source_lowpass(owner).unwrap();
+        let expected_muffle = voxy_audio::occlusion_muffle_cutoff_hz(expected).unwrap();
+        let air_cutoff = clear.source_lowpass(clear_owner);
+        let expected_cutoff = match air_cutoff {
+            Some(air) => air.min(expected_muffle.unwrap()),
+            None => expected_muffle.unwrap(),
+        };
+        assert!(
+            (muffle - expected_cutoff).abs() < 1e-2,
+            "muffle {muffle} vs {expected_cutoff} (air {air_cutoff:?}, muffle {expected_muffle:?})"
+        );
+        let mut clear_out = vec![[0.0; 2]; 4_800];
+        let mut voxel_out = clear_out.clone();
+        clear.render(&mut clear_out);
+        runtime.render(&mut voxel_out);
+        for channel in 0..2 {
+            let ratio = voxel_out[4_700][channel] / clear_out[4_700][channel];
+            assert!(
+                (ratio - expected).abs() < 1e-4,
+                "channel {channel} ratio {ratio} vs {expected}"
+            );
+        }
+        // Deactivating the voxel cell removes both its static collider and its
+        // solid voxel; the next sync re-derives unity occlusion/air-only
+        // low-pass without restarting or moving the voice.
+        let cell = scene
+            .components::<crate::VoxelCell>()
+            .next()
+            .map(|(node, _)| node)
+            .unwrap();
+        scene.set_active(cell, false).unwrap();
+        let time = runtime.source_time(owner).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                panic!("voxel change must not restart the voice")
+            })
+            .unwrap();
+        assert_eq!(runtime.source_occlusion(owner), Some(1.0));
+        assert_eq!(runtime.source_time(owner), Some(time));
+        assert_eq!(runtime.source_lowpass(owner), air_cutoff);
+        let mut reopened = vec![[0.0; 2]; 2_400];
+        runtime.render(&mut reopened);
+        assert!(reopened[2_399][0] > voxel_out[4_700][0]);
+        // Re-activating the cell restores voxel occlusion on the next sync.
+        scene.set_active(cell, true).unwrap();
+        let time = runtime.source_time(owner).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                panic!("voxel re-activation must not restart the voice")
+            })
+            .unwrap();
+        assert!((runtime.source_occlusion(owner).unwrap() - expected).abs() < 1e-5);
+        assert_eq!(runtime.source_time(owner), Some(time));
     }
     #[test]
     fn range_and_spatial_overrides_preserve_snapshot_occlusion() {

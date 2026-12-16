@@ -34,7 +34,10 @@ impl Scene3dPhysics {
     /// capsule/rotated static colliders, are scene data with no checkpoint
     /// records: a scene whose only extended parts are static keeps its
     /// historical dynamic layout (v1 when it has no dynamic state, otherwise
-    /// the box/sphere/capsule layout). Version 9 is written for a mesh scene with
+    /// the box/sphere/capsule layout). Root scale is scene data: v10 stores the
+    /// world part centres/orientations produced by the scaled local offsets, so
+    /// restoring against a scene whose root scale changed rejects the mismatch
+    /// as a changed compound shape. Version 9 is written for a mesh scene with
     /// joints that entered oriented
     /// joint+mesh mode (an oriented joint tick ran, an angular/orientation
     /// command succeeded, a weld/hinge frame or authored oriented state required
@@ -682,6 +685,10 @@ impl Scene3dPhysics {
             self.mesh_oriented_ever = false;
             self.joint_oriented_ever = false;
         }
+        // Historical/legacy layout restores keep the migration route: a moving
+        // support tick must not silently opt the scene into oriented joint mode
+        // until a command, oriented tick or rebind upgrades it.
+        self.legacy_migration = !self.use_oriented_step();
         Ok(())
     }
 

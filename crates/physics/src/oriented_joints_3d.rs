@@ -24,14 +24,20 @@
 //! thin triangle, wall or floor cannot skip from one side to the other without
 //! an overlapping substep endpoint, so no separate mesh sweep is needed. The
 //! joint-only entry points above pass no mesh and keep their exact behaviour.
-//! Joint endpoints remain fixed in world space (world/static/body anchors);
-//! moving kinematic supports are a scene-level concern documented in
-//! `voxy_gameplay`'s oriented joint path.
+//! Moving world targets are supported directly: a [`JointEndpoint::MovingWorld`]
+//! carries the current anchor pose plus its anchor point velocity and frame
+//! angular velocity, and joint velocity constraints (spring damping, distance,
+//! weld, hinge alignment/limits/motor) inherit that motion while position
+//! projection keeps the target pose fixed and never moves it. The adaptive CCD
+//! movement bound adds each moving anchor's point/frame speed as a constant
+//! velocity term, so a body following a fast platform substeps before it can be
+//! projected across a thin obstacle.
 //!
-//! Every joint connects two [`JointEndpoint`]s. An endpoint is either a fixed
-//! world anchor ([`JointEndpoint::World`]), an anchor rigidly attached to a
-//! dynamic body ([`JointEndpoint::Dynamic`]) or an anchor attached to a static
-//! body ([`JointEndpoint::Static`]). Dynamic bodies are addressed by
+//! Every joint connects two [`JointEndpoint`]s. An endpoint is a fixed world
+//! anchor ([`JointEndpoint::World`]), a moving world anchor
+//! ([`JointEndpoint::MovingWorld`], e.g. a kinematic platform or marker), an
+//! anchor rigidly attached to a dynamic body ([`JointEndpoint::Dynamic`]) or an
+//! anchor attached to a static body ([`JointEndpoint::Static`]). Dynamic bodies are addressed by
 //! [`JointBodyHandle`] (`Obb`, `Capsule`, `Sphere` or `Composite`); static
 //! bodies by [`JointStaticHandle`]. Each endpoint carries a local anchor point
 //! and a local reference frame; the frame is the body-local identity by
@@ -147,6 +153,9 @@ mod world;
 
 #[cfg(test)]
 mod mesh_tests;
+
+#[cfg(test)]
+mod moving_tests;
 
 pub use solver::{
     step_oriented_bodies_with_joints_3d, step_oriented_bodies_with_joints_3d_ccd,

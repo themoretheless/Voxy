@@ -503,9 +503,17 @@ mod tests {
         .map_err(|error| error.to_string())?;
         std::fs::write(root.join("textures/broken.png"), b"not a png")
             .map_err(|error| error.to_string())?;
+        // 4097 px exceeds the 4096 px image limit -> white fallback.
+        std::fs::write(
+            root.join("textures/oversized.png"),
+            include_bytes!(
+                "../../../../docs/engine-status-2026-12-12/vmodel/decals/browser-decals-exit-project/textures/oversized.png"
+            ),
+        )
+        .map_err(|error| error.to_string())?;
         std::fs::write(
             root.join("assets.json"),
-            br#"{"version":1,"assets":[{"asset":"decal-burn","source":"textures/burn.png"},{"asset":"decal-soot","source":"textures/soot.png"},{"asset":"decal-broken","source":"textures/broken.png"}]}"#,
+            br#"{"version":1,"assets":[{"asset":"decal-burn","source":"textures/burn.png"},{"asset":"decal-soot","source":"textures/soot.png"},{"asset":"decal-broken","source":"textures/broken.png"},{"asset":"decal-oversized","source":"textures/oversized.png"},{"asset":"decal-missing-file","source":"textures/missing-file.png"}]}"#,
         )
         .map_err(|error| error.to_string())?;
         std::fs::write(
@@ -550,6 +558,8 @@ mod tests {
                 decal("untextured", 1.5, 0.8, [1.0, 1.0, 0.0, 1.0], None),
                 decal("missing", -1.5, -0.8, [0.2, 0.4, 1.0, 1.0], Some("decal-missing")),
                 decal("broken", 1.5, -0.8, [0.2, 1.0, 0.2, 1.0], Some("decal-broken")),
+                decal("oversized", 0.0, 2.45, [0.2, 1.0, 0.2, 1.0], Some("decal-oversized")),
+                decal("missing-file", 0.0, -2.45, [0.2, 0.4, 1.0, 1.0], Some("decal-missing-file")),
             ]
         });
         std::fs::write(
@@ -583,6 +593,23 @@ mod tests {
                 gfx.decal_textures.entries["decal-broken"]
                     .fingerprint
                     .is_some()
+            );
+            for key in ["decal-oversized", "decal-missing-file"] {
+                assert!(
+                    gfx.decal_textures.entries[key].texture.is_none(),
+                    "fallback entry {key} should not upload"
+                );
+                assert_eq!(gfx.decal_textures.entries[key].bytes, 0);
+            }
+            assert!(
+                gfx.decal_textures.entries["decal-oversized"]
+                    .fingerprint
+                    .is_some()
+            );
+            assert!(
+                gfx.decal_textures.entries["decal-missing-file"]
+                    .fingerprint
+                    .is_none()
             );
             assert!(!gfx.decal_textures.entries.contains_key("decal-missing"));
             (
@@ -714,9 +741,78 @@ mod tests {
             target.submit(&mut runtime, false).unwrap_err(),
             "decal texture byte budget exceeded"
         );
-        let gfx = target.graphics();
-        assert!(gfx.decal_textures.entries["decal-burn"].texture.is_some());
-        assert!(gfx.decal_textures.entries["decal-soot"].texture.is_some());
+        {
+            let gfx = target.graphics();
+            assert!(gfx.decal_textures.entries["decal-burn"].texture.is_some());
+            assert!(gfx.decal_textures.entries["decal-soot"].texture.is_some());
+        }
+        // Changing a runtime decal's texture key evicts the unreferenced entry.
+        target.graphics_mut().decal_textures.byte_budget = None;
+        let burn_owner = runtime
+            .project
+            .loaded
+            .resolve(&voxy_scene::ObjectId("burn".into()))
+            .ok_or("missing burn decal owner")?;
+        runtime
+            .project
+            .loaded
+            .graph
+            .insert_component(
+                burn_owner,
+                Decal3D {
+                    texture: None,
+                    size: [1.4, 1.4],
+                    color: [1.0; 4],
+                    lifetime: None,
+                    fade: true,
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        target.submit(&mut runtime, false)?;
+        let before_missing_file = {
+            let gfx = target.graphics();
+            assert!(!gfx.decal_textures.entries.contains_key("decal-burn"));
+            for key in [
+                "decal-soot",
+                "decal-broken",
+                "decal-oversized",
+                "decal-missing-file",
+            ] {
+                assert!(
+                    gfx.decal_textures.entries.contains_key(key),
+                    "missing entry {key}"
+                );
+            }
+            assert!(gfx.decal_textures.entries["decal-soot"].texture.is_some());
+            (
+                gfx.decal_textures.fingerprint_calls,
+                gfx.decal_textures.read_calls,
+            )
+        };
+        // A previously missing mapped file appears: one stat change reloads it,
+        // while unchanged oversized/invalid fallbacks are not retried.
+        std::fs::write(
+            root.join("textures/missing-file.png"),
+            include_bytes!(
+                "../../../../docs/engine-status-2026-12-12/vmodel/decals/project/textures/trigger.png"
+            ),
+        )
+        .map_err(|error| error.to_string())?;
+        target.submit(&mut runtime, false)?;
+        {
+            let gfx = target.graphics();
+            assert_eq!(
+                (
+                    gfx.decal_textures.fingerprint_calls,
+                    gfx.decal_textures.read_calls
+                ),
+                (before_missing_file.0 + 1, before_missing_file.1 + 1)
+            );
+            let entry = &gfx.decal_textures.entries["decal-missing-file"];
+            assert!(entry.texture.is_some());
+            assert_eq!(entry.bytes, 340);
+            assert!(entry.fingerprint.is_some());
+        }
         std::fs::remove_dir_all(&root).ok();
         Ok(())
     }

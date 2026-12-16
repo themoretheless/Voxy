@@ -9,7 +9,7 @@
 Теперь все три хоста вызывают [общий шаг](../../crates/voxy_gameplay/src/dynamics.rs).
 В него входят движущаяся платформа, пружина, закрепление составного тела со
 смещённым центром масс, ограничение положения шарнира и падение на пол
-в 2D и 3D. В 2D боксы получили OBB-ориентацию, угловую скорость/момент инерции, импульсы/моменты, SAT-контакты, консервативный CCD и checkpoint v3. В 3D ориентированные боксы интегрированы в `Scene3dPhysics`: повёрнутые `RigidBody3D`/`StaticBody3D`, box-box/static-box/box-sphere/static-sphere через `physics::oriented_3d::step_oriented_scene_3d`, angular API/torque/impulse-at-point, публикация ориентации в сцену, checkpoint v4 (legacy v1–v3) и ориентированные ray/overlap-запросы. Ориентированные капсулы (`RigidCapsule3D`/`StaticCapsule3D`) также интегрированы: точный box+capsule+sphere oriented path (`step_oriented_scene_with_capsules_3d`), capsule-capsule/sphere/OBB/static-контакты, angular API, checkpoint v5 и ориентированные запросы. Ориентированные composite (`RigidComposite3D`/static composite roots, scene-части box-only) также интегрированы: composite-inclusive oriented step, angular API/COM-инерция, checkpoint v6, ориентированные query; triangles/joints в mixed-сценах по-прежнему используют conservative fallback без angular DOF. Ориентированные статические triangle-меши интегрированы в `Scene3dPhysics`: combined mesh+shape step, точные contacts/CCD для box/capsule/sphere/composite против mesh, angular API, checkpoint v7 и editor `oriented_mesh_play`; unconvertible mesh остаётся legacy-mixed. Ориентированные joint-сцены без меша интегрированы в `Scene3dPhysics`: `game.physics-joint.v1` на общем oriented-мире — dynamic boxes/capsules/spheres/composites, статические box/capsule/sphere и раскрытые части статических composite, pair-контакты, distance/spring, weld и hinge (anchors, limits, motor), friction/restitution, sleeping и адаптивный CCD (`physics::oriented_joints_3d::step_oriented_bodies_with_joints_3d_ccd`); oriented-joint режим sticky, checkpoint v8 (legacy v1–v6 joint-сейвы восстанавливаются на legacy-mixed layout). Standalone oriented joints core (`physics::oriented_joints_3d`) готов и используется scene-интеграцией. Oriented joints против triangle mesh также интегрированы: `oriented_joints_3d` получил mesh-контакты/CCD, mesh+joint сцены с convertible mesh идут oriented-путём (включая oriented hinges, checkpoint **v9**, layout gates/legacy v1–v8), unconvertible mesh отклоняет oriented joint features; identity/rest mesh+joint сцены сохраняют legacy bit-for-bit. Moving-platform support: legacy-safe сцены получают velocity-carry legacy tick, oriented joint-сцены следуют позиции платформы с fixed world anchors (без наследования velocity — остаток). Composite-части с независимой локальной ориентацией/капсулами в сцене (сейчас части разделяют ориентацию тела и box-only), произвольный triangle-CCD для произвольных форм и moving-anchor velocity остаются открытыми.
+в 2D и 3D. В 2D боксы получили OBB-ориентацию, угловую скорость/момент инерции, импульсы/моменты, SAT-контакты, консервативный CCD и checkpoint v3. В 3D ориентированные боксы интегрированы в `Scene3dPhysics`: повёрнутые `RigidBody3D`/`StaticBody3D`, box-box/static-box/box-sphere/static-sphere через `physics::oriented_3d::step_oriented_scene_3d`, angular API/torque/impulse-at-point, публикация ориентации в сцену, checkpoint v4 (legacy v1–v3) и ориентированные ray/overlap-запросы. Ориентированные капсулы (`RigidCapsule3D`/`StaticCapsule3D`) также интегрированы: точный box+capsule+sphere oriented path (`step_oriented_scene_with_capsules_3d`), capsule-capsule/sphere/OBB/static-контакты, angular API, checkpoint v5 и ориентированные запросы. Ориентированные composite (`RigidComposite3D`/static composite roots, scene-части box-only) также интегрированы: composite-inclusive oriented step, angular API/COM-инерция, checkpoint v6, ориентированные query; triangles/joints в mixed-сценах по-прежнему используют conservative fallback без angular DOF. Ориентированные статические triangle-меши интегрированы в `Scene3dPhysics`: combined mesh+shape step, точные contacts/CCD для box/capsule/sphere/composite против mesh, angular API, checkpoint v7 и editor `oriented_mesh_play`; unconvertible mesh остаётся legacy-mixed. Ориентированные joint-сцены без меша интегрированы в `Scene3dPhysics`: `game.physics-joint.v1` на общем oriented-мире — dynamic boxes/capsules/spheres/composites, статические box/capsule/sphere и раскрытые части статических composite, pair-контакты, distance/spring, weld и hinge (anchors, limits, motor), friction/restitution, sleeping и адаптивный CCD (`physics::oriented_joints_3d::step_oriented_bodies_with_joints_3d_ccd`); oriented-joint режим sticky, checkpoint v8 (legacy v1–v6 joint-сейвы восстанавливаются на legacy-mixed layout). Standalone oriented joints core (`physics::oriented_joints_3d`) готов и используется scene-интеграцией. Oriented joints против triangle mesh также интегрированы: `oriented_joints_3d` получил mesh-контакты/CCD, mesh+joint сцены с convertible mesh идут oriented-путём (включая oriented hinges, checkpoint **v9**, layout gates/legacy v1–v8), unconvertible mesh отклоняет oriented joint features; identity/rest mesh+joint сцены сохраняют legacy bit-for-bit. Moving-platform support: oriented joint-сцены используют `JointEndpoint::MovingWorld` и наследуют скорость/угловую скорость движущейся платформы непрерывно (hard/spring/weld/hinge/motor/CCD, включая yaw и extended composite); legacy-safe fallback сохранён только для точной legacy-совместимости и миграции v1–v6. Composite-части поддерживают box+capsule и локальную ориентацию (включая non-uniform root scale для box и equal-perpendicular-scale капсул); произвольный triangle-CCD для произвольных форм и произвольный non-uniform scale капсул по перпендикулярным осям остаются открытыми.
 
 [Нативный прогон](dynamics/native.json) сравнивает три сцены в Play и
 отдельном процессе. На 100 тиках проверяются 64 среза. В точке 17 каждый
@@ -18,20 +18,22 @@
 загрузки. Сверяются также файлы сохранения после преобразования в архив
 редактора и обратно и состояние авторского проекта после выхода из Play.
 
-`native.json` перегенерирован на текущем дереве (раунд 23, 2026-12-16; assembly
-перешла на oriented joint-путь): `assembly.vpak` и `scaled.vpak` побайтно совпадают с
-архивом; все 64 среза/47 продолжений и позиции/повороты сверяются. Assembly теперь
-реально исполняет oriented joint solver (composite `fork` больше не legacy-safe), поэтому
-`expected.json` изменился только в 63 сэмплах `bob`: oriented spring-интегратор (явная
-сила до sweep) отличается от legacy неявного spring-интегратора. Исторический
-`assembly-v2.slot` по-прежнему обязан восстанавливаться на legacy v3 layout; его bob
-идёт legacy-интегратором, поэтому миграция сравнивается с прямым прогоном по не-bob
-трансляциям (точно), а для bob проверяются конечность/осцилляция и точное совпадение
-хостов. Остальные слоты/сцены и их хеши не изменились; assembly checkpoint — **v8**.
-Два свежих прогона в разных временных каталогах детерминированы. Проверки версий в
-`tools/test_dynamics_desktop.py` исправлены per-scenario (assembly: physics_3d v8;
-основная сцена: v3; пустой стартовый сейв switches: physics_2d v1), и свежий прогон
-скрипта без патчей проходит и воспроизводит `native.json`.
+`native.json` перегенерирован на текущем дереве (раунд 25, 2026-12-16; assembly
+использует continuous moving-anchor oriented joints): `assembly.vpak` и `scaled.vpak`
+побайтно совпадают с архивом; все 64 среза/47 продолжений и позиции/повороты
+сверяются. Assembly реально исполняет oriented joint solver (composite `fork` не
+legacy-safe), а с раунда 25 движущаяся платформа передаёт в oriented joints скорость
+якоря (`JointEndpoint::MovingWorld`), поэтому `expected.json` снова изменился только в
+63 сэмплах `bob` (spring теперь следует за rail с наследованием velocity; остальные
+тела и слоты/сцены не изменились). Исторический `assembly-v2.slot` по-прежнему обязан
+восстанавливаться на legacy v3 layout; его bob идёт legacy-интегратором, поэтому
+миграция сравнивается с прямым прогоном по не-bob трансляциям (точно), а для bob
+проверяются конечность/осцилляция и точное совпадение хостов. Assembly checkpoint —
+**v8**. Два свежих прогона в разных временных каталогах детерминированы. Проверки
+версий в `tools/test_dynamics_desktop.py` исправлены per-scenario (assembly: physics_3d
+v8; основная сцена: v3; пустой стартовый сейв switches: physics_2d v1), и свежий
+прогон скрипта без патчей проходит и воспроизводит `native.json`; браузерный
+`project-dynamics.mjs` (Chrome WebGPU/WebGL) сверяет те же координаты и проходит.
 
 - В версии 2 [состояния тел](../../crates/voxy_gameplay/src/body_checkpoint.rs)
   сохраняются координаты и скорости решения в двойной точности по частям.

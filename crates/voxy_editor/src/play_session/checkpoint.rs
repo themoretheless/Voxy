@@ -3238,6 +3238,80 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn play_checkpoint_after_trigger_exit_despawn_does_not_resurrect_runtime_decal() {
+        let (registry, behaviors, ui) = codecs();
+        let (mut original, model) = decal_fixture(&registry);
+        let source = original.scene.resolve(&ObjectId("source".into())).unwrap();
+        assert_eq!(
+            original
+                .scene
+                .graph
+                .components::<voxy_gameplay::Decal3D>()
+                .count(),
+            2
+        );
+        assert_eq!(
+            original
+                .play
+                .decals
+                .as_mut()
+                .unwrap()
+                .remove_triggered(&mut original.scene.graph, source)
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            original
+                .scene
+                .graph
+                .components::<voxy_gameplay::Decal3D>()
+                .count(),
+            1
+        );
+        let saved = capture(&original, &model, &registry);
+        let json = saved.to_json(limits().core.max_bytes).unwrap();
+        let decoded = PlaySessionCheckpoint::from_json(&json, limits().core.max_bytes).unwrap();
+        let mut resumed = decoded
+            .prepare(
+                "test/project/resources/adapter-v1",
+                &registry,
+                &behaviors,
+                &ui,
+                |key| (key == "model-v1").then(|| model.clone()),
+                |_| None,
+                limits(),
+            )
+            .unwrap();
+        assert!(
+            resumed
+                .scene
+                .resolve(&ObjectId("runtime-decal-000000".into()))
+                .is_none(),
+            "despawned runtime decal node resurrected on restore"
+        );
+        let resumed_source = resumed.scene.resolve(&ObjectId("source".into())).unwrap();
+        let resumed_button = resumed.scene.resolve(&ObjectId("button".into())).unwrap();
+        let decals = resumed.play.decals.as_mut().unwrap();
+        assert_eq!(decals.len(), 1);
+        assert_eq!(decals.remaining(resumed_button), Some(1.5));
+        assert_eq!(
+            decals
+                .remove_triggered(&mut resumed.scene.graph, resumed_source)
+                .unwrap(),
+            0,
+            "trigger binding resurrected after exit despawn"
+        );
+        for game in [&mut original, &mut resumed] {
+            let button = game.scene.resolve(&ObjectId("button".into())).unwrap();
+            let decals = game.play.decals.as_mut().unwrap();
+            decals.step(0.4);
+            decals.sync(&game.scene.graph).unwrap();
+            assert_eq!(decals.len(), 1);
+            assert_eq!(decals.remaining(button), Some(1.1));
+        }
+    }
+
     fn navigation_fixture(registry: &ComponentRegistry) -> Result<PreparedPlaySession, Error> {
         let document = voxy_scene::SceneDocument::from_json(
             r#"{"version":1,"objects":[

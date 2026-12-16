@@ -3,6 +3,7 @@ use super::*;
 use voxy_world::VoxelView;
 
 mod far_edit;
+pub(crate) mod near_upload;
 pub(crate) mod present_pacing;
 
 impl VoxyApp {
@@ -1017,6 +1018,9 @@ impl VoxyApp {
     }
 
     pub(super) fn poll_rebuild(&mut self, event_loop: &ActiveEventLoop) {
+        if self.poll_near_upload(event_loop) {
+            return;
+        }
         let Some(pool) = &mut self.rebuild_pool else {
             return;
         };
@@ -1043,6 +1047,13 @@ impl VoxyApp {
         }
         if rebuilt.is_empty() {
             self.start_rebuild();
+            return;
+        }
+        let positions: Vec<ChunkPos> = rebuilt.iter().copied().collect();
+        if self.start_near_upload(positions) {
+            if self.rebuild_pending.is_some() {
+                self.start_rebuild();
+            }
             return;
         }
         let mut publication = "headless".to_owned();

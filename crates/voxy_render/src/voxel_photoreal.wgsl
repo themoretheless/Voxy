@@ -503,7 +503,7 @@ fn flashlight_volumetric_inscatter(ray_origin: vec3<f32>, surface_pos: vec3<f32>
     let light_dir = normalize(camera.flashlight_dir.xyz);
 
     var accum = vec3<f32>(0.0);
-    let steps = 8;
+    let steps: i32 = select(8, 2, camera.viewport.w > 0.5);
     let start_dist = 0.65;
     let step_len = (max_dist - start_dist) / f32(steps);
     for (var i: i32 = 0; i < steps; i = i + 1) {
@@ -545,22 +545,43 @@ fn shade_photoreal(input: PhotorealVertexOutput) -> vec4<f32> {
         geom_n = vec3<f32>(0.0, 1.0, 0.0);
     }
 
+    // `camera.viewport.w > 0.5` selects the opt-in near-PBR detail LOD
+    // (`--near-photoreal-fast` / `--bodycam-quality balanced|performance`): single-octave
+    // macro/fine noise + one-octave normal gradient; no mineral stain, micro noise,
+    // specular AA, or puddle/water ripples; 2-step dust. Palette, puddle mask, porous
+    // wetness, wet clearcoat, sky reflection, flashlight and fog stay shared with full.
+    let near_fast = camera.viewport.w > 0.5;
     // World-space multi-scale FBM detail (concrete aggregate pores, weathered patches, water stains)
     let p_fine = input.world_pos * 6.5;
-    let detail_fine = fbm3(p_fine);
-    let detail_micro = value_noise_3d(input.world_pos * 26.0);
-    let detail_macro = fbm3(input.world_pos * 0.42);
-    let detail_stain = fbm3(input.world_pos * vec3<f32>(0.85, 2.2, 0.85));
-
-    // Analytical 3D gradient of fine + micro FBM noise (artifact-free across greedy-meshed quad boundaries!)
     let eps = 0.035;
-    let df_dx = (fbm3(p_fine + vec3<f32>(eps, 0.0, 0.0)) - detail_fine)
-              + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(eps * 0.25, 0.0, 0.0)) * 26.0) - detail_micro);
-    let df_dy = (fbm3(p_fine + vec3<f32>(eps, 0.0, 0.0).yxz) - detail_fine)
-              + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(0.0, eps * 0.25, 0.0)) * 26.0) - detail_micro);
-    let df_dz = (fbm3(p_fine + vec3<f32>(0.0, 0.0, eps)) - detail_fine)
-              + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(0.0, 0.0, eps * 0.25)) * 26.0) - detail_micro);
-    var fbm_grad = vec3<f32>(df_dx, df_dy, df_dz) / eps;
+    var detail_fine: f32;
+    var detail_micro: f32;
+    var detail_macro: f32;
+    var detail_stain: f32;
+    var fbm_grad: vec3<f32>;
+    if (near_fast) {
+        detail_fine = value_noise_3d(p_fine);
+        detail_micro = 0.5;
+        detail_macro = value_noise_3d(input.world_pos * 0.42);
+        detail_stain = 0.5;
+        let dx = value_noise_3d(p_fine + vec3<f32>(eps, 0.0, 0.0)) - detail_fine;
+        let dy = value_noise_3d(p_fine + vec3<f32>(0.0, eps, 0.0)) - detail_fine;
+        let dz = value_noise_3d(p_fine + vec3<f32>(0.0, 0.0, eps)) - detail_fine;
+        fbm_grad = vec3<f32>(dx, dy, dz) / eps;
+    } else {
+        detail_fine = fbm3(p_fine);
+        detail_micro = value_noise_3d(input.world_pos * 26.0);
+        detail_macro = fbm3(input.world_pos * 0.42);
+        detail_stain = fbm3(input.world_pos * vec3<f32>(0.85, 2.2, 0.85));
+        // Analytical 3D gradient of fine + micro FBM noise (artifact-free across greedy-meshed quad boundaries!)
+        let df_dx = (fbm3(p_fine + vec3<f32>(eps, 0.0, 0.0)) - detail_fine)
+                  + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(eps * 0.25, 0.0, 0.0)) * 26.0) - detail_micro);
+        let df_dy = (fbm3(p_fine + vec3<f32>(eps, 0.0, 0.0).yxz) - detail_fine)
+                  + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(0.0, eps * 0.25, 0.0)) * 26.0) - detail_micro);
+        let df_dz = (fbm3(p_fine + vec3<f32>(0.0, 0.0, eps)) - detail_fine)
+                  + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(0.0, 0.0, eps * 0.25)) * 26.0) - detail_micro);
+        fbm_grad = vec3<f32>(df_dx, df_dy, df_dz) / eps;
+    }
 
     // Terrain IDs 1–3 are rock, grass and soil. Their continuous world-space
     // detail must not acquire artificial one-metre masonry seams.
@@ -630,7 +651,7 @@ fn shade_photoreal(input: PhotorealVertexOutput) -> vec4<f32> {
     let surface_wetness = clamp(wetness * 0.40 + puddle_mask * 0.90, 0.0, 1.0);
 
     // Subtle concentric capillary raindrop ripples on standing water puddles
-    if (puddle_mask > 0.15 || input.material == 4u) {
+    if (!near_fast && (puddle_mask > 0.15 || input.material == 4u)) {
         let ripple_cell = floor(input.world_pos.xz * 1.8);
         let ripple_center = (ripple_cell + vec2<f32>(0.5, 0.5)) / 1.8;
         let ripple_dist = length(input.world_pos.xz - ripple_center);
@@ -652,8 +673,8 @@ fn shade_photoreal(input: PhotorealVertexOutput) -> vec4<f32> {
     let albedo = mix(base_albedo, porous_albedo, surface_wetness * (1.0 - metallic));
     let raw_roughness = mix(base_roughness, 0.030, puddle_mask);
 
-    // Tokuyoshi & Kaplanyan 2021 Specular Anti-Aliasing
-    let roughness = geometric_specular_aa(n, raw_roughness);
+    // Tokuyoshi & Kaplanyan 2021 Specular Anti-Aliasing (disabled in near LOD)
+    let roughness = select(geometric_specular_aa(n, raw_roughness), raw_roughness, near_fast);
     // Hair encodes a fibre tangent rather than a skin normal. The longitudinal
     // lobe follows the strand, avoiding plastic surface highlights on the coat.
     if input.coat.a >= 2.0 && input.coat.a < 3.0 {

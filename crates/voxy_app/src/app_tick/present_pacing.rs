@@ -29,25 +29,34 @@ pub(crate) struct WindowModes {
     pub clean_cam: bool,
     pub camcorder: bool,
     pub far_photoreal_fast: bool,
+    pub near_photoreal_fast: bool,
+    pub vegetation_reduced: bool,
     pub photoreal_scale: f32,
     pub bodycam_quality: &'static str,
 }
 
 /// Resolves `--bodycam-quality` presets and `--photoreal-scale` overrides.
 ///
-/// Presets: `full` = 1.0/full far detail (default), `high` = 0.85/full far detail,
-/// `balanced` = 0.75 + far-detail LOD, `performance` = 0.5 + far-detail LOD. An explicit
-/// `--photoreal-scale` overrides the preset scale; `--far-photoreal-fast` forces far LOD.
+/// Presets (beyond render scale, each tier adds shader/vegetation cuts):
+/// `full` = 1.0 + full near/far/vegetation (default), `high` = 0.85 + full near/far/veg,
+/// `balanced` = 0.75 + near-PBR LOD + far-detail LOD + full vegetation,
+/// `performance` = 0.5 + near-PBR LOD + far-detail LOD + reduced vegetation (every other
+/// active plant instance dropped deterministically). An explicit `--photoreal-scale`
+/// overrides the preset scale; `--far-photoreal-fast`, `--near-photoreal-fast` and
+/// `--vegetation-reduced` force the respective toggles.
+/// Returns (scale, label, far_fast, near_fast, vegetation_reduced).
 pub(crate) fn resolve_photoreal(
     quality: Option<&str>,
     scale_override: Option<f32>,
-    explicit_fast: bool,
-) -> Result<(f32, &'static str, bool), String> {
-    let (preset_scale, preset_fast, preset_label) = match quality {
-        None | Some("full") => (1.0, false, "full"),
-        Some("high") => (0.85, false, "high"),
-        Some("balanced") => (0.75, true, "balanced"),
-        Some("performance") => (0.5, true, "performance"),
+    explicit_far_fast: bool,
+    explicit_near_fast: bool,
+    explicit_vegetation_reduced: bool,
+) -> Result<(f32, &'static str, bool, bool, bool), String> {
+    let (preset_scale, preset_far, preset_near, preset_veg, preset_label) = match quality {
+        None | Some("full") => (1.0, false, false, false, "full"),
+        Some("high") => (0.85, false, false, false, "high"),
+        Some("balanced") => (0.75, true, true, false, "balanced"),
+        Some("performance") => (0.5, true, true, true, "performance"),
         Some(other) => {
             return Err(format!(
                 "--bodycam-quality expects full|high|balanced|performance, got {other:?}"
@@ -65,7 +74,13 @@ pub(crate) fn resolve_photoreal(
     } else {
         "full"
     };
-    Ok((scale, label, explicit_fast || preset_fast))
+    Ok((
+        scale,
+        label,
+        explicit_far_fast || preset_far,
+        explicit_near_fast || preset_near,
+        explicit_vegetation_reduced || preset_veg,
+    ))
 }
 
 /// Parses the presentation-mode flags before the window is created.
@@ -106,14 +121,29 @@ pub(crate) fn parse_window_modes() -> Result<WindowModes, String> {
         ),
         None => None,
     };
-    let explicit_fast = has(&["--far-photoreal-fast"]);
-    let (photoreal_scale, bodycam_quality, far_photoreal_fast) =
-        resolve_photoreal(quality_arg.as_deref(), scale_arg, explicit_fast)?;
+    let explicit_far_fast = has(&["--far-photoreal-fast"]);
+    let explicit_near_fast = has(&["--near-photoreal-fast"]);
+    let explicit_vegetation_reduced = has(&["--vegetation-reduced"]);
+    let (
+        photoreal_scale,
+        bodycam_quality,
+        far_photoreal_fast,
+        near_photoreal_fast,
+        vegetation_reduced,
+    ) = resolve_photoreal(
+        quality_arg.as_deref(),
+        scale_arg,
+        explicit_far_fast,
+        explicit_near_fast,
+        explicit_vegetation_reduced,
+    )?;
     Ok(WindowModes {
         bodycam,
         clean_cam,
         camcorder,
         far_photoreal_fast,
+        near_photoreal_fast,
+        vegetation_reduced,
         photoreal_scale,
         bodycam_quality,
     })
@@ -313,49 +343,118 @@ impl VoxyApp {
     }
 }
 
+impl VoxyApp {
+    /// Builds the profile workload snapshot from current app/renderer state.
+    pub(crate) fn profile_workload(&self) -> voxy_shell::frame_profile::VoxelWorkload {
+        voxy_shell::frame_profile::VoxelWorkload {
+            simulation_ticks: self.profile_completed_ticks,
+            destruction_commits: self.explosion_commits,
+            water_commits: self.water_commits,
+            resident_chunks: self.derived_chunks.len(),
+            partial_publications: self.profile_partial_publications,
+            full_publications: self.profile_full_publications,
+            terrain_transitions: self.profile_terrain_transitions,
+            near_layers: self.terrain_layers,
+            near_quads: self
+                .derived_chunks
+                .values()
+                .map(|chunk| chunk.mesh.quad_count())
+                .sum(),
+            far_refresh: voxy_shell::frame_profile::FarRefreshWorkload {
+                sync: self.far_refresh_sync,
+                edit_commits: self.far_edit_commits,
+                started: self.far_refresh_started,
+                completed: self.far_refresh_completed,
+                uploads: self.far_refresh_uploads,
+                stale_discarded: self.far_refresh_stale,
+                cancelled: self.far_refresh_cancelled,
+                coalesced: self.far_refresh_coalesced,
+                prepacked: self.far_refresh_prepacked,
+            },
+            photoreal_scale: self.photoreal_scale,
+            bodycam_quality: self.bodycam_quality,
+            present_requested: crate::graphics_options::present_preference_name(
+                self.graphics.present,
+            ),
+            present_mode: self.renderer.as_ref().map_or("unknown", |renderer| {
+                crate::graphics_options::present_mode_name(renderer.configured_present_mode())
+            }),
+            terrain: self.terrain_stats.workload(),
+            near_photoreal_fast: self.near_photoreal_fast,
+            vegetation_reduced: self.vegetation_reduced,
+            far_lod: self
+                .far_lod_metrics
+                .map(|metrics| voxy_shell::frame_profile::FarWorkload {
+                    layers: metrics.layers,
+                    macro_candidates: metrics.macro_candidates,
+                    macro_chunks: metrics.macro_chunks,
+                    quads: metrics.quads,
+                    opaque_quads: metrics.opaque_quads,
+                    cutout_quads: metrics.cutout_quads,
+                    translucent_quads: metrics.translucent_quads,
+                    elided_macro_chunks: metrics.elided_macro_chunks,
+                    masked_cells: metrics.masked_cells,
+                    source_chunks_generated: metrics.source_chunks_generated,
+                    source_chunks_resident: metrics.source_chunks_resident,
+                    cache_hits: metrics.cache_hits,
+                    cache_misses: metrics.cache_misses,
+                    cache_entries: metrics.cache_entries,
+                    cache_bytes: metrics.cache_bytes,
+                    cache_volume_entries: metrics.cache_volume_entries,
+                    cache_volume_bytes: metrics.cache_volume_bytes,
+                }),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn photoreal_quality_presets_and_overrides_resolve() {
+        // (scale, label, far_fast, near_fast, vegetation_reduced)
         assert_eq!(
-            resolve_photoreal(None, None, false).unwrap(),
-            (1.0, "full", false)
+            resolve_photoreal(None, None, false, false, false).unwrap(),
+            (1.0, "full", false, false, false)
         );
         assert_eq!(
-            resolve_photoreal(Some("full"), None, false).unwrap(),
-            (1.0, "full", false)
+            resolve_photoreal(Some("full"), None, false, false, false).unwrap(),
+            (1.0, "full", false, false, false)
         );
         assert_eq!(
-            resolve_photoreal(Some("high"), None, false).unwrap(),
-            (0.85, "high", false)
+            resolve_photoreal(Some("high"), None, false, false, false).unwrap(),
+            (0.85, "high", false, false, false)
         );
         assert_eq!(
-            resolve_photoreal(Some("balanced"), None, false).unwrap(),
-            (0.75, "balanced", true)
+            resolve_photoreal(Some("balanced"), None, false, false, false).unwrap(),
+            (0.75, "balanced", true, true, false)
         );
         assert_eq!(
-            resolve_photoreal(Some("performance"), None, false).unwrap(),
-            (0.5, "performance", true)
+            resolve_photoreal(Some("performance"), None, false, false, false).unwrap(),
+            (0.5, "performance", true, true, true)
         );
-        // Explicit scale overrides the preset scale but keeps the quality label/fast flag.
+        // Explicit scale overrides preset scale, keeping the tier's shader/veg flags.
         assert_eq!(
-            resolve_photoreal(Some("balanced"), Some(0.9), false).unwrap(),
-            (0.9, "balanced", true)
-        );
-        assert_eq!(
-            resolve_photoreal(None, Some(0.75), false).unwrap(),
-            (0.75, "custom", false)
+            resolve_photoreal(Some("balanced"), Some(0.9), false, false, false).unwrap(),
+            (0.9, "balanced", true, true, false)
         );
         assert_eq!(
-            resolve_photoreal(None, Some(0.75), true).unwrap(),
-            (0.75, "custom", true)
+            resolve_photoreal(None, Some(0.75), false, false, false).unwrap(),
+            (0.75, "custom", false, false, false)
         );
-        // Explicit --far-photoreal-fast forces the LOD even at full scale.
+        // Explicit LOD toggles force features even at full scale.
         assert_eq!(
-            resolve_photoreal(None, None, true).unwrap(),
-            (1.0, "full", true)
+            resolve_photoreal(None, None, true, false, false).unwrap(),
+            (1.0, "full", true, false, false)
+        );
+        assert_eq!(
+            resolve_photoreal(None, None, false, true, false).unwrap(),
+            (1.0, "full", false, true, false)
+        );
+        assert_eq!(
+            resolve_photoreal(None, None, false, false, true).unwrap(),
+            (1.0, "full", false, false, true)
         );
     }
 
@@ -369,11 +468,11 @@ mod tests {
             (Some("high"), Some(0.0)),
         ] {
             assert!(
-                resolve_photoreal(quality, scale, false).is_err(),
+                resolve_photoreal(quality, scale, false, false, false).is_err(),
                 "quality={quality:?} scale={scale:?}"
             );
         }
-        assert!(resolve_photoreal(None, Some(f32::NAN), false).is_err());
+        assert!(resolve_photoreal(None, Some(f32::NAN), false, false, false).is_err());
     }
 }
 /// `VoxyApp::default()` must keep the full-quality photoreal defaults (1.0 scale, `full`
@@ -496,9 +595,13 @@ impl Default for VoxyApp {
             load_time_seconds: Default::default(),
             bodycam_mode: Default::default(),
             far_photoreal_fast: Default::default(),
+            near_photoreal_fast: Default::default(),
+            vegetation_reduced: Default::default(),
             photoreal_scale: 1.0,
             bodycam_quality: "full",
             far_refresh_prepacked: Default::default(),
+            terrain_stats: Default::default(),
+            pending_near_upload: Default::default(),
             clean_cam_mode: Default::default(),
             camcorder_mode: Default::default(),
             was_grounded: Default::default(),
@@ -516,6 +619,8 @@ mod voxy_app_default_tests {
         assert_eq!(app.photoreal_scale, 1.0);
         assert_eq!(app.bodycam_quality, "full");
         assert!(!app.far_photoreal_fast);
+        assert!(!app.near_photoreal_fast);
+        assert!(!app.vegetation_reduced);
         assert!(!app.bodycam_mode);
         assert_eq!(app.far_refresh_prepacked, 0);
     }

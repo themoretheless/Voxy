@@ -114,6 +114,15 @@ Raw tool output (summary JSON, README, per-run `frames.csv` / `frames.json` /
   and reports `far_refresh.prepacked`. No windowed runs were made after detecting the
   fallback. Host load was ~9–11 during pair01 and there is one run per arm; this is not a
   quiet-host repeat. Earlier round-23 commands remain below.
+- **Round-25 baseline, binary and display state:** round-25 baseline commit is
+  **`b026451b`** (round 24, committed 15:37:52). The M27P6 160 Hz display was **offline for
+  the whole round** (only built-in 120 Hz main + LG UltraFine 60 Hz online), so **no
+  windowed runs were made** and no main-display window was opened. All round-25 evidence is
+  Metal offscreen + CPU unit tests, archived under `bodycam-quality-tiers/`. Release binary
+  `target/release/voxy_app` sha256 `b5fdd9a5…` was built at 16:31:37 from `b026451b` +
+  round-25 working tree + concurrent external physics/audio WIP; it was **not** used for
+  windowed runs. Round-23 baseline numbers below are the only in-window terrain/bodycam
+  measurements; strict 8.33 ms status is unchanged (not proven).
 - Round-23 commands:
   - `... --profile-scenario terrain --present-mode fifo|immediate --arms baseline,layered,far-lod --pairs 2 --warmup 5 --seconds 30`
   - `... --profile-scenario far-edit --present-mode fifo --arms far-async --pairs 2 --warmup 5 --seconds 20`
@@ -659,6 +668,81 @@ the 120 Hz main display).
   pair03-after skipped all frames) and were discarded, not archived. Terrain publication
   prepack is unit-tested only; no 160 Hz terrain measurement.
 
+## Round-25 bodycam near-PBR/vegetation tiers and terrain near/publication prepack (offscreen only)
+
+**Display/evidence state:** M27P6 160 Hz offline all round (only built-in 120 Hz + LG 60 Hz);
+no windowed runs, no main-display window. Everything below is Metal offscreen or CPU unit
+evidence; no round-25 160 Hz intervals or transition latencies were measured. Base
+`b026451b`; release binary `b5fdd9a5…` (16:31:37, not used for windowed runs); evidence
+`bodycam-quality-tiers/` (`metal-bodycam-quality.txt`, `terrain-publication.txt`,
+`results.json`, `README.md`).
+
+**Near-quality tier beyond render scale (`--bodycam-quality`; full default unchanged):**
+
+| preset | scale | far LOD | near-PBR LOD | vegetation |
+|---|---:|---|---|---|
+| full | 1.0 | off | off | full |
+| high | 0.85 | off | off | full |
+| balanced | 0.75 | on | on | full |
+| performance | 0.5 | on | on | reduced (every other active plant) |
+
+- Explicit toggles `--near-photoreal-fast` (`camera.viewport.w > 0.5` in
+  `voxel_photoreal.wgsl`) and `--vegetation-reduced`; far LOD unchanged. Near LOD =
+  single-octave macro/fine noise + one-octave normal gradient; disables mineral stain,
+  micro noise, specular AA and puddle/water ripples; 2-step dust. Palette, puddle mask,
+  porous wetness, wet clearcoat, sky reflection, flashlight and fog stay shared. `VoxyApp`
+  default remains 1.0/full/full/full; profile reports `photoreal_near_fast` and
+  `vegetation_reduced`; tool README quality line includes near-LOD/vegetation state.
+- **Visual deltas vs full (Metal 1920x1080 far+near through BodycamPostProcess):** high
+  0.85 = 16,834 px / 0.240 / PSNR 39.32 dB; 0.75 = 17,974 / 0.277 / 37.98; 0.5 = 22,601 /
+  0.408 / 34.13; near-LOD-only 1.0 = 207 / 0.026 / **59.58**; balanced 0.75+near/far-LOD =
+  92,717 / 0.669 / 37.22; performance 0.5+near/far-LOD = 92,728 / 0.761 / 33.81. 64x64:
+  high 536/3.274/25.14 dB, near-LOD 4/0.063/55.36, balanced 692/4.136/23.95, performance
+  819/6.650/19.87. Combined near+far LOD deltas are dominated by far LOD.
+- **Offscreen near-shader cost (near-only Metal pass, 40 iterations, submit+poll wall time,
+  2 warmup):** full **0.904 ms/iter**, near-LOD **0.417 ms/iter**, **2.17×**; across three
+  runs speedup ranged 1.38–2.21× (full 0.90–1.77 ms, near-LOD 0.42–1.05 ms) — noisy
+  relative signal, not GPU timestamps or windowed frame time.
+- **Vegetation reduced tier:** deterministic subset keeping every other active plant;
+  test `reduced_vegetation_tier_keeps_every_other_active_plant` asserts
+  `reduced == ceil(full/2)` and group-count subset on the 2-chunk test scene (1→1). Profile
+  startup reports 13 seeded plants (expected 7 drawn in reduced mode), but reduced
+  vegetation pixels/GPU cost were **not** measured in-window or offscreen.
+- **Validation:** high/balanced visual deltas and near-shader cost validated offscreen only;
+  neither tier was measured on 160 Hz (display offline); full default unchanged.
+
+**Terrain near-upload/publication prepack (offscreen + unit/CPU only):**
+- `PreparedLitWindow::try_pack` no longer rejects a near window when its optional edit
+  reserve pushes past `next_power_of_two`; it budgets the real payload/GPU allocation and
+  `pack()` skips reserve when it does not fit. Worker near prepack now succeeds instead of
+  publish falling back to main-loop raw `upload_lit_window` packing. Test
+  `terrain_prepare_packs_near_and_far_off_main_with_camera_anchor`: 2 chunks / 237 quads /
+  70,340 bytes packed in the worker (`pack_cpu_ms=0.007`, 20-iteration avg), anchored at
+  `camera_anchor`; the scene exercises the reserve-overflow path (old code returned `None`).
+- Near quads are packed relative to `camera_anchor` in the worker (main `reanchor` no-op).
+  Source changes during a pending preparation re-run the worker refresh up to 2 rounds
+  (`source_change_retries_worker_before_main_derive_fallback` — policy predicate only; the
+  refresh loop/main-derive fallback are code-reviewed, not exercised end-to-end); main-loop derive is only the
+  counted liveness fallback (`worker_refresh_rounds`, `main_derive_fallbacks`,
+  `max_main_derive_ms`).
+- Near-chunk rebuild updates: `PreparedChunkUpdate` + `ChunkUpdateLayout` + resident layout
+  epoch; worker thread packs quads/light; main applies bounded batches max 4 chunks /
+  256 KiB per frame with all-or-nothing layout validation; stale layout falls back to the
+  existing atomic full upload. Tests: `upload_batch_plan_bounds_chunks_and_bytes`,
+  `prepared_chunk_update_packs_against_layout_and_rejects_stale_or_overflow`; renderer
+  `try_update_lit_chunks` now uses the same prepare/apply path.
+- Telemetry: `voxel_workload.terrain` (publications, near_prepacked/near_raw_fallbacks,
+  near upload ms/bytes, content/publish/far upload ms, worker refreshes, main derive
+  fallbacks, rebuild prepacked/batches/bytes/deferred/full fallbacks); publication logs add
+  `near_prepacked=`, `near_bytes=`, `publish_ms=`; tool README renders a terrain table
+  (23 tests include extraction).
+- **Not measured in-window:** no round-25 near upload ms/bytes, transition latency, or
+  rebuild batch measurement. Round-23 160 Hz reference: near upload median 0.409 ms
+  (0.329–0.459), far upload 0.252 ms, transition latency 174.75 cold / 75.50 warm ms,
+  startup far build 254.98 ms, `rebuild_poll` max 0.36 ms, `terrain_window` stage max
+  5.979 ms (baseline pair02 outlier) / 0.682–0.728 ms far-lod. The prepack fix's effect on
+  the 9-chunk/2027-quad startup near upload in-window is unmeasured; unit path/counters only.
+
 ## Verification / artifacts
 
 - `python3 -m unittest tools/test_qualify_window_stress.py` → **22 tests OK**: interval
@@ -669,7 +753,8 @@ the 120 Hz main display).
   present-mode recording/fallback/non-vsync notes, window-monitor display recording,
   `--window-monitor` refresh/name fallback rejection, mixed-display summary rejection and
   MIXED README warning, `far_refresh.prepacked` extraction, far-edit-race cancelled counts,
-  and scaled photoreal arms.
+  scaled photoreal arms, near-LOD/vegetation quality lines, and terrain telemetry
+  extraction/README table.
 - Archived artifacts: `docs/engine-status-2026-12-12/window-stress/{feature,optimization,far-edit,bodycam,terrain-160fifo,terrain-160immediate,far-edit-160fifo,far-edit-160immediate,bodycam-lod-ab,bodycam-culling-off,far-edit-race,final-binary-confirmation,bodycam-quality}/`
   (`summary.json`, `README.md`, `runs/pairNN-arm/{frames.csv,frames.json,frames.gpu.csv,stdout.log}`;
   `optimization/ab_comparison.json` = `summary["compare"]`; `bodycam-culling-off/compare.json`
@@ -687,21 +772,23 @@ the 120 Hz main display).
   25.44 MB); final-binary confirmation = 1,519,451 bytes (1.45 MiB / 1.52 MB);
   `bodycam-quality/` = **4,749,690 bytes (4.53 MiB / 4.75 MB)**, of which valid `runs/` =
   1,249,939 bytes (12 files) and `rejected-120hz-fallback/` = 3,396,977 bytes (40 files,
-  9 runs + audit metadata); whole `window-stress/` (all 13 dirs, 382 files) =
-  **39,706,692 bytes (37.87 MiB / 39.71 MB)**. Use these exact byte counts; block-rounded
+  9 runs + audit metadata); `bodycam-quality-tiers/` = **21,796 bytes (0.02 MiB / 0.02 MB)**,
+  4 offscreen-evidence files; whole `window-stress/` (all 14 dirs, 386 files) =
+  **39,728,488 bytes (37.89 MiB / 39.73 MB)**. Use these exact byte counts; block-rounded
   `du` output also includes the four older 120 Hz evidence dirs.
-- Rust gates for the current tree (task-153): `voxy_app` **64** tests (3 ignored; +custom
-  `VoxyApp::default` test), `voxy_shell` **33**, runtime 60, render 417 (76 ignored; Metal
-  bodycam test includes wet/dry, fast/full and scaled-camera-uniform 1.0-vs-0.5/0.75
-  comparison), ignored `clipped_vegetation_matches_full_draw_pixels` passes; `cargo fmt
-  --all -- --check` clean, `git diff --check` clean, `tools/test_qualify_window_stress.py`
-  **22** OK; **clippy**: `voxy_app`, `voxy_render`, `voxy_shell`, `voxy_runtime` clean
-  and final **workspace clippy** (`cargo clippy --locked --workspace --lib --tests -- -D
-  warnings`) clean. (Intermediate snapshots failed on our `terrain_window.rs` PendingFarRefresh
-  field order — fixed here — and on unrelated in-progress editor/gameplay files that
-  landed during this session; the earlier task-151 claim that the blocker was physics lib
-  was wrong.) **depgraph** clean with every production file <1500 lines (`main.rs` 1498
-  total; `far_lod.rs` 1496).
+- Rust gates for the current tree (task-159): `voxy_app` **68** tests (3 ignored; +terrain
+  worker prepack/refresh-policy, near-upload batch plan, reduced-vegetation tests),
+  `voxy_shell` **33**, runtime 60, render **418** (76 ignored; Metal bodycam test includes
+  wet/dry, far LOD, render-scale 0.5/0.75/0.85, near-LOD, balanced/performance visual matrix
+  and near-shader offscreen cost; +packed near-update test), `tools/test_qualify_window_stress.py`
+  **23** OK; `cargo fmt --all -- --check` clean, `git diff --check` clean; **clippy**:
+  `voxy_app`/`voxy_render`/`voxy_shell`/`voxy_runtime` clean and final **workspace clippy**
+  (`cargo clippy --locked --workspace --lib --tests -- -D warnings`) clean (intermediate
+  snapshots hit concurrent external audio WIP that later landed; earlier task-153 notes
+  about `terrain_window` field order/editor/gameplay are historical, fixed/landed).
+  **depgraph** clean with every production file <1500 lines
+  (`terrain_window.rs` production 1088 / total 1529; `main.rs` 1453; `packed_window.rs` 538;
+  `far_lod.rs` 907; bodycam Metal test moved to its own 716-line test module).
 
 ## Exact residual gaps
 
@@ -780,6 +867,16 @@ the 120 Hz main display).
   application present and are not display scanout timestamps.
 - `tools/qualify_window_stress.py` is windowed-only; headless CI cannot run it (documented
   in tool/READMEs), offscreen GPU coverage remains the Metal far/bodycam tests.
+- **Round-25 offscreen-only evidence (M27P6 offline all round):** no windowed validation
+  of `high`/`balanced` tiers, near upload/transition latency, or rebuild batching; strict
+  8.33 ms status unchanged (not proven). Vegetation reduced tier is CPU-tested only (every
+  other active plant; 13-seeded profile scene expected 7; no pixels/GPU cost measured).
+  Near-LOD visual delta is tiny on the offscreen far+near test (207 px / PSNR 59.58 dB) while
+  near-only offscreen submit+poll speedup is noisy (1.38–2.21×); combined balanced/performance
+  deltas (≈92.7k px) are far-LOD-dominated. Terrain `main_derive` fallback remains as a
+  counted liveness path; main-run `queue.write_buffer`/state swap and vegetation GPU prepare
+  remain; rebuild worker path was not exercised by a windowed rebuild. Release binary
+  `b5fdd9a5…` includes concurrent external WIP and was not used for windowed runs.
 - Archived evidence binaries are temp copies identified by sha256, not committed:
   round-21/22 used `aa969a92…`, `f46b4fbc…`, `e1d29a45…`, `3a264b25…`, `3d9c1a86…`;
   round-23 evidence used `570d1113…`; final rebuild `c30b10cb…` (later physics/gameplay
@@ -788,4 +885,6 @@ the 120 Hz main display).
   changes + concurrent physics state); later `target/release` builds include other
   agents' physics/gameplay edits (e.g. `6af32bc9…` at 14:49:36) and task-153 fixes
   (`VoxyApp` Default, field order, test-only assertion; no runtime behavior change).
-  Exact reproduction requires the recorded source state or binary hashes.
+  Round-25 offscreen evidence ran from source at base `b026451b` + working tree; release
+  binary `b5fdd9a5…` (16:31:37) includes external WIP and was not used for windowed runs
+  (M27P6 offline). Exact reproduction requires the recorded source state or binary hashes.

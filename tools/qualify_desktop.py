@@ -94,14 +94,36 @@ def same_slot(left, right):
         return
     # The checksum covers the exact payload. List distinct participants for
     # triage without printing the full project, imported assets or save state.
-    def fields(path):
-        blob = path.read_bytes()
-        require(blob.startswith(b"VOXYSAV1"), f"invalid game slot: {path.name}")
-        return json.loads(blob[40:])
-
-    a, b = fields(left), fields(right)
+    a, b = slot_fields(left), slot_fields(right)
     changed = sorted(k for k in a.keys() | b.keys() if a.get(k) != b.get(k))
     raise ValueError(f"checkpoint differs: {left.name} vs {right.name}: {changed or ['encoding']}")
+
+
+def slot_fields(path):
+    blob = path.read_bytes()
+    require(blob.startswith(b"VOXYSAV1"), f"invalid game slot: {path.name}")
+    return json.loads(blob[40:])
+
+
+def verify_audio_rms(report, slot, label="portable audio"):
+    """Require the portable slot's saved RMS to match the native player report.
+
+    The slot stores the accumulated f64 RMS bits. Editor Play, the native player
+    and portable offline Play must share fixed-step elapsed-time Doppler and
+    atmosphere, so a mismatch here means the portable host rendered a different
+    audio stream even when replay observations happen to agree.
+    """
+    native = report.get("audioRms")
+    require(type(native) in (int, float) and math.isfinite(native) and native >= 0,
+            f"{label}: missing or invalid native audioRms")
+    bits = slot_fields(slot).get("rms")
+    require(type(bits) is int and 0 <= bits < 1 << 64,
+            f"{label}: missing or invalid saved audio RMS")
+    saved = struct.unpack("<d", struct.pack("<Q", bits))[0]
+    require(math.isfinite(saved) and saved >= 0, f"{label}: nonfinite saved audio RMS")
+    require(math.isclose(native, saved, rel_tol=1e-9, abs_tol=1e-12),
+            f"{label}: audio RMS mismatch: native {native} vs portable {saved}")
+    return saved
 
 
 def gameplay(name, states, tape):
@@ -431,6 +453,8 @@ def qualify_game(name, args, folder, player, editor, result):
             require(digest(moved / executable) == digest(player), "wrong player")
         portable_slot = folder / "portable.slot"
         portable = play("portable", moved / executable, extra=("--save", portable_slot))
+        portable_rms = verify_audio_rms(direct, portable_slot, "relocated portable audio")
+        result["audio_rms"] = dict(native=direct.get("audioRms"), portable=portable_rms)
         require(fingerprint(moved) == before_export, "playing changed the installed game")
         result["relocated_game"] = dict(executable=executable.as_posix(),
                                         licenses_sha256=licenses,
@@ -628,4 +652,3 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
-

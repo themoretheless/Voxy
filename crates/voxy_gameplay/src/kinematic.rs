@@ -104,6 +104,46 @@ impl PlatformMotion {
         Ok((point - old) / self.step_s)
     }
 
+    /// Angular velocity (world rad/s) of a platform/marker's reference frame
+    /// over the accepted step, used for moving joint anchors: the frame delta
+    /// is the platform root's rotation from its recorded start pose to the
+    /// current accepted pose divided by the step duration. Returns zero for
+    /// nodes that are not below a moved platform root.
+    pub(super) fn frame_angular_velocity(
+        &self,
+        scene: &SceneGraph,
+        mut node: NodeId,
+    ) -> Result<DVec3, GameplayError> {
+        if self.originals.is_empty() || !(self.step_s.is_finite() && self.step_s > 0.0) {
+            return Ok(DVec3::ZERO);
+        }
+        while let Some(parent) = scene.parent(node)? {
+            node = parent;
+        }
+        let Some((_, start)) = self.originals.iter().find(|(owner, _)| *owner == node) else {
+            return Ok(DVec3::ZERO);
+        };
+        let current = scene.local(node)?.rotation;
+        let start_rotation = start.rotation;
+        let mut delta = (current * start_rotation.inverse()).normalize();
+        if !delta.is_finite() {
+            return Ok(DVec3::ZERO);
+        }
+        if delta.w < 0.0 {
+            delta = -delta;
+        }
+        let angle = 2.0 * f64::from(delta.w.clamp(-1.0, 1.0)).acos();
+        let sin_half = (1.0 - f64::from(delta.w) * f64::from(delta.w))
+            .max(0.0)
+            .sqrt();
+        if !angle.is_finite() || angle <= 1e-12 || sin_half <= 1e-9 {
+            return Ok(DVec3::ZERO);
+        }
+        let axis =
+            DVec3::new(f64::from(delta.x), f64::from(delta.y), f64::from(delta.z)) / sin_half;
+        Ok(axis * (angle / self.step_s))
+    }
+
     /// Restore platform poses when the shared dynamics phase rejects the step.
     /// # Errors
     /// Rejects a receipt after the scene has changed.

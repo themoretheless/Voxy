@@ -147,3 +147,89 @@ fn editor_play_settles_capsule_and_rotated_composite_parts_and_saves_v10()
     cleanup(&root);
     Ok(())
 }
+
+#[test]
+fn editor_play_settles_non_uniform_capsule_and_rotated_composite_parts()
+-> Result<(), Box<dyn std::error::Error>> {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_nanos();
+    let root = std::env::temp_dir().join(format!(
+        "voxy-oriented-composite-nonuniform-{}-{nonce}",
+        std::process::id()
+    ));
+    let project = voxy_editor::project::create(&root, "oriented non-uniform composite")?;
+    // Root scale [2, 1.5, 2]: the rotated box part scales per axis in its local
+    // frame before its Z quarter turn; the capsule part stretches its local +Y
+    // half-height by 1.5 and scales its radius by the equal x/z factor 2.
+    std::fs::write(
+        root.join("main.scene.json"),
+        r#"{"version":1,"objects":[
+          {"id":"floor","parent":null,"name":"Floor","active":true,
+           "translation":[0,-0.5,0],"rotation":[0,0,0,1],"scale":[1,1,1],
+           "components":{"game.static-body-3d.v1":{"size":[30,1,30],"restitution":0,"friction":0.8}}},
+          {"id":"bar","parent":null,"name":"Scaled Capsule Bar","active":true,
+           "translation":[0,2.5,0],"rotation":[0,0,0.09983342,0.99500417],"scale":[2,1.5,2],
+           "components":{"game.rigid-composite-3d.v1":{"parts":[
+             {"center":[-0.5,0,0],"size":[1,2,0.6],"local_rotation":[0,0,0.70710678,0.70710678]},
+             {"center":[0.6,0,0],"shape":"capsule","radius":0.2,"half_height":0.4,
+              "local_rotation":[0,0.14943813,0,0.98877108]}
+           ],"mass":2,"restitution":0,"friction":0.7}}}
+        ]}"#,
+    )?;
+    let mut game = HeadlessGame::portable_project(&project, None)?;
+    for _ in 0..300 {
+        game.advance(1.0 / 60.0)?;
+    }
+    let snapshot = game.snapshot()?;
+    let bar = snapshot
+        .objects
+        .iter()
+        .find(|object| object.id.0 == "bar")
+        .ok_or("bar missing from snapshot")?;
+    assert!(
+        bar.translation[1] > 0.3 && bar.translation[1] < 2.0,
+        "non-uniform capsule/rotated-box composite did not settle on the floor: {:?}",
+        bar.translation
+    );
+    for axis in 0..3 {
+        assert!(bar.translation[axis].is_finite());
+        assert!(bar.rotation[axis].is_finite());
+    }
+    let bytes = game.portable_checkpoint()?;
+    let slot = voxy_player::desktop::save::Slot::<EditorCamera>::decode(&bytes)?;
+    let value = serde_json::to_value(&slot)?;
+    assert_eq!(value["physics_3d"]["version"], 10);
+    let bar_record = value["physics_3d"]["bodies"]
+        .as_array()
+        .ok_or("bodies missing")?
+        .iter()
+        .find(|record| record["owner"] == "bar")
+        .ok_or("bar record missing")?;
+    assert_eq!(bar_record["parts"].as_array().ok_or("parts")?.len(), 2);
+    assert!(
+        value["physics_3d"]["composite_roots"][0]
+            .get("orientation")
+            .is_some()
+    );
+    // Restoring resumes the scaled composite near its settled pose.
+    let bar_center = glam::DVec3::from_array(bar.translation.map(f64::from));
+    let mut restored = HeadlessGame::portable_project(&project, Some(&bytes))?;
+    restored.advance(1.0 / 60.0)?;
+    let restored_snapshot = restored.snapshot()?;
+    let restored_bar = restored_snapshot
+        .objects
+        .iter()
+        .find(|object| object.id.0 == "bar")
+        .ok_or("restored bar missing")?;
+    let delta =
+        (glam::DVec3::from_array(restored_bar.translation.map(f64::from)) - bar_center).length();
+    assert!(
+        delta < 0.25,
+        "restored scaled composite diverged: delta={delta}"
+    );
+    restored.stop()?;
+    game.stop()?;
+    cleanup(&root);
+    Ok(())
+}

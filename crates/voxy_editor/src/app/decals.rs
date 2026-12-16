@@ -1045,6 +1045,14 @@ mod tests {
         )
         .unwrap();
         std::fs::write(root.join("textures/broken.png"), b"not a png").unwrap();
+        // 4097 px exceeds MAX_DECAL_TEXTURE_DIMENSION=4096 -> white fallback.
+        std::fs::write(
+            root.join("textures/oversized.png"),
+            include_bytes!(
+                "../../../../docs/engine-status-2026-12-12/vmodel/decals/browser-decals-exit-project/textures/oversized.png"
+            ),
+        )
+        .unwrap();
         let project = AuthoringProject::new(&root, &crate::InputRecipe::Direct).unwrap();
         let instance = voxy_render::GraphicsOptions::default().create_instance();
         let adapter =
@@ -1143,6 +1151,47 @@ mod tests {
             cache.texture(Some("textures/broken.png"), &white),
             std::ptr::from_ref(&white)
         ));
+        // Oversized dimensions are decoded lazily to a cached white fallback.
+        scene
+            .insert_component(
+                owner,
+                voxy_gameplay::Decal3D {
+                    texture: Some("textures/oversized.png".into()),
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    lifetime: None,
+                    fade: true,
+                },
+            )
+            .unwrap();
+        let before_oversized = (cache.fingerprint_calls, cache.read_calls);
+        cache
+            .refresh(&renderer, &device, &queue, &project, &scene)
+            .unwrap();
+        assert!(!cache.entries.contains_key("textures/broken.png"));
+        assert!(cache.entries["textures/oversized.png"].texture.is_none());
+        assert_eq!(cache.entries["textures/oversized.png"].bytes, 0);
+        assert!(
+            cache.entries["textures/oversized.png"]
+                .fingerprint
+                .is_some()
+        );
+        assert_eq!(
+            (cache.fingerprint_calls, cache.read_calls),
+            (before_oversized.0 + 1, before_oversized.1 + 1)
+        );
+        let oversized_loaded = (cache.fingerprint_calls, cache.read_calls);
+        cache
+            .refresh(&renderer, &device, &queue, &project, &scene)
+            .unwrap();
+        assert_eq!(
+            (cache.fingerprint_calls, cache.read_calls),
+            oversized_loaded
+        );
+        assert!(std::ptr::eq(
+            cache.texture(Some("textures/oversized.png"), &white),
+            std::ptr::from_ref(&white)
+        ));
         // Changing the referenced key evicts the previous texture entry.
         scene
             .insert_component(
@@ -1162,6 +1211,7 @@ mod tests {
             .unwrap();
         assert!(!cache.entries.contains_key("textures/burn.png"));
         assert!(!cache.entries.contains_key("textures/broken.png"));
+        assert!(!cache.entries.contains_key("textures/oversized.png"));
         assert!(cache.entries["textures/missing.png"].texture.is_none());
         assert!(cache.entries["textures/missing.png"].fingerprint.is_none());
         assert_eq!((cache.fingerprint_calls, cache.read_calls), before_missing);

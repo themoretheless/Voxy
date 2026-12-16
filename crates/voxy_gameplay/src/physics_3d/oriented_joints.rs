@@ -14,6 +14,20 @@
 //! so every dynamic part also resolves exact static triangle-mesh contacts and
 //! movement-limited CCD in the same solver pass. Identity/rest mesh+joint scenes
 //! keep the historical legacy mixed path and never reach this module.
+//!
+//! Moving kinematic supports (a kinematic platform or a marker below it) are
+//! passed to `constraints::oriented_joints` as a `PlatformMotion` receipt: every
+//! non-dynamic target that follows a moved platform root becomes a
+//! `JointEndpoint::MovingWorld` carrying the accepted anchor point velocity and
+//! frame angular velocity, while fixed targets stay plain `World` anchors. The
+//! joint solver therefore drives the dynamic side to inherit the platform
+//! velocity/angular velocity continuously (spring damping relative to the moving
+//! anchor, weld orientation following a yawing frame, hinge motor/limits
+//! relative to the moving target frame) and includes anchor speed in the CCD
+//! movement bound. Fully legacy-safe moving-support ticks keep the round-22
+//! legacy link fallback for exact legacy compatibility and v1-v6 migration
+//! saves; a built legacy-layout joint scene whose moving target frame becomes
+//! rotated enters sticky oriented joint mode on that tick.
 use super::*;
 use physics::oriented_capsule_3d::OrientedCapsuleBody3D;
 use physics::oriented_composite_3d::OrientedCompositeBody3D;
@@ -33,8 +47,13 @@ impl Scene3dPhysics {
         gravity: [f64; 3],
         dt: f64,
         iterations: usize,
+        platform: Option<&crate::PlatformMotion>,
     ) -> Result<(), GameplayError> {
-        let oriented_joints = self.oriented_joints(scene)?;
+        // Moving platform targets become MovingWorld joint endpoints carrying
+        // the accepted anchor point velocity and frame angular velocity, so
+        // oriented joints inherit the platform motion; fixed targets remain
+        // plain world anchors.
+        let oriented_joints = self.oriented_joints(scene, platform)?;
         let mut composites: Vec<OrientedCompositeBody3D> = Vec::with_capacity(self.groups.len());
         for group in &self.groups {
             composites.push(group.oriented_body(&self.bodies)?);

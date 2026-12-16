@@ -66,9 +66,11 @@ pub use audio_scene::{
     AUDIO_CONE_DEFAULT_OUTER_GAIN, AUDIO_REVERB_MAX_ABSORPTION, AUDIO_REVERB_MAX_FALLOFF_M,
     AUDIO_REVERB_MAX_ROOM_M, AUDIO_REVERB_MIN_ABSORPTION, AUDIO_REVERB_MIN_ROOM_M, AudioBus,
     AudioCone, AudioListener, AudioListenerSnapshot, AudioReverb, AudioSource, AudioSourceSnapshot,
-    SceneAudioSnapshot, atmospheric_speed_of_sound_m_s, compute_doppler_pitch_shift,
-    extract_scene_audio, head_shadow_strength_for_azimuth, inverse_distance_windowed_attenuation,
-    source_azimuth_radians, source_head_shadow_strength, source_itd_seconds,
+    SceneAudioSnapshot, VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL, VOXEL_OCCLUSION_MAX_STEPS,
+    atmospheric_speed_of_sound_m_s, compute_doppler_pitch_shift, extract_scene_audio,
+    extract_scene_audio_with_voxel_world, head_shadow_strength_for_azimuth,
+    inverse_distance_windowed_attenuation, source_azimuth_radians, source_head_shadow_strength,
+    source_itd_seconds,
 };
 pub use behaviors::{
     AngularMotion, AngularMotionBatch, AngularMotionCheckpoint, GameplayFixedError,

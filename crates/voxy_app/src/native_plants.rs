@@ -18,6 +18,8 @@ pub struct NativePlants {
     groups: usize,
     seed: u64,
     mesh_bounds: Vec<(Vec3, Vec3)>,
+    /// `--vegetation-reduced` / `performance` tier: draw every other active plant.
+    reduced: bool,
 }
 #[derive(Debug)]
 struct PlantAssets {
@@ -36,6 +38,7 @@ impl NativePlants {
         world: &World,
         chunks: &[voxy_runtime::BootstrapChunk],
         seed: u64,
+        reduced: bool,
     ) -> Result<(Self, voxy_render::NativeVegetation), Box<dyn std::error::Error>> {
         let PlantAssets {
             images,
@@ -43,6 +46,7 @@ impl NativePlants {
             mut geometry,
         } = Self::generate_assets(seed)?;
         let (mut plants, bounds) = Self::placements(world, chunks, seed)?;
+        plants.reduced = reduced;
         plants.mesh_bounds = geometry
             .iter()
             .map(|mesh| {
@@ -69,8 +73,10 @@ impl NativePlants {
             window.bounds,
         )?;
         println!(
-            "Native vegetation: {} seeded plants, 4 shared mesh variants",
-            plants.placements.len()
+            "Native vegetation: {} seeded plants, 4 shared mesh variants, tier={} (drawn instances={})",
+            plants.placements.len(),
+            if reduced { "reduced" } else { "full" },
+            plants.instances().iter().map(Vec::len).sum::<usize>() / 3
         );
         Ok((plants, gpu))
     }
@@ -81,6 +87,7 @@ impl NativePlants {
         chunks: &[voxy_runtime::BootstrapChunk],
     ) -> Result<(Self, voxy_render::NativeVegetationWindow), Box<dyn std::error::Error>> {
         let (mut plants, bounds) = Self::placements(world, chunks, self.seed)?;
+        plants.reduced = self.reduced;
         plants.mesh_bounds.clone_from(&self.mesh_bounds);
         let window = plants.vegetation_window(bounds)?;
         Ok((plants, window))
@@ -241,6 +248,7 @@ impl NativePlants {
             groups: 4,
             seed,
             mesh_bounds: Vec::new(),
+            reduced: false,
         };
         Ok((plants, (low, high)))
     }
@@ -288,10 +296,18 @@ impl NativePlants {
     }
     fn instances(&self) -> Vec<Vec<ArchiveInstance>> {
         let mut groups = vec![Vec::new(); self.groups * 3];
+        let mut active_index = 0usize;
         for plant in &self.placements {
             if plant.active {
-                for primitive in 0..3 {
-                    groups[plant.variant * 3 + primitive].push(plant.transform);
+                // Reduced tier keeps every other active plant deterministically so the
+                // visual delta is a strict instance subset; instance bounds may stay
+                // full-placement, while drawn instances and their shadows shrink.
+                let keep = !self.reduced || active_index.is_multiple_of(2);
+                active_index += 1;
+                if keep {
+                    for primitive in 0..3 {
+                        groups[plant.variant * 3 + primitive].push(plant.transform);
+                    }
                 }
             }
         }
@@ -541,5 +557,49 @@ mod plant_allometry_tests {
         let autumn = seasonal_chlorophyll_carotenoid_tint(285.0, 0.6);
         assert!(summer[1] > summer[0]);
         assert!(autumn[0] > autumn[1]);
+    }
+}
+
+#[cfg(test)]
+mod reduced_tier_tests {
+    use super::*;
+
+    #[test]
+    fn reduced_vegetation_tier_keeps_every_other_active_plant() {
+        let (scene, _) =
+            crate::bootstrap::build_startup_scene(voxy_render::GraphicsOptions::default(), 0, 2)
+                .unwrap();
+        let (mut plants, bounds) =
+            NativePlants::placements(&scene.world, &scene.chunks, 0x56_4f_58_59).unwrap();
+        assert!(!plants.reduced);
+        // `build` normally fills mesh_bounds before `vegetation_window`; mirror that here.
+        plants.mesh_bounds = vec![(Vec3::splat(-8.0), Vec3::splat(8.0)); plants.groups * 3];
+        let full_window = plants.vegetation_window(bounds).unwrap();
+        let full_instances: usize = full_window.instances.iter().map(Vec::len).sum::<usize>() / 3;
+        assert!(full_instances > 0, "startup scene should place plants");
+        plants.reduced = true;
+        let reduced_window = plants.vegetation_window(bounds).unwrap();
+        let reduced_instances: usize =
+            reduced_window.instances.iter().map(Vec::len).sum::<usize>() / 3;
+        assert_eq!(reduced_instances, full_instances.div_ceil(2));
+        if full_instances >= 2 {
+            assert!(reduced_instances < full_instances);
+        }
+        println!(
+            "vegetation tier: full_instances={full_instances} reduced_instances={reduced_instances}"
+        );
+        // Deterministic: same reduced tier twice gives identical per-group counts.
+        let again = plants.vegetation_window(bounds).unwrap();
+        let counts = |window: &voxy_render::NativeVegetationWindow| -> Vec<usize> {
+            window.instances.iter().map(Vec::len).collect()
+        };
+        assert_eq!(counts(&reduced_window), counts(&again));
+        // Reduced keeps a strict subset: every group is smaller or equal, and some smaller.
+        assert!(
+            counts(&reduced_window)
+                .iter()
+                .zip(counts(&full_window))
+                .all(|(reduced, full)| *reduced <= full)
+        );
     }
 }
