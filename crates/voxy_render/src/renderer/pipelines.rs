@@ -663,8 +663,52 @@ pub(super) fn create_far_pipelines(
         label: Some("Voxy far LOD shader"),
         source: wgpu::ShaderSource::Wgsl(include_str!("../far_lod.wgsl").into()),
     });
+    create_far_pipelines_from_shader(
+        device,
+        color_format,
+        camera_layout,
+        material_layout,
+        shader,
+        "Voxy far LOD",
+    )
+}
+
+/// Builds the far-LOD photoreal/bodycam pipelines from `far_photoreal.wgsl`.
+///
+/// Uses the 320-byte `PhotorealCamera` bind group layout and the shared material atlas,
+/// targeting linear HDR (`Rgba16Float`) with the same reverse-Z depth and layer ordering
+/// as the near photoreal pipelines.
+pub(super) fn create_far_photoreal_pipelines(
+    device: &wgpu::Device,
+    hdr_format: wgpu::TextureFormat,
+    photoreal_camera_layout: &wgpu::BindGroupLayout,
+    material_layout: &wgpu::BindGroupLayout,
+) -> VoxelLayerPipelines {
+    let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("Voxy far LOD photoreal shader"),
+        source: wgpu::ShaderSource::Wgsl(include_str!("../far_photoreal.wgsl").into()),
+    });
+    create_far_pipelines_from_shader(
+        device,
+        hdr_format,
+        photoreal_camera_layout,
+        material_layout,
+        shader,
+        "Voxy far photoreal",
+    )
+}
+
+fn create_far_pipelines_from_shader(
+    device: &wgpu::Device,
+    color_format: wgpu::TextureFormat,
+    camera_layout: &wgpu::BindGroupLayout,
+    material_layout: &wgpu::BindGroupLayout,
+    shader: wgpu::ShaderModule,
+    label_prefix: &str,
+) -> VoxelLayerPipelines {
+    let layout_label = format!("{label_prefix} pipeline layout");
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-        label: Some("Voxy far LOD pipeline layout"),
+        label: Some(&layout_label),
         bind_group_layouts: &[Some(camera_layout), Some(material_layout)],
         immediate_size: 0,
     });
@@ -680,7 +724,7 @@ pub(super) fn create_far_pipelines(
         step_mode: wgpu::VertexStepMode::Instance,
         attributes: &attributes,
     };
-    let make = |label, cull_mode, depth_write, blend, fs_entry| {
+    let make = |label: &str, cull_mode, depth_write, blend, fs_entry| {
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(label),
             layout: Some(&layout),
@@ -717,23 +761,20 @@ pub(super) fn create_far_pipelines(
             cache: None,
         })
     };
+    let opaque_label = format!("{label_prefix} opaque pipeline");
+    let cutout_label = format!("{label_prefix} cutout pipeline");
+    let translucent_label = format!("{label_prefix} translucent pipeline");
     VoxelLayerPipelines {
         opaque: make(
-            "Voxy far LOD opaque pipeline",
+            &opaque_label,
             Some(wgpu::Face::Back),
             true,
             None,
             "fs_opaque",
         ),
-        cutout: make(
-            "Voxy far LOD cutout pipeline",
-            None,
-            true,
-            None,
-            "fs_cutout",
-        ),
+        cutout: make(&cutout_label, None, true, None, "fs_cutout"),
         translucent: make(
-            "Voxy far LOD translucent pipeline",
+            &translucent_label,
             Some(wgpu::Face::Back),
             false,
             Some(wgpu::BlendState::ALPHA_BLENDING),

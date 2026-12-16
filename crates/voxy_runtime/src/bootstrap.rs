@@ -18,6 +18,22 @@ mod parallel_derive;
 
 /// Largest supported horizontal radius for generated startup scenes.
 pub const MAX_BOOTSTRAP_RADIUS: i32 = 8;
+/// Largest supported near vertical chunk-layer span (`--terrain-layers`).
+///
+/// One layer is 32 blocks tall; `4` layers cover blocks `0..=127`, enough for the
+/// procedural terrain plus high custom generators. Windows exceeding
+/// [`MAX_TERRAIN_WINDOW_CHUNKS`]/[`MAX_TERRAIN_HALO_CHUNKS`] are rejected.
+///
+/// **Height assumption:** terrain in near columns must fit within `32 * layers` blocks
+/// (`center.y * 32 .. (center.y + layers) * 32`). Taller terrain inside the near columns
+/// is neither in the near window nor drawn by the far layer (the far cutout masks the full
+/// near columns across the selected macro Y range), so it becomes a gap; choose enough
+/// layers for the tallest near-column terrain.
+pub const MAX_TERRAIN_LAYERS: i32 = 4;
+/// Maximum visible canonical chunks in one near terrain window.
+pub const MAX_TERRAIN_WINDOW_CHUNKS: usize = 1024;
+/// Maximum halo canonical chunks generated for one near terrain window.
+pub const MAX_TERRAIN_HALO_CHUNKS: usize = 4096;
 
 #[derive(Debug)]
 pub struct BootstrapScene {
@@ -68,7 +84,28 @@ impl BootstrapTerrainSource {
         derivation_epoch: u64,
         cancel: &CancelToken,
     ) -> Result<PreparedTerrainWindow, BootstrapError> {
-        self.generate_window(world, retained, center, radius, cancel)?
+        self.prepare_window_layered(world, retained, center, radius, 1, derivation_epoch, cancel)
+    }
+
+    /// Layered [`Self::prepare_window`] for a near window spanning `layers` chunk layers.
+    ///
+    /// # Errors
+    /// Returns invalid radius/layers, generation or derivation failures.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "layered prepare carries world, retained snapshots, placement, layers, epoch and cancellation"
+    )]
+    pub fn prepare_window_layered(
+        &self,
+        world: &World,
+        retained: &BTreeMap<ChunkPos, ChunkSnapshot>,
+        center: ChunkPos,
+        radius: i32,
+        layers: i32,
+        derivation_epoch: u64,
+        cancel: &CancelToken,
+    ) -> Result<PreparedTerrainWindow, BootstrapError> {
+        self.generate_window_layered(world, retained, center, radius, layers, cancel)?
             .derive_cancellable(world, retained, derivation_epoch, cancel)
     }
 
@@ -84,7 +121,28 @@ impl BootstrapTerrainSource {
         radius: i32,
         cancel: &CancelToken,
     ) -> Result<GeneratedTerrainWindow, BootstrapError> {
-        let (visible, halo) = terrain_window_positions(center, radius)?;
+        self.generate_window_layered(world, retained, center, radius, 1, cancel)
+    }
+
+    /// Generates missing chunks for a near window spanning `layers` vertical chunk layers.
+    ///
+    /// Visible positions cover `center.y .. center.y + layers`; the halo adds one chunk
+    /// below and one above (plus the horizontal halo ring). `layers = 1` matches
+    /// [`Self::generate_window`].
+    ///
+    /// # Errors
+    /// Reports invalid coordinates, radius/layers, window budget, cancellation or backend
+    /// failures.
+    pub fn generate_window_layered(
+        &self,
+        world: &World,
+        retained: &BTreeMap<ChunkPos, ChunkSnapshot>,
+        center: ChunkPos,
+        radius: i32,
+        layers: i32,
+        cancel: &CancelToken,
+    ) -> Result<GeneratedTerrainWindow, BootstrapError> {
+        let (visible, halo) = terrain_window_positions_layered(center, radius, layers)?;
         let mut generated = BTreeMap::new();
         for &pos in &halo {
             if world.chunk(pos).is_none() && !retained.contains_key(&pos) {
@@ -107,13 +165,31 @@ pub(crate) fn terrain_window_positions(
     center: ChunkPos,
     radius: i32,
 ) -> Result<(Vec<ChunkPos>, BTreeSet<ChunkPos>), BootstrapError> {
+    terrain_window_positions_layered(center, radius, 1)
+}
+
+/// Validates `radius`/`layers` and returns `(visible, halo)` chunk positions.
+///
+/// Visible chunks cover `center.y .. center.y + layers` in a `(2*radius+1)^2` square;
+/// the halo covers `center.y - 1 ..= center.y + layers` in a `(2*radius+3)^2` square.
+/// Window sizes are capped by [`MAX_TERRAIN_WINDOW_CHUNKS`] and
+/// [`MAX_TERRAIN_HALO_CHUNKS`].
+pub(crate) fn terrain_window_positions_layered(
+    center: ChunkPos,
+    radius: i32,
+    layers: i32,
+) -> Result<(Vec<ChunkPos>, BTreeSet<ChunkPos>), BootstrapError> {
     if !(0..=MAX_BOOTSTRAP_RADIUS).contains(&radius) {
         return Err(BootstrapError::InvalidRadius(radius));
     }
+    if !(1..=MAX_TERRAIN_LAYERS).contains(&layers) {
+        return Err(BootstrapError::InvalidLayers(layers));
+    }
     let radius = i64::from(radius);
+    let layers = i64::from(layers);
     let mut visible = Vec::new();
     let mut halo = std::collections::BTreeSet::new();
-    for dy in -1..=1 {
+    for dy in -1..=layers {
         for dz in -(radius + 1)..=radius + 1 {
             for dx in -(radius + 1)..=radius + 1 {
                 let pos = ChunkPos {
@@ -131,13 +207,28 @@ pub(crate) fn terrain_window_positions(
                         .ok_or(GenerationError::CoordinateOverflow)?,
                 };
                 halo.insert(pos);
-                if dy == 0 && dx.abs() <= radius && dz.abs() <= radius {
+                if dy >= 0 && dy < layers && dx.abs() <= radius && dz.abs() <= radius {
                     visible.push(pos);
                 }
             }
         }
     }
+    if visible.len() > MAX_TERRAIN_WINDOW_CHUNKS || halo.len() > MAX_TERRAIN_HALO_CHUNKS {
+        return Err(BootstrapError::TerrainWindowTooLarge {
+            visible: visible.len(),
+            halo: halo.len(),
+        });
+    }
     Ok((visible, halo))
+}
+
+/// Validates a near terrain window configuration without generating anything.
+///
+/// # Errors
+/// Returns [`BootstrapError::InvalidRadius`], [`BootstrapError::InvalidLayers`] or
+/// [`BootstrapError::TerrainWindowTooLarge`].
+pub fn validate_terrain_window(radius: i32, layers: i32) -> Result<(), BootstrapError> {
+    terrain_window_positions_layered(ChunkPos { x: 0, y: 0, z: 0 }, radius, layers).map(|_| ())
 }
 
 #[derive(Debug)]
@@ -252,8 +343,31 @@ impl GeneratedTerrainWindow {
             lighting_budget: LightingBudget::default(),
             token,
         };
-        let (chunks, reused_chunks) =
-            parallel_derive::derive_window_reusing(&self.visible, existing, &world, ctx)?;
+        let multi_layer = self
+            .visible
+            .first()
+            .is_some_and(|first| self.visible.iter().any(|pos| pos.y != first.y));
+        let (chunks, reused_chunks) = if multi_layer {
+            // Multi-layer near windows need top-down sky propagation and neighbor
+            // `LightVolume` transfer between vertical layers; reuse is skipped so the
+            // vertical solve always sees consistent neighbor light.
+            let snapshots: BTreeMap<_, _> = self
+                .halo
+                .iter()
+                .filter_map(|&pos| world.chunk(pos).map(|snapshot| (pos, snapshot)))
+                .collect();
+            let chunks = rebuild_vertical_controlled(
+                &registry,
+                &snapshots,
+                &self.visible,
+                derivation_epoch,
+                LightingBudget::default(),
+                token,
+            )?;
+            (chunks, 0)
+        } else {
+            parallel_derive::derive_window_reusing(&self.visible, existing, &world, ctx)?
+        };
         Ok(PreparedTerrainWindow {
             world,
             chunks,
@@ -356,7 +470,29 @@ pub fn build_streamable_generated_scene(
         BlockStateId,
     ) -> Result<Box<dyn ChunkGenerator>, GenerationError>,
 ) -> Result<(BootstrapScene, BootstrapTerrainSource), BootstrapError> {
-    build_scene_using_generator(seed, radius, true, mesh_plants, factory)
+    build_scene_using_generator(seed, radius, 1, true, mesh_plants, factory)
+}
+
+/// Layered [`build_streamable_generated_scene`] for `layers` visible near chunk layers.
+///
+/// `layers = 1` is identical to [`build_streamable_generated_scene`]. With `layers > 1`
+/// the startup scene derives visible chunks across `y = 0 .. layers` with vertical skylight
+/// propagation and a halo spanning `y = -1 ..= layers`.
+///
+/// # Errors
+/// Returns the same bounded failures as [`build_streamable_generated_scene`], plus
+/// invalid layer counts or oversized windows.
+pub fn build_streamable_generated_scene_layered(
+    seed: u64,
+    radius: i32,
+    layers: i32,
+    mesh_plants: bool,
+    factory: impl FnOnce(
+        TerrainPalette,
+        BlockStateId,
+    ) -> Result<Box<dyn ChunkGenerator>, GenerationError>,
+) -> Result<(BootstrapScene, BootstrapTerrainSource), BootstrapError> {
+    build_scene_using_generator(seed, radius, layers, true, mesh_plants, factory)
 }
 
 /// Builds a multi-layer vertical procedural scene across `y_min..=y_max` with halo chunks
@@ -462,7 +598,7 @@ pub fn build_vertical_procedural_scene(
 }
 
 fn build_scene(seed: u64, radius: i32, procedural: bool) -> Result<BootstrapScene, BootstrapError> {
-    build_scene_using_generator(seed, radius, procedural, false, |palette, water| {
+    build_scene_using_generator(seed, radius, 1, procedural, false, |palette, water| {
         Ok(if procedural {
             Box::new(ProceduralTerrainGenerator::new(palette, water)) as Box<dyn ChunkGenerator>
         } else {
@@ -472,13 +608,10 @@ fn build_scene(seed: u64, radius: i32, procedural: bool) -> Result<BootstrapScen
     .map(|(scene, _)| scene)
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "predates the function-size ratchet (docs/PLAN.md R1)"
-)]
 fn build_scene_using_generator(
     seed: u64,
     radius: i32,
+    layers: i32,
     procedural: bool,
     mesh_plants: bool,
     factory: impl FnOnce(
@@ -489,6 +622,8 @@ fn build_scene_using_generator(
     if !(0..=MAX_BOOTSTRAP_RADIUS).contains(&radius) {
         return Err(BootstrapError::InvalidRadius(radius));
     }
+    let (visible_positions, halo_positions) =
+        terrain_window_positions_layered(ChunkPos { x: 0, y: 0, z: 0 }, radius, layers)?;
     let registry = Arc::new(registry_with_mesh_plants(mesh_plants)?);
     let palette = TerrainPalette {
         air: registry
@@ -536,43 +671,35 @@ fn build_scene_using_generator(
     let dirt = registry
         .find(&ResourceKey::parse("voxy:dirt")?)
         .ok_or(BootstrapError::MissingBuiltin)?;
-    let radius = i64::from(radius);
     let mut snapshots = BTreeMap::new();
-    for y in -1..=1 {
-        for z in -(radius + 1)..=(radius + 1) {
-            for x in -(radius + 1)..=(radius + 1) {
-                let pos = ChunkPos { x, y, z };
-                let mut generated = source.generate(pos, &token)?;
-                if !procedural && pos == ChunkPos::default() {
-                    let mut updates = Vec::new();
-                    for x in 12..=20 {
-                        for z in 12..=20 {
-                            updates.push((LocalPos::new(x, 18, z)?.index(), water));
-                        }
-                    }
-                    for (tree_x, tree_z) in [(5, 5), (26, 6), (6, 26), (26, 26)] {
-                        add_lcd_tree(&mut updates, tree_x, tree_z, dirt, grass)?;
-                    }
-                    generated.data.blocks = generated.data.blocks.with_updates(&updates)?;
+    for &pos in &halo_positions {
+        let mut generated = source.generate(pos, &token)?;
+        if !procedural && pos == ChunkPos::default() {
+            let mut updates = Vec::new();
+            for x in 12..=20 {
+                for z in 12..=20 {
+                    updates.push((LocalPos::new(x, 18, z)?.index(), water));
                 }
-                snapshots.insert(
-                    pos,
-                    ChunkSnapshot {
-                        pos,
-                        revision: ChunkRevision::default(),
-                        data: Arc::new(generated.data),
-                    },
-                );
             }
+            for (tree_x, tree_z) in [(5, 5), (26, 6), (6, 26), (26, 26)] {
+                add_lcd_tree(&mut updates, tree_x, tree_z, dirt, grass)?;
+            }
+            generated.data.blocks = generated.data.blocks.with_updates(&updates)?;
         }
+        snapshots.insert(
+            pos,
+            ChunkSnapshot {
+                pos,
+                revision: ChunkRevision::default(),
+                data: Arc::new(generated.data),
+            },
+        );
     }
-    let mut visible_positions = Vec::with_capacity(((2 * radius + 1) * (2 * radius + 1)) as usize);
-    for z in -radius..=radius {
-        for x in -radius..=radius {
-            visible_positions.push(ChunkPos { x, y: 0, z });
-        }
-    }
-    let chunks = rebuild_chunks_from_snapshots(&registry, &snapshots, &visible_positions, 1)?;
+    let chunks = if layers > 1 {
+        rebuild_vertical_chunks_from_snapshots(&registry, &snapshots, &visible_positions, 1)?
+    } else {
+        rebuild_chunks_from_snapshots(&registry, &snapshots, &visible_positions, 1)?
+    };
     let mut world = World::new(
         WorldEpoch::new(1).ok_or(BootstrapError::InvalidWorldEpoch)?,
         registry,
@@ -730,6 +857,16 @@ pub(crate) fn rebuild_local_controlled(
 /// Rebuilds a multi-layer vertical column/grid of chunks with top-down sky propagation
 /// and cross-seam neighbor `LightVolume` transfer (`build_light_with_neighbor_volumes`).
 ///
+/// # Exact lighting context
+///
+/// `positions` is treated as the complete resident vertical set for sky seeding: a chunk
+/// whose `PosY` neighbor is absent from `positions` receives direct sky from above
+/// (subject only to the immediate upper halo snapshot). Passing a dirty subset under
+/// resident layers above can therefore sky-light occluded overhangs/caves in those layers.
+/// For incremental layered rebuilds pass the complete visible layered window (see
+/// [`incremental_rebuild_positions`]); the default single-layer window keeps its
+/// dirty-only local/vertical behavior.
+///
 /// # Errors
 ///
 /// Returns missing chunks, lighting or meshing failures.
@@ -886,6 +1023,40 @@ pub fn invalidated_derived_chunks(receipt: &CommitReceipt) -> BTreeSet<ChunkPos>
     dirty
 }
 
+/// Chooses the chunk positions for one incremental derived-data rebuild batch.
+///
+/// - **Default single-layer window** (`resident_positions` all share one `y`): returns only
+///   the dirty visible chunks, preserving the historical dirty-only local rebuild.
+/// - **Layered window** (resident chunks span more than one `y` layer): returns the
+///   complete visible layered window so vertical skylight propagation sees every resident
+///   layer above and below the edit. This keeps overhangs/caves in layers above the dirty
+///   set exactly equal to a full layered derivation; a dirty subset would wrongly seed
+///   direct sky under an overhang whose chunk was not included.
+///
+/// Returns an empty vector when no dirty chunk is visible (for example an edit only in a
+/// halo chunk); the caller can skip the rebuild batch in that case.
+#[must_use]
+pub fn incremental_rebuild_positions(
+    resident_positions: &[ChunkPos],
+    dirty_positions: &BTreeSet<ChunkPos>,
+) -> Vec<ChunkPos> {
+    let dirty_visible: Vec<ChunkPos> = resident_positions
+        .iter()
+        .copied()
+        .filter(|pos| dirty_positions.contains(pos))
+        .collect();
+    if dirty_visible.is_empty() {
+        return Vec::new();
+    }
+    let first_y = resident_positions.first().map(|pos| pos.y);
+    let layered = resident_positions.iter().any(|pos| Some(pos.y) != first_y);
+    if layered {
+        resident_positions.to_vec()
+    } else {
+        dirty_visible
+    }
+}
+
 fn registry_with_mesh_plants(mesh_plants: bool) -> Result<BlockRegistry, RegistryError> {
     let mut definitions = vec![
         definition(
@@ -991,6 +1162,8 @@ pub enum BootstrapError {
     MissingBuiltin,
     MissingGeneratedChunk,
     InvalidRadius(i32),
+    InvalidLayers(i32),
+    TerrainWindowTooLarge { visible: usize, halo: usize },
     InvalidWorldEpoch,
     World(voxy_world::CommitError),
     Chunk(voxy_world::ChunkError),
@@ -1050,6 +1223,8 @@ impl From<voxy_core::InvalidLocalPos> for BootstrapError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use voxy_core::CHUNK_VOLUME;
+    use voxy_world::{GeneratorDescriptor, PalettedBlocks};
 
     #[test]
     fn window_rejects_stale_light_inputs_even_with_a_matching_mesh_stamp() {
@@ -1436,5 +1611,351 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn layered_window_positions_extend_y_and_enforce_window_caps() {
+        let center = ChunkPos { x: 2, y: 3, z: -1 };
+        let (single_visible, single_halo) = terrain_window_positions(center, 1).unwrap();
+        let (layered_one_visible, layered_one_halo) =
+            terrain_window_positions_layered(center, 1, 1).unwrap();
+        assert_eq!(single_visible, layered_one_visible);
+        assert_eq!(single_halo, layered_one_halo);
+
+        let (visible, halo) = terrain_window_positions_layered(center, 1, 3).unwrap();
+        assert_eq!(visible.len(), 27);
+        assert_eq!(halo.len(), 25 * 5);
+        assert!(visible.iter().all(|pos| {
+            (3..6).contains(&pos.y) && pos.x.abs_diff(2) <= 1 && pos.z.abs_diff(-1) <= 1
+        }));
+        assert!(halo.iter().any(|pos| pos.y == 2));
+        assert!(halo.iter().any(|pos| pos.y == 6));
+        assert!(!halo.iter().any(|pos| pos.y == 7));
+
+        assert!(matches!(
+            terrain_window_positions_layered(center, 1, 0),
+            Err(BootstrapError::InvalidLayers(0))
+        ));
+        assert!(matches!(
+            terrain_window_positions_layered(center, 1, MAX_TERRAIN_LAYERS + 1),
+            Err(BootstrapError::InvalidLayers(5))
+        ));
+        assert!(matches!(
+            terrain_window_positions_layered(center, MAX_BOOTSTRAP_RADIUS + 1, 1),
+            Err(BootstrapError::InvalidRadius(9))
+        ));
+        assert!(matches!(
+            validate_terrain_window(8, 4),
+            Err(BootstrapError::TerrainWindowTooLarge {
+                visible: 1156,
+                halo: 2166,
+            })
+        ));
+        assert!(validate_terrain_window(8, 3).is_ok());
+        assert!(matches!(
+            validate_terrain_window(1, 5),
+            Err(BootstrapError::InvalidLayers(5))
+        ));
+    }
+
+    #[test]
+    fn layered_startup_scene_matches_layered_window_derivation() {
+        let factory = |palette, water| {
+            Ok(Box::new(ProceduralTerrainGenerator::new(palette, water))
+                as Box<dyn ChunkGenerator>)
+        };
+        let (default_scene, _) = build_streamable_generated_scene(19, 1, false, factory).unwrap();
+        let (layered_one_scene, _) =
+            build_streamable_generated_scene_layered(19, 1, 1, false, factory).unwrap();
+        assert_eq!(default_scene.chunks, layered_one_scene.chunks);
+        assert_eq!(
+            default_scene
+                .world
+                .resident_chunk_positions()
+                .collect::<Vec<_>>(),
+            layered_one_scene
+                .world
+                .resident_chunk_positions()
+                .collect::<Vec<_>>()
+        );
+
+        let (scene, source) =
+            build_streamable_generated_scene_layered(19, 1, 2, false, factory).unwrap();
+        assert_eq!(scene.chunks.len(), 18);
+        assert!(scene.chunks.iter().any(|chunk| chunk.pos.y == 1));
+        assert!(
+            scene
+                .chunks
+                .iter()
+                .all(|chunk| (0..=1).contains(&chunk.pos.y))
+        );
+        assert!(scene.world.chunk(ChunkPos { x: 0, y: 2, z: 0 }).is_some());
+        let expected: BTreeMap<_, _> = scene
+            .chunks
+            .iter()
+            .map(|chunk| (chunk.pos, chunk))
+            .collect();
+        let prepared = source
+            .prepare_window_layered(
+                &scene.world,
+                &BTreeMap::new(),
+                scene.anchor,
+                1,
+                2,
+                1,
+                &CancelToken::new(),
+            )
+            .unwrap();
+        assert_eq!(prepared.reused_chunks, 0);
+        assert_eq!(prepared.chunks.len(), 18);
+        for chunk in &prepared.chunks {
+            let baseline = expected[&chunk.pos];
+            assert_eq!(chunk.mesh, baseline.mesh, "{:?}", chunk.pos);
+            assert_eq!(
+                chunk.light.bytes(),
+                baseline.light.bytes(),
+                "{:?}",
+                chunk.pos
+            );
+        }
+        // Layered derivation extends the halo above the visible window.
+        assert!(
+            prepared
+                .world
+                .resident_chunk_positions()
+                .any(|pos| pos.y == 2)
+        );
+    }
+
+    /// Overhang terrain used by the layered incremental-lighting regression: solid `0..=59`,
+    /// an enclosed air cavity at `60..=67`, a stone ceiling at `68..=70`, and open air above.
+    struct OverhangTerrain {
+        palette: TerrainPalette,
+    }
+
+    impl ChunkGenerator for OverhangTerrain {
+        fn descriptor(&self) -> GeneratorDescriptor {
+            GeneratorDescriptor {
+                id: Arc::from("voxy:test_overhang_tall"),
+                version: 1,
+                parameters_hash: 23,
+            }
+        }
+
+        fn generate(
+            &self,
+            pos: ChunkPos,
+            _seed: WorldSeed,
+            cancel: &CancelToken,
+        ) -> Result<GeneratedChunk, GenerationError> {
+            if cancel.is_cancelled() {
+                return Err(GenerationError::Cancelled);
+            }
+            let mut dense = vec![self.palette.air; CHUNK_VOLUME];
+            if (0..=2).contains(&pos.y) {
+                for ly in 0..32_usize {
+                    let gy = pos.y * 32 + ly as i64;
+                    if gy > 70 {
+                        break;
+                    }
+                    if (60..=67).contains(&gy) {
+                        continue;
+                    }
+                    for z in 0..32_usize {
+                        let row = 32 * (z + 32 * ly);
+                        dense[row..row + 32].fill(self.palette.stone);
+                    }
+                }
+            }
+            let blocks = PalettedBlocks::from_dense(dense)
+                .map_err(|_| GenerationError::InvalidGeneratedChunk)?;
+            Ok(GeneratedChunk {
+                pos,
+                data: ChunkData {
+                    blocks,
+                    block_data: BTreeMap::new(),
+                },
+            })
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "end-to-end layered overhang regression: full build, old dirty-only mismatch, fixed full-context rebuild and edited app path"
+    )]
+    fn layered_incremental_overhang_rebuild_with_full_context_matches_full_derivation() {
+        let (mut scene, source) =
+            build_streamable_generated_scene_layered(23, 0, 3, false, |palette, _water| {
+                Ok(Box::new(OverhangTerrain { palette }))
+            })
+            .unwrap();
+        assert_eq!(scene.chunks.len(), 3);
+        let pos0 = ChunkPos { x: 0, y: 0, z: 0 };
+        let pos1 = ChunkPos { x: 0, y: 1, z: 0 };
+        let pos2 = ChunkPos { x: 0, y: 2, z: 0 };
+        let full: BTreeMap<_, _> = scene
+            .chunks
+            .iter()
+            .map(|chunk| (chunk.pos, chunk))
+            .collect();
+        let summary = |bytes: &[u8]| -> (usize, u64) {
+            (
+                bytes.iter().filter(|&&byte| byte != 0).count(),
+                bytes.iter().map(|&byte| u64::from(byte)).sum(),
+            )
+        };
+        // Cavity light: y0 solid, y1 top air lies under the y2 ceiling, y2 is lit above it.
+        assert_eq!(summary(full[&pos0].light.bytes()), (0, 0));
+        assert_eq!(summary(full[&pos1].light.bytes()), (0, 0));
+        assert_eq!(summary(full[&pos2].light.bytes()), (25_600, 6_144_000));
+        let registry = scene.world.registry_handle();
+        let visible: Vec<ChunkPos> = scene.chunks.iter().map(|chunk| chunk.pos).collect();
+
+        // Regression: a dirty-only vertical rebuild under the resident y2 ceiling seeds
+        // direct sky into y1's cavity (the old app behavior) and disagrees with full light.
+        let dirty_old: BTreeSet<ChunkPos> = [pos0, pos1].into_iter().collect();
+        let dirty_positions = incremental_rebuild_positions(&visible, &dirty_old);
+        assert_eq!(dirty_positions, visible);
+        let old_snapshots = extract_chunk_neighborhood(&scene.world, &[pos0, pos1]);
+        let old_rebuild =
+            rebuild_vertical_chunks_from_snapshots(&registry, &old_snapshots, &[pos0, pos1], 1)
+                .unwrap();
+        let old_y1 = old_rebuild.iter().find(|chunk| chunk.pos == pos1).unwrap();
+        assert_eq!(summary(old_y1.light.bytes()), (4096, 983040));
+        assert_ne!(old_y1.light.bytes(), full[&pos1].light.bytes());
+
+        // Fix: the layered rebuild uses the complete visible window; every chunk matches
+        // the full layered startup derivation (lighting and mesh).
+        let fixed_snapshots = extract_chunk_neighborhood(&scene.world, &visible);
+        let fixed =
+            rebuild_vertical_chunks_from_snapshots(&registry, &fixed_snapshots, &visible, 1)
+                .unwrap();
+        assert_eq!(fixed.len(), visible.len());
+        for chunk in &fixed {
+            assert_eq!(chunk.pos, full[&chunk.pos].pos);
+            assert_eq!(
+                chunk.light.bytes(),
+                full[&chunk.pos].light.bytes(),
+                "light mismatch at {:?}",
+                chunk.pos
+            );
+            assert_eq!(
+                chunk.mesh, full[&chunk.pos].mesh,
+                "mesh mismatch at {:?}",
+                chunk.pos
+            );
+        }
+
+        // Simulated app edit path: edit a boundary block in y0 (dirty includes y0 and y1 but
+        // not the overhang chunk y2); the full-visible layered rebuild still matches a full
+        // layered window derivation after the edit.
+        let air = scene
+            .world
+            .registry()
+            .find(&ResourceKey::parse("voxy:air").unwrap())
+            .unwrap();
+        let receipt = scene
+            .world
+            .commit(voxy_world::EditTxn {
+                source: voxy_world::EditSource::Simulation,
+                expected: Vec::new(),
+                writes: vec![voxy_world::VoxelWrite {
+                    pos: voxy_core::VoxelPos {
+                        x: 16,
+                        y: 31,
+                        z: 16,
+                    },
+                    block: air,
+                }],
+            })
+            .unwrap();
+        let dirty = invalidated_derived_chunks(&receipt);
+        assert!(dirty.contains(&pos0));
+        assert!(dirty.contains(&pos1));
+        assert!(!dirty.contains(&pos2));
+        let app_positions = incremental_rebuild_positions(&visible, &dirty);
+        assert_eq!(app_positions, visible);
+        let app_snapshots = extract_chunk_neighborhood(&scene.world, &app_positions);
+        let incremental =
+            rebuild_vertical_chunks_from_snapshots(&registry, &app_snapshots, &app_positions, 2)
+                .unwrap();
+        let expected = source
+            .prepare_window_layered(
+                &scene.world,
+                &BTreeMap::new(),
+                scene.anchor,
+                0,
+                3,
+                2,
+                &CancelToken::new(),
+            )
+            .unwrap();
+        let expected: BTreeMap<_, _> = expected
+            .chunks
+            .iter()
+            .map(|chunk| (chunk.pos, chunk))
+            .collect();
+        assert_eq!(incremental.len(), expected.len());
+        for chunk in &incremental {
+            let reference = expected[&chunk.pos];
+            assert_eq!(
+                chunk.light.bytes(),
+                reference.light.bytes(),
+                "edited light mismatch at {:?}",
+                chunk.pos
+            );
+            assert_eq!(
+                chunk.mesh, reference.mesh,
+                "edited mesh mismatch at {:?}",
+                chunk.pos
+            );
+        }
+    }
+
+    #[test]
+    fn incremental_rebuild_positions_expands_only_layered_windows() {
+        let pos0 = ChunkPos { x: 0, y: 0, z: 0 };
+        let pos1 = ChunkPos { x: 0, y: 1, z: 0 };
+        let pos2 = ChunkPos { x: 0, y: 2, z: 0 };
+        let neighbor = ChunkPos { x: 1, y: 0, z: 0 };
+        let layered = [pos0, pos1, pos2];
+        let dirty = |positions: &[ChunkPos]| positions.iter().copied().collect::<BTreeSet<_>>();
+        // Any visible dirty chunk in a layered window expands to the full visible set.
+        assert_eq!(
+            incremental_rebuild_positions(&layered, &dirty(&[pos0, pos1])),
+            layered
+        );
+        assert_eq!(
+            incremental_rebuild_positions(&layered, &dirty(&[pos2])),
+            layered
+        );
+        assert_eq!(
+            incremental_rebuild_positions(&layered, &dirty(&[pos0, neighbor])),
+            layered
+        );
+        // Halo-only or empty dirty sets rebuild nothing.
+        assert!(incremental_rebuild_positions(&layered, &dirty(&[])).is_empty());
+        assert!(incremental_rebuild_positions(&layered, &dirty(&[neighbor])).is_empty());
+        // Single-layer windows keep dirty-only selection.
+        let single = [pos0, neighbor];
+        assert_eq!(
+            incremental_rebuild_positions(&single, &dirty(&[pos0])),
+            vec![pos0]
+        );
+        assert_eq!(
+            incremental_rebuild_positions(&single, &dirty(&[neighbor])),
+            vec![neighbor]
+        );
+        assert_eq!(
+            incremental_rebuild_positions(&single, &dirty(&[pos0, neighbor])),
+            vec![pos0, neighbor]
+        );
+        // Single-layer window above y=0 still uses dirty-only selection.
+        let elevated = [ChunkPos { x: 0, y: 5, z: 0 }];
+        assert_eq!(
+            incremental_rebuild_positions(&elevated, &dirty(&[elevated[0]])),
+            vec![elevated[0]]
+        );
     }
 }

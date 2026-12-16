@@ -396,6 +396,13 @@ impl World {
         }
 
         for body in &*bodies.capsules {
+            // Capsules follow the `oriented_capsule_3d` contract: a directly
+            // mutated `axis` is authoritative and a stale `orientation` is
+            // resynchronised from it before geometry and motion are built.
+            let mut body = *body;
+            if !body.sync_orientation_from_axis() {
+                return Err(OrientedComposite3dError::InvalidBody);
+            }
             let inertia = capsule_inertia_3d(body.mass, body.half_segment, body.radius);
             if !(inertia.axial.is_finite()
                 && inertia.axial > 0.0

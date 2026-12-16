@@ -23,6 +23,13 @@
 //!   on top-exposed cutout edges, replacing the regular top wall faces (no gaps, no
 //!   duplicates): inner/outer LOD seams and the near/far cutout are explicitly stitched
 //!   whether the inner surface is above or below the outer macro surface.
+//! * **Height assumption:** terrain in the near window's columns must fit within the
+//!   visible vertical window `center.y * 32 .. (center.y + near_layers) * 32` (e.g. 2 near
+//!   layers = blocks 0..64, 4 layers = 0..128). The near window owns full-height cutout
+//!   columns over the selected macro Y range: terrain above the near window inside those
+//!   columns is absent from the near chunks and masked out of the far candidates, so it
+//!   is not rendered anywhere (a sky gap). Use enough `--terrain-layers` for the tallest
+//!   terrain in the near columns; far-only terrain outside the near columns is unaffected.
 //! * Macro chunks are sampled from resident world chunks and, where the far ring extends
 //!   past residency, from the retained generator (`BootstrapTerrainSource`). Source chunks
 //!   are deduplicated across layers and bounded by [`MAX_FAR_LOD_SOURCE_CHUNKS`]. Empty
@@ -890,6 +897,37 @@ pub fn refresh_far_lod_after_edits(
     build_far_lod_window_with_cache(source, world, center, near_radius, config, cache, cancel)
 }
 
+/// Layered [`refresh_far_lod_after_edits`] for a near window spanning `near_layers`
+/// vertical chunk layers. Uses the same cache invalidation/eviction semantics.
+///
+/// # Errors
+/// Returns configuration, budget, cancellation, generation or meshing failures.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "layered refresh carries source, world, placement, near layers, cache, config and cancellation"
+)]
+pub fn refresh_far_lod_after_edits_layered(
+    source: &BootstrapTerrainSource,
+    world: &World,
+    center: ChunkPos,
+    near_radius: i32,
+    near_layers: i32,
+    config: &FarLodConfig,
+    cache: &mut FarLodCache,
+    cancel: &CancelToken,
+) -> Result<FarLodWindow, FarLodError> {
+    build_far_lod_window_with_cache_layered(
+        source,
+        world,
+        center,
+        near_radius,
+        near_layers,
+        config,
+        cache,
+        cancel,
+    )
+}
+
 /// Layered cached build: selects far macro Y layers covering `center.y .. + near_layers`
 /// vertical near chunk layers and masks the full near horizontal column range across every
 /// selected macro Y layer. With `near_layers = 1` this matches the single-layer path.
@@ -1170,7 +1208,7 @@ fn build_window_meshes(
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::sync::Arc;
 
     use voxy_core::{CHUNK_VOLUME, CancelToken, ChunkPos, WorldEpoch};
@@ -1181,7 +1219,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::build_streamable_generated_scene;
+    use crate::{build_streamable_generated_scene, build_streamable_generated_scene_layered};
 
     /// Flat terrain: solid blocks `0..=10` in chunk layer `y = 0`, air everywhere else.
     struct FlatTerrain {
@@ -1232,6 +1270,56 @@ mod tests {
             Ok(Box::new(FlatTerrain { palette }))
         })
         .unwrap()
+    }
+
+    /// Tall terrain: solid blocks `0..=70` across chunk layers `y = 0..=2`.
+    ///
+    /// Used for multi-layer near windows and far cutouts above the 64-block boundary.
+    struct TallTerrain {
+        palette: TerrainPalette,
+    }
+
+    impl ChunkGenerator for TallTerrain {
+        fn descriptor(&self) -> GeneratorDescriptor {
+            GeneratorDescriptor {
+                id: Arc::from("voxy:test_tall_far_lod"),
+                version: 1,
+                parameters_hash: 11,
+            }
+        }
+
+        fn generate(
+            &self,
+            pos: ChunkPos,
+            _seed: WorldSeed,
+            cancel: &CancelToken,
+        ) -> Result<GeneratedChunk, GenerationError> {
+            if cancel.is_cancelled() {
+                return Err(GenerationError::Cancelled);
+            }
+            let mut dense = vec![self.palette.air; CHUNK_VOLUME];
+            if (0..=2).contains(&pos.y) {
+                for ly in 0..32_usize {
+                    let gy = pos.y * 32 + ly as i64;
+                    if gy > 70 {
+                        break;
+                    }
+                    for z in 0..32_usize {
+                        let row = 32 * (z + 32 * ly);
+                        dense[row..row + 32].fill(self.palette.stone);
+                    }
+                }
+            }
+            let blocks = PalettedBlocks::from_dense(dense)
+                .map_err(|_| GenerationError::InvalidGeneratedChunk)?;
+            Ok(GeneratedChunk {
+                pos,
+                data: ChunkData {
+                    blocks,
+                    block_data: BTreeMap::new(),
+                },
+            })
+        }
     }
 
     /// Builds a fully resident synthetic world with a columnar height field and no
@@ -2560,6 +2648,72 @@ mod tests {
                 .source_chunks_resident
                 .saturating_add(cold.metrics.source_chunks_generated)
                 <= MAX_FAR_LOD_SOURCE_CHUNKS
+        );
+    }
+
+    #[test]
+    fn layered_near_window_owns_tall_terrain_columns_and_masks_far_cutout_above_64() {
+        let (scene, source) =
+            build_streamable_generated_scene_layered(23, 0, 3, false, |palette, _water| {
+                Ok(Box::new(TallTerrain { palette }))
+            })
+            .unwrap();
+        let pos = |y| ChunkPos { x: 0, y, z: 0 };
+        let near_chunks: BTreeSet<_> = scene.chunks.iter().map(|chunk| chunk.pos.y).collect();
+        assert_eq!(near_chunks, BTreeSet::from([0, 1, 2]));
+        let chunk_at = |y| {
+            scene
+                .chunks
+                .iter()
+                .find(|chunk| chunk.pos == pos(y))
+                .unwrap()
+        };
+        // Vertical sky propagation: the fully buried middle layer receives no sky or
+        // block light, while the top layer above the terrain surface is lit.
+        assert!(
+            chunk_at(1).light.bytes().iter().all(|&byte| byte == 0),
+            "buried layer should be dark"
+        );
+        assert!(
+            chunk_at(2).light.bytes().iter().any(|&byte| byte != 0),
+            "top layer should receive sky light"
+        );
+        assert!(chunk_at(2).mesh.quad_count() > 0);
+        // The near window owns the full y=0..3 chunk columns at x=z=0..32.
+        assert!(scene.world.chunk(ChunkPos { x: 0, y: 2, z: 0 }).is_some());
+
+        let config = FarLodConfig::single(1, 1).unwrap();
+        let usage = far_lod_budget_usage_layered(&config, 3).unwrap();
+        assert!(usage.within_limits());
+        let far = build_far_lod_window_layered(
+            &source,
+            &scene.world,
+            scene.anchor,
+            0,
+            3,
+            &config,
+            &CancelToken::new(),
+        )
+        .unwrap();
+        assert!(far.metrics.macro_candidates <= usage.macro_candidates);
+        assert!(
+            far.metrics.source_chunks_generated + far.metrics.source_chunks_resident
+                <= usage.source_chunks
+        );
+        assert!(far.metrics.masked_cells > 0);
+        assert!(far.chunks.iter().any(|chunk| chunk.pos.y == 1));
+        let near = near_block_bounds(scene.anchor, 0).unwrap();
+        let mut top_planes = BTreeSet::new();
+        top_face_blocks(&far, |plane, x0, x1, z0, z1, _| {
+            assert!(
+                !(x0 < near.max[0] && x1 > near.min[0] && z0 < near.max[2] && z1 > near.min[2]),
+                "far top overlaps layered near cutout: {x0}..{x1}, {z0}..{z1}"
+            );
+            top_planes.insert(plane);
+        });
+        assert!(
+            top_planes.contains(&72),
+            "far layer should expose terrain above 64 outside the near cutout: {top_planes:?}"
         );
     }
 }

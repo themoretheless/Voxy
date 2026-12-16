@@ -592,7 +592,9 @@ fn push_overlap(
 
 impl Scene3dPhysics {
     /// Dispatch owner commands to all members of a compound. The scene
-    /// transform is the root, and each box retains its scaled local offset.
+    /// transform is the root; each part retains its scaled local offset rotated
+    /// by the current assembly orientation (the local offset itself for the
+    /// identity orientation, keeping legacy composites exact).
     fn edit_boxes(
         &mut self,
         owner: NodeId,
@@ -600,7 +602,9 @@ impl Scene3dPhysics {
     ) -> bool {
         if let Some(group) = self.groups.iter().find(|g| g.owner == owner) {
             for (&index, &offset) in group.body_indices.iter().zip(&group.offsets) {
-                edit(&mut self.bodies[index].body, offset);
+                let body = &mut self.bodies[index].body;
+                let rotated = physics::oriented_3d::quat_rotate(body.orientation, offset);
+                edit(body, rotated);
             }
             true
         } else if let Some(body) = self.bodies.iter_mut().find(|b| b.owner == owner) {
@@ -611,8 +615,10 @@ impl Scene3dPhysics {
         }
     }
 
-    /// Sets the linear velocity of a dynamic box, sphere or capsule by owner.
-    /// Sleeping bodies are woken. Returns `false` for unknown owners.
+    /// Sets the centre-of-mass linear velocity of a dynamic box, sphere,
+    /// capsule or composite by owner. Sleeping bodies are woken. Returns
+    /// `false` for unknown owners. For a composite every part shares the new
+    /// centre-of-mass velocity.
     /// # Errors
     /// Rejects nonfinite velocity components.
     pub fn set_linear_velocity(
@@ -642,8 +648,9 @@ impl Scene3dPhysics {
         Ok(false)
     }
 
-    /// Adds a linear impulse to a dynamic box, sphere or capsule by owner.
-    /// Sleeping bodies are woken. Returns `false` for unknown owners.
+    /// Adds a linear impulse through the centre of mass of a dynamic box,
+    /// sphere, capsule or composite by owner. Sleeping bodies are woken.
+    /// Returns `false` for unknown owners.
     /// # Errors
     /// Rejects nonfinite impulse components.
     pub fn apply_impulse(
@@ -677,7 +684,9 @@ impl Scene3dPhysics {
 }
 
 impl Scene3dPhysics {
-    /// Teleports a dynamic box, sphere or capsule to `center`, waking it.
+    /// Teleports a dynamic box, sphere, capsule or composite to `center`,
+    /// waking it. For a composite `center` is the root origin and part centres
+    /// follow `center + R * offset` at the current assembly orientation.
     /// Returns `false` for unknown owners.
     /// # Errors
     /// Rejects nonfinite centers.
@@ -688,6 +697,26 @@ impl Scene3dPhysics {
     ) -> Result<bool, crate::GameplayError> {
         if !center.iter().all(|value| value.is_finite()) {
             return Err("invalid 3D body translation".into());
+        }
+        if let Some(index) = self.groups.iter().position(|group| group.owner == owner) {
+            // A composite moves as one assembly: the root origin is the
+            // requested centre and part centres follow `centre + R * offset`.
+            let orientation = self.bodies[self.groups[index].body_indices[0]]
+                .body
+                .orientation;
+            let group = &mut self.groups[index];
+            group.root = center;
+            let offsets: Vec<[f64; 3]> = group
+                .offsets
+                .iter()
+                .map(|&offset| physics::oriented_3d::quat_rotate(orientation, offset))
+                .collect();
+            for (&i, &offset) in group.body_indices.iter().zip(&offsets) {
+                let part = &mut self.bodies[i].body;
+                part.center = std::array::from_fn(|axis| center[axis] + offset[axis]);
+                part.sleeping = false;
+            }
+            return Ok(true);
         }
         if self.edit_boxes(owner, |body, offset| {
             body.center = std::array::from_fn(|i| center[i] + offset[i]);
@@ -710,8 +739,8 @@ impl Scene3dPhysics {
 }
 
 impl Scene3dPhysics {
-    /// Forces a dynamic box, sphere or capsule awake or asleep. Returns `false`
-    /// for unknown owners.
+    /// Forces a dynamic box, sphere, capsule or composite awake or asleep.
+    /// Returns `false` for unknown owners.
     pub fn set_sleeping(&mut self, owner: voxy_scene::NodeId, sleeping: bool) -> bool {
         if self.edit_boxes(owner, |body, _| body.sleeping = sleeping) {
             return true;
@@ -729,7 +758,7 @@ impl Scene3dPhysics {
 }
 
 impl Scene3dPhysics {
-    /// Sleeping state of a dynamic box, sphere or capsule.
+    /// Sleeping state of a dynamic box, sphere, capsule or composite.
     #[must_use]
     pub fn is_sleeping(&self, owner: voxy_scene::NodeId) -> Option<bool> {
         self.bodies
@@ -752,7 +781,8 @@ impl Scene3dPhysics {
 }
 
 impl Scene3dPhysics {
-    /// Updates a dynamic box, sphere or capsule material. Returns `false` for
+    /// Updates a dynamic box, sphere, capsule or composite material. For a
+    /// composite the material is applied to every part. Returns `false` for
     /// unknown owners.
     /// # Errors
     /// Rejects nonfinite/negative friction or restitution outside `[0, 1]`.
@@ -787,8 +817,10 @@ impl Scene3dPhysics {
         Ok(false)
     }
 
-    /// Updates a dynamic box, sphere or capsule mass. Returns `false` for
-    /// unknown owners.
+    /// Updates a dynamic box, sphere, capsule or composite mass. For a
+    /// composite the total mass is split equally across its parts, so its
+    /// centre of mass and parallel-axis inertia follow the new mass. Returns
+    /// `false` for unknown owners.
     /// # Errors
     /// Rejects nonfinite/nonpositive mass.
     pub fn set_mass(

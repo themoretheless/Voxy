@@ -20,7 +20,8 @@ mod camera_math;
 mod far_lod;
 mod packed_window;
 pub use far_lod::{
-    FAR_LOD_LIGHTING_POLICY, FAR_LOD_TRANSLUCENT_POLICY, FarGpuQuad, PreparedFarLod,
+    FAR_LOD_LIGHTING_POLICY, FAR_LOD_PHOTOREAL_POLICY, FAR_LOD_TRANSLUCENT_POLICY, FarGpuQuad,
+    PreparedFarLod,
 };
 pub use packed_window::PreparedLitWindow;
 #[path = "resident_frame_timing.rs"]
@@ -92,6 +93,7 @@ pub struct Renderer {
     resident_chunk_slots: BTreeMap<ChunkPos, ResidentChunkSlot>,
     resident_camera_anchor: ChunkPos,
     far_pipeline: pipelines::VoxelLayerPipelines,
+    far_photoreal_pipeline: pipelines::VoxelLayerPipelines,
     far_quad_buffer: wgpu::Buffer,
     far_quad_capacity: usize,
     far_draws: Vec<far_lod::FarChunkDraws>,
@@ -274,6 +276,12 @@ impl Renderer {
             &material_layout,
             &skin_layout,
         );
+        let far_photoreal_pipeline = pipelines::create_far_photoreal_pipelines(
+            &device,
+            wgpu::TextureFormat::Rgba16Float,
+            &photoreal_camera_layout,
+            &material_layout,
+        );
         let bodycam_post =
             BodycamPostProcess::new(&device, config.format, config.width, config.height);
         let bodycam_rig = BodycamRig::default();
@@ -419,6 +427,7 @@ impl Renderer {
             resident_chunk_slots: BTreeMap::new(),
             resident_camera_anchor: ChunkPos { x: 0, y: 0, z: 0 },
             far_pipeline,
+            far_photoreal_pipeline,
             far_quad_buffer,
             far_quad_capacity: 1,
             far_draws: Vec::new(),

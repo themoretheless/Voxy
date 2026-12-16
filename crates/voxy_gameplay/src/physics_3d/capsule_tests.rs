@@ -308,9 +308,9 @@ fn capsule_angular_commands_use_solid_capsule_inertia() {
 #[test]
 #[allow(clippy::too_many_lines)]
 fn capsule_angular_commands_reject_static_unknown_and_mixed_shapes() {
-    // A rigid composite makes the scene legacy-only: capsules and boxes stay
-    // translation-only there.
-    let mut scene = SceneGraph::new(4);
+    // A static triangle mesh makes the scene legacy-only: capsules, boxes and
+    // composites stay translation-only there.
+    let mut scene = SceneGraph::new(5);
     let _ground = floor(&mut scene);
     let capsule = capsule_at(
         &mut scene,
@@ -321,6 +321,17 @@ fn capsule_angular_commands_reject_static_unknown_and_mixed_shapes() {
         1.0,
         0.5,
     );
+    let _mesh = scene
+        .spawn(None, body_transform_3d([0.0, 0.0, -50.0]))
+        .unwrap();
+    scene
+        .insert_component(
+            _mesh,
+            crate::TriangleMesh3D {
+                triangles: vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]],
+            },
+        )
+        .unwrap();
     let composite = scene
         .spawn(None, body_transform_3d([5.0, 2.0, 0.0]))
         .unwrap();
@@ -848,7 +859,7 @@ fn checkpoint_v5_roundtrip_legacy_tamper_and_continuation() {
         );
     }
     let mut future = wire.clone();
-    future["version"] = 6.into();
+    future["version"] = 7.into();
     assert!(
         restored_v4
             .restore(&serde_json::from_value(future).unwrap(), resolve)

@@ -204,10 +204,22 @@ fn box_angular_commands_use_cuboid_inertia_and_wake_the_body() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn box_angular_commands_reject_invalid_inputs_static_and_translation_only_shapes() {
-    let mut scene = SceneGraph::new(4);
+    let mut scene = SceneGraph::new(5);
     let body = unit_box(&mut scene, [0.0, 3.0, 0.0], Quat::IDENTITY);
     let _ground = floor(&mut scene);
+    let _mesh = scene
+        .spawn(None, body_transform_3d([0.0, 0.0, -50.0]))
+        .unwrap();
+    scene
+        .insert_component(
+            _mesh,
+            crate::TriangleMesh3D {
+                triangles: vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]],
+            },
+        )
+        .unwrap();
     let capsule = scene
         .spawn(None, body_transform_3d([3.0, 2.0, 0.0]))
         .unwrap();
@@ -240,8 +252,8 @@ fn box_angular_commands_reject_invalid_inputs_static_and_translation_only_shapes
             },
         )
         .unwrap();
-    // A rigid composite makes the scene legacy-only: boxes and capsules stay
-    // translation-only there.
+    // A triangle mesh makes the scene legacy-only: boxes, capsules and
+    // composites stay translation-only there.
     let mut mixed = Scene3dPhysics::build(&scene, 8).unwrap();
     for owner in [body, capsule, composite, _ground] {
         assert!(mixed.angular_state(owner).is_none(), "owner {owner:?}");
@@ -701,9 +713,9 @@ fn checkpoint_v4_tamper_and_legacy_restore_rules() {
             "invalid {family}.{key}"
         );
     }
-    // Unsupported versions are rejected (v6; v5 adds capsule angular state).
+    // Unsupported versions are rejected (v7; v6 adds composite angular state).
     let mut future = wire.clone();
-    future["version"] = 6.into();
+    future["version"] = 7.into();
     assert!(
         restored
             .restore(&serde_json::from_value(future).unwrap(), resolve)
@@ -870,12 +882,23 @@ fn oriented_queries_cover_static_and_dynamic_rotated_boxes() {
 #[test]
 #[allow(clippy::too_many_lines)]
 fn oriented_scene_modes_keep_legacy_mixed_scenes_conservative() {
-    // A rotated dynamic box and a tilted dynamic capsule mixed with a rigid
-    // composite run the legacy solver: contacts use the conservative world AABB
-    // for the box and a conservative vertical bounding capsule for the capsule,
-    // and angular commands are unavailable.
+    // A static triangle mesh makes the scene legacy-only: a rotated box and a
+    // tilted capsule stay translation-only and use conservative bounds while
+    // an identity composite keeps the historical compound path. Queries still
+    // use the true oriented geometry.
     let mut scene = SceneGraph::new(5);
-    floor(&mut scene);
+    let mesh = scene.spawn(None, body_transform_3d([0.0; 3])).unwrap();
+    scene
+        .insert_component(
+            mesh,
+            crate::TriangleMesh3D {
+                triangles: vec![
+                    [[-8.0, 0.0, -8.0], [8.0, 0.0, -8.0], [-8.0, 0.0, 8.0]],
+                    [[8.0, 0.0, -8.0], [8.0, 0.0, 8.0], [-8.0, 0.0, 8.0]],
+                ],
+            },
+        )
+        .unwrap();
     let composite = scene
         .spawn(None, body_transform_3d([0.0, 2.0, 0.0]))
         .unwrap();
@@ -915,7 +938,7 @@ fn oriented_scene_modes_keep_legacy_mixed_scenes_conservative() {
         .unwrap();
     let mut physics = Scene3dPhysics::build(&scene, 8).unwrap();
     assert!(!physics.use_oriented_step());
-    for owner in [body, capsule] {
+    for owner in [body, capsule, composite] {
         assert!(physics.angular_state(owner).is_none(), "owner {owner:?}");
         assert!(!physics.apply_torque(owner, [0.0, 0.0, 1.0], 0.1).unwrap());
     }
@@ -924,11 +947,12 @@ fn oriented_scene_modes_keep_legacy_mixed_scenes_conservative() {
             .step(&mut scene, [0.0, -9.81, 0.0], 1.0 / 60.0, 8)
             .unwrap();
     }
-    let (composite_center, _, _) = physics.composite_state(composite).unwrap();
+    let (composite_center, _, composite_sleeping) = physics.composite_state(composite).unwrap();
     assert!(
         (composite_center[1] - 0.5).abs() < 0.06,
         "composite={composite_center:?}"
     );
+    assert!(composite_sleeping);
     let (box_center, _, _) = physics.body_state(body).unwrap();
     // Rotated 1 m cube about Z by 0.5: AABB half height 0.5*(cos 0.5 + sin 0.5).
     let box_aabb_half = 0.5 * (0.5_f64.cos() + 0.5_f64.sin());
@@ -950,6 +974,7 @@ fn oriented_scene_modes_keep_legacy_mixed_scenes_conservative() {
         Quat::from_rotation_z(0.5)
     );
     assert_eq!(scene.local(capsule).unwrap().rotation, capsule_rotation);
+    assert_eq!(scene.local(composite).unwrap().rotation, Quat::IDENTITY);
     physics.validate_scene_positions(&scene).unwrap();
     // Queries use the true oriented geometry even in legacy mode: the AABB
     // corner of the box is empty for the rotated OBB.
@@ -961,9 +986,46 @@ fn oriented_scene_modes_keep_legacy_mixed_scenes_conservative() {
     // conservative vertical bounding capsule would overlap.
     let hits = physics.overlap_sphere([6.0, 0.15, 0.0], 0.05, 8).unwrap();
     assert!(hits.iter().all(|hit| hit.owner != Some(capsule)));
+    // The identity composite still answers queries through its parts.
+    let hits = physics.overlap_sphere([0.0, 0.5, 0.0], 0.05, 8).unwrap();
+    assert!(hits.iter().any(|hit| hit.owner == Some(composite)));
 
-    // A rotated static box mixed with a rigid composite is conservative too.
-    let mut scene = SceneGraph::new(2);
+    // Checkpoint v5 (the tilted capsule carries angular state) round-trips the
+    // legacy mixed scene with identity composite parts.
+    let identify = |node: NodeId| match node {
+        n if n == body => Some(ObjectId("box".into())),
+        n if n == capsule => Some(ObjectId("tube".into())),
+        n if n == composite => Some(ObjectId("frame".into())),
+        _ => None,
+    };
+    let resolve = |id: &ObjectId| match id.0.as_str() {
+        "box" => Some(body),
+        "tube" => Some(capsule),
+        "frame" => Some(composite),
+        _ => None,
+    };
+    let saved = physics.checkpoint(identify).unwrap();
+    let wire = serde_json::to_value(&saved).unwrap();
+    assert_eq!(wire["version"], 5);
+    let mut restored = Scene3dPhysics::build(&scene, 8).unwrap();
+    restored.restore(&saved, resolve).unwrap();
+    restored.validate_scene_positions(&scene).unwrap();
+    assert_eq!(restored.checkpoint(identify).unwrap(), saved);
+
+    // A rotated static box ramp mixed with a triangle mesh and an identity
+    // composite keeps the conservative AABB fallback for the ramp.
+    let mut scene = SceneGraph::new(4);
+    let _mesh = scene
+        .spawn(None, body_transform_3d([100.0, 0.0, 0.0]))
+        .unwrap();
+    scene
+        .insert_component(
+            _mesh,
+            crate::TriangleMesh3D {
+                triangles: vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]],
+            },
+        )
+        .unwrap();
     let ramp = scene
         .spawn(None, body_transform_3d([0.0, 0.0, 0.0]))
         .unwrap();
@@ -1015,6 +1077,7 @@ fn oriented_scene_modes_keep_legacy_mixed_scenes_conservative() {
         scene.local(ramp).unwrap().rotation,
         Quat::from_rotation_z(0.4)
     );
+    physics.validate_scene_positions(&scene).unwrap();
 }
 
 #[test]

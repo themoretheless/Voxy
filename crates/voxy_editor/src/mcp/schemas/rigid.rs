@@ -121,7 +121,7 @@ fn round_and_compound(restitution: f32, friction: f32, mass: f32) -> Vec<SchemaE
         entry(
             "game.composite-collider-3d.v1",
             "physics",
-            "Union of local boxes on a static collider.",
+            "Union of local boxes on a static collider; the root transform places and rotates the compound.",
             &CompositeCollider3D {
                 parts: parts.clone(),
             },
@@ -129,7 +129,7 @@ fn round_and_compound(restitution: f32, friction: f32, mass: f32) -> Vec<SchemaE
         entry(
             "game.rigid-composite-3d.v1",
             "physics",
-            "Compound rigid body with a shared mass.",
+            "Compound rigid body of local boxes with a shared mass; the root rotation orients the assembly.",
             &RigidComposite3D {
                 parts,
                 mass,

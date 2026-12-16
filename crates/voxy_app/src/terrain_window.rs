@@ -15,6 +15,42 @@ pub(super) fn initial_terrain_center(
     (stream_terrain || far_lod).then_some(scene_anchor)
 }
 
+/// Loads archived edits covering the full layered near halo.
+///
+/// `TerrainArchive::load_window` loads the halo around one chunk layer; calling it for each
+/// visible layer and merging yields `center.y - 1 ..= center.y + layers` without changing
+/// the archive API. For `layers = 1` this is the historical single call.
+fn load_archive_window(
+    archive: &voxy_runtime::TerrainArchive,
+    world: &World,
+    center: ChunkPos,
+    radius: i32,
+    layers: i32,
+) -> Result<BTreeMap<ChunkPos, voxy_world::ChunkSnapshot>, String> {
+    let mut retained = BTreeMap::new();
+    for layer in 0..layers {
+        let y = center
+            .y
+            .checked_add(i64::from(layer))
+            .ok_or("terrain layer center overflow")?;
+        let loaded = archive
+            .load_window(world, ChunkPos { y, ..center }, radius)
+            .map_err(|error| error.to_string())?;
+        retained.extend(loaded);
+    }
+    Ok(retained)
+}
+
+/// Whether `pos` is one of the near visible chunks for a layered window.
+fn position_in_near_window(pos: ChunkPos, center: ChunkPos, radius: i32, layers: i32) -> bool {
+    let radius: u64 = radius.unsigned_abs().into();
+    let layers = layers.max(1);
+    pos.y >= center.y
+        && pos.y < center.y.saturating_add(i64::from(layers))
+        && pos.x.abs_diff(center.x) <= radius
+        && pos.z.abs_diff(center.z) <= radius
+}
+
 #[derive(Debug)]
 struct TerrainPreparation {
     generated: voxy_runtime::GeneratedTerrainWindow,
@@ -34,6 +70,7 @@ struct TerrainRequest {
     requested: Instant,
     center: ChunkPos,
     radius: i32,
+    layers: i32,
     far_lod: Option<FarLodBuild>,
     cancel: voxy_core::CancelToken,
     existing: BTreeMap<ChunkPos, BootstrapChunk>,
@@ -59,20 +96,19 @@ impl TerrainPreparation {
             requested,
             center,
             radius,
+            layers,
             far_lod,
             cancel,
             existing,
         } = request;
         let started = Instant::now();
-        let retained = archive
-            .load_window(world, center, radius)
-            .map_err(|error| error.to_string())?;
+        let retained = load_archive_window(archive, world, center, radius, layers)?;
         let loaded = Instant::now();
         let generated = source
-            .generate_window(world, &retained, center, radius, &cancel)
+            .generate_window_layered(world, &retained, center, radius, layers, &cancel)
             .map_err(|error| error.to_string())?;
         println!(
-            "Voxy terrain window generated: center={center:?} queue_ms={:.3} read_ms={:.3} generate_ms={:.3}",
+            "Voxy terrain window generated: center={center:?} layers={layers} queue_ms={:.3} read_ms={:.3} generate_ms={:.3}",
             started.duration_since(requested).as_secs_f64() * 1000.,
             loaded.duration_since(started).as_secs_f64() * 1000.,
             loaded.elapsed().as_secs_f64() * 1000.,
@@ -83,7 +119,7 @@ impl TerrainPreparation {
             source,
             far_lod.as_ref(),
             (generated, retained),
-            (center, radius, cancel, existing),
+            (center, radius, layers, cancel, existing),
             water,
             plants,
         )
@@ -102,8 +138,9 @@ impl TerrainPreparation {
             voxy_runtime::GeneratedTerrainWindow,
             BTreeMap<ChunkPos, voxy_world::ChunkSnapshot>,
         ),
-        (center, near_radius, cancel, existing): (
+        (center, near_radius, near_layers, cancel, existing): (
             ChunkPos,
+            i32,
             i32,
             voxy_core::CancelToken,
             BTreeMap<ChunkPos, BootstrapChunk>,
@@ -141,11 +178,12 @@ impl TerrainPreparation {
             Some(build) => {
                 let mut cache = build.cache.lock().map_err(|_| "far LOD cache poisoned")?;
                 Some(
-                    voxy_runtime::build_far_lod_window_with_cache(
+                    voxy_runtime::build_far_lod_window_with_cache_layered(
                         source,
                         &scene.world,
                         center,
                         near_radius,
+                        near_layers,
                         &build.config,
                         &mut cache,
                         &cancel,
@@ -161,7 +199,7 @@ impl TerrainPreparation {
         }
         let far_metrics = far_lod.as_ref().map(|window| window.metrics);
         println!(
-            "Voxy terrain window prepared: center={center:?} reused={} mesh_ms={:.3} archive_ms={:.3} content_ms={:.3} far_build_ms={:.3} far_macros={} far_quads={} cache_hits={} cache_misses={} cache_evictions={} cache_entries={} cache_bytes={} cache_volume_entries={} cache_volume_bytes={}",
+            "Voxy terrain window prepared: center={center:?} layers={near_layers} reused={} mesh_ms={:.3} archive_ms={:.3} content_ms={:.3} far_build_ms={:.3} far_macros={} far_quads={} cache_hits={} cache_misses={} cache_evictions={} cache_entries={} cache_bytes={} cache_volume_entries={} cache_volume_bytes={}",
             prepared.reused_chunks,
             derived.duration_since(generated_at).as_secs_f64() * 1000.,
             archived_at.duration_since(derived).as_secs_f64() * 1000.,
@@ -284,6 +322,7 @@ impl VoxyApp {
                 requested,
                 center,
                 radius: self.terrain_radius,
+                layers: self.terrain_layers,
                 far_lod,
                 cancel: cancel.clone(),
                 existing: self.terrain_meshes_for(center),
@@ -432,6 +471,7 @@ impl VoxyApp {
         );
         let far_lod = self.far_lod_build()?;
         let near_radius = self.terrain_radius;
+        let near_layers = self.terrain_layers;
         let worker_cancel = cancel.clone();
         println!("Voxy terrain window refreshing: center={center:?}");
         let worker = std::thread::Builder::new()
@@ -443,7 +483,13 @@ impl VoxyApp {
                     &source,
                     far_lod.as_ref(),
                     (background.generated, background.retained),
-                    (center, near_radius, worker_cancel, background.meshes),
+                    (
+                        center,
+                        near_radius,
+                        near_layers,
+                        worker_cancel,
+                        background.meshes,
+                    ),
                     water,
                     plants.as_ref(),
                 )
@@ -459,13 +505,10 @@ impl VoxyApp {
     }
 
     fn terrain_meshes_for(&self, center: ChunkPos) -> BTreeMap<ChunkPos, BootstrapChunk> {
-        let radius = self.terrain_radius.unsigned_abs().into();
         self.derived_chunks
             .iter()
             .filter(|(pos, _)| {
-                pos.y == center.y
-                    && pos.x.abs_diff(center.x) <= radius
-                    && pos.z.abs_diff(center.z) <= radius
+                position_in_near_window(**pos, center, self.terrain_radius, self.terrain_layers)
             })
             .map(|(&pos, chunk)| (pos, chunk.clone()))
             .collect()
@@ -494,6 +537,7 @@ impl VoxyApp {
         }
         let center = self.terrain_center;
         let near_radius = self.terrain_radius;
+        let near_layers = self.terrain_layers;
         let cancel = voxy_core::CancelToken::new();
         let window = {
             let source = self
@@ -507,11 +551,12 @@ impl VoxyApp {
                 return Ok(());
             };
             let mut cache = cache.lock().map_err(|_| "far LOD cache poisoned")?;
-            voxy_runtime::refresh_far_lod_after_edits(
+            voxy_runtime::refresh_far_lod_after_edits_layered(
                 source,
                 world,
                 center,
                 near_radius,
+                near_layers,
                 config,
                 &mut cache,
                 &cancel,
@@ -719,5 +764,77 @@ mod tests {
         assert_eq!(initial_terrain_center(anchor, true, false), Some(anchor));
         assert_eq!(initial_terrain_center(anchor, false, true), Some(anchor));
         assert_eq!(initial_terrain_center(anchor, true, true), Some(anchor));
+    }
+
+    #[test]
+    fn near_window_selection_spans_configured_layers_only() {
+        let center = ChunkPos { x: 2, y: 5, z: -3 };
+        let at = |x, y, z| ChunkPos { x, y, z };
+        // Default one-layer window keeps the historical single Y layer.
+        assert!(position_in_near_window(at(2, 5, -3), center, 1, 1));
+        assert!(position_in_near_window(at(3, 5, -2), center, 1, 1));
+        assert!(!position_in_near_window(at(2, 6, -3), center, 1, 1));
+        assert!(!position_in_near_window(at(4, 5, -3), center, 1, 1));
+        // Multi-layer windows include the full vertical column range and reject Y
+        // outside `center.y .. center.y + layers`.
+        for y in 5..8 {
+            assert!(position_in_near_window(at(2, y, -3), center, 1, 3));
+        }
+        assert!(!position_in_near_window(at(2, 4, -3), center, 1, 3));
+        assert!(!position_in_near_window(at(2, 8, -3), center, 1, 3));
+        assert!(!position_in_near_window(at(4, 6, -3), center, 1, 3));
+        // Zero/negative fallback behaves like one layer (tests use `Default`).
+        assert!(position_in_near_window(at(2, 5, -3), center, 1, 0));
+        assert!(!position_in_near_window(at(2, 6, -3), center, 1, 0));
+    }
+
+    #[test]
+    fn app_startup_scene_supports_layered_near_and_far_cutout() {
+        let (scene, source) =
+            crate::bootstrap::build_startup_scene(voxy_render::GraphicsOptions::default(), 0, 2)
+                .unwrap();
+        assert_eq!(scene.chunks.len(), 2);
+        assert!(scene.chunks.iter().any(|chunk| chunk.pos.y == 1));
+        assert!(scene.world.chunk(ChunkPos { x: 0, y: 2, z: 0 }).is_some());
+        // The startup scene already owns its full layered halo, so a layered window
+        // reproduces the same visible layered chunks; the layered far build masks the
+        // near columns.
+        let prepared = source
+            .prepare_window_layered(
+                &scene.world,
+                &BTreeMap::new(),
+                scene.anchor,
+                0,
+                2,
+                1,
+                &voxy_core::CancelToken::new(),
+            )
+            .unwrap();
+        assert_eq!(prepared.chunks.len(), 2);
+        assert_eq!(prepared.reused_chunks, 0);
+        let mut prepared_positions: Vec<_> =
+            prepared.chunks.iter().map(|chunk| chunk.pos).collect();
+        let mut scene_positions: Vec<_> = scene.chunks.iter().map(|chunk| chunk.pos).collect();
+        prepared_positions.sort();
+        scene_positions.sort();
+        assert_eq!(prepared_positions, scene_positions);
+        let config = voxy_runtime::FarLodConfig::single(1, 1).unwrap();
+        let budget = voxy_runtime::far_lod_budget_usage_layered(&config, 2).unwrap();
+        let far = voxy_runtime::build_far_lod_window_layered(
+            &source,
+            &scene.world,
+            scene.anchor,
+            0,
+            2,
+            &config,
+            &voxy_core::CancelToken::new(),
+        )
+        .unwrap();
+        assert!(far.metrics.masked_cells > 0);
+        assert!(far.metrics.macro_candidates <= budget.macro_candidates);
+        assert!(
+            far.metrics.source_chunks_generated + far.metrics.source_chunks_resident
+                <= budget.source_chunks
+        );
     }
 }

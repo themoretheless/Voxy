@@ -904,20 +904,17 @@ impl VoxyApp {
         let Some(world) = &self.world else {
             return;
         };
+        // Default single-layer windows derive only dirty visible chunks; layered windows
+        // rebuild the complete visible layered window so vertical skylight context matches
+        // a full derivation even when only lower chunks were invalidated (overhangs/caves
+        // in resident layers above stay dark). See `incremental_rebuild_positions`.
+        let positions = self.next_rebuild_positions();
         let pool = self
             .rebuild_pool
             .get_or_insert_with(|| RebuildWorkerPool::new(world.epoch(), 2, 8));
         if pool.in_flight() > 0 {
             return;
         }
-        // Only chunks invalidated by commits since the last rebuild are derived again;
-        // extract only those chunks + their 26-neighbor halos instead of cloning `World`.
-        let positions: Vec<ChunkPos> = self
-            .resident_positions
-            .iter()
-            .copied()
-            .filter(|pos| self.dirty_chunks.contains(pos))
-            .collect();
         self.dirty_chunks.clear();
         let epoch = self.derivation_epoch;
         self.rebuild_pending = None;
@@ -941,6 +938,11 @@ impl VoxyApp {
             self.dirty_chunks.extend(positions);
             self.rebuild_pending = Some(epoch);
         }
+    }
+
+    /// Positions for the next incremental derived-data rebuild batch.
+    fn next_rebuild_positions(&self) -> Vec<ChunkPos> {
+        voxy_runtime::incremental_rebuild_positions(&self.resident_positions, &self.dirty_chunks)
     }
 
     fn accept_rebuild(
@@ -1588,6 +1590,31 @@ mod rebuild_publication_tests {
                 assert_eq!(actual.light.bytes(), chunk.light.bytes(), "{:?}", chunk.pos);
             }
         }
+    }
+
+    #[test]
+    fn next_rebuild_positions_uses_full_layered_window_and_dirty_single_layer() {
+        let pos0 = ChunkPos { x: 0, y: 0, z: 0 };
+        let pos1 = ChunkPos { x: 0, y: 1, z: 0 };
+        let pos2 = ChunkPos { x: 0, y: 2, z: 0 };
+        let neighbor = ChunkPos { x: 1, y: 0, z: 0 };
+        let mut app = VoxyApp {
+            resident_positions: vec![pos0, pos1, pos2],
+            dirty_chunks: [pos0, pos1].into_iter().collect(),
+            ..Default::default()
+        };
+        // Layered resident window: any visible dirty layer expands to the full visible set
+        // so vertical skylight sees resident overhang/cave layers above.
+        assert_eq!(app.next_rebuild_positions(), vec![pos0, pos1, pos2]);
+        app.dirty_chunks = [neighbor].into_iter().collect();
+        assert!(app.next_rebuild_positions().is_empty());
+        // Single-layer window keeps dirty-only selection.
+        let single = VoxyApp {
+            resident_positions: vec![pos0, neighbor],
+            dirty_chunks: [pos0].into_iter().collect(),
+            ..Default::default()
+        };
+        assert_eq!(single.next_rebuild_positions(), vec![pos0]);
     }
 }
 

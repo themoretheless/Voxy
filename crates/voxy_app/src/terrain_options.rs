@@ -77,6 +77,60 @@ pub fn startup_radius(args: impl IntoIterator<Item = String>) -> Result<i32, Str
     Ok(radius.unwrap_or(1))
 }
 
+/// Parses `--terrain-layers N` (near vertical chunk-layer span).
+///
+/// Defaults to `1` (the historical single visible chunk layer). Accepted values are
+/// `1..=voxy_runtime::MAX_TERRAIN_LAYERS` (4); combined with the horizontal radius the
+/// near window must also fit `voxy_runtime::MAX_TERRAIN_WINDOW_CHUNKS` /
+/// `MAX_TERRAIN_HALO_CHUNKS`, validated by [`validate_options`].
+///
+/// Terrain in the near columns should fit within `32 * layers` blocks (2 layers = 64,
+/// 4 layers = 128). The far cutout masks the full near columns over the selected macro Y
+/// range, so terrain rising above the near window in those columns is a near/far gap;
+/// pick enough layers for the tallest terrain in the near window.
+pub fn terrain_layers(args: impl IntoIterator<Item = String>) -> Result<i32, String> {
+    let mut args = args.into_iter();
+    let mut layers = None;
+    while let Some(arg) = args.next() {
+        if arg != "--terrain-layers" {
+            continue;
+        }
+        if layers.is_some() {
+            return Err("--terrain-layers must be specified once".into());
+        }
+        let value = args.next().ok_or("--terrain-layers requires 1..=4")?;
+        let parsed = value
+            .parse::<i32>()
+            .ok()
+            .filter(|value| (1..=voxy_runtime::MAX_TERRAIN_LAYERS).contains(value))
+            .ok_or("--terrain-layers expects an integer from 1 to 4")?;
+        layers = Some(parsed);
+    }
+    Ok(layers.unwrap_or(1))
+}
+
+/// Validates the combined near-window and far-LOD options after parsing.
+///
+/// Rejects near windows beyond the visible/halo chunk caps and layered far windows whose
+/// worst-case candidate/source budgets exceed the far limits (parser and startup agree).
+///
+/// # Errors
+/// Returns the validation diagnostic for the first unsupported combination.
+pub fn validate_options(
+    terrain_radius: i32,
+    terrain_layers: i32,
+    far_lod: Option<&voxy_runtime::FarLodConfig>,
+) -> Result<(), String> {
+    voxy_runtime::validate_terrain_window(terrain_radius, terrain_layers)
+        .map_err(|error| error.to_string())?;
+    if let Some(config) = far_lod {
+        config
+            .validate_for_near_layers(terrain_layers)
+            .map_err(|error| error.to_string())?;
+    }
+    Ok(())
+}
+
 /// Parses opt-in far-LOD flags.
 ///
 /// Semantics:
@@ -95,11 +149,11 @@ pub fn startup_radius(args: impl IntoIterator<Item = String>) -> Result<i32, Str
 /// agree: configurations that would fail with
 /// `FarLodError::SourceBudget`/`MacroBudget` are rejected here with a diagnostic (for
 /// example `--far-lod-lod 2 --far-lod-radius 4`, which needs 5184 source chunks against a
-/// 4096 budget, or `--far-lod --far-lod-radius 4`). The parser has no near-layer flag;
-/// layered callers (`near_layers > 1`) must re-check with
-/// `voxy_runtime::far_lod_budget_usage_layered` / `FarLodConfig::validate_for_near_layers`
-/// because the layered candidate/source sets grow with the near layer span. Without any
-/// flag the far layer stays disabled and existing near-only rendering is unchanged.
+/// 4096 budget, or `--far-lod --far-lod-radius 4`). `--terrain-layers 1..=4` spans multiple
+/// near chunk layers; [`validate_options`] checks the combined window caps and re-runs the
+/// worst-case far budget for that layer count via `FarLodConfig::validate_for_near_layers`
+/// (layered candidate/source sets grow with the near layer span). Without any flag the far
+/// layer stays disabled and existing near-only rendering is unchanged.
 pub fn far_lod(
     args: impl IntoIterator<Item = String>,
 ) -> Result<Option<voxy_runtime::FarLodConfig>, String> {
@@ -460,6 +514,41 @@ mod tests {
                 usage.source_chunks <= voxy_runtime::MAX_FAR_LOD_SOURCE_CHUNKS,
                 "{config:?}: {usage:?}"
             );
+        }
+    }
+
+    #[test]
+    fn terrain_layers_defaults_validates_parse_and_combined_window_budget() {
+        let parse = |args: &[&str]| super::terrain_layers(args.iter().map(ToString::to_string));
+        assert_eq!(parse(&[]), Ok(1));
+        assert_eq!(parse(&["--terrain-radius", "2"]), Ok(1));
+        for layers in 1..=voxy_runtime::MAX_TERRAIN_LAYERS {
+            assert_eq!(
+                parse(&["--terrain-layers", &layers.to_string()]),
+                Ok(layers)
+            );
+        }
+        for bad in [
+            vec!["--terrain-layers"],
+            vec!["--terrain-layers", "0"],
+            vec!["--terrain-layers", "5"],
+            vec!["--terrain-layers", "abc"],
+            vec!["--terrain-layers", "1", "--terrain-layers", "2"],
+        ] {
+            assert!(parse(&bad).is_err(), "{bad:?}");
+        }
+        let far = FarLodConfig::default_hierarchical();
+        // Default one-layer window at maximum radius still fits; four layers at radius 8
+        // exceed the visible-chunk cap (17^2 * 4 = 1156 > 1024).
+        assert!(super::validate_options(8, 1, None).is_ok());
+        assert!(super::validate_options(8, 3, None).is_ok());
+        assert!(super::validate_options(8, 4, None).is_err());
+        assert!(super::validate_options(1, 4, None).is_ok());
+        assert!(super::validate_options(1, 5, None).is_err());
+        // Default hierarchy fits the CLI layer range; the layered budget API agrees.
+        for layers in 1..=voxy_runtime::MAX_TERRAIN_LAYERS {
+            assert!(super::validate_options(1, layers, Some(&far)).is_ok());
+            assert!(far.validate_for_near_layers(layers).is_ok());
         }
     }
 }

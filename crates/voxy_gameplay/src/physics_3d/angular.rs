@@ -1,20 +1,24 @@
-//! Angular commands and queries for dynamic boxes, capsules and spheres.
+//! Angular commands and queries for dynamic boxes, capsules, composites and
+//! spheres.
 //!
-//! Dynamic boxes, capsules and spheres in oriented scenes carry angular state.
-//! Boxes integrate orientation with solid-cuboid inertia, capsules with solid
-//! capsule inertia (their symmetry axis is the rotated local `+Y`), and spheres
-//! through the shared angular pipeline. Rigid composites, static bodies and
-//! dynamic boxes/capsules in mixed scenes that use the legacy solver (dynamic
-//! composites, triangles or joints) stay translation-only: angular commands
-//! return `Ok(false)` for them and [`Scene3dPhysics::angular_state`] returns
-//! `None`. Commands validate their inputs before checking the owner and wake a
-//! sleeping body. A successful box or capsule angular command enters sticky
-//! oriented mode for the solver lifetime: the next tick uses the oriented solver
-//! (so an orientation reset back to identity is published to the scene) and
-//! checkpoints keep the v4/v5 layout. A sphere merged into a spring-free rigid
-//! joint is rotation-locked by the solver, matching the existing joint rotation
-//! check, so angular commands do not spin it while that joint is active; such a
-//! scene also runs the legacy path, so box/capsule angular commands are
+//! Dynamic boxes, capsules, composites and spheres in oriented scenes carry
+//! angular state. Boxes integrate orientation with solid-cuboid inertia,
+//! capsules with solid-capsule inertia (their symmetry axis is the rotated
+//! local `+Y`), dynamic composites with parallel-axis inertia about their
+//! centre of mass (the root rotation orients the assembly and off-centre
+//! impulses act through the full 3x3 inverse inertia), and spheres through the
+//! shared angular pipeline. Static bodies and boxes/capsules/composites in
+//! mixed scenes that use the legacy solver (static triangle meshes or joints)
+//! stay translation-only: angular commands return `Ok(false)` for them and
+//! [`Scene3dPhysics::angular_state`] returns `None`. Commands validate their
+//! inputs before checking the owner and wake a sleeping body. A successful box,
+//! capsule or composite angular command enters sticky oriented mode for the
+//! solver lifetime: the next tick uses the oriented solver (so an orientation
+//! reset back to identity is published to the scene) and checkpoints keep the
+//! v4/v5/v6 layout. A sphere merged into a spring-free rigid joint is
+//! rotation-locked by the solver, matching the existing joint rotation check,
+//! so angular commands do not spin it while that joint is active; such a scene
+//! also runs the legacy path, so box/capsule/composite angular commands are
 //! unavailable while any joint is present.
 
 use super::Scene3dPhysics;
@@ -46,14 +50,18 @@ impl Scene3dPhysics {
     }
 
     /// Current angular velocity and unit orientation for a dynamic box,
-    /// capsule or sphere. Returns `None` for unknown owners, static bodies and
-    /// translation-only shapes (composites, and boxes/capsules in mixed scenes
-    /// that run the legacy solver).
+    /// capsule, composite or sphere. Returns `None` for unknown owners, static
+    /// bodies and translation-only shapes (boxes/capsules/composites in mixed
+    /// scenes that run the legacy solver). For a composite the orientation is
+    /// the unit root rotation and angular velocity is about the centre of mass.
     #[must_use]
     pub fn angular_state(&self, owner: NodeId) -> Option<([f64; 3], [f64; 4])> {
         if let Some(index) = self.angular_box_index(owner) {
             let body = self.bodies[index].body;
             return Some((body.angular_velocity, body.orientation));
+        }
+        if let Some(state) = self.composite_angular_state(owner) {
+            return Some(state);
         }
         if let Some(index) = self.angular_capsule_index(owner) {
             let body = self.capsules[index].body;
@@ -66,8 +74,10 @@ impl Scene3dPhysics {
     }
 
     /// Sets the world-frame angular velocity (radians per second) of a dynamic
-    /// box, capsule or sphere and wakes it. Returns `Ok(false)` without changing
-    /// anything for unknown owners and for translation-only shapes.
+    /// box, capsule, composite or sphere and wakes it. For a composite this is
+    /// the angular velocity about the centre of mass. Returns `Ok(false)`
+    /// without changing anything for unknown owners and for translation-only
+    /// shapes.
     /// # Errors
     /// Rejects non-finite angular velocity.
     pub fn set_angular_velocity(
@@ -84,6 +94,11 @@ impl Scene3dPhysics {
                 .set_angular_velocity(angular_velocity)
                 .map_err(|error| GameplayError::from(error.to_string()))?;
             self.oriented_ever = true;
+            return Ok(true);
+        }
+        if self.composite_set_angular_velocity(owner, angular_velocity)? {
+            self.oriented_ever = true;
+            self.composite_oriented_ever = true;
             return Ok(true);
         }
         if let Some(index) = self.angular_capsule_index(owner) {
@@ -105,9 +120,10 @@ impl Scene3dPhysics {
         Ok(true)
     }
 
-    /// Adds a world-space angular impulse (kg m^2/s) about the centre of a
-    /// dynamic box, capsule or sphere and wakes it. Returns `Ok(false)` without changing
-    /// anything for unknown owners and for translation-only shapes.
+    /// Adds a world-space angular impulse (kg m^2/s) about the centre of mass of
+    /// a dynamic box, capsule, composite or sphere and wakes it. Returns
+    /// `Ok(false)` without changing anything for unknown owners and for
+    /// translation-only shapes.
     /// # Errors
     /// Rejects non-finite impulses.
     pub fn apply_angular_impulse(
@@ -124,6 +140,11 @@ impl Scene3dPhysics {
                 .apply_angular_impulse(impulse)
                 .map_err(|error| GameplayError::from(error.to_string()))?;
             self.oriented_ever = true;
+            return Ok(true);
+        }
+        if self.composite_apply_angular_impulse(owner, impulse)? {
+            self.oriented_ever = true;
+            self.composite_oriented_ever = true;
             return Ok(true);
         }
         if let Some(index) = self.angular_capsule_index(owner) {
@@ -145,11 +166,12 @@ impl Scene3dPhysics {
         Ok(true)
     }
 
-    /// Applies a constant world-space torque (N m) to a dynamic box, capsule or sphere
-    /// for `dt` seconds as one angular impulse (`delta omega = I^-1 torque dt`),
-    /// waking it. The orientation advances on the next tick. Returns `Ok(false)`
-    /// without changing anything for unknown owners and translation-only
-    /// shapes.
+    /// Applies a constant world-space torque (N m) to a dynamic box, capsule,
+    /// composite or sphere for `dt` seconds as one angular impulse
+    /// (`delta omega = I^-1 torque dt`), waking it. For a composite the torque
+    /// acts about the centre of mass and uses the full world inverse inertia.
+    /// The orientation advances on the next tick. Returns `Ok(false)` without
+    /// changing anything for unknown owners and translation-only shapes.
     /// # Errors
     /// Rejects non-finite torque, non-positive or non-finite `dt` and
     /// unrepresentable impulse magnitudes.
@@ -174,6 +196,11 @@ impl Scene3dPhysics {
             self.oriented_ever = true;
             return Ok(true);
         }
+        if self.composite_apply_torque(owner, torque, dt)? {
+            self.oriented_ever = true;
+            self.composite_oriented_ever = true;
+            return Ok(true);
+        }
         if let Some(index) = self.angular_capsule_index(owner) {
             self.capsules[index]
                 .body
@@ -193,11 +220,12 @@ impl Scene3dPhysics {
         Ok(true)
     }
 
-    /// Sets a dynamic box, capsule or sphere orientation from a finite non-zero
-    /// quaternion `[x, y, z, w]`, normalizes it to unit length and wakes the
-    /// body. Returns `Ok(false)` without changing anything for unknown owners
-    /// and translation-only shapes. The scene rotation is published on the next
-    /// step.
+    /// Sets a dynamic box, capsule, composite or sphere orientation from a
+    /// finite non-zero quaternion `[x, y, z, w]`, normalizes it to unit length
+    /// and wakes the body. A composite's root origin stays fixed and its part
+    /// offsets rotate with the new assembly orientation. Returns `Ok(false)`
+    /// without changing anything for unknown owners and translation-only
+    /// shapes. The scene rotation is published on the next step.
     /// # Errors
     /// Rejects non-finite or zero quaternions.
     pub fn set_orientation(
@@ -219,6 +247,15 @@ impl Scene3dPhysics {
             // validated and round-tripped instead of leaving a stale scene
             // rotation behind on the legacy path.
             self.oriented_ever = true;
+            return Ok(true);
+        }
+        if self.composite_set_orientation(owner, orientation)? {
+            // A composite orientation command (including a reset back to
+            // identity) is explicit oriented-composite state: keep the oriented
+            // solver and v6 checkpoint layout sticky so the reset orientation is
+            // published, validated and round-tripped.
+            self.oriented_ever = true;
+            self.composite_oriented_ever = true;
             return Ok(true);
         }
         if let Some(index) = self.angular_capsule_index(owner) {
@@ -244,14 +281,17 @@ impl Scene3dPhysics {
         Ok(true)
     }
 
-    /// Adds a linear impulse `[kg m/s]` at world-space `point` to a dynamic box
-    /// or capsule (in an oriented scene) or sphere, producing both the linear
-    /// velocity change and the angular impulse `(point - centre) x impulse`
-    /// about the centre, and wakes it. Box inertia is the solid-cuboid tensor
-    /// and capsule inertia the solid-capsule tensor, so an off-centre hit spins
-    /// the body. Returns `Ok(false)` without changing anything for unknown
-    /// owners, static bodies and translation-only shapes (composites and
-    /// boxes/capsules in mixed scenes).
+    /// Adds a linear impulse `[kg m/s]` at world-space `point` to a dynamic box,
+    /// capsule, composite or sphere in an oriented scene, producing both the
+    /// linear velocity change and the angular impulse
+    /// `(point - centre of mass) x impulse` about the centre of mass, and wakes
+    /// it. Box inertia is the solid-cuboid tensor, capsule inertia the
+    /// solid-capsule tensor and composite inertia the parallel-axis tensor about
+    /// the composite centre of mass, so an off-centre hit spins the body. For a
+    /// composite `point` is compared with the world centre of mass, not the root
+    /// origin. Returns `Ok(false)` without changing anything for unknown owners,
+    /// static bodies and translation-only shapes (boxes/capsules/composites in
+    /// mixed scenes).
     /// # Errors
     /// Rejects non-finite impulses or points and unrepresentable resulting
     /// linear or angular velocity.
@@ -271,6 +311,11 @@ impl Scene3dPhysics {
             body.apply_impulse_at_point(impulse, point)
                 .map_err(|error| GameplayError::from(error.to_string()))?;
             self.oriented_ever = true;
+            return Ok(true);
+        }
+        if self.composite_apply_impulse_at_point(owner, impulse, point)? {
+            self.oriented_ever = true;
+            self.composite_oriented_ever = true;
             return Ok(true);
         }
         if let Some(index) = self.angular_capsule_index(owner) {
@@ -504,10 +549,23 @@ mod tests {
 
     #[test]
     fn angular_commands_reject_translation_only_shapes_and_unknown_owners() {
-        let mut scene = SceneGraph::new(5);
+        let mut scene = SceneGraph::new(6);
         let box_owner = box_body(&mut scene, [0.0, 2.0, 0.0]);
         let capsule_owner = capsule(&mut scene, [2.0, 2.0, 0.0]);
         let composite_owner = composite(&mut scene, [4.0, 2.0, 0.0]);
+        // A static triangle mesh makes the scene legacy-only: boxes, capsules
+        // and composites stay translation-only there.
+        let mesh = scene
+            .spawn(None, body_transform_3d([0.0, 0.0, -50.0]))
+            .unwrap();
+        scene
+            .insert_component(
+                mesh,
+                crate::TriangleMesh3D {
+                    triangles: vec![[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]],
+                },
+            )
+            .unwrap();
         let static_owner = scene
             .spawn(None, body_transform_3d([6.0, 2.0, 0.0]))
             .unwrap();
@@ -561,7 +619,8 @@ mod tests {
     }
 
     #[test]
-    fn rotated_sphere_box_and_capsule_are_read_at_build_but_rotated_composites_are_rejected() {
+    #[allow(clippy::too_many_lines)]
+    fn rotated_bodies_capsules_and_composites_are_read_at_build() {
         let rotation = Quat::from_rotation_z(0.5);
         for (kind, expect_ok) in [
             ("sphere", true),
@@ -570,7 +629,8 @@ mod tests {
             ("static_box", true),
             ("capsule", true),
             ("static_capsule", true),
-            ("composite", false),
+            ("composite", true),
+            ("static_composite", true),
         ] {
             let mut scene = SceneGraph::new(2);
             let node = match kind {
@@ -626,6 +686,23 @@ mod tests {
                         .unwrap();
                     node
                 }
+                "static_composite" => {
+                    let node = scene
+                        .spawn(None, body_transform_3d([0.0, 2.0, 0.0]))
+                        .unwrap();
+                    scene
+                        .insert_component(
+                            node,
+                            crate::CompositeCollider3D {
+                                parts: vec![crate::CompositePart3D {
+                                    center: [0.0; 3],
+                                    size: [1.0; 3],
+                                }],
+                            },
+                        )
+                        .unwrap();
+                    node
+                }
                 _ => composite(&mut scene, [0.0, 2.0, 0.0]),
             };
             let mut local = scene.local(node).unwrap();
@@ -633,7 +710,7 @@ mod tests {
             scene.set_local(node, local).unwrap();
             let built = Scene3dPhysics::build(&scene, 4);
             assert_eq!(built.is_ok(), expect_ok, "{kind}");
-            if matches!(kind, "sphere" | "box" | "capsule") {
+            if matches!(kind, "sphere" | "box" | "capsule" | "composite") {
                 let mut physics = built.unwrap();
                 let (omega, orientation) = physics.angular_state(node).unwrap();
                 assert_eq!(omega, [0.0; 3]);
@@ -645,8 +722,8 @@ mod tests {
                         .all(|(a, b)| (a - b).abs() < 1e-6),
                     "{orientation:?}"
                 );
-                // A resting sphere, box or capsule keeps its authored rotation
-                // untouched.
+                // A resting sphere, box, capsule or composite keeps its
+                // authored rotation untouched.
                 let before = scene.local(node).unwrap();
                 physics.step(&mut scene, [0.0; 3], 1.0 / 60.0, 8).unwrap();
                 assert_eq!(scene.local(node).unwrap(), before);

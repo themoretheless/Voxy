@@ -72,6 +72,8 @@ struct VoxyApp {
     profile_pose: Duration,
     graphics: voxy_render::GraphicsOptions,
     terrain_radius: i32,
+    /// Near vertical chunk-layer span (`--terrain-layers`, default 1).
+    terrain_layers: i32,
     /// Opt-in far LOD macro-chunk layer configuration.
     far_lod: Option<voxy_runtime::FarLodConfig>,
     far_lod_metrics: Option<voxy_runtime::FarLodMetrics>,
@@ -222,7 +224,8 @@ impl ApplicationHandler for VoxyApp {
         )) {
             Ok(mut renderer) => {
                 window.set_title(&loading_title(35, "WORLD"));
-                let scene_result = build_startup_scene(self.graphics, self.terrain_radius);
+                let scene_result =
+                    build_startup_scene(self.graphics, self.terrain_radius, self.terrain_layers);
                 let (mut scene, terrain_source) = match scene_result {
                     Ok(scene) => scene,
                     Err(error) => {
@@ -258,11 +261,12 @@ impl ApplicationHandler for VoxyApp {
                     let cache =
                         Arc::new(std::sync::Mutex::new(voxy_runtime::FarLodCache::default()));
                     let far_result = match cache.lock() {
-                        Ok(mut guard) => voxy_runtime::build_far_lod_window_with_cache(
+                        Ok(mut guard) => voxy_runtime::build_far_lod_window_with_cache_layered(
                             &terrain_source,
                             &scene.world,
                             scene.anchor,
                             self.terrain_radius,
+                            self.terrain_layers,
                             &config,
                             &mut guard,
                             &voxy_core::CancelToken::new(),
@@ -295,8 +299,9 @@ impl ApplicationHandler for VoxyApp {
                     }
                     self.far_lod_cache = Some(cache);
                     println!(
-                        "Voxy far LOD: layers={} macro_candidates={} macro_chunks={} quads={} opaque={} cutout={} translucent={} elided={} generated_source_chunks={} resident_source_chunks={} masked_source_chunks={} radius_blocks={} far_build_ms={:.3} cache_hits={} cache_misses={} cache_evictions={} cache_entries={} cache_bytes={} cache_volume_entries={} cache_volume_bytes={}",
+                        "Voxy far LOD: layers={} near_layers={} macro_candidates={} macro_chunks={} quads={} opaque={} cutout={} translucent={} elided={} generated_source_chunks={} resident_source_chunks={} masked_source_chunks={} radius_blocks={} far_build_ms={:.3} cache_hits={} cache_misses={} cache_evictions={} cache_entries={} cache_bytes={} cache_volume_entries={} cache_volume_bytes={}",
                         config.layers.len(),
+                        self.terrain_layers,
                         far.metrics.macro_candidates,
                         far.metrics.macro_chunks,
                         far.metrics.quads,
@@ -1288,8 +1293,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         graphics_options::parse(std::env::args().skip(1)).map_err(std::io::Error::other)?;
     let terrain_radius =
         terrain_options::startup_radius(std::env::args().skip(1)).map_err(std::io::Error::other)?;
+    let terrain_layers =
+        terrain_options::terrain_layers(std::env::args().skip(1)).map_err(std::io::Error::other)?;
     let far_lod =
         terrain_options::far_lod(std::env::args().skip(1)).map_err(std::io::Error::other)?;
+    terrain_options::validate_options(terrain_radius, terrain_layers, far_lod.as_ref())
+        .map_err(std::io::Error::other)?;
     let autopilot_requested = std::env::args().any(|arg| arg == "--autopilot")
         || std::env::var("VOXY_AUTOPILOT").is_ok_and(|value| value == "1");
     let motion_compute = terrain_options::motion_device(std::env::args().skip(1))
@@ -1354,6 +1363,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         animal_check: animals::check_requested(),
         graphics,
         terrain_radius,
+        terrain_layers,
         far_lod,
         motion_compute,
         cuda_water,

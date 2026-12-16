@@ -11,7 +11,7 @@ pub use far_lod::{
     build_far_lod_window_layered, build_far_lod_window_with_cache,
     build_far_lod_window_with_cache_layered, far_lod_budget_usage, far_lod_budget_usage_layered,
     far_lod_chunk_edits_affect_far, near_block_bounds, refresh_far_lod_after_edits,
-    select_far_macro_chunks, select_far_macro_chunks_layered,
+    refresh_far_lod_after_edits_layered, select_far_macro_chunks, select_far_macro_chunks_layered,
 };
 pub use frame_loop::{
     AdaptiveQualityPidController, FrameLoop, FrameWork, snap_frame_delta_to_refresh_rate,
@@ -33,11 +33,13 @@ use voxy_core::{ChunkPos, TickId, WorldEpoch};
 
 pub use bootstrap::{
     BootstrapChunk, BootstrapError, BootstrapScene, BootstrapTerrainSource, GeneratedTerrainWindow,
-    MAX_BOOTSTRAP_RADIUS, PreparedTerrainWindow, build_bootstrap_mesh, build_bootstrap_scene,
-    build_generated_scene, build_procedural_scene, build_streamable_generated_scene,
-    build_vertical_procedural_scene, extract_chunk_neighborhood, invalidated_derived_chunks,
+    MAX_BOOTSTRAP_RADIUS, MAX_TERRAIN_HALO_CHUNKS, MAX_TERRAIN_LAYERS, MAX_TERRAIN_WINDOW_CHUNKS,
+    PreparedTerrainWindow, build_bootstrap_mesh, build_bootstrap_scene, build_generated_scene,
+    build_procedural_scene, build_streamable_generated_scene,
+    build_streamable_generated_scene_layered, build_vertical_procedural_scene,
+    extract_chunk_neighborhood, incremental_rebuild_positions, invalidated_derived_chunks,
     rebuild_bootstrap_chunks, rebuild_chunks_from_snapshots,
-    rebuild_vertical_chunks_from_snapshots,
+    rebuild_vertical_chunks_from_snapshots, validate_terrain_window,
 };
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]

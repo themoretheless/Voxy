@@ -396,6 +396,7 @@ pub(super) fn loading_title(percent: u8, stage: &str) -> String {
 pub(super) fn build_startup_scene(
     graphics: voxy_render::GraphicsOptions,
     radius: i32,
+    terrain_layers: i32,
 ) -> Result<(BootstrapScene, voxy_runtime::BootstrapTerrainSource), voxy_runtime::BootstrapError> {
     let backend =
         terrain_options::TerrainBackend::parse(std::env::args().skip(1)).map_err(|error| {
@@ -429,9 +430,10 @@ pub(super) fn build_startup_scene(
             Ok(Box::new(generator))
         }
     };
-    voxy_runtime::build_streamable_generated_scene(
+    voxy_runtime::build_streamable_generated_scene_layered(
         0x56_4f_58_59,
         radius,
+        terrain_layers,
         !std::env::args().any(|arg| arg == "--voxel-plants"),
         factory,
     )

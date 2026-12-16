@@ -23,8 +23,14 @@
 //! translucent quads are sorted back-to-front and drawn before near translucent quads.
 //! Far chunks are culled with a macro-block AABB (`32 * cell_size` blocks per axis).
 //!
-//! Far chunks are only drawn by the primary voxel pass (`encode_resident_voxels_to_targets`);
-//! the separate photoreal/bodycam capture path does not include the far layer.
+//! Far chunks are drawn by the primary voxel pass (`encode_resident_voxels_to_targets`)
+//! using `far_lod.wgsl`, and by the photoreal/bodycam capture pass using
+//! `far_photoreal.wgsl` + `far_photoreal_pipeline` with the 320-byte `PhotorealCamera`
+//! uniform and the HDR `Rgba16Float` target. The photoreal shader implements a documented
+//! consistent subset of `voxel_photoreal.wgsl` (overcast CIE sky, sun lobe, material
+//! palette, wetness, coarse AO, flashlight, fog); far macros carry no per-voxel light, so
+//! ray-marched sun shadows, FBM relief, puddles, sky reflections and the dust beam are
+//! omitted.
 
 use super::*;
 use bytemuck::{Pod, Zeroable};
@@ -34,6 +40,8 @@ use voxy_mesher::{ChunkMesh, MacroChunkPos, Quad, QuadDiagonal};
 /// Human-readable lighting policy for evidence and diagnostics.
 pub const FAR_LOD_LIGHTING_POLICY: &str =
     "sun + full-sky ambient (no block light) with coarse macro AO; LCD palette shared with near";
+/// Human-readable lighting policy for the far photoreal/bodycam capture path.
+pub const FAR_LOD_PHOTOREAL_POLICY: &str = "overcast CIE sky + sun lobe + wetness + coarse AO + tactical flashlight; consistent subset of voxel_photoreal (no per-voxel light/shadows/FBM/puddles/reflections/dust)";
 /// Human-readable translucent policy for evidence and diagnostics.
 pub const FAR_LOD_TRANSLUCENT_POLICY: &str =
     "opaque/cutout before near; far translucent back-to-front before near translucent";
@@ -308,8 +316,10 @@ mod tests {
     use std::num::NonZeroU8;
     use std::sync::Arc;
 
+    use voxy_core::f16_to_f32;
     use voxy_mesher::{ChunkMesh, FaceDir, LocalAabb, MaterialId, Quad, QuadDiagonal, RenderLayer};
 
+    use super::super::camera_math::perspective_camera_view_projection;
     use super::*;
 
     fn top_quad(origin_y: u8, material: u16) -> Quad {
@@ -508,7 +518,7 @@ mod tests {
     #[test]
     #[expect(
         clippy::too_many_lines,
-        reason = "single offscreen Metal handoff scenario; keeps setup and assertions together"
+        reason = "offscreen Metal primary far/near handoff at 64x64 and 1920x1080; keeps setup and assertions together"
     )]
     fn metal_offscreen_draws_far_and_near_to_far_handoff() {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
@@ -538,11 +548,6 @@ mod tests {
             target: Vec3::new(16.0, 32.0, 16.0),
             ..CameraView::default()
         };
-        let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("far metal camera"),
-            contents: bytemuck::bytes_of(&camera_uniform(64, 64, camera)),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
         let chunk_meta = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("far metal metadata"),
             contents: bytemuck::bytes_of(&ChunkMeta::zeroed()),
@@ -554,13 +559,6 @@ mod tests {
             contents: bytemuck::cast_slice(&light_words),
             usage: wgpu::BufferUsages::STORAGE,
         });
-        let camera_bind = create_camera_bind_group(
-            &device,
-            &camera_layout,
-            &camera_buffer,
-            &chunk_meta,
-            &light_data,
-        );
         let pack = MaterialPack::new(
             1,
             1,
@@ -599,8 +597,242 @@ mod tests {
             contents: bytemuck::bytes_of(&near_quad),
             usage: wgpu::BufferUsages::VERTEX,
         });
+        for (width, height) in [(64_u32, 64_u32), (1920, 1080)] {
+            let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("far metal camera"),
+                contents: bytemuck::bytes_of(&camera_uniform(width, height, camera)),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let camera_bind = create_camera_bind_group(
+                &device,
+                &camera_layout,
+                &camera_buffer,
+                &chunk_meta,
+                &light_data,
+            );
+            let color = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("far metal color"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let color_view = color.create_view(&Default::default());
+            let (_depth, depth_view) = create_depth(&device, width, height);
+            let row_bytes = width * 4;
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("far metal readback"),
+                size: u64::from(row_bytes) * u64::from(height),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let view_projection = camera_view_projection(width, height, camera);
+            let render = |draw_far: bool, draw_near: bool| -> Vec<u8> {
+                let mut encoder = device.create_command_encoder(&Default::default());
+                {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("far metal pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &color_view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: &depth_view,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(0.0),
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    if draw_far {
+                        pipelines::encode_far_layers(
+                            &mut pass,
+                            &far_pipeline,
+                            &camera_bind,
+                            &material_bind,
+                            &far_quads,
+                            &prepared.draws,
+                            view_projection,
+                            camera.eye,
+                            false,
+                        );
+                    }
+                    if draw_near {
+                        pass.set_pipeline(&near_pipeline.opaque);
+                        pass.set_bind_group(0, &camera_bind, &[]);
+                        pass.set_bind_group(1, &material_bind, &[]);
+                        pass.set_vertex_buffer(0, near_quads.slice(..));
+                        pass.draw(0..6, 0..1);
+                    }
+                }
+                encoder.copy_texture_to_buffer(
+                    color.as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &staging,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(row_bytes),
+                            rows_per_image: Some(height),
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                let submission = queue.submit([encoder.finish()]);
+                let (tx, rx) = std::sync::mpsc::channel();
+                staging
+                    .slice(..)
+                    .map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+                device
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: Some(submission),
+                        timeout: None,
+                    })
+                    .unwrap();
+                rx.recv().unwrap().unwrap();
+                let mapped = staging.slice(..).get_mapped_range().unwrap();
+                let pixels = mapped.to_vec();
+                drop(mapped);
+                staging.unmap();
+                pixels
+            };
+            let count = |pixels: &[u8]| -> (usize, usize) {
+                let mut bright = 0;
+                let mut mid = 0;
+                for pixel in pixels.chunks_exact(4) {
+                    let red = pixel[0];
+                    if red > 150 {
+                        bright += 1;
+                    } else if red > 25 {
+                        mid += 1;
+                    }
+                }
+                (bright, mid)
+            };
+            let far_only = render(true, false);
+            let near_only = render(false, true);
+            let both = render(true, true);
+            let (far_bright, far_mid) = count(&far_only);
+            let (near_bright, near_mid) = count(&near_only);
+            let (both_bright, both_mid) = count(&both);
+            let total = (width as usize) * (height as usize);
+            println!(
+                "far LCD handoff {width}x{height}: far_bright={far_bright} far_mid={far_mid} near_bright={near_bright} near_mid={near_mid} both_bright={both_bright} both_mid={both_mid}"
+            );
+            assert!(
+                far_bright > total / 40,
+                "far bright={far_bright} mid={far_mid}"
+            );
+            assert_eq!(far_mid, 0, "far-only renders no near-colored pixels");
+            assert!(
+                near_mid > total / 40,
+                "near bright={near_bright} mid={near_mid}"
+            );
+            assert_eq!(near_bright, 0, "near-only renders no far-colored pixels");
+            assert!(
+                both_bright > total / 80 && both_mid > total / 80,
+                "handoff bright={both_bright} mid={both_mid}"
+            );
+            let center = (height as usize / 2) * row_bytes as usize + (width as usize / 2) * 4;
+            assert_eq!(
+                both[center], near_only[center],
+                "near overwrites far at the handoff centre"
+            );
+        }
+        let validation_error = pollster::block_on(scope.pop());
+        assert!(validation_error.is_none(), "{validation_error:?}");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "validates the far photoreal pipeline, HDR target and both encoded layers in one scenario"
+    )]
+    fn noop_backend_validates_far_photoreal_pipeline_in_bodycam_pass() {
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor {
+            label: Some("Voxy far photoreal validation device"),
+            ..Default::default()
+        });
+        let error_scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let photoreal_camera_layout = create_photoreal_camera_layout(&device);
+        let material_layout = create_material_layout(&device);
+        let far_pipeline = pipelines::create_far_photoreal_pipelines(
+            &device,
+            wgpu::TextureFormat::Rgba16Float,
+            &photoreal_camera_layout,
+            &material_layout,
+        );
+        let camera = CameraView {
+            eye: Vec3::new(16.0, 70.0, 90.0),
+            target: Vec3::new(16.0, 10.0, 16.0),
+            ..CameraView::default()
+        };
+        let rig = BodycamRig::default();
+        let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far photoreal test camera"),
+            contents: bytemuck::bytes_of(&photoreal_camera_uniform(
+                64,
+                64,
+                camera,
+                &rig,
+                Vec3::new(16.0, 20.0, 30.0),
+                Vec3::new(0.0, -20.0, -14.0).normalize(),
+                0.65,
+            )),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let chunk_meta = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far photoreal test metadata"),
+            contents: bytemuck::bytes_of(&ChunkMeta::zeroed()),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let light_words = vec![0_u32; voxy_core::CHUNK_VOLUME / 4];
+        let light_data = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far photoreal test light"),
+            contents: bytemuck::cast_slice(&light_words),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let camera_bind = create_camera_bind_group(
+            &device,
+            &photoreal_camera_layout,
+            &camera_buffer,
+            &chunk_meta,
+            &light_data,
+        );
+        let materials = MaterialSet::upload(&device, &queue, &default_material_pack());
+        let material_bind = create_material_bind_group(&device, &material_layout, &materials);
+        let pos = MacroChunkPos::new(1, 0, 0, 0).unwrap();
+        let mut mesh = far_mesh(0);
+        mesh.cutout = vec![top_quad(1, 1)].into_boxed_slice();
+        mesh.translucent = vec![top_quad(2, 2)].into_boxed_slice();
+        let prepared =
+            PreparedFarLod::try_pack(&[(pos, &mesh)], ChunkPos { x: 0, y: 0, z: 0 }).unwrap();
+        let quads = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far photoreal test quads"),
+            contents: bytemuck::cast_slice(&prepared.quads),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
         let color = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("far metal color"),
+            label: Some("far photoreal test color"),
             size: wgpu::Extent3d {
                 width: 64,
                 height: 64,
@@ -609,135 +841,341 @@ mod tests {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             view_formats: &[],
         });
         let color_view = color.create_view(&Default::default());
         let (_depth, depth_view) = create_depth(&device, 64, 64);
-        let staging = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("far metal readback"),
-            size: 64 * 64 * 4,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let view_projection = camera_view_projection(64, 64, camera);
-        let render = |draw_far: bool, draw_near: bool| -> Vec<u8> {
-            let mut encoder = device.create_command_encoder(&Default::default());
-            {
-                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: Some("far metal pass"),
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &color_view,
-                        depth_slice: None,
-                        resolve_target: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                        view: &depth_view,
-                        depth_ops: Some(wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(0.0),
-                            store: wgpu::StoreOp::Store,
-                        }),
-                        stencil_ops: None,
-                    }),
-                    timestamp_writes: None,
-                    occlusion_query_set: None,
-                    multiview_mask: None,
-                });
-                if draw_far {
-                    pipelines::encode_far_layers(
-                        &mut pass,
-                        &far_pipeline,
-                        &camera_bind,
-                        &material_bind,
-                        &far_quads,
-                        &prepared.draws,
-                        view_projection,
-                        camera.eye,
-                        false,
-                    );
-                }
-                if draw_near {
-                    pass.set_pipeline(&near_pipeline.opaque);
-                    pass.set_bind_group(0, &camera_bind, &[]);
-                    pass.set_bind_group(1, &material_bind, &[]);
-                    pass.set_vertex_buffer(0, near_quads.slice(..));
-                    pass.draw(0..6, 0..1);
-                }
-            }
-            encoder.copy_texture_to_buffer(
-                color.as_image_copy(),
-                wgpu::TexelCopyBufferInfo {
-                    buffer: &staging,
-                    layout: wgpu::TexelCopyBufferLayout {
-                        offset: 0,
-                        bytes_per_row: Some(256),
-                        rows_per_image: Some(64),
+        let view_projection = perspective_camera_view_projection(64, 64, camera);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("far photoreal test pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &color_view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                        store: wgpu::StoreOp::Store,
                     },
+                })],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &depth_view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pipelines::encode_far_layers(
+                &mut pass,
+                &far_pipeline,
+                &camera_bind,
+                &material_bind,
+                &quads,
+                &prepared.draws,
+                view_projection,
+                camera.eye,
+                false,
+            );
+            pipelines::encode_far_layers(
+                &mut pass,
+                &far_pipeline,
+                &camera_bind,
+                &material_bind,
+                &quads,
+                &prepared.draws,
+                view_projection,
+                camera.eye,
+                true,
+            );
+        }
+        queue.submit([encoder.finish()]);
+        let validation_error = pollster::block_on(error_scope.pop());
+        assert!(validation_error.is_none(), "{validation_error:?}");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "offscreen Metal photoreal bodycam scenario at 64x64 and 1920x1080; keeps HDR readback and handoff assertions together"
+    )]
+    fn metal_offscreen_bodycam_photoreal_pass_draws_far_and_near_occludes_handoff() {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::METAL,
+            ..wgpu::InstanceDescriptor::new_without_display_handle()
+        });
+        let adapter = pollster::block_on(instance.request_adapter(&Default::default())).unwrap();
+        let (device, queue) =
+            pollster::block_on(adapter.request_device(&Default::default())).unwrap();
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let photoreal_camera_layout = create_photoreal_camera_layout(&device);
+        let material_layout = create_material_layout(&device);
+        let skin_layout = create_skin_layout(&device);
+        let (photoreal_pipeline, _, _, _) = create_photoreal_pipelines(
+            &device,
+            wgpu::TextureFormat::Rgba16Float,
+            &photoreal_camera_layout,
+            &material_layout,
+            &skin_layout,
+        );
+        let far_pipeline = pipelines::create_far_photoreal_pipelines(
+            &device,
+            wgpu::TextureFormat::Rgba16Float,
+            &photoreal_camera_layout,
+            &material_layout,
+        );
+        let camera = CameraView {
+            eye: Vec3::new(16.0, 70.0, 90.0),
+            target: Vec3::new(16.0, 10.0, 16.0),
+            ..CameraView::default()
+        };
+        let rig = BodycamRig::default();
+        let chunk_meta = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far photoreal metal metadata"),
+            contents: bytemuck::bytes_of(&ChunkMeta::zeroed()),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let light_words = vec![0_u32; voxy_core::CHUNK_VOLUME / 4];
+        let light_data = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far photoreal metal light"),
+            contents: bytemuck::cast_slice(&light_words),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let pack = MaterialPack::new(
+            1,
+            1,
+            vec![
+                MaterialLayer {
+                    rgba8_srgb: Arc::from([255_u8, 255, 255, 255]),
                 },
-                wgpu::Extent3d {
-                    width: 64,
-                    height: 64,
+                MaterialLayer {
+                    rgba8_srgb: Arc::from([80_u8, 80, 80, 255]),
+                },
+            ],
+        )
+        .unwrap();
+        let materials = MaterialSet::upload(&device, &queue, &pack);
+        let material_bind = create_material_bind_group(&device, &material_layout, &materials);
+
+        let pos = MacroChunkPos::new(1, 0, 0, 0).unwrap();
+        let far_mesh = far_mesh(0);
+        let prepared =
+            PreparedFarLod::try_pack(&[(pos, &far_mesh)], ChunkPos { x: 0, y: 0, z: 0 }).unwrap();
+        let far_quads = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far photoreal metal quads"),
+            contents: bytemuck::cast_slice(&prepared.quads),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let near_quad = GpuQuad {
+            origin: [0, 8, 0, 0],
+            extent_face: [32, 32, 3, 0],
+            material_layer: [1, 0],
+            ao_diagonal: [3; 4],
+            chunk_slot: [0, 0],
+        };
+        let near_quads = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far photoreal metal near quad"),
+            contents: bytemuck::bytes_of(&near_quad),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let close = |a: (f32, f32, f32), b: (f32, f32, f32)| {
+            (a.0 - b.0).abs() < 1e-4 && (a.1 - b.1).abs() < 1e-4 && (a.2 - b.2).abs() < 1e-4
+        };
+        let luma = |p: (f32, f32, f32)| p.0 + p.1 + p.2;
+        for (width, height) in [(64_u32, 64_u32), (1920, 1080)] {
+            let camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("far photoreal metal camera"),
+                contents: bytemuck::bytes_of(&photoreal_camera_uniform(
+                    width,
+                    height,
+                    camera,
+                    &rig,
+                    Vec3::new(16.0, 20.0, 30.0),
+                    Vec3::new(0.0, -20.0, -14.0).normalize(),
+                    0.65,
+                )),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let camera_bind = create_camera_bind_group(
+                &device,
+                &photoreal_camera_layout,
+                &camera_buffer,
+                &chunk_meta,
+                &light_data,
+            );
+            let color = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("far photoreal metal hdr color"),
+                size: wgpu::Extent3d {
+                    width,
+                    height,
                     depth_or_array_layers: 1,
                 },
-            );
-            let submission = queue.submit([encoder.finish()]);
-            let (tx, rx) = std::sync::mpsc::channel();
-            staging
-                .slice(..)
-                .map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
-            device
-                .poll(wgpu::PollType::Wait {
-                    submission_index: Some(submission),
-                    timeout: None,
-                })
-                .unwrap();
-            rx.recv().unwrap().unwrap();
-            let mapped = staging.slice(..).get_mapped_range().unwrap();
-            let pixels = mapped.to_vec();
-            drop(mapped);
-            staging.unmap();
-            pixels
-        };
-        let count = |pixels: &[u8]| -> (usize, usize, usize) {
-            let mut bright = 0;
-            let mut mid = 0;
-            let mut dark = 0;
-            for pixel in pixels.chunks_exact(4) {
-                let red = pixel[0];
-                if red > 150 {
-                    bright += 1;
-                } else if red > 25 {
-                    mid += 1;
-                } else {
-                    dark += 1;
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let color_view = color.create_view(&Default::default());
+            let (_depth, depth_view) = create_depth(&device, width, height);
+            let row_bytes: u32 = width * 8;
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("far photoreal metal readback"),
+                size: u64::from(row_bytes) * u64::from(height),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let view_projection = perspective_camera_view_projection(width, height, camera);
+            let render = |draw_far: bool, draw_near: bool| -> Vec<u8> {
+                let mut encoder = device.create_command_encoder(&Default::default());
+                {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("far photoreal metal pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &color_view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: &depth_view,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(0.0),
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    if draw_far {
+                        pipelines::encode_far_layers(
+                            &mut pass,
+                            &far_pipeline,
+                            &camera_bind,
+                            &material_bind,
+                            &far_quads,
+                            &prepared.draws,
+                            view_projection,
+                            camera.eye,
+                            false,
+                        );
+                    }
+                    if draw_near {
+                        pass.set_pipeline(&photoreal_pipeline.opaque);
+                        pass.set_bind_group(0, &camera_bind, &[]);
+                        pass.set_bind_group(1, &material_bind, &[]);
+                        pass.set_vertex_buffer(0, near_quads.slice(..));
+                        pass.draw(0..6, 0..1);
+                    }
+                }
+                encoder.copy_texture_to_buffer(
+                    color.as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &staging,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(row_bytes),
+                            rows_per_image: Some(height),
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                let submission = queue.submit([encoder.finish()]);
+                let (tx, rx) = std::sync::mpsc::channel();
+                staging
+                    .slice(..)
+                    .map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+                device
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: Some(submission),
+                        timeout: None,
+                    })
+                    .unwrap();
+                rx.recv().unwrap().unwrap();
+                let mapped = staging.slice(..).get_mapped_range().unwrap();
+                let pixels = mapped.to_vec();
+                drop(mapped);
+                staging.unmap();
+                pixels
+            };
+            let pixel = |pixels: &[u8], x: usize, y: usize| -> (f32, f32, f32) {
+                let offset = y * row_bytes as usize + x * 8;
+                let channel = |i: usize| {
+                    f16_to_f32(u16::from_le_bytes([
+                        pixels[offset + i * 2],
+                        pixels[offset + i * 2 + 1],
+                    ]))
+                };
+                (channel(0), channel(1), channel(2))
+            };
+            let far_only = render(true, false);
+            let near_only = render(false, true);
+            let both = render(true, true);
+            let mut far_lit = 0;
+            let mut near_lit = 0;
+            let mut both_far = 0;
+            let mut both_near = 0;
+            for y in 0..height as usize {
+                for x in 0..width as usize {
+                    let far_pixel = pixel(&far_only, x, y);
+                    let near_pixel = pixel(&near_only, x, y);
+                    let both_pixel = pixel(&both, x, y);
+                    if luma(far_pixel) > 0.01 {
+                        far_lit += 1;
+                    }
+                    if luma(near_pixel) > 0.01 {
+                        near_lit += 1;
+                    }
+                    if close(both_pixel, far_pixel) && luma(both_pixel) > 0.01 {
+                        both_far += 1;
+                    }
+                    if close(both_pixel, near_pixel) && luma(both_pixel) > 0.01 {
+                        both_near += 1;
+                    }
                 }
             }
-            (bright, mid, dark)
-        };
-        let far_only = render(true, false);
-        let near_only = render(false, true);
-        let both = render(true, true);
-        let (far_bright, far_mid, _) = count(&far_only);
-        let (near_bright, near_mid, _) = count(&near_only);
-        let (both_bright, both_mid, _) = count(&both);
-        assert!(far_bright > 100, "far bright={far_bright} mid={far_mid}");
-        assert_eq!(far_mid, 0, "far-only renders no near-colored pixels");
-        assert!(near_mid > 100, "near bright={near_bright} mid={near_mid}");
-        assert_eq!(near_bright, 0, "near-only renders no far-colored pixels");
-        assert!(
-            both_bright > 50 && both_mid > 50,
-            "handoff bright={both_bright} mid={both_mid}"
-        );
-        let center_pixel = (32 * 64 + 32) * 4;
-        assert_eq!(
-            both[center_pixel], near_only[center_pixel],
-            "near overwrites far at the handoff centre"
-        );
+            let total = (width as usize) * (height as usize);
+            println!(
+                "far photoreal bodycam {width}x{height}: far_lit={far_lit} near_lit={near_lit} both_far={both_far} both_near={both_near}"
+            );
+            assert!(far_lit > total / 20, "far photoreal pixels={far_lit}");
+            assert!(near_lit > total / 40, "near photoreal pixels={near_lit}");
+            assert!(
+                both_far > total / 40 && both_near > total / 40,
+                "handoff far={both_far} near={both_near}"
+            );
+            let far_center = pixel(&far_only, width as usize / 2, height as usize / 2);
+            let near_center = pixel(&near_only, width as usize / 2, height as usize / 2);
+            let both_center = pixel(&both, width as usize / 2, height as usize / 2);
+            assert!(luma(far_center) > 0.01, "far center={far_center:?}");
+            assert!(luma(near_center) > 0.01, "near center={near_center:?}");
+            assert!(
+                !close(far_center, near_center),
+                "far and near photoreal shading differ: far={far_center:?} near={near_center:?}"
+            );
+            assert!(
+                close(both_center, near_center),
+                "near photoreal occludes far at handoff centre: both={both_center:?} near={near_center:?}"
+            );
+        }
         let validation_error = pollster::block_on(scope.pop());
         assert!(validation_error.is_none(), "{validation_error:?}");
     }

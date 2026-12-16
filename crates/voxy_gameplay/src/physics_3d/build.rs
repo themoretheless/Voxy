@@ -4,11 +4,18 @@
 //! Dynamic and static boxes are read as oriented boxes: the root rotation is
 //! the body orientation and the X/Y/Z scale multiplies the configured size.
 //! Capsules read their root rotation too: the capsule symmetry axis is the
-//! rotated local `+Y` axis. The legacy mixed solver still receives axis-aligned
-//! views: axis-aligned boxes and vertical capsules keep their exact geometry,
-//! while a rotated box is represented by its enclosing world AABB and a tilted
-//! capsule by a conservative vertical bounding capsule (documented residuals in
-//! mixed scenes).
+//! rotated local `+Y` axis. Rigid composites read their root rotation as the
+//! assembly orientation: part offsets and per-axis scales are applied in the
+//! root frame and then rotated into the world, so every part is an oriented box
+//! sharing the root rotation. Static composites are placed by their world
+//! transform (translation, rotation and orthogonal positive scale): each local
+//! part box becomes an oriented static box. The legacy mixed solver still
+//! receives axis-aligned views: axis-aligned boxes and vertical capsules keep
+//! their exact geometry, while a rotated box is represented by its enclosing
+//! world AABB and a tilted capsule by a conservative vertical bounding capsule
+//! (documented residuals in mixed scenes). Static composite parts become
+//! conservative AABBs in legacy scenes; dynamic composites are only allowed in
+//! oriented-capable scenes.
 use super::*;
 use physics::capsule_3d::{CapsuleBody3D, StaticCapsule3D as LegacyStaticCapsule3D};
 use physics::oriented_3d::{
@@ -139,6 +146,12 @@ pub(super) fn collect_spheres(
     Ok(())
 }
 
+/// Samples dynamic `RigidComposite3D` roots: each local box part becomes an
+/// oriented part box at `origin + R * (center * scale)` with half extents
+/// `size * scale / 2`, sharing the root orientation and an equal share of the
+/// total mass. `offsets` are the scaled local part centres; the root origin is
+/// kept separately on the group. Identity roots produce exactly the historical
+/// axis-aligned part layout.
 pub(super) fn collect_rigid_composites(
     scene: &SceneGraph,
     max_bodies: usize,
@@ -153,16 +166,16 @@ pub(super) fn collect_rigid_composites(
             continue;
         }
         let local = scene.local(owner)?;
-        if local.rotation.angle_between(Quat::IDENTITY).abs() > 1e-3 {
-            return Err("3D rigid composites must not be rotated".into());
-        }
         if scene.parent(owner)?.is_some()
             || !local.translation.is_finite()
             || !local.scale.is_finite()
-            || local.scale.min_element() <= 0.
+            || local.scale.x <= 0.0
+            || local.scale.y <= 0.0
+            || local.scale.z <= 0.0
         {
             return Err("invalid 3D rigid composite transform".into());
         }
+        let orientation = orientation_3d(local.rotation)?;
         if bodies.len() + composite.parts.len() > max_bodies.min(MAX_3D_BODIES) {
             return Err("3D physics capacity exceeded".into());
         }
@@ -176,15 +189,21 @@ pub(super) fn collect_rigid_composites(
                 f64::from(part.center[1] * local.scale.y),
                 f64::from(part.center[2] * local.scale.z),
             ];
-            let center = std::array::from_fn(|i| origin[i] + offset[i]);
+            // Part offsets and per-axis scales live in the root frame; the
+            // root rotation carries them into the world. For an identity
+            // orientation `quat_rotate` returns the offset exactly, keeping the
+            // historical axis-aligned layout bit for bit.
+            let rotated = quat_rotate(orientation, offset);
+            let center = std::array::from_fn(|i| origin[i] + rotated[i]);
             let half = [
                 f64::from(part.size[0] * local.scale.x) * 0.5,
                 f64::from(part.size[1] * local.scale.y) * 0.5,
                 f64::from(part.size[2] * local.scale.z) * 0.5,
             ];
-            let body = ObbBody3D::new(
+            let body = ObbBody3D::new_oriented(
                 center,
                 half,
+                orientation,
                 part_mass,
                 f64::from(composite.restitution),
                 f64::from(composite.friction),
@@ -198,11 +217,16 @@ pub(super) fn collect_rigid_composites(
             owner,
             body_indices,
             offsets,
+            root: origin,
         });
     }
     Ok(())
 }
 
+/// Samples static `CompositeCollider3D` roots: local box parts are placed by
+/// the root world transform (translation, rotation and orthogonal positive
+/// scale) and expanded into oriented static boxes, so they are exact in
+/// oriented scenes and conservative AABBs in legacy scenes.
 pub(super) fn collect_composite_statics(
     scene: &SceneGraph,
     max_bodies: usize,
@@ -218,15 +242,7 @@ pub(super) fn collect_composite_statics(
             continue;
         }
         let world = scene.precise_world_matrix(owner)?;
-        let scale = glam::DVec3::new(world.x_axis.x, world.y_axis.y, world.z_axis.z);
-        if world.x_axis.truncate() != glam::DVec3::X * scale.x
-            || world.y_axis.truncate() != glam::DVec3::Y * scale.y
-            || world.z_axis.truncate() != glam::DVec3::Z * scale.z
-            || !world.is_finite()
-            || scale.min_element() <= 0.
-        {
-            return Err("a static composite requires axis-aligned positive world scale".into());
-        }
+        let (orientation, scale) = static_composite_frame(world)?;
         for part in &composite.parts {
             if used + statics.len() >= max_bodies.min(MAX_3D_BODIES) {
                 return Err("3D physics capacity exceeded".into());
@@ -235,12 +251,51 @@ pub(super) fn collect_composite_statics(
                 .transform_point3(Vec3::from_array(part.center).as_dvec3())
                 .to_array();
             let half = (Vec3::from_array(part.size).as_dvec3() * scale * 0.5).to_array();
-            statics
-                .push(StaticObb3D::new(center, half, 0.0, 0.7).map_err(|error| error.to_string())?);
+            statics.push(
+                StaticObb3D::new_oriented(center, half, orientation, 0.0, 0.7)
+                    .map_err(|error| error.to_string())?,
+            );
             owners.push(owner);
         }
     }
     Ok(())
+}
+
+/// Decomposes a static composite's world matrix into its root rotation and
+/// positive per-axis scale. The world linear columns must be orthogonal (a
+/// rigid rotation composed with non-uniform scale in the root frame); sheared
+/// or mirrored transforms are rejected.
+fn static_composite_frame(world: glam::DMat4) -> Result<([f64; 4], glam::DVec3), GameplayError> {
+    if !world.is_finite() {
+        return Err("a static composite requires a finite orthogonal positive world scale".into());
+    }
+    let columns = [
+        world.x_axis.truncate(),
+        world.y_axis.truncate(),
+        world.z_axis.truncate(),
+    ];
+    let lengths = columns.map(glam::DVec3::length);
+    if lengths
+        .iter()
+        .any(|length| !length.is_finite() || *length <= 0.0)
+    {
+        return Err("a static composite requires a finite orthogonal positive world scale".into());
+    }
+    let axes: [glam::DVec3; 3] = std::array::from_fn(|axis| columns[axis] / lengths[axis]);
+    let orthogonal = axes[0].dot(axes[1]).abs() <= 1e-6
+        && axes[0].dot(axes[2]).abs() <= 1e-6
+        && axes[1].dot(axes[2]).abs() <= 1e-6;
+    let handed = axes[0].dot(axes[1].cross(axes[2]));
+    if !orthogonal || handed <= 0.0 {
+        return Err("a static composite requires a finite orthogonal positive world scale".into());
+    }
+    let rotation = glam::Quat::from_mat3(&glam::Mat3::from_cols(
+        axes[0].as_vec3(),
+        axes[1].as_vec3(),
+        axes[2].as_vec3(),
+    ));
+    let orientation = orientation_3d(rotation)?;
+    Ok((orientation, glam::DVec3::from_array(lengths)))
 }
 
 pub(super) fn collect_capsules(

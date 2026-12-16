@@ -3457,3 +3457,30 @@ fn sleeping_composite_wakes_when_struck_by_a_dynamic_body() {
         "composite stays near the floor",
     );
 }
+
+#[test]
+fn capsule_axis_mutation_is_authoritative_in_the_composite_world() {
+    // A direct axis mutation on a capsule mixed into a composite world is
+    // honoured: the stale orientation is resynchronised from the axis, exactly
+    // like `step_oriented_capsules_3d` and `step_oriented_scene_with_capsules_3d`.
+    let mut capsule =
+        OrientedCapsuleBody3D::new([0.0, 2.0, 0.0], [0.0, 1.0, 0.0], 0.5, 0.3, 1.0, 0.0, 0.6)
+            .unwrap();
+    capsule.axis = [1.0, 0.0, 0.0];
+    assert_eq!(capsule.orientation, [0.0, 0.0, 0.0, 1.0]);
+    let mut capsules = [capsule];
+    let mut obbs = [];
+    let mut spheres = [];
+    let mut bodies = CompositeBodies3D {
+        composites: &mut [],
+        obbs: &mut obbs,
+        capsules: &mut capsules,
+        spheres: &mut spheres,
+    };
+    let statics = CompositeStatics3D::default();
+    step_oriented_composites_3d(&mut bodies, &statics, [0.0; 3], 1.0 / 60.0, 4, false).unwrap();
+    let after = capsules[0];
+    vec_close(after.axis, [1.0, 0.0, 0.0], 1e-9, "axis");
+    let mapped = quat_rotate(after.orientation, [0.0, 1.0, 0.0]);
+    vec_close(mapped, [1.0, 0.0, 0.0], 1e-6, "orientation +Y");
+}
