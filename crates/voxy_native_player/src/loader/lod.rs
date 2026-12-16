@@ -20,6 +20,7 @@ use voxy_render::{
 /// Per-source bound shared with the editor importer (`import::SOURCE_BYTES`).
 pub(crate) const SOURCE_BYTES: usize = 16 * 1024 * 1024;
 /// Versioned recipe byte budget shared with the editor importer.
+#[cfg(test)]
 pub(crate) const MAX_RECIPE_BYTES: usize = voxy_model::MAX_LOD_RECIPE_BYTES;
 /// Limits shared with the editor importer for static certified archives.
 pub(crate) const LOD_ARCHIVE_LIMITS: LodArchiveLimits = LodArchiveLimits {
@@ -97,7 +98,7 @@ pub(crate) struct SkinnedLodAsset {
 /// One `.vmodel` recipe resolved to either static or skinned certified LOD.
 #[derive(Debug)]
 pub(crate) enum LoadedLodModel {
-    Static(StaticLodAsset),
+    Static(Box<StaticLodAsset>),
     Skinned(SkinnedLodAsset),
 }
 
@@ -497,9 +498,8 @@ pub(crate) fn load_lod_model(
 ) -> Result<LoadedLodModel, String> {
     let context = load_recipe_context(provider, source)?;
     match load_base(provider, &context.base_source)? {
-        LoadedBase::Static(base) => {
-            finish_static_asset(provider, context, base).map(LoadedLodModel::Static)
-        }
+        LoadedBase::Static(base) => finish_static_asset(provider, context, base)
+            .map(|asset| LoadedLodModel::Static(Box::new(asset))),
         LoadedBase::Animated { model, images } => {
             finish_skinned_asset(provider, context, model, images).map(LoadedLodModel::Skinned)
         }
@@ -1909,7 +1909,7 @@ mod tests {
         let obj = load_from("textured/project", "obj.vmodel").unwrap();
         assert!(obj.texture.is_some(), "OBJ recipe texture bound");
         assert!(!obj.multi_material);
-        assert_eq!(obj.images.len(), 1);
+        assert!(obj.images.is_empty(), "explicit recipe image is separate");
         let parts = load_from("parts-lod/project", "model.vmodel").unwrap();
         assert!(parts.texture.is_none());
         assert!(!parts.multi_material);

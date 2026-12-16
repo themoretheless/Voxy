@@ -186,7 +186,7 @@ impl ModelResources {
                         if visible.contains(id) {
                             models
                                 .static_lods
-                                .insert(id.clone(), Arc::new(static_asset));
+                                .insert(id.clone(), Arc::new(*static_asset));
                         }
                     }
                     super::lod::LoadedLodModel::Skinned(skinned) => {

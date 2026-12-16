@@ -115,7 +115,7 @@ fn decode_recipe_texture(
 ) -> Result<(ImageAsset, ModelTexture), JsValue> {
     let bytes = package
         .read(&source.observation_id(), SOURCE_BYTES)
-        .map_err(error)?;
+        .map_err(|failure| error(format!("model texture: {failure}")))?;
     let image = ImageAsset::decode(&bytes, ImageLimits::default())
         .map_err(|failure| error(format!("model texture: {failure}")))?;
     Ok((image, recipe_texture_binding(sidecar, 0)))

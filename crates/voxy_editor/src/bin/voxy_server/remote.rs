@@ -564,10 +564,6 @@ fn accept_scoped_applied(
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "single CLI dispatch covers scoped and legacy watch/send/applied/save"
-)]
 struct ClientIdentitySelection {
     name: String,
     key: ReplicationKey,
@@ -597,6 +593,10 @@ fn parse_identity_options(
     Ok((name, key_path, &tail[index..]))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "single CLI dispatch covers scoped, legacy and identity-mode watch/send/applied/save"
+)]
 pub(super) fn run(args: &[OsString]) -> Result<()> {
     let [address, name, directory, tail @ ..] = args else {
         return Err(USAGE.into());
@@ -968,6 +968,10 @@ fn identity_watch(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one identity CLI dispatcher covers all authorized remote commands"
+)]
 fn run_identity(
     client: &tls::Client,
     directory: &Path,

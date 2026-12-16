@@ -67,6 +67,36 @@ def main():
                  "--kind", "static"],
                 VM / "parts/project/proof.lod",
             ),
+            (
+                "textured-gltf",
+                [VM / "textured/project/base.glb", VM / "textured/project/coarse.indices",
+                 "--kind", "static"],
+                VM / "textured/project/proof.lod",
+            ),
+            (
+                "textured-obj",
+                [VM / "textured/project/base.obj", VM / "textured/project/coarse.indices",
+                 "--kind", "static"],
+                VM / "textured/project/obj.lod",
+            ),
+            (
+                "parts-lod-whole",
+                [VM / "parts-lod/project/base.glb", VM / "parts-lod/project/coarse.indices",
+                 "--kind", "static"],
+                VM / "parts-lod/project/proof.lod",
+            ),
+            (
+                "parts-lod-left",
+                [VM / "parts-lod/project/base.glb", VM / "parts-lod/project/left.indices",
+                 "--kind", "static", "--part", "1"],
+                VM / "parts-lod/project/left.lod",
+            ),
+            (
+                "parts-lod-right",
+                [VM / "parts-lod/project/base.glb", VM / "parts-lod/project/right.indices",
+                 "--kind", "static", "--part", "2"],
+                VM / "parts-lod/project/right.lod",
+            ),
         ]
         for name, arguments, expected in cases:
             if arguments[1] is None:
@@ -105,10 +135,19 @@ def main():
             raise RuntimeError("limit-exhausted run wrote an output file")
         run(binary, [VM / "morph-lod/project/base.glb", VM / "parts/project/coarse.indices",
                      invalid, "--kind", "skinned"], False)
+        run(binary, [VM / "parts-lod/project/base.glb", VM / "parts-lod/project/left.indices",
+                     invalid, "--part", "0"], False)
+        run(binary, [VM / "textured/project/base.obj", VM / "textured/project/coarse.indices",
+                     invalid, "--part", "1"], False)
+        run(binary, [VM / "morph-lod/project/base.glb", VM / "parts/project/coarse.indices",
+                     invalid, "--part", "1"], False)
         evidence["rejections"] = [
             "out-of-range coarse index",
             "archive byte limit",
             "skinned kind on morph base",
+            "non-mesh part node",
+            "part selection on OBJ base",
+            "part selection on animated base",
         ]
         print("rejections PASS", flush=True)
         # The authored default morph bounds are accepted when no explicit bound is given.

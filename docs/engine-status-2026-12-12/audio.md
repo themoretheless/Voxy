@@ -4,11 +4,13 @@
 акустический Doppler, что редактор, нативный плеер и web; воксельная окклюзия
 `trace_voxel_occlusion_gain` подключена к извлечению звука сцены; расхождение
 `audio`/`rms` в `tools/qualify_desktop.py` устранено и закрыто явной проверкой.
-Дополнительно: front/back + elevation pinna-подход реализован в mixer/runtime/
-checkpoint, authored-воксельный мир кэшируется между тиками, внешний
-`voxy_world::World` получил ограниченный адаптер, а движущийся звук проверен
-браузерным E2E (Doppler/окклюзия/reverb/pinna) на Chrome Canary и Edge в WebGPU
-и WebGL.
+Дополнительно (раунд 27): front/back + elevation pinna расширен узкополосным
+спектральным notch и elevation-зависимыми ITD/ILD (с checkpoint-состоянием и
+legacy-bypass), внешний `voxy_world::World` подключён к реальному host-у —
+браузерному voxel-terrain демо (`index.html?voxel=1`) с listener'ом по
+персонажу, пространственными источниками, bounded cache и status-binding;
+движущийся звук и terrain-звук проверены браузерным E2E на Chrome Canary и Edge
+в WebGPU и WebGL.
 
 ## Doppler в portable Play
 
@@ -103,16 +105,89 @@ Some(&world))` применяет DDA ко всем активным прост�
 `FullCube`); он проверен на реальном `voxy_world::World` из `SceneVoxels` и
 совпадает с извлечением.
 
-В репозитории по-прежнему нет production-host-а, где одновременно есть
-внешний террейн-`World` и аудио-рантайм: browser `voxel_terrain`/`browser.rs`
-не имеет аудио-микшера и сценовых `AudioSource`/`AudioListener`; `voxy_app`
-террейн-режим звук не микширует; editor MCP world-сессии и native player
-работают в разных режимах. Поэтому внешний мир подключён на уровне
-извлечения/адаптера и тестов, а не искусственным host-кодом; authored
-`VoxelCell`-путь (editor/native/portable/web project games) покрыт end-to-end.
-Это осознанная граница, а не пропущенная проводка: при появлении host-а с
-`World` + аудио ему достаточно передать `Some(&world)` в
-`extract_scene_audio_with_voxel_world` или вызвать `voxel_world_occlusion_gain`.
+Для повторяющихся извлечений добавлен bounded external-world кэш:
+`ExternalVoxelOcclusionCache` + `extract_scene_audio_with_voxel_world_cached(
+scene, max_sources, world, world_revision, &mut cache)`. Ключ — точные
+`(listener_bits, source_bits)`, значение — DDA-gain (≤
+`VOXEL_OCCLUSION_MAX_STEPS = 32` шагов на сегмент). Host передаёт монотонный
+`world_revision`; при его смене кэш очищается (`invalidations`) и следующий
+extraction пересчитывает DDA, при неизменных позициях/ревизии — `reuses`.
+Ёмкость `EXTERNAL_VOXEL_CACHE_ENTRIES = 8` (FIFO, `evictions`); статистика
+`ExternalVoxelCacheStats { builds, reuses, evictions, invalidations, entries,
+revision }`. Полного snapshot террейна не копируется: стоимость на ревизию —
+≤ `32 × active_spatial_sources` ленивых sample'ов (для terrain-host 3
+источника → ≤ 96), между ревизиями — O(1) попадания по ключу. Host обязан
+бампать ревизию на любом изменении мира (редактирование блоков/взрыв,
+вода/стриминг residency, замена мира); иначе возможен stale gain.
+
+### Production-host: браузерное voxel-terrain демо
+
+Реальный host с внешним `voxy_world::World` и аудио теперь есть —
+[`crates/voxy_web/src/browser/audio.rs`](../../crates/voxy_web/src/browser/audio.rs)
+(`WebEngine` владеет 27-чанковым `BootstrapScene.world` в режиме
+`web/index.html?voxel=1`). Host:
+
+- строит синтетическую сцену `SceneGraph` с `AudioListener` и тремя
+  `AudioSource` (asset `terrain-tone`, 48 кГц mono 440 Гц loop, загружается
+  через `load_scene_clips` из встроенного WAV): `clear-above` (+10 м по Y,
+  gain 0.5), `occluded-below` (−3 м по Y, gain 0.8) и `rear-right-above`
+  (+4/+4/+6 м, gain 0.3);
+- переводит локальные координаты персонажа в мировые
+  (`world = local*16 + [16,10,16]`, точная инверсия
+  `voxel_character_position()`), ставит listener в центр персонажа и
+  следует за ним; источники двигаются вместе с listener'ом;
+- каждый фиксированный 1/60 с тик вызывает
+  `extract_scene_audio_with_voxel_world_cached(..., world, revision, &mut cache)`
+  → `SceneAudioRuntime::synchronize_at` → `render`; PCM забирается
+  `take_voxel_audio()` и отправляется в `game-sound.mjs` из `index.html`;
+- бампает `voxel_audio_revision` на загрузке нового мира, `destroy_voxel_center`,
+  `pour_voxel_water`, `start_water_boundary_demo` и `poll_voxel_water`;
+  `load_voxel_scene` сбрасывает runtime/cache;
+- отдаёт wasm-bindings `voxel_audio_step()`, `take_voxel_audio()`,
+  `voxel_audio_status()` (JSON: steps/frames/rms/peak, listener local/world,
+  worldRevision, cache-статистика, по каждому role — `occlusionGain`
+  combined, `staticGain`, `voxelGain`, `lowpassHz`, `pinnaCutoffHz`,
+  `pinnaNotchDepth`, `pinnaElevationItd`, `pinnaElevationIld`, `itd`,
+  `headShadow`, `pitch`, `time`).
+
+В `web/index.html` добавлена кнопка `#sound` (AudioContext включается только по
+жесту), отдельный `audioTime`-аккумулятор (звук идёт фиксированными 1/60 с
+шагами независимо от GPU-контактов персонажа), а listener/источники
+обновляются текущей позицией персонажа. `window.voxyDemo.audioStatus()`
+используется E2E. `project_game/sound.rs` и `project_game.rs` не менялись в
+этой части (только аддитивные поля pinna в `Sound::status`).
+
+Terrain E2E (`web/tests/terrain-audio.mjs` + `tools/test_web_terrain_audio.py`,
+Chrome Canary и Edge, WebGPU+WebGL) даёт:
+
+| Наблюдение | WebGPU (Chrome/Edge) | WebGL (Chrome/Edge) |
+|---|---|---|
+| settled: clear-above occlusion/static/voxel | `1.0 / 1.0 / 1.0` | `1.0 / 1.0 / 1.0` |
+| settled: occluded-below occlusion/static/voxel | `0.015849 / 1.0 / 0.015849` | `0.015849 / 1.0 / 0.015849` |
+| settled: rear-right-above occlusion | `1.0` | `1.0` |
+| pinna: clear-above / occluded-below / rear | cutoff `11000 / 6500 / 9085.9 Гц`; ITD `+120 / −120 / +311.1 µs`; rear notch `0.655`, ILD `+0.728 дБ` | то же |
+| settled → idle: cache builds / reuses | `204 → 204`, `reuses +60` | `201 → 201`, `reuses +60` |
+| moved (D): builds / listener x | `204 → 240/243`, listener local x `+0.0625/+0.0677` | `201 → 321`, local x `+0.2083` |
+| destroy (`#destroy`, 91 блок): revision / invalidations / builds | `rev 1 → 3`, `invalidations 8`, builds `→ 243/246` | `rev 1 → 2`, `invalidations 8`, builds `→ 327` |
+| destroy: occluded-below gain | `0.015849 → 1.0` | `0.015849 → 0.125893` |
+| audio steps / captured frames | напр. `354 × 800 = 283200`, peak `0.3793`, rms `0.1868` | `194 × 800 = 155200`, peak `0.3793`, rms `0.1758` |
+
+`staticGain = 1.0` на всех фазах (в синтетической сцене нет scene-static
+коллайдеров), поэтому `occlusionGain = min(static, voxel)` доказывает, что
+окклюзия приходит именно из внешнего `World`; после взрыва `occluded-below`
+теряет часть твёрдых вокселей на вертикальном отрезке и gain растёт.
+`clear-above` и `rear-right-above` остаются `1.0`. Кэш переиспользуется в
+idle-кадрах без новых build'ов, а движение/редактирование мира корректно
+инвалидирует его. WebGPU-вариант дополнительно прогоняет воду (`poll` после
+взрыва), поэтому revision может увеличиться на 2; это учтено проверками
+(`edited.revision > moved.revision`, invalidations/builds).
+
+Отчёты: [terrain Chrome Canary](audio/browser-e2e/terrain-chrome-canary/report.json),
+[terrain Edge](audio/browser-e2e/terrain-edge/report.json); состояния и логи —
+в `audio/browser-e2e/terrain-{chrome-canary,edge}/{webgpu,webgl}/`.
+Terrain E2E, как и project-audio E2E, выполнялся на приватной dev-сборке
+`/tmp/audio_pkg` из текущего дерева (`wasm-bindgen-cli 0.2.127`); SHA-256
+зафиксирован в `report.json`, финальная пересборка `web/pkg` — за lead.
 
 Измерения:
 
@@ -123,6 +198,8 @@ Some(&world))` применяет DDA ко всем активным прост�
 | runtime, muffle/амплитуда | cutoff `604.28 Гц` для gain `0.1259`; отношение steady-state выходов voxel/clear равно occlusion gain; деактивация ячейки возвращает `1.0` без restart |
 | кэш authored-вокселей | неизменная сцена: `builds` не растёт, `reuses` растёт; деактивация/активация/вставка/удаление ячейки меняет ключ; 5 разных сцен → `entries = 4`, `evictions ≥ 1` |
 | внешний адаптер | `voxel_world_occlusion_gain` на `SceneVoxels::world()` = `0.12589253` (1 твёрдый воксель), совпадает с `extract_scene_audio_with_voxel_world` |
+| external-world кэш | неизменные позиции/ревизия: `builds` не растёт, `reuses` растёт; смена ревизии/мира: `invalidations`, пересчёт gain; >8 сегментов → `entries=8`, `evictions ≥ 2` |
+| terrain-host | реальный `World` 27 чанков: clear/static=voxel=1; below static=1, voxel `0.015849`; после `#destroy` gain `0.015849→1.0` (WebGPU) / `0.125893` (WebGL) |
 
 Проверки:
 
@@ -135,6 +212,9 @@ Some(&world))` применяет DDA ко всем активным прост�
 - `audio_scene::tests::authored_voxel_snapshot_cache_reuses_and_invalidates_on_cell_changes`
   (переиспользование, инвалидация по активации/вставке/удалению, разные
   `NodeId`, лимит 4 записи и eviction, сброс при удалении компонента);
+- `audio_scene::tests::external_world_cache_reuses_invalidates_and_bounds_entries`
+  (reuse между тиками, инвалидация по revision/замене мира, движение
+  listener/source, non-spatial/inactive skip, FIFO-лимит 8);
 - `audio_runtime::tests::voxel_occlusion_applies_muffle_and_rederives_without_restart`;
 - `audio_runtime_checkpoint::tests::voxel_occlusion_checkpoint_preserves_cutoff_and_rederives_combined_gain`;
 - native `runtime::tests::audio_voxel_occlusion_host_wiring_uses_scene_voxel_world`;
@@ -152,21 +232,25 @@ Chrome Canary + Edge WebGPU/WebGL) проверяет Doppler, окклюзию,
 ## Pinna: front/back и elevation
 
 Добавлен детерминированный front/back + elevation cue, не требующий
-HRTF-датасета. Он состоит из геометрического вывода cutoff в
-`audio_scene.rs` и одного ограниченного one-pole low-pass на оба уха в
-`voxy_audio`.
+HRTF-датасета: геометрический вывод `PinnaCue` в `audio_scene.rs` и
+ограниченные фильтры/сдвиги в `voxy_audio` — one-pole low-pass cutoff на оба
+уха, узкополосный front/back notch (4.8 кГц) на оба уха, elevation-зависимый
+ITD-сдвиг и elevation-зависимый ILD (аттенюация одного уха).
 
 ### Геометрия и отображение
 
 `AudioListenerSnapshot` теперь несёт нормализованные оси слушателя
 `forward` (локальный `-Z`, как камера/glTF) и `up` (локальный `+Y`) помимо
 `right`; извлечение валидирует конечность и ненулевую длину всех трёх осей.
-`source_pinna_cutoff_hz(listener_position, listener_forward, listener_up,
-source_position)`:
+`source_pinna_cue(listener_position, listener_right, listener_forward,
+listener_up, source_position) -> Option<PinnaCue>` (а
+`source_pinna_cutoff_hz` — его проекция только на cutoff):
 
 - `dir = normalize(source - listener)`; при совпадении/расстоянии ≤ `1e-6` м,
   нефинитных или вырожденных осях → `None` (bypass);
 - `rear = clamp(-dot(dir, forward), 0, 1)`; `elevation = clamp(dot(dir, up), -1, 1)`;
+- `lateral = dot(dir, right)` (вырожденный/нефинитный `right` отключает только
+  ILD; cutoff/ITD/notch остаются);
 - отображение `voxy_audio::pinna_cutoff_hz(rear, elevation)`:
   - rear: линейно `20 kHz → 5 kHz`;
   - выше слушателя: линейно `20 kHz → 11 kHz`;
@@ -175,19 +259,38 @@ source_position)`:
   - `rear ≤ 1e-6` и `|elevation| ≤ 1e-6` → `None` — точный bypass передней
     полусферы, боковой плоскости, центра и совпадающей точки; нефинитные
     входы также `None`.
+- front/back notch: `notch_depth = 0`, если `rear ≤ 1e-6`, иначе
+  `rear * 0.9` (`voxy_audio::pinna_notch_depth`); центр `4.8 кГц`, `Q = 1.4`;
+- elevation ITD: `elevation_itd_seconds = elevation * 120 µs`
+  (`voxy_audio::pinna_elevation_itd_seconds`; выше — положительный сдвиг, ниже —
+  отрицательный); добавляется к горизонтальному Woodworth ITD и клампится к
+  `±MAX_INTERAURAL_DELAY_SECONDS = ±1 мс`;
+- elevation ILD: `elevation_ild_db = elevation * 1.5 дБ`
+  (`voxy_audio::pinna_elevation_ild_db`) при `|lateral| > 1e-6`, иначе `0`;
+  положительный (выше) аттенюирует дальнее ухо, отрицательный (ниже) — ближнее;
+  для front/back/center с `lateral ≈ 0` оба уха остаются сбалансированными.
 
 Публичные константы: `PINNA_MAX_CUTOFF_HZ = 20_000`,
 `PINNA_REAR_CUTOFF_HZ = 5_000`, `PINNA_ELEVATION_ABOVE_CUTOFF_HZ = 11_000`,
-`PINNA_ELEVATION_BELOW_CUTOFF_HZ = 6_500`, `PINNA_BYPASS_EPSILON = 1e-6`.
-`AudioSourceSnapshot.pinna_cutoff_hz` заполняется только для активных
+`PINNA_ELEVATION_BELOW_CUTOFF_HZ = 6_500`, `PINNA_BYPASS_EPSILON = 1e-6`,
+`PINNA_NOTCH_CENTER_HZ = 4_800`, `PINNA_NOTCH_Q = 1.4`,
+`PINNA_NOTCH_MAX_DEPTH = 0.9`, `PINNA_ELEVATION_ITD_MAX_SECONDS = 120 µs`,
+`PINNA_ELEVATION_ILD_MAX_DB = 1.5`, `PINNA_LATERAL_EPSILON = 1e-6`.
+`AudioSourceSnapshot` заполняет `pinna_cutoff_hz`/`pinna_notch_depth`/
+`pinna_elevation_itd_seconds`/`pinna_elevation_ild_db` только для активных
 пространственных источников при активном слушателе; inactive/non-spatial/
-listenerless-источники получают `None`.
+listenerless-источники получают `None`/нули. `PinnaCue` возвращается
+`source_pinna_cue`, а runtime getter `source_pinna_cue(owner)` отдаёт
+применённый cue.
 
-Это не измеренный HRTF-датасет и не pinna-нотч: модель меняет только
-высокочастотный спектр (rear/above/below), оставляя DC gain равным единице,
-а ITD/ILD/head-shadow и low-frequency тракт — без изменений. Дополнительно
-нет вертикального ITD/нотчей и зависимости от расстояния; cutoff — гладкая
-детерминированная аппроксимация, а не калибровка по субъективным зачётам.
+Модель остаётся детерминированной аппроксимацией, а не измеренным HRTF:
+front/back — комбинация rear-cutoff и узкополосного notch на 4.8 кГц;
+elevation — cutoff + линейный ITD-сдвиг ±120 µs + ILD ±1.5 дБ (аттенюация
+одного уха); нет зависимости от расстояния, вертикальных pinna-нотчей,
+частотно-зависимого elevation-ILD или калибровки по субъективным зачётам.
+DC gain low-pass/notch равен единице, low-frequency тракт почти не меняется.
+Точный front/level/side/center/non-spatial/listenerless путь остаётся
+бит-идентичным.
 
 ### DSP и жизненный цикл
 
@@ -198,54 +301,112 @@ listenerless-источники получают `None`.
 фильтруются одинаково (сигнал после ITD/head-shadow). `None` не создаёт
 фильтр вовсе, поэтому front/level/center путь бит-идентичен прежнему.
 
+`PinnaNotch` (вынесен в [`pinna_notch.rs`](../../crates/voxy_audio/src/pinna_notch.rs))
+— нормализованный two-pole notch (`b0=1/a0`, `b1=−2cosω/a0`, `b2=b0`,
+`a1=−2cosω/a0`, `a2=(1−α)/a0`, `ω=2π·4800/rate`, `α=sinω/(2Q)`) в
+direct-form-II-transposed форме `[z1,z2]` на ухо; выход
+`out = x + depth·(notch(x) − x)`. Применяется **после** cutoff-low-pass и
+**до** gain/bus, одинаково к обоим ушам. `depth == 0` не создаёт фильтр
+(exact bypass). `seek_seconds` сбрасывает состояние notch и cutoff;
+`set_looping(true)` во время drain сохраняет состояние; one-shot голос
+обрабатывает notch/cutoff во время ограниченного ITD-drain и отбрасывает
+остаточное IIR-состояние при release. Нефинитное/выходящее за `1e6` состояние
+сбрасывается в ноль.
+
+Elevation ITD применяется в `SceneAudioRuntime::spatial_route`: к
+горизонтальному `source_itd_seconds` добавляется
+`pinna.elevation_itd_seconds`, сумма клампится к ±1 мс и передаётся в
+`set_voice_itd`. Head-shadow strength по-прежнему зависит только от азимута;
+far-ear сторона выбирается по знаку суммарного ITD (как и раньше). Elevation
+ILD применяется к channel gains после pan/cone/occlusion: при `azimuth > 0`
+(источник справа) выше-источник аттенюирует левое (far) ухо, ниже-источник —
+правое (near); при `azimuth < 0` зеркально; при `azimuth == 0` ILD=0.
+
 API `Mixer`: `set_voice_pinna(id, Option<f32>)` (конечный cutoff в
 `(0, 20 kHz]`, иначе `InvalidFormat`; `None` снимает фильтр; retune сохраняет
-память) и `pinna(id) -> Option<f32>`. `seek_seconds` сбрасывает память
-фильтра, сохраняя cutoff; `set_looping(true)` во время drain сохраняет
-память; one-shot голос обрабатывает pinna во время ограниченного ITD-drain и
-отбрасывает остаточное IIR-состояние при release (аналогично head-shadow);
-нефинитные состояния сбрасываются в ноль.
+память) и `pinna(id) -> Option<f32>`; `set_voice_pinna_notch(id, f32)` (depth
+в `[0,1]`; `0` снимает notch; требует активного cutoff; retune сохраняет
+состояние) и `pinna_notch(id) -> Option<f32>`. `set_voice_pinna(None)` снимает
+и cutoff, и notch. `seek_seconds` сбрасывает память фильтра, сохраняя
+cutoff/depth; `set_looping(true)` во время drain сохраняет память; one-shot
+голос обрабатывает pinna во время ограниченного ITD-drain и отбрасывает
+остаточное IIR-состояние при release (аналогично head-shadow); нефинитные
+состояния сбрасываются в ноль.
 
 ### Checkpoint
 
-`VoiceCheckpoint`/`VoiceWire` получили опциональные `pinna_cutoff_hz` (биты
-`f32`) и `pinna_state` (`[u64; 2]` — память `f64` левого/правого уха). Они
-присутствуют только вместе; legacy-wire без обоих восстанавливает точный
-bypass. Валидация mixer: cutoff конечный, `0 < cutoff ≤ 20 kHz`, память
-конечная и `|y| ≤ 1e6`; `Some` без пары или пара без cutoff отклоняются.
+`VoiceCheckpoint`/`VoiceWire` сериализуют pinna-состояние:
+
+- baseline (round 26): опциональные `pinna_cutoff_hz` (биты `f32`) и
+  `pinna_state` (`[u64; 2]` — память one-pole `f64` левого/правого уха);
+  присутствуют только вместе;
+- round 27 extended: `pinna_notch_depth` (биты `f32`, `(0,1]` или `Some(0)` как
+  явный bypass-маркер), `pinna_notch_state` (`[u64; 4]` — `[z1,z2]` left/right),
+  `pinna_elevation_itd` и `pinna_elevation_ild` (биты `f32`); в новом wire
+  `elevation`-поля присутствуют всегда при активном cue (включая нули), что
+  отличает extended-wire от legacy cutoff-only;
+- mixer-валидация: cutoff конечный `(0, 20 kHz]`, notch depth конечный
+  `0..=1`, nonzero depth требует cutoff и state, state/глубина только вместе,
+  `|state| ≤ 1e6`; extended-поля требуют cutoff;
+- legacy cutoff-only wire (без extended-полей) восстанавливает ровно
+  cutoff/one-pole и **не** применяет notch/elevation ITD/ILD до следующего
+  sync/local setter; legacy wire без cutoff вообще — точный bypass;
+- runtime `valid_source_pinna` для extended-wire сверяет весь
+  `PinnaCue` с сохранённой геометрией (`cutoff ±1e-2 Гц`, notch depth ±1e-5,
+  elevation ITD ±1e-7 с, ILD ±1e-4 дБ); geometry-bypass/non-spatial/
+  source-baseline-без-listener отклоняют extended state. `valid_source_itd`
+  для extended-wire ожидает горизонтальный ITD + сохранённый elevation offset
+  (с клампом ±1 мс), для legacy — только горизонтальный. Partial-wire без
+  обоих baseline сохраняет legacy-acceptance;
+- восстановленный runtime хранит saved cue (`source_pinna_cue`) и cutoff
+  (`source_pinna_cutoff`); legacy cutoff-only отдаёт `Some(PinnaCue)` с
+  нулевыми notch/elevation; повторный checkpoint сохраняет legacy-форму.
 
 `ListenerMotion` в runtime-checkpoint дополнительно сериализует `forward` и
 `up` (опционально). Legacy-wire без обоих восстанавливает world-up базис из
 `right`: `forward = normalize(up × right)`, `up = normalize(right × forward)`
 (для `right = [1,0,0]` это `[0,0,-1]`/`[0,1,0]`); частичное присутствие,
-нулевая/нефинитная или не-единичная ось отклоняются. Runtime проверяет
-сохранённый nonzero cutoff против сохранённой геометрии baseline
-(`|cutoff - expected| ≤ 1e-2 Гц`): non-spatial, geometry-bypass,
-несовпадающий cutoff и source-baseline-без-listener отклоняются; при обоих
-отсутствующих baseline сохраняется документированное partial-wire acceptance
-(как у ITD/head-shadow). Восстановленный runtime до следующего `synchronize`
-сохраняет saved cutoff/память и отдаёт его через
-`source_pinna_cutoff(owner)`; следующий sync пересчитывает cue из сцены без
-restart голоса.
+нулевая/нефинитная или не-единичная ось отклоняются. При обоих отсутствующих
+baseline сохраняется документированное partial-wire acceptance (как у
+ITD/head-shadow). Следующий sync пересчитывает cue из сцены без restart
+голоса.
 
 Проверки:
 
 - `voxy_audio::spatial::tests::pinna_cutoff_maps_rear_elevation_and_bypass`;
+- `voxy_audio::spatial::tests::pinna_notch_and_elevation_components_map_and_guard`
+  (notch depth, ±ITD, ILD/lateral gating, nonfinite/clamp);
 - `voxy_audio::tests::pinna_filter_attenuates_high_frequencies_both_ears_and_bypass_is_bit_exact`
   (8 кГц/200 Гц, оба уха, более низкий cutoff сильнее, exact bypass,
   валидация/stopped voice);
 - `voxy_audio::tests::pinna_checkpoint_continuation_tamper_and_lifecycle_edges`
   (бит-точное продолжение, legacy strip, tamper cutoff/state, retune/seek,
   ITD-drain и looping);
+- `voxy_audio::tests::pinna_notch_attenuates_center_tone_both_ears_and_validates`
+  (4.8 кГц tone: depth 0.45/0.9, 200 Гц почти без потерь, оба уха, exact
+  bypass, валидация depth/cutoff);
+- `voxy_audio::tests::pinna_notch_checkpoint_continuation_tamper_and_lifecycle_edges`
+  (continuation, legacy cutoff-only strip, tamper depth/state/cutoff, retune,
+  seek, ITD-drain);
 - `audio_scene::tests::pinna_cue_geometry_distinguishes_front_back_elevation_and_rotated_listener`
   (front/side/center bypass, rear/above/below, диагонали, повёрнутый слушатель,
   non-spatial/inactive/listenerless, нефинитные/вырожденные оси);
+- `audio_scene::tests::pinna_cue_maps_notch_elevation_itd_ild_and_lateral_gating`
+  (`PinnaCue`/snapshot: rear notch, ±elevation ITD, lateral-gated ILD,
+  rear+above+right min-cutoff combination, degenerate right);
 - `audio_runtime::tests::pinna_cue_front_back_elevation_spectra_and_center_bypass`
-  (8 кГц: front > above > below > back; 200 Гц почти без потерь; center/side/
-  non-spatial/listenerless bypass);
+  (8 кГц: front > above > below > back; 4.8 кГц notch-ratio; 200 Гц почти без
+  потерь; center/side/non-spatial/listenerless bypass);
+- `audio_runtime::tests::pinna_elevation_itd_and_lateral_ild_shape_impulse_and_tone`
+  (импульс: above ведёт правым ухом, below — левым; 200 Гц: ILD-асимметрия
+  above/below и зеркальные стороны против level-baseline; elevation ITD
+  сдвигает суммарный lateral ITD);
 - `audio_runtime_checkpoint::archive_integration_tests::pinna_checkpoint_persists_state_rederives_and_rejects_geometry_tamper`
   (wire-поля, продолжение, front-перестройка без restart/сдвига cursor,
   tamper cutoff/state/geometry/legacy).
+- `audio_runtime_checkpoint::archive_integration_tests::pinna_extended_elevation_checkpoint_persists_notch_itd_ild_and_tamper`
+  (rear+above+right: wire notch/ITD/ILD, бит-точное продолжение, tamper,
+  legacy cutoff-only restore на elevated-геометрии).
 
 ## Браузерный E2E движущегося звука
 

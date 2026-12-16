@@ -342,12 +342,17 @@ fn decode_model_texture(
     read: &impl Fn(&AssetId, usize) -> Result<Option<Vec<u8>>, String>,
     inputs: &mut ImportInputs,
 ) -> Result<(ImageAsset, voxy_model::ModelTexture), EditorError> {
-    let bytes = observe(read, inputs, external(source, path)?)?;
+    let bytes = observe(read, inputs, external(source, path)?)
+        .map_err(|error| format!("model texture {path}: {error}"))?;
     let image = ImageAsset::decode(&bytes, voxy_render::ImageLimits::default())
         .map_err(|error| format!("model texture {path}: {error}"))?;
     Ok((image, voxy_model::recipe_texture_binding(None, 0)))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one recipe import validates, observes and stages base, LOD and texture inputs"
+)]
 fn load_lod_model(
     source: &SourcePath,
     read: &impl Fn(&AssetId, usize) -> Result<Option<Vec<u8>>, String>,

@@ -2219,6 +2219,10 @@ mod lod_tests {
 
     #[test]
     #[ignore = "requires a real GPU adapter"]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single Metal offscreen fixture checks whole and per-part textured LOD bindings"
+    )]
     fn offscreen_textured_certified_lod_and_per_part_lod_keep_bindings() {
         let viewport = [960_u32, 540_u32];
         let render = |relative: &str| {

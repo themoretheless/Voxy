@@ -649,6 +649,10 @@ impl ModelGraphics {
                 .map(SceneGeometry::allocation_bytes)
                 .sum::<u64>()
     }
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one transactional model upload stages textures, whole parts and certified LODs"
+    )]
     pub(super) fn upload_on(
         renderer: &SceneRenderer,
         device: &wgpu::Device,
@@ -1529,6 +1533,71 @@ mod tests {
         cache.prune();
         assert!(cache.images.is_empty());
         assert!(cache.admit(4).is_ok());
+    }
+
+    #[test]
+    fn texture_bindings_and_part_lods_upload_within_geometry_residency() {
+        let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/engine-status-2026-12-12/vmodel");
+        let load = |project: &str, source: &str| -> EditorAsset {
+            let root = docs.join(project);
+            let provider = voxy_assets::FileInputs::new(&root).unwrap();
+            let mut inputs = voxy_assets::ImportInputs::new(
+                crate::import::MODEL_INPUTS,
+                crate::import::MODEL_INPUT_BYTES,
+            );
+            let asset = crate::import::load(
+                &voxy_assets::SourcePath::new(source).unwrap(),
+                &provider,
+                &mut inputs,
+            )
+            .unwrap();
+            inputs
+                .finish(asset, |id, limit| provider.read(id, limit))
+                .unwrap()
+                .value()
+                .clone()
+        };
+        let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+        let renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        let upload = |asset: &EditorAsset| {
+            let mut cache = ResidencyCache {
+                geometry_budget: 256 * 1024 * 1024,
+                ..ResidencyCache::default()
+            };
+            ModelGraphics::upload_on(&renderer, &device, &queue, asset, &mut cache).unwrap()
+        };
+        let textured = load("textured/project", "model.vmodel");
+        let graphics = upload(&textured);
+        assert!(graphics.whole_texture.is_some());
+        assert!(graphics.whole_parts.is_empty());
+        assert!(graphics.part_lods.is_empty());
+        assert!(graphics.geometry_residency_valid(&textured));
+        let obj = load("textured/project", "obj.vmodel");
+        let graphics = upload(&obj);
+        assert!(graphics.whole_texture.is_some());
+        assert!(graphics.geometry_residency_valid(&obj));
+        // Raw textured glTF keeps per-node grouped whole draws.
+        let raw = load("textured/project", "base.glb");
+        let graphics = upload(&raw);
+        assert!(graphics.whole_texture.is_none());
+        assert_eq!(graphics.whole_parts.len(), 1);
+        assert!(graphics.parts[&0].texture.is_some());
+        assert!(graphics.geometry_residency_valid(&raw));
+        // Per-part static certificates upload eagerly with all levels resident.
+        let parts = load("parts-lod/project", "model.vmodel");
+        let graphics = upload(&parts);
+        assert!(graphics.whole_texture.is_none());
+        assert!(graphics.whole_parts.is_empty());
+        assert_eq!(graphics.part_lods.len(), 2);
+        assert_eq!(graphics.part_lods[&1].bundle.level_count(), 2);
+        assert_eq!(graphics.part_lods[&2].bundle.level_count(), 2);
+        assert!(
+            graphics.part_lods[&1]
+                .bundle
+                .has_certified_geometric_errors()
+        );
+        assert!(graphics.geometry_residency_valid(&parts));
     }
 }
 
