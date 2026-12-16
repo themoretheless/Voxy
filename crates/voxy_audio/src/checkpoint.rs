@@ -24,6 +24,7 @@
 //! checkpoints preserve them only while the voice remains alive.
 use super::*;
 use crate::filters::max_filter_tail_frames;
+use crate::voice_filters::{HEAD_SHADOW_STATE_LIMIT, PINNA_STATE_LIMIT};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
