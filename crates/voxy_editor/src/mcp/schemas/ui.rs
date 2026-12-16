@@ -9,6 +9,10 @@ use voxy_gameplay::{
     UiTooltip, VideoPlayerElement,
 };
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one built-in catalog function lists UI, localization and video schemas"
+)]
 pub(super) fn entries() -> Vec<SchemaEntry> {
     let mut out = vec![
         entry(
@@ -65,6 +69,14 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
                 name: Some("Intro".into()),
             },
         ),
+    ];
+    out.extend(widget_entries());
+    out.extend(layout_and_text());
+    out
+}
+
+fn widget_entries() -> Vec<SchemaEntry> {
+    vec![
         entry(
             "game.ui-accessibility.v1",
             "ui",
@@ -137,9 +149,7 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
                 delay: 0.4,
             },
         ),
-    ];
-    out.extend(layout_and_text());
-    out
+    ]
 }
 
 fn layout_and_text() -> Vec<SchemaEntry> {
