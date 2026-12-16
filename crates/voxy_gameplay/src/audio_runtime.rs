@@ -47,6 +47,17 @@
 //! it). Mixer checkpoints persist
 //! per-voice ITD, per-ear delay history, head-shadow strength/far-ear/filter
 //! memory and an optional drain counter (legacy wires default to zero/empty).
+//! Per-source authored [`crate::AudioRange`] descriptors (`AudioSourceSnapshot::range`)
+//! travel as absolute clip seconds and are applied to the mixer voice: new or
+//! replaced voices start at the range start, descriptor changes update the live
+//! voice (`set_voice_range`), and equivalent frame bounds are a no-op. Ranges
+//! follow `AudioSource::looping` (wrap to range start or stop at range end with
+//! the normal bounded ITD tail), stay active across pause/resume and Doppler/
+//! spatial/cone updates, and are rejected at snapshot preflight if malformed or
+//! longer than the resolved clip duration. Seeks remain absolute clip time and
+//! clamp into the active range. Mixer checkpoints persist optional range frame
+//! bounds on each voice (legacy wires without them restore unrestricted voices);
+//! the next sync re-derives ranges from the scene snapshot.
 //! Elapsed-time synchronizations (`synchronize_at` / `synchronize_published_at`)
 //! additionally derive source and listener velocities from position deltas and
 //! apply acoustic Doppler to spatial source voices:
@@ -73,13 +84,14 @@
 //! post-preflight mixer errors may leave earlier apply steps applied without
 //! advancing the baseline.
 use crate::GameplayError;
+use crate::audio_scene::AudioRange;
 use crate::{
     AudioCone, AudioListenerSnapshot, AudioSource, PinnaCue, SceneAudioSnapshot,
     compute_doppler_pitch_shift,
 };
 use std::collections::{HashMap, HashSet};
 use voxy_audio::{
-    AudioError, Clip, MAX_INTERAURAL_DELAY_SECONDS, Mixer, ReverbSettings, VoiceId,
+    AudioError, Clip, MAX_INTERAURAL_DELAY_SECONDS, Mixer, ReverbSettings, VoiceId, VoiceRange,
     air_absorption_lowpass_cutoff_hz_at, directional_cone_gain, occlusion_muffle_cutoff_hz,
     spatial_gains,
 };
@@ -107,6 +119,14 @@ struct SourceVoice {
     doppler_pitch: f32,
     /// Derived world-space velocity in m/s; zero for the first/invalid/spawn sync.
     velocity: [f32; 3],
+    /// Applied playable clip sub-range in absolute clip seconds (`None` for
+    /// unrestricted legacy full-clip playback); re-applied from snapshots when
+    /// the authored `AudioRange` descriptor changes.
+    range: Option<VoiceRange>,
+    /// Frame count of the clip currently backing this source voice (`0` when no
+    /// voice is known, e.g. a restored stopped source); used for range
+    /// preflight validation without re-resolving the clip.
+    clip_frames: usize,
 }
 
 /// Upper bound for the spatial low-pass cutoff as a fraction of the mixer rate.
@@ -444,6 +464,9 @@ impl SceneAudioRuntime {
             {
                 return Err("invalid or duplicate scene audio source".into());
             }
+            if source.range.is_some_and(|range| !range.valid()) {
+                return Err("invalid scene audio range".into());
+            }
             let (gains, lowpass, cone_gain, itd, head_shadow, pinna) =
                 spatial_route(SpatialRouteInput {
                     listener: snapshot.listener,
@@ -492,6 +515,20 @@ impl SceneAudioRuntime {
             } else {
                 None
             };
+            let existing_frames = self
+                .sources
+                .get(&source.owner)
+                .map_or(0, |old| old.clip_frames);
+            let clip_frames = clip.as_ref().map_or(existing_frames, Clip::frame_count);
+            if let Some(range) = source.range
+                && clip_frames > 0
+                && range
+                    .to_voice_range()
+                    .frame_bounds(self.rate, clip_frames)
+                    .is_err()
+            {
+                return Err("scene audio range exceeds clip duration".into());
+            }
             prepared.push((
                 source,
                 gains,
@@ -530,9 +567,15 @@ impl SceneAudioRuntime {
                     self.stop_voice(old.voice)?;
                 }
                 let d = &source.descriptor;
-                let voice = self
-                    .mixer
-                    .play(clip, usize::from(d.bus), d.gain, d.looping)?;
+                let clip_frames = clip.frame_count();
+                let range = source.range.map(AudioRange::to_voice_range);
+                let voice = self.mixer.play_with_range(
+                    clip,
+                    usize::from(d.bus),
+                    d.gain,
+                    d.looping,
+                    range,
+                )?;
                 self.sources.insert(
                     source.owner,
                     SourceVoice {
@@ -549,6 +592,8 @@ impl SceneAudioRuntime {
                         base_pitch,
                         doppler_pitch: 1.0,
                         velocity: [0.0; 3],
+                        range,
+                        clip_frames,
                     },
                 );
             }
@@ -558,6 +603,7 @@ impl SceneAudioRuntime {
                 .ok_or("missing prepared audio source")?;
             entry.doppler_pitch = doppler_pitch;
             entry.velocity = source_velocity;
+            let desired_range = source.range.map(AudioRange::to_voice_range);
             if let Some(voice) = entry.voice {
                 match self.mixer.pause(
                     voice,
@@ -595,6 +641,13 @@ impl SceneAudioRuntime {
                         let send = source.reverb_send;
                         if self.mixer.reverb_send(voice) != Some(send) {
                             self.mixer.set_reverb_send(voice, send)?;
+                        }
+                        if entry.range != desired_range {
+                            match self.mixer.set_voice_range(voice, desired_range) {
+                                Err(AudioError::InvalidVoice) => entry.voice = None,
+                                Err(e) => return Err(e.into()),
+                                Ok(()) => entry.range = desired_range,
+                            }
                         }
                     }
                 }
@@ -832,6 +885,11 @@ impl SceneAudioRuntime {
     }
 
     /// Seeks one active source to a wall-clock time in seconds.
+    ///
+    /// Seeks use absolute clip time (never relative to an `AudioRange` start).
+    /// For a ranged source, targets before the range clamp to the range start
+    /// and targets at/after the range end clamp to the last frame of the range;
+    /// the returned time and [`Self::source_time`] stay absolute clip seconds.
     /// # Errors
     /// Rejects invalid times or mixer failures.
     pub fn seek_source(&mut self, owner: NodeId, seconds: f64) -> Result<bool, GameplayError> {
@@ -880,6 +938,17 @@ impl SceneAudioRuntime {
         self.sources
             .get(&owner)
             .map(|entry| (entry.descriptor.near, entry.descriptor.far))
+    }
+
+    /// Effective playable clip interval `(start_seconds, end_seconds)` in
+    /// absolute clip seconds for one active source, or `None` when the owner or
+    /// voice is absent. Unrestricted legacy sources report `(0, clip duration)`;
+    /// ranged sources report the mixer's frame-rounded range bounds.
+    #[must_use]
+    pub fn source_playback_range(&self, owner: NodeId) -> Option<(f32, f32)> {
+        let voice = self.sources.get(&owner)?.voice?;
+        let range = self.mixer.voice_range(voice)?;
+        Some((range.start_seconds, range.end_seconds))
     }
 
     /// Current combined air-absorption and occlusion-muffle low-pass cutoff of one
@@ -1215,6 +1284,7 @@ impl SceneAudioRuntime {
 mod tests {
     use super::*;
     use crate::BoxCollider;
+    use crate::audio_scene::AudioRange;
     use crate::{AudioCone, AudioListener, AudioReverb, AudioSource, extract_scene_audio};
     use glam::Vec3;
     use voxy_audio::{
@@ -5610,6 +5680,263 @@ mod tests {
             assert!(runtime.synchronize(&broken, |_| Ok(clip.clone())).is_err());
         }
         assert_eq!(runtime.source_occlusion(source), Some(1.0));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers ranged playback, pause/resume, scene re-sync range changes, validation and atomicity"
+    )]
+    fn audio_range_plays_subrange_pauses_resyncs_and_validates() {
+        let rate = 48_000_u32;
+        let frames: Vec<[f32; 2]> = (0..10)
+            .map(|i| {
+                let value = (i + 1) as f32 * 0.05;
+                [value, -value]
+            })
+            .collect();
+        let clip = Clip::new(rate, frames.clone()).unwrap();
+        let rate_seconds = 1.0 / rate as f32;
+        let range = |start: f32, end: f32| AudioRange {
+            start_seconds: start * rate_seconds,
+            end_seconds: end * rate_seconds,
+        };
+        let source_descriptor = |looping: bool| AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 1.0,
+            looping,
+            spatial: false,
+            near: 0.0,
+            far: 1.0,
+            reverb_send: 1.0,
+        };
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(owner, source_descriptor(false))
+            .unwrap();
+        scene.insert_component(owner, range(2.0, 5.0)).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(snapshot.sources[0].range, Some(range(2.0, 5.0)));
+        let mut runtime = SceneAudioRuntime::new(rate, 1, 1).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        let (start, end) = runtime.source_playback_range(owner).unwrap();
+        assert!((start - 2.0 * rate_seconds).abs() < 1e-9);
+        assert!((end - 5.0 * rate_seconds).abs() < 1e-9);
+        assert!((runtime.source_time(owner).unwrap() - 2.0 * rate_seconds).abs() < 1e-9);
+        // Non-looping ranged source plays only frames 2..5 and then releases.
+        let mut out = vec![[0.0; 2]; 6];
+        runtime.render(&mut out);
+        assert_eq!(out[0], frames[2]);
+        assert_eq!(out[1], frames[3]);
+        assert_eq!(out[2], frames[4]);
+        assert!(out[3..].iter().all(|frame| *frame == [0.0; 2]));
+        assert_eq!(runtime.source_time(owner), None);
+        // Legacy source without AudioRange keeps full-clip playback.
+        scene.remove_component::<AudioRange>(owner).unwrap();
+        let legacy_snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(legacy_snapshot.sources[0].range, None);
+        let mut legacy = SceneAudioRuntime::new(rate, 1, 1).unwrap();
+        legacy
+            .synchronize(&legacy_snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(legacy.source_time(owner), Some(0.0));
+        let mut full_out = vec![[0.0; 2]; 10];
+        legacy.render(&mut full_out);
+        assert_eq!(full_out[0], frames[0]);
+        assert_eq!(full_out[9], frames[9]);
+        // Looping ranged source preserves range across pause/resume and live
+        // scene re-sync applies changed range descriptors.
+        let mut loop_scene = SceneGraph::new(2);
+        let loop_owner = loop_scene.spawn(None, Transform::default()).unwrap();
+        loop_scene
+            .insert_component(loop_owner, source_descriptor(true))
+            .unwrap();
+        loop_scene
+            .insert_component(loop_owner, range(1.0, 4.0))
+            .unwrap();
+        let mut loop_runtime = SceneAudioRuntime::new(rate, 1, 1).unwrap();
+        loop_runtime
+            .synchronize(&extract_scene_audio(&loop_scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let mut one = [[0.0; 2]; 1];
+        loop_runtime.render(&mut one);
+        assert_eq!(one[0], frames[1]);
+        assert!(loop_runtime.set_source_paused(loop_owner, true).unwrap());
+        let mut paused = [[1.0; 2]; 2];
+        loop_runtime.render(&mut paused);
+        assert_eq!(paused, [[0.0; 2]; 2]);
+        assert!((loop_runtime.source_time(loop_owner).unwrap() - 2.0 * rate_seconds).abs() < 1e-9);
+        assert!(loop_runtime.set_source_paused(loop_owner, false).unwrap());
+        loop_runtime.render(&mut one);
+        assert_eq!(one[0], frames[2]);
+        assert!((loop_runtime.source_time(loop_owner).unwrap() - 3.0 * rate_seconds).abs() < 1e-9);
+        // Range change relocates an out-of-range cursor to the new range start.
+        loop_scene
+            .insert_component(loop_owner, range(5.0, 8.0))
+            .unwrap();
+        loop_runtime
+            .synchronize(&extract_scene_audio(&loop_scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert!((loop_runtime.source_time(loop_owner).unwrap() - 5.0 * rate_seconds).abs() < 1e-9);
+        let mut changed = vec![[0.0; 2]; 3];
+        loop_runtime.render(&mut changed);
+        assert_eq!(&changed[..], &[frames[5], frames[6], frames[7]]);
+        assert!((loop_runtime.source_time(loop_owner).unwrap() - 5.0 * rate_seconds).abs() < 1e-9);
+        // Range change containing the cursor preserves the cursor without restart.
+        loop_scene
+            .insert_component(loop_owner, range(2.0, 9.0))
+            .unwrap();
+        loop_runtime
+            .synchronize(&extract_scene_audio(&loop_scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert!((loop_runtime.source_time(loop_owner).unwrap() - 5.0 * rate_seconds).abs() < 1e-9);
+        loop_runtime.render(&mut one);
+        assert_eq!(one[0], frames[5]);
+        // Invalid snapshot range descriptors/out-of-clip ranges fail preflight
+        // without mutating the current voice/range.
+        let snapshot = extract_scene_audio(&loop_scene, 1).unwrap();
+        let time_before = loop_runtime.source_time(loop_owner);
+        let range_before = loop_runtime.source_playback_range(loop_owner);
+        for bad in [
+            AudioRange {
+                start_seconds: 0.0,
+                end_seconds: 10.0,
+            },
+            AudioRange {
+                start_seconds: f32::NAN,
+                end_seconds: 0.5,
+            },
+            AudioRange {
+                start_seconds: 0.7,
+                end_seconds: 0.2,
+            },
+        ] {
+            let mut broken = snapshot.clone();
+            broken.sources[0].range = Some(bad);
+            assert!(
+                loop_runtime
+                    .synchronize(&broken, |_| Ok(clip.clone()))
+                    .is_err()
+            );
+        }
+        assert_eq!(loop_runtime.source_time(loop_owner), time_before);
+        assert_eq!(loop_runtime.source_playback_range(loop_owner), range_before);
+    }
+
+    #[test]
+    fn audio_range_with_spatial_cone_and_doppler_keeps_playback_in_range() {
+        let rate = 48_000_u32;
+        let clip = Clip::new(rate, vec![[0.25, 0.25]; 8]).unwrap();
+        let rate_seconds = 1.0 / rate as f32;
+        let mut scene = SceneGraph::new(3);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(-2.0, 0.0, -2.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: true,
+                    near: 1.0,
+                    far: 20.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioCone {
+                    inner_cone_degrees: 30.0,
+                    outer_cone_degrees: 120.0,
+                    outer_gain: 0.25,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioRange {
+                    start_seconds: 2.0 * rate_seconds,
+                    end_seconds: 5.0 * rate_seconds,
+                },
+            )
+            .unwrap();
+        let mut runtime = SceneAudioRuntime::new(rate, 1, 1).unwrap();
+        runtime
+            .synchronize_at(&extract_scene_audio(&scene, 1).unwrap(), 1.0 / 60.0, |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert!((runtime.source_time(owner).unwrap() - 2.0 * rate_seconds).abs() < 1e-9);
+        let mut out = vec![[0.0; 2]; 7];
+        runtime.render(&mut out);
+        assert!(out.iter().flatten().any(|sample| sample.abs() > 1e-6));
+        let time = runtime.source_time(owner).unwrap();
+        assert!(time >= 2.0 * rate_seconds && time < 5.0 * rate_seconds);
+        // Move the source to exercise Doppler + spatial/cone recompute; the
+        // range stays active and the cursor keeps wrapping inside it.
+        scene
+            .set_local(
+                owner,
+                Transform {
+                    translation: Vec3::new(-1.0, 0.0, -2.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        runtime
+            .synchronize_at(
+                &extract_scene_audio(&scene, 1).unwrap(),
+                1.0 / 120.0,
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        assert!(runtime.source_cone_gain(owner).is_some());
+        assert!(runtime.source_pitch(owner).is_some());
+        runtime.render(&mut out);
+        let time = runtime.source_time(owner).unwrap();
+        assert!(time >= 2.0 * rate_seconds && time < 5.0 * rate_seconds);
+        assert!(runtime.set_source_pitch(owner, 2.0).unwrap());
+        runtime.render(&mut out);
+        let time = runtime.source_time(owner).unwrap();
+        assert!(time >= 2.0 * rate_seconds && time < 5.0 * rate_seconds);
+        // Seeking is absolute clip time and clamps into the active range.
+        assert!(runtime.seek_source(owner, 0.0).unwrap());
+        assert!((runtime.source_time(owner).unwrap() - 2.0 * rate_seconds).abs() < 1e-9);
+        assert!(runtime.seek_source(owner, 1.0).unwrap());
+        let time = runtime.source_time(owner).unwrap();
+        assert!(time >= 2.0 * rate_seconds && time < 5.0 * rate_seconds);
+        assert!(runtime.set_source_spatial(owner, false).unwrap());
+        runtime.render(&mut out);
+        let time = runtime.source_time(owner).unwrap();
+        assert!(time >= 2.0 * rate_seconds && time < 5.0 * rate_seconds);
     }
 }
 

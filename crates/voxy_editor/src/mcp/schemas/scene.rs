@@ -2,11 +2,15 @@ use super::{SchemaEntry, entry};
 use crate::ModelAnimationGraph;
 use voxy_animation::{StateDocument, StateMachineDocument};
 use voxy_gameplay::{
-    ActiveCamera, Decal3D, NavLinkElement, ParticleEmitter3D, SceneGroup, SceneStreamViewer,
-    SceneStreamZone, SceneSwitch, SecondaryCamera, Sprite2D, SpriteAnimation2D, SpriteFrame2D,
-    Tile2D, TileMap2D, TriggerDecal3D, VoxelCell, VoxelEdit,
+    ActiveCamera, Decal3D, NavBoundsElement, NavGroupElement, NavLinkElement, ParticleEmitter3D,
+    SceneGroup, SceneStreamViewer, SceneStreamZone, SceneSwitch, SecondaryCamera, Sprite2D,
+    SpriteAnimation2D, SpriteFrame2D, Tile2D, TileMap2D, TriggerDecal3D, VoxelCell, VoxelEdit,
 };
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one built-in catalog function lists scene, navigation, effects and sprite schemas"
+)]
 pub(super) fn entries() -> Vec<SchemaEntry> {
     let graph = ModelAnimationGraph::new(StateMachineDocument {
         entry: Some(0),
@@ -94,6 +98,27 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
                 to: [1., 0., 0.],
                 cost: 1.,
                 bidirectional: true,
+            },
+        ),
+        entry(
+            "game.nav-group.v1",
+            "navigation",
+            "Named navigation agent profile overriding NPC destination headroom, step, slope and radius.",
+            &NavGroupElement {
+                name: "default".into(),
+                height: 1.8,
+                max_climb_height: 0.35,
+                max_slope_degrees: 45.0,
+                radius: 0.4,
+            },
+        ),
+        entry(
+            "game.nav-bounds.v1",
+            "navigation",
+            "World-space axis-aligned bounds limiting polygon navmesh geometry/queries and grid endpoints.",
+            &NavBoundsElement {
+                min: [-4.0, -1.0, -4.0],
+                max: [4.0, 3.0, 4.0],
             },
         ),
     ];

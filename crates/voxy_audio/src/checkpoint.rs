@@ -7,6 +7,9 @@
 //! cutoff/per-ear memory (legacy missing both restores the exact bypass) and an
 //! optional bounded drain-tail counter travel with the voice, so restored audio
 //! continues bit-identically until the next scene synchronize.
+//! Optional playable sub-range frame bounds (`range_start_frame`,
+//! `range_end_frame`) travel with the voice; legacy/normal voices without a
+//! range carry `None` for both and restore as unrestricted full-clip voices.
 //! The bounded drain counter covers ITD delay taps only (`ceil(d)`, extended to
 //! `max(remaining, ceil(new d))` by retunes during drain); far-ear head-shadow
 //! and pinna IIR residue are processed during those frames and truncated at
@@ -176,6 +179,15 @@ pub struct VoiceCheckpoint {
     pub looping: bool,
     pub paused: bool,
     pub lowpass: Option<LowPassCheckpoint>,
+    /// First playable frame of an optional sub-range; `None` (with
+    /// `range_end_frame == None`) is unrestricted full-clip playback and the
+    /// legacy wire shape. Both fields must be present together with
+    /// `start < end <= clip length`; a ranged one-shot drains its ITD tail at
+    /// `cursor == range_end_frame`, and active cursors stay in
+    /// `range_start_frame..range_end_frame`.
+    pub range_start_frame: Option<usize>,
+    /// Exclusive end frame of an optional sub-range; see `range_start_frame`.
+    pub range_end_frame: Option<usize>,
 }
 /// Validates a voice's cursor/tail-frame invariant plus ITD range and delay
 /// memory, returning `(itd, delay, tail_remaining)` for voice restoration. The
@@ -185,14 +197,19 @@ fn prepare_voice_itd(
     rate: u32,
     cursor: usize,
     clip_len: usize,
+    play_start: usize,
+    play_end: usize,
     looping: bool,
     saved: &VoiceCheckpoint,
 ) -> Result<(f32, Option<ItdDelay>, usize), AudioError> {
     let tail_frames = saved.tail_frames;
-    if cursor > clip_len
-        || (cursor == clip_len && tail_frames == 0)
+    if play_start >= play_end
+        || play_end > clip_len
+        || cursor < play_start
+        || cursor > play_end
+        || (cursor == play_end && tail_frames == 0)
         || tail_frames as usize > itd_max_delay_samples(rate)
-        || (tail_frames > 0 && (cursor != clip_len || looping))
+        || (tail_frames > 0 && (cursor != play_end || looping))
     {
         return Err(AudioError::InvalidFormat);
     }
@@ -414,6 +431,8 @@ impl Mixer {
                         cutoff_hz: lowpass.cutoff_hz.to_bits(),
                         state: lowpass.state.map(|channel| channel.map(f64::to_bits)),
                     }),
+                    range_start_frame: v.range.map(|range| range.start),
+                    range_end_frame: v.range.map(|range| range.end),
                 })
             } else {
                 None
@@ -542,8 +561,24 @@ impl MixerCheckpoint {
                 {
                     return Err(AudioError::InvalidFormat);
                 }
-                let (itd, itd_delay, tail_remaining) =
-                    prepare_voice_itd(self.rate, v.cursor, clip.frames.len(), v.looping, v)?;
+                let range = match (v.range_start_frame, v.range_end_frame) {
+                    (None, None) => None,
+                    (Some(start), Some(end)) if start < end && end <= clip.frames.len() => {
+                        Some(SampleRange { start, end })
+                    }
+                    _ => return Err(AudioError::InvalidFormat),
+                };
+                let (play_start, play_end) =
+                    range.map_or((0, clip.frames.len()), |range| (range.start, range.end));
+                let (itd, itd_delay, tail_remaining) = prepare_voice_itd(
+                    self.rate,
+                    v.cursor,
+                    clip.frames.len(),
+                    play_start,
+                    play_end,
+                    v.looping,
+                    v,
+                )?;
                 let (head_shadow, head_shadow_filter) =
                     prepare_voice_head_shadow(self.rate, itd, v)?;
                 let (pinna, pinna_notch) = prepare_voice_pinna(self.rate, v)?;
@@ -559,6 +594,7 @@ impl MixerCheckpoint {
                     },
                     clip,
                     cursor: v.cursor,
+                    range,
                     fraction,
                     speed,
                     reverb_send,
@@ -1757,5 +1793,171 @@ mod tests {
         assert_eq!(reverb.state, "");
         let restored = saved.prepare(|_| Some(clip.clone()), 2, 1).unwrap();
         assert_eq!(restored.reverb(), Some(settings));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers ranged continuation, legacy absence, drain tail and tampered range fields"
+    )]
+    fn voice_range_checkpoint_continuation_legacy_and_tamper() {
+        let rate = 48_000_u32;
+        let frames: Vec<[f32; 2]> = (0..480)
+            .map(|i| {
+                let value = (i as f32 * 0.19).sin() * 0.5;
+                [value, -value]
+            })
+            .collect();
+        let clip = Clip::new(rate, frames).unwrap();
+        let rate_seconds = 1.0 / rate as f32;
+        let range = VoiceRange {
+            start_seconds: 48.0 * rate_seconds,
+            end_seconds: 120.0 * rate_seconds,
+        };
+        let itd =
+            woodworth_itd_seconds(std::f32::consts::FRAC_PI_2, WOODWORTH_HEAD_RADIUS_M, 343.0);
+        let configure = |mixer: &mut Mixer, id: VoiceId| {
+            mixer.set_voice_lowpass(id, Some(1_500.0)).unwrap();
+            mixer.set_voice_itd(id, itd).unwrap();
+            mixer.set_voice_head_shadow(id, 0.5).unwrap();
+            mixer.set_voice_pinna(id, Some(6_000.0)).unwrap();
+            mixer.set_voice_pinna_notch(id, 0.3).unwrap();
+        };
+        let bits = |frames: &[[f32; 2]]| -> Vec<u32> {
+            frames
+                .iter()
+                .flatten()
+                .map(|sample| sample.to_bits())
+                .collect()
+        };
+        let mut original = Mixer::new(rate, 1, 1).unwrap();
+        let id = original
+            .play_with_range(clip.clone(), 0, 1.0, true, Some(range))
+            .unwrap();
+        configure(&mut original, id);
+        original.render(&mut [[0.0; 2]; 7]);
+        let saved = original.checkpoint(|_| Some("pcm".into())).unwrap();
+        let voice = saved.voices[0].as_ref().unwrap();
+        assert_eq!(voice.range_start_frame, Some(48));
+        assert_eq!(voice.range_end_frame, Some(120));
+        let serial = original.voice_checkpoint_key(id).unwrap();
+        let mut restored = saved.clone().prepare(|_| Some(clip.clone()), 4, 2).unwrap();
+        let restored_id = restored.restored_voice(serial).unwrap();
+        let original_range = original.voice_range(id).unwrap();
+        let restored_range = restored.voice_range(restored_id).unwrap();
+        assert!((original_range.start_seconds - restored_range.start_seconds).abs() < 1e-9);
+        assert!((original_range.end_seconds - restored_range.end_seconds).abs() < 1e-9);
+        assert_eq!(original.voice_time(id), restored.voice_time(restored_id));
+        for block in 0..60 {
+            let mut a = vec![[0.0; 2]; [1, 7, 0, 11][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(bits(&a), bits(&b), "ranged block {block}");
+            assert_eq!(
+                original.checkpoint(|_| Some("pcm".into())).unwrap(),
+                restored.checkpoint(|_| Some("pcm".into())).unwrap()
+            );
+        }
+        // Legacy/unrestricted checkpoints carry no range fields and restore the
+        // exact full-clip voice continuation.
+        let mut plain = Mixer::new(rate, 1, 1).unwrap();
+        let plain_id = plain.play(clip.clone(), 0, 1.0, true).unwrap();
+        configure(&mut plain, plain_id);
+        plain.render(&mut [[0.0; 2]; 7]);
+        let plain_saved = plain.checkpoint(|_| Some("pcm".into())).unwrap();
+        let plain_voice = plain_saved.voices[0].as_ref().unwrap();
+        assert_eq!(plain_voice.range_start_frame, None);
+        assert_eq!(plain_voice.range_end_frame, None);
+        let plain_serial = plain.voice_checkpoint_key(plain_id).unwrap();
+        let mut plain_restored = plain_saved.prepare(|_| Some(clip.clone()), 4, 2).unwrap();
+        let plain_restored_id = plain_restored.restored_voice(plain_serial).unwrap();
+        assert_eq!(
+            plain.voice_time(plain_id),
+            plain_restored.voice_time(plain_restored_id)
+        );
+        for block in 0..40 {
+            let mut a = vec![[0.0; 2]; [1, 5, 13][block % 3]];
+            let mut b = a.clone();
+            plain.render(&mut a);
+            plain_restored.render(&mut b);
+            assert_eq!(bits(&a), bits(&b), "legacy block {block}");
+            assert_eq!(
+                plain.checkpoint(|_| Some("pcm".into())).unwrap(),
+                plain_restored.checkpoint(|_| Some("pcm".into())).unwrap()
+            );
+        }
+        // Tampered range fields are rejected before a mixer is returned.
+        let tamper = |mutate: &dyn Fn(&mut VoiceCheckpoint)| {
+            let mut bad = saved.clone();
+            mutate(bad.voices[0].as_mut().unwrap());
+            assert!(bad.prepare(|_| Some(clip.clone()), 4, 2).is_err());
+        };
+        tamper(&|v| v.range_start_frame = None);
+        tamper(&|v| v.range_end_frame = None);
+        tamper(&|v| {
+            v.range_start_frame = Some(120);
+            v.range_end_frame = Some(48);
+        });
+        tamper(&|v| {
+            v.range_start_frame = Some(0);
+            v.range_end_frame = Some(481);
+        });
+        tamper(&|v| {
+            v.range_start_frame = Some(480);
+            v.range_end_frame = Some(480);
+        });
+        tamper(&|v| v.cursor = 47);
+        tamper(&|v| v.cursor = 120);
+        tamper(&|v| v.cursor = 121);
+        // A ranged one-shot mid-ITD-drain checkpoints at the range end and
+        // continues its delayed tail bit-exactly; tail/range mismatches reject.
+        let click_frames: Vec<[f32; 2]> = (0..8)
+            .map(|i| {
+                let value = 0.1 + i as f32 * 0.05;
+                [value, -value]
+            })
+            .collect();
+        let click = Clip::new(rate, click_frames).unwrap();
+        let short = VoiceRange {
+            start_seconds: 2.0 * rate_seconds,
+            end_seconds: 4.0 * rate_seconds,
+        };
+        let mut drain = Mixer::new(rate, 1, 1).unwrap();
+        let drain_id = drain
+            .play_with_range(click.clone(), 0, 1.0, false, Some(short))
+            .unwrap();
+        drain.set_voice_itd(drain_id, rate_seconds).unwrap();
+        let mut first = vec![[0.0; 2]; 2];
+        drain.render(&mut first);
+        let drain_saved = drain.checkpoint(|_| Some("pcm".into())).unwrap();
+        let drain_voice = drain_saved.voices[0].as_ref().unwrap();
+        assert_eq!(drain_voice.cursor, 4);
+        assert_eq!(drain_voice.tail_frames, 1);
+        assert_eq!(drain_voice.range_start_frame, Some(2));
+        assert_eq!(drain_voice.range_end_frame, Some(4));
+        let drain_serial = drain.voice_checkpoint_key(drain_id).unwrap();
+        let mut drain_restored = drain_saved
+            .clone()
+            .prepare(|_| Some(click.clone()), 4, 2)
+            .unwrap();
+        let drain_restored_id = drain_restored.restored_voice(drain_serial).unwrap();
+        let mut a = vec![[0.0; 2]; 16];
+        let mut b = a.clone();
+        drain.render(&mut a);
+        drain_restored.render(&mut b);
+        assert_eq!(bits(&a), bits(&b));
+        assert_ne!(a[0], [0.0; 2]);
+        assert_eq!(drain.voice_time(drain_id), None);
+        assert_eq!(drain_restored.voice_time(drain_restored_id), None);
+        let drain_tamper = |mutate: &dyn Fn(&mut VoiceCheckpoint)| {
+            let mut bad = drain_saved.clone();
+            mutate(bad.voices[0].as_mut().unwrap());
+            assert!(bad.prepare(|_| Some(click.clone()), 4, 2).is_err());
+        };
+        drain_tamper(&|v| v.range_end_frame = Some(5));
+        drain_tamper(&|v| v.range_start_frame = None);
+        drain_tamper(&|v| v.cursor = 3);
+        drain_tamper(&|v| v.looping = true);
     }
 }

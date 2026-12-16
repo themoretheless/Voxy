@@ -2196,6 +2196,7 @@ fn configure_npc_navigation_scene(
                 max_step_height: 0.02,
                 max_slope_tan: 0.6,
                 min_clearance: 0.2,
+                group: None,
                 goal: [0.5, 0.],
             },
         )?;

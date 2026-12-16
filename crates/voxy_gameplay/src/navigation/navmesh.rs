@@ -3,9 +3,9 @@
 //! Polygon vertices, link midpoints and destinations are authored in world space.
 //! Polygon nodes and link endpoints are identified by durable `ObjectId` values;
 //! hosts translate those identities to runtime [`NodeId`] handles when building.
-use super::SceneNavigationError;
+use super::{SceneNavigationError, bounds};
 use std::collections::{BTreeMap, BTreeSet};
-use voxy_navigation::navmesh::{NavMesh, NavMeshLink, NavPath, NavPolygon};
+use voxy_navigation::navmesh::{NavBounds, NavMesh, NavMeshLink, NavPath, NavPolygon};
 use voxy_scene::{NodeId, ObjectId, SceneGraph};
 
 /// Shared coordinate bound with the route and character solver (`+-1e6`).
@@ -78,11 +78,18 @@ impl NpcNavMeshDestination {
 /// nodes are excluded. Active link endpoint identities are resolved through the
 /// host-supplied closure, and every endpoint must reference an active polygon
 /// node. Building validates all descriptors and links before publishing a mesh.
+///
+/// When the scene has an active [`NavBoundsElement`](super::NavBoundsElement),
+/// active convex polygons are clipped to its world-space AABB (polygons outside
+/// or degenerate after clipping are omitted), links must reference kept polygons
+/// and have midpoints inside bounds, active navmesh destinations must be inside
+/// bounds, and queries reject endpoints outside bounds.
 #[derive(Debug)]
 pub struct SceneNavMesh {
     mesh: NavMesh,
     polygon_count: usize,
     link_count: usize,
+    bounds: Option<NavBounds>,
 }
 
 impl SceneNavMesh {
@@ -111,32 +118,59 @@ impl SceneNavMesh {
         resolve: impl Fn(&ObjectId) -> Option<NodeId>,
     ) -> Result<Self, SceneNavigationError> {
         validate_descriptors(scene)?;
+        let active_bounds = bounds::active(scene)?;
+        if let Some(active) = &active_bounds {
+            for (_, destination) in scene.active_components::<NpcNavMeshDestination>() {
+                if !active.contains(destination.goal) {
+                    return Err(SceneNavigationError::OutOfBoundsNavDestination);
+                }
+            }
+        }
         let mut polygon_index = BTreeMap::new();
+        let mut clipped_out = BTreeSet::new();
         let mut polygons = Vec::new();
         for (node, polygon) in scene.active_components::<NavPolygonElement>() {
+            let vertices = if let Some(active) = &active_bounds {
+                match bounds::clip_polygon(&polygon.vertices, active)? {
+                    Some(vertices) => vertices,
+                    None => {
+                        clipped_out.insert(node);
+                        continue;
+                    }
+                }
+            } else {
+                polygon.vertices.clone()
+            };
             polygon_index.insert(node, polygons.len());
-            polygons.push(NavPolygon {
-                vertices: polygon.vertices.clone(),
-            });
+            polygons.push(NavPolygon { vertices });
         }
         let mut seen_pairs = BTreeSet::new();
         let mut resolved_links = Vec::new();
         for (_, link) in scene.active_components::<NavMeshLinkElement>() {
             let from = resolve(&link.from).ok_or(SceneNavigationError::MissingNavMeshLinkTarget)?;
             let to = resolve(&link.to).ok_or(SceneNavigationError::MissingNavMeshLinkTarget)?;
-            let from = polygon_index
-                .get(&from)
-                .copied()
-                .ok_or_else(|| unresolved_target(scene, from))?;
-            let to = polygon_index
-                .get(&to)
-                .copied()
-                .ok_or_else(|| unresolved_target(scene, to))?;
+            let resolve_polygon = |node: NodeId| {
+                polygon_index.get(&node).copied().ok_or_else(|| {
+                    if clipped_out.contains(&node) {
+                        SceneNavigationError::OutOfBoundsNavMeshLinkTarget
+                    } else {
+                        unresolved_target(scene, node)
+                    }
+                })
+            };
+            let from = resolve_polygon(from)?;
+            let to = resolve_polygon(to)?;
             if from == to {
                 return Err(SceneNavigationError::AuthoredNavMeshLink);
             }
             if !seen_pairs.insert((from.min(to), from.max(to))) {
                 return Err(SceneNavigationError::DuplicateNavMeshLink);
+            }
+            if active_bounds
+                .as_ref()
+                .is_some_and(|active| !active.contains(link.midpoint))
+            {
+                return Err(SceneNavigationError::OutOfBoundsNavMeshLinkMidpoint);
             }
             resolved_links.push((from, to, link));
         }
@@ -154,6 +188,7 @@ impl SceneNavMesh {
             polygon_count: mesh.polygon_count(),
             link_count: mesh.link_count(),
             mesh,
+            bounds: active_bounds,
         })
     }
 
@@ -169,6 +204,12 @@ impl SceneNavMesh {
         self.link_count
     }
 
+    /// Active world-space bounds constraining this mesh, if authored.
+    #[must_use]
+    pub fn bounds(&self) -> Option<NavBounds> {
+        self.bounds
+    }
+
     /// Finds a path of world-space waypoints between two mesh points.
     ///
     /// `max_expanded` is capped at [`Self::MAX_EXPANDED`]. Returned points are
@@ -181,6 +222,15 @@ impl SceneNavMesh {
         goal: [f32; 3],
         max_expanded: usize,
     ) -> Result<NavPath, voxy_navigation::NavigationError> {
+        let finite = |point: [f32; 3]| point.iter().all(|value| value.is_finite());
+        if finite(start)
+            && finite(goal)
+            && self
+                .bounds
+                .is_some_and(|bounds| !bounds.contains(start) || !bounds.contains(goal))
+        {
+            return Err(voxy_navigation::NavigationError::BlockedEndpoint);
+        }
         self.mesh
             .find_path(start, goal, max_expanded.min(Self::MAX_EXPANDED))
     }
@@ -205,6 +255,7 @@ impl SceneNavMesh {
 
 /// Validates every authored navmesh descriptor, including inactive nodes.
 pub(super) fn validate_descriptors(scene: &SceneGraph) -> Result<(), SceneNavigationError> {
+    super::validate_navigation_metadata(scene)?;
     if scene
         .components::<NavPolygonElement>()
         .any(|(_, polygon)| !polygon.valid())

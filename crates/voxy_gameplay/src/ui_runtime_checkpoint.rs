@@ -27,6 +27,8 @@ struct Element {
     owner: ObjectId,
     descriptor: crate::UiElement,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    image: Option<crate::ui_scene::UiImage>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     control: Option<crate::UiControl>,
     #[serde(default, skip_serializing_if = "is_zero_bits")]
     value: u32,
@@ -110,6 +112,7 @@ impl SceneUiRuntime {
                 id: id.0,
                 owner,
                 descriptor: element.descriptor.clone(),
+                image: element.image.clone(),
                 control: control.map(|binding| binding.descriptor),
                 value: value.map_or(0, |state| state.value.to_bits()),
                 checked: value.is_some_and(|state| state.checked),
@@ -349,9 +352,13 @@ impl SceneUiCheckpoint {
             if layout.scroll.is_some_and(|scroll| !scroll.valid()) {
                 return Err("invalid UI checkpoint scroll".into());
             }
+            if saved.image.as_ref().is_some_and(|image| !image.valid()) {
+                return Err("invalid UI checkpoint image".into());
+            }
             elements.push(crate::UiElementSnapshot {
                 owner,
                 descriptor: saved.descriptor.clone(),
+                image: saved.image.clone(),
                 control: saved.control,
                 control_state: saved
                     .control
@@ -421,6 +428,7 @@ impl SceneUiSnapshot {
                         .ok_or("UI snapshot identity overflow")?,
                     owner: identify(element.owner).ok_or("unidentified accepted UI owner")?,
                     descriptor: element.descriptor.clone(),
+                    image: element.image.clone(),
                     control: element.control,
                     value: element
                         .control_state

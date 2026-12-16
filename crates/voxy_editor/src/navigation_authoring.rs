@@ -18,6 +18,7 @@ pub(crate) fn field_label(path: &str) -> &str {
         "/max_step_height" => "Max step (m)",
         "/max_slope_tan" => "Max slope tangent",
         "/min_clearance" => "Headroom (m)",
+        "/group" => "Group",
         _ => path,
     }
 }
@@ -30,6 +31,8 @@ pub(crate) fn schema_field_label<'a>(schema: &str, path: &'a str) -> Option<&'a 
         "game.nav-polygon.v1" => nav_polygon_field_label(path),
         "game.nav-mesh-link.v1" => nav_mesh_link_field_label(path),
         "game.npc-nav-mesh-destination.v1" => nav_destination_field_label(path),
+        "game.nav-group.v1" => nav_group_field_label(path),
+        "game.nav-bounds.v1" => nav_bounds_field_label(path),
         _ => None,
     }
 }
@@ -67,6 +70,29 @@ fn nav_destination_field_label(path: &str) -> Option<&'static str> {
         "/goal/0" => "Goal X",
         "/goal/1" => "Goal Y",
         "/goal/2" => "Goal Z",
+        _ => return None,
+    })
+}
+
+fn nav_group_field_label(path: &str) -> Option<&'static str> {
+    Some(match path {
+        "/name" => "Group name",
+        "/height" => "Agent height (m)",
+        "/max_climb_height" => "Max climb (m)",
+        "/max_slope_degrees" => "Max slope (degrees)",
+        "/radius" => "Agent radius (m)",
+        _ => return None,
+    })
+}
+
+fn nav_bounds_field_label(path: &str) -> Option<&'static str> {
+    Some(match path {
+        "/min/0" => "Bounds min X",
+        "/min/1" => "Bounds min Y",
+        "/min/2" => "Bounds min Z",
+        "/max/0" => "Bounds max X",
+        "/max/1" => "Bounds max Y",
+        "/max/2" => "Bounds max Z",
         _ => return None,
     })
 }
@@ -111,6 +137,7 @@ impl App {
                 max_slope_tan: 0.6,
                 min_clearance: 2. * half_y,
                 goal: [position.x, position.z],
+                group: None,
             };
             object
                 .components

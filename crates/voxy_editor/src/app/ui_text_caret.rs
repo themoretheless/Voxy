@@ -64,6 +64,7 @@ pub(super) fn append(
                     action: None,
                     text: None,
                 },
+                image: None,
                 control: None,
                 control_state: None,
                 accessibility: None,

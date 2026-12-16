@@ -1,6 +1,7 @@
 use super::*;
 use crate::navigation::{
-    NpcDestination, NpcRoute, prepare_npc_routes, prepare_npc_routes_with_resolver,
+    NavBoundsElement, NpcDestination, NpcRoute, prepare_npc_routes,
+    prepare_npc_routes_with_resolver,
 };
 use crate::{BoxCollider, CharacterBody, PhysicsError, SupportQueryBudget};
 use glam::{DVec3, Vec3};
@@ -123,6 +124,15 @@ fn add_character(fixture: &mut Fixture, id: &str, translation: [f32; 3]) -> Node
 fn route_waypoints(route: &NpcRoute) -> Vec<[f64; 3]> {
     let value = serde_json::to_value(route).unwrap();
     serde_json::from_value(value["waypoints"].clone()).unwrap()
+}
+
+fn add_bounds(fixture: &mut Fixture, id: &str, min: [f32; 3], max: [f32; 3]) -> NodeId {
+    let node = fixture.spawn(id, [0.0; 3]);
+    fixture
+        .scene
+        .insert_component(node, NavBoundsElement { min, max })
+        .unwrap();
+    node
 }
 
 #[test]
@@ -710,6 +720,7 @@ fn prepare_routes_enforces_owner_contracts_conflicts_and_grid_compatibility() {
         max_slope_tan: 1.0,
         min_clearance: 0.4,
         goal: [0.25, 0.25],
+        group: None,
     };
     fixture
         .scene
@@ -739,4 +750,246 @@ fn prepare_routes_enforces_owner_contracts_conflicts_and_grid_compatibility() {
     assert_eq!(routes.len(), 1);
     assert_eq!(routes[0].0, owner);
     assert_eq!(routes[0].1.goal(), DVec3::new(0.25, 0.0, 0.25));
+}
+
+#[test]
+fn bounds_clip_polygons_preserve_portals_and_constrain_queries() {
+    let mut fixture = Fixture::new(16);
+    add_polygon(&mut fixture, "polygon-a", 0.0, 1.0, 0.0, 1.0, 0.0);
+    add_polygon(&mut fixture, "polygon-b", 1.0, 2.0, 0.0, 1.0, 0.0);
+    add_polygon(&mut fixture, "polygon-outside", 5.0, 6.0, 0.0, 1.0, 0.0);
+    add_bounds(
+        &mut fixture,
+        "bounds",
+        [0.25, -0.5, 0.25],
+        [1.75, 0.5, 0.75],
+    );
+    let mesh = fixture.build().unwrap();
+    assert_eq!(mesh.polygon_count(), 2);
+    assert_eq!(
+        mesh.bounds().map(|bounds| (bounds.min, bounds.max)),
+        Some(([0.25, -0.5, 0.25], [1.75, 0.5, 0.75]))
+    );
+    let path = mesh
+        .find_path([0.5, 0.0, 0.5], [1.5, 0.0, 0.5], 16)
+        .unwrap();
+    assert_eq!(path.polygons, vec![0, 1]);
+    assert_eq!(
+        path.points,
+        vec![[0.5, 0.0, 0.5], [1.0, 0.0, 0.5], [1.5, 0.0, 0.5]]
+    );
+    for point in &path.points {
+        assert!(mesh.bounds().unwrap().contains(*point));
+    }
+    // Boundary endpoints are inside the bounds.
+    assert!(
+        mesh.find_path([0.25, 0.0, 0.25], [1.75, 0.0, 0.75], 16)
+            .is_ok()
+    );
+    // Points inside the clipped-away parts of the authored polygons are rejected.
+    assert_eq!(
+        mesh.find_path([0.9, 0.0, 0.5], [1.5, 0.0, 0.9], 16),
+        Err(NavigationError::BlockedEndpoint)
+    );
+    assert_eq!(
+        mesh.find_path([0.2, 0.0, 0.5], [1.5, 0.0, 0.5], 16),
+        Err(NavigationError::BlockedEndpoint)
+    );
+    assert_eq!(
+        mesh.find_path([0.5, 1.0, 0.5], [1.5, 0.0, 0.5], 16),
+        Err(NavigationError::BlockedEndpoint)
+    );
+}
+
+#[test]
+fn bounds_include_boundary_geometry_and_empty_active_geometry_is_rejected() {
+    let mut boundary = Fixture::new(8);
+    add_polygon(&mut boundary, "polygon", 0.0, 1.0, 0.0, 1.0, 0.0);
+    add_bounds(&mut boundary, "bounds", [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+    let mesh = boundary.build().unwrap();
+    assert_eq!(mesh.polygon_count(), 1);
+    assert_eq!(
+        mesh.find_path([0.0, 0.0, 0.0], [1.0, 0.0, 1.0], 8)
+            .unwrap()
+            .points,
+        vec![[0.0, 0.0, 0.0], [1.0, 0.0, 1.0]]
+    );
+
+    let mut outside_only = Fixture::new(8);
+    add_polygon(&mut outside_only, "polygon", 2.0, 3.0, 0.0, 1.0, 0.0);
+    add_bounds(
+        &mut outside_only,
+        "bounds",
+        [0.0, -1.0, 0.0],
+        [1.0, 1.0, 1.0],
+    );
+    assert!(matches!(
+        outside_only.build(),
+        Err(SceneNavigationError::Navigation(NavigationError::Capacity))
+    ));
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers link bounds errors, destination bounds errors, inactive and conflicting bounds"
+)]
+#[test]
+fn bounds_validate_links_destinations_inactive_and_conflicts() {
+    let mut fixture = Fixture::new(16);
+    add_polygon(&mut fixture, "polygon-a", 0.0, 1.0, 0.0, 1.0, 0.0);
+    add_polygon(&mut fixture, "polygon-b", 2.0, 3.0, 0.0, 1.0, 0.0);
+    add_link(
+        &mut fixture,
+        "link",
+        "polygon-a",
+        "polygon-b",
+        [1.5, 0.0, 0.5],
+        2.0,
+        true,
+    );
+    let bounds = add_bounds(&mut fixture, "bounds", [0.0, -1.0, 0.0], [1.5, 1.0, 1.0]);
+    assert!(matches!(
+        fixture.build(),
+        Err(SceneNavigationError::OutOfBoundsNavMeshLinkTarget)
+    ));
+
+    fixture
+        .scene
+        .insert_component(
+            bounds,
+            NavBoundsElement {
+                min: [0.0, -1.0, 0.0],
+                max: [3.0, 1.0, 1.0],
+            },
+        )
+        .unwrap();
+    assert_eq!(fixture.build().unwrap().polygon_count(), 2);
+    fixture
+        .scene
+        .insert_component(
+            bounds,
+            NavBoundsElement {
+                min: [0.0, -1.0, 0.0],
+                max: [3.0, 1.0, 0.4],
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        fixture.build(),
+        Err(SceneNavigationError::OutOfBoundsNavMeshLinkMidpoint)
+    ));
+
+    fixture
+        .scene
+        .insert_component(
+            bounds,
+            NavBoundsElement {
+                min: [0.0, -1.0, 0.0],
+                max: [3.0, 1.0, 1.0],
+            },
+        )
+        .unwrap();
+    let owner = add_character(&mut fixture, "npc", [0.5, 0.0, 0.5]);
+    fixture
+        .scene
+        .insert_component(
+            owner,
+            NpcNavMeshDestination {
+                goal: [2.5, 0.0, 0.5],
+            },
+        )
+        .unwrap();
+    assert_eq!(fixture.prepare(8).unwrap().len(), 1);
+    fixture
+        .scene
+        .component_mut::<NpcNavMeshDestination>(owner)
+        .unwrap()
+        .expect("destination")
+        .goal = [3.5, 0.0, 0.5];
+    assert!(matches!(
+        fixture.build(),
+        Err(SceneNavigationError::OutOfBoundsNavDestination)
+    ));
+
+    // Inactive valid bounds are ignored; malformed inactive bounds are rejected.
+    fixture
+        .scene
+        .component_mut::<NpcNavMeshDestination>(owner)
+        .unwrap()
+        .expect("destination")
+        .goal = [2.5, 0.0, 0.5];
+    fixture.scene.set_active(bounds, false).unwrap();
+    let unbounded = fixture.build().unwrap();
+    assert_eq!(unbounded.bounds(), None);
+    assert_eq!(
+        unbounded
+            .find_path([0.5, 0.0, 0.5], [2.5, 0.0, 0.5], 16)
+            .unwrap()
+            .points,
+        vec![[0.5, 0.0, 0.5], [1.5, 0.0, 0.5], [2.5, 0.0, 0.5]]
+    );
+    fixture
+        .scene
+        .insert_component(
+            bounds,
+            NavBoundsElement {
+                min: [0.0, 0.0, 0.0],
+                max: [0.0, 1.0, 1.0],
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        fixture.build(),
+        Err(SceneNavigationError::AuthoredNavBounds)
+    ));
+    for (min, max) in [
+        ([f32::NAN, 0.0, 0.0], [1.0, 1.0, 1.0]),
+        ([0.0, 0.0, 1.0], [1.0, 1.0, 0.0]),
+        ([-2.0e6, 0.0, 0.0], [1.0, 1.0, 1.0]),
+    ] {
+        fixture
+            .scene
+            .insert_component(bounds, NavBoundsElement { min, max })
+            .unwrap();
+        assert!(matches!(
+            fixture.build(),
+            Err(SceneNavigationError::AuthoredNavBounds)
+        ));
+    }
+    fixture
+        .scene
+        .insert_component(
+            bounds,
+            NavBoundsElement {
+                min: [0.0, -1.0, 0.0],
+                max: [3.0, 1.0, 1.0],
+            },
+        )
+        .unwrap();
+    fixture.scene.set_active(bounds, true).unwrap();
+    let second = add_bounds(
+        &mut fixture,
+        "bounds-2",
+        [-1.0, -1.0, -1.0],
+        [4.0, 1.0, 2.0],
+    );
+    assert!(matches!(
+        fixture.build(),
+        Err(SceneNavigationError::ConflictingNavBounds)
+    ));
+    fixture.scene.set_active(second, false).unwrap();
+    let extra_inactive = add_bounds(
+        &mut fixture,
+        "bounds-3",
+        [-2.0, -2.0, -2.0],
+        [5.0, 2.0, 3.0],
+    );
+    fixture.scene.set_active(extra_inactive, false).unwrap();
+    let allowed = fixture.build();
+    assert!(allowed.is_ok(), "{:?}", allowed.err());
+    fixture.scene.set_active(extra_inactive, true).unwrap();
+    assert!(matches!(
+        fixture.build(),
+        Err(SceneNavigationError::ConflictingNavBounds)
+    ));
 }

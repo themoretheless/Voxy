@@ -21,6 +21,7 @@ pub(crate) fn append_elements(snapshot: &mut SceneUiSnapshot, scene: &SceneGraph
                 action: None,
                 text: None,
             },
+            image: None,
             control: None,
             control_state: None,
             accessibility: None,

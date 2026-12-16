@@ -99,10 +99,20 @@
 //! Like the far-ear head-shadow one-pole, pinna memory is processed during the
 //! bounded ITD drain tail and truncated at release; it survives seek resets and
 //! is retained indefinitely for looping voices.
+//! Per-voice playable sub-range frame bounds travel as optional
+//! `range_start_frame`/`range_end_frame` fields (both absent for
+//! legacy/unrestricted voices, keeping old wire JSON byte-compatible). Restored
+//! bounds are validated against the resolved clip frame count
+//! (`start < end <= clip length`) and the saved cursor/tail invariant
+//! (`start <= cursor < end`, or `cursor == end` with `tail_frames > 0` for a
+//! non-looping ranged one-shot draining its ITD tail). Range changes re-derived
+//! by the next scene sync apply through the mixer range setter; checkpoint
+//! continuation keeps the saved range active until then.
 use super::*;
 use serde::{Deserialize, Serialize};
 use voxy_audio::{
     GainCheckpoint, LowPassCheckpoint, MixerCheckpoint, ReverbCheckpoint, VoiceCheckpoint,
+    VoiceRange,
 };
 use voxy_scene::{ObjectId, SceneGraph};
 
@@ -553,6 +563,13 @@ struct VoiceWire {
     paused: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     lowpass: Option<LowPassWire>,
+    /// Optional playable sub-range frame bounds `[start, end)` at the mixer
+    /// rate; both absent on legacy/unrestricted voices. Restored bounds are
+    /// validated against the resolved clip frame count by the mixer checkpoint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    range_start_frame: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    range_end_frame: Option<usize>,
 }
 impl From<VoiceCheckpoint> for VoiceWire {
     fn from(v: VoiceCheckpoint) -> Self {
@@ -581,6 +598,8 @@ impl From<VoiceCheckpoint> for VoiceWire {
             looping: v.looping,
             paused: v.paused,
             lowpass: v.lowpass.map(Into::into),
+            range_start_frame: v.range_start_frame,
+            range_end_frame: v.range_end_frame,
         }
     }
 }
@@ -609,6 +628,8 @@ impl From<VoiceWire> for VoiceCheckpoint {
             looping: v.looping,
             paused: v.paused,
             lowpass: v.lowpass.map(Into::into),
+            range_start_frame: v.range_start_frame,
+            range_end_frame: v.range_end_frame,
         }
     }
 }
@@ -1078,6 +1099,17 @@ impl SceneAudioCheckpoint {
                 });
                 (cue, extended && cutoff.is_some())
             });
+            let restored_range =
+                raw_voice.and_then(|v| match (v.range_start_frame, v.range_end_frame) {
+                    (Some(start), Some(end)) => Some(VoiceRange {
+                        start_seconds: start as f32 / wire.rate as f32,
+                        end_seconds: end as f32 / wire.rate as f32,
+                    }),
+                    _ => None,
+                });
+            let clip_frames = voice
+                .and_then(|voice| mixer.voice_clip_frames(voice))
+                .unwrap_or(0);
             sources.insert(
                 owner,
                 SourceVoice {
@@ -1094,6 +1126,8 @@ impl SceneAudioCheckpoint {
                     base_pitch,
                     doppler_pitch,
                     velocity: source_velocity,
+                    range: restored_range,
+                    clip_frames,
                 },
             );
         }
@@ -5143,5 +5177,234 @@ mod archive_integration_tests {
         );
         let mut out = [[0.0; 2]; 16];
         legacy_restored.render(&mut out);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers ranged checkpoint continuation, legacy absence and tampered range fields"
+    )]
+    fn audio_range_checkpoint_continues_legacy_absence_and_tamper() {
+        let rate = 48_000_u32;
+        let clip = Clip::new(
+            rate,
+            (0..480)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 330.0 / 48_000.0).sin() * 0.6;
+                    [x, -x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let bytes = clip.to_pcm_bytes().unwrap();
+        let rate_seconds = 1.0 / rate as f32;
+        let range = AudioRange {
+            start_seconds: 48.0 * rate_seconds,
+            end_seconds: 120.0 * rate_seconds,
+        };
+        let descriptor = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 1.0,
+            looping: true,
+            spatial: false,
+            near: 1.0,
+            far: 5.0,
+            reverb_send: 1.0,
+        };
+        let build_scene = |with_range: bool| -> (SceneGraph, NodeId) {
+            let mut scene = SceneGraph::new(2);
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            scene.insert_component(owner, descriptor.clone()).unwrap();
+            if with_range {
+                scene.insert_component(owner, range).unwrap();
+            }
+            (scene, owner)
+        };
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: rate,
+            max_sources: 1,
+            max_buses: 1,
+            max_bytes: 65_536,
+        };
+        let bits = |frames: &[[f32; 2]]| -> Vec<u32> {
+            frames
+                .iter()
+                .flatten()
+                .map(|sample| sample.to_bits())
+                .collect()
+        };
+        let (original_scene, owner) = build_scene(true);
+        let mut original = SceneAudioRuntime::new(rate, 1, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&original_scene, 1).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        original.render(&mut [[0.0; 2]; 53]);
+        let identify = |node| (node == owner).then(|| ObjectId("source".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+            .unwrap();
+        let json = saved.to_json(65_536).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            value["mixer"]["voices"][0]["range_start_frame"],
+            serde_json::json!(48)
+        );
+        assert_eq!(
+            value["mixer"]["voices"][0]["range_end_frame"],
+            serde_json::json!(120)
+        );
+        let saved = SceneAudioCheckpoint::from_json(&json, 65_536).unwrap();
+        let (target, fresh_owner) = build_scene(true);
+        let resolve = |id: &ObjectId| (id.0 == "source").then_some(fresh_owner);
+        let mut restored = saved
+            .prepare(
+                &target,
+                resolve,
+                |_| Clip::from_pcm_bytes(&bytes, 480).ok(),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(
+            restored.source_time(fresh_owner),
+            original.source_time(owner)
+        );
+        assert_eq!(
+            restored.source_playback_range(fresh_owner),
+            original.source_playback_range(owner)
+        );
+        let identify_fresh = |node| (node == fresh_owner).then(|| ObjectId("source".into()));
+        for block in 0..80 {
+            original
+                .synchronize_published(
+                    &crate::extract_scene_audio(&original_scene, 1).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("unchanged ranged publication must not restart"),
+                )
+                .unwrap();
+            restored
+                .synchronize_published(
+                    &crate::extract_scene_audio(&target, 1).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("unchanged ranged publication must not restart"),
+                )
+                .unwrap();
+            let mut a = vec![[0.0; 2]; [1, 7, 0, 11][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(bits(&a), bits(&b), "ranged checkpoint block {block}");
+            assert_eq!(
+                original
+                    .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+                    .unwrap()
+                    .to_json(65_536)
+                    .unwrap(),
+                restored
+                    .checkpoint(identify_fresh, |_| Some("pcm-v7".into()), 65_536)
+                    .unwrap()
+                    .to_json(65_536)
+                    .unwrap()
+            );
+        }
+        // Legacy checkpoints without range fields stay byte-compatible (fields
+        // omitted) and restore the exact full-clip continuation.
+        let (legacy_scene, legacy_owner) = build_scene(false);
+        let mut legacy = SceneAudioRuntime::new(rate, 1, 1).unwrap();
+        legacy
+            .synchronize_published(
+                &crate::extract_scene_audio(&legacy_scene, 1).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        legacy.render(&mut [[0.0; 2]; 53]);
+        let legacy_identify = |node| (node == legacy_owner).then(|| ObjectId("source".into()));
+        let legacy_saved = legacy
+            .checkpoint(legacy_identify, |_| Some("pcm-v7".into()), 65_536)
+            .unwrap();
+        let legacy_json = legacy_saved.to_json(65_536).unwrap();
+        assert!(!legacy_json.contains("range_start_frame"), "{legacy_json}");
+        assert!(!legacy_json.contains("range_end_frame"), "{legacy_json}");
+        let (legacy_target, legacy_fresh) = build_scene(false);
+        let legacy_saved = SceneAudioCheckpoint::from_json(&legacy_json, 65_536).unwrap();
+        let mut legacy_restored = legacy_saved
+            .prepare(
+                &legacy_target,
+                |id| (id.0 == "source").then_some(legacy_fresh),
+                |_| Clip::from_pcm_bytes(&bytes, 480).ok(),
+                limits,
+            )
+            .unwrap();
+        for block in 0..40 {
+            legacy
+                .synchronize_published(
+                    &crate::extract_scene_audio(&legacy_scene, 1).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("unchanged legacy publication must not restart"),
+                )
+                .unwrap();
+            legacy_restored
+                .synchronize_published(
+                    &crate::extract_scene_audio(&legacy_target, 1).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("unchanged legacy publication must not restart"),
+                )
+                .unwrap();
+            let mut a = vec![[0.0; 2]; [1, 7, 0, 11][block % 4]];
+            let mut b = a.clone();
+            legacy.render(&mut a);
+            legacy_restored.render(&mut b);
+            assert_eq!(bits(&a), bits(&b), "legacy checkpoint block {block}");
+        }
+        // Tampered range fields are rejected during checkpoint restore.
+        let can_prepare = |value: &serde_json::Value| -> bool {
+            let Ok(saved) = SceneAudioCheckpoint::from_json(&value.to_string(), 65_536) else {
+                return false;
+            };
+            let (target, fresh) = build_scene(true);
+            saved
+                .prepare(
+                    &target,
+                    |id| (id.0 == "source").then_some(fresh),
+                    |_| Clip::from_pcm_bytes(&bytes, 480).ok(),
+                    limits,
+                )
+                .is_ok()
+        };
+        assert!(can_prepare(&value));
+        let mut bad = value.clone();
+        bad["mixer"]["voices"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("range_start_frame");
+        assert!(!can_prepare(&bad), "half range");
+        let mut bad = value.clone();
+        bad["mixer"]["voices"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("range_end_frame");
+        assert!(!can_prepare(&bad), "half range");
+        let mut bad = value.clone();
+        bad["mixer"]["voices"][0]["range_end_frame"] = serde_json::json!(481);
+        assert!(!can_prepare(&bad), "range past clip length");
+        let mut bad = value.clone();
+        bad["mixer"]["voices"][0]["range_start_frame"] = serde_json::json!(120);
+        bad["mixer"]["voices"][0]["range_end_frame"] = serde_json::json!(48);
+        assert!(!can_prepare(&bad), "reversed range");
+        let mut bad = value.clone();
+        bad["mixer"]["voices"][0]["cursor"] = serde_json::json!(47);
+        assert!(!can_prepare(&bad), "cursor before range");
+        let mut bad = value.clone();
+        bad["mixer"]["voices"][0]["cursor"] = serde_json::json!(120);
+        assert!(!can_prepare(&bad), "cursor at range end without drain");
+        let mut bad = value.clone();
+        bad["mixer"]["voices"][0]["cursor"] = serde_json::json!(121);
+        assert!(!can_prepare(&bad), "cursor past range end");
     }
 }

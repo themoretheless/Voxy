@@ -6,11 +6,11 @@ mod ui;
 use serde::Serialize;
 use serde_json::{Value, json};
 use voxy_gameplay::{
-    AngularMotion, AudioBus, AudioCone, AudioListener, AudioReverb, AudioSource, BoxCollider,
-    BoxTrigger, CharacterBody, CollisionLayers, FollowCamera, KinematicBody, LiquidBody,
-    LiquidMassDistribution, LiquidMassPart, LiquidSource, NavMeshLinkElement, NavPolygonElement,
-    NpcDestination, NpcNavMeshDestination, NpcRoute, PhysicsJoint, PhysicsJointKind,
-    RigidPointForce, RigidPointLoads, UiElement,
+    AngularMotion, AudioBus, AudioCone, AudioListener, AudioRange, AudioReverb, AudioSource,
+    BoxCollider, BoxTrigger, CharacterBody, CollisionLayers, FollowCamera, KinematicBody,
+    LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource, NavMeshLinkElement,
+    NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute, PhysicsJoint,
+    PhysicsJointKind, RigidPointForce, RigidPointLoads, UiElement,
 };
 use voxy_scene::ObjectId;
 
@@ -288,6 +288,7 @@ fn gameplay_motion_and_nav_schemas() -> Vec<SchemaEntry> {
                 max_slope_tan: 1.0,
                 min_clearance: 0.4,
                 goal: [1.0, 1.0],
+                group: None,
             },
         ),
         entry(
@@ -378,6 +379,15 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
             &AudioCone::default(),
         ),
         entry(
+            "game.audio-range.v1",
+            "audio",
+            "Playable sub-range of an AudioSource clip in absolute clip seconds (finite 0 <= start < end <= clip duration at runtime); requires a same-owner game.audio-source.v1 and follows its looping flag.",
+            &AudioRange {
+                start_seconds: 0.0,
+                end_seconds: 1.0,
+            },
+        ),
+        entry(
             "game.ui-element.v1",
             "ui",
             "UI rectangle relative to its parent or the game viewport. Origin and size are fractions. Optional text and action ID.",
@@ -414,7 +424,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 76);
+        assert_eq!(schemas.len(), 80);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),

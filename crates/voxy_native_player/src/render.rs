@@ -26,6 +26,8 @@ mod skin;
 mod text_overlay;
 #[path = "render/ui_cache.rs"]
 mod ui_cache;
+#[path = "render/ui_images.rs"]
+mod ui_images;
 
 use lod::{
     DEFAULT_GEOMETRY_BUDGET_BYTES, LodViewKey, PRIMARY_VIEW, SECONDARY_VIEW, UploadedGeometry,
@@ -109,6 +111,7 @@ pub fn overlay_line(
                 color: [1.0; 4],
             }),
         },
+        image: None,
         control: None,
         control_state: None,
         accessibility: None,
@@ -137,6 +140,7 @@ pub struct StandaloneGraphics {
     ui_geometry: Option<SceneGeometry>,
     ui_text_draws: Vec<UiTextDraw>,
     ui_cache: ui_cache::UiCache,
+    ui_image_textures: ui_images::UiImageTextures,
     pub(crate) ui_viewport: Option<Vec2>,
     pub(crate) ui_matrix: Mat4,
     notice: Option<ui_cache::NoticeDraw>,
@@ -241,6 +245,7 @@ impl StandaloneGraphics {
             ui_geometry: None,
             ui_text_draws: Vec::new(),
             ui_cache: ui_cache::UiCache::default(),
+            ui_image_textures: ui_images::UiImageTextures::default(),
             ui_viewport: None,
             ui_matrix: Mat4::IDENTITY,
             notice: None,
@@ -287,6 +292,7 @@ impl StandaloneGraphics {
         self.ui_text_draws.clear();
         self.ui_geometry = None;
         self.ui_cache = ui_cache::UiCache::default();
+        self.ui_image_textures = ui_images::UiImageTextures::default();
         for (owner, model_id) in graph.components::<String>() {
             let part = model_part(graph, owner);
             // Expanded-hierarchy containers (`u32::MAX`) own children that draw
@@ -387,6 +393,10 @@ impl StandaloneGraphics {
             eprintln!("voxy_player: UI text overlay unavailable: {error}");
             self.ui_text_draws.clear();
             self.ui_cache.clear_text();
+        }
+        if let Err(error) = self.update_ui_images(device, queue, runtime, viewport) {
+            eprintln!("voxy_player: UI image overlay unavailable: {error}");
+            self.ui_cache.images = None;
         }
         self.update_ui_geometry(device, runtime, viewport)?;
         runtime.render_worlds.clear();
@@ -603,6 +613,11 @@ impl StandaloneGraphics {
             }
         }
         if self.ui_geometry.is_some()
+            || self
+                .ui_cache
+                .images
+                .as_ref()
+                .is_some_and(|(_, _, images)| !images.is_empty())
             || !self.ui_text_draws.is_empty()
             || self.ui_cache.tooltip.is_some()
             || self.notice.is_some()
@@ -612,8 +627,15 @@ impl StandaloneGraphics {
                 .map_err(|e| e.to_string())?;
         }
         let mut overlays = Vec::new();
+        let ui_images = self
+            .ui_cache
+            .images
+            .as_ref()
+            .map_or(&[][..], |(_, _, images)| images.as_slice());
         append_overlays(
             self.ui_geometry.as_ref(),
+            ui_images,
+            &self.ui_image_textures,
             &self.ui_transform,
             &self.ui_text_draws,
             &self.white_texture,
@@ -622,6 +644,8 @@ impl StandaloneGraphics {
         if let Some((background, label)) = &self.ui_cache.tooltip {
             append_overlays(
                 Some(background),
+                &[],
+                &self.ui_image_textures,
                 &self.ui_transform,
                 std::slice::from_ref(label),
                 &self.white_texture,
@@ -631,6 +655,8 @@ impl StandaloneGraphics {
         if let Some(notice) = &self.notice {
             append_overlays(
                 notice.background.as_ref(),
+                &[],
+                &self.ui_image_textures,
                 &self.ui_transform,
                 std::slice::from_ref(&notice.label),
                 &self.white_texture,
@@ -650,6 +676,8 @@ impl StandaloneGraphics {
 
 fn append_overlays<'a>(
     ui_geometry: Option<&'a SceneGeometry>,
+    ui_images: &'a [ui_images::UploadedUiImage],
+    ui_image_textures: &'a ui_images::UiImageTextures,
     ui_transform: &'a SceneTransform,
     ui_text_draws: &'a [UiTextDraw],
     white_texture: &'a SceneTexture,
@@ -659,6 +687,14 @@ fn append_overlays<'a>(
         overlays.push(SceneDraw {
             geometry: ui_geom,
             texture: white_texture,
+            transform: ui_transform,
+            overlay: true,
+        });
+    }
+    for image in ui_images {
+        overlays.push(SceneDraw {
+            geometry: &image.geometry,
+            texture: ui_image_textures.texture(image.texture.as_deref(), white_texture),
             transform: ui_transform,
             overlay: true,
         });

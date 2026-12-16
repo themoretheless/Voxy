@@ -38,6 +38,9 @@ pub(super) struct UiDrawMesh {
     pub(super) mesh: SceneMesh,
     /// None selects the graphics owner's existing white texture.
     pub(super) atlas: Option<Arc<TextRun>>,
+    /// Logical UI image texture key resolved during publication; None keeps
+    /// the existing white fallback for rectangles, controls and labels.
+    pub(super) image: Option<String>,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct FocusRing {
@@ -76,6 +79,7 @@ impl FocusRing {
             owner: self.owner,
             mesh: batch.mesh()?,
             atlas: None,
+            image: None,
         })
     }
 }
@@ -125,6 +129,40 @@ fn element_mesh(
         Ok(None)
     }
 }
+fn image_mesh(
+    element: &voxy_gameplay::UiElementSnapshot,
+    clip: [f32; 4],
+    viewport: Vec2,
+) -> Result<Option<UiDrawMesh>, EditorError> {
+    let Some(image) = element.image.as_ref() else {
+        return Ok(None);
+    };
+    if !image.valid() {
+        return Err("invalid UI image descriptor".into());
+    }
+    let patches = image.patches(element.rect, clip);
+    if patches.is_empty() {
+        return Ok(None);
+    }
+    let mut batch = SpriteBatch::new(patches.len());
+    for patch in patches {
+        let mut sprite = Sprite::from_logical_rect(
+            Vec2::new(patch.rect[0], patch.rect[1]),
+            Vec2::new(patch.rect[2], patch.rect[3]),
+            viewport,
+            image.tint,
+        )?;
+        sprite.uv_min = Vec2::from_array(patch.uv_min);
+        sprite.uv_max = Vec2::from_array(patch.uv_max);
+        batch.push(sprite)?;
+    }
+    Ok(Some(UiDrawMesh {
+        owner: element.owner,
+        mesh: batch.mesh()?,
+        atlas: None,
+        image: Some(image.texture.clone()),
+    }))
+}
 
 pub(super) fn build(
     snapshot: &SceneUiSnapshot,
@@ -149,7 +187,11 @@ pub(super) fn build(
                 owner: element.owner,
                 mesh,
                 atlas: None,
+                image: None,
             });
+        }
+        if let Some(mesh) = image_mesh(element, clip, viewport)? {
+            draws.push(mesh);
         }
         if element
             .descriptor
@@ -205,6 +247,7 @@ pub(super) fn build(
                     owner: element.owner,
                     mesh: batch.mesh()?,
                     atlas: Some(Arc::clone(&label.run)),
+                    image: None,
                 });
             }
         }
@@ -539,6 +582,137 @@ mod tests {
             vec![back, front]
         );
         assert!(draws.iter().all(|draw| draw.atlas.is_none()));
+    }
+
+    #[test]
+    fn ui_image_draws_above_background_with_nine_slice_and_clip() {
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [0.2, 0.3, 0.4, 1.0],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        let mut snapshot = voxy_gameplay::extract_scene_ui(&scene, [100.0; 2], 1).unwrap();
+        let image = snapshot.elements[0].image.insert(Default::default());
+        image.texture = "ui/frame".into();
+        image.borders = [10.0; 4];
+        image.tint = [1.0, 0.5, 0.25, 0.75];
+
+        let draws = build(&snapshot, &[]).unwrap();
+        assert_eq!(draws.len(), 2);
+        assert_eq!(draws[0].owner, owner);
+        assert!(draws[0].image.is_none() && draws[0].atlas.is_none());
+        assert_eq!(draws[0].mesh.vertices().len(), 4);
+        assert_eq!(draws[1].owner, owner);
+        assert_eq!(draws[1].image.as_deref(), Some("ui/frame"));
+        assert!(draws[1].atlas.is_none());
+        assert_eq!(draws[1].mesh.vertices().len(), 9 * 4);
+        assert_eq!(draws[1].mesh.indices().len(), 9 * 6);
+        for vertex in draws[1].mesh.vertices() {
+            assert_eq!(vertex.color, [1.0, 0.5, 0.25, 0.75]);
+            assert!(vertex.uv.iter().all(|uv| (0.0..=1.0).contains(uv)));
+        }
+
+        let mut clipped = snapshot.clone();
+        clipped.elements[0].clip = Some([5.0, 5.0, 80.0, 80.0]);
+        let draws = build(&clipped, &[]).unwrap();
+        assert_eq!(draws.len(), 2);
+        let mut min_uv = f32::INFINITY;
+        let mut max_uv = f32::NEG_INFINITY;
+        for vertex in draws[1].mesh.vertices() {
+            let x = (vertex.position[0] + 1.0) * 50.0;
+            let y = (1.0 - vertex.position[1]) * 50.0;
+            assert!((5.0 - 0.01..=85.0 + 0.01).contains(&x), "{x}");
+            assert!((5.0 - 0.01..=85.0 + 0.01).contains(&y), "{y}");
+            for uv in vertex.uv {
+                min_uv = min_uv.min(uv);
+                max_uv = max_uv.max(uv);
+            }
+        }
+        assert!(min_uv > 0.0 && max_uv < 1.0, "{min_uv}..{max_uv}");
+
+        let mut invalid = snapshot.clone();
+        let image = invalid.elements[0].image.as_mut().unwrap();
+        image.uv_min = [0.9, 0.0];
+        image.uv_max = [0.1, 1.0];
+        assert!(
+            build(&invalid, &[])
+                .unwrap_err()
+                .to_string()
+                .contains("invalid UI image descriptor")
+        );
+
+        let plain = voxy_gameplay::extract_scene_ui(&scene, [100.0; 2], 1).unwrap();
+        let draws = build(&plain, &[]).unwrap();
+        assert_eq!(draws.len(), 1);
+        assert!(draws[0].image.is_none());
+    }
+
+    #[test]
+    fn ui_image_draws_after_background_and_before_text_label() {
+        let bytes = [
+            "/System/Library/Fonts/Supplemental/Arial.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "C:/Windows/Fonts/arial.ttf",
+        ]
+        .iter()
+        .find_map(|path| std::fs::read(path).ok())
+        .expect("Unicode font fixture");
+        let font = voxy_text::TextFont::parse(
+            &bytes,
+            voxy_text::FontLimits {
+                max_font_bytes: 4 * 1024 * 1024,
+                max_glyph_pixels: 16384,
+                max_size: 128.0,
+            },
+        )
+        .unwrap();
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.1, 0.1],
+                    size: [0.8, 0.8],
+                    color: [0.2, 0.3, 0.4, 1.0],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: Some(UiText {
+                        font: "font".into(),
+                        content: "Hi".into(),
+                        size: 24.0,
+                        color: [1.0; 4],
+                    }),
+                },
+            )
+            .unwrap();
+        let mut snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
+        let image = snapshot.elements[0].image.insert(Default::default());
+        image.texture = "ui/frame".into();
+        image.borders = [5.0; 4];
+        let labels = voxy_gameplay::prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let draws = build(&snapshot, &labels).unwrap();
+        assert_eq!(draws.len(), 3);
+        assert_eq!(draws[0].owner, owner);
+        assert!(draws[0].image.is_none() && draws[0].atlas.is_none());
+        assert_eq!(draws[1].owner, owner);
+        assert_eq!(draws[1].image.as_deref(), Some("ui/frame"));
+        assert!(draws[1].atlas.is_none());
+        assert_eq!(draws[2].owner, owner);
+        assert!(draws[2].image.is_none());
+        assert!(draws[2].atlas.is_some());
     }
 }
 

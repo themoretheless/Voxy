@@ -65,15 +65,15 @@ pub use audio_scene::{
     AUDIO_CONE_DEFAULT_INNER_DEGREES, AUDIO_CONE_DEFAULT_OUTER_DEGREES,
     AUDIO_CONE_DEFAULT_OUTER_GAIN, AUDIO_REVERB_MAX_ABSORPTION, AUDIO_REVERB_MAX_FALLOFF_M,
     AUDIO_REVERB_MAX_ROOM_M, AUDIO_REVERB_MIN_ABSORPTION, AUDIO_REVERB_MIN_ROOM_M, AudioBus,
-    AudioCone, AudioListener, AudioListenerSnapshot, AudioReverb, AudioSource, AudioSourceSnapshot,
-    EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats, ExternalVoxelOcclusionCache, PinnaCue,
-    SceneAudioSnapshot, VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL, VOXEL_OCCLUSION_MAX_STEPS,
-    VOXEL_SNAPSHOT_CACHE_ENTRIES, VoxelSnapshotCacheStats, atmospheric_speed_of_sound_m_s,
-    compute_doppler_pitch_shift, extract_scene_audio, extract_scene_audio_with_voxel_world,
-    extract_scene_audio_with_voxel_world_cached, head_shadow_strength_for_azimuth,
-    inverse_distance_windowed_attenuation, source_azimuth_radians, source_head_shadow_strength,
-    source_itd_seconds, source_pinna_cue, source_pinna_cutoff_hz, voxel_snapshot_cache_stats,
-    voxel_world_occlusion_gain,
+    AudioCone, AudioListener, AudioListenerSnapshot, AudioRange, AudioReverb, AudioSource,
+    AudioSourceSnapshot, EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats,
+    ExternalVoxelOcclusionCache, PinnaCue, SceneAudioSnapshot, VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL,
+    VOXEL_OCCLUSION_MAX_STEPS, VOXEL_SNAPSHOT_CACHE_ENTRIES, VoxelSnapshotCacheStats,
+    atmospheric_speed_of_sound_m_s, compute_doppler_pitch_shift, extract_scene_audio,
+    extract_scene_audio_with_voxel_world, extract_scene_audio_with_voxel_world_cached,
+    head_shadow_strength_for_azimuth, inverse_distance_windowed_attenuation,
+    source_azimuth_radians, source_head_shadow_strength, source_itd_seconds, source_pinna_cue,
+    source_pinna_cutoff_hz, voxel_snapshot_cache_stats, voxel_world_occlusion_gain,
 };
 pub use behaviors::{
     AngularMotion, AngularMotionBatch, AngularMotionCheckpoint, GameplayFixedError,
@@ -142,12 +142,15 @@ pub use liquid_runtime::{
 };
 pub use liquid_source::{LiquidPulse, LiquidSource};
 pub use navigation::{
-    MAX_DYNAMIC_ROUTES, NavLinkElement, NavMeshLinkElement, NavPolygonElement,
-    NavigationFingerprint, NavigationFollower, NavigationRefresh, NavigationRefreshState,
-    NavigationRouteUpdate, NavigationRuntime, NavigationRuntimeError, NavigationRuntimeStatus,
-    NpcDestination, NpcNavMeshDestination, NpcRoute, SceneNavMesh, SceneNavigationError,
-    SceneNavigationGrid, SceneNavigationSettings, prepare_npc_routes,
-    prepare_npc_routes_with_resolver, step_navigation_followers,
+    MAX_DYNAMIC_ROUTES, MAX_NAV_GROUP_CLIMB_HEIGHT, MAX_NAV_GROUP_HEIGHT, MAX_NAV_GROUP_NAME_LEN,
+    MAX_NAV_GROUP_RADIUS, MAX_NAV_GROUP_SLOPE_DEGREES, MAX_NAV_GROUPS, MIN_NAV_GROUP_HEIGHT,
+    MIN_NAV_GROUP_SLOPE_DEGREES, NavBoundsElement, NavGroupElement, NavLinkElement,
+    NavMeshLinkElement, NavPolygonElement, NavigationFingerprint, NavigationFollower,
+    NavigationRefresh, NavigationRefreshState, NavigationRouteUpdate, NavigationRuntime,
+    NavigationRuntimeError, NavigationRuntimeStatus, NpcDestination, NpcNavMeshDestination,
+    NpcRoute, SceneNavMesh, SceneNavigationError, SceneNavigationGrid, SceneNavigationSettings,
+    prepare_npc_routes, prepare_npc_routes_with_resolver, step_navigation_followers,
+    validate_navigation_metadata,
 };
 pub use particles_3d::{
     Particle3D, ParticleEmitter3D, ParticleFieldShape3D, ParticleModule3D, ParticleShape3D,
@@ -206,10 +209,11 @@ pub use ui_runtime::{
 };
 pub use ui_runtime::{TextCursorMove, UiTextEvent};
 pub use ui_scene::{
-    SceneUiSnapshot, UiAccessibility, UiAccessibilityNode, UiControl, UiControlKind, UiDropdown,
-    UiDropdownOption, UiElement, UiElementSnapshot, UiRole, UiScroll, UiTabPage, UiText,
+    MAX_UI_IMAGE_BORDER, MAX_UI_IMAGE_TEXTURE_KEY_BYTES, SceneUiSnapshot, UI_IMAGE_SCHEMA,
+    UiAccessibility, UiAccessibilityNode, UiControl, UiControlKind, UiDropdown, UiDropdownOption,
+    UiElement, UiElementSnapshot, UiImage, UiImagePatch, UiRole, UiScroll, UiTabPage, UiText,
     UiTextAlign, UiTextAlignment, UiTextInput, UiTextScale, UiTextVAlign, UiTooltip, UiTooltipView,
-    append_focus_ring, control_overlay_rects, extract_scene_ui,
+    append_focus_ring, control_overlay_rects, extract_scene_ui, ui_image_patches,
 };
 pub use ui_scrollbar::{scrollbar_input_rects, scrollbar_rects};
 pub use ui_text::{
@@ -442,6 +446,8 @@ pub fn register_routes_and_triggers(registry: &mut ComponentRegistry) -> Result<
         },
     )?;
     registry.register::<NpcNavMeshDestination>("game.npc-nav-mesh-destination.v1")?;
+    registry.register::<NavGroupElement>("game.nav-group.v1")?;
+    registry.register::<NavBoundsElement>("game.nav-bounds.v1")?;
     registry.register::<BoxTrigger>("game.box-trigger.v1")?;
     Ok(())
 }
@@ -459,7 +465,9 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<AudioSource>("game.audio-source.v1")?;
     registry.register::<AudioCone>("game.audio-cone.v1")?;
     registry.register::<AudioReverb>("game.audio-reverb.v1")?;
+    registry.register::<AudioRange>("game.audio-range.v1")?;
     registry.register::<UiElement>("game.ui-element.v1")?;
+    registry.register::<UiImage>(UI_IMAGE_SCHEMA)?;
     registry.register::<UiTextAlignment>("game.ui-text-alignment.v1")?;
     registry.register::<UiInputHints>("game.ui-input-hints.v1")?;
     registry.register::<UiTextScale>("game.ui-text-scale.v1")?;
@@ -604,6 +612,7 @@ pub fn validate_authoring_navmesh(
     scene: &SceneGraph,
     resolve: impl Fn(&voxy_scene::ObjectId) -> Option<voxy_scene::NodeId>,
 ) -> Result<(), SceneNavigationError> {
+    navigation::validate_navigation_metadata(scene)?;
     if scene
         .active_components::<NavPolygonElement>()
         .next()
@@ -682,6 +691,7 @@ fn validate_physics_3d_descriptors(scene: &SceneGraph) -> Result<(), GameplayErr
 }
 
 fn validate_navmesh_descriptors(scene: &SceneGraph) -> Result<(), GameplayError> {
+    navigation::validate_navigation_metadata(scene).map_err(|error| error.to_string())?;
     if scene
         .components::<NavPolygonElement>()
         .any(|(_, polygon)| !polygon.valid())

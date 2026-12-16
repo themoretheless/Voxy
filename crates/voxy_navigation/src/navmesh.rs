@@ -11,7 +11,247 @@ use std::collections::{BTreeMap, BinaryHeap};
 pub const MAX_POLYGON_VERTICES: usize = 16;
 /// Maximum explicit links per polygon accepted by [`NavMesh::add_link`].
 pub const MAX_LINKS_PER_POLYGON: usize = 4;
+/// Shared coordinate bound for world-space navigation bounds.
+pub const MAX_BOUNDS_COORDINATE: f32 = 1_000_000.0;
 const EPSILON: f32 = 1e-4;
+const BOUNDS_EPSILON: f32 = EPSILON * 10.0;
+
+/// World-space axis-aligned box limiting navigation geometry and queries.
+///
+/// `min` must be strictly below `max` on every axis, and both corners must be
+/// finite and within [`MAX_BOUNDS_COORDINATE`]. Containment checks are inclusive
+/// with a small tolerance so boundary points remain routable.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NavBounds {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+impl NavBounds {
+    /// Returns whether corners are finite, bounded and strictly ordered on all axes.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        let bounded = |point: [f32; 3]| {
+            point
+                .iter()
+                .all(|value| value.is_finite() && value.abs() <= MAX_BOUNDS_COORDINATE)
+        };
+        bounded(self.min) && bounded(self.max) && (0..3).all(|axis| self.min[axis] < self.max[axis])
+    }
+
+    /// Inclusive point containment in world space (boundary tolerance included).
+    #[must_use]
+    pub fn contains(&self, point: [f32; 3]) -> bool {
+        self.valid()
+            && point.iter().all(|value| value.is_finite())
+            && (0..3).all(|axis| {
+                point[axis] >= self.min[axis] - BOUNDS_EPSILON
+                    && point[axis] <= self.max[axis] + BOUNDS_EPSILON
+            })
+    }
+
+    /// Inclusive X/Z footprint containment for heightfield grid cells and endpoints.
+    #[must_use]
+    pub fn contains_xz(&self, x: f64, z: f64) -> bool {
+        let tolerance = f64::from(BOUNDS_EPSILON);
+        self.valid()
+            && x.is_finite()
+            && z.is_finite()
+            && x >= f64::from(self.min[0]) - tolerance
+            && x <= f64::from(self.max[0]) + tolerance
+            && z >= f64::from(self.min[2]) - tolerance
+            && z <= f64::from(self.max[2]) + tolerance
+    }
+
+    /// Clips a convex planar polygon to this box.
+    ///
+    /// Returns `Ok(None)` when the intersection is empty or degenerate (fewer
+    /// than three vertices or zero area). Clipped polygons remain convex planar
+    /// polygons; a result that cannot be represented as a valid [`NavPolygon`]
+    /// (including more than [`MAX_POLYGON_VERTICES`] vertices) is rejected with
+    /// [`NavigationError::Capacity`] or [`NavigationError::InvalidCell`].
+    /// # Errors
+    /// Rejects invalid bounds, nonfinite vertices and unsupported clipped geometry.
+    pub fn clip_polygon(
+        &self,
+        vertices: &[[f32; 3]],
+    ) -> Result<Option<Vec<[f32; 3]>>, NavigationError> {
+        clip_polygon_to_bounds(vertices, self)
+    }
+}
+
+/// Clips a convex planar polygon to a world-space box while preserving winding and convexity.
+///
+/// Returns `Ok(None)` when the polygon lies outside or intersects the box only in a
+/// degenerate (<3 vertices or zero-area) region. Collinear and duplicate vertices
+/// introduced by clipping are removed. A clipped result with more than
+/// [`MAX_POLYGON_VERTICES`] vertices is rejected with [`NavigationError::Capacity`].
+/// # Errors
+/// Rejects invalid bounds, nonfinite vertices and unsupported clipped geometry.
+pub fn clip_polygon_to_bounds(
+    vertices: &[[f32; 3]],
+    bounds: &NavBounds,
+) -> Result<Option<Vec<[f32; 3]>>, NavigationError> {
+    if !bounds.valid()
+        || vertices
+            .iter()
+            .any(|vertex| vertex.iter().any(|value| !value.is_finite()))
+    {
+        return Err(NavigationError::InvalidCell);
+    }
+    let mut polygon: Vec<[f64; 3]> = vertices
+        .iter()
+        .map(|vertex| {
+            [
+                f64::from(vertex[0]),
+                f64::from(vertex[1]),
+                f64::from(vertex[2]),
+            ]
+        })
+        .collect();
+    for axis in 0..3 {
+        polygon = clip_halfspace(&polygon, axis, f64::from(bounds.min[axis]), true);
+        if polygon.is_empty() {
+            return Ok(None);
+        }
+        polygon = clip_halfspace(&polygon, axis, f64::from(bounds.max[axis]), false);
+        if polygon.is_empty() {
+            return Ok(None);
+        }
+    }
+    let mut clipped: Vec<[f32; 3]> = polygon
+        .into_iter()
+        .map(|vertex| [vertex[0] as f32, vertex[1] as f32, vertex[2] as f32])
+        .collect();
+    simplify_clipped_vertices(&mut clipped);
+    if clipped.len() < 3 {
+        return Ok(None);
+    }
+    if clipped.len() > MAX_POLYGON_VERTICES {
+        return Err(NavigationError::Capacity);
+    }
+    validate_polygon(NavPolygon {
+        vertices: clipped.clone(),
+    })?;
+    Ok(Some(clipped))
+}
+
+fn clip_halfspace(
+    polygon: &[[f64; 3]],
+    axis: usize,
+    boundary: f64,
+    keep_greater: bool,
+) -> Vec<[f64; 3]> {
+    let inside = |point: &[f64; 3]| {
+        if keep_greater {
+            point[axis] >= boundary
+        } else {
+            point[axis] <= boundary
+        }
+    };
+    let mut output = Vec::with_capacity(polygon.len().saturating_add(1));
+    for index in 0..polygon.len() {
+        let current = polygon[index];
+        let next = polygon[(index + 1) % polygon.len()];
+        let current_inside = inside(&current);
+        let next_inside = inside(&next);
+        if current_inside && next_inside {
+            output.push(next);
+        } else if current_inside {
+            output.push(edge_intersection(current, next, axis, boundary));
+        } else if next_inside {
+            output.push(edge_intersection(current, next, axis, boundary));
+            output.push(next);
+        }
+    }
+    output
+}
+
+fn edge_intersection(a: [f64; 3], b: [f64; 3], axis: usize, boundary: f64) -> [f64; 3] {
+    let delta = b[axis] - a[axis];
+    let t = if delta.abs() <= f64::EPSILON {
+        0.0
+    } else {
+        ((boundary - a[axis]) / delta).clamp(0.0, 1.0)
+    };
+    let mut point = [0.0_f64; 3];
+    for (value, (start, end)) in point.iter_mut().zip(a.into_iter().zip(b)) {
+        *value = start + (end - start) * t;
+    }
+    point[axis] = boundary;
+    point
+}
+
+fn simplify_clipped_vertices(vertices: &mut Vec<[f32; 3]>) {
+    const DUPLICATE_EPSILON: f64 = 1e-5;
+    const COLLINEAR_EPSILON: f64 = 1e-6;
+    loop {
+        let mut deduped: Vec<[f32; 3]> = Vec::with_capacity(vertices.len());
+        for &vertex in vertices.iter() {
+            if deduped.last().is_none_or(|previous| {
+                distance_sq_f64(*previous, vertex) > DUPLICATE_EPSILON * DUPLICATE_EPSILON
+            }) {
+                deduped.push(vertex);
+            }
+        }
+        while deduped.len() > 1
+            && distance_sq_f64(deduped[0], *deduped.last().expect("nonempty"))
+                <= DUPLICATE_EPSILON * DUPLICATE_EPSILON
+        {
+            deduped.pop();
+        }
+        let mut simplified = Vec::with_capacity(deduped.len());
+        let count = deduped.len();
+        for index in 0..count {
+            let previous = deduped[(index + count - 1) % count];
+            let current = deduped[index];
+            let next = deduped[(index + 1) % count];
+            let incoming = [
+                f64::from(current[0]) - f64::from(previous[0]),
+                f64::from(current[1]) - f64::from(previous[1]),
+                f64::from(current[2]) - f64::from(previous[2]),
+            ];
+            let outgoing = [
+                f64::from(next[0]) - f64::from(current[0]),
+                f64::from(next[1]) - f64::from(current[1]),
+                f64::from(next[2]) - f64::from(current[2]),
+            ];
+            let cross = cross_f64(incoming, outgoing);
+            let cross_length = dot_f64(cross, cross).sqrt();
+            let scale = dot_f64(incoming, incoming).sqrt() * dot_f64(outgoing, outgoing).sqrt();
+            if scale > 0.0 && cross_length <= COLLINEAR_EPSILON * scale {
+                continue;
+            }
+            simplified.push(current);
+        }
+        let changed = simplified.len() != vertices.len();
+        *vertices = simplified;
+        if !changed || vertices.len() < 3 {
+            break;
+        }
+    }
+}
+
+fn distance_sq_f64(a: [f32; 3], b: [f32; 3]) -> f64 {
+    (0..3)
+        .map(|axis| {
+            let delta = f64::from(a[axis]) - f64::from(b[axis]);
+            delta * delta
+        })
+        .sum()
+}
+
+fn cross_f64(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn dot_f64(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct NavPolygon {
@@ -505,6 +745,142 @@ mod tests {
         assert_eq!(
             NavPolygon::new(non_coplanar),
             Err(NavigationError::InvalidCell)
+        );
+    }
+
+    #[test]
+    fn bounds_validate_containment_and_boundary_points() {
+        let bounds = NavBounds {
+            min: [0.0, 0.0, 0.0],
+            max: [2.0, 1.0, 3.0],
+        };
+        assert!(bounds.valid());
+        assert!(bounds.contains([1.0, 0.5, 1.5]));
+        assert!(bounds.contains([0.0, 0.0, 0.0]));
+        assert!(bounds.contains([2.0, 1.0, 3.0]));
+        assert!(bounds.contains([2.0 + 1e-5, 0.5, 1.5]));
+        assert!(!bounds.contains([2.01, 0.5, 1.5]));
+        assert!(!bounds.contains([f32::NAN, 0.5, 1.5]));
+        assert!(bounds.contains_xz(0.0, 3.0));
+        assert!(bounds.contains_xz(2.0 + 1e-5, 1.0));
+        assert!(!bounds.contains_xz(-0.01, 1.0));
+
+        for invalid in [
+            NavBounds {
+                min: [0.0, 0.0, 0.0],
+                max: [0.0, 1.0, 1.0],
+            },
+            NavBounds {
+                min: [1.0, 0.0, 0.0],
+                max: [0.0, 1.0, 0.0],
+            },
+            NavBounds {
+                min: [0.0, f32::NAN, 0.0],
+                max: [1.0, 1.0, 1.0],
+            },
+            NavBounds {
+                min: [-2.0e6, 0.0, 0.0],
+                max: [1.0, 1.0, 1.0],
+            },
+            NavBounds {
+                min: [0.0, 0.0, 0.0],
+                max: [f32::INFINITY, 1.0, 1.0],
+            },
+        ] {
+            assert!(!invalid.valid());
+            assert!(!invalid.contains([0.5, 0.5, 0.5]));
+            assert!(!invalid.contains_xz(0.5, 0.5));
+        }
+    }
+
+    #[test]
+    fn bounds_clip_convex_polygons_and_skip_outside_or_degenerate_results() {
+        let base = quad([0.0, 0.0, 0.0], [2.0, 0.0, 2.0]);
+        let bounds = NavBounds {
+            min: [0.5, -1.0, 0.5],
+            max: [1.5, 1.0, 1.5],
+        };
+        let clipped = bounds.clip_polygon(&base.vertices).unwrap().unwrap();
+        assert_eq!(clipped.len(), 4);
+        for expected in [
+            [0.5, 0.0, 0.5],
+            [1.5, 0.0, 0.5],
+            [1.5, 0.0, 1.5],
+            [0.5, 0.0, 1.5],
+        ] {
+            assert!(clipped.contains(&expected), "missing {expected:?}");
+        }
+        assert!(NavPolygon::new(clipped).is_ok());
+
+        // Boundary-only intersection is degenerate and omitted.
+        let touching = NavBounds {
+            min: [2.0, -1.0, -1.0],
+            max: [3.0, 1.0, 3.0],
+        };
+        assert_eq!(touching.clip_polygon(&base.vertices).unwrap(), None);
+        // Outside geometry is omitted.
+        let outside = NavBounds {
+            min: [5.0, 5.0, 5.0],
+            max: [6.0, 6.0, 6.0],
+        };
+        assert_eq!(outside.clip_polygon(&base.vertices).unwrap(), None);
+        // Polygon lying on the minimum height boundary remains valid.
+        let on_plane = NavBounds {
+            min: [-1.0, 0.0, -1.0],
+            max: [3.0, 1.0, 3.0],
+        };
+        let clipped_plane = on_plane.clip_polygon(&base.vertices).unwrap();
+        let clipped_plane = clipped_plane.expect("polygon on boundary plane is kept");
+        assert_eq!(clipped_plane.len(), base.vertices.len());
+        for vertex in &base.vertices {
+            assert!(clipped_plane.contains(vertex));
+        }
+        assert!(NavPolygon::new(clipped_plane).is_ok());
+
+        // Clipping adjacent polygons keeps their shared clipped portal.
+        let left = quad([0.0, 0.0, 0.0], [1.0, 0.0, 1.0]);
+        let right = quad([1.0, 0.0, 0.0], [2.0, 0.0, 1.0]);
+        let strip = NavBounds {
+            min: [0.25, -0.5, 0.25],
+            max: [1.75, 0.5, 0.75],
+        };
+        let clipped_left = strip.clip_polygon(&left.vertices).unwrap().unwrap();
+        let clipped_right = strip.clip_polygon(&right.vertices).unwrap().unwrap();
+        let mesh = NavMesh::new(
+            vec![
+                NavPolygon::new(clipped_left).unwrap(),
+                NavPolygon::new(clipped_right).unwrap(),
+            ],
+            4,
+        )
+        .unwrap();
+        let path = mesh.find_path([0.5, 0.0, 0.5], [1.5, 0.0, 0.5], 8).unwrap();
+        assert_eq!(path.polygons, vec![0, 1]);
+        assert_eq!(path.points[1], [1.0, 0.0, 0.5]);
+
+        assert_eq!(
+            bounds.clip_polygon(&[[f32::NAN, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]]),
+            Err(NavigationError::InvalidCell)
+        );
+    }
+
+    #[test]
+    fn clipping_rejects_results_exceeding_polygon_vertex_capacity() {
+        // A 16-gon centered at the origin clipped to a box that bevels all four
+        // cardinal corners keeps 20 vertices, exceeding the 16-vertex limit.
+        let vertices: Vec<[f32; 3]> = (0..MAX_POLYGON_VERTICES)
+            .map(|index| {
+                let angle = std::f32::consts::TAU * index as f32 / MAX_POLYGON_VERTICES as f32;
+                [angle.cos() * 4.0, 0.0, angle.sin() * 4.0]
+            })
+            .collect();
+        let bounds = NavBounds {
+            min: [-3.9, -1.0, -3.9],
+            max: [3.9, 1.0, 3.9],
+        };
+        assert_eq!(
+            bounds.clip_polygon(&vertices),
+            Err(NavigationError::Capacity)
         );
     }
 }

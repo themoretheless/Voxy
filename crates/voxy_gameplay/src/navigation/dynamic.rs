@@ -24,15 +24,17 @@
 //! same rules as route preparation.
 
 use super::{
-    NavLinkElement, NavMeshLinkElement, NavPolygonElement, NpcDestination, NpcNavMeshDestination,
-    NpcRoute, SceneNavMesh, SceneNavigationError, SceneNavigationGrid, SupportQueryBudget,
-    cached_grid, is_static_box, navmesh,
+    NavBoundsElement, NavGroupElement, NavLinkElement, NavMeshLinkElement, NavPolygonElement,
+    NpcDestination, NpcNavMeshDestination, NpcRoute, ResolvedGridSettings, SceneNavMesh,
+    SceneNavigationError, SceneNavigationGrid, SupportQueryBudget, bounds, cached_grid,
+    is_static_box, navmesh,
 };
 use crate::{CharacterBody, PhysicsError};
 use glam::DVec3;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hash::{Hash, Hasher};
 use voxy_navigation::NavigationError;
+use voxy_navigation::navmesh::NavBounds;
 use voxy_scene::{NodeId, ObjectId, SceneChangeToken, SceneGraph, SceneGraphError, SceneId};
 
 /// Maximum active grid + navmesh destinations tracked by one runtime.
@@ -44,6 +46,8 @@ const NAV_LINK_TAG: &[u8] = b"nav-links";
 const NAV_DESTINATION_TAG: &[u8] = b"nav-destinations";
 const GRID_DESTINATION_TAG: &[u8] = b"grid-destinations";
 const GRID_LINK_TAG: &[u8] = b"grid-links";
+const NAV_GROUP_TAG: &[u8] = b"nav-groups";
+const NAV_BOUNDS_TAG: &[u8] = b"nav-bounds";
 const RESOLVED_LINK_TAG: &[u8] = b"resolved-links";
 const WAYPOINT_EPSILON: f64 = 1e-4;
 
@@ -166,16 +170,21 @@ pub enum NavigationRuntimeError {
     Cancelled,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 enum RouteSource {
-    Grid(NpcDestination),
+    Grid {
+        destination: NpcDestination,
+        settings: super::SceneNavigationSettings,
+        agent_radius: f32,
+    },
     NavMesh(NpcNavMeshDestination),
 }
 
 struct StagedState {
     grids: Vec<SceneNavigationGrid>,
     navmesh: Option<SceneNavMesh>,
-    grid_destinations: Vec<(NodeId, NpcDestination)>,
+    bounds: Option<NavBounds>,
+    grid_destinations: Vec<(NodeId, NpcDestination, ResolvedGridSettings)>,
     navmesh_destinations: Vec<(NodeId, NpcNavMeshDestination)>,
 }
 
@@ -331,7 +340,7 @@ impl NavigationRuntime {
         let mut routes = BTreeMap::new();
         let mut sources = BTreeMap::new();
         let mut complete = true;
-        for (owner, destination) in &staged.grid_destinations {
+        for (owner, destination, resolved) in &staged.grid_destinations {
             let Some(route) = scene
                 .component::<NpcRoute>(*owner)
                 .map_err(PhysicsError::from)?
@@ -343,11 +352,11 @@ impl NavigationRuntime {
             let grid = staged
                 .grids
                 .iter()
-                .find(|grid| grid.settings == destination.settings())
+                .find(|grid| grid.matches(*resolved))
                 .expect("staged grid exists for every active destination");
             let position = crate::character_world::translation(scene, *owner)?.as_dvec3();
-            let valid = if grid_route_matches_destination(route, *destination) {
-                match plan_grid_route(grid, *destination, position)? {
+            let valid = if grid_route_matches_destination(route, destination) {
+                match plan_grid_route(grid, destination, position, staged.bounds.as_ref())? {
                     PlannedRoute::Route(candidate) => {
                         route_suffix_matches(route, position, &candidate)
                     }
@@ -358,7 +367,14 @@ impl NavigationRuntime {
             };
             complete &= valid;
             if valid {
-                sources.insert(*owner, RouteSource::Grid(*destination));
+                sources.insert(
+                    *owner,
+                    RouteSource::Grid {
+                        destination: destination.clone(),
+                        settings: resolved.settings,
+                        agent_radius: resolved.agent_radius,
+                    },
+                );
             }
         }
         for (owner, destination) in &staged.navmesh_destinations {
@@ -502,7 +518,7 @@ impl NavigationRuntime {
             (self.routes.clone(), self.sources.clone())
         } else {
             let mut adopted = BTreeMap::new();
-            for (owner, _) in &staged.grid_destinations {
+            for (owner, _, _) in &staged.grid_destinations {
                 if let Some(route) = scene
                     .component::<NpcRoute>(*owner)
                     .map_err(PhysicsError::from)?
@@ -526,19 +542,27 @@ impl NavigationRuntime {
         let mut recomputed_routes = 0_usize;
         let mut unreachable_routes = 0_usize;
 
-        for (owner, destination) in &staged.grid_destinations {
+        for (owner, destination, resolved) in &staged.grid_destinations {
             if cancelled() {
                 return Err(NavigationRuntimeError::Cancelled);
             }
             let grid = staged
                 .grids
                 .iter()
-                .find(|grid| grid.settings == destination.settings())
+                .find(|grid| grid.matches(*resolved))
                 .expect("staged grid exists for every active destination");
             let position = crate::character_world::translation(scene, *owner)?.as_dvec3();
             let old_route = prior_routes.get(owner);
             let destination_changed = match prior_sources.get(owner) {
-                Some(RouteSource::Grid(old)) => old != destination,
+                Some(RouteSource::Grid {
+                    destination: old_destination,
+                    settings: old_settings,
+                    agent_radius: old_agent_radius,
+                }) => {
+                    old_destination != destination
+                        || old_settings != &resolved.settings
+                        || old_agent_radius != &resolved.agent_radius
+                }
                 Some(RouteSource::NavMesh(_)) => true,
                 // Only routes whose destination was validated by a previous
                 // publication/from_scene adoption are trusted for progress reuse.
@@ -552,7 +576,7 @@ impl NavigationRuntime {
                 preserved_routes += 1;
                 old_route.cloned()
             } else {
-                match plan_grid_route(grid, *destination, position)? {
+                match plan_grid_route(grid, destination, position, staged.bounds.as_ref())? {
                     PlannedRoute::Route(candidate) => {
                         let keep_old = old_route.is_some_and(|old| {
                             !destination_changed && route_suffix_matches(old, position, &candidate)
@@ -574,7 +598,14 @@ impl NavigationRuntime {
             if let Some(route) = route {
                 new_routes.insert(*owner, route);
             }
-            new_sources.insert(*owner, RouteSource::Grid(*destination));
+            new_sources.insert(
+                *owner,
+                RouteSource::Grid {
+                    destination: destination.clone(),
+                    settings: resolved.settings,
+                    agent_radius: resolved.agent_radius,
+                },
+            );
         }
 
         for (owner, destination) in &staged.navmesh_destinations {
@@ -589,7 +620,7 @@ impl NavigationRuntime {
             let old_route = prior_routes.get(owner);
             let destination_changed = match prior_sources.get(owner) {
                 Some(RouteSource::NavMesh(old)) => old != destination,
-                Some(RouteSource::Grid(_)) => true,
+                Some(RouteSource::Grid { .. }) => true,
                 None => true,
             };
             let preserved = if let Some(old) = old_route
@@ -689,22 +720,22 @@ fn stage_state(
         return Err(NavigationRuntimeError::Cancelled);
     }
     navmesh::validate_descriptors(scene)?;
-    let grid_destinations: Vec<(NodeId, NpcDestination)> = scene
+    let raw_grid_destinations: Vec<(NodeId, NpcDestination)> = scene
         .active_components::<NpcDestination>()
-        .map(|(owner, destination)| (owner, *destination))
+        .map(|(owner, destination)| (owner, destination.clone()))
         .collect();
     let navmesh_destinations: Vec<(NodeId, NpcNavMeshDestination)> = scene
         .active_components::<NpcNavMeshDestination>()
         .map(|(owner, destination)| (owner, *destination))
         .collect();
-    if grid_destinations
+    if raw_grid_destinations
         .len()
         .saturating_add(navmesh_destinations.len())
         > MAX_DYNAMIC_ROUTES
     {
         return Err(NavigationRuntimeError::RouteLimit);
     }
-    for (owner, destination) in &grid_destinations {
+    for (owner, destination) in &raw_grid_destinations {
         destination.validate()?;
         if scene
             .component::<CharacterBody>(*owner)
@@ -726,6 +757,12 @@ fn stage_state(
     if cancelled() {
         return Err(NavigationRuntimeError::Cancelled);
     }
+    let active_bounds = bounds::active(scene)?;
+    let mut grid_destinations = Vec::with_capacity(raw_grid_destinations.len());
+    for (owner, destination) in raw_grid_destinations {
+        let resolved = destination.resolved_settings(scene)?;
+        grid_destinations.push((owner, destination, resolved));
+    }
     let navmesh = if scene
         .active_components::<NavPolygonElement>()
         .next()
@@ -744,21 +781,16 @@ fn stage_state(
         return Err(NavigationRuntimeError::Cancelled);
     }
     let mut grids = Vec::new();
-    for (_, destination) in &grid_destinations {
+    for (_, _, resolved) in &grid_destinations {
         if cancelled() {
             return Err(NavigationRuntimeError::Cancelled);
         }
-        let _ = cached_grid(
-            &mut grids,
-            scene,
-            destination.settings(),
-            collider_capacity,
-            budget,
-        )?;
+        let _ = cached_grid(&mut grids, scene, *resolved, collider_capacity, budget)?;
     }
     Ok(StagedState {
         grids,
         navmesh,
+        bounds: active_bounds,
         grid_destinations,
         navmesh_destinations,
     })
@@ -771,19 +803,20 @@ enum PlannedRoute {
 
 fn plan_grid_route(
     grid: &SceneNavigationGrid,
-    destination: NpcDestination,
+    destination: &NpcDestination,
     position: DVec3,
+    bounds: Option<&NavBounds>,
 ) -> Result<PlannedRoute, NavigationRuntimeError> {
     // An owner that walked/teleported outside its destination region is a
     // route-local failure (adoption is invalid, stale route is dropped) rather
     // than a fatal refresh/checkpoint error. An out-of-region goal remains a
     // destination configuration error.
-    let start = match destination.cell(glam::DVec2::new(position.x, position.z)) {
+    let start = match destination.bounded_cell(glam::DVec2::new(position.x, position.z), bounds) {
         Ok(cell) => cell,
         Err(SceneNavigationError::Region) => return Ok(PlannedRoute::Unreachable),
         Err(error) => return Err(error.into()),
     };
-    let goal = destination.cell(glam::DVec2::from_array(destination.goal))?;
+    let goal = destination.bounded_cell(glam::DVec2::from_array(destination.goal), bounds)?;
     match grid.waypoints(start, goal, NpcRoute::MAX_WAYPOINTS) {
         Ok(points) => {
             let waypoints = points.into_iter().map(|point| point.to_array()).collect();
@@ -818,7 +851,7 @@ fn plan_navmesh_route(
     }
 }
 
-fn grid_route_matches_destination(route: &NpcRoute, destination: NpcDestination) -> bool {
+fn grid_route_matches_destination(route: &NpcRoute, destination: &NpcDestination) -> bool {
     let Some(last) = route.waypoints.last() else {
         return false;
     };
@@ -915,7 +948,7 @@ fn compute_fingerprint(
     resolve: &impl Fn(&ObjectId) -> Option<NodeId>,
 ) -> NavigationFingerprint {
     let mut hasher = blake3::Hasher::new();
-    hasher.update(b"voxy.navigation.fingerprint.v1");
+    hasher.update(b"voxy.navigation.fingerprint.v2");
     let mut boxes = Vec::new();
     for (node, collider) in scene.components::<crate::BoxCollider>() {
         if !scene.active_in_hierarchy(node).unwrap_or(false) || !is_static_box(scene, node) {
@@ -980,7 +1013,7 @@ fn compute_fingerprint(
         &mut hasher,
         scene,
         GRID_DESTINATION_TAG,
-        |hasher, destination| hash_grid_destination(hasher, *destination),
+        hash_grid_destination,
     );
     hash_components::<NavLinkElement>(&mut hasher, scene, GRID_LINK_TAG, |hasher, link| {
         for value in link.from {
@@ -992,6 +1025,7 @@ fn compute_fingerprint(
         hash_f32(hasher, link.cost);
         hasher.update(&[u8::from(link.bidirectional)]);
     });
+    hash_navigation_metadata(&mut hasher, scene);
     let mut resolved = Vec::new();
     for (node, link) in scene.active_components::<NavMeshLinkElement>() {
         let from = resolve(&link.from);
@@ -1013,7 +1047,25 @@ fn compute_fingerprint(
     NavigationFingerprint(*hasher.finalize().as_bytes())
 }
 
-fn hash_grid_destination(hasher: &mut blake3::Hasher, destination: NpcDestination) {
+fn hash_navigation_metadata(hasher: &mut blake3::Hasher, scene: &SceneGraph) {
+    hash_components::<NavGroupElement>(hasher, scene, NAV_GROUP_TAG, |hasher, group| {
+        hash_str(hasher, &group.name);
+        hash_f32(hasher, group.height);
+        hash_f32(hasher, group.max_climb_height);
+        hash_f32(hasher, group.max_slope_degrees);
+        hash_f32(hasher, group.radius);
+    });
+    hash_components::<NavBoundsElement>(hasher, scene, NAV_BOUNDS_TAG, |hasher, bounds| {
+        for value in bounds.min {
+            hash_f32(hasher, value);
+        }
+        for value in bounds.max {
+            hash_f32(hasher, value);
+        }
+    });
+}
+
+fn hash_grid_destination(hasher: &mut blake3::Hasher, destination: &NpcDestination) {
     for value in destination.origin {
         hash_f64(hasher, value);
     }
@@ -1028,6 +1080,15 @@ fn hash_grid_destination(hasher: &mut blake3::Hasher, destination: NpcDestinatio
     hash_f32(hasher, destination.min_clearance);
     for value in destination.goal {
         hash_f64(hasher, value);
+    }
+    match &destination.group {
+        Some(group) => {
+            hasher.update(&[1]);
+            hash_str(hasher, group);
+        }
+        None => {
+            hasher.update(&[0]);
+        }
     }
 }
 
@@ -1116,6 +1177,7 @@ mod tests {
             max_slope_tan: 0.6,
             min_clearance: 0.4,
             goal,
+            group: None,
         }
     }
 
@@ -1856,6 +1918,247 @@ mod tests {
         assert!(restored_position.x > progressed.x);
         assert_eq!(restored_runtime.revision(), 1);
         assert_eq!(runtime.revision(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn group_parameter_change_changes_fingerprint_and_replans_dynamic_routes() -> TestResult {
+        let mut scene = SceneGraph::new(16);
+        let floor = scene.spawn(
+            None,
+            Transform {
+                translation: Vec3::new(1.5, -0.25, 1.0),
+                ..Default::default()
+            },
+        )?;
+        scene.insert_component(
+            floor,
+            BoxCollider {
+                half_extents: [1.5, 0.25, 1.0],
+            },
+        )?;
+        let ceiling = scene.spawn(
+            None,
+            Transform {
+                translation: Vec3::new(1.5, 1.0, 0.5),
+                ..Default::default()
+            },
+        )?;
+        scene.insert_component(
+            ceiling,
+            BoxCollider {
+                half_extents: [0.5, 0.5, 0.5],
+            },
+        )?;
+        let owner = scene.spawn(
+            None,
+            Transform {
+                translation: Vec3::new(0.5, 0.1, 0.5),
+                ..Default::default()
+            },
+        )?;
+        scene.insert_component(
+            owner,
+            CharacterBody {
+                half_extents: [0.1; 3],
+                speed: 3.0,
+                ..Default::default()
+            },
+        )?;
+        let group_node = scene.spawn(None, Transform::default())?;
+        scene.insert_component(
+            group_node,
+            NavGroupElement {
+                name: "low".into(),
+                height: 0.4,
+                max_climb_height: 0.02,
+                max_slope_degrees: 30.0,
+                radius: 0.0,
+            },
+        )?;
+        let mut destination = grid_destination([3, 2], [2.5, 0.5]);
+        destination.group = Some("low".into());
+        scene.insert_component(owner, destination)?;
+
+        let mut runtime = NavigationRuntime::new();
+        let first = refresh(&mut runtime, &scene)?;
+        assert_eq!(first.state, NavigationRefreshState::Rebuilt);
+        assert_eq!(first.recomputed_routes, 1);
+        let baseline = points(runtime.route(owner).expect("baseline grouped route"));
+        assert!(baseline.contains(&[1.5, 0.0, 0.5]));
+        let first_fingerprint = runtime.fingerprint().expect("fingerprint");
+
+        scene
+            .component_mut::<NavGroupElement>(group_node)?
+            .expect("group")
+            .height = 1.0;
+        let replanned_refresh = refresh(&mut runtime, &scene)?;
+        assert_eq!(replanned_refresh.state, NavigationRefreshState::Rebuilt);
+        assert_eq!(replanned_refresh.revision, 2);
+        assert_eq!(replanned_refresh.recomputed_routes, 1);
+        let replanned = points(runtime.route(owner).expect("replanned grouped route"));
+        assert_ne!(replanned, baseline);
+        assert!(!replanned.contains(&[1.5, 0.0, 0.5]));
+        assert_ne!(runtime.fingerprint(), Some(first_fingerprint));
+
+        let mut fresh = NavigationRuntime::new();
+        let _ = refresh(&mut fresh, &scene)?;
+        assert_eq!(fresh.fingerprint(), runtime.fingerprint());
+
+        scene
+            .component_mut::<NavGroupElement>(group_node)?
+            .expect("group")
+            .height = 0.4;
+        let restored_refresh = refresh(&mut runtime, &scene)?;
+        assert_eq!(restored_refresh.recomputed_routes, 1);
+        assert_eq!(
+            points(runtime.route(owner).expect("restored grouped route")),
+            baseline
+        );
+        assert_eq!(restored_refresh.apply_to_scene(&mut scene)?, 1);
+        assert_eq!(runtime.fingerprint(), Some(first_fingerprint));
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_group_reference_is_rejected_and_retains_previous_state() -> TestResult {
+        let (mut scene, owner) = grid_scene(2, 1)?;
+        let mut runtime = NavigationRuntime::new();
+        let first = refresh(&mut runtime, &scene)?;
+        assert_eq!(first.state, NavigationRefreshState::Rebuilt);
+        let fingerprint = runtime.fingerprint();
+        let baseline = points(runtime.route(owner).expect("baseline"));
+        scene
+            .component_mut::<NpcDestination>(owner)?
+            .expect("destination")
+            .group = Some("ghost".into());
+        let mut budget = SupportQueryBudget::new(65_536)?;
+        assert!(matches!(
+            runtime.refresh(&scene, |_| None, &mut budget),
+            Err(NavigationRuntimeError::Scene(
+                SceneNavigationError::UnknownNavGroup
+            ))
+        ));
+        assert_eq!(runtime.fingerprint(), fingerprint);
+        assert_eq!(points(runtime.route(owner).expect("retained")), baseline);
+        assert!(matches!(
+            NavigationRuntime::from_scene(&scene, |_| None, &mut budget),
+            Err(NavigationRuntimeError::Scene(
+                SceneNavigationError::UnknownNavGroup
+            ))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn destination_group_assignment_changes_fingerprint() -> TestResult {
+        let (mut scene, owner) = grid_scene(2, 1)?;
+        let mut runtime = NavigationRuntime::new();
+        let first = refresh(&mut runtime, &scene)?;
+        assert_eq!(first.state, NavigationRefreshState::Rebuilt);
+        let ungrouped_fingerprint = runtime.fingerprint();
+
+        let group_node = scene.spawn(None, Transform::default())?;
+        scene.insert_component(
+            group_node,
+            NavGroupElement {
+                name: "guard".into(),
+                height: 0.4,
+                max_climb_height: 0.02,
+                max_slope_degrees: 45.0,
+                radius: 0.0,
+            },
+        )?;
+        let with_group_component = refresh(&mut runtime, &scene)?;
+        assert_eq!(with_group_component.state, NavigationRefreshState::Rebuilt);
+        let group_component_fingerprint = runtime.fingerprint();
+        assert_ne!(group_component_fingerprint, ungrouped_fingerprint);
+
+        scene
+            .component_mut::<NpcDestination>(owner)?
+            .expect("destination")
+            .group = Some("guard".into());
+        let assigned = refresh(&mut runtime, &scene)?;
+        assert_eq!(assigned.state, NavigationRefreshState::Rebuilt);
+        assert_eq!(assigned.revision, 3);
+        assert_eq!(assigned.recomputed_routes, 1);
+        assert_ne!(runtime.fingerprint(), group_component_fingerprint);
+        Ok(())
+    }
+
+    #[test]
+    fn navmesh_bounds_edit_changes_fingerprint_and_rejects_out_of_bounds_destination() -> TestResult
+    {
+        let mut scene = SceneGraph::new(16);
+        let polygon_a = scene.spawn(None, Transform::default())?;
+        scene.insert_component(polygon_a, quad(0.0, 1.0, 0.0, 1.0, 0.0))?;
+        let polygon_b = scene.spawn(None, Transform::default())?;
+        scene.insert_component(polygon_b, quad(1.0, 2.0, 0.0, 1.0, 0.0))?;
+        let owner = scene.spawn(
+            None,
+            Transform {
+                translation: Vec3::new(0.5, 0.0, 0.5),
+                ..Default::default()
+            },
+        )?;
+        scene.insert_component(
+            owner,
+            CharacterBody {
+                half_extents: [0.1; 3],
+                speed: 3.0,
+                ..Default::default()
+            },
+        )?;
+        scene.insert_component(
+            owner,
+            NpcNavMeshDestination {
+                goal: [1.5, 0.0, 0.5],
+            },
+        )?;
+        let resolve = |id: &ObjectId| match id.0.as_str() {
+            "polygon-a" => Some(polygon_a),
+            "polygon-b" => Some(polygon_b),
+            _ => None,
+        };
+        let mut runtime = NavigationRuntime::new();
+        let mut budget = SupportQueryBudget::new(65_536)?;
+        let baseline = runtime.refresh(&scene, resolve, &mut budget)?;
+        assert_eq!(baseline.recomputed_routes, 1);
+        let first_fingerprint = runtime.fingerprint().expect("fingerprint");
+        let first_route = points(runtime.route(owner).expect("baseline route"));
+
+        let bounds = scene.spawn(None, Transform::default())?;
+        scene.insert_component(
+            bounds,
+            NavBoundsElement {
+                min: [0.0, -1.0, 0.0],
+                max: [1.5, 1.0, 1.0],
+            },
+        )?;
+        let bounded = runtime.refresh(&scene, resolve, &mut budget)?;
+        assert_eq!(bounded.state, NavigationRefreshState::Rebuilt);
+        assert_ne!(runtime.fingerprint(), Some(first_fingerprint));
+        assert_eq!(
+            points(runtime.route(owner).expect("bounded route")),
+            first_route
+        );
+        let bounded_fingerprint = runtime.fingerprint();
+
+        scene
+            .component_mut::<NavBoundsElement>(bounds)?
+            .expect("bounds")
+            .max[0] = 1.2;
+        assert!(matches!(
+            runtime.refresh(&scene, resolve, &mut budget),
+            Err(NavigationRuntimeError::Scene(
+                SceneNavigationError::OutOfBoundsNavDestination
+            ))
+        ));
+        assert_eq!(runtime.fingerprint(), bounded_fingerprint);
+        assert_eq!(
+            points(runtime.route(owner).expect("retained route")),
+            first_route
+        );
         Ok(())
     }
 }

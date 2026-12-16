@@ -1,0 +1,356 @@
+//! Bounded per-project texture cache for UI raster images in the editor.
+//! Keys are resolved through the project asset manifest (or a direct project
+//! path when no manifest exists); missing, undecodable or over-limit images
+//! stay cached as `None` so the existing white fallback renders the 9-slice
+//! geometry without retrying every poll.
+use crate::EditorError;
+use crate::prefab_authoring::AuthoringProject;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use voxy_assets::{AssetId, AssetLocations, AssetSourceProvider, SourcePath, SourceStamp};
+use voxy_gameplay::{
+    MAX_DECAL_TEXTURE_DIMENSION, MAX_DECAL_TEXTURE_PIXEL_BYTES, MAX_DECAL_TEXTURE_SOURCE_BYTES,
+    MAX_DECAL_TEXTURES, SceneUiSnapshot,
+};
+use voxy_render::{
+    ImageAsset, ImageLimits, SceneRenderer, SceneTexture, TextureFilter, TextureSampling,
+};
+
+thread_local! {
+    /// Latest published UI image textures for the editor's main thread, so the
+    /// runtime-frame overlay path (`upload_on`, which has no project/cache
+    /// argument) can still bind the same textures as the main UI publication.
+    static LIVE_IMAGE_TEXTURES: RefCell<BTreeMap<String, Arc<SceneTexture>>> =
+        const { RefCell::new(BTreeMap::new()) };
+}
+
+pub(super) fn live_texture(key: &str) -> Option<Arc<SceneTexture>> {
+    LIVE_IMAGE_TEXTURES.with(|textures| textures.borrow().get(key).cloned())
+}
+
+pub(super) fn clear_live_textures() {
+    LIVE_IMAGE_TEXTURES.with(|textures| textures.borrow_mut().clear());
+}
+
+fn publish_live_textures(entries: &BTreeMap<String, CachedImageTexture>) {
+    let live = entries
+        .iter()
+        .filter_map(|(key, entry)| {
+            entry
+                .texture
+                .as_ref()
+                .map(|texture| (key.clone(), Arc::clone(texture)))
+        })
+        .collect();
+    LIVE_IMAGE_TEXTURES.with(|textures| *textures.borrow_mut() = live);
+}
+
+fn image_limits() -> ImageLimits {
+    ImageLimits {
+        source_bytes: MAX_DECAL_TEXTURE_SOURCE_BYTES,
+        dimension: MAX_DECAL_TEXTURE_DIMENSION,
+        pixel_bytes: MAX_DECAL_TEXTURE_PIXEL_BYTES,
+    }
+}
+
+fn image_sampling() -> TextureSampling {
+    TextureSampling {
+        min_filter: TextureFilter::Linear,
+        mag_filter: TextureFilter::Linear,
+        mipmap_filter: Some(TextureFilter::Linear),
+        ..Default::default()
+    }
+}
+
+fn mip_chain_bytes(width: u32, height: u32) -> u64 {
+    let (mut width, mut height) = (u64::from(width), u64::from(height));
+    let mut bytes = 0_u64;
+    loop {
+        bytes = bytes.saturating_add(width.saturating_mul(height).saturating_mul(4));
+        if width <= 1 && height <= 1 {
+            return bytes;
+        }
+        width = (width / 2).max(1);
+        height = (height / 2).max(1);
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum StampState {
+    #[default]
+    Missing,
+    Present(SourceStamp),
+    Unreadable,
+}
+
+fn source_stamp_state(provider: &AssetSourceProvider, id: &AssetId, limit: usize) -> StampState {
+    match provider.source_stamp(id, limit) {
+        Ok(Some(stamp)) => StampState::Present(stamp),
+        Ok(None) => StampState::Missing,
+        Err(_) => StampState::Unreadable,
+    }
+}
+
+#[derive(Debug, Clone)]
+struct CachedImageTexture {
+    source: String,
+    stamp: StampState,
+    bytes: u64,
+    texture: Option<Arc<SceneTexture>>,
+}
+
+/// Owns uploaded UI image textures for one `UiLive` publication coordinator.
+/// Entries are evicted when no longer referenced by the current UI snapshot,
+/// reload when their source length/mtime stamp changes, and remain bounded by
+/// the shared decal texture count and RGBA8 mip-chain byte budgets.
+#[derive(Debug, Default)]
+pub(super) struct UiImageTextures {
+    manifest_checked: bool,
+    direct: bool,
+    manifest_id: Option<AssetId>,
+    manifest_stamp: StampState,
+    locations: Option<AssetLocations>,
+    /// Test override; production uses `MAX_DECAL_TEXTURE_PIXEL_BYTES`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    byte_budget: Option<u64>,
+    entries: BTreeMap<String, CachedImageTexture>,
+    #[cfg_attr(not(test), allow(dead_code))]
+    fingerprint_calls: u64,
+    #[cfg_attr(not(test), allow(dead_code))]
+    read_calls: u64,
+    generation: u64,
+}
+
+pub(super) fn image_texture_keys(snapshot: &SceneUiSnapshot) -> BTreeSet<String> {
+    let mut keys = BTreeSet::new();
+    for element in &snapshot.elements {
+        if let Some(image) = element.image.as_ref()
+            && image.valid()
+        {
+            keys.insert(image.texture.clone());
+        }
+    }
+    keys
+}
+
+impl UiImageTextures {
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub(super) fn texture_arc(&self, key: &str) -> Option<Arc<SceneTexture>> {
+        self.entries
+            .get(key)
+            .and_then(|entry| entry.texture.clone())
+    }
+
+    fn refresh_manifest(&mut self, project: &AuthoringProject) {
+        let direct = project.manifest.is_none();
+        if direct {
+            if self.manifest_checked && self.direct {
+                return;
+            }
+            self.manifest_checked = true;
+            self.direct = true;
+            self.manifest_id = None;
+            self.manifest_stamp = StampState::Missing;
+            self.locations = None;
+            return;
+        }
+        let manifest = project.manifest.as_ref().expect("manifest checked present");
+        let stamp = source_stamp_state(&project.provider, manifest, 65_536);
+        if self.manifest_checked
+            && !self.direct
+            && self.manifest_id.as_ref() == Some(manifest)
+            && self.manifest_stamp == stamp
+        {
+            return;
+        }
+        self.manifest_checked = true;
+        self.direct = false;
+        self.manifest_id = Some(manifest.clone());
+        self.manifest_stamp = stamp;
+        self.locations = if matches!(stamp, StampState::Present(_)) {
+            self.fingerprint_calls += 1;
+            let verified = project.provider.fingerprint(manifest, 65_536).is_ok();
+            if verified {
+                self.read_calls += 1;
+                project
+                    .provider
+                    .read(manifest, 65_536)
+                    .ok()
+                    .and_then(|bytes| std::str::from_utf8(&bytes).ok().map(str::to_owned))
+                    .and_then(|text| AssetLocations::from_json(&text, 128, 65_536, 65_536).ok())
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+    }
+
+    fn resolve_source(&self, key: &str) -> Option<SourcePath> {
+        if self.direct {
+            return SourcePath::new(key).ok();
+        }
+        self.locations
+            .as_ref()
+            .and_then(|locations| locations.source(&AssetId(key.to_owned())).cloned())
+    }
+
+    pub(super) fn refresh(
+        &mut self,
+        renderer: &SceneRenderer,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        project: &AuthoringProject,
+        snapshot: &SceneUiSnapshot,
+    ) -> Result<(), EditorError> {
+        let keys = image_texture_keys(snapshot);
+        if keys.len() > MAX_DECAL_TEXTURES {
+            return Err("UI image texture count budget exceeded".into());
+        }
+        if keys.is_empty() {
+            if !self.entries.is_empty() {
+                self.entries.clear();
+                self.generation = self.generation.wrapping_add(1);
+            }
+            clear_live_textures();
+            return Ok(());
+        }
+        self.refresh_manifest(project);
+        let budget = self.byte_budget.unwrap_or(MAX_DECAL_TEXTURE_PIXEL_BYTES);
+        let mut next = BTreeMap::new();
+        let mut decoded_bytes = 0_u64;
+        let mut changed = false;
+        for key in keys {
+            let Some(source) = self.resolve_source(&key) else {
+                continue;
+            };
+            let source_id = source.observation_id();
+            let stamp = source_stamp_state(
+                &project.provider,
+                &source_id,
+                MAX_DECAL_TEXTURE_SOURCE_BYTES,
+            );
+            if let Some(previous) = self.entries.get(&key)
+                && previous.source == source.as_str()
+                && previous.stamp == stamp
+            {
+                decoded_bytes = decoded_bytes.saturating_add(previous.bytes);
+                if decoded_bytes > budget {
+                    return Err("UI image texture byte budget exceeded".into());
+                }
+                next.insert(key, previous.clone());
+                continue;
+            }
+            changed = true;
+            let fingerprint = if matches!(stamp, StampState::Present(_)) {
+                self.fingerprint_calls += 1;
+                project
+                    .provider
+                    .fingerprint(&source_id, MAX_DECAL_TEXTURE_SOURCE_BYTES)
+                    .ok()
+            } else {
+                None
+            };
+            let mut texture = None;
+            let mut bytes = 0_u64;
+            if matches!(stamp, StampState::Present(_))
+                && fingerprint.is_some()
+                && let Ok(raw) = {
+                    self.read_calls += 1;
+                    project
+                        .provider
+                        .read(&source_id, MAX_DECAL_TEXTURE_SOURCE_BYTES)
+                }
+                && let Ok(image) = ImageAsset::decode(&raw, image_limits())
+            {
+                bytes = mip_chain_bytes(image.width(), image.height());
+                decoded_bytes = decoded_bytes.saturating_add(bytes);
+                if decoded_bytes > budget {
+                    return Err("UI image texture byte budget exceeded".into());
+                }
+                let uploaded = renderer
+                    .upload_image_mips(device, queue, &image.mip_chain(), image_sampling())
+                    .map_err(|error| EditorError::from(error.to_string()))?;
+                texture = Some(Arc::new(uploaded));
+            }
+            next.insert(
+                key,
+                CachedImageTexture {
+                    source: source.as_str().to_owned(),
+                    stamp,
+                    bytes,
+                    texture,
+                },
+            );
+        }
+        if self.entries.len() != next.len()
+            || !next.keys().all(|key| self.entries.contains_key(key))
+        {
+            changed = true;
+        }
+        self.entries = next;
+        if changed {
+            self.generation = self.generation.wrapping_add(1);
+            publish_live_textures(&self.entries);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use voxy_gameplay::UiElement;
+    use voxy_scene::{SceneGraph, Transform};
+
+    #[test]
+    fn image_texture_keys_are_collected_from_valid_snapshot_images() {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        let mut snapshot = voxy_gameplay::extract_scene_ui(&scene, [100.0; 2], 2).unwrap();
+        assert!(image_texture_keys(&snapshot).is_empty());
+        {
+            let image = snapshot.elements[0].image.insert(Default::default());
+            image.texture = "textures/panel.png".into();
+        }
+        assert_eq!(
+            image_texture_keys(&snapshot)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec!["textures/panel.png".to_owned()]
+        );
+        // Invalid descriptors never request textures.
+        snapshot.elements[0].image.as_mut().unwrap().texture.clear();
+        assert!(image_texture_keys(&snapshot).is_empty());
+    }
+
+    #[test]
+    fn direct_projects_resolve_logical_keys_as_relative_paths() {
+        let project =
+            AuthoringProject::new(&std::env::temp_dir(), &crate::InputRecipe::Direct).unwrap();
+        let mut cache = UiImageTextures::default();
+        cache.refresh_manifest(&project);
+        let source = cache.resolve_source("textures/panel.png").unwrap();
+        assert_eq!(source.as_str(), "textures/panel.png");
+        assert!(cache.texture_arc("textures/panel.png").is_none());
+        assert!(cache.resolve_source("").is_none());
+    }
+}

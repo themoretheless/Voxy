@@ -6,14 +6,23 @@ use crate::{
 use glam::{DVec2, DVec3, Vec3};
 use std::collections::HashSet;
 use voxy_input::InputMap;
+use voxy_navigation::navmesh::NavBounds;
 use voxy_navigation::{Cell, HeightfieldNavGrid, NavLink, NavigationError};
 use voxy_scene::{NodeId, ObjectId, SceneGraph, SceneId};
 
+mod bounds;
 mod dynamic;
+mod group;
 mod navmesh;
+pub use bounds::NavBoundsElement;
 pub use dynamic::{
     MAX_DYNAMIC_ROUTES, NavigationFingerprint, NavigationRefresh, NavigationRefreshState,
     NavigationRouteUpdate, NavigationRuntime, NavigationRuntimeError, NavigationRuntimeStatus,
+};
+pub use group::{
+    MAX_NAV_GROUP_CLIMB_HEIGHT, MAX_NAV_GROUP_HEIGHT, MAX_NAV_GROUP_NAME_LEN, MAX_NAV_GROUP_RADIUS,
+    MAX_NAV_GROUP_SLOPE_DEGREES, MAX_NAV_GROUPS, MIN_NAV_GROUP_HEIGHT, MIN_NAV_GROUP_SLOPE_DEGREES,
+    NavGroupElement,
 };
 pub use navmesh::{NavMeshLinkElement, NavPolygonElement, NpcNavMeshDestination, SceneNavMesh};
 
@@ -29,6 +38,30 @@ pub struct SceneNavigationSettings {
     pub max_step_height: f32,
     pub max_slope_tan: f32,
     pub min_clearance: f32,
+}
+
+/// Effective sampled-grid settings after resolving an optional navigation group.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ResolvedGridSettings {
+    pub(crate) settings: SceneNavigationSettings,
+    pub(crate) agent_radius: f32,
+}
+
+fn agent_radius_cells(
+    agent_radius: f32,
+    settings: SceneNavigationSettings,
+) -> Result<usize, SceneNavigationError> {
+    if !agent_radius.is_finite() || agent_radius < 0.0 || !settings.cell_size.is_finite() {
+        return Err(SceneNavigationError::Region);
+    }
+    if agent_radius == 0.0 {
+        return Ok(0);
+    }
+    let cells = (f64::from(agent_radius) / f64::from(settings.cell_size)).ceil();
+    if !cells.is_finite() || cells > settings.width.max(settings.depth) as f64 {
+        return Err(SceneNavigationError::Region);
+    }
+    Ok(cells as usize)
 }
 
 /// Authored world-space off-mesh connection. Endpoints are resolved to grid
@@ -65,6 +98,28 @@ fn validate_grid_link_descriptors(scene: &SceneGraph) -> Result<(), SceneNavigat
     Ok(())
 }
 
+/// Validates scene-wide navigation metadata: [`NavGroupElement`] descriptors,
+/// [`NavBoundsElement`] descriptors, the single-active-bounds policy and every
+/// `NpcDestination::group` reference.
+///
+/// Navigation planning and dynamic refresh call this implicitly. Authoring
+/// validators can call it directly to reject malformed groups/bounds even when
+/// a scene contains no polygon navmesh components. Descriptors are validated on
+/// inactive nodes too; group references must resolve to active groups.
+/// # Errors
+/// Rejects invalid/duplicate/over-limit groups, invalid or conflicting bounds and
+/// unknown or inactive group references.
+pub fn validate_navigation_metadata(scene: &SceneGraph) -> Result<(), SceneNavigationError> {
+    group::validate_descriptors(scene)?;
+    bounds::validate_descriptors(scene)?;
+    for (_, destination) in scene.components::<NpcDestination>() {
+        if let Some(name) = &destination.group {
+            let _ = group::resolve(scene, name)?;
+        }
+    }
+    Ok(())
+}
+
 fn link_pair(width: usize, from: Cell, to: Cell) -> (usize, usize) {
     let from = from.y * width + from.x;
     let to = to.y * width + to.x;
@@ -89,6 +144,22 @@ pub enum SceneNavigationError {
     InactiveNavMeshLinkTarget,
     #[error("invalid authored navigation mesh destination")]
     AuthoredNavMeshDestination,
+    #[error("invalid game.nav-group.v1 descriptor")]
+    AuthoredNavGroup,
+    #[error("unknown navigation group")]
+    UnknownNavGroup,
+    #[error("invalid game.nav-bounds.v1 descriptor")]
+    AuthoredNavBounds,
+    #[error("conflicting game.nav-bounds.v1 descriptors")]
+    ConflictingNavBounds,
+    #[error("navigation polygon clipped by active bounds has unsupported geometry")]
+    ClippedNavMeshPolygon,
+    #[error("navigation mesh link target is outside active navigation bounds")]
+    OutOfBoundsNavMeshLinkTarget,
+    #[error("navigation mesh link midpoint is outside active navigation bounds")]
+    OutOfBoundsNavMeshLinkMidpoint,
+    #[error("navigation mesh destination is outside active navigation bounds")]
+    OutOfBoundsNavDestination,
     #[error("conflicting authored NPC destinations")]
     ConflictingNavigationDestinations,
     #[error(transparent)]
@@ -101,6 +172,7 @@ pub enum SceneNavigationError {
 pub struct SceneNavigationGrid {
     scene: SceneId,
     settings: SceneNavigationSettings,
+    agent_radius: f32,
     grid: HeightfieldNavGrid,
     link_pairs: HashSet<(usize, usize)>,
 }
@@ -118,8 +190,14 @@ impl SceneNavigationGrid {
 
     /// Samples the floor at each cell centre, then checks headroom against static boxes.
     /// Call again after changing geometry. The returned grid owns no scene objects.
+    ///
+    /// Active [`NavBoundsElement`] bounds constrain the sampled footprint in X/Z:
+    /// cells whose centre lies outside the active bounds are baked blocked. Legacy
+    /// scenes without active bounds are unaffected. This entry point uses no agent
+    /// radius; grouped destinations build with their resolved group radius internally.
     /// # Errors
-    /// Rejects invalid bounds and insufficient query/cell budgets before publishing a grid.
+    /// Rejects invalid bounds, malformed/conflicting navigation bounds and
+    /// insufficient query/cell budgets before publishing a grid.
     pub fn build(
         scene: &SceneGraph,
         settings: SceneNavigationSettings,
@@ -127,6 +205,34 @@ impl SceneNavigationGrid {
         collider_capacity: usize,
         budget: &mut SupportQueryBudget,
     ) -> Result<Self, SceneNavigationError> {
+        Self::build_configured(
+            scene,
+            ResolvedGridSettings {
+                settings,
+                agent_radius: 0.0,
+            },
+            max_cells,
+            collider_capacity,
+            budget,
+        )
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "grid sampling, bounds clipping and radius inflation share one staged candidate"
+    )]
+    fn build_configured(
+        scene: &SceneGraph,
+        resolved: ResolvedGridSettings,
+        max_cells: usize,
+        collider_capacity: usize,
+        budget: &mut SupportQueryBudget,
+    ) -> Result<Self, SceneNavigationError> {
+        let settings = resolved.settings;
+        if !resolved.agent_radius.is_finite() || resolved.agent_radius < 0.0 {
+            return Err(SceneNavigationError::Region);
+        }
+        let active_bounds = bounds::active(scene)?;
         let [bottom, top] = settings.floor_y;
         let scan_height = top - bottom;
         let far = settings.origin
@@ -158,9 +264,11 @@ impl SceneNavigationGrid {
             settings.max_slope_tan,
             settings.min_clearance,
         )?;
+        let radius_cells = agent_radius_cells(resolved.agent_radius, settings)?;
         let mut candidate = Self {
             scene: scene.identity(),
             settings,
+            agent_radius: resolved.agent_radius,
             grid,
             link_pairs: HashSet::new(),
         };
@@ -172,6 +280,15 @@ impl SceneNavigationGrid {
             for x in 0..settings.width {
                 let cell = Cell { x, y: z };
                 let xz = candidate.center(cell);
+                if active_bounds
+                    .as_ref()
+                    .is_some_and(|active| !active.contains_xz(xz.x, xz.y))
+                {
+                    // Provisional spans stay unblocked until after radius
+                    // inflation so bounds edges do not count as obstacles.
+                    candidate.grid.set_span(cell, 0., 0., false)?;
+                    continue;
+                }
                 let floor = queries.cast_ray(
                     RayQuery {
                         origin: DVec3::new(xz.x, top, xz.y),
@@ -207,8 +324,29 @@ impl SceneNavigationGrid {
                 )?;
             }
         }
+        if radius_cells > 0 {
+            candidate
+                .grid
+                .inflate_obstacles(radius_cells)
+                .map_err(|_| SceneNavigationError::Region)?;
+        }
+        if let Some(active) = &active_bounds {
+            for z in 0..settings.depth {
+                for x in 0..settings.width {
+                    let cell = Cell { x, y: z };
+                    let xz = candidate.center(cell);
+                    if !active.contains_xz(xz.x, xz.y) {
+                        candidate.grid.set_span(cell, 0., 0., true)?;
+                    }
+                }
+            }
+        }
         *budget = staged;
         Ok(candidate)
+    }
+
+    fn matches(&self, resolved: ResolvedGridSettings) -> bool {
+        self.settings == resolved.settings && self.agent_radius == resolved.agent_radius
     }
 
     /// Adds an off-mesh connection to the baked heightfield.
@@ -374,7 +512,7 @@ impl SceneNavigationGrid {
 }
 
 /// A scene-authored goal within a single navigation layer.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NpcDestination {
     /// Lower X/Z corner of the region.
@@ -388,10 +526,16 @@ pub struct NpcDestination {
     pub min_clearance: f32,
     /// World X/Z within the destination cell. The route ends at its centre.
     pub goal: [f64; 2],
+    /// Optional active [`NavGroupElement`] name whose agent parameters override
+    /// `max_step_height`, `max_slope_tan` (from degrees), `min_clearance`
+    /// (from height) and the sampled-grid agent radius. Inline movement fields
+    /// remain required, serialized and validated for legacy compatibility.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
 }
 
 impl NpcDestination {
-    pub(crate) fn validate(self) -> Result<(), PhysicsError> {
+    pub(crate) fn validate(&self) -> Result<(), PhysicsError> {
         let [min_y, max_y] = self.floor_y;
         let [width, depth] = self.cells;
         if width == 0
@@ -420,7 +564,7 @@ impl NpcDestination {
         Ok(())
     }
 
-    fn settings(self) -> SceneNavigationSettings {
+    fn inline_settings(&self) -> SceneNavigationSettings {
         SceneNavigationSettings {
             origin: DVec2::from_array(self.origin),
             width: self.cells[0],
@@ -433,7 +577,36 @@ impl NpcDestination {
         }
     }
 
-    fn cell(self, position: DVec2) -> Result<Cell, SceneNavigationError> {
+    /// Resolves effective sampled-grid settings, applying the active group
+    /// override when `group` is set. Validates inline fields, scene-wide group
+    /// descriptors and the group reference.
+    pub(crate) fn resolved_settings(
+        &self,
+        scene: &SceneGraph,
+    ) -> Result<ResolvedGridSettings, SceneNavigationError> {
+        self.validate()?;
+        let mut resolved = ResolvedGridSettings {
+            settings: self.inline_settings(),
+            agent_radius: 0.0,
+        };
+        if let Some(name) = &self.group {
+            let group = group::resolve(scene, name)?;
+            resolved.settings.max_step_height = group.max_climb_height;
+            resolved.settings.max_slope_tan = group.max_slope_tan();
+            resolved.settings.min_clearance = group.height;
+            resolved.agent_radius = group.radius;
+        }
+        if !resolved.settings.max_slope_tan.is_finite()
+            || resolved.settings.max_slope_tan <= 0.0
+            || !resolved.agent_radius.is_finite()
+            || resolved.agent_radius < 0.0
+        {
+            return Err(SceneNavigationError::AuthoredNavGroup);
+        }
+        Ok(resolved)
+    }
+
+    fn cell(&self, position: DVec2) -> Result<Cell, SceneNavigationError> {
         let offset = (position - DVec2::from_array(self.origin)) / f64::from(self.cell_size);
         let [x, z] = offset.to_array();
         if !offset.is_finite()
@@ -448,6 +621,17 @@ impl NpcDestination {
             x: x as usize,
             y: z as usize,
         })
+    }
+
+    fn bounded_cell(
+        &self,
+        position: DVec2,
+        bounds: Option<&NavBounds>,
+    ) -> Result<Cell, SceneNavigationError> {
+        if bounds.is_some_and(|bounds| !bounds.contains_xz(position.x, position.y)) {
+            return Err(SceneNavigationError::Region);
+        }
+        self.cell(position)
     }
 
     /// Plans the bounded world-space heightfield route for `owner` through this
@@ -472,7 +656,7 @@ impl NpcDestination {
     /// unreachable endpoints, invalid/duplicate/over-capacity authored grid links
     /// and exhausted query/search budgets.
     pub fn plan_route(
-        self,
+        &self,
         scene: &SceneGraph,
         owner: NodeId,
         collider_capacity: usize,
@@ -504,10 +688,13 @@ impl NpcDestination {
             return Err(PhysicsError::InvalidMotion.into());
         }
         self.validate()?;
+        let resolved = self.resolved_settings(scene)?;
+        let active_bounds = bounds::active(scene)?;
         let position = crate::character_world::translation(scene, owner)?.as_dvec3();
-        let start = self.cell(DVec2::new(position.x, position.z))?;
-        let goal = self.cell(DVec2::from_array(self.goal))?;
-        let grid = build_linked_grid(scene, self.settings(), collider_capacity, budget)?;
+        let start =
+            self.bounded_cell(DVec2::new(position.x, position.z), active_bounds.as_ref())?;
+        let goal = self.bounded_cell(DVec2::from_array(self.goal), active_bounds.as_ref())?;
+        let grid = build_linked_grid(scene, resolved, collider_capacity, budget)?;
         Ok(grid.waypoints(start, goal, NpcRoute::MAX_WAYPOINTS)?)
     }
 
@@ -522,15 +709,17 @@ impl NpcDestination {
     /// Rejects invalid descriptors, over-capacity regions and exhausted query or
     /// collider budgets without changing the scene.
     pub fn sample_grid_cells(
-        self,
+        &self,
         scene: &SceneGraph,
         collider_capacity: usize,
         budget: &mut SupportQueryBudget,
     ) -> Result<Vec<Option<f32>>, SceneNavigationError> {
         self.validate()?;
-        let grid = SceneNavigationGrid::build(
+        validate_navigation_metadata(scene)?;
+        let resolved = self.resolved_settings(scene)?;
+        let grid = SceneNavigationGrid::build_configured(
             scene,
-            self.settings(),
+            resolved,
             SceneNavigationGrid::MAX_CELLS,
             collider_capacity,
             budget,
@@ -561,16 +750,16 @@ pub fn prepare_npc_routes(
 fn cached_grid<'a>(
     grids: &'a mut Vec<SceneNavigationGrid>,
     scene: &SceneGraph,
-    settings: SceneNavigationSettings,
+    resolved: ResolvedGridSettings,
     collider_capacity: usize,
     budget: &mut SupportQueryBudget,
 ) -> Result<&'a SceneNavigationGrid, SceneNavigationError> {
-    if let Some(index) = grids.iter().position(|grid| grid.settings == settings) {
+    if let Some(index) = grids.iter().position(|grid| grid.matches(resolved)) {
         return Ok(&grids[index]);
     }
     grids.push(build_linked_grid(
         scene,
-        settings,
+        resolved,
         collider_capacity,
         budget,
     )?);
@@ -579,13 +768,13 @@ fn cached_grid<'a>(
 
 fn build_linked_grid(
     scene: &SceneGraph,
-    settings: SceneNavigationSettings,
+    resolved: ResolvedGridSettings,
     collider_capacity: usize,
     budget: &mut SupportQueryBudget,
 ) -> Result<SceneNavigationGrid, SceneNavigationError> {
-    let mut grid = SceneNavigationGrid::build(
+    let mut grid = SceneNavigationGrid::build_configured(
         scene,
-        settings,
+        resolved,
         SceneNavigationGrid::MAX_CELLS,
         collider_capacity,
         budget,
@@ -616,6 +805,7 @@ pub fn prepare_npc_routes_with_resolver(
     resolve: impl Fn(&ObjectId) -> Option<NodeId>,
 ) -> Result<Vec<(NodeId, NpcRoute)>, SceneNavigationError> {
     navmesh::validate_descriptors(scene)?;
+    let active_bounds = bounds::active(scene)?;
     let mesh = if scene
         .active_components::<NavPolygonElement>()
         .next()
@@ -638,6 +828,7 @@ pub fn prepare_npc_routes_with_resolver(
     let mut grids: Vec<SceneNavigationGrid> = Vec::new();
     for (owner, destination) in scene.active_components::<NpcDestination>() {
         destination.validate()?;
+        let resolved = destination.resolved_settings(scene)?;
         if scene
             .component::<NpcRoute>(owner)
             .map_err(PhysicsError::from)?
@@ -650,10 +841,11 @@ pub fn prepare_npc_routes_with_resolver(
             return Err(PhysicsError::InvalidMotion.into());
         }
         let position = crate::character_world::translation(scene, owner)?.as_dvec3();
-        let start = destination.cell(DVec2::new(position.x, position.z))?;
-        let goal = destination.cell(DVec2::from_array(destination.goal))?;
-        let settings = destination.settings();
-        let grid = cached_grid(&mut grids, scene, settings, collider_capacity, &mut staged)?;
+        let start =
+            destination.bounded_cell(DVec2::new(position.x, position.z), active_bounds.as_ref())?;
+        let goal = destination
+            .bounded_cell(DVec2::from_array(destination.goal), active_bounds.as_ref())?;
+        let grid = cached_grid(&mut grids, scene, resolved, collider_capacity, &mut staged)?;
         let waypoints = grid.waypoints(start, goal, NpcRoute::MAX_WAYPOINTS)?;
         routes.push((
             owner,
@@ -988,6 +1180,7 @@ mod tests {
             max_slope_tan: 0.6,
             min_clearance: 0.4,
             goal,
+            group: None,
         }
     }
 
@@ -1196,6 +1389,7 @@ mod tests {
             max_slope_tan: 0.6,
             min_clearance: 0.4,
             goal: [1.5, 0.5],
+            group: None,
         };
         let mut budget = SupportQueryBudget::new(128)?;
         let waypoints = destination.plan_route(&scene, owner, 8, &mut budget)?;
@@ -1203,7 +1397,7 @@ mod tests {
             waypoints,
             vec![DVec3::new(0.5, 0., 0.5), DVec3::new(1.5, 0., 0.5)]
         );
-        scene.insert_component(owner, destination)?;
+        scene.insert_component(owner, destination.clone())?;
         let mut prepare_budget = SupportQueryBudget::new(128)?;
         let routes = prepare_npc_routes(&scene, 8, &mut prepare_budget)?;
         assert_eq!(routes.len(), 1);
@@ -1257,7 +1451,7 @@ mod tests {
             Err(SceneNavigationError::ConflictingNavigationDestinations)
         ));
         scene.remove_component::<NpcNavMeshDestination>(owner)?;
-        let mut invalid = destination;
+        let mut invalid = destination.clone();
         invalid.cells = [0, 1];
         assert!(matches!(
             invalid.plan_route(&scene, owner, 8, &mut SupportQueryBudget::new(128)?),
@@ -1311,7 +1505,7 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let (mut scene, owner) = walled_grid_scene()?;
         let destination = grid_destination([3, 1], [2.5, 0.5]);
-        scene.insert_component(owner, destination)?;
+        scene.insert_component(owner, destination.clone())?;
         let token = scene.change_token();
         assert!(matches!(
             destination.plan_route(&scene, owner, 8, &mut SupportQueryBudget::new(128)?),
@@ -1362,12 +1556,16 @@ mod tests {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers link direction, cached grid reuse, reapply rejection and link counts"
+    )]
     #[test]
     fn authored_grid_links_respect_direction_and_are_applied_once_per_cached_grid()
     -> Result<(), Box<dyn std::error::Error>> {
         let (mut scene, owner) = walled_grid_scene()?;
         let forward = grid_destination([3, 1], [2.5, 0.5]);
-        scene.insert_component(owner, forward)?;
+        scene.insert_component(owner, forward.clone())?;
         let link = scene.spawn(None, Transform::default())?;
         scene.insert_component(
             link,
@@ -1396,7 +1594,7 @@ mod tests {
                 ..Default::default()
             },
         )?;
-        scene.insert_component(owner, reverse)?;
+        scene.insert_component(owner, reverse.clone())?;
         assert!(matches!(
             reverse.plan_route(&scene, owner, 8, &mut SupportQueryBudget::new(128)?),
             Err(SceneNavigationError::Navigation(
@@ -1457,9 +1655,13 @@ mod tests {
         };
         let mut cached = Vec::new();
         let mut budget = SupportQueryBudget::new(128)?;
-        let first = cached_grid(&mut cached, &scene, settings, 8, &mut budget)?;
+        let resolved = ResolvedGridSettings {
+            settings,
+            agent_radius: 0.0,
+        };
+        let first = cached_grid(&mut cached, &scene, resolved, 8, &mut budget)?;
         assert_eq!(first.link_count(), 1);
-        let second = cached_grid(&mut cached, &scene, settings, 8, &mut budget)?;
+        let second = cached_grid(&mut cached, &scene, resolved, 8, &mut budget)?;
         assert_eq!(second.link_count(), 1);
         assert_eq!(cached.len(), 1);
         assert!(matches!(
@@ -1477,7 +1679,7 @@ mod tests {
         spawn_test_collider(&mut scene, Vec3::new(1.5, -0.25, 0.5), [1.5, 0.25, 0.5])?;
         let owner = grid_route_owner(&mut scene, Vec3::new(0.5, 0.1, 0.5))?;
         let destination = grid_destination([3, 1], [2.5, 0.5]);
-        scene.insert_component(owner, destination)?;
+        scene.insert_component(owner, destination.clone())?;
         let link = scene.spawn(None, Transform::default())?;
         let mut budget = SupportQueryBudget::new(128)?;
         let walked = prepare_npc_routes(&scene, 8, &mut budget)?;
@@ -1535,7 +1737,7 @@ mod tests {
         spawn_test_collider(&mut scene, Vec3::new(1.5, -0.25, 0.5), [1.5, 0.25, 0.5])?;
         let owner = grid_route_owner(&mut scene, Vec3::new(0.5, 0.1, 0.5))?;
         let destination = grid_destination([3, 1], [2.5, 0.5]);
-        scene.insert_component(owner, destination)?;
+        scene.insert_component(owner, destination.clone())?;
         let link = scene.spawn(None, Transform::default())?;
         let valid = NavLinkElement {
             from: [0.5, 0.0, 0.5],
@@ -1617,7 +1819,7 @@ mod tests {
         spawn_test_collider(&mut scene, Vec3::new(10.0, -0.25, 10.0), [10.0, 0.25, 10.0])?;
         let owner = grid_route_owner(&mut scene, Vec3::new(0.5, 0.1, 0.5))?;
         let destination = grid_destination([20, 20], [0.5, 0.5]);
-        scene.insert_component(owner, destination)?;
+        scene.insert_component(owner, destination.clone())?;
         let center = |cell: usize| [(cell % 20) as f32 + 0.5, 0.0, (cell / 20) as f32 + 0.5];
         for index in 0..=SceneNavigationGrid::MAX_AUTHORED_LINKS {
             let (from, to) = if index < SceneNavigationGrid::MAX_AUTHORED_LINKS {
@@ -1828,13 +2030,13 @@ mod tests {
             destination.sample_grid_cells(&scene, 8, &mut SupportQueryBudget::new(3)?),
             Err(SceneNavigationError::Physics(PhysicsError::SweepBudget))
         ));
-        let mut invalid = destination;
+        let mut invalid = destination.clone();
         invalid.cells = [0, 1];
         assert!(matches!(
             invalid.sample_grid_cells(&scene, 8, &mut SupportQueryBudget::new(128)?),
             Err(SceneNavigationError::Physics(PhysicsError::InvalidMotion))
         ));
-        invalid = destination;
+        invalid = destination.clone();
         invalid.cells = [33, 32];
         assert!(matches!(
             invalid.sample_grid_cells(&scene, 8, &mut SupportQueryBudget::new(128)?),
@@ -1843,6 +2045,456 @@ mod tests {
         let outside = grid_destination([2, 2], [5.0, 0.5]);
         let mut budget = SupportQueryBudget::new(128)?;
         assert_eq!(outside.sample_grid_cells(&scene, 8, &mut budget)?.len(), 4);
+        Ok(())
+    }
+
+    fn spawn_group(
+        scene: &mut SceneGraph,
+        group: NavGroupElement,
+    ) -> Result<NodeId, Box<dyn std::error::Error>> {
+        let node = scene.spawn(None, Transform::default())?;
+        scene.insert_component(node, group)?;
+        Ok(node)
+    }
+
+    fn group(
+        name: &str,
+        height: f32,
+        max_climb_height: f32,
+        max_slope_degrees: f32,
+        radius: f32,
+    ) -> NavGroupElement {
+        NavGroupElement {
+            name: name.into(),
+            height,
+            max_climb_height,
+            max_slope_degrees,
+            radius,
+        }
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers group validation, duplicate/limit rejection, legacy roundtrip and mapping"
+    )]
+    #[test]
+    fn nav_group_validation_metadata_and_legacy_destination_roundtrip()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let valid = group("guard", 1.8, 0.35, 45.0, 0.4);
+        assert!(valid.valid());
+        assert!((valid.max_slope_tan() - 1.0).abs() < 1e-5);
+        let json = serde_json::to_value(&valid)?;
+        assert_eq!(json["name"], "guard");
+        assert_eq!(json["max_slope_degrees"], 45.0);
+        assert_eq!(serde_json::from_value::<NavGroupElement>(json)?, valid);
+        assert!(NavGroupElement::valid_name("guard-01.a_B"));
+        for name in ["", "bad name", "bad/name", &"a".repeat(65)] {
+            assert!(!NavGroupElement::valid_name(name), "name {name:?}");
+        }
+        let invalid_groups = vec![
+            NavGroupElement {
+                name: String::new(),
+                ..valid.clone()
+            },
+            NavGroupElement {
+                height: f32::NAN,
+                ..valid.clone()
+            },
+            NavGroupElement {
+                height: 0.0,
+                ..valid.clone()
+            },
+            NavGroupElement {
+                height: MAX_NAV_GROUP_HEIGHT + 1.0,
+                ..valid.clone()
+            },
+            NavGroupElement {
+                max_climb_height: -0.1,
+                ..valid.clone()
+            },
+            NavGroupElement {
+                max_climb_height: valid.height + 0.1,
+                ..valid.clone()
+            },
+            NavGroupElement {
+                max_slope_degrees: 0.0,
+                ..valid.clone()
+            },
+            NavGroupElement {
+                max_slope_degrees: 90.0,
+                ..valid.clone()
+            },
+            NavGroupElement {
+                max_slope_degrees: f32::INFINITY,
+                ..valid.clone()
+            },
+            NavGroupElement {
+                radius: -0.1,
+                ..valid.clone()
+            },
+            NavGroupElement {
+                radius: MAX_NAV_GROUP_RADIUS + 1.0,
+                ..valid.clone()
+            },
+        ];
+        for invalid in invalid_groups {
+            assert!(!invalid.valid(), "{invalid:?}");
+        }
+
+        let mut duplicate = SceneGraph::new(8);
+        spawn_group(&mut duplicate, group("dup", 1.8, 0.3, 45.0, 0.4))?;
+        spawn_group(&mut duplicate, group("dup", 1.8, 0.3, 45.0, 0.4))?;
+        assert!(matches!(
+            validate_navigation_metadata(&duplicate),
+            Err(SceneNavigationError::AuthoredNavGroup)
+        ));
+        let mut many = SceneGraph::new(32);
+        for index in 0..=MAX_NAV_GROUPS {
+            spawn_group(
+                &mut many,
+                group(&format!("group-{index}"), 1.8, 0.3, 45.0, 0.4),
+            )?;
+        }
+        assert!(matches!(
+            validate_navigation_metadata(&many),
+            Err(SceneNavigationError::AuthoredNavGroup)
+        ));
+
+        let legacy_json = serde_json::json!({
+            "origin": [0.0, 0.0],
+            "cells": [2, 1],
+            "cell_size": 1.0,
+            "floor_y": [-0.1, 0.2],
+            "max_step_height": 0.02,
+            "max_slope_tan": 0.6,
+            "min_clearance": 0.4,
+            "goal": [1.5, 0.5]
+        });
+        let legacy: NpcDestination = serde_json::from_value(legacy_json.clone())?;
+        assert_eq!(legacy.group, None);
+        let legacy_serialized = serde_json::to_value(&legacy)?;
+        assert!(!legacy_serialized.as_object().unwrap().contains_key("group"));
+        assert_eq!(
+            serde_json::from_value::<NpcDestination>(legacy_serialized)?,
+            legacy
+        );
+        let mut grouped = legacy.clone();
+        grouped.group = Some("guard".into());
+        let grouped_json = serde_json::to_value(&grouped)?;
+        assert_eq!(grouped_json["group"], "guard");
+        assert_eq!(
+            serde_json::from_value::<NpcDestination>(grouped_json)?,
+            grouped
+        );
+
+        let mut map_scene = SceneGraph::new(8);
+        spawn_group(&mut map_scene, valid.clone())?;
+        let mut destination = grid_destination([2, 1], [1.5, 0.5]);
+        destination.group = Some("guard".into());
+        let resolved = destination.resolved_settings(&map_scene)?;
+        assert_eq!(resolved.settings.max_step_height, 0.35);
+        assert_eq!(resolved.settings.min_clearance, 1.8);
+        assert!((resolved.settings.max_slope_tan - 45.0_f32.to_radians().tan()).abs() < 1e-6);
+        assert_eq!(resolved.agent_radius, 0.4);
+
+        destination.group = Some("ghost".into());
+        assert!(matches!(
+            destination.resolved_settings(&map_scene),
+            Err(SceneNavigationError::UnknownNavGroup)
+        ));
+        let inactive = spawn_group(&mut map_scene, group("inactive", 1.8, 0.3, 45.0, 0.4))?;
+        map_scene.set_active(inactive, false)?;
+        destination.group = Some("inactive".into());
+        assert!(matches!(
+            destination.resolved_settings(&map_scene),
+            Err(SceneNavigationError::UnknownNavGroup)
+        ));
+        let destination_node = map_scene.spawn(None, Transform::default())?;
+        map_scene.insert_component(destination_node, destination.clone())?;
+        assert!(matches!(
+            validate_navigation_metadata(&map_scene),
+            Err(SceneNavigationError::UnknownNavGroup)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn unknown_group_and_invalid_group_descriptors_are_rejected_for_grid_routes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut scene = SceneGraph::new(16);
+        spawn_test_collider(&mut scene, Vec3::new(1.5, -0.25, 0.5), [1.5, 0.25, 0.5])?;
+        let owner = grid_route_owner(&mut scene, Vec3::new(0.5, 0.1, 0.5))?;
+        let mut destination = grid_destination([3, 1], [2.5, 0.5]);
+        destination.group = Some("ghost".into());
+        assert!(matches!(
+            destination.plan_route(&scene, owner, 8, &mut SupportQueryBudget::new(128)?),
+            Err(SceneNavigationError::UnknownNavGroup)
+        ));
+        scene.insert_component(owner, destination.clone())?;
+        assert!(matches!(
+            prepare_npc_routes(&scene, 8, &mut SupportQueryBudget::new(128)?),
+            Err(SceneNavigationError::UnknownNavGroup)
+        ));
+        assert!(matches!(
+            destination.sample_grid_cells(&scene, 8, &mut SupportQueryBudget::new(128)?),
+            Err(SceneNavigationError::UnknownNavGroup)
+        ));
+
+        let invalid_group = spawn_group(
+            &mut scene,
+            NavGroupElement {
+                height: f32::NAN,
+                ..group("broken", 1.8, 0.3, 45.0, 0.4)
+            },
+        )?;
+        destination.group = None;
+        scene.insert_component(owner, destination.clone())?;
+        assert!(matches!(
+            destination.plan_route(&scene, owner, 8, &mut SupportQueryBudget::new(128)?),
+            Err(SceneNavigationError::AuthoredNavGroup)
+        ));
+        assert!(matches!(
+            prepare_npc_routes(&scene, 8, &mut SupportQueryBudget::new(128)?),
+            Err(SceneNavigationError::AuthoredNavGroup)
+        ));
+        assert!(matches!(
+            destination.sample_grid_cells(&scene, 8, &mut SupportQueryBudget::new(128)?),
+            Err(SceneNavigationError::AuthoredNavGroup)
+        ));
+        scene.set_active(invalid_group, false)?;
+        assert!(matches!(
+            prepare_npc_routes(&scene, 8, &mut SupportQueryBudget::new(128)?),
+            Err(SceneNavigationError::AuthoredNavGroup)
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn nav_group_height_overrides_clearance_for_planning_sampling_and_preparation()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut scene = SceneGraph::new(16);
+        spawn_test_collider(&mut scene, Vec3::new(1.5, -0.25, 1.5), [1.5, 0.25, 1.5])?;
+        spawn_test_collider(&mut scene, Vec3::new(1.5, 1.0, 0.5), [0.5, 0.5, 0.5])?;
+        let owner = grid_route_owner(&mut scene, Vec3::new(0.5, 0.1, 0.5))?;
+        let group_node = spawn_group(&mut scene, group("low", 0.4, 0.02, 30.0, 0.0))?;
+        let destination = grid_destination([3, 2], [2.5, 0.5]);
+        let inline =
+            destination.plan_route(&scene, owner, 16, &mut SupportQueryBudget::new(1024)?)?;
+        assert_eq!(
+            inline,
+            route_points(&[[0.5, 0.0, 0.5], [1.5, 0.0, 0.5], [2.5, 0.0, 0.5]])
+        );
+        scene
+            .component_mut::<NavGroupElement>(group_node)?
+            .expect("group")
+            .height = 1.0;
+        let mut grouped = destination.clone();
+        grouped.group = Some("low".into());
+        scene.insert_component(owner, grouped.clone())?;
+        let waypoints =
+            grouped.plan_route(&scene, owner, 16, &mut SupportQueryBudget::new(1024)?)?;
+        assert!(!waypoints.contains(&DVec3::new(1.5, 0.0, 0.5)));
+        assert!(waypoints.len() > inline.len());
+        let prepared = prepare_npc_routes(&scene, 16, &mut SupportQueryBudget::new(1024)?)?;
+        assert_eq!(prepared.len(), 1);
+        assert_eq!(
+            route_waypoints(&prepared[0].1)?,
+            waypoints.iter().map(DVec3::to_array).collect::<Vec<_>>()
+        );
+        let samples = grouped.sample_grid_cells(&scene, 16, &mut SupportQueryBudget::new(1024)?)?;
+        assert_eq!(samples.len(), 6);
+        assert!(samples[1].is_none());
+        assert!(samples[0].is_some());
+        assert!(samples[3].is_some());
+
+        scene
+            .component_mut::<NavGroupElement>(group_node)?
+            .expect("group")
+            .height = 0.4;
+        let restored =
+            grouped.plan_route(&scene, owner, 16, &mut SupportQueryBudget::new(1024)?)?;
+        assert_eq!(restored, inline);
+        let inline_samples =
+            destination.sample_grid_cells(&scene, 16, &mut SupportQueryBudget::new(1024)?)?;
+        assert!(inline_samples.iter().all(Option::is_some));
+        Ok(())
+    }
+
+    #[test]
+    fn nav_group_climb_and_slope_override_grid_movement() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut scene = SceneGraph::new(8);
+        spawn_test_collider(&mut scene, Vec3::new(0.5, -0.25, 0.5), [0.5, 0.25, 0.5])?;
+        spawn_test_collider(&mut scene, Vec3::new(1.5, 0.05, 0.5), [0.5, 0.25, 0.5])?;
+        let owner = grid_route_owner(&mut scene, Vec3::new(0.5, 0.1, 0.5))?;
+        let group_node = spawn_group(&mut scene, group("climber", 0.4, 0.4, 45.0, 0.0))?;
+        let destination = NpcDestination {
+            origin: [0.0, 0.0],
+            cells: [2, 1],
+            cell_size: 1.0,
+            floor_y: [-0.1, 0.5],
+            max_step_height: 0.1,
+            max_slope_tan: 0.6,
+            min_clearance: 0.4,
+            goal: [1.5, 0.5],
+            group: Some("climber".into()),
+        };
+        let route = destination.plan_route(&scene, owner, 8, &mut SupportQueryBudget::new(256)?)?;
+        assert_eq!(route.len(), 2);
+        assert_eq!(route[0], DVec3::new(0.5, 0.0, 0.5));
+        assert!((route[1] - DVec3::new(1.5, 0.3, 0.5)).length() < 1e-5);
+        scene
+            .component_mut::<NavGroupElement>(group_node)?
+            .expect("group")
+            .max_climb_height = 0.2;
+        assert!(matches!(
+            destination.plan_route(&scene, owner, 8, &mut SupportQueryBudget::new(256)?),
+            Err(SceneNavigationError::Navigation(
+                NavigationError::Unreachable
+            ))
+        ));
+        scene
+            .component_mut::<NavGroupElement>(group_node)?
+            .expect("group")
+            .max_climb_height = 0.4;
+        scene
+            .component_mut::<NavGroupElement>(group_node)?
+            .expect("group")
+            .max_slope_degrees = 10.0;
+        assert!(matches!(
+            destination.plan_route(&scene, owner, 8, &mut SupportQueryBudget::new(256)?),
+            Err(SceneNavigationError::Navigation(
+                NavigationError::Unreachable
+            ))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn nav_group_radius_inflates_blocked_grid_cells() -> Result<(), Box<dyn std::error::Error>> {
+        let mut scene = SceneGraph::new(40);
+        for z in 0..5 {
+            for x in 0..5 {
+                if (x, z) == (2, 2) {
+                    continue;
+                }
+                spawn_test_collider(
+                    &mut scene,
+                    Vec3::new(x as f32 + 0.5, -0.25, z as f32 + 0.5),
+                    [0.5, 0.25, 0.5],
+                )?;
+            }
+        }
+        let owner = grid_route_owner(&mut scene, Vec3::new(0.5, 0.1, 2.5))?;
+        spawn_group(&mut scene, group("wide", 0.4, 0.02, 45.0, 1.0))?;
+        let mut destination = grid_destination([5, 5], [4.5, 2.5]);
+        destination.group = Some("wide".into());
+        let wide =
+            destination.plan_route(&scene, owner, 40, &mut SupportQueryBudget::new(65_536)?)?;
+        assert!(
+            wide.iter().all(|point| {
+                !(point.x > 1.0 && point.x < 4.0 && point.z > 1.0 && point.z < 4.0)
+            })
+        );
+        assert!(
+            wide.iter()
+                .any(|point| (point.z - 0.5).abs() < 1e-5 || (point.z - 4.5).abs() < 1e-5)
+        );
+        destination.group = None;
+        let narrow =
+            destination.plan_route(&scene, owner, 40, &mut SupportQueryBudget::new(65_536)?)?;
+        assert!(
+            narrow
+                .iter()
+                .any(|point| { point.x > 1.0 && point.x < 4.0 && point.z > 1.0 && point.z < 4.0 })
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn nav_bounds_constrain_grid_sampling_endpoints_and_validation()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut scene = SceneGraph::new(16);
+        spawn_test_collider(&mut scene, Vec3::new(1.5, -0.25, 0.5), [1.5, 0.25, 0.5])?;
+        let owner = grid_route_owner(&mut scene, Vec3::new(0.5, 0.1, 0.5))?;
+        let destination = grid_destination([3, 1], [2.5, 0.5]);
+        let bounds_node = scene.spawn(None, Transform::default())?;
+        scene.insert_component(
+            bounds_node,
+            NavBoundsElement {
+                min: [0.0, -1.0, 0.0],
+                max: [2.0, 1.0, 1.0],
+            },
+        )?;
+        let samples =
+            destination.sample_grid_cells(&scene, 16, &mut SupportQueryBudget::new(1024)?)?;
+        assert_eq!(samples.len(), 3);
+        assert!(samples[0].is_some());
+        assert!(samples[1].is_some());
+        assert!(samples[2].is_none());
+        assert!(matches!(
+            destination.plan_route(&scene, owner, 16, &mut SupportQueryBudget::new(1024)?),
+            Err(SceneNavigationError::Region)
+        ));
+        let mut inside = destination.clone();
+        inside.goal = [1.5, 0.5];
+        scene.insert_component(owner, destination.clone())?;
+        assert!(matches!(
+            prepare_npc_routes(&scene, 16, &mut SupportQueryBudget::new(1024)?),
+            Err(SceneNavigationError::Region)
+        ));
+        scene.insert_component(owner, inside.clone())?;
+        assert!(
+            inside
+                .plan_route(&scene, owner, 16, &mut SupportQueryBudget::new(1024)?)?
+                .len()
+                >= 2
+        );
+
+        scene.set_active(bounds_node, false)?;
+        let all = destination.sample_grid_cells(&scene, 16, &mut SupportQueryBudget::new(1024)?)?;
+        assert!(all.iter().all(Option::is_some));
+        assert!(
+            destination
+                .plan_route(&scene, owner, 16, &mut SupportQueryBudget::new(1024)?)?
+                .len()
+                >= 3
+        );
+        scene.insert_component(
+            bounds_node,
+            NavBoundsElement {
+                min: [0.0, 0.0, 0.0],
+                max: [0.0, 1.0, 1.0],
+            },
+        )?;
+        assert!(matches!(
+            validate_navigation_metadata(&scene),
+            Err(SceneNavigationError::AuthoredNavBounds)
+        ));
+        scene.insert_component(
+            bounds_node,
+            NavBoundsElement {
+                min: [0.0, -1.0, 0.0],
+                max: [2.0, 1.0, 1.0],
+            },
+        )?;
+        scene.set_active(bounds_node, true)?;
+        let second = scene.spawn(None, Transform::default())?;
+        scene.insert_component(
+            second,
+            NavBoundsElement {
+                min: [-1.0, -1.0, -1.0],
+                max: [3.0, 1.0, 2.0],
+            },
+        )?;
+        assert!(matches!(
+            validate_navigation_metadata(&scene),
+            Err(SceneNavigationError::ConflictingNavBounds)
+        ));
+        assert!(matches!(
+            inside.sample_grid_cells(&scene, 16, &mut SupportQueryBudget::new(1024)?),
+            Err(SceneNavigationError::ConflictingNavBounds)
+        ));
         Ok(())
     }
 }

@@ -44,6 +44,8 @@ pub(super) struct UiCache {
     labels: Option<Labels>,
     caret: Option<text_overlay::CaretLayout>,
     geometry: Option<(Vec2, Vec<UiRect>)>,
+    /// Cached textured 9-slice UI image draws keyed by viewport and snapshot.
+    pub(super) images: Option<(Vec2, SceneUiSnapshot, Vec<ui_images::UploadedUiImage>)>,
     // Draw above all game labels and below player notices.
     pub(super) tooltip: Option<(SceneGeometry, UiTextDraw)>,
 }
@@ -52,6 +54,7 @@ impl UiCache {
     pub(super) fn clear_text(&mut self) {
         self.labels = None;
         self.caret = None;
+        self.images = None;
         self.tooltip = None;
     }
 }
@@ -172,6 +175,44 @@ impl StandaloneGraphics {
             self.ui_geometry = upload_ui_rects(&self.renderer, device, viewport, &batch.1)?;
             self.ui_cache.geometry = Some(batch);
         }
+        Ok(())
+    }
+
+    pub(super) fn update_ui_images(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        runtime: &StandaloneRuntime,
+        viewport: Vec2,
+    ) -> Result<(), String> {
+        let snapshot = runtime
+            .rebind_overlay
+            .as_ref()
+            .or_else(|| runtime.ui.snapshot());
+        let Some(snapshot) = snapshot else {
+            self.ui_image_textures = ui_images::UiImageTextures::default();
+            self.ui_cache.images = None;
+            return Ok(());
+        };
+        self.ui_image_textures.refresh(
+            &self.renderer,
+            device,
+            queue,
+            &runtime.project,
+            snapshot,
+        )?;
+        if self
+            .ui_cache
+            .images
+            .as_ref()
+            .is_some_and(|(cached_viewport, cached, _)| {
+                *cached_viewport == viewport && cached == snapshot
+            })
+        {
+            return Ok(());
+        }
+        let images = ui_images::upload_ui_images(&self.renderer, device, snapshot, viewport)?;
+        self.ui_cache.images = Some((viewport, snapshot.clone(), images));
         Ok(())
     }
 

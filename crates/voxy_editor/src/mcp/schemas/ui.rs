@@ -2,7 +2,7 @@
 //! inspector, MCP resource, tools and schema completions.
 use super::{SchemaEntry, entry};
 use voxy_gameplay::{
-    UiAccessibility, UiControl, UiDropdown, UiDropdownOption, UiInputHints, UiLayoutChild,
+    UiAccessibility, UiControl, UiDropdown, UiDropdownOption, UiImage, UiInputHints, UiLayoutChild,
     UiLayoutGroup, UiRole, UiScroll, UiTabPage, UiTextAlignment, UiTextInput, UiTextScale,
     UiTooltip,
 };
@@ -24,6 +24,18 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
                 label: "Start".into(),
                 description: "Start the game".into(),
                 hidden: false,
+            },
+        ),
+        entry(
+            "game.ui-image.v1",
+            "ui",
+            "Raster image with UV rectangle, 9-slice borders in logical target pixels, and tint attached to game.ui-element.v1; texture is a logical project asset key or direct path.",
+            &UiImage {
+                texture: "ui/frame".into(),
+                uv_min: [0.0; 2],
+                uv_max: [1.0; 2],
+                borders: [8.0; 4],
+                tint: [1.0; 4],
             },
         ),
         entry(

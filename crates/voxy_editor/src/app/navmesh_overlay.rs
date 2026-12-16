@@ -11,9 +11,10 @@ use crate::{App, Graphics};
 use glam::{Mat4, Vec3};
 use std::collections::BTreeMap;
 use voxy_gameplay::{
-    CharacterBody, CharacterPhysics, NavLinkElement, NavMeshLinkElement, NavPolygonElement,
-    NpcDestination, NpcNavMeshDestination, NpcRoute, SceneNavMesh, SceneNavigationGrid,
-    SupportQueryBudget, validate_authoring_game_descriptors, validate_authoring_navmesh,
+    CharacterBody, CharacterPhysics, NavBoundsElement, NavLinkElement, NavMeshLinkElement,
+    NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute, SceneNavMesh,
+    SceneNavigationGrid, SupportQueryBudget, validate_authoring_game_descriptors,
+    validate_authoring_navmesh,
 };
 use voxy_render::{SceneError, SceneMesh, SceneRenderer, SceneVertex};
 use voxy_scene::{NodeId, ObjectId, SceneGraph};
@@ -198,13 +199,20 @@ pub(crate) fn build(
         grid_visual = emit_grid_visual(
             &mut builder,
             graph,
-            destination,
+            &destination,
             route.as_ref(),
             grid_route,
             style,
         );
         skipped += grid_visual.skipped;
     }
+    let clip_bounds = {
+        let mut active = graph.active_components::<NavBoundsElement>();
+        match (active.next(), active.next()) {
+            (Some((_, bounds)), None) if bounds.valid() => Some(*bounds),
+            _ => None,
+        }
+    };
     let mut polygons = Vec::new();
     let mut polygon_by_node = BTreeMap::new();
     for (node, polygon) in graph.active_components::<NavPolygonElement>() {
@@ -216,11 +224,18 @@ pub(crate) fn build(
             skipped += 1;
             continue;
         }
-        let vertices: Vec<[f32; 3]> = polygon
-            .vertices
-            .iter()
-            .map(|vertex| builder.lift(*vertex))
-            .collect();
+        let clipped = match &clip_bounds {
+            Some(bounds) => match bounds.clip_polygon(&polygon.vertices) {
+                Some(vertices) => Some(vertices),
+                None => {
+                    skipped += 1;
+                    continue;
+                }
+            },
+            None => None,
+        };
+        let source = clipped.as_deref().unwrap_or(&polygon.vertices);
+        let vertices: Vec<[f32; 3]> = source.iter().map(|vertex| builder.lift(*vertex)).collect();
         let Some(centroid) = centroid(&vertices) else {
             skipped += 1;
             continue;
@@ -428,7 +443,7 @@ fn selected_grid_destination(
         .component::<NpcDestination>(owner)
         .ok()
         .flatten()
-        .copied()
+        .cloned()
 }
 
 /// Grid route previews take priority only when no polygon destination or
@@ -450,7 +465,7 @@ fn selected_route_is_grid(graph: &SceneGraph, selected: Option<NodeId>) -> bool 
         && graph.component::<NpcRoute>(owner).ok().flatten().is_none()
 }
 
-fn grid_cell_at(destination: NpcDestination, point: [f32; 3]) -> Option<(usize, usize)> {
+fn grid_cell_at(destination: &NpcDestination, point: [f32; 3]) -> Option<(usize, usize)> {
     let size = f64::from(destination.cell_size);
     if !size.is_finite() || size <= 0.0 {
         return None;
@@ -476,7 +491,7 @@ fn grid_cell_at(destination: NpcDestination, point: [f32; 3]) -> Option<(usize, 
 fn emit_grid_visual(
     builder: &mut MeshBuilder,
     graph: &SceneGraph,
-    destination: NpcDestination,
+    destination: &NpcDestination,
     route: Option<&NavMeshRoutePreview>,
     grid_route: bool,
     style: NavMeshOverlayStyle,
@@ -615,7 +630,7 @@ fn selected_route(
         .component::<NpcDestination>(owner)
         .ok()
         .flatten()
-        .copied();
+        .cloned();
     if polygon.is_none() && route.is_none() && grid.is_none() {
         return None;
     }
@@ -672,7 +687,7 @@ fn selected_route(
         });
     }
     if let Some(destination) = grid {
-        return Some(plan_grid_route(graph, owner, destination));
+        return Some(plan_grid_route(graph, owner, &destination));
     }
     None
 }
@@ -707,7 +722,7 @@ fn unavailable_route() -> NavMeshRoutePreview {
 fn plan_grid_route(
     graph: &SceneGraph,
     owner: NodeId,
-    destination: NpcDestination,
+    destination: &NpcDestination,
 ) -> NavMeshRoutePreview {
     let Ok(mut budget) = SupportQueryBudget::new(OVERLAY_GRID_QUERY_BUDGET) else {
         return unavailable_route();
@@ -1564,6 +1579,7 @@ mod tests {
                     max_slope_tan: 1.0,
                     min_clearance: 0.4,
                     goal: [1.0, 0.5],
+                    group: None,
                 },
             )
             .unwrap();
@@ -1786,6 +1802,7 @@ mod tests {
             max_slope_tan: 0.6,
             min_clearance: 0.4,
             goal,
+            group: None,
         }
     }
 
@@ -1826,7 +1843,10 @@ mod tests {
             )
             .unwrap();
         let destination = grid_destination([1.5, 0.5]);
-        fixture.scene.insert_component(owner, destination).unwrap();
+        fixture
+            .scene
+            .insert_component(owner, destination.clone())
+            .unwrap();
         let base = fixture.build(None, NavMeshOverlayStyle::default());
         assert_eq!(base.destination_count, 1);
         assert!(base.route.is_none());
@@ -2262,7 +2282,10 @@ mod tests {
             )
             .unwrap();
         let destination = grid_region_destination([3, 1], [2.5, 0.5]);
-        fixture.scene.insert_component(owner, destination).unwrap();
+        fixture
+            .scene
+            .insert_component(owner, destination.clone())
+            .unwrap();
         let blocked = fixture.build(Some(owner), NavMeshOverlayStyle::default());
         assert_eq!(
             blocked.route.unwrap().status,

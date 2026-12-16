@@ -1514,6 +1514,19 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   M27P6 160 Гц offline (0 windowed runs), in-window far build/upload/GPU
   unmeasured; Safari/Firefox; старые node-чекпоинты `material#default`; оконный
   стресс 120+ Гц/физические стенды.
+- Сверка 16 декабря 2026 года, Stride parity (UI images, navigation groups/bounds,
+  audio ranges): добавлены `game.ui-image.v1` (`UiImage`: UV-прямоугольник, tint,
+  9-slice borders в логических пикселях, клиппинг и пропорциональная обрезка UV;
+  нативный/редакторский/web рендер с бюджетами декаль-текстур и белым fallback,
+  UI-checkpoint поле), `game.nav-group.v1` (`NavGroupElement`: height/climb/slope/
+  radius, до 16 уникальных групп, `NpcDestination.group`, fingerprint v2) и
+  `game.nav-bounds.v1` (`NavBoundsElement`: AABB-клиппинг выпуклых полигонов,
+  проверка ссылок/целей, XZ-границы grid, не более одних активных границ),
+  `game.audio-range.v1` (`AudioRange`: start/end в секундах клипа, mixer
+  `play_with_range`/`set_voice_range`, абсолютный seek с зажимом, loop/drain,
+  checkpoint-поля с legacy-совместимостью, runtime spatial/Doppler/pause).
+  MCP-каталог расширен до 80 схем; подробности и ограничения —
+  [stride-parity-2026-12-16.md](stride-parity-2026-12-16.md).
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во

@@ -174,7 +174,14 @@ impl<'a> UiPublicationPermit<'a> {
                 .ok_or("inconsistent native UI geometry inventory")?;
             let mut cache = source.fork_for_upload();
             cache.geometry_live = peak_geometry;
-            let draws = upload_into(self.renderer, self.device, self.queue, &mut cache, &meshes)?;
+            let draws = upload_into(
+                self.renderer,
+                self.device,
+                self.queue,
+                &mut cache,
+                &meshes,
+                None,
+            )?;
             cache.geometry_live = draws.iter().try_fold(other_geometry, |sum, draw| {
                 sum.checked_add(draw.geometry.allocation_bytes())
                     .ok_or("UI geometry inventory overflow")
@@ -287,6 +294,7 @@ impl ReadyUiPublication<'_> {
             last_scan,
             checkpoint: None,
             awaiting_first_presentation: true,
+            image_textures: Default::default(),
         };
         let mut old = std::mem::replace(permit.live, candidate);
         *permit.target.draws = gpu.draws;

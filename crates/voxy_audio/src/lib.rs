@@ -8,11 +8,11 @@ pub use checkpoint::{
     GainCheckpoint, LowPassCheckpoint, MixerCheckpoint, ReverbCheckpoint, VoiceCheckpoint,
 };
 mod reverb;
+use reverb::Reverb;
 pub use reverb::{
     REVERB_MAX_DAMPING, REVERB_MAX_PRE_DELAY_SECONDS, REVERB_MAX_RT60_SECONDS,
     REVERB_MAX_SAMPLE_RATE, REVERB_MIN_RT60_SECONDS, ReverbSettings,
 };
-use reverb::{Reverb, base64_decode, base64_encode};
 mod resample;
 pub use resample::lanczos_windowed_sinc_weight;
 mod stream;
@@ -21,8 +21,14 @@ mod wav;
 pub use wav::decode_wav;
 mod decode;
 pub use decode::{AudioCodec, AudioDecodeError, DecodeLimits, DecodedAudio, decode_audio};
+mod itd;
+#[cfg(test)]
+use itd::itd_delay_samples;
+use itd::{ItdDelay, itd_max_delay_samples, itd_tail_samples};
 mod pinna_notch;
 use pinna_notch::{PINNA_NOTCH_STATE_LIMIT, PinnaNotch};
+mod voice_range;
+pub use voice_range::{VOICE_RANGE_MAX_SECONDS, VoiceRange};
 mod spatial;
 pub use spatial::{
     AIR_ABSORPTION_MAX_CUTOFF_HZ, AIR_ABSORPTION_MIN_CUTOFF_HZ, AIR_ABSORPTION_REFERENCE_HZ,
@@ -222,183 +228,6 @@ impl LowPass {
         }
     }
 }
-/// Magnitude ceiling for restored ITD delay-line samples. Clip samples are
-/// bounded to `[-1, 1]` and the low-pass is numerically guarded, so legitimate
-/// delay history stays far below this limit while corrupted values are rejected.
-const ITD_STATE_LIMIT: f32 = 1.0e6;
-
-/// Per-ear fractional ITD delay lines for one voice.
-///
-/// The delay is relative: the leading ear reads with zero delay (its samples
-/// are still written to history so later retunes stay continuous), and the
-/// lagging ear is delayed by `d = min(|itd| * rate, round(0.001 * rate))`
-/// samples using linear interpolation:
-///
-/// `y[n] = (1 - f) * x[n - floor(d)] + f * x[n - floor(d) - 1]`, `f = d - floor(d)`
-///
-/// `d == 0` returns the current sample unchanged and exact integer taps
-/// (`f == 0`, including a one-sample delay) return the ring sample with no
-/// interpolation arithmetic, so zero/one-sample legacy paths remain bit-exact.
-/// Positive ITD means the source is to the listener's right, so the right ear
-/// leads and the left ear is delayed; negative ITD reverses the ears. This is a
-/// causal relative delay (no lookahead), matching [`woodworth_itd_seconds`].
-#[derive(Debug)]
-struct ItdDelay {
-    left: Vec<f32>,
-    right: Vec<f32>,
-    /// Next slot to overwrite in both rings; ring length is `max delay + 1`.
-    write: usize,
-    /// Per-ear fractional delays in samples `[left, right]` (0 for leading ear).
-    delays: [f32; 2],
-}
-impl ItdDelay {
-    /// Ring length: the largest admitted delay plus one so reading
-    /// `max_delay` samples back never aliases the slot being written.
-    fn capacity(rate: u32) -> usize {
-        itd_max_delay_samples(rate) + 1
-    }
-    fn ear_delays(itd: f32, rate: u32) -> [f32; 2] {
-        let samples = itd_delay_samples(itd, rate);
-        if itd > 0.0 {
-            [samples, 0.0]
-        } else if itd < 0.0 {
-            [0.0, samples]
-        } else {
-            [0.0, 0.0]
-        }
-    }
-    fn new(rate: u32, itd: f32) -> Self {
-        let capacity = Self::capacity(rate);
-        Self {
-            left: vec![0.0; capacity],
-            right: vec![0.0; capacity],
-            write: 0,
-            delays: Self::ear_delays(itd, rate),
-        }
-    }
-    /// Updates the per-ear delays without clearing history. Only valid between
-    /// nonzero ITDs at the fixed mixer rate; zero ITD releases the lines.
-    fn retune(&mut self, rate: u32, itd: f32) {
-        self.delays = Self::ear_delays(itd, rate);
-    }
-    fn reset(&mut self) {
-        self.left.fill(0.0);
-        self.right.fill(0.0);
-        self.write = 0;
-    }
-    fn process(&mut self, sample: [f32; 2]) -> [f32; 2] {
-        let length = self.left.len();
-        let out = [
-            delayed_sample(&mut self.left, self.write, self.delays[0], sample[0]),
-            delayed_sample(&mut self.right, self.write, self.delays[1], sample[1]),
-        ];
-        self.write = (self.write + 1) % length;
-        out
-    }
-    /// Canonical base64 of little-endian f32 history rotated oldest-to-newest
-    /// per ear (`left` then `right`), matching ring length at the mixer rate.
-    fn checkpoint(&self) -> Result<String, AudioError> {
-        let length = self.left.len();
-        let mut bytes = Vec::with_capacity(length * 2 * 4);
-        for ring in [&self.left, &self.right] {
-            for index in 0..length {
-                let value = ring[(self.write + index) % length];
-                if !value.is_finite() || value.abs() > ITD_STATE_LIMIT {
-                    return Err(AudioError::InvalidFormat);
-                }
-                bytes.extend_from_slice(&value.to_le_bytes());
-            }
-        }
-        Ok(base64_encode(&bytes))
-    }
-    /// Restores canonical oldest-to-newest history at `write = 0` for a nonzero
-    /// ITD; the stored length must match this mixer rate's ring length.
-    fn prepare(rate: u32, itd: f32, state: &str) -> Result<Self, AudioError> {
-        let capacity = Self::capacity(rate);
-        let bytes = base64_decode(state)?;
-        if bytes.len() != capacity * 2 * 4 {
-            return Err(AudioError::InvalidFormat);
-        }
-        let mut rings = [Vec::with_capacity(capacity), Vec::with_capacity(capacity)];
-        for (ear, ring) in rings.iter_mut().enumerate() {
-            let start = ear * capacity * 4;
-            for chunk in bytes[start..start + capacity * 4].chunks_exact(4) {
-                let value = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
-                if !value.is_finite() || value.abs() > ITD_STATE_LIMIT {
-                    return Err(AudioError::InvalidFormat);
-                }
-                ring.push(value);
-            }
-        }
-        let [left, right] = rings;
-        Ok(Self {
-            left,
-            right,
-            write: 0,
-            delays: Self::ear_delays(itd, rate),
-        })
-    }
-}
-/// Largest admitted per-ear delay in samples (the ring's last tap/guard slot):
-/// `round(0.001 * rate)`. The ring length is this plus one.
-fn itd_max_delay_samples(rate: u32) -> usize {
-    (MAX_INTERAURAL_DELAY_SECONDS * rate as f32).round() as usize
-}
-/// One-shot drain frames needed to flush the lagging ear: `ceil(d)` for the
-/// snapped/clamped `d = itd_delay_samples(itd, rate)` (exact integer tap `d == 1`
-/// needs one frame; `d == 0` needs none). Bounded by [`itd_max_delay_samples`].
-fn itd_tail_samples(itd: f32, rate: u32) -> usize {
-    let delay = itd_delay_samples(itd, rate);
-    if delay <= 0.0 {
-        0
-    } else {
-        delay.ceil() as usize
-    }
-}
-/// Per-ear fractional delay in samples for `itd` at `rate`: clamped to the
-/// ring's representable maximum `round(0.001 * rate)` (exact for 48/96/192 kHz;
-/// e.g. 44.1 kHz clamps 44.1 -> 44) and normalized to an exact integer when it
-/// lies within `1e-4` sample of one, so intended zero/one/integer-sample taps
-/// take the exact legacy tap path despite f32 seconds->samples rounding.
-fn itd_delay_samples(itd: f32, rate: u32) -> f32 {
-    let max_delay = itd_max_delay_samples(rate) as f32;
-    let raw = (itd.abs() * rate as f32).min(max_delay);
-    if raw <= 0.0 {
-        return 0.0;
-    }
-    let nearest = raw.round();
-    if (raw - nearest).abs() <= 1e-4 {
-        nearest
-    } else {
-        raw
-    }
-}
-/// Writes `sample` into `ring[write]` and returns the per-ear delayed value at
-/// fractional `delay` samples. Zero delay returns the sample and exact integer
-/// delays return the ring tap directly (both bit-exact legacy paths); only
-/// fractional delays perform linear interpolation.
-fn delayed_sample(ring: &mut [f32], write: usize, delay: f32, sample: f32) -> f32 {
-    let length = ring.len();
-    if delay <= 0.0 {
-        ring[write] = sample;
-        return sample;
-    }
-    let base = delay.floor();
-    let fraction = delay - base;
-    let index0 = base as usize;
-    if fraction == 0.0 || index0 + 1 >= length {
-        let read0 = (write + length - index0) % length;
-        ring[write] = sample;
-        return ring[read0];
-    }
-    let read0 = (write + length - index0) % length;
-    let read1 = (write + length - (index0 + 1)) % length;
-    ring[write] = sample;
-    let x0 = ring[read0];
-    let x1 = ring[read1];
-    (1.0 - fraction) * x0 + fraction * x1
-}
-
 /// Magnitude ceiling for restored head-shadow far-ear filter memory.
 const HEAD_SHADOW_STATE_LIMIT: f64 = 1.0e6;
 /// Magnitude ceiling for restored pinna filter memory.
@@ -521,11 +350,19 @@ impl PinnaFilter {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+struct SampleRange {
+    start: usize,
+    end: usize,
+}
 #[derive(Debug)]
 struct Voice {
     id: VoiceId,
     clip: Clip,
     cursor: usize,
+    /// Optional playable sub-range; `None` is unrestricted full-clip playback
+    /// (the legacy bit-identical path).
+    range: Option<SampleRange>,
     bus: usize,
     gain: Gain,
     channels: [Gain; 2],
@@ -560,6 +397,15 @@ struct Voice {
     /// when the voice releases (looping voices keep it).
     tail_remaining: usize,
     lowpass: Option<LowPass>,
+}
+impl Voice {
+    /// Effective absolute frame bounds `[start, end)` for this voice. Unrestricted
+    /// voices span the whole clip (`0..clip length`).
+    fn play_bounds(&self) -> (usize, usize) {
+        self.range.map_or((0, self.clip.frames.len()), |range| {
+            (range.start, range.end)
+        })
+    }
 }
 
 /// Reconciles the head-shadow filter with the current strength and ITD sign.
@@ -630,11 +476,12 @@ fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
         voice.tail_remaining -= 1;
         return (notched, voice.tail_remaining == 0);
     }
+    let (play_start, play_end) = voice.play_bounds();
     let current = voice.clip.frames[voice.cursor];
-    let next = if voice.cursor + 1 < voice.clip.frames.len() {
+    let next = if voice.cursor + 1 < play_end {
         voice.clip.frames[voice.cursor + 1]
     } else if voice.looping {
-        voice.clip.frames[0]
+        voice.clip.frames[play_start]
     } else {
         current
     };
@@ -672,9 +519,9 @@ fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
     while voice.fraction >= 1.0 {
         voice.fraction -= 1.0;
         voice.cursor += 1;
-        if voice.cursor == voice.clip.frames.len() {
+        if voice.cursor == play_end {
             if voice.looping {
-                voice.cursor = 0;
+                voice.cursor = play_start;
             } else {
                 // Keep the voice alive just long enough to emit the lagging
                 // ear's delayed tail: ceil(fractional delay) frames, bounded by
@@ -686,7 +533,7 @@ fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
                     0
                 };
                 if tail > 0 {
-                    voice.cursor = voice.clip.frames.len();
+                    voice.cursor = play_end;
                     voice.fraction = 0.0;
                     voice.tail_remaining = tail;
                 } else {
@@ -697,6 +544,28 @@ fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
         }
     }
     (spatialized, release)
+}
+
+/// Discards per-voice low-pass, ITD delay, head-shadow, pinna and notch history
+/// and cancels any pending ITD drain tail. Used by seeks and by range updates
+/// that relocate the cursor (playback discontinuities).
+fn reset_voice_filters(voice: &mut Voice) {
+    if let Some(lowpass) = voice.lowpass.as_mut() {
+        lowpass.reset();
+    }
+    if let Some(delay) = voice.itd_delay.as_mut() {
+        delay.reset();
+    }
+    if let Some(filter) = voice.head_shadow_filter.as_mut() {
+        filter.memory = 0.0;
+    }
+    if let Some(pinna) = voice.pinna.as_mut() {
+        pinna.reset();
+    }
+    if let Some(notch) = voice.pinna_notch.as_mut() {
+        notch.reset();
+    }
+    voice.tail_remaining = 0;
 }
 
 /// Fixed voice capacity and fixed bus count. Render performs no allocations.
@@ -738,6 +607,36 @@ impl Mixer {
         gain: f32,
         looping: bool,
     ) -> Result<VoiceId, AudioError> {
+        self.play_impl(clip, bus, gain, looping, None)
+    }
+    /// Starts a voice constrained to the playable sub-range `range` (absolute
+    /// clip seconds). A newly played ranged voice starts at the range start
+    /// frame instead of frame 0; `None` is identical to [`Self::play`]. The
+    /// range is validated against the clip duration before a voice slot is
+    /// consumed. With looping enabled the voice wraps to the range start at the
+    /// range end; otherwise it stops at the range end (with the same bounded
+    /// ITD drain tail as a full-clip one-shot).
+    /// # Errors
+    /// Rejects invalid gain, invalid or out-of-clip ranges, bus, mismatched
+    /// sample rate or full voice capacity.
+    pub fn play_with_range(
+        &mut self,
+        clip: Clip,
+        bus: usize,
+        gain: f32,
+        looping: bool,
+        range: Option<VoiceRange>,
+    ) -> Result<VoiceId, AudioError> {
+        self.play_impl(clip, bus, gain, looping, range)
+    }
+    fn play_impl(
+        &mut self,
+        clip: Clip,
+        bus: usize,
+        gain: f32,
+        looping: bool,
+        range: Option<VoiceRange>,
+    ) -> Result<VoiceId, AudioError> {
         valid_gain(gain)?;
         if bus >= self.buses.len() {
             return Err(AudioError::InvalidBus);
@@ -745,6 +644,13 @@ impl Mixer {
         if clip.rate != self.rate {
             return Err(AudioError::InvalidFormat);
         }
+        let range = range
+            .map(|range| {
+                range
+                    .frame_bounds(self.rate, clip.frame_count())
+                    .map(|(start, end)| SampleRange { start, end })
+            })
+            .transpose()?;
         let slot = self
             .voices
             .iter_mut()
@@ -759,7 +665,8 @@ impl Mixer {
         *slot = Some(Voice {
             id,
             clip,
-            cursor: 0,
+            cursor: range.map_or(0, |range| range.start),
+            range,
             bus,
             gain: Gain::new(gain),
             channels: [Gain::new(1.0); 2],
@@ -790,10 +697,18 @@ impl Mixer {
         *slot = None;
         Ok(())
     }
-    /// Moves a voice cursor to a wall-clock position in seconds. A seek is a
-    /// discontinuity: low-pass, ITD delay and far-ear head-shadow filter memory
-    /// are reset, any pending ITD drain tail is cancelled, and the cursor jumps
-    /// to the new frame while strength/side/cutoff settings are preserved.
+    /// Moves a voice cursor to an absolute clip position in seconds. A seek is a
+    /// discontinuity: low-pass, ITD delay, far-ear head-shadow, pinna and notch
+    /// filter memory are reset, any pending ITD drain tail is cancelled, and the
+    /// cursor jumps to the new frame while strength/side/cutoff/range settings
+    /// are preserved.
+    ///
+    /// Seeks are always relative to the absolute clip start, never the range
+    /// start. For a voice with a playable sub-range `[start, end)`, a target
+    /// before the range clamps to the range start frame and a target at/after the
+    /// range end clamps to the last frame of the range (`end - 1`) for both
+    /// looping and non-looping voices; the returned time is the actual clamped
+    /// frame time.
     /// # Errors
     /// Rejects nonfinite/negative times or foreign, stopped voices.
     pub fn seek_seconds(&mut self, id: VoiceId, seconds: f64) -> Result<f32, AudioError> {
@@ -806,32 +721,23 @@ impl Mixer {
             .flatten()
             .find(|v| v.id == id)
             .ok_or(AudioError::InvalidVoice)?;
-        let frame = ((seconds * f64::from(voice.clip.rate)) as usize)
+        let mut frame = ((seconds * f64::from(voice.clip.rate)) as usize)
             .min(voice.clip.frames.len().saturating_sub(1));
+        if let Some(range) = voice.range {
+            frame = frame.clamp(range.start, range.end.saturating_sub(1));
+        }
         voice.cursor = frame;
         voice.fraction = 0.0;
         // A seek is a discontinuity; discard filter and ITD delay history instead
         // of ringing into the new position, and cancel any pending drain tail.
-        if let Some(lowpass) = voice.lowpass.as_mut() {
-            lowpass.reset();
-        }
-        if let Some(delay) = voice.itd_delay.as_mut() {
-            delay.reset();
-        }
-        if let Some(filter) = voice.head_shadow_filter.as_mut() {
-            filter.memory = 0.0;
-        }
-        if let Some(pinna) = voice.pinna.as_mut() {
-            pinna.reset();
-        }
-        if let Some(notch) = voice.pinna_notch.as_mut() {
-            notch.reset();
-        }
-        voice.tail_remaining = 0;
+        reset_voice_filters(voice);
         Ok((frame as f64 / f64::from(voice.clip.rate)) as f32)
     }
 
-    /// Current cursor position of a playing voice in seconds.
+    /// Current cursor position of a playing voice in absolute clip seconds.
+    /// Ranged voices report the absolute cursor (range-start .. range-end), never
+    /// a time relative to the range start. While draining an ITD tail after a
+    /// one-shot range ends, this reports the range end time.
     #[must_use]
     pub fn voice_time(&self, id: VoiceId) -> Option<f32> {
         self.voices
@@ -839,6 +745,89 @@ impl Mixer {
             .flatten()
             .find(|v| v.id == id)
             .map(|v| v.cursor as f32 / v.clip.rate as f32)
+    }
+
+    /// Effective playable range of a playing voice in absolute clip seconds, or
+    /// `None` for an unknown/stopped/finished voice. Unrestricted voices report
+    /// `(0, clip duration)`; ranged voices report the frame-rounded bounds.
+    #[must_use]
+    pub fn voice_range(&self, id: VoiceId) -> Option<VoiceRange> {
+        self.voices.iter().flatten().find(|v| v.id == id).map(|v| {
+            let (start, end) = v.play_bounds();
+            VoiceRange {
+                start_seconds: start as f32 / v.clip.rate as f32,
+                end_seconds: end as f32 / v.clip.rate as f32,
+            }
+        })
+    }
+
+    /// Frame count of the immutable clip backing a playing voice, or `None` for
+    /// an unknown/stopped/finished voice. Clip duration is `frame_count / rate`.
+    #[must_use]
+    pub fn voice_clip_frames(&self, id: VoiceId) -> Option<usize> {
+        self.voices
+            .iter()
+            .flatten()
+            .find(|v| v.id == id)
+            .map(|v| v.clip.frames.len())
+    }
+
+    /// Sets or clears the playable sub-range of a playing voice in absolute clip
+    /// seconds.
+    ///
+    /// `None` restores unrestricted full-clip playback while keeping the current
+    /// cursor. Ranges are validated against the clip duration and converted to
+    /// absolute frame bounds; equivalent frame bounds are a no-op except for
+    /// recording whether the range is explicit. When the frame bounds change:
+    /// - a cursor already inside the new range keeps its cursor, fraction and
+    ///   filter/delay history;
+    /// - a one-shot ITD drain whose end still equals the new range end keeps the
+    ///   pending drain;
+    /// - otherwise the cursor relocates to the new range start, the fraction is
+    ///   cleared, any pending ITD drain tail is cancelled and low-pass/ITD/head-
+    ///   shadow/pinna/notch histories are reset as a playback discontinuity.
+    ///
+    /// Malformed, reversed or out-of-clip ranges leave the voice unchanged.
+    /// # Errors
+    /// Rejects invalid ranges or foreign, stopped or finished voices.
+    pub fn set_voice_range(
+        &mut self,
+        id: VoiceId,
+        range: Option<VoiceRange>,
+    ) -> Result<(), AudioError> {
+        if range.is_some_and(|range| !range.valid()) {
+            return Err(AudioError::InvalidFormat);
+        }
+        let rate = self.rate;
+        let voice = self
+            .voices
+            .iter_mut()
+            .flatten()
+            .find(|v| v.id == id)
+            .ok_or(AudioError::InvalidVoice)?;
+        let clip_frames = voice.clip.frame_count();
+        let new_range = range
+            .map(|range| {
+                range
+                    .frame_bounds(rate, clip_frames)
+                    .map(|(start, end)| SampleRange { start, end })
+            })
+            .transpose()?;
+        let old_bounds = voice.play_bounds();
+        let new_bounds = new_range.map_or((0, clip_frames), |range| (range.start, range.end));
+        voice.range = new_range;
+        if old_bounds == new_bounds {
+            return Ok(());
+        }
+        if voice.tail_remaining > 0 && voice.cursor == new_bounds.1 && !voice.looping {
+            return Ok(());
+        }
+        if voice.tail_remaining > 0 || voice.cursor < new_bounds.0 || voice.cursor >= new_bounds.1 {
+            voice.cursor = new_bounds.0;
+            voice.fraction = 0.0;
+            reset_voice_filters(voice);
+        }
+        Ok(())
     }
 
     /// Routes a voice to another existing bus.
@@ -874,8 +863,9 @@ impl Mixer {
     /// Enables or disables looping for a playing voice.
     ///
     /// Enabling looping on a one-shot voice that is currently in its ITD drain
-    /// tail (the clip already ended and only lagging-ear history is pending)
-    /// cancels the drain, restarts the cursor at frame 0 and retains low-pass,
+    /// tail (the clip or ranged interval already ended and only lagging-ear
+    /// history is pending) cancels the drain, restarts the cursor at frame 0
+    /// (or the range start for a ranged voice) and retains low-pass,
     /// ITD delay and far-ear head-shadow filter history so the delayed tail
     /// feeds into the loop. The voice then continues looping normally and remains
     /// checkpointable/restorable
@@ -892,7 +882,7 @@ impl Mixer {
             .find(|v| v.id == id)
             .ok_or(AudioError::InvalidVoice)?;
         if looping && voice.tail_remaining > 0 {
-            voice.cursor = 0;
+            voice.cursor = voice.range.map_or(0, |range| range.start);
             voice.fraction = 0.0;
             voice.tail_remaining = 0;
         }
@@ -4214,6 +4204,378 @@ mod tests {
         let mut out = [[0.0; 2]; 3];
         mixer.render(&mut out);
         assert_eq!(out, [[0.25; 2]; 3]);
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers range start/stop/loop wrapping, validation and full-clip equivalence"
+    )]
+    fn voice_range_starts_stops_wraps_and_validates() {
+        let rate = 48_000_u32;
+        let frames: Vec<[f32; 2]> = (0..8)
+            .map(|i| {
+                let value = (i + 1) as f32 * 0.1;
+                [value, -value]
+            })
+            .collect();
+        let source = Clip::new(rate, frames.clone()).unwrap();
+        let range = |start: f32, end: f32| {
+            let rate_seconds = 1.0 / rate as f32;
+            VoiceRange {
+                start_seconds: start * rate_seconds,
+                end_seconds: end * rate_seconds,
+            }
+        };
+        let mut mixer = Mixer::new(rate, 2, 1).unwrap();
+        // Non-looping sub-range starts at range start, stops at range end and
+        // releases without playing any frame outside the range.
+        let id = mixer
+            .play_with_range(source.clone(), 0, 1.0, false, Some(range(2.0, 5.0)))
+            .unwrap();
+        assert_eq!(mixer.voice_clip_frames(id), Some(8));
+        assert!((mixer.voice_time(id).unwrap() - 2.0 / rate as f32).abs() < 1e-9);
+        let effective = mixer.voice_range(id).unwrap();
+        assert!((effective.start_seconds - 2.0 / rate as f32).abs() < 1e-9);
+        assert!((effective.end_seconds - 5.0 / rate as f32).abs() < 1e-9);
+        let mut out = vec![[0.0; 2]; 6];
+        mixer.render(&mut out);
+        assert_eq!(out[0], frames[2]);
+        assert_eq!(out[1], frames[3]);
+        assert_eq!(out[2], frames[4]);
+        assert!(out[3..].iter().all(|frame| *frame == [0.0; 2]));
+        assert_eq!(mixer.voice_time(id), None);
+        assert_eq!(mixer.voice_range(id), None);
+        assert_eq!(mixer.voice_clip_frames(id), None);
+        // Looping wraps to range start, never to clip frame 0.
+        let loop_id = mixer
+            .play_with_range(source.clone(), 0, 1.0, true, Some(range(2.0, 5.0)))
+            .unwrap();
+        let mut out = vec![[0.0; 2]; 8];
+        mixer.render(&mut out);
+        let expected = [2, 3, 4, 2, 3, 4, 2, 3].map(|index| frames[index]);
+        assert_eq!(out, expected);
+        assert!(mixer.voice_time(loop_id).is_some());
+        assert_eq!(mixer.looping(loop_id), Some(true));
+        let rate_seconds = 1.0 / rate as f32;
+        for bad in [
+            VoiceRange {
+                start_seconds: -rate_seconds,
+                end_seconds: 0.00002,
+            },
+            VoiceRange {
+                start_seconds: f32::NAN,
+                end_seconds: 0.0001,
+            },
+            VoiceRange {
+                start_seconds: 0.0,
+                end_seconds: f32::INFINITY,
+            },
+            VoiceRange {
+                start_seconds: 3.0 * rate_seconds,
+                end_seconds: 2.0 * rate_seconds,
+            },
+            VoiceRange {
+                start_seconds: 2.0 * rate_seconds,
+                end_seconds: 2.0 * rate_seconds,
+            },
+            VoiceRange {
+                start_seconds: 0.0,
+                end_seconds: 9.0 * rate_seconds,
+            },
+            VoiceRange {
+                start_seconds: 0.0,
+                end_seconds: 100_000.0,
+            },
+        ] {
+            assert_eq!(
+                mixer.play_with_range(source.clone(), 0, 1.0, false, Some(bad)),
+                Err(AudioError::InvalidFormat),
+                "invalid range {bad:?}"
+            );
+        }
+        mixer.stop(loop_id).unwrap();
+        // An explicit full-clip range matches unrestricted playback bit-exactly.
+        let full = range(0.0, 8.0);
+        let source_full = Clip::new(rate, frames.clone()).unwrap();
+        let mut ranged_mixer = Mixer::new(rate, 1, 1).unwrap();
+        let ranged = ranged_mixer
+            .play_with_range(source_full.clone(), 0, 0.8, true, Some(full))
+            .unwrap();
+        let mut control = Mixer::new(rate, 1, 1).unwrap();
+        let control_id = control
+            .play_with_range(source_full.clone(), 0, 0.8, true, None)
+            .unwrap();
+        let mut plain_mixer = Mixer::new(rate, 1, 1).unwrap();
+        let plain = plain_mixer.play(source, 0, 0.8, true).unwrap();
+        let mut a = vec![[0.0; 2]; 17];
+        let mut b = vec![[0.0; 2]; 17];
+        let mut c = vec![[0.0; 2]; 17];
+        ranged_mixer.render(&mut a);
+        control.render(&mut b);
+        plain_mixer.render(&mut c);
+        assert_eq!(bits(&a), bits(&b));
+        assert_eq!(bits(&a), bits(&c));
+        assert!(ranged_mixer.voice_time(ranged).is_some());
+        assert!(plain_mixer.voice_time(plain).is_some());
+        assert!(control.voice_time(control_id).is_some());
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers pause, seek clamping, speed, live range updates and validation on one voice"
+    )]
+    fn voice_range_seek_pause_speed_and_updates() {
+        let rate = 48_000_u32;
+        let frames: Vec<[f32; 2]> = (0..10)
+            .map(|i| {
+                let value = (i + 1) as f32 * 0.08;
+                [value, -value]
+            })
+            .collect();
+        let source = Clip::new(rate, frames.clone()).unwrap();
+        let rate_seconds = 1.0 / rate as f32;
+        let range = |start: f32, end: f32| VoiceRange {
+            start_seconds: start * rate_seconds,
+            end_seconds: end * rate_seconds,
+        };
+        let mut mixer = Mixer::new(rate, 4, 1).unwrap();
+        let id = mixer
+            .play_with_range(source.clone(), 0, 1.0, true, Some(range(2.0, 8.0)))
+            .unwrap();
+        let mut out = [[0.0; 2]; 1];
+        mixer.render(&mut out);
+        assert_eq!(out[0], frames[2]);
+        assert!((mixer.voice_time(id).unwrap() - 3.0 * rate_seconds).abs() < 1e-9);
+        mixer.pause(id, true).unwrap();
+        let mut paused_out = [[1.0; 2]; 1];
+        mixer.render(&mut paused_out);
+        assert_eq!(paused_out[0], [0.0; 2]);
+        assert!((mixer.voice_time(id).unwrap() - 3.0 * rate_seconds).abs() < 1e-9);
+        mixer.pause(id, false).unwrap();
+        mixer.render(&mut out);
+        assert_eq!(out[0], frames[3]);
+        // Seeks are absolute clip times; targets outside clamp into the range.
+        let seek = |mixer: &mut Mixer, id, seconds: f64| mixer.seek_seconds(id, seconds).unwrap();
+        assert!((seek(&mut mixer, id, 0.0) as f64 - 2.0 / f64::from(rate)).abs() < 1e-7);
+        assert!((mixer.voice_time(id).unwrap() - 2.0 * rate_seconds).abs() < 1e-9);
+        mixer.render(&mut out);
+        assert_eq!(out[0], frames[2]);
+        assert!(
+            (seek(&mut mixer, id, 5.0 / f64::from(rate)) as f64 - 5.0 / f64::from(rate)).abs()
+                < 1e-7
+        );
+        mixer.render(&mut out);
+        assert_eq!(out[0], frames[5]);
+        assert!(
+            (seek(&mut mixer, id, 9.0 / f64::from(rate)) as f64 - 7.0 / f64::from(rate)).abs()
+                < 1e-7
+        );
+        assert!((mixer.voice_time(id).unwrap() - 7.0 * rate_seconds).abs() < 1e-9);
+        mixer.render(&mut out);
+        assert_eq!(out[0], frames[7]);
+        mixer.render(&mut out);
+        assert_eq!(out[0], frames[2], "looping wraps after range end");
+        assert!((seek(&mut mixer, id, 1_000.0) as f64 - 7.0 / f64::from(rate)).abs() < 1e-7);
+        assert_eq!(mixer.seek_seconds(id, -1.0), Err(AudioError::InvalidFormat));
+        assert_eq!(
+            mixer.seek_seconds(id, f64::NAN),
+            Err(AudioError::InvalidFormat)
+        );
+        mixer.stop(id).unwrap();
+        // Speed scales range progress and still stops at range end / wraps
+        // inside the range for looping voices.
+        let fast = mixer
+            .play_with_range(source.clone(), 0, 1.0, false, Some(range(2.0, 6.0)))
+            .unwrap();
+        mixer.set_speed(fast, 2.0).unwrap();
+        let mut fast_out = vec![[0.0; 2]; 6];
+        mixer.render(&mut fast_out);
+        assert_eq!(&fast_out[..2], &[frames[2], frames[4]]);
+        assert!(fast_out[2..].iter().all(|frame| *frame == [0.0; 2]));
+        assert_eq!(mixer.voice_time(fast), None);
+        let slow = mixer
+            .play_with_range(source.clone(), 0, 1.0, true, Some(range(2.0, 4.0)))
+            .unwrap();
+        mixer.set_speed(slow, 0.5).unwrap();
+        let mut slow_out = vec![[0.0; 2]; 5];
+        mixer.render(&mut slow_out);
+        let midpoint =
+            |a: [f32; 2], b: [f32; 2]| [a[0] + (b[0] - a[0]) * 0.5, a[1] + (b[1] - a[1]) * 0.5];
+        assert_eq!(slow_out[0], frames[2]);
+        assert_eq!(slow_out[1], midpoint(frames[2], frames[3]));
+        assert_eq!(slow_out[2], frames[3]);
+        assert_eq!(slow_out[3], midpoint(frames[3], frames[2]));
+        assert_eq!(slow_out[4], frames[2]);
+        mixer.stop(slow).unwrap();
+        // Live range updates preserve an in-range cursor and relocate an
+        // out-of-range cursor to the new range start.
+        let updated = mixer
+            .play_with_range(source.clone(), 0, 1.0, true, None)
+            .unwrap();
+        let mut one = [[0.0; 2]; 1];
+        mixer.render(&mut one);
+        assert_eq!(one[0], frames[0]);
+        mixer
+            .set_voice_range(updated, Some(range(3.0, 6.0)))
+            .unwrap();
+        assert!((mixer.voice_time(updated).unwrap() - 3.0 * rate_seconds).abs() < 1e-9);
+        mixer.render(&mut one);
+        assert_eq!(one[0], frames[3]);
+        mixer
+            .set_voice_range(updated, Some(range(4.0, 7.0)))
+            .unwrap();
+        assert!((mixer.voice_time(updated).unwrap() - 4.0 * rate_seconds).abs() < 1e-9);
+        mixer.render(&mut one);
+        assert_eq!(one[0], frames[4]);
+        mixer
+            .set_voice_range(updated, Some(range(0.0, 2.0)))
+            .unwrap();
+        assert_eq!(mixer.voice_time(updated), Some(0.0));
+        mixer.render(&mut one);
+        assert_eq!(one[0], frames[0]);
+        mixer.set_voice_range(updated, None).unwrap();
+        assert!((mixer.voice_time(updated).unwrap() - rate_seconds).abs() < 1e-9);
+        mixer.render(&mut one);
+        assert_eq!(one[0], frames[1]);
+        let before = mixer.voice_time(updated);
+        for bad in [
+            VoiceRange {
+                start_seconds: f32::NAN,
+                end_seconds: 0.001,
+            },
+            VoiceRange {
+                start_seconds: 0.004,
+                end_seconds: 0.002,
+            },
+            VoiceRange {
+                start_seconds: 0.0,
+                end_seconds: 1.0,
+            },
+        ] {
+            assert_eq!(
+                mixer.set_voice_range(updated, Some(bad)),
+                Err(AudioError::InvalidFormat)
+            );
+        }
+        assert_eq!(mixer.voice_time(updated), before);
+        assert_eq!(
+            mixer.set_voice_range(updated, Some(range(2.0, 4.0))),
+            Ok(())
+        );
+        assert!((mixer.voice_time(updated).unwrap() - 2.0 * rate_seconds).abs() < 1e-9);
+        mixer.stop(updated).unwrap();
+        assert_eq!(
+            mixer.set_voice_range(updated, Some(range(2.0, 4.0))),
+            Err(AudioError::InvalidVoice)
+        );
+    }
+    #[test]
+    fn voice_range_filter_tails_match_sliced_clip_and_drain_restart() {
+        let rate = 48_000_u32;
+        let frames: Vec<[f32; 2]> = (0..32)
+            .map(|i| {
+                let left = (i as f32 * 0.37).sin() * 0.5;
+                let right = (i as f32 * 0.53).cos() * 0.4;
+                [left, right]
+            })
+            .collect();
+        let source = Clip::new(rate, frames.clone()).unwrap();
+        let sliced = Clip::new(rate, frames[6..12].to_vec()).unwrap();
+        let range = VoiceRange {
+            start_seconds: 6.0 / rate as f32,
+            end_seconds: 12.0 / rate as f32,
+        };
+        let itd =
+            woodworth_itd_seconds(std::f32::consts::FRAC_PI_2, WOODWORTH_HEAD_RADIUS_M, 343.0);
+        let configure = |mixer: &mut Mixer, id: VoiceId, looping: bool| {
+            mixer.set_voice_lowpass(id, Some(1_800.0)).unwrap();
+            mixer.set_voice_itd(id, itd).unwrap();
+            mixer.set_voice_head_shadow(id, 0.6).unwrap();
+            mixer.set_voice_pinna(id, Some(4_000.0)).unwrap();
+            mixer.set_voice_pinna_notch(id, 0.4).unwrap();
+            assert_eq!(mixer.looping(id), Some(looping));
+        };
+        // Non-looping range output (including ITD/head-shadow/pinna/notch tail)
+        // matches playing the sliced PCM with the same chain bit-exactly.
+        let mut ranged = Mixer::new(rate, 1, 1).unwrap();
+        let ranged_id = ranged
+            .play_with_range(source.clone(), 0, 1.0, false, Some(range))
+            .unwrap();
+        configure(&mut ranged, ranged_id, false);
+        let mut reference = Mixer::new(rate, 1, 1).unwrap();
+        let reference_id = reference.play(sliced.clone(), 0, 1.0, false).unwrap();
+        configure(&mut reference, reference_id, false);
+        let mut a = vec![[0.0; 2]; 160];
+        let mut b = vec![[0.0; 2]; 160];
+        ranged.render(&mut a);
+        reference.render(&mut b);
+        assert_eq!(bits(&a), bits(&b));
+        assert!(
+            a[6..].iter().flatten().any(|sample| *sample != 0.0),
+            "ranged one-shot must emit its filtered ITD tail after range end"
+        );
+        assert_eq!(ranged.voice_time(ranged_id), None);
+        assert_eq!(reference.voice_time(reference_id), None);
+        // Looping range wraps to range start while preserving filter history,
+        // matching the looping sliced clip bit-exactly.
+        let mut loop_range = Mixer::new(rate, 1, 1).unwrap();
+        let loop_range_id = loop_range
+            .play_with_range(source.clone(), 0, 1.0, true, Some(range))
+            .unwrap();
+        configure(&mut loop_range, loop_range_id, true);
+        let mut loop_ref = Mixer::new(rate, 1, 1).unwrap();
+        let loop_ref_id = loop_ref.play(sliced.clone(), 0, 1.0, true).unwrap();
+        configure(&mut loop_ref, loop_ref_id, true);
+        let mut a = vec![[0.0; 2]; 257];
+        let mut b = vec![[0.0; 2]; 257];
+        loop_range.render(&mut a[..17]);
+        loop_range.render(&mut a[17..]);
+        loop_ref.render(&mut b[..17]);
+        loop_ref.render(&mut b[17..]);
+        assert_eq!(bits(&a), bits(&b));
+        assert!(loop_range.voice_time(loop_range_id).is_some());
+        // Seeking before the range clamps to range start and resets all filter
+        // histories, matching a freshly configured ranged voice.
+        loop_range.seek_seconds(loop_range_id, 0.0).unwrap();
+        let mut fresh = Mixer::new(rate, 1, 1).unwrap();
+        let fresh_id = fresh
+            .play_with_range(source.clone(), 0, 1.0, true, Some(range))
+            .unwrap();
+        configure(&mut fresh, fresh_id, true);
+        let mut a = vec![[0.0; 2]; 39];
+        let mut b = vec![[0.0; 2]; 39];
+        loop_range.render(&mut a);
+        fresh.render(&mut b);
+        assert_eq!(bits(&a), bits(&b));
+        // Enabling looping during a ranged one-shot's ITD drain restarts at the
+        // range start (not clip frame 0) and keeps delay history.
+        let click_frames: Vec<[f32; 2]> = (0..8)
+            .map(|i| {
+                let value = 0.1 + i as f32 * 0.05;
+                [value, value]
+            })
+            .collect();
+        let click_clip = Clip::new(rate, click_frames.clone()).unwrap();
+        let short = VoiceRange {
+            start_seconds: 2.0 / rate as f32,
+            end_seconds: 4.0 / rate as f32,
+        };
+        let mut drain = Mixer::new(rate, 1, 1).unwrap();
+        let drain_id = drain
+            .play_with_range(click_clip, 0, 1.0, false, Some(short))
+            .unwrap();
+        drain.set_voice_itd(drain_id, 1.0 / rate as f32).unwrap();
+        let mut first = vec![[0.0; 2]; 2];
+        drain.render(&mut first);
+        assert_eq!(first[0], [0.0, click_frames[2][1]]);
+        assert_eq!(drain.looping(drain_id), Some(false));
+        drain.set_looping(drain_id, true).unwrap();
+        assert_eq!(drain.looping(drain_id), Some(true));
+        assert!((drain.voice_time(drain_id).unwrap() - 2.0 / rate as f32).abs() < 1e-9);
+        let mut restarted = [[0.0; 2]; 1];
+        drain.render(&mut restarted);
+        assert_eq!(restarted[0][1], click_frames[2][1]);
+        assert!(drain.voice_time(drain_id).is_some());
     }
     #[test]
     fn buses_capacity_foreign_handles_and_invalid_inputs() {

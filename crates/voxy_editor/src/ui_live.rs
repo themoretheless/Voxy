@@ -7,6 +7,7 @@ use voxy_render::{ImageAsset, ImageLimits, SceneGeometry, SceneTexture};
 use voxy_scene::{NodeId, SceneGraph};
 
 pub(crate) mod checkpoint;
+mod images;
 mod publications;
 pub(crate) mod reload_checkpoint;
 mod restore;
@@ -67,6 +68,7 @@ pub(super) struct UiLive {
     last_scan: Option<std::time::Instant>,
     checkpoint: Option<reload_checkpoint::Barrier>,
     awaiting_first_presentation: bool,
+    image_textures: images::UiImageTextures,
 }
 impl UiLive {
     pub(super) fn close(&mut self) -> Vec<std::thread::JoinHandle<()>> {
@@ -81,6 +83,8 @@ impl UiLive {
         self.last_scan = None;
         self.checkpoint = None;
         self.awaiting_first_presentation = false;
+        self.image_textures = Default::default();
+        images::clear_live_textures();
         self.retired.extend(
             self.watcher
                 .take()
@@ -216,6 +220,10 @@ impl UiLive {
         clippy::too_many_arguments,
         reason = "predates the function-size ratchet (docs/PLAN.md R1)"
     )]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one staged GPU poll adopts UI images, text and focus publications in order"
+    )]
     fn poll_gpu(
         &mut self,
         scene: &SceneGraph,
@@ -245,6 +253,13 @@ impl UiLive {
         }
 
         let snapshot = voxy_gameplay::extract_scene_ui(scene, viewport, 128)?;
+        let previous_image_generation = self.image_textures.generation();
+        self.image_textures
+            .refresh(renderer, device, queue, project, &snapshot)?;
+        if self.image_textures.generation() != previous_image_generation {
+            // Republish so restored or live-reloaded image textures reach draws.
+            self.attempted = None;
+        }
         if let Some(worker) = &mut self.worker {
             let Some(completion) = worker.try_result()? else {
                 return Ok(());
@@ -275,7 +290,14 @@ impl UiLive {
                     let mut mesh_snapshot = snapshot.clone();
                     crate::app::ui_scrollbar::append_elements(&mut mesh_snapshot, scene);
                     let meshes = ui_draw::build(&mesh_snapshot, &prepared.value().runs)?;
-                    let candidate = stage_upload_on(renderer, device, queue, cache, &meshes)?;
+                    let candidate = stage_upload_on(
+                        renderer,
+                        device,
+                        queue,
+                        cache,
+                        &meshes,
+                        Some(&self.image_textures),
+                    )?;
                     self.sources
                         .as_mut()
                         .ok_or("missing UI source index")?
@@ -326,7 +348,7 @@ pub(super) fn upload_on(
     cache: &mut super::gpu_model::ResidencyCache,
     meshes: &[ui_draw::UiDrawMesh],
 ) -> Result<Vec<GpuDraw>, Box<dyn std::error::Error>> {
-    Ok(stage_upload_on(renderer, device, queue, cache, meshes)?.publish())
+    Ok(stage_upload_on(renderer, device, queue, cache, meshes, None)?.publish())
 }
 struct PendingUpload<'a> {
     target: &'a mut super::gpu_model::ResidencyCache,
@@ -345,9 +367,17 @@ fn stage_upload_on<'a>(
     queue: &wgpu::Queue,
     cache: &'a mut super::gpu_model::ResidencyCache,
     meshes: &[ui_draw::UiDrawMesh],
+    image_textures: Option<&images::UiImageTextures>,
 ) -> Result<PendingUpload<'a>, Box<dyn std::error::Error>> {
     let mut candidate = cache.fork_for_ui();
-    let draws = upload_into(renderer, device, queue, &mut candidate, meshes)?;
+    let draws = upload_into(
+        renderer,
+        device,
+        queue,
+        &mut candidate,
+        meshes,
+        image_textures,
+    )?;
     Ok(PendingUpload {
         target: cache,
         cache: candidate,
@@ -360,6 +390,7 @@ fn upload_into(
     queue: &wgpu::Queue,
     cache: &mut super::gpu_model::ResidencyCache,
     meshes: &[ui_draw::UiDrawMesh],
+    image_textures: Option<&images::UiImageTextures>,
 ) -> Result<Vec<GpuDraw>, Box<dyn std::error::Error>> {
     let mut images = Vec::new();
     let mut indices = Vec::new();
@@ -404,10 +435,19 @@ fn upload_into(
     }
     let mut candidate = Vec::new();
     for (mesh, index) in meshes.iter().zip(indices) {
+        let texture = if let Some(index) = index {
+            Some(Arc::clone(&textures[index]))
+        } else {
+            mesh.image.as_deref().and_then(|key| {
+                image_textures
+                    .and_then(|cache| cache.texture_arc(key))
+                    .or_else(|| images::live_texture(key))
+            })
+        };
         candidate.push(GpuDraw {
             owner: mesh.owner,
             geometry: renderer.upload_mesh(device, &mesh.mesh)?,
-            texture: index.map(|index| Arc::clone(&textures[index])),
+            texture,
         });
     }
     Ok(candidate)

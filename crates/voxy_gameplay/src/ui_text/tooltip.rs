@@ -103,6 +103,7 @@ impl UiTooltipView {
                 action: None,
                 text: Some(text),
             },
+            image: None,
             control: None,
             control_state: None,
             accessibility: None,

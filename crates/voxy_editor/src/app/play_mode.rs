@@ -1242,6 +1242,7 @@ mod navigation_tests {
                 max_step_height: 0.02,
                 max_slope_tan: 0.6,
                 min_clearance: 0.4,
+                group: None,
                 goal: [50.0, 50.0],
             },
         )?;

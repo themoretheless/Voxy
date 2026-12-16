@@ -1,20 +1,141 @@
 //! Bounded UI and scene-switch state. GPU resources are rebuilt after device loss.
 use super::{Gpu, error};
 use glam::{Mat4, Vec2};
-use voxy_assets::{AssetLocations, ResourcePackage};
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use voxy_assets::{AssetId, AssetLocations, ResourcePackage};
 use voxy_gameplay::{
-    SceneFonts, SceneUiRuntime, SceneUiSnapshot, TextCaretLayout, UiActionEvent, UiActionHandlers,
-    append_focus_ring, load_scene_fonts, prepare_ui_text_at_cursor,
+    MAX_DECAL_TEXTURE_DIMENSION, MAX_DECAL_TEXTURE_PIXEL_BYTES, MAX_DECAL_TEXTURE_SOURCE_BYTES,
+    MAX_DECAL_TEXTURES, SceneFonts, SceneUiRuntime, SceneUiSnapshot, TextCaretLayout,
+    UiActionEvent, UiActionHandlers, append_focus_ring, load_scene_fonts,
+    prepare_ui_text_at_cursor,
 };
 use voxy_player::{
     parse_scene_load_action, register_builtin_ui_handlers, replay::Key, scene_input,
 };
 use voxy_render::{
-    LabelAtlas, LabelGlyph, SceneDraw, SceneGeometry, SceneTexture, SceneTransform, UiTextDraw,
+    ImageAsset, ImageLimits, LabelAtlas, LabelGlyph, SceneDraw, SceneGeometry, SceneMesh,
+    SceneTexture, SceneTransform, Sprite, SpriteBatch, TextureFilter, TextureSampling, UiTextDraw,
     upload_ui_label, upload_ui_rects,
 };
 use voxy_scene::{NodeId, SceneGraph, SceneSimulation};
 use wasm_bindgen::JsValue;
+
+const UI_IMAGE_SCHEMA: &str = "game.ui-image.v1";
+
+fn ui_image_limits() -> ImageLimits {
+    ImageLimits {
+        source_bytes: MAX_DECAL_TEXTURE_SOURCE_BYTES,
+        dimension: MAX_DECAL_TEXTURE_DIMENSION,
+        pixel_bytes: MAX_DECAL_TEXTURE_PIXEL_BYTES,
+    }
+}
+
+fn ui_image_sampling() -> TextureSampling {
+    TextureSampling {
+        min_filter: TextureFilter::Linear,
+        mag_filter: TextureFilter::Linear,
+        mipmap_filter: Some(TextureFilter::Linear),
+        ..Default::default()
+    }
+}
+
+/// Collect every authored UI image key, including elements that are hidden by
+/// active state, closed dropdowns or inactive tab pages, by encoding registered
+/// components through the same codec registry used to load the scene.
+fn ui_image_texture_keys(graph: &SceneGraph) -> Result<BTreeSet<String>, JsValue> {
+    let registry = super::project_registry()?;
+    let mut keys = BTreeSet::new();
+    for (node, _, _) in graph.nodes() {
+        let components = registry
+            .capture_registered_components(graph, node)
+            .map_err(super::document_error)?;
+        if let Some(component) = components.get(UI_IMAGE_SCHEMA)
+            && let Some(texture) = component.get("texture").and_then(serde_json::Value::as_str)
+        {
+            keys.insert(texture.to_owned());
+        }
+    }
+    Ok(keys)
+}
+
+/// Decode the project UI image assets once for a loaded scene. The packaged
+/// project is immutable, so this follows the web decal table: missing,
+/// undecodable or over-limit images stay absent and draw with the white
+/// fallback, while count and RGBA8 mip-chain byte budgets are enforced.
+fn load_ui_image_assets(
+    package: &ResourcePackage,
+    assets: &AssetLocations,
+    graph: &SceneGraph,
+) -> Result<BTreeMap<String, ImageAsset>, JsValue> {
+    let keys = ui_image_texture_keys(graph)?;
+    if keys.len() > MAX_DECAL_TEXTURES {
+        return Err(error("UI image texture count budget exceeded"));
+    }
+    let limits = ui_image_limits();
+    let mut images = BTreeMap::new();
+    let mut decoded_bytes = 0_u64;
+    for key in keys {
+        let Some(source) = assets.source(&AssetId(key.clone())) else {
+            continue;
+        };
+        let Ok(raw) = package.read(&source.observation_id(), MAX_DECAL_TEXTURE_SOURCE_BYTES) else {
+            continue;
+        };
+        let Ok(image) = ImageAsset::decode(&raw, limits) else {
+            continue;
+        };
+        decoded_bytes = crate::decal_cpu::charge_decal_bytes(
+            decoded_bytes,
+            crate::decal_cpu::decal_mip_chain_bytes(image.width(), image.height()),
+            MAX_DECAL_TEXTURE_PIXEL_BYTES,
+        )
+        .map_err(error)?;
+        images.insert(key, image);
+    }
+    Ok(images)
+}
+
+/// Build one textured batch per visible UI image in snapshot painter order.
+fn ui_image_meshes(
+    snapshot: &SceneUiSnapshot,
+    viewport: Vec2,
+) -> Result<Vec<(Option<String>, SceneMesh)>, String> {
+    let mut meshes = Vec::new();
+    for element in &snapshot.elements {
+        let Some(image) = element.image.as_ref() else {
+            continue;
+        };
+        if !image.valid() {
+            return Err("invalid game.ui-image.v1 descriptor".into());
+        }
+        let Some(clip) = element.clip else {
+            continue;
+        };
+        let patches = image.patches(element.rect, clip);
+        if patches.is_empty() {
+            continue;
+        }
+        let mut batch = SpriteBatch::new(patches.len());
+        for patch in patches {
+            let mut sprite = Sprite::from_logical_rect(
+                Vec2::new(patch.rect[0], patch.rect[1]),
+                Vec2::new(patch.rect[2], patch.rect[3]),
+                viewport,
+                image.tint,
+            )
+            .map_err(|error| error.to_string())?;
+            sprite.uv_min = Vec2::from_array(patch.uv_min);
+            sprite.uv_max = Vec2::from_array(patch.uv_max);
+            batch.push(sprite).map_err(|error| error.to_string())?;
+        }
+        meshes.push((
+            Some(image.texture.clone()),
+            batch.mesh().map_err(|error| error.to_string())?,
+        ));
+    }
+    Ok(meshes)
+}
 
 /// Publish exact glyph caret boundaries for a pointer press on an editable
 /// web UI field, using the same `snapshot_with_text` and focused-cursor
@@ -49,6 +170,7 @@ pub(super) struct Interface {
     activation: u8,
     pub(super) pending: Option<String>,
     fonts: SceneFonts,
+    image_assets: BTreeMap<String, ImageAsset>,
     pub(super) viewport: [f32; 2],
     pub(super) touch_buttons: bool,
 }
@@ -66,12 +188,14 @@ impl Interface {
         let viewport = [1280., 720.];
         let mut ui = SceneUiRuntime::new(128);
         ui.refresh(graph, viewport).map_err(error)?;
+        let image_assets = load_ui_image_assets(package, assets, graph)?;
         Ok(Self {
             ui,
             handlers,
             activation: 0,
             pending: None,
             fonts,
+            image_assets,
             viewport,
             touch_buttons: false,
         })
@@ -158,9 +282,17 @@ impl Interface {
 }
 
 #[derive(Debug)]
+struct UiImageDraw {
+    texture: Option<String>,
+    geometry: SceneGeometry,
+}
+
+#[derive(Debug)]
 pub(super) struct Display {
     transform: SceneTransform,
     panels: Option<SceneGeometry>,
+    images: Vec<UiImageDraw>,
+    image_textures: BTreeMap<String, Rc<SceneTexture>>,
     labels: Vec<UiTextDraw>,
     last: Option<(
         SceneUiSnapshot,
@@ -178,6 +310,8 @@ impl Display {
                 .create_transform(gpu.device, Mat4::IDENTITY)
                 .map_err(error)?,
             panels: None,
+            images: Vec::new(),
+            image_textures: BTreeMap::new(),
             labels: Vec::new(),
             last: None,
         })
@@ -198,6 +332,7 @@ impl Display {
         let Some(snapshot) = interface.ui.snapshot_with_text() else {
             self.last = None;
             self.panels = None;
+            self.images.clear();
             self.labels.clear();
             return Ok(());
         };
@@ -230,6 +365,32 @@ impl Display {
             append_focus_ring(&mut rects, clip);
         }
         let panels = upload_ui_rects(gpu.renderer, gpu.device, viewport, &rects).map_err(error)?;
+        for element in &snapshot.elements {
+            let Some(image) = element.image.as_ref() else {
+                continue;
+            };
+            if self.image_textures.contains_key(&image.texture) {
+                continue;
+            }
+            if let Some(asset) = interface.image_assets.get(&image.texture) {
+                let texture = gpu
+                    .renderer
+                    .upload_image_mips(
+                        gpu.device,
+                        gpu.queue,
+                        &asset.mip_chain(),
+                        ui_image_sampling(),
+                    )
+                    .map_err(error)?;
+                self.image_textures
+                    .insert(image.texture.clone(), Rc::new(texture));
+            }
+        }
+        let mut images = Vec::new();
+        for (texture, mesh) in ui_image_meshes(&snapshot, viewport).map_err(error)? {
+            let geometry = gpu.renderer.upload_mesh(gpu.device, &mesh).map_err(error)?;
+            images.push(UiImageDraw { texture, geometry });
+        }
         let mut labels = Vec::new();
         let mut bytes = 32 * 1024 * 1024_usize;
         let mut display = std::borrow::Cow::Borrowed(&snapshot);
@@ -266,6 +427,7 @@ impl Display {
         }
         self.last = Some((snapshot, focus, cursor, interface.touch_buttons));
         self.panels = panels;
+        self.images = images;
         self.labels = labels;
         Ok(())
     }
@@ -279,6 +441,19 @@ impl Display {
                 overlay: true,
             });
         }
+        for image in &self.images {
+            let texture = image
+                .texture
+                .as_deref()
+                .and_then(|key| self.image_textures.get(key))
+                .map_or(white, Rc::as_ref);
+            draws.push(SceneDraw {
+                geometry: &image.geometry,
+                texture,
+                transform: &self.transform,
+                overlay: true,
+            });
+        }
         for label in &self.labels {
             draws.push(SceneDraw {
                 geometry: &label.geometry,
@@ -287,5 +462,64 @@ impl Display {
                 overlay: true,
             });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use voxy_gameplay::{UiElement, extract_scene_ui};
+    use voxy_scene::{SceneGraph, Transform};
+
+    #[test]
+    fn browser_ui_image_meshes_nine_slice_clip_and_fallback_key() -> Result<(), String> {
+        let mut scene = SceneGraph::new(2);
+        let owner = scene
+            .spawn(None, Transform::default())
+            .map_err(|error| error.to_string())?;
+        scene
+            .insert_component(
+                owner,
+                UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [0.2, 0.3, 0.4, 1.0],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .map_err(|error| error.to_string())?;
+        let mut snapshot =
+            extract_scene_ui(&scene, [100.0, 100.0], 2).map_err(|error| error.to_string())?;
+        snapshot.elements[0].clip = Some([5.0, 5.0, 90.0, 90.0]);
+        let image = snapshot.elements[0].image.insert(Default::default());
+        image.texture = "ui/frame".into();
+        image.borders = [10.0; 4];
+        image.tint = [1.0, 0.5, 0.25, 0.75];
+        let meshes = ui_image_meshes(&snapshot, Vec2::new(100.0, 100.0))?;
+        assert_eq!(meshes.len(), 1);
+        assert_eq!(meshes[0].0.as_deref(), Some("ui/frame"));
+        let mesh = &meshes[0].1;
+        assert_eq!(mesh.vertices().len(), 9 * 4);
+        assert_eq!(mesh.indices().len(), 9 * 6);
+        let mut min_uv = f32::INFINITY;
+        let mut max_uv = f32::NEG_INFINITY;
+        for vertex in mesh.vertices() {
+            assert_eq!(vertex.color, [1.0, 0.5, 0.25, 0.75]);
+            let x = (vertex.position[0] + 1.0) * 50.0;
+            let y = (1.0 - vertex.position[1]) * 50.0;
+            assert!((5.0 - 0.01..=95.0 + 0.01).contains(&x), "{x}");
+            assert!((5.0 - 0.01..=95.0 + 0.01).contains(&y), "{y}");
+            for uv in vertex.uv {
+                min_uv = min_uv.min(uv);
+                max_uv = max_uv.max(uv);
+            }
+        }
+        assert!(min_uv > 0.0 && max_uv < 1.0, "{min_uv}..{max_uv}");
+        snapshot.elements[0].image.as_mut().unwrap().texture.clear();
+        assert!(ui_image_meshes(&snapshot, Vec2::new(100.0, 100.0)).is_err());
+        Ok(())
     }
 }

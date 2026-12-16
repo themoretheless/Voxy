@@ -89,6 +89,7 @@ impl UiLive {
             last_scan: _,
             checkpoint: _,
             awaiting_first_presentation: _,
+            image_textures: _,
         } = self;
         capture(
             Views {

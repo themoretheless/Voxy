@@ -45,10 +45,12 @@ use voxy_world::{CollisionShape, Sample, VoxelView, World};
 
 mod external_cache;
 mod pinna;
+mod range;
 pub use external_cache::{
     EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats, ExternalVoxelOcclusionCache,
 };
 pub use pinna::{PinnaCue, source_pinna_cue, source_pinna_cutoff_hz};
+pub use range::AudioRange;
 
 /// Gain multiplier applied for each blocking collider surface along the segment.
 const OCCLUSION_GAIN_PER_SURFACE: f32 = 0.5;
@@ -589,6 +591,12 @@ pub struct AudioSourceSnapshot {
     pub pinna_elevation_ild_db: f32,
     /// Per-source post-mix reverb send echoed from the descriptor.
     pub reverb_send: f32,
+    /// Optional playable sub-range (`game.audio-range.v1`) attached to this
+    /// source owner, in absolute clip seconds; `None` for legacy full-clip
+    /// playback. Descriptor validity (finite, ordered, bounded) is enforced at
+    /// extraction; the runtime additionally checks it against the resolved clip
+    /// duration and clamps with the same frame-rounding rules as the mixer.
+    pub range: Option<AudioRange>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AudioListenerSnapshot {
@@ -856,6 +864,11 @@ fn select_reverb_zone(
 /// [`AudioSource`] owner are copied into that source's snapshot. A source whose
 /// world-space forward is degenerate or nonfinite keeps `forward == None`, which
 /// the runtime treats as a full sphere rather than failing extraction.
+/// [`AudioRange`] descriptors (`game.audio-range.v1`) are validated for every
+/// owner; malformed descriptors and ranges on owners without an [`AudioSource`]
+/// fail extraction (and therefore shared authoring validation). Valid ranges on
+/// source owners are copied into [`AudioSourceSnapshot::range`]; the runtime
+/// additionally checks them against the resolved clip duration.
 pub fn extract_scene_audio(
     scene: &SceneGraph,
     max_sources: usize,
@@ -933,6 +946,17 @@ fn extract_scene_audio_impl(
             return Err(format!("invalid game.audio-cone.v1 descriptor on {owner:?}").into());
         }
     }
+    for (owner, descriptor) in scene.components::<AudioRange>() {
+        if !descriptor.valid() {
+            return Err(format!("invalid game.audio-range.v1 descriptor on {owner:?}").into());
+        }
+        if scene.component::<AudioSource>(owner)?.is_none() {
+            return Err(format!(
+                "game.audio-range.v1 requires a game.audio-source.v1 owner ({owner:?})"
+            )
+            .into());
+        }
+    }
     validate_listener_descriptors(scene)?;
     let mut listeners = scene.active_components::<AudioListener>();
     let mut listener_owner = None;
@@ -994,6 +1018,7 @@ fn extract_scene_audio_impl(
             .filter(|forward| forward.is_finite())
             .map(|forward| forward.to_array());
         let cone = scene.component::<AudioCone>(owner)?.copied();
+        let range = scene.component::<AudioRange>(owner)?.copied();
         let position_array = position.to_array();
         let active = scene.active_in_hierarchy(owner)?;
         let pinna_cue = (descriptor.spatial && active)
@@ -1023,6 +1048,7 @@ fn extract_scene_audio_impl(
             pinna_elevation_itd_seconds: pinna_cue.map_or(0.0, |cue| cue.elevation_itd_seconds),
             pinna_elevation_ild_db: pinna_cue.map_or(0.0, |cue| cue.elevation_ild_db),
             reverb_send: descriptor.reverb_send,
+            range,
         });
     }
     sources.sort_by_key(|source| source.owner);
@@ -3944,5 +3970,156 @@ mod tests {
             .find(|entry| entry.owner == child)
             .unwrap();
         assert_eq!(child_snapshot.forward, None);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers per-source extraction, malformed/orphan rejection and authoring validation"
+    )]
+    fn audio_range_extracts_per_source_and_rejects_malformed_or_orphan_components() {
+        let mut scene = SceneGraph::new(6);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let ranged = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::X * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(ranged, audio_source(true)).unwrap();
+        let range = AudioRange {
+            start_seconds: 0.25,
+            end_seconds: 0.75,
+        };
+        scene.insert_component(ranged, range).unwrap();
+        let legacy = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::Y * 2.0,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(legacy, audio_source(true)).unwrap();
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+        assert_eq!(snapshot.sources.len(), 2);
+        assert_eq!(
+            snapshot
+                .sources
+                .iter()
+                .find(|source| source.owner == ranged)
+                .unwrap()
+                .range,
+            Some(range)
+        );
+        assert_eq!(
+            snapshot
+                .sources
+                .iter()
+                .find(|source| source.owner == legacy)
+                .unwrap()
+                .range,
+            None
+        );
+        // Inactive sources keep their validated range in the snapshot.
+        scene.set_active(ranged, false).unwrap();
+        let paused = extract_scene_audio(&scene, 2).unwrap();
+        assert_eq!(
+            paused
+                .sources
+                .iter()
+                .find(|source| source.owner == ranged)
+                .unwrap()
+                .range,
+            Some(range)
+        );
+        scene.set_active(ranged, true).unwrap();
+        // Malformed range descriptors reject extraction on source owners.
+        for bad in [
+            AudioRange {
+                start_seconds: -0.1,
+                end_seconds: 0.5,
+            },
+            AudioRange {
+                start_seconds: 0.5,
+                end_seconds: 0.5,
+            },
+            AudioRange {
+                start_seconds: 0.8,
+                end_seconds: 0.5,
+            },
+            AudioRange {
+                start_seconds: f32::NAN,
+                end_seconds: 0.5,
+            },
+            AudioRange {
+                start_seconds: 0.0,
+                end_seconds: f32::INFINITY,
+            },
+            AudioRange {
+                start_seconds: 0.0,
+                end_seconds: AudioRange::MAX_SECONDS + 1.0,
+            },
+        ] {
+            scene.insert_component(ranged, bad).unwrap();
+            let error = extract_scene_audio(&scene, 2).unwrap_err();
+            assert!(
+                error.to_string().contains("game.audio-range.v1"),
+                "{bad:?}: {error}"
+            );
+        }
+        scene.insert_component(ranged, range).unwrap();
+        // A range on an owner without an AudioSource is rejected even when the
+        // descriptor itself is valid or malformed.
+        let orphan = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(orphan, range).unwrap();
+        let error = extract_scene_audio(&scene, 2).unwrap_err();
+        assert!(error.to_string().contains("game.audio-range.v1"), "{error}");
+        scene
+            .insert_component(
+                orphan,
+                AudioRange {
+                    start_seconds: 1.0,
+                    end_seconds: 0.5,
+                },
+            )
+            .unwrap();
+        assert!(extract_scene_audio(&scene, 2).is_err());
+        assert_eq!(
+            scene.remove_component::<AudioRange>(orphan).unwrap(),
+            Some(AudioRange {
+                start_seconds: 1.0,
+                end_seconds: 0.5,
+            })
+        );
+        assert_eq!(
+            extract_scene_audio(&scene, 2)
+                .unwrap()
+                .sources
+                .iter()
+                .find(|source| source.owner == ranged)
+                .unwrap()
+                .range,
+            Some(range)
+        );
+        // Authoring validation goes through the same extraction checks.
+        scene
+            .insert_component(
+                legacy,
+                AudioRange {
+                    start_seconds: f32::NAN,
+                    end_seconds: 1.0,
+                },
+            )
+            .unwrap();
+        let error = crate::validate_game_descriptors(&scene, 4).unwrap_err();
+        assert!(error.to_string().contains("game.audio-range.v1"), "{error}");
     }
 }

@@ -248,6 +248,12 @@ impl UiElement {
 
 mod overlay;
 pub use overlay::{append_focus_ring, control_overlay_rects};
+mod image;
+#[allow(unused_imports)]
+pub use image::{
+    MAX_UI_IMAGE_BORDER, MAX_UI_IMAGE_TEXTURE_KEY_BYTES, UI_IMAGE_SCHEMA, UiImage, UiImagePatch,
+    ui_image_patches,
+};
 
 /// Authored content offset for a scrollable UI container. Children keep their
 /// normal relative layout budget but are translated by `-offset` inside the
@@ -498,6 +504,9 @@ pub struct UiAccessibilityNode {
 pub struct UiElementSnapshot {
     pub owner: NodeId,
     pub descriptor: UiElement,
+    /// Optional raster image drawn inside the element rectangle, above the
+    /// element color and below its text.
+    pub image: Option<UiImage>,
     /// Optional checkbox/slider descriptor attached to the same node.
     pub control: Option<UiControl>,
     /// Current runtime value `(value, checked)`, when the owner is a control.
@@ -600,6 +609,7 @@ fn intersection(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 4]> {
 #[derive(Default)]
 struct UiDescriptors {
     elements: HashMap<NodeId, UiElement>,
+    images: HashMap<NodeId, UiImage>,
     controls: HashMap<NodeId, UiControl>,
     accessibility: HashMap<NodeId, UiAccessibility>,
     text_inputs: HashMap<NodeId, UiTextInput>,
@@ -649,6 +659,12 @@ fn collect_ui_descriptors(
             return Err("invalid game.ui-control.v1 descriptor".into());
         }
         descriptors.controls.insert(owner, *control);
+    }
+    for (owner, image) in scene.components::<UiImage>() {
+        if !image.valid() {
+            return Err("invalid game.ui-image.v1 descriptor".into());
+        }
+        descriptors.images.insert(owner, image.clone());
     }
     for (owner, semantics) in scene.components::<UiAccessibility>() {
         if !semantics.valid() {
@@ -1264,6 +1280,7 @@ pub fn extract_scene_ui(
         elements.push(UiElementSnapshot {
             owner,
             descriptor: (*descriptor).clone(),
+            image: descriptors.images.get(&owner).cloned(),
             control,
             control_state: control.map(|control| (control.value, control.checked)),
             accessibility: descriptors.accessibility.get(&owner).cloned(),
@@ -1673,6 +1690,98 @@ pub(crate) mod tests {
                 .to_string()
                 .contains("text capacity")
         );
+    }
+
+    #[test]
+    fn ui_image_extraction_preserves_legacy_elements_and_attaches_image() {
+        let mut scene = SceneGraph::new(2);
+        let plain = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        scene.insert_component(plain, element(None)).unwrap();
+        let with_image = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        let mut descriptor = element(None);
+        descriptor.origin = [0.25, 0.25];
+        descriptor.size = [0.5, 0.5];
+        descriptor.color = [0.1, 0.2, 0.3, 0.4];
+        descriptor.layer = 1;
+        scene
+            .insert_component(with_image, descriptor.clone())
+            .unwrap();
+        let image = UiImage {
+            texture: "ui/frame".into(),
+            uv_min: [0.0, 0.0],
+            uv_max: [0.5, 0.75],
+            borders: [8.0, 4.0, 8.0, 4.0],
+            tint: [0.9, 0.8, 0.7, 0.6],
+        };
+        scene.insert_component(with_image, image.clone()).unwrap();
+        let snapshot = extract_scene_ui(&scene, [200.0, 100.0], 4).unwrap();
+        let plain_snapshot = snapshot
+            .elements
+            .iter()
+            .find(|element| element.owner == plain)
+            .unwrap();
+        assert_eq!(plain_snapshot.image, None);
+        assert_eq!(plain_snapshot.descriptor, element(None));
+        let image_snapshot = snapshot
+            .elements
+            .iter()
+            .find(|element| element.owner == with_image)
+            .unwrap();
+        assert_eq!(image_snapshot.image.as_ref(), Some(&image));
+        // The element background descriptor stays untouched underneath the image.
+        assert_eq!(image_snapshot.descriptor, descriptor);
+        assert_eq!(image_snapshot.rect, [50.0, 25.0, 100.0, 50.0]);
+
+        // Missing image validation rejects the whole UI publication.
+        scene
+            .component_mut::<UiImage>(with_image)
+            .unwrap()
+            .unwrap()
+            .texture = String::new();
+        assert_eq!(
+            extract_scene_ui(&scene, [200.0, 100.0], 4)
+                .unwrap_err()
+                .to_string(),
+            "invalid game.ui-image.v1 descriptor"
+        );
+    }
+
+    #[test]
+    fn ui_image_serde_codec_roundtrips_and_legacy_documents_unchanged() {
+        assert_eq!(UI_IMAGE_SCHEMA, "game.ui-image.v1");
+        let mut registry = ComponentRegistry::default();
+        registry
+            .register::<UiElement>("game.ui-element.v1")
+            .unwrap();
+        registry.register::<UiImage>(UI_IMAGE_SCHEMA).unwrap();
+        let legacy = r#"{"version":1,"objects":[{"id":"ui","parent":null,"name":"UI","active":true,"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],"components":{"game.ui-element.v1":{"origin":[0.25,0.5],"size":[0.5,0.5],"color":[0.25,0.5,0.75,1.0],"layer":0,"enabled":true}}}]}"#;
+        let doc = SceneDocument::from_json(legacy).unwrap();
+        let loaded = doc.load(&registry, 4).unwrap();
+        let snapshot = extract_scene_ui(&loaded.graph, [100.0; 2], 4).unwrap();
+        assert_eq!(snapshot.elements.len(), 1);
+        assert_eq!(snapshot.elements[0].image, None);
+        assert_eq!(loaded.capture(&registry).unwrap(), doc);
+
+        let with_image = r#"{"version":1,"objects":[{"id":"ui","parent":null,"name":"UI","active":true,"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],"components":{"game.ui-element.v1":{"origin":[0.25,0.5],"size":[0.5,0.5],"color":[0.25,0.5,0.75,1.0],"layer":0,"enabled":true},"game.ui-image.v1":{"texture":"ui/panel","borders":[8,8,8,8]}}}]}"#;
+        let doc = SceneDocument::from_json(with_image).unwrap();
+        let loaded = doc.load(&registry, 4).unwrap();
+        let snapshot = extract_scene_ui(&loaded.graph, [100.0; 2], 4).unwrap();
+        let image = snapshot.elements[0].image.as_ref().unwrap();
+        assert_eq!(image.texture, "ui/panel");
+        assert_eq!(image.uv_min, [0.0, 0.0]);
+        assert_eq!(image.uv_max, [1.0, 1.0]);
+        assert_eq!(image.borders, [8.0; 4]);
+        assert_eq!(image.tint, [1.0; 4]);
+        let saved = loaded.capture(&registry).unwrap();
+        assert_eq!(
+            saved.objects[0].components["game.ui-image.v1"],
+            serde_json::to_value(image).unwrap()
+        );
+
+        let invalid = r#"{"version":1,"objects":[{"id":"ui","parent":null,"name":"UI","active":true,"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],"components":{"game.ui-element.v1":{"origin":[0.25,0.5],"size":[0.5,0.5],"color":[0.25,0.5,0.75,1.0],"layer":0,"enabled":true},"game.ui-image.v1":{"texture":"ui/panel","uv_min":[0.5,0.0],"uv_max":[0.5,1.0]}}}]}"#;
+        let doc = SceneDocument::from_json(invalid).unwrap();
+        let loaded = doc.load(&registry, 4).unwrap();
+        assert!(extract_scene_ui(&loaded.graph, [100.0; 2], 4).is_err());
     }
 }
 
