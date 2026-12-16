@@ -146,3 +146,67 @@ character epoch персистится через helper вызывающего 
 loopback unkeyed epoch не персистится (используйте `--epoch`); full-pair
 rollback и полное удаление доверенного состояния не обнаруживаются без внешнего
 монотонного якоря; WAN/физическое железо не квалифицированы.
+
+## Раунд 27 · per-client identity, роли, отзыв и command authorization (task-169)
+
+Добавлен опциональный режим именованных идентичностей `--identities FILE`/
+`VOXY_SERVER_IDENTITIES`; без него прежние legacy/scoped и TLS-роли не изменены.
+Строгий JSON версии 1 задаёт `roles` (наборы возможностей `watch`, `save`,
+`send`, `applied`, `checkpoint`, `character`, `prediction`, `input`),
+`identities` (`name`, `role`, `key_file`, опциональный `cert_fingerprint` —
+BLAKE3-256 DER leaf-сертификата, `enabled`) и `revoked`. Валидация отклоняет
+malformed JSON/версию/неизвестные поля/роли/возможности, пустые роли, дубли
+имён/ключей/сертификатов, небезопасные/отсутствующие key_file и ошибки
+nonce-файлов до READY.
+
+Каждая идентичность имеет собственный ключ; TLS-сертификат может
+дополнительно проверяться по отпечатку. Клиент выбирает `--identity`/
+`--identity-key` (env `VOXY_CLIENT_IDENTITY`/`VOXY_CLIENT_IDENTITY_KEY`, ключ по
+умолчанию `<client_dir>/<name>.key`). Wire аддитивный и версионированный:
+`VXID\x01` запросы (family, identity, session, epoch, body, BLAKE3 request tag),
+`VXIR\x01` ответы (identity, role, generation, per-identity nonce, inner unkeyed
+scoped reply, tag) и `VXIE\x01` понятные ошибки. Per-identity nonce high-water
+хранится в `<config>.<identity>.<key_fp>.nonce` (anchored + lock), клиентские
+`identity.<name>.watermark/epoch` — anchored/locked. В identity-режиме
+не-identity запросы отклоняются; вне режима старый wire байт-совместим.
+
+Политика проверяется до любых побочных эффектов (очередь input, checkpoint
+capture, слот/watermark/вывод): матрица ролей/команд, spoofed identity
+(чужой ключ/тег), unknown identity, role/capability denial, certificate
+mismatch, missing/malformed identity проверяются unit/integration/TLS-тестами.
+Аудит-счётчики (allowed/denied по командам/идентичностям/причинам, reloads,
+sessions, epoch/generation) доступны через `IdentityAuthority::audit` и
+пишутся в `<config>.audit.json`.
+
+Hot reload: изменение содержимого конфигурации обнаруживается на каждом
+identity-запросе. Валидное изменение увеличивает identity-epoch; сессии
+изменённых/повышенных/пониженных/отозванных идентичностей инвалидируются
+(tombstone — старый session id отклоняется навсегда, reconnect требует новую
+session), неизменённые идентичности сохраняют сессии. Отзыв отклоняет старые и
+новые сессии; снятие отзыва не воскрешает старые, новая session работает.
+Malformed reload переводит режим в fail-closed: все identity-запросы получают
+`config reload failed`, прежняя политика сохраняется внутри и восстанавливается
+после исправления файла. In-flight/queued запросы: авторизация выполняется до
+постановки в очередь/захвата, поэтому отклонённые не меняют состояние; уже
+авторизованные обрабатываются по прежней/новой policy в зависимости от порядка
+блокировки authority (детерминированно, без частичных изменений).
+
+Квалификация: unit-тесты `replication_identity_authority` (config validation,
+policy matrix, spoof/cert/wire tamper, downgrade/upgrade/revoke/reload, malformed
+reload, audit); multi-process `identity_authorization_and_revocation_across_processes`
+(per-identity nonce blocks, capability denial, revoke/downgrade через процессы);
+`server_auth`: loopback matrix/hot reload/audit, TLS identity remote CLI +
+certificate fingerprint + explicit-session invalidation + revocation + malformed
+reload, startup validation; `tools/test_replication_desktop.py` headless
+прогоняет identity-режим (alice/bob/carol, spectator/observer denials, spoof,
+downgrade/revoke/malformed reload, audit). Остаются: TLS trust list и
+controller/spectator сертификаты читаются при старте (новый сертификат/роль TLS
+требует рестарта; identity cert_fingerprint/role/revocation reloadable), нет
+CLI character/prediction/checkpoint/input в remote (wire и тесты есть),
+несколько identity с одним TLS сертификатом без fingerprint не различаются на
+уровне TLS (различаются ключом identity), cert-only/subject-идентичности не
+поддерживаются (key_file обязателен, fingerprint — дополнительный фактор),
+реестр сессий/tombstone и identity generation живут в памяти процесса (после
+рестарта конфиг/отзыв сохраняются, история session id сбрасывается), in-flight
+запросы, уже прошедшие authorize до reload, не отменяются (они уже допущены;
+состояние меняется штатно), WAN/физическое железо не квалифицированы.

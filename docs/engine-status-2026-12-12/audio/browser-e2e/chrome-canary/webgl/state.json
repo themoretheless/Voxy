@@ -4,17 +4,17 @@
   "ticks": 55,
   "audio": {
     "frames": 44000,
-    "peak": 0.26285621523857117,
-    "rms": 0.10231506465318582
+    "peak": 0.26208174228668213,
+    "rms": 0.10210932019757621
   },
   "phaseAudio": {
     "approach": {
       "frames": 24000,
-      "energy": 246.4596727872295
+      "energy": 246.27580390744913
     },
     "clear": {
       "frames": 20000,
-      "energy": 674.7571032515029
+      "energy": 671.2397639591314
     }
   },
   "phases": {
@@ -45,6 +45,9 @@
           "lowpassHz": 2400,
           "occlusionGain": 0.5,
           "pinnaCutoffHz": null,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": 0,
+          "pinnaNotchDepth": 0,
           "pitch": 1,
           "position": [
             0,
@@ -64,6 +67,9 @@
           "lowpassHz": 8844.48828125,
           "occlusionGain": 1,
           "pinnaCutoffHz": 5000,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": 0,
+          "pinnaNotchDepth": 0.8999999761581421,
           "pitch": 1,
           "position": [
             0,
@@ -83,10 +89,10 @@
         1,
         4
       ],
-      "peak": 0.15853320062160492,
+      "peak": 0.15826107561588287,
       "reverb": null,
       "reverbWet": 0,
-      "rms": 0.07165595939208835,
+      "rms": 0.07162922528366843,
       "samples": 48000,
       "sources": [
         {
@@ -98,6 +104,9 @@
           "lowpassHz": 2400,
           "occlusionGain": 0.5,
           "pinnaCutoffHz": null,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": 0,
+          "pinnaNotchDepth": 0,
           "pitch": 1.0116617679595947,
           "position": [
             0,
@@ -117,6 +126,9 @@
           "lowpassHz": 8216.568359375,
           "occlusionGain": 1,
           "pinnaCutoffHz": 5000,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": 0,
+          "pinnaNotchDepth": 0.8999999761581421,
           "pitch": 0.9883381724357605,
           "position": [
             0,
@@ -136,10 +148,10 @@
         1,
         4
       ],
-      "peak": 0.26285621523857117,
+      "peak": 0.26208174228668213,
       "reverb": null,
       "reverbWet": 0,
-      "rms": 0.10231506465318582,
+      "rms": 0.10210932019757621,
       "samples": 88000,
       "sources": [
         {
@@ -151,6 +163,9 @@
           "lowpassHz": 9607.8603515625,
           "occlusionGain": 1,
           "pinnaCutoffHz": null,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": 0,
+          "pinnaNotchDepth": 0,
           "pitch": 0.9955146908760071,
           "position": [
             0,
@@ -170,6 +185,9 @@
           "lowpassHz": 8171.83740234375,
           "occlusionGain": 1,
           "pinnaCutoffHz": 5315.2939453125,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": 0,
+          "pinnaNotchDepth": 0.8810823559761047,
           "pitch": 0.997621476650238,
           "position": [
             0,

@@ -572,8 +572,36 @@ pub struct AudioSourceSnapshot {
     /// Derived front/back + elevation pinna cutoff in Hz, or `None` for the
     /// exact level front-hemisphere/center/non-spatial/listenerless bypass.
     pub pinna_cutoff_hz: Option<f32>,
+    /// Front/back spectral-notch mix depth in `[0, 0.9]` (`0.0` = bypass).
+    pub pinna_notch_depth: f32,
+    /// Signed elevation ITD offset in seconds (`±0.00012`), added to the
+    /// horizontal Woodworth ITD; `0.0` for level/bypass geometry.
+    pub pinna_elevation_itd_seconds: f32,
+    /// Signed elevation ILD magnitude in dB (`±1.5`); positive attenuates the
+    /// far ear, negative the near ear; `0.0` for level/bypass geometry.
+    pub pinna_elevation_ild_db: f32,
     /// Per-source post-mix reverb send echoed from the descriptor.
     pub reverb_send: f32,
+}
+/// Deterministic front/back + elevation pinna parameters derived from listener
+/// orientation and the listener-to-source direction.
+///
+/// The cutoff, notch depth, elevation ITD offset and elevation ILD magnitude
+/// are deterministic bounded approximations (not a measured HRTF dataset).
+/// `None` means every cue is bypassed: level front-hemisphere geometry
+/// (`rear <= 1e-6`, `|elevation| <= 1e-6`), coincident source, non-spatial/
+/// listenerless sources, or nonfinite/degenerate listener basis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PinnaCue {
+    /// Bounded one-pole low-pass cutoff in Hz (`5 kHz..=20 kHz`).
+    pub cutoff_hz: f32,
+    /// Rear spectral-notch mix depth in `(0, 0.9]` (`0.0` for elevation-only).
+    pub notch_depth: f32,
+    /// Signed elevation ITD offset in seconds (`±0.00012`).
+    pub elevation_itd_seconds: f32,
+    /// Signed elevation ILD magnitude in dB (`±1.5`); `0.0` when the lateral
+    /// component is negligible.
+    pub elevation_ild_db: f32,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AudioListenerSnapshot {
@@ -845,7 +873,7 @@ pub fn extract_scene_audio(
     scene: &SceneGraph,
     max_sources: usize,
 ) -> Result<SceneAudioSnapshot, GameplayError> {
-    extract_scene_audio_with_voxel_world(scene, max_sources, None)
+    extract_scene_audio_impl(scene, max_sources, None, None)
 }
 
 /// Like [`extract_scene_audio`], but a host with an external voxel world (for
@@ -863,6 +891,42 @@ pub fn extract_scene_audio_with_voxel_world(
     scene: &SceneGraph,
     max_sources: usize,
     voxel_world: Option<&World>,
+) -> Result<SceneAudioSnapshot, GameplayError> {
+    extract_scene_audio_impl(scene, max_sources, voxel_world, None)
+}
+
+/// Like [`extract_scene_audio_with_voxel_world`], but reuses a bounded
+/// per-host external-world occlusion cache across ticks.
+///
+/// `world_revision` is a host-provided monotonic content revision: the cache
+/// clears all entries when it changes (the next extraction re-runs every DDA
+/// for that world) and reuses a cached listener→source gain while the revision
+/// and both exact positions are unchanged. The host must bump the revision for
+/// every world mutation (block edits, explosions, water/streaming residency
+/// changes, world replacement); otherwise stale gains may be reused. Authoring
+/// `VoxelCell` scenes never touch this cache. Scene-static occlusion still runs
+/// first and combines by minimum, so the cache stores only the external DDA
+/// gain.
+pub fn extract_scene_audio_with_voxel_world_cached(
+    scene: &SceneGraph,
+    max_sources: usize,
+    world: &World,
+    world_revision: u64,
+    cache: &mut ExternalVoxelOcclusionCache,
+) -> Result<SceneAudioSnapshot, GameplayError> {
+    extract_scene_audio_impl(
+        scene,
+        max_sources,
+        Some(world),
+        Some((cache, world_revision)),
+    )
+}
+
+fn extract_scene_audio_impl(
+    scene: &SceneGraph,
+    max_sources: usize,
+    voxel_world: Option<&World>,
+    external_cache: Option<(&mut ExternalVoxelOcclusionCache, u64)>,
 ) -> Result<SceneAudioSnapshot, GameplayError> {
     let mut buses = Vec::new();
     for (owner, descriptor) in scene.components::<AudioBus>() {
@@ -945,11 +1009,12 @@ pub fn extract_scene_audio_with_voxel_world(
         let cone = scene.component::<AudioCone>(owner)?.copied();
         let position_array = position.to_array();
         let active = scene.active_in_hierarchy(owner)?;
-        let pinna_cutoff_hz = (descriptor.spatial && active)
+        let pinna_cue = (descriptor.spatial && active)
             .then(|| {
                 listener.and_then(|listener| {
-                    source_pinna_cutoff_hz(
+                    source_pinna_cue(
                         listener.position,
+                        listener.right,
                         listener.forward,
                         listener.up,
                         position_array,
@@ -957,6 +1022,7 @@ pub fn extract_scene_audio_with_voxel_world(
                 })
             })
             .flatten();
+        let pinna_cutoff_hz = pinna_cue.map(|cue| cue.cutoff_hz);
         sources.push(AudioSourceSnapshot {
             owner,
             descriptor: descriptor.clone(),
@@ -966,11 +1032,21 @@ pub fn extract_scene_audio_with_voxel_world(
             cone,
             occlusion_gain: 1.0,
             pinna_cutoff_hz,
+            pinna_notch_depth: pinna_cue.map_or(0.0, |cue| cue.notch_depth),
+            pinna_elevation_itd_seconds: pinna_cue.map_or(0.0, |cue| cue.elevation_itd_seconds),
+            pinna_elevation_ild_db: pinna_cue.map_or(0.0, |cue| cue.elevation_ild_db),
             reverb_send: descriptor.reverb_send,
         });
     }
     sources.sort_by_key(|source| source.owner);
-    apply_occlusion_passes(scene, listener, listener_owner, voxel_world, &mut sources);
+    apply_occlusion_passes(
+        scene,
+        listener,
+        listener_owner,
+        voxel_world,
+        external_cache,
+        &mut sources,
+    );
     Ok(SceneAudioSnapshot {
         listener,
         buses,
@@ -1159,6 +1235,7 @@ fn apply_occlusion_passes(
     listener: Option<AudioListenerSnapshot>,
     listener_owner: Option<NodeId>,
     voxel_world: Option<&World>,
+    mut external_cache: Option<(&mut ExternalVoxelOcclusionCache, u64)>,
     sources: &mut [AudioSourceSnapshot],
 ) {
     let occludable = listener.is_some()
@@ -1180,10 +1257,34 @@ fn apply_occlusion_passes(
     } else {
         None
     };
-    if let Some(listener) = listener
-        && let Some(world) = voxel_world.or(authored_voxels.as_deref().map(SceneVoxels::world))
-    {
-        apply_voxel_occlusion(listener, world, sources);
+    if let Some(listener) = listener {
+        if let Some(world) = voxel_world {
+            if let Some((cache, revision)) = external_cache.as_mut() {
+                apply_voxel_occlusion_cached(listener, world, *revision, cache, sources);
+            } else {
+                apply_voxel_occlusion(listener, world, sources);
+            }
+        } else if let Some(world) = authored_voxels.as_deref().map(SceneVoxels::world) {
+            apply_voxel_occlusion(listener, world, sources);
+        }
+    }
+}
+
+fn apply_voxel_occlusion_cached(
+    listener: AudioListenerSnapshot,
+    world: &World,
+    revision: u64,
+    cache: &mut ExternalVoxelOcclusionCache,
+    sources: &mut [AudioSourceSnapshot],
+) {
+    for source in sources {
+        if !source.active || !source.descriptor.spatial {
+            continue;
+        }
+        let gain = cache.occlusion_gain(world, revision, listener.position, source.position);
+        if gain < source.occlusion_gain {
+            source.occlusion_gain = gain;
+        }
     }
 }
 
@@ -1200,6 +1301,114 @@ fn apply_occlusion_passes(
 #[must_use]
 pub fn voxel_world_occlusion_gain(world: &World, listener: [f32; 3], source: [f32; 3]) -> f32 {
     voxel_occlusion_gain(world, listener, source)
+}
+
+/// Maximum cached listener→source DDA gains retained per external world cache.
+pub const EXTERNAL_VOXEL_CACHE_ENTRIES: usize = 8;
+
+/// Observable counters for [`ExternalVoxelOcclusionCache`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ExternalVoxelCacheStats {
+    /// DDA gains computed (cache misses).
+    pub builds: u64,
+    /// Extractions that reused a cached gain at the same revision/positions.
+    pub reuses: u64,
+    /// Entries evicted by the bounded FIFO capacity.
+    pub evictions: u64,
+    /// Entries dropped when the host-provided world revision changed.
+    pub invalidations: u64,
+    /// Current number of cached gains.
+    pub entries: usize,
+    /// Last revision observed by the cache (`0` when unused).
+    pub revision: u64,
+}
+
+/// Bounded cross-tick DDA-gain cache for a host-owned `voxy_world::World`.
+///
+/// Keys are exact `(listener_bits, source_bits)` pairs; values are the bounded
+/// voxel DDA gain computed by [`voxel_world_occlusion_gain`]. When the host
+/// reports a different `world_revision`, all entries are invalidated before the
+/// next extraction (the caller must bump the revision on every world edit,
+/// streaming/residency change or world replacement). Idle/static geometry with
+/// unchanged revision therefore reuses gains across ticks, while moving
+/// listeners/sources miss and build new entries. Capacity is
+/// [`EXTERNAL_VOXEL_CACHE_ENTRIES`] with FIFO eviction; nonfinite/overflowing
+/// positions still produce a deterministic key and the adapter's fallback gain.
+#[derive(Debug, Default)]
+pub struct ExternalVoxelOcclusionCache {
+    entries: HashMap<[u32; 6], f32>,
+    order: VecDeque<[u32; 6]>,
+    revision: Option<u64>,
+    stats: ExternalVoxelCacheStats,
+}
+
+impl ExternalVoxelOcclusionCache {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn begin_revision(&mut self, revision: u64) {
+        if self.revision == Some(revision) {
+            return;
+        }
+        self.stats.invalidations = self
+            .stats
+            .invalidations
+            .saturating_add(self.entries.len() as u64);
+        self.entries.clear();
+        self.order.clear();
+        self.revision = Some(revision);
+        self.stats.revision = revision;
+    }
+
+    /// Cached or freshly computed voxel occlusion gain for one segment at
+    /// `world_revision`.
+    pub fn occlusion_gain(
+        &mut self,
+        world: &World,
+        world_revision: u64,
+        listener: [f32; 3],
+        source: [f32; 3],
+    ) -> f32 {
+        self.begin_revision(world_revision);
+        let listener_bits = listener.map(f32::to_bits);
+        let source_bits = source.map(f32::to_bits);
+        let key = [
+            listener_bits[0],
+            listener_bits[1],
+            listener_bits[2],
+            source_bits[0],
+            source_bits[1],
+            source_bits[2],
+        ];
+        if let Some(&gain) = self.entries.get(&key) {
+            self.stats.reuses = self.stats.reuses.saturating_add(1);
+            return gain;
+        }
+        let gain = voxel_occlusion_gain(world, listener, source);
+        while self.entries.len() >= EXTERNAL_VOXEL_CACHE_ENTRIES {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if self.entries.remove(&oldest).is_some() {
+                self.stats.evictions = self.stats.evictions.saturating_add(1);
+            }
+        }
+        self.order.push_back(key);
+        self.entries.insert(key, gain);
+        self.stats.builds = self.stats.builds.saturating_add(1);
+        gain
+    }
+
+    /// Snapshot of cache counters and occupancy.
+    #[must_use]
+    pub fn stats(&self) -> ExternalVoxelCacheStats {
+        ExternalVoxelCacheStats {
+            entries: self.entries.len(),
+            ..self.stats
+        }
+    }
 }
 
 /// Computes the acoustic Doppler pitch multiplier for a source and listener moving in 3D space.
@@ -1355,25 +1564,37 @@ pub fn source_head_shadow_strength(
     ))
 }
 
-/// Front/back + elevation pinna cutoff for a source relative to the listener.
+/// Full deterministic front/back + elevation pinna cue for a source relative to
+/// the listener.
 ///
-/// The source direction is `normalize(source - listener)`; `rear =
-/// clamp(-dot(direction, forward), 0, 1)` and `elevation =
-/// clamp(dot(direction, up), -1, 1)` use the listener's normalized local
-/// `-Z`/`+Y` axes. Level front-hemisphere geometry (including the exact front,
-/// side and centered directions) returns `None` and keeps the existing
-/// bit-exact legacy path; rear sources and elevated/underfoot sources map to a
-/// bounded low-pass cutoff from [`voxy_audio::pinna_cutoff_hz`]. Nonfinite,
-/// degenerate-basis or coincident geometry returns `None`.
+/// The source direction is `normalize(source - listener)`. Listener axes are
+/// normalized: `rear = clamp(-dot(direction, forward), 0, 1)`, `elevation =
+/// clamp(dot(direction, up), -1, 1)`, `lateral = dot(direction, right)`.
+/// Level front-hemisphere geometry (`rear <= 1e-6`, `|elevation| <= 1e-6`),
+/// coincident sources, nonfinite geometry or degenerate forward/up axes return
+/// `None`, preserving the bit-exact legacy path. Otherwise:
+///
+/// - `cutoff_hz`: [`voxy_audio::pinna_cutoff_hz`] (rear 20→5 kHz, above
+///   20→11 kHz, below 20→6.5 kHz, minimum of active cues);
+/// - `notch_depth`: `rear * 0.9`, a front/back notch at 4.8 kHz (`0` when the
+///   rear component is bypassed);
+/// - `elevation_itd_seconds`: `elevation * 120 µs`;
+/// - `elevation_ild_db`: `elevation * 1.5 dB` when `|lateral| > 1e-6` (`0`
+///   for front/back/center elevation, preserving interaural balance).
+///
+/// Degenerate/nonfinite `right` only disables the ILD term; the other cues are
+/// still derived from forward/up.
 #[must_use]
-pub fn source_pinna_cutoff_hz(
+pub fn source_pinna_cue(
     listener_position: [f32; 3],
+    listener_right: [f32; 3],
     listener_forward: [f32; 3],
     listener_up: [f32; 3],
     source_position: [f32; 3],
-) -> Option<f32> {
+) -> Option<PinnaCue> {
     if listener_position
         .iter()
+        .chain(&listener_right)
         .chain(&listener_forward)
         .chain(&listener_up)
         .chain(&source_position)
@@ -1395,6 +1616,7 @@ pub fn source_pinna_cutoff_hz(
     };
     let forward = normalize(listener_forward)?;
     let up = normalize(listener_up)?;
+    let right = normalize(listener_right);
     let direction = delta.map(|value| value / distance);
     let dot = |basis: [f64; 3]| -> f64 {
         direction
@@ -1405,7 +1627,49 @@ pub fn source_pinna_cutoff_hz(
     };
     let rear = (-dot(forward)).clamp(0.0, 1.0) as f32;
     let elevation = dot(up).clamp(-1.0, 1.0) as f32;
-    voxy_audio::pinna_cutoff_hz(rear, elevation)
+    let cutoff_hz = voxy_audio::pinna_cutoff_hz(rear, elevation)?;
+    let lateral = right.map_or(0.0, |basis| dot(basis)) as f32;
+    let elevation_active = elevation.abs() > voxy_audio::PINNA_BYPASS_EPSILON;
+    let notch_depth = if rear > voxy_audio::PINNA_BYPASS_EPSILON {
+        voxy_audio::pinna_notch_depth(rear)
+    } else {
+        0.0
+    };
+    Some(PinnaCue {
+        cutoff_hz,
+        notch_depth,
+        elevation_itd_seconds: if elevation_active {
+            voxy_audio::pinna_elevation_itd_seconds(elevation)
+        } else {
+            0.0
+        },
+        elevation_ild_db: if elevation_active {
+            voxy_audio::pinna_elevation_ild_db(elevation, lateral)
+        } else {
+            0.0
+        },
+    })
+}
+
+/// Front/back + elevation pinna cutoff in Hz for a source relative to the
+/// listener. Convenience projection of [`source_pinna_cue`] for hosts/tests that
+/// only need the low-pass cutoff (see that function for geometry, bypass and
+/// basis semantics).
+#[must_use]
+pub fn source_pinna_cutoff_hz(
+    listener_position: [f32; 3],
+    listener_forward: [f32; 3],
+    listener_up: [f32; 3],
+    source_position: [f32; 3],
+) -> Option<f32> {
+    source_pinna_cue(
+        listener_position,
+        [1.0, 0.0, 0.0],
+        listener_forward,
+        listener_up,
+        source_position,
+    )
+    .map(|cue| cue.cutoff_hz)
 }
 
 /// Evaluates inverse-distance spatial audio gain attenuation with a smooth $C^1$ window
@@ -2321,6 +2585,128 @@ mod tests {
     #[test]
     #[expect(
         clippy::too_many_lines,
+        reason = "covers external-world cache reuse, revision invalidation, world replacement, movement and FIFO bound"
+    )]
+    fn external_world_cache_reuses_invalidates_and_bounds_entries() {
+        let wall_scene = voxel_world_scene(&[[0, 0, 0], [2, 0, 0], [4, 0, 0]]);
+        let wall_voxels = SceneVoxels::snapshot(&wall_scene).unwrap();
+        let clear_scene = voxel_world_scene(&[[0, 0, 0], [4, 0, 0]]);
+        let clear_voxels = SceneVoxels::snapshot(&clear_scene).unwrap();
+        let (mut audio, listener, source) = audio_pair([0.5, 0.5, 0.5], [4.5, 0.5, 0.5]);
+        let one_voxel = 10.0_f32.powf(-VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL / 20.0);
+        let mut cache = ExternalVoxelOcclusionCache::new();
+        let gain = |audio: &SceneGraph,
+                    cache: &mut ExternalVoxelOcclusionCache,
+                    world: &World,
+                    revision: u64| {
+            extract_scene_audio_with_voxel_world_cached(audio, 1, world, revision, cache)
+                .unwrap()
+                .sources[0]
+                .occlusion_gain
+        };
+        // First extraction builds; unchanged revision+positions reuses.
+        let first = gain(&audio, &mut cache, wall_voxels.world(), 1);
+        assert!((first - one_voxel).abs() < 1e-5);
+        assert_eq!(
+            extract_scene_audio_with_voxel_world(&audio, 1, Some(wall_voxels.world()))
+                .unwrap()
+                .sources[0]
+                .occlusion_gain
+                .to_bits(),
+            first.to_bits()
+        );
+        let mut stats = cache.stats();
+        assert_eq!((stats.builds, stats.reuses, stats.entries), (1, 0, 1));
+        assert_eq!(stats.revision, 1);
+        let second = gain(&audio, &mut cache, wall_voxels.world(), 1);
+        assert_eq!(second.to_bits(), first.to_bits());
+        stats = cache.stats();
+        assert_eq!((stats.builds, stats.reuses, stats.entries), (1, 1, 1));
+        // Revision change clears the cache even for identical geometry.
+        let third = gain(&audio, &mut cache, wall_voxels.world(), 2);
+        assert_eq!(third.to_bits(), first.to_bits());
+        stats = cache.stats();
+        assert_eq!(
+            (
+                stats.builds,
+                stats.reuses,
+                stats.invalidations,
+                stats.entries
+            ),
+            (2, 1, 1, 1)
+        );
+        assert_eq!(stats.revision, 2);
+        // Replacing the world content (wall removed) with a bumped revision
+        // recomputes and changes the gain; stale reuse would have kept 0.1259.
+        let cleared = gain(&audio, &mut cache, clear_voxels.world(), 3);
+        assert_eq!(cleared, 1.0);
+        stats = cache.stats();
+        assert_eq!(
+            (
+                stats.builds,
+                stats.reuses,
+                stats.invalidations,
+                stats.entries
+            ),
+            (3, 1, 2, 1)
+        );
+        // Active spatial movement at the same revision misses and adds entries.
+        audio
+            .set_local(
+                source,
+                Transform {
+                    translation: Vec3::new(6.5, 0.5, 0.5),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let moved = gain(&audio, &mut cache, clear_voxels.world(), 3);
+        // The remaining solid at [4,0,0] is now an intermediate cell rather
+        // than the excluded source endpoint, so it counts as one voxel.
+        assert!((moved - one_voxel).abs() < 1e-5, "moved {moved}");
+        stats = cache.stats();
+        assert_eq!((stats.builds, stats.reuses, stats.entries), (4, 1, 2));
+        audio
+            .set_local(
+                source,
+                Transform {
+                    translation: Vec3::new(4.5, 0.5, 0.5),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        // Non-spatial/inactive sources skip the external DDA cache entirely.
+        audio.insert_component(source, audio_source(false)).unwrap();
+        let before = cache.stats();
+        let _ = gain(&audio, &mut cache, clear_voxels.world(), 3);
+        assert_eq!(cache.stats(), before);
+        audio.insert_component(source, audio_source(true)).unwrap();
+        audio.set_active(source, false).unwrap();
+        let _ = gain(&audio, &mut cache, clear_voxels.world(), 3);
+        assert_eq!(cache.stats(), before);
+        audio.set_active(source, true).unwrap();
+        // Bounded FIFO capacity: distinct positions at one revision evict.
+        for step in 0..EXTERNAL_VOXEL_CACHE_ENTRIES + 2 {
+            let x = 10.0 + step as f32;
+            audio
+                .set_local(
+                    source,
+                    Transform {
+                        translation: Vec3::new(x, 0.5, 0.5),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            let _ = gain(&audio, &mut cache, clear_voxels.world(), 3);
+        }
+        stats = cache.stats();
+        assert_eq!(stats.entries, EXTERNAL_VOXEL_CACHE_ENTRIES);
+        assert!(stats.evictions >= 2);
+        let _ = listener;
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
         reason = "covers front/back/elevation/rotated-listener/non-spatial/listenerless pinna geometry in one fixture"
     )]
     fn pinna_cue_geometry_distinguishes_front_back_elevation_and_rotated_listener() {
@@ -2438,6 +2824,103 @@ mod tests {
                 [0.0, 0.0, 5.0]
             ),
             None
+        );
+    }
+    #[test]
+    fn pinna_cue_maps_notch_elevation_itd_ild_and_lateral_gating() {
+        let listener = [0.0_f32; 3];
+        let forward = [0.0, 0.0, -1.0];
+        let up = [0.0, 1.0, 0.0];
+        let right = [1.0, 0.0, 0.0];
+        let cue_for = |source: [f32; 3]| source_pinna_cue(listener, right, forward, up, source);
+        // Level front/side/coincident bypass every component.
+        assert_eq!(cue_for([0.0, 0.0, -5.0]), None);
+        assert_eq!(cue_for([5.0, 0.0, 0.0]), None);
+        assert_eq!(cue_for([0.0; 3]), None);
+        // Level rear: cutoff 5 kHz plus full rear notch; no elevation terms.
+        let rear = cue_for([0.0, 0.0, 5.0]).unwrap();
+        assert_eq!(rear.cutoff_hz, voxy_audio::PINNA_REAR_CUTOFF_HZ);
+        assert_eq!(rear.notch_depth, voxy_audio::PINNA_NOTCH_MAX_DEPTH);
+        assert_eq!(rear.elevation_itd_seconds, 0.0);
+        assert_eq!(rear.elevation_ild_db, 0.0);
+        // Overhead/underfoot: elevation cutoff + signed ITD; center lateral
+        // keeps ILD at zero; no rear notch.
+        let above = cue_for([0.0, 5.0, 0.0]).unwrap();
+        assert_eq!(above.cutoff_hz, voxy_audio::PINNA_ELEVATION_ABOVE_CUTOFF_HZ);
+        assert_eq!(above.notch_depth, 0.0);
+        assert_eq!(
+            above.elevation_itd_seconds,
+            voxy_audio::PINNA_ELEVATION_ITD_MAX_SECONDS
+        );
+        assert_eq!(above.elevation_ild_db, 0.0);
+        let below = cue_for([0.0, -5.0, 0.0]).unwrap();
+        assert_eq!(below.cutoff_hz, voxy_audio::PINNA_ELEVATION_BELOW_CUTOFF_HZ);
+        assert_eq!(
+            below.elevation_itd_seconds,
+            -voxy_audio::PINNA_ELEVATION_ITD_MAX_SECONDS
+        );
+        assert_eq!(below.elevation_ild_db, 0.0);
+        // Diagonal above-right/front: elevation + lateral ILD; no notch.
+        // Equal |x|, |y|, |z| = 5 components: rear = elevation = lateral = 1/sqrt(3).
+        let diagonal = 1.0 / 3.0_f32.sqrt();
+        let above_right = cue_for([5.0, 5.0, -5.0]).unwrap();
+        assert_eq!(above_right.notch_depth, 0.0);
+        assert!(
+            (above_right.elevation_itd_seconds
+                - voxy_audio::PINNA_ELEVATION_ITD_MAX_SECONDS * diagonal)
+                .abs()
+                < 1e-7
+        );
+        assert!(
+            (above_right.elevation_ild_db - voxy_audio::PINNA_ELEVATION_ILD_MAX_DB * diagonal)
+                .abs()
+                < 1e-4
+        );
+        // Mirror side shares the signed above/below ILD magnitude; the runtime
+        // selects near/far from the azimuth sign.
+        let above_left = cue_for([-5.0, 5.0, -5.0]).unwrap();
+        assert_eq!(above_right.elevation_ild_db, above_left.elevation_ild_db);
+        let below_right = cue_for([5.0, -5.0, -5.0]).unwrap();
+        assert!(
+            (below_right.elevation_ild_db + voxy_audio::PINNA_ELEVATION_ILD_MAX_DB * diagonal)
+                .abs()
+                < 1e-4
+        );
+        // Rear+above+right combines min cutoff, rear notch, positive elevation
+        // ITD and ILD.
+        let combined = cue_for([5.0, 5.0, 5.0]).unwrap();
+        let rear_component = voxy_audio::PINNA_MAX_CUTOFF_HZ
+            + (voxy_audio::PINNA_REAR_CUTOFF_HZ - voxy_audio::PINNA_MAX_CUTOFF_HZ) * diagonal;
+        assert!((combined.cutoff_hz - rear_component).abs() < 1e-2);
+        assert!((combined.notch_depth - voxy_audio::PINNA_NOTCH_MAX_DEPTH * diagonal).abs() < 1e-4);
+        assert!(
+            (combined.elevation_itd_seconds
+                - voxy_audio::PINNA_ELEVATION_ITD_MAX_SECONDS * diagonal)
+                .abs()
+                < 1e-7
+        );
+        assert!(
+            (combined.elevation_ild_db - voxy_audio::PINNA_ELEVATION_ILD_MAX_DB * diagonal).abs()
+                < 1e-4
+        );
+        // Degenerate right disables only ILD; the other components survive.
+        let no_right = source_pinna_cue(listener, [0.0; 3], forward, up, [5.0, 5.0, -5.0]).unwrap();
+        assert_eq!(no_right.elevation_ild_db, 0.0);
+        assert!(no_right.elevation_itd_seconds > 0.0);
+        // Snapshot extraction exposes the same components for an active source.
+        let (scene, _, _) = audio_pair([0.0; 3], [5.0, 5.0, 5.0]);
+        let extracted = &extract_scene_audio(&scene, 1).unwrap().sources[0];
+        assert_eq!(
+            Some(extracted.pinna_notch_depth),
+            Some(combined.notch_depth)
+        );
+        assert_eq!(
+            Some(extracted.pinna_elevation_itd_seconds),
+            Some(combined.elevation_itd_seconds)
+        );
+        assert_eq!(
+            Some(extracted.pinna_elevation_ild_db),
+            Some(combined.elevation_ild_db)
         );
     }
     #[test]

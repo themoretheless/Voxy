@@ -162,6 +162,14 @@ pub struct VoiceCheckpoint {
     /// Per-ear pinna one-pole memory (`y[n-1]`, left then right) encoded with
     /// `f64::to_bits`; `Some` iff `pinna_cutoff_hz` is `Some`, bounded by `1e6`.
     pub pinna_state: Option<[u64; 2]>,
+    /// Front/back spectral notch mix depth bits in `(0, 1]`; `None` is the
+    /// exact level-front/legacy bypass. Requires `pinna_cutoff_hz`; `Some(0)` is
+    /// accepted as an explicit bypass for extended wires.
+    pub pinna_notch_depth: Option<u32>,
+    /// Per-ear notch biquad state `[z1, z2]` (left then right) as `f64` bits;
+    /// present iff depth is nonzero and bounded by `1e6`. Legacy wires missing
+    /// notch fields restore the cutoff-only path bit-exactly.
+    pub pinna_notch_state: Option<[u64; 4]>,
     pub bus: usize,
     pub gain: GainCheckpoint,
     pub channels: [GainCheckpoint; 2],
@@ -263,15 +271,18 @@ fn prepare_voice_head_shadow(
         Some(HeadShadowFilter::new(rate, strength, expected, memory)),
     ))
 }
-/// Validates and rebuilds the optional pinna low-pass. Legacy wires missing
-/// both fields restore the exact bypass; cutoff and memory must be present
-/// together, finite/bounded, and within the public cutoff range.
+/// Validates and rebuilds the optional pinna low-pass and front/back notch.
+/// Legacy wires missing cutoff fields restore the exact bypass; legacy
+/// cutoff-only wires restore the cutoff/pinna memory and no notch. Cutoff and
+/// memory must be present together, finite/bounded, and within the public
+/// cutoff range; nonzero notch depth requires the cutoff and bounded per-ear
+/// biquad state.
 fn prepare_voice_pinna(
     rate: u32,
     saved: &VoiceCheckpoint,
-) -> Result<Option<PinnaFilter>, AudioError> {
-    match (saved.pinna_cutoff_hz, saved.pinna_state) {
-        (None, None) => Ok(None),
+) -> Result<(Option<PinnaFilter>, Option<PinnaNotch>), AudioError> {
+    let filter = match (saved.pinna_cutoff_hz, saved.pinna_state) {
+        (None, None) => None,
         (Some(bits), Some(state)) => {
             let cutoff_hz = f32::from_bits(bits);
             if !cutoff_hz.is_finite() || cutoff_hz <= 0.0 || cutoff_hz > PINNA_MAX_CUTOFF_HZ {
@@ -285,10 +296,42 @@ fn prepare_voice_pinna(
                 }
                 *value = saved;
             }
-            Ok(Some(PinnaFilter::new(rate, cutoff_hz, memory)))
+            Some(PinnaFilter::new(rate, cutoff_hz, memory))
         }
-        _ => Err(AudioError::InvalidFormat),
+        _ => return Err(AudioError::InvalidFormat),
+    };
+    if saved.pinna_notch_depth.is_some() && filter.is_none() {
+        return Err(AudioError::InvalidFormat);
     }
+    let notch = match (saved.pinna_notch_depth, saved.pinna_notch_state) {
+        (None, None) => None,
+        (Some(bits), None) => {
+            let depth = f32::from_bits(bits);
+            if !depth.is_finite() || depth != 0.0 {
+                return Err(AudioError::InvalidFormat);
+            }
+            None
+        }
+        (Some(bits), Some(state)) => {
+            let depth = f32::from_bits(bits);
+            if !depth.is_finite() || depth <= 0.0 || depth > 1.0 {
+                return Err(AudioError::InvalidFormat);
+            }
+            let mut memory = [[0.0_f64; 2]; 2];
+            for (ear, pair) in memory.iter_mut().zip(state.chunks_exact(2)) {
+                for (slot, bits) in ear.iter_mut().zip(pair) {
+                    let saved = f64::from_bits(*bits);
+                    if !saved.is_finite() || saved.abs() > PINNA_NOTCH_STATE_LIMIT {
+                        return Err(AudioError::InvalidFormat);
+                    }
+                    *slot = saved;
+                }
+            }
+            Some(PinnaNotch::new(rate, depth, memory))
+        }
+        (None, Some(_)) => return Err(AudioError::InvalidFormat),
+    };
+    Ok((filter, notch))
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MixerCheckpoint {
@@ -353,6 +396,15 @@ impl Mixer {
                         .pinna
                         .as_ref()
                         .map(|filter| filter.memory.map(f64::to_bits)),
+                    pinna_notch_depth: v.pinna_notch.as_ref().map(|notch| notch.depth.to_bits()),
+                    pinna_notch_state: v.pinna_notch.as_ref().map(|notch| {
+                        [
+                            notch.state[0][0].to_bits(),
+                            notch.state[0][1].to_bits(),
+                            notch.state[1][0].to_bits(),
+                            notch.state[1][1].to_bits(),
+                        ]
+                    }),
                     bus: v.bus,
                     gain: v.gain.checkpoint(),
                     channels: v.channels.map(Gain::checkpoint),
@@ -490,7 +542,7 @@ impl MixerCheckpoint {
                     prepare_voice_itd(self.rate, v.cursor, clip.frames.len(), v.looping, v)?;
                 let (head_shadow, head_shadow_filter) =
                     prepare_voice_head_shadow(self.rate, itd, v)?;
-                let pinna = prepare_voice_pinna(self.rate, v)?;
+                let (pinna, pinna_notch) = prepare_voice_pinna(self.rate, v)?;
                 let lowpass = v
                     .lowpass
                     .as_ref()
@@ -511,6 +563,7 @@ impl MixerCheckpoint {
                     head_shadow,
                     head_shadow_filter,
                     pinna,
+                    pinna_notch,
                     tail_remaining,
                     bus: v.bus,
                     gain: v.gain.prepare()?,

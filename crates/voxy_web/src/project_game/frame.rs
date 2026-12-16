@@ -179,6 +179,22 @@ impl<'a> World<'a> {
                     .ok_or_else(|| error("missing static project LOD model"))?;
                     (geometry, part.matrix, None)
                 }
+                PartGeometry::PartLod(node) => {
+                    let lod = model
+                        .part_lods
+                        .get(node)
+                        .ok_or_else(|| error("missing static project part LOD model"))?;
+                    let history = self.lod_histories.entry(instance.owner).or_default();
+                    let geometry = select_geometry(
+                        lod,
+                        self.camera,
+                        world * part.matrix,
+                        self.viewport,
+                        history,
+                    )
+                    .ok_or_else(|| error("missing static project part LOD model"))?;
+                    (geometry, part.matrix, None)
+                }
             };
             let model_world = world * matrix;
             if let Some(shadow) = caster {

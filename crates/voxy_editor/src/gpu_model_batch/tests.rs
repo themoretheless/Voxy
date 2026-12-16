@@ -41,6 +41,9 @@ fn assets() -> Assets {
             geometry_key: Some((0, 0)),
             material: voxy_model::DEFAULT_MATERIAL_KEY.into(),
         }],
+        texture: None,
+        part_lods: Default::default(),
+        part_textures: Default::default(),
     };
     let procedural = ImportInputs::new(0, 0)
         .finish(asset, |_, _| unreachable!())

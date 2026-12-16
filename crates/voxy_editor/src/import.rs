@@ -84,6 +84,12 @@ pub(crate) struct EditorAsset {
     pub skinned_lod: Option<std::sync::Arc<voxy_render::SkinnedLodMesh>>,
     pub nodes: Vec<ImportedNode>,
     pub images: Vec<ImageAsset>,
+    /// Whole-model certified-LOD texture binding (base and all coarse levels).
+    pub texture: Option<voxy_model::ModelTexture>,
+    /// Per-node static certificates selected by `editor.model-part.v1`.
+    pub part_lods: std::collections::BTreeMap<u32, std::sync::Arc<voxy_render::CertifiedLodIndexSet>>,
+    /// Optional per-part texture overrides; otherwise the node's base binding.
+    pub part_textures: std::collections::BTreeMap<u32, voxy_model::ModelTexture>,
 }
 impl From<ObjAsset> for EditorAsset {
     fn from(value: ObjAsset) -> Self {
@@ -94,6 +100,9 @@ impl From<ObjAsset> for EditorAsset {
             skinned_lod: None,
             nodes: vec![],
             images: vec![],
+            texture: None,
+            part_lods: std::collections::BTreeMap::new(),
+            part_textures: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -213,6 +222,14 @@ fn apply_model_import_config(
         }
     }
     cfg.apply_to_nodes(&mut asset.nodes);
+    // Certified whole-model and explicit part texture bindings resolve
+    // sampling through the same model-wide/per-material sidecar rules.
+    if let Some(texture) = &mut asset.texture {
+        *texture = cfg.resolve_texture(voxy_model::DEFAULT_MATERIAL_KEY, *texture);
+    }
+    for texture in asset.part_textures.values_mut() {
+        *texture = cfg.resolve_texture(voxy_model::DEFAULT_MATERIAL_KEY, *texture);
+    }
     Ok(())
 }
 
@@ -261,6 +278,9 @@ fn load_from_raw(
             lod: None,
             animated: None,
             skinned_lod: None,
+            texture: None,
+            part_lods: std::collections::BTreeMap::new(),
+            part_textures: std::collections::BTreeMap::new(),
         }),
         voxy_model::ImportedGltf::Animated { buffers, images } => {
             load_animated_model(&bytes, &buffers, images)
@@ -309,30 +329,31 @@ fn load_animated_model(
         lod: None,
         nodes: Vec::new(),
         images,
+        texture: None,
+        part_lods: std::collections::BTreeMap::new(),
+        part_textures: std::collections::BTreeMap::new(),
     })
 }
 
-/// Explicit versioned model recipe; neither filename probing nor recursive recipes.
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LodModelRecipe {
-    version: u32,
-    base: String,
-    certificate: String,
+fn decode_model_texture(
+    source: &SourcePath,
+    path: &str,
+    read: &impl Fn(&AssetId, usize) -> Result<Option<Vec<u8>>, String>,
+    inputs: &mut ImportInputs,
+) -> Result<(ImageAsset, voxy_model::ModelTexture), EditorError> {
+    let bytes = observe(read, inputs, external(source, path)?)?;
+    let image = ImageAsset::decode(&bytes, voxy_render::ImageLimits::default())
+        .map_err(|error| format!("model texture {path}: {error}"))?;
+    Ok((image, voxy_model::recipe_texture_binding(None, 0)))
 }
+
 fn load_lod_model(
     source: &SourcePath,
     read: &impl Fn(&AssetId, usize) -> Result<Option<Vec<u8>>, String>,
     inputs: &mut ImportInputs,
     bytes: &[u8],
 ) -> Result<EditorAsset, EditorError> {
-    if bytes.len() > 4096 {
-        return Err("model recipe byte budget exceeded".into());
-    }
-    let recipe: LodModelRecipe = serde_json::from_slice(bytes)?;
-    if recipe.version != 1 {
-        return Err("unsupported model recipe version".into());
-    }
+    let recipe = voxy_model::LodModelRecipe::parse(bytes)?;
     let base_id = external(source, &recipe.base)?;
     let extension = std::path::Path::new(&base_id.0)
         .extension()
@@ -362,6 +383,12 @@ fn load_lod_model(
         morph_vectors: 1_500_000,
     };
     if let Some(model) = &asset.animated {
+        if !recipe.parts.is_empty() {
+            return Err("model part certificates require a static glTF base".into());
+        }
+        if recipe.texture.is_some() {
+            return Err("model texture binding requires a static base".into());
+        }
         if model.primitives.len() != 1 {
             return Err("skeletal LOD requires one primitive".into());
         }
@@ -413,6 +440,54 @@ fn load_lod_model(
         .map_err(|e| format!("LOD certificate verification: {e:?}"))?;
     voxy_render::SceneRenderer::certified_lod_mesh_allocation_bytes(&asset.mesh, &artifact)
         .map_err(|e| format!("LOD base identity: {e:?}"))?;
+    if !recipe.parts.is_empty() && extension == "obj" {
+        return Err("model part certificates require a glTF hierarchy".into());
+    }
+    let mut part_lods = std::collections::BTreeMap::new();
+    let mut part_textures = std::collections::BTreeMap::new();
+    for part in &recipe.parts {
+        let Some(node) = asset.nodes.get(part.node as usize) else {
+            return Err(format!("model recipe part {} is out of range", part.node).into());
+        };
+        let Some(mesh) = &node.mesh else {
+            return Err(format!("model recipe part {} has no mesh", part.node).into());
+        };
+        let part_certificate =
+            observe(read, inputs, external(source, &part.certificate)?)?;
+        let archive = voxy_render::decode_lod_archive(&part_certificate, limits)
+            .map_err(|e| format!("model recipe part {} certificate: {e:?}", part.node))?;
+        voxy_render::SceneRenderer::certified_lod_mesh_allocation_bytes(mesh, &archive)
+            .map_err(|e| format!("model recipe part {} base identity: {e:?}", part.node))?;
+        part_lods.insert(part.node, std::sync::Arc::new(archive));
+        if let Some(path) = &part.texture {
+            let (image, mut binding) = decode_model_texture(source, path, read, inputs)?;
+            binding.image = asset.images.len();
+            asset.images.push(image);
+            part_textures.insert(part.node, binding);
+        }
+    }
+    asset.texture = if let Some(path) = &recipe.texture {
+        let (image, mut binding) = decode_model_texture(source, path, read, inputs)?;
+        binding.image = asset.images.len();
+        asset.images.push(image);
+        Some(binding)
+    } else if extension != "obj" {
+        match voxy_model::static_texture_binding(&asset.nodes) {
+            voxy_model::StaticTextureBinding::Single(binding) => {
+                if asset.images.get(binding.image).is_none() {
+                    return Err(format!("model texture image {} is missing", binding.image).into());
+                }
+                Some(binding)
+            }
+            voxy_model::StaticTextureBinding::Multiple | voxy_model::StaticTextureBinding::None => {
+                None
+            }
+        }
+    } else {
+        None
+    };
+    asset.part_lods = part_lods;
+    asset.part_textures = part_textures;
     asset.lod = Some(std::sync::Arc::new(artifact));
     Ok(asset)
 }

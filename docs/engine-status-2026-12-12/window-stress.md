@@ -123,6 +123,12 @@ Raw tool output (summary JSON, README, per-run `frames.csv` / `frames.json` /
   round-25 working tree + concurrent external physics/audio WIP; it was **not** used for
   windowed runs. Round-23 baseline numbers below are the only in-window terrain/bodycam
   measurements; strict 8.33 ms status is unchanged (not proven).
+- **Round-27 baseline, binary and display state:** round-27 baseline commit is
+  **`f801f312`** (round 26, committed 18:55:34). M27P6 160 Hz was **offline** all round
+  (built-in 120 Hz + LG 60 Hz only); **no windowed runs** were made. Round-27 evidence is
+  offscreen Metal + CPU/runtime tests, archived under `far-photoreal-blocklight/`. Release
+  binary `target/release/voxy_app` sha256 `a994fd58…` was built at 19:15:55 from `f801f312`
+  + round-27 working tree + concurrent external WIP; it was **not** used for windowed runs.
 - Round-23 commands:
   - `... --profile-scenario terrain --present-mode fifo|immediate --arms baseline,layered,far-lod --pairs 2 --warmup 5 --seconds 30`
   - `... --profile-scenario far-edit --present-mode fifo --arms far-async --pairs 2 --warmup 5 --seconds 20`
@@ -460,7 +466,9 @@ also exercises far refresh during bodycam rendering.
 - kept the documented far omissions: no per-voxel light field (sky exposure approximated
   from coarse macro AO), no ray-marched voxel sun shadow or puddle wall occlusion, no
   warm block light, and no skin/hair/eye coat paths (far terrain only). Policy constant
-  `FAR_LOD_PHOTOREAL_POLICY` and shader/module docs updated.
+  `FAR_LOD_PHOTOREAL_POLICY` and shader/module docs updated. (Round 27 supersedes the
+  lighting part with coarse block-light transport + bounded sun shadow; remaining
+  omissions are listed in the round-27 section/gaps.)
 
 Metal offscreen bodycam evidence (`cargo test --locked -p voxy_render --lib
 metal_offscreen_bodycam_photoreal -- --nocapture`, 2.1–2.5 s):
@@ -743,9 +751,52 @@ evidence; no round-25 160 Hz intervals or transition latencies were measured. Ba
   5.979 ms (baseline pair02 outlier) / 0.682–0.728 ms far-lod. The prepack fix's effect on
   the 9-chunk/2027-quad startup near upload in-window is unmeasured; unit path/counters only.
 
+## Round-27 far photoreal coarse block light + bounded sun shadow (offscreen only)
+
+**Display/evidence state:** M27P6 160 Hz offline all round; no windowed runs; no round-27
+160 Hz intervals or in-window upload timings. Base `f801f312`; release binary `a994fd58…`
+(19:15:55, external WIP included, not used for windowed runs); evidence
+`far-photoreal-blocklight/` (`README.md`, `results.json`, `metal-far-light.txt`,
+`runtime-release-build.txt`, `app-far-light.txt`).
+
+- **Model:** `FarLodMacro.quad_light` carries per-quad coarse `(sky, block, sun)`; renderer
+  packs a valid flag into a per-quad `macro_light` vertex word (`FarGpuQuad` 32→36 B);
+  `macro_light=0` keeps exact pre-round-27 shader formulas. Sky/block transport samples
+  derived chunk `LightVolume` nibbles at the adjacent air cell when the source chunk has
+  light (app passes startup scene chunks, terrain existing/background meshes and
+  edit-refresh derived chunks via `*_layered_lit` APIs), else coarse column-top sky
+  openness (overhang 0.22) + precomputed emissive-block splat grid (radius 2 macro cells).
+  Sun = deterministic 16-step coarse macro horizon/occupancy march along near sun direction
+  `[0.4214,0.8228,0.3813]` (2-block LOD1 / 4-block LOD2 steps, 32/64-block reach); no
+  per-voxel rays. Shader uses near formulas (`sky_exposure=clamp(light.x,0.05,1)`,
+  `sun_visibility=smoothstep(0.34,0.86,sky_exposure)*raw_ao*light.z`,
+  `block_light=pow(light.y,1.45)*vec3(3.35,2.15,1.08)`); palette/puddles/clearcoat/
+  reflection/flashlight/fog unchanged; cache/cutout/volume behavior preserved; light is in
+  `FarLodWindow::fingerprint` and `FarLodMetrics`.
+- **Visual old-vs-new (Metal offscreen far+near, representative coarse word sky 0.35 /
+  block 0.71 / sun 0):** 64×64 = 1,224 diff pixels / mean abs HDR delta 0.06016 / PSNR
+  **23.62 dB**; 1920×1080 = 382,554 px / 0.03695 / **25.76 dB**. Empty light slice and old
+  `try_pack` reproduce old rendered bytes exactly at both resolutions (asserted).
+- **Runtime distribution (release flat_scene):** 46 macros / 82,785 quads; all light-sampled;
+  `sun_occluded=29,801` (36.0%), `sky_open=58,377` (70.5%), `block_lit=0` (no emissive
+  blocks in flat scene); transport changes fingerprint. Synthetic-lamp unit test:
+  block >200/255 at distance 1; pillar on sun ray → sun 0, removed → 255.
+- **Timings/bytes:** release far build 177.80 ms lit vs 173.98 ms plain (**+3.82 ms, +2.2%**)
+  for 46 macros/82,785 quads; debug app test (9 macros/3,498 quads) build 466.67 ms (debug),
+  pack 0.121 ms/avg, upload 125,928 B; `FarGpuQuad` +4 B/quad → startup profile 20,446
+  quads 736,056 B (+81,784 B / +12.5% vs 32-B 654,272 B), flat-scene 82,785 quads 2,980,260
+  B (+331,140 B). Offscreen far-only GPU cost (1920×1080, 1 quad, 40 iters, median of 3
+  alternating rounds): 0.860 → 0.873 ms/iter (**+0.013 ms, +1.5%**; noisy wall clock, not
+  windowed/GPU timestamp).
+- **Residuals:** no 160 Hz windowed evidence; visual old-vs-new uses a representative
+  sample (runtime distribution measured separately); warm block-light pixels unit-tested
+  only; sun shadow coarse 16-step occupancy (no sub-cell/soft shadow, no bent-normal/
+  trilinear light field, no puddle-wall ray-march); in-window upload/GPU timing and
+  large-scene GPU cost unmeasured.
+
 ## Verification / artifacts
 
-- `python3 -m unittest tools/test_qualify_window_stress.py` → **22 tests OK**: interval
+- `python3 -m unittest tools/test_qualify_window_stress.py` → **23 tests OK**: interval
   reconstruction, nearest-rank percentiles, strict/refresh budgets, skipped attempts,
   transitions validation, arm aggregation, A/B comparisons, README rendering (multiple
   arm comparisons/app hashes/provenance/quality lines), `prepare_output_dir` keep/`--clean`,
@@ -754,8 +805,8 @@ evidence; no round-25 160 Hz intervals or transition latencies were measured. Ba
   `--window-monitor` refresh/name fallback rejection, mixed-display summary rejection and
   MIXED README warning, `far_refresh.prepacked` extraction, far-edit-race cancelled counts,
   scaled photoreal arms, near-LOD/vegetation quality lines, and terrain telemetry
-  extraction/README table.
-- Archived artifacts: `docs/engine-status-2026-12-12/window-stress/{feature,optimization,far-edit,bodycam,terrain-160fifo,terrain-160immediate,far-edit-160fifo,far-edit-160immediate,bodycam-lod-ab,bodycam-culling-off,far-edit-race,final-binary-confirmation,bodycam-quality}/`
+  extraction/README table. (Round 27 changed no tool code; the 23 tests re-ran OK.)
+- Archived artifacts: `docs/engine-status-2026-12-12/window-stress/{feature,optimization,far-edit,bodycam,terrain-160fifo,terrain-160immediate,far-edit-160fifo,far-edit-160immediate,bodycam-lod-ab,bodycam-culling-off,far-edit-race,final-binary-confirmation,bodycam-quality,bodycam-quality-tiers,far-photoreal-blocklight}/`
   (`summary.json`, `README.md`, `runs/pairNN-arm/{frames.csv,frames.json,frames.gpu.csv,stdout.log}`;
   `optimization/ab_comparison.json` = `summary["compare"]`; `bodycam-culling-off/compare.json`
   is the `--compare-before/--compare-after` ON-vs-OFF summary diff). Provenance metadata is
@@ -776,19 +827,21 @@ evidence; no round-25 160 Hz intervals or transition latencies were measured. Ba
   4 offscreen-evidence files; whole `window-stress/` (all 14 dirs, 386 files) =
   **39,728,488 bytes (37.89 MiB / 39.73 MB)**. Use these exact byte counts; block-rounded
   `du` output also includes the four older 120 Hz evidence dirs.
-- Rust gates for the current tree (task-159): `voxy_app` **68** tests (3 ignored; +terrain
-  worker prepack/refresh-policy, near-upload batch plan, reduced-vegetation tests),
-  `voxy_shell` **33**, runtime 60, render **418** (76 ignored; Metal bodycam test includes
-  wet/dry, far LOD, render-scale 0.5/0.75/0.85, near-LOD, balanced/performance visual matrix
-  and near-shader offscreen cost; +packed near-update test), `tools/test_qualify_window_stress.py`
-  **23** OK; `cargo fmt --all -- --check` clean, `git diff --check` clean; **clippy**:
-  `voxy_app`/`voxy_render`/`voxy_shell`/`voxy_runtime` clean and final **workspace clippy**
-  (`cargo clippy --locked --workspace --lib --tests -- -D warnings`) clean (intermediate
-  snapshots hit concurrent external audio WIP that later landed; earlier task-153 notes
-  about `terrain_window` field order/editor/gameplay are historical, fixed/landed).
-  **depgraph** clean with every production file <1500 lines
-  (`terrain_window.rs` production 1088 / total 1529; `main.rs` 1453; `packed_window.rs` 538;
-  `far_lod.rs` 907; bodycam Metal test moved to its own 716-line test module).
+- Rust gates for the current tree (task-172): `voxy_app` **68** tests (3 ignored; prepack
+  test now also measures far coarse-light build/pack), `voxy_shell` **33**, world **39**,
+  runtime **63** (+3 light encode/emissive+shadow/transport-build tests), render **418**
+  (76 ignored; Metal bodycam test adds round-27 old-vs-new far-light capture, legacy-exact
+  assertion and far offscreen GPU cost; plus packed near-update and quality/scale tests),
+  `tools/test_qualify_window_stress.py` **23** OK; `git diff --check` clean; `cargo fmt
+  --all -- --check` and workspace clippy/depgraph are **blocked by concurrent external
+  WIP** at the final snapshot: `voxy_audio/src/checkpoint.rs`, `voxy_scene`/`voxy_model`
+  clippy/build errors, `voxy_editor`/`voxy_model`/`voxy_web` rustfmt diffs, and depgraph
+  over-ceiling external files (`voxy_audio/src/lib.rs` 1550, `voxy_editor/src/app/viewport.rs`
+  1600, `voxy_gameplay/src/audio_scene.rs` 1700); round-27 clippy findings in our files were
+  fixed and round-27 files are rustfmt-clean (no round-27 file listed by depgraph;
+  `far_lod/macro_light.rs` is new and small, `far_lod.rs` stays within its recorded
+  ceiling). Earlier task-153/159 notes about terrain field order/editor/physics/audio were
+  historical or external.
 
 ## Exact residual gaps
 
@@ -877,6 +930,16 @@ evidence; no round-25 160 Hz intervals or transition latencies were measured. Ba
   counted liveness path; main-run `queue.write_buffer`/state swap and vegetation GPU prepare
   remain; rebuild worker path was not exercised by a windowed rebuild. Release binary
   `b5fdd9a5…` includes concurrent external WIP and was not used for windowed runs.
+- **Round-27 offscreen-only evidence (M27P6 offline):** no 160 Hz windowed validation of
+  far coarse block light/sun shadow; in-window far build/upload/GPU timings and large-scene
+  GPU cost unmeasured. Visual old-vs-new uses a representative coarse word (sky 0.35,
+  block 0.71, sun 0); runtime distribution measured separately (36.0% sun-occluded,
+  70.5% sky-open, 0 block-lit in flat scene). Warm block-light pixels are unit-tested only
+  (synthetic emissive lamp); far sun shadow is a coarse 16-step occupancy horizon march
+  (no per-voxel/sub-cell/soft shadow, no bent-normal/trilinear light field, no puddle-wall
+  ray-march). `FarGpuQuad` grows +4 B/quad (+12.5% upload bytes for the startup profile
+  window). Offscreen GPU delta +0.013 ms on a 1-quad pass is noisy; release far build
+  +3.82 ms (+2.2%) on 46 macros/82,785 quads.
 - Archived evidence binaries are temp copies identified by sha256, not committed:
   round-21/22 used `aa969a92…`, `f46b4fbc…`, `e1d29a45…`, `3a264b25…`, `3d9c1a86…`;
   round-23 evidence used `570d1113…`; final rebuild `c30b10cb…` (later physics/gameplay
@@ -887,4 +950,7 @@ evidence; no round-25 160 Hz intervals or transition latencies were measured. Ba
   (`VoxyApp` Default, field order, test-only assertion; no runtime behavior change).
   Round-25 offscreen evidence ran from source at base `b026451b` + working tree; release
   binary `b5fdd9a5…` (16:31:37) includes external WIP and was not used for windowed runs
-  (M27P6 offline). Exact reproduction requires the recorded source state or binary hashes.
+  (M27P6 offline). Round-27 offscreen evidence ran from source at base `f801f312` + working
+  tree; release binary `a994fd58…` (19:15:55) includes external WIP and was not used for
+  windowed runs (M27P6 still offline). Exact reproduction requires the recorded source
+  state or binary hashes.

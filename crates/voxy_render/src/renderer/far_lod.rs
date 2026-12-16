@@ -44,7 +44,7 @@ use voxy_mesher::{ChunkMesh, MacroChunkPos, Quad, QuadDiagonal};
 pub const FAR_LOD_LIGHTING_POLICY: &str =
     "sun + full-sky ambient (no block light) with coarse macro AO; LCD palette shared with near";
 /// Human-readable lighting policy for the far photoreal/bodycam capture path.
-pub const FAR_LOD_PHOTOREAL_POLICY: &str = "overcast CIE sky + sun lobe + FBM palette/AA normals + wet clearcoat + puddles/ripples + sky reflection + flashlight + dust/fog; omits per-voxel light field, ray-marched shadows, block light and skin/hair/eye coats";
+pub const FAR_LOD_PHOTOREAL_POLICY: &str = "overcast CIE sky + sun lobe + FBM palette/AA normals + wet clearcoat + puddles/ripples + sky reflection + flashlight + dust/fog + coarse per-quad sky/block light transport (derived chunk LightVolume nibbles or bounded emissive/occupancy fallback) + bounded coarse macro horizon/occupancy sun shadow; omits per-voxel light-field trilinear/bent-normal, ray-marched voxel shadows, puddle wall ray-march and skin/hair/eye coats";
 /// Human-readable translucent policy for evidence and diagnostics.
 pub const FAR_LOD_TRANSLUCENT_POLICY: &str =
     "opaque/cutout before near; far translucent back-to-front before near translucent";
@@ -54,7 +54,7 @@ pub const MAX_FAR_LOD_CHUNKS: usize = 256;
 /// Maximum far quad payload bytes accepted by one upload.
 pub const MAX_FAR_LOD_BYTES: usize = 32 * 1024 * 1024;
 
-/// Scaled far macro quad in vertex-instance layout (32 bytes).
+/// Scaled far macro quad in vertex-instance layout (36 bytes).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Pod, Zeroable)]
 pub struct FarGpuQuad {
@@ -68,10 +68,13 @@ pub struct FarGpuQuad {
     pub ao_diagonal: [u8; 4],
     /// Camera-relative world block origin of the macro chunk.
     pub macro_origin: [i32; 4],
+    /// Coarse macro light word: bits 0..8 sky, 8..16 block, 16..24 sun, bit 24 valid;
+    /// 0 keeps the legacy no-light shader defaults.
+    pub macro_light: u32,
 }
 
 impl FarGpuQuad {
-    fn from_quad(quad: Quad, cell_size: u8, macro_origin: [i32; 4]) -> Self {
+    fn from_quad(quad: Quad, cell_size: u8, macro_origin: [i32; 4], macro_light: u32) -> Self {
         Self {
             origin: [quad.origin[0], quad.origin[1], quad.origin[2], cell_size],
             extent_face: [
@@ -88,6 +91,7 @@ impl FarGpuQuad {
                 (quad.ao[3] & 0x7f) | (u8::from(quad.diagonal == QuadDiagonal::Vu) << 7),
             ],
             macro_origin,
+            macro_light,
         }
     }
 }
@@ -122,10 +126,34 @@ impl PreparedFarLod {
         chunks: &[(MacroChunkPos, &ChunkMesh)],
         camera_anchor: ChunkPos,
     ) -> Result<Self, RendererError> {
+        let lit: Vec<_> = chunks
+            .iter()
+            .map(|&(pos, mesh)| (pos, mesh, &[][..]))
+            .collect();
+        Self::try_pack_with_light(&lit, camera_anchor)
+    }
+
+    /// Packs far macro quads with per-quad encoded coarse `(sky, block, sun)` light words
+    /// (`voxy_runtime::FarQuadLight::encode`). An empty slice for a macro (or an empty list
+    /// from [`Self::try_pack`]) emits the no-light sentinel (`macro_light = 0`), preserving
+    /// the exact legacy shader output.
+    ///
+    /// # Errors
+    /// Rejects too many chunks, oversized payloads, light/quad count mismatches, invalid
+    /// macro positions, or camera-relative origins outside `i32`.
+    pub fn try_pack_with_light(
+        chunks: &[(MacroChunkPos, &ChunkMesh, &[u32])],
+        camera_anchor: ChunkPos,
+    ) -> Result<Self, RendererError> {
         if chunks.len() > MAX_FAR_LOD_CHUNKS {
             return Err(RendererError::TooManyChunks(chunks.len()));
         }
-        let total_quads: usize = chunks.iter().map(|(_, mesh)| mesh.quad_count()).sum();
+        for &(_, mesh, light) in chunks {
+            if !light.is_empty() && light.len() != mesh.quad_count() {
+                return Err(RendererError::MeshTooLarge);
+            }
+        }
+        let total_quads: usize = chunks.iter().map(|(_, mesh, _)| mesh.quad_count()).sum();
         let quad_count = u32::try_from(total_quads).map_err(|_| RendererError::MeshTooLarge)?;
         let bytes = total_quads
             .checked_mul(size_of::<FarGpuQuad>())
@@ -149,7 +177,7 @@ impl PreparedFarLod {
         ];
         let mut quads = Vec::with_capacity(total_quads);
         let mut draws = Vec::with_capacity(chunks.len());
-        for &(pos, mesh) in chunks {
+        for &(pos, mesh, light) in chunks {
             let origin = pos.block_origin().ok_or(RendererError::OriginOutOfRange)?;
             let mut offset = [0_i32; 3];
             for axis in 0..3 {
@@ -163,18 +191,29 @@ impl PreparedFarLod {
                 u8::try_from(pos.cell_size()).map_err(|_| RendererError::MeshTooLarge)?;
             let opaque_start =
                 u32::try_from(quads.len()).map_err(|_| RendererError::MeshTooLarge)?;
+            let mut light_index = 0usize;
+            let mut push_quad = |quads: &mut Vec<FarGpuQuad>, quad: Quad| {
+                let macro_light = light.get(light_index).copied().unwrap_or(0);
+                light_index += 1;
+                quads.push(FarGpuQuad::from_quad(
+                    quad,
+                    cell_size,
+                    relative,
+                    macro_light,
+                ));
+            };
             for quad in mesh.opaque.iter().copied() {
-                quads.push(FarGpuQuad::from_quad(quad, cell_size, relative));
+                push_quad(&mut quads, quad);
             }
             let cutout_start =
                 u32::try_from(quads.len()).map_err(|_| RendererError::MeshTooLarge)?;
             for quad in mesh.cutout.iter().copied() {
-                quads.push(FarGpuQuad::from_quad(quad, cell_size, relative));
+                push_quad(&mut quads, quad);
             }
             let translucent_start =
                 u32::try_from(quads.len()).map_err(|_| RendererError::MeshTooLarge)?;
             for quad in mesh.translucent.iter().copied() {
-                quads.push(FarGpuQuad::from_quad(quad, cell_size, relative));
+                push_quad(&mut quads, quad);
             }
             let end = u32::try_from(quads.len()).map_err(|_| RendererError::MeshTooLarge)?;
             if end == opaque_start {
@@ -357,7 +396,7 @@ mod tests {
         let prepared = PreparedFarLod::try_pack(&[(pos, &mesh)], anchor).unwrap();
         assert_eq!(prepared.chunk_count(), 1);
         assert_eq!(prepared.quad_count(), 2);
-        assert_eq!(prepared.bytes(), 2 * 32);
+        assert_eq!(prepared.bytes(), 2 * 36);
         assert_eq!(prepared.camera_anchor(), anchor);
         // LOD 2 macro chunk (1, 0, -1) starts at blocks (128, 0, -128).
         assert_eq!(prepared.draws[0].origin, [128, 0, -128, 0]);
@@ -365,6 +404,10 @@ mod tests {
         assert_eq!(prepared.quads[0].origin, [0, 0, 0, 4]);
         assert_eq!(prepared.quads[0].macro_origin, [128, 0, -128, 0]);
         assert_eq!(prepared.quads[0].material_layer, [0, 0]);
+        assert_eq!(
+            prepared.quads[0].macro_light, 0,
+            "legacy try_pack emits no-light sentinel"
+        );
         assert_eq!(prepared.quads[1].origin, [0, 1, 0, 4]);
         assert_eq!(prepared.quads[1].material_layer, [2, 2]);
         assert_eq!(prepared.draws[0].opaque, 0..1);
@@ -374,7 +417,7 @@ mod tests {
         let anchored =
             PreparedFarLod::try_pack(&[(pos, &mesh)], ChunkPos { x: 1, y: 0, z: 0 }).unwrap();
         assert_eq!(anchored.draws[0].origin, [96, 0, -128, 0]);
-        assert_eq!(std::mem::size_of::<FarGpuQuad>(), 32);
+        assert_eq!(std::mem::size_of::<FarGpuQuad>(), 36);
 
         let empty = ChunkMesh {
             opaque: Box::new([]),

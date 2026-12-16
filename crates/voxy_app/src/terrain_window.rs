@@ -90,12 +90,24 @@ fn pack_far_layer(
     window: voxy_runtime::FarLodWindow,
     camera_anchor: ChunkPos,
 ) -> Result<PreparedFarLayer, String> {
+    let encoded_light: Vec<Vec<u32>> = window
+        .chunks
+        .iter()
+        .map(|chunk| {
+            chunk
+                .quad_light
+                .iter()
+                .map(|light| light.encode())
+                .collect()
+        })
+        .collect();
     let chunks: Vec<_> = window
         .chunks
         .iter()
-        .map(|chunk| (chunk.pos, &chunk.mesh))
+        .zip(&encoded_light)
+        .map(|(chunk, light)| (chunk.pos, &chunk.mesh, light.as_slice()))
         .collect();
-    let prepared = voxy_render::PreparedFarLod::try_pack(&chunks, camera_anchor)
+    let prepared = voxy_render::PreparedFarLod::try_pack_with_light(&chunks, camera_anchor)
         .map_err(|error| error.to_string())?;
     let fingerprint = window.fingerprint();
     Ok(PreparedFarLayer {
@@ -148,6 +160,10 @@ impl TerrainPreparation {
             existing,
         } = request;
         let started = Instant::now();
+        let chunk_lights: BTreeMap<ChunkPos, voxy_runtime::LightVolume> = existing
+            .iter()
+            .map(|(pos, chunk)| (*pos, chunk.light.clone()))
+            .collect();
         let retained = load_archive_window(archive, world, center, radius, layers)?;
         let loaded = Instant::now();
         let generated = source
@@ -169,6 +185,7 @@ impl TerrainPreparation {
             (center, radius, layers, cancel, existing),
             water,
             plants,
+            &chunk_lights,
         )
     }
 
@@ -195,6 +212,7 @@ impl TerrainPreparation {
         ),
         water: WaterStates,
         plants: Option<&native_plants::NativePlants>,
+        chunk_lights: &BTreeMap<ChunkPos, voxy_runtime::LightVolume>,
     ) -> Result<Self, String> {
         let generated_at = Instant::now();
         let prepared = generated
@@ -225,7 +243,7 @@ impl TerrainPreparation {
         let far_lod = match far_lod {
             Some(build) => {
                 let mut cache = build.cache.lock().map_err(|_| "far LOD cache poisoned")?;
-                let window = voxy_runtime::build_far_lod_window_with_cache_layered(
+                let window = voxy_runtime::build_far_lod_window_with_cache_layered_lit(
                     source,
                     &scene.world,
                     center,
@@ -233,6 +251,7 @@ impl TerrainPreparation {
                     near_layers,
                     &build.config,
                     &mut cache,
+                    chunk_lights,
                     &cancel,
                 )
                 .map_err(|error| error.to_string())?;
@@ -598,6 +617,11 @@ impl VoxyApp {
         refreshes: u8,
     ) -> Result<PendingTerrain, String> {
         let world = world.clone();
+        let chunk_lights: BTreeMap<ChunkPos, voxy_runtime::LightVolume> = background
+            .meshes
+            .iter()
+            .map(|(pos, chunk)| (*pos, chunk.light.clone()))
+            .collect();
         let archive = Arc::clone(self.terrain_archive.as_ref().expect("terrain archive"));
         let plants = self.native_plants.clone();
         let source = Arc::clone(
@@ -630,6 +654,7 @@ impl VoxyApp {
                     ),
                     water,
                     plants.as_ref(),
+                    &chunk_lights,
                 )
             })
             .map_err(|error| error.to_string())?;
@@ -743,10 +768,23 @@ impl VoxyApp {
             return Ok(());
         };
         let cancel = voxy_core::CancelToken::new();
+        let chunk_lights: BTreeMap<_, _> = self
+            .derived_chunks
+            .iter()
+            .map(|(pos, chunk)| (*pos, chunk.light.clone()))
+            .collect();
         let window = {
             let mut cache = cache.lock().map_err(|_| "far LOD cache poisoned")?;
-            voxy_runtime::refresh_far_lod_after_edits_layered(
-                source, world, center, radius, layers, config, &mut cache, &cancel,
+            voxy_runtime::refresh_far_lod_after_edits_layered_lit(
+                source,
+                world,
+                center,
+                radius,
+                layers,
+                config,
+                &mut cache,
+                &chunk_lights,
+                &cancel,
             )
             .map_err(|error| error.to_string())?
         };
@@ -826,13 +864,18 @@ impl VoxyApp {
         let cancel = voxy_core::CancelToken::new();
         let worker_cancel = cancel.clone();
         let worker_cache = Arc::clone(&cache);
+        let chunk_lights: BTreeMap<_, _> = self
+            .derived_chunks
+            .iter()
+            .map(|(pos, chunk)| (*pos, chunk.light.clone()))
+            .collect();
         let worker = std::thread::Builder::new()
             .name("voxy-far-refresh".into())
             .spawn(move || {
                 let mut cache = worker_cache
                     .lock()
                     .map_err(|_| "far LOD cache poisoned".to_string())?;
-                let window = voxy_runtime::refresh_far_lod_after_edits_layered(
+                let window = voxy_runtime::refresh_far_lod_after_edits_layered_lit(
                     &source,
                     &world,
                     center,
@@ -840,6 +883,7 @@ impl VoxyApp {
                     layers,
                     &config,
                     &mut cache,
+                    &chunk_lights,
                     &worker_cancel,
                 )
                 .map_err(|error| error.to_string())?;
@@ -1285,6 +1329,78 @@ mod tests {
         assert!(layer.prepared.chunk_count() > 0);
         assert_eq!(layer.prepared.camera_anchor(), scene.anchor);
         assert_eq!(layer.window.metrics.quads, expected_quads);
+        // Round-27 coarse macro light: build with transported scene chunk lights and measure
+        // build/pack cost + upload bytes (offscreen/CPU only; no windowed run).
+        let lights: BTreeMap<_, _> = scene
+            .chunks
+            .iter()
+            .map(|chunk| (chunk.pos, chunk.light.clone()))
+            .collect();
+        let mut lit_cache = voxy_runtime::FarLodCache::default();
+        let build_started = Instant::now();
+        let lit_window = voxy_runtime::build_far_lod_window_with_cache_layered_lit(
+            &source,
+            &scene.world,
+            scene.anchor,
+            0,
+            2,
+            &config,
+            &mut lit_cache,
+            &lights,
+            &voxy_core::CancelToken::new(),
+        )
+        .unwrap();
+        let lit_build_ms = build_started.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(lit_window.metrics.light_quads, lit_window.metrics.quads);
+        for chunk in &lit_window.chunks {
+            assert_eq!(chunk.quad_light.len(), chunk.mesh.quad_count());
+        }
+        let encoded_light: Vec<Vec<u32>> = lit_window
+            .chunks
+            .iter()
+            .map(|chunk| {
+                chunk
+                    .quad_light
+                    .iter()
+                    .map(|light| light.encode())
+                    .collect()
+            })
+            .collect();
+        let lit_chunks: Vec<_> = lit_window
+            .chunks
+            .iter()
+            .zip(&encoded_light)
+            .map(|(chunk, light)| (chunk.pos, &chunk.mesh, light.as_slice()))
+            .collect();
+        let legacy_chunks: Vec<_> = lit_window
+            .chunks
+            .iter()
+            .map(|chunk| (chunk.pos, &chunk.mesh))
+            .collect();
+        let pack_started = Instant::now();
+        let mut packed_bytes = 0usize;
+        for _ in 0..10 {
+            let prepared =
+                voxy_render::PreparedFarLod::try_pack_with_light(&lit_chunks, scene.anchor)
+                    .unwrap();
+            packed_bytes = prepared.bytes();
+            assert_eq!(prepared.quad_count() as usize, lit_window.metrics.quads);
+        }
+        let lit_pack_ms = pack_started.elapsed().as_secs_f64() * 1000.0 / 10.0;
+        let legacy_prepared =
+            voxy_render::PreparedFarLod::try_pack(&legacy_chunks, scene.anchor).unwrap();
+        assert_eq!(legacy_prepared.bytes(), packed_bytes);
+        println!(
+            "far macro light metrics: macros={} quads={} light_quads={} sun_occluded={} block_lit={} sky_open={} lit_build_ms={lit_build_ms:.3} lit_pack_ms={lit_pack_ms:.3} upload_bytes={packed_bytes} far_gpu_quad_bytes={} transport_changed={}",
+            lit_window.metrics.macro_chunks,
+            lit_window.metrics.quads,
+            lit_window.metrics.light_quads,
+            lit_window.metrics.sun_occluded_quads,
+            lit_window.metrics.block_lit_quads,
+            lit_window.metrics.sky_open_quads,
+            std::mem::size_of::<voxy_render::FarGpuQuad>(),
+            lit_window.fingerprint() != layer.fingerprint,
+        );
     }
 
     #[test]

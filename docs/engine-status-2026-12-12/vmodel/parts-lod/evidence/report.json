@@ -1,0 +1,319 @@
+{
+  "passed": true,
+  "mode": "part-lod",
+  "browser": {
+    "executable": "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+    "version": "Chrome/161.0.8219.4"
+  },
+  "runtime": {
+    "wasm_sha256": "03388a3fa4f13511042bea9bcb0ac51b7ac9be3bb9e735cbd76581aa2dfc0953",
+    "bindings_sha256": "664985d4510474450a7d1866c234aa28cd1153b5fe99196d322da3c11f83db8a",
+    "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
+    "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",
+    "page_sha256": "af275d4ff9d63ec157392196bb215818d8754fbc5535443c322ae00efb9b0f83",
+    "clock_sha256": "b9d29b722233604663b928bdc204c87b7b54185fc3bd14a524e2cec8ec1d10a8"
+  },
+  "fixture": {
+    "path": "/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/vmodel/parts-lod/browser-parts-lod.vpak",
+    "bytes": 16445,
+    "sha256": "acf205cec2ed13a171b0d5a29502939770e5a25dd2743ef6333fbaa016924e7f",
+    "verified_entries": [
+      "base.glb",
+      "model.vmodel",
+      "proof.lod",
+      "left.lod",
+      "right.lod",
+      "main.scene.json"
+    ]
+  },
+  "results": {
+    "webgpu": {
+      "passed": true,
+      "backend": "BrowserWebGpu",
+      "lod": {
+        "near_coarse_errors_px": [
+          3.067839853204161
+        ],
+        "far_coarse_errors_px": [
+          0.6516692065684542
+        ],
+        "instances": [
+          "part-far",
+          "part-near"
+        ]
+      },
+      "regions": {
+        "part-near": {
+          "rect": [
+            761,
+            160,
+            1063,
+            463
+          ],
+          "red": 0,
+          "green": 91506
+        },
+        "part-far": {
+          "rect": [
+            193,
+            599,
+            254,
+            659
+          ],
+          "red": 3600,
+          "green": 0
+        },
+        "part-fallback": {
+          "rect": [
+            216,
+            160,
+            518,
+            463
+          ],
+          "red": 0,
+          "green": 91506
+        }
+      },
+      "capture": {
+        "sha256": "36b1c8282366e20d0247d8a0ba82f38960be4c17f999a4a720a6262fe3cf302a",
+        "bytes": 4259,
+        "width": 1280,
+        "height": 699,
+        "red_pixels": 3660,
+        "green_pixels": 183618,
+        "red_components": 1,
+        "green_components": 2,
+        "path": "webgpu/capture.png"
+      },
+      "browser_version": "Chrome/161.0.8219.4",
+      "state": {
+        "package": "browser-parts-lod.vpak",
+        "status": "browser-parts-lod.vpak",
+        "backend": "BrowserWebGpu",
+        "ticks": 11,
+        "cameraTarget": [
+          0,
+          0,
+          0
+        ],
+        "objects": [
+          {
+            "id": "camera",
+            "model": null,
+            "part": null
+          },
+          {
+            "id": "part-fallback",
+            "model": "raw",
+            "part": 2
+          },
+          {
+            "id": "part-far",
+            "model": "mesh",
+            "part": 1
+          },
+          {
+            "id": "part-near",
+            "model": "mesh",
+            "part": 2
+          },
+          {
+            "id": "sun",
+            "model": null,
+            "part": null
+          }
+        ],
+        "lod": {
+          "instances": [
+            {
+              "asset": "mesh",
+              "desired": 1,
+              "level_errors_px": [
+                0,
+                0.6516692065684542
+              ],
+              "object": "part-far",
+              "part": 1,
+              "resident": [
+                true,
+                true
+              ],
+              "selected": 1
+            },
+            {
+              "asset": "mesh",
+              "desired": 0,
+              "level_errors_px": [
+                0,
+                3.067839853204161
+              ],
+              "object": "part-near",
+              "part": 2,
+              "resident": [
+                true,
+                false
+              ],
+              "selected": 0
+            }
+          ],
+          "policy": {
+            "hysteresis": 0.15,
+            "target_pixels": 1
+          }
+        },
+        "canvas": {
+          "backingWidth": 1280,
+          "backingHeight": 699,
+          "cssWidth": 1280,
+          "cssHeight": 699,
+          "devicePixelRatio": 1
+        },
+        "capture": "capture.png"
+      }
+    },
+    "webgl": {
+      "passed": true,
+      "backend": "Gl",
+      "lod": {
+        "near_coarse_errors_px": [
+          3.067839853204161
+        ],
+        "far_coarse_errors_px": [
+          0.6516692065684542
+        ],
+        "instances": [
+          "part-far",
+          "part-near"
+        ]
+      },
+      "regions": {
+        "part-near": {
+          "rect": [
+            761,
+            160,
+            1063,
+            463
+          ],
+          "red": 0,
+          "green": 91506
+        },
+        "part-far": {
+          "rect": [
+            193,
+            599,
+            254,
+            659
+          ],
+          "red": 3600,
+          "green": 0
+        },
+        "part-fallback": {
+          "rect": [
+            216,
+            160,
+            518,
+            463
+          ],
+          "red": 0,
+          "green": 91506
+        }
+      },
+      "capture": {
+        "sha256": "36b1c8282366e20d0247d8a0ba82f38960be4c17f999a4a720a6262fe3cf302a",
+        "bytes": 4259,
+        "width": 1280,
+        "height": 699,
+        "red_pixels": 3660,
+        "green_pixels": 183618,
+        "red_components": 1,
+        "green_components": 2,
+        "path": "webgl/capture.png"
+      },
+      "browser_version": "Chrome/161.0.8219.4",
+      "state": {
+        "package": "browser-parts-lod.vpak",
+        "status": "browser-parts-lod.vpak",
+        "backend": "Gl",
+        "ticks": 11,
+        "cameraTarget": [
+          0,
+          0,
+          0
+        ],
+        "objects": [
+          {
+            "id": "camera",
+            "model": null,
+            "part": null
+          },
+          {
+            "id": "part-fallback",
+            "model": "raw",
+            "part": 2
+          },
+          {
+            "id": "part-far",
+            "model": "mesh",
+            "part": 1
+          },
+          {
+            "id": "part-near",
+            "model": "mesh",
+            "part": 2
+          },
+          {
+            "id": "sun",
+            "model": null,
+            "part": null
+          }
+        ],
+        "lod": {
+          "instances": [
+            {
+              "asset": "mesh",
+              "desired": 1,
+              "level_errors_px": [
+                0,
+                0.6516692065684542
+              ],
+              "object": "part-far",
+              "part": 1,
+              "resident": [
+                true,
+                true
+              ],
+              "selected": 1
+            },
+            {
+              "asset": "mesh",
+              "desired": 0,
+              "level_errors_px": [
+                0,
+                3.067839853204161
+              ],
+              "object": "part-near",
+              "part": 2,
+              "resident": [
+                true,
+                false
+              ],
+              "selected": 0
+            }
+          ],
+          "policy": {
+            "hysteresis": 0.15,
+            "target_pixels": 1
+          }
+        },
+        "canvas": {
+          "backingWidth": 1280,
+          "backingHeight": 699,
+          "cssWidth": 1280,
+          "cssHeight": 699,
+          "devicePixelRatio": 1
+        },
+        "capture": "capture.png"
+      }
+    }
+  }
+}

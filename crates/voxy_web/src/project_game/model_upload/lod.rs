@@ -6,23 +6,27 @@ use super::super::{
 };
 use super::{
     ProjectTextures, UploadBudget, decode_gltf, empty_part_model, error, parse_animated,
-    read_sidecar, select_static_node, upload_animated, upload_static_node_part,
+    read_sidecar, select_static_node, upload_animated, upload_static_gltf_nodes,
+    upload_static_node_part,
 };
 use crate::{LodAdmissionCandidate, plan_lod_admission};
 use glam::{Mat4, Vec3};
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 use std::sync::Arc;
 use voxy_assets::{AssetId, ResourcePackage, SourcePath};
-use voxy_model::{ImportedGltf, ModelGeometry, ModelImportConfig};
+use voxy_model::{
+    DEFAULT_MATERIAL_KEY, ImportedGltf, LodModelRecipe, ModelGeometry, ModelImportConfig,
+    ModelTexture, StaticTextureBinding, recipe_texture_binding, static_texture_binding,
+};
 use voxy_render::{
-    LodArchiveLimits, LodPolicy, MorphLodArchiveLimits, ObjAsset, ObjLimits, SceneCamera,
-    SceneGeometry, SceneLodGeometry, SceneLodHistory, SceneMesh, SceneRenderer, SceneSkinner,
-    SkinnedLodError, SkinnedLodMesh,
+    ImageAsset, ImageLimits, LodArchiveLimits, LodPolicy, MorphLodArchiveLimits, ObjAsset,
+    ObjLimits, SceneCamera, SceneGeometry, SceneLodGeometry, SceneLodHistory, SceneMesh,
+    SceneRenderer, SceneSkinner, SceneTexture, SkinnedLodError, SkinnedLodMesh,
 };
 use voxy_scene::NodeId;
 use wasm_bindgen::JsValue;
 
-const MAX_RECIPE_BYTES: usize = 4096;
 const LOD_ARCHIVE_LIMITS: LodArchiveLimits = LodArchiveLimits {
     bytes: 16 * 1024 * 1024,
     positions: 65_536,
@@ -49,14 +53,6 @@ pub(super) const MODEL_LOD_POLICY: LodPolicy = LodPolicy {
     target_pixels: 1.0,
     hysteresis: 0.15,
 };
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LodModelRecipe {
-    version: u32,
-    base: String,
-    certificate: String,
-}
 
 #[derive(Debug)]
 pub(crate) enum ProjectLod {
@@ -88,17 +84,6 @@ impl ProjectLod {
     }
 }
 
-fn parse_recipe(bytes: &[u8]) -> Result<LodModelRecipe, JsValue> {
-    if bytes.len() > MAX_RECIPE_BYTES {
-        return Err(error("model recipe byte budget exceeded"));
-    }
-    let recipe: LodModelRecipe = serde_json::from_slice(bytes).map_err(error)?;
-    if recipe.version != 1 {
-        return Err(error("unsupported model recipe version"));
-    }
-    Ok(recipe)
-}
-
 fn validate_base_extension(base_source: &SourcePath) -> Result<String, JsValue> {
     let extension = std::path::Path::new(base_source.as_str())
         .extension()
@@ -112,12 +97,37 @@ fn validate_base_extension(base_source: &SourcePath) -> Result<String, JsValue> 
     }
 }
 
+fn mesh_bounds(mesh: &SceneMesh) -> (Vec3, Vec3) {
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = Vec3::splat(f32::NEG_INFINITY);
+    for vertex in mesh.vertices() {
+        let position = Vec3::from_array(vertex.position);
+        min = min.min(position);
+        max = max.max(position);
+    }
+    (min, max)
+}
+
+fn decode_recipe_texture(
+    package: &ResourcePackage,
+    source: &SourcePath,
+    sidecar: Option<&ModelImportConfig>,
+) -> Result<(ImageAsset, ModelTexture), JsValue> {
+    let bytes = package
+        .read(&source.observation_id(), SOURCE_BYTES)
+        .map_err(error)?;
+    let image = ImageAsset::decode(&bytes, ImageLimits::default())
+        .map_err(|failure| error(format!("model texture: {failure}")))?;
+    Ok((image, recipe_texture_binding(sidecar, 0)))
+}
+
 fn upload_static_lod(
     mesh: SceneMesh,
     certificate: &[u8],
     renderer: &SceneRenderer,
     device: &wgpu::Device,
     remaining_geometry: &mut UploadBudget,
+    texture: Option<Rc<SceneTexture>>,
 ) -> Result<ProjectModel, JsValue> {
     let artifact = voxy_render::decode_lod_archive(certificate, LOD_ARCHIVE_LIMITS)
         .map_err(|failure| error(format!("LOD certificate verification: {failure:?}")))?;
@@ -142,21 +152,77 @@ fn upload_static_lod(
             .geometry
             .saturating_add(estimated - actual_base);
     }
-    let mut min = Vec3::splat(f32::INFINITY);
-    let mut max = Vec3::splat(f32::NEG_INFINITY);
-    for vertex in mesh.vertices() {
-        let position = Vec3::from_array(vertex.position);
-        min = min.min(position);
-        max = max.max(position);
-    }
+    let (min, max) = mesh_bounds(&mesh);
     Ok(ProjectModel {
         parts: vec![ModelPart {
             matrix: Mat4::IDENTITY,
             geometry: PartGeometry::Lod,
-            texture: None,
+            texture,
         }],
         animation: None,
         lod: Some(ProjectLod::Static { bundle, min, max }),
+        part_lods: BTreeMap::new(),
+    })
+}
+
+fn upload_static_part_lod(
+    node_index: u32,
+    node: &voxy_model::ImportedNode,
+    artifact: Arc<voxy_render::CertifiedLodIndexSet>,
+    images: &[ImageAsset],
+    texture_override: Option<ModelTexture>,
+    renderer: &SceneRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    remaining_geometry: &mut UploadBudget,
+) -> Result<ProjectModel, JsValue> {
+    let mesh = node
+        .mesh
+        .as_ref()
+        .ok_or_else(|| error("missing model part mesh"))?
+        .clone();
+    SceneRenderer::certified_lod_mesh_allocation_bytes(&mesh, &artifact)
+        .map_err(|failure| error(format!("LOD base identity: {failure:?}")))?;
+    let estimated = SceneRenderer::mesh_allocation_bytes(&mesh);
+    remaining_geometry.geometry = remaining_geometry
+        .geometry
+        .checked_sub(estimated)
+        .ok_or_else(|| error("browser project geometry budget exceeded"))?;
+    let bundle = renderer
+        .upload_streaming_certified_lod_mesh(device, &mesh, artifact)
+        .map_err(error)?;
+    let actual_base = bundle.level(0).map_or(0, SceneGeometry::allocation_bytes);
+    if actual_base > estimated {
+        remaining_geometry.geometry = remaining_geometry
+            .geometry
+            .checked_sub(actual_base - estimated)
+            .ok_or_else(|| error("browser project geometry budget exceeded"))?;
+    } else {
+        remaining_geometry.geometry = remaining_geometry
+            .geometry
+            .saturating_add(estimated - actual_base);
+    }
+    let (min, max) = mesh_bounds(&mesh);
+    let node_binding = node.image.map(|image| ModelTexture {
+        image,
+        sampling: node.sampling,
+        use_mips: node.use_mips,
+    });
+    let mut textures = ProjectTextures::new(renderer, device, queue, images, None);
+    let (material, binding) = match texture_override {
+        Some(binding) => (DEFAULT_MATERIAL_KEY, Some(binding)),
+        None => (node.material.as_str(), node_binding),
+    };
+    let texture = textures.binding(material, binding)?;
+    Ok(ProjectModel {
+        parts: vec![ModelPart {
+            matrix: Mat4::IDENTITY,
+            geometry: PartGeometry::PartLod(node_index),
+            texture,
+        }],
+        animation: None,
+        lod: None,
+        part_lods: BTreeMap::from([(node_index, ProjectLod::Static { bundle, min, max })]),
     })
 }
 
@@ -193,7 +259,7 @@ pub(super) fn load_vmodel(
     let bytes = package
         .read(&source.observation_id(), SOURCE_BYTES)
         .map_err(error)?;
-    let recipe = parse_recipe(&bytes)?;
+    let recipe = LodModelRecipe::parse(&bytes).map_err(error)?;
     let base_source = source
         .sibling(&recipe.base)
         .map_err(|failure| error(format!("model recipe base: {failure}")))?;
@@ -201,22 +267,72 @@ pub(super) fn load_vmodel(
     let certificate_source = source
         .sibling(&recipe.certificate)
         .map_err(|failure| error(format!("model recipe certificate: {failure}")))?;
+    let texture_source = recipe
+        .texture
+        .as_deref()
+        .map(|path| {
+            source
+                .sibling(path)
+                .map_err(|failure| error(format!("model recipe texture: {failure}")))
+        })
+        .transpose()?;
+    let mut part_sources = BTreeMap::new();
+    for part in &recipe.parts {
+        let certificate = source.sibling(&part.certificate).map_err(|failure| {
+            error(format!(
+                "model recipe part {} certificate: {failure}",
+                part.node
+            ))
+        })?;
+        let texture = part
+            .texture
+            .as_deref()
+            .map(|path| {
+                source.sibling(path).map_err(|failure| {
+                    error(format!("model recipe part {} texture: {failure}", part.node))
+                })
+            })
+            .transpose()?;
+        part_sources.insert(part.node, (certificate, texture));
+    }
     let base_sidecar = read_sidecar(package, &base_source)?;
     match base_extension.as_str() {
         "obj" => {
             if part.is_some() {
                 return Err(error("model part selection requires a glTF hierarchy"));
             }
+            if !part_sources.is_empty() {
+                return Err(error("model part certificates require a glTF hierarchy"));
+            }
             let bytes = package
                 .read(&base_source.observation_id(), SOURCE_BYTES)
                 .map_err(error)?;
             let obj = ObjAsset::parse(std::str::from_utf8(&bytes).map_err(error)?, OBJ_LIMITS)
                 .map_err(error)?;
+            let mut images = Vec::new();
+            let texture_binding = if let Some(texture_source) = &texture_source {
+                let (image, mut binding) =
+                    decode_recipe_texture(package, texture_source, base_sidecar.as_ref())?;
+                binding.image = images.len();
+                images.push(image);
+                Some(binding)
+            } else {
+                None
+            };
             let mesh = static_mesh_from_sidecar(obj.mesh, base_sidecar)?;
+            let mut textures = ProjectTextures::new(renderer, device, queue, &images, None);
+            let texture = textures.binding(DEFAULT_MATERIAL_KEY, texture_binding)?;
             let certificate = package
                 .read(&certificate_source.observation_id(), SOURCE_BYTES)
                 .map_err(error)?;
-            upload_static_lod(mesh, &certificate, renderer, device, remaining_geometry)
+            upload_static_lod(
+                mesh,
+                &certificate,
+                renderer,
+                device,
+                remaining_geometry,
+                texture,
+            )
         }
         "gltf" | "glb" => {
             let (raw, imported) = decode_gltf(package, &base_source)?;
@@ -224,43 +340,134 @@ pub(super) fn load_vmodel(
                 ImportedGltf::Static {
                     mesh,
                     mut nodes,
-                    images,
+                    mut images,
                 } => {
-                    if let Some(part) = part {
-                        // The base sidecar belongs to the certified base asset;
-                        // apply it to node meshes/sampling before selecting one
-                        // part so node geometry matches the native player.
-                        if let Some(cfg) = base_sidecar {
-                            for node in &mut nodes {
-                                node.local.translation = cfg.translation(node.local.translation);
-                                if let Some(mesh) = &node.mesh {
-                                    node.mesh = Some(cfg.static_mesh(mesh).map_err(error)?);
-                                }
+                    // The base sidecar belongs to the certified base asset;
+                    // apply it to node meshes/sampling before selecting one
+                    // part or resolving the whole-model texture binding.
+                    if let Some(cfg) = base_sidecar.as_ref() {
+                        for node in &mut nodes {
+                            node.local.translation = cfg.translation(node.local.translation);
+                            if let Some(mesh) = &node.mesh {
+                                node.mesh = Some(cfg.static_mesh(mesh).map_err(error)?);
                             }
-                            cfg.apply_to_nodes(&mut nodes);
                         }
+                        cfg.apply_to_nodes(&mut nodes);
+                    }
+                    if let Some(part) = part {
                         return match select_static_node(&nodes, part)? {
                             voxy_model::StaticPart::Empty => Ok(empty_part_model()),
-                            voxy_model::StaticPart::Mesh(node) => upload_static_node_part(
-                                node,
-                                None,
-                                &images,
-                                renderer,
-                                device,
-                                queue,
-                                remaining_geometry,
-                            ),
+                            voxy_model::StaticPart::Mesh(node) => {
+                                if let Some((part_certificate, part_texture)) =
+                                    part_sources.get(&part)
+                                {
+                                    let mut texture_override = None;
+                                    if let Some(part_texture) = part_texture {
+                                        let (image, mut binding) = decode_recipe_texture(
+                                            package,
+                                            part_texture,
+                                            base_sidecar.as_ref(),
+                                        )?;
+                                        binding.image = images.len();
+                                        images.push(image);
+                                        texture_override = Some(binding);
+                                    }
+                                    let certificate = package
+                                        .read(
+                                            &part_certificate.observation_id(),
+                                            SOURCE_BYTES,
+                                        )
+                                        .map_err(error)?;
+                                    let artifact = voxy_render::decode_lod_archive(
+                                        &certificate,
+                                        LOD_ARCHIVE_LIMITS,
+                                    )
+                                    .map_err(|failure| {
+                                        error(format!(
+                                            "model part {part} certificate: {failure:?}"
+                                        ))
+                                    })?;
+                                    upload_static_part_lod(
+                                        part,
+                                        node,
+                                        Arc::new(artifact),
+                                        &images,
+                                        texture_override,
+                                        renderer,
+                                        device,
+                                        queue,
+                                        remaining_geometry,
+                                    )
+                                } else {
+                                    upload_static_node_part(
+                                        node,
+                                        None,
+                                        &images,
+                                        renderer,
+                                        device,
+                                        queue,
+                                        remaining_geometry,
+                                    )
+                                }
+                            }
                         };
                     }
+                    let texture_binding = if let Some(texture_source) = &texture_source {
+                        let (image, mut binding) =
+                            decode_recipe_texture(package, texture_source, base_sidecar.as_ref())?;
+                        binding.image = images.len();
+                        images.push(image);
+                        Some(binding)
+                    } else {
+                        match static_texture_binding(&nodes) {
+                            StaticTextureBinding::Single(binding) => {
+                                if images.get(binding.image).is_none() {
+                                    return Err(error("model texture image is missing"));
+                                }
+                                Some(binding)
+                            }
+                            StaticTextureBinding::Multiple => {
+                                // One certified mesh cannot carry multiple base
+                                // textures: keep grouped per-node base draws
+                                // with their textures (bounded LOD0 fallback).
+                                return upload_static_gltf_nodes(
+                                    nodes,
+                                    &images,
+                                    None,
+                                    renderer,
+                                    device,
+                                    queue,
+                                    remaining_geometry,
+                                );
+                            }
+                            StaticTextureBinding::None => None,
+                        }
+                    };
+                    let mut textures =
+                        ProjectTextures::new(renderer, device, queue, &images, None);
+                    let texture = textures.binding(DEFAULT_MATERIAL_KEY, texture_binding)?;
                     let mesh = static_mesh_from_sidecar(mesh, base_sidecar)?;
                     let certificate = package
                         .read(&certificate_source.observation_id(), SOURCE_BYTES)
                         .map_err(error)?;
-                    upload_static_lod(mesh, &certificate, renderer, device, remaining_geometry)
+                    upload_static_lod(
+                        mesh,
+                        &certificate,
+                        renderer,
+                        device,
+                        remaining_geometry,
+                        texture,
+                    )
                 }
                 ImportedGltf::Animated { buffers, images } => {
                     if part.is_some() {
                         return Err(error("animated models require a whole-model owner"));
+                    }
+                    if !part_sources.is_empty() {
+                        return Err(error("model part certificates require a static glTF base"));
+                    }
+                    if texture_source.is_some() {
+                        return Err(error("model texture binding requires a static base"));
                     }
                     let mut model = parse_animated(&raw, &buffers)?;
                     if let Some(cfg) = base_sidecar {
@@ -384,10 +591,45 @@ pub(crate) fn select_geometry<'a>(
     clippy::too_many_lines,
     reason = "per-instance requests, eviction and streaming admission share one budget pass"
 )]
+fn static_lod<'a>(
+    models: &'a BTreeMap<AssetId, ProjectModel>,
+    part_models: &'a BTreeMap<(AssetId, u32), ProjectModel>,
+    asset: &AssetId,
+    part: Option<u32>,
+) -> Option<&'a ProjectLod> {
+    match part {
+        None => models
+            .get(asset)
+            .and_then(|model| model.lod.as_ref())
+            .filter(|lod| matches!(lod, ProjectLod::Static { .. })),
+        Some(node) => part_models
+            .get(&(asset.clone(), node))
+            .and_then(|model| model.part_lods.get(&node)),
+    }
+}
+
+fn static_lod_mut<'a>(
+    models: &'a mut BTreeMap<AssetId, ProjectModel>,
+    part_models: &'a mut BTreeMap<(AssetId, u32), ProjectModel>,
+    asset: &AssetId,
+    part: Option<u32>,
+) -> Option<&'a mut ProjectLod> {
+    match part {
+        None => models
+            .get_mut(asset)
+            .and_then(|model| model.lod.as_mut())
+            .filter(|lod| matches!(lod, ProjectLod::Static { .. })),
+        Some(node) => part_models
+            .get_mut(&(asset.clone(), node))
+            .and_then(|model| model.part_lods.get_mut(&node)),
+    }
+}
+
 pub(crate) fn select_lod(
     renderer: &SceneRenderer,
     device: &wgpu::Device,
     models: &mut BTreeMap<AssetId, ProjectModel>,
+    part_models: &mut BTreeMap<(AssetId, u32), ProjectModel>,
     instances: &[ProjectInstance],
     worlds: &[Option<Mat4>],
     histories: &mut BTreeMap<NodeId, SceneLodHistory>,
@@ -397,32 +639,45 @@ pub(crate) fn select_lod(
     viewport: [u32; 2],
 ) -> Result<(), JsValue> {
     observations.clear();
-    if !models
+    let any_static = models
         .values()
         .any(|model| matches!(model.lod, Some(ProjectLod::Static { .. })))
-    {
+        || part_models.values().any(|model| {
+            model
+                .part_lods
+                .values()
+                .any(|lod| matches!(lod, ProjectLod::Static { .. }))
+        });
+    if !any_static {
         return Ok(());
     }
-    let mut requested = BTreeMap::<AssetId, BTreeSet<usize>>::new();
+    let mut requested = BTreeMap::<(AssetId, Option<u32>), BTreeSet<usize>>::new();
     for (instance, world) in instances.iter().zip(worlds) {
-        if instance.part.is_some() {
-            // Selected node parts use base geometry and never request LOD levels.
-            continue;
-        }
         let Some(world) = *world else { continue };
-        let Some(model) = models.get(&instance.asset) else {
+        let Some(lod) = static_lod(models, part_models, &instance.asset, instance.part) else {
             continue;
         };
-        let Some(ProjectLod::Static { bundle, min, max }) = model.lod.as_ref() else {
+        let ProjectLod::Static { bundle, min, max } = lod else {
             continue;
+        };
+        let model = match instance.part {
+            None => &models[&instance.asset],
+            Some(node) => &part_models[&(instance.asset.clone(), node)],
         };
         let previous = histories
             .get(&instance.owner)
             .and_then(SceneLodHistory::previous);
-        let levels = requested.entry(instance.asset.clone()).or_default();
+        let levels = requested
+            .entry((instance.asset.clone(), instance.part))
+            .or_default();
         let mut observation = None;
         for part in &model.parts {
-            if !matches!(part.geometry, PartGeometry::Lod) {
+            let matches_lod = match (&part.geometry, instance.part) {
+                (PartGeometry::Lod, None) => true,
+                (PartGeometry::PartLod(node), Some(part)) => *node == part,
+                _ => false,
+            };
+            if !matches_lod {
                 continue;
             }
             let model_world = world * part.matrix;
@@ -463,11 +718,20 @@ pub(crate) fn select_lod(
                 resident_optional.saturating_add(bundle.allocation_bytes().saturating_sub(base));
         }
     }
+    for model in part_models.values() {
+        for lod in model.part_lods.values() {
+            if let ProjectLod::Static { bundle, .. } = lod {
+                let base = bundle.level(0).map_or(0, SceneGeometry::allocation_bytes);
+                resident_optional = resident_optional
+                    .saturating_add(bundle.allocation_bytes().saturating_sub(base));
+            }
+        }
+    }
     let base_headroom = remaining_geometry.saturating_add(resident_optional);
     let mut candidates = Vec::new();
-    for (asset, levels) in &requested {
+    for ((asset, part), levels) in &requested {
         let Some(ProjectLod::Static { bundle, .. }) =
-            models.get(asset).and_then(|model| model.lod.as_ref())
+            static_lod(models, part_models, asset, *part)
         else {
             continue;
         };
@@ -483,6 +747,7 @@ pub(crate) fn select_lod(
             candidates.push(LodAdmissionCandidate {
                 round,
                 asset: asset.0.clone(),
+                part: *part,
                 level,
                 bytes,
                 saved,
@@ -491,18 +756,23 @@ pub(crate) fn select_lod(
         }
     }
     let plan = plan_lod_admission(&mut candidates, base_headroom);
-    let mut admitted = BTreeMap::<AssetId, BTreeSet<usize>>::new();
-    for (asset, level) in plan.admitted {
-        admitted.entry(AssetId(asset)).or_default().insert(level);
+    let mut admitted = BTreeMap::<(AssetId, Option<u32>), BTreeSet<usize>>::new();
+    for (asset, part, level) in plan.admitted {
+        admitted
+            .entry((AssetId(asset), part))
+            .or_default()
+            .insert(level);
     }
+    let empty = BTreeSet::new();
     for (asset, model) in models.iter_mut() {
         let Some(ProjectLod::Static { bundle, .. }) = model.lod.as_mut() else {
             continue;
         };
         for index in 1..bundle.level_count() {
             if !admitted
-                .get(asset)
-                .is_some_and(|levels| levels.contains(&index))
+                .get(&(asset.clone(), None))
+                .unwrap_or(&empty)
+                .contains(&index)
             {
                 let before = bundle.allocation_bytes();
                 let _ = bundle.evict_level(index);
@@ -512,9 +782,29 @@ pub(crate) fn select_lod(
             }
         }
     }
-    for (asset, levels) in &admitted {
+    for ((asset, node), model) in part_models.iter_mut() {
+        for lod in model.part_lods.values_mut() {
+            let ProjectLod::Static { bundle, .. } = lod else {
+                continue;
+            };
+            for index in 1..bundle.level_count() {
+                if !admitted
+                    .get(&(asset.clone(), Some(*node)))
+                    .unwrap_or(&empty)
+                    .contains(&index)
+                {
+                    let before = bundle.allocation_bytes();
+                    let _ = bundle.evict_level(index);
+                    let after = bundle.allocation_bytes();
+                    *remaining_geometry =
+                        remaining_geometry.saturating_add(before.saturating_sub(after));
+                }
+            }
+        }
+    }
+    for (key, levels) in &admitted {
         let Some(ProjectLod::Static { bundle, .. }) =
-            models.get_mut(asset).and_then(|model| model.lod.as_mut())
+            static_lod_mut(models, part_models, &key.0, key.1)
         else {
             continue;
         };

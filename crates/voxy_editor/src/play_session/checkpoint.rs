@@ -1361,6 +1361,9 @@ pub(crate) mod tests {
             skinned_lod: None,
             nodes: vec![],
             images: vec![],
+            texture: None,
+            part_lods: Default::default(),
+            part_textures: Default::default(),
         };
         let value = voxy_assets::ImportInputs::new(0, 0)
             .finish(value, |_, _| unreachable!())

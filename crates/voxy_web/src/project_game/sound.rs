@@ -115,6 +115,7 @@ impl Sound {
                 .local(owner)
                 .ok()
                 .map(|local| local.translation.to_array());
+            let cue = self.runtime.source_pinna_cue(owner);
             sources.push(serde_json::json!({
                 "asset": descriptor.asset,
                 "spatial": descriptor.spatial,
@@ -125,7 +126,10 @@ impl Sound {
                 "pitch": self.runtime.source_pitch(owner),
                 "occlusionGain": self.runtime.source_occlusion(owner),
                 "lowpassHz": self.runtime.source_lowpass(owner),
-                "pinnaCutoffHz": self.runtime.source_pinna_cutoff(owner),
+                "pinnaCutoffHz": cue.map(|cue| cue.cutoff_hz),
+                "pinnaNotchDepth": cue.map_or(0.0, |cue| cue.notch_depth),
+                "pinnaElevationItd": cue.map_or(0.0, |cue| cue.elevation_itd_seconds),
+                "pinnaElevationIld": cue.map_or(0.0, |cue| cue.elevation_ild_db),
                 "itd": self.runtime.source_itd(owner),
                 "headShadow": self.runtime.source_head_shadow(owner),
                 "reverbSend": self.runtime.source_reverb_send(owner),

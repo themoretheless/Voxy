@@ -287,6 +287,7 @@ struct Graphics {
     trigger_transforms: BTreeMap<u8, SceneTransform>,
     texture: SceneTexture,
     transforms: HashMap<(u8, NodeId), SceneTransform>,
+    whole_part_transforms: HashMap<(u8, NodeId, u32), SceneTransform>,
     lod_history: HashMap<(u8, NodeId), voxy_render::SceneLodHistory>,
     lod_pending: BTreeSet<(AssetId, usize)>,
     panel_geometry: Option<SceneGeometry>,
@@ -352,6 +353,7 @@ impl Graphics {
             trigger_transforms: BTreeMap::new(),
             texture,
             transforms: HashMap::new(),
+            whole_part_transforms: HashMap::new(),
             lod_history: HashMap::new(),
             lod_pending: BTreeSet::new(),
             panel_geometry: None,
@@ -440,6 +442,12 @@ struct ModelGraphics {
     geometry: gpu_model::ModelGeometry,
     outline: Option<SceneGeometry>,
     parts: BTreeMap<u32, PartGraphics>,
+    /// Whole-model certified-LOD texture binding shared by all levels.
+    whole_texture: Option<Arc<SceneTexture>>,
+    /// Per-node textured whole draws for raw static glTF/GLB models.
+    whole_parts: Vec<WholePartGraphics>,
+    /// Eagerly resident per-part static certified LOD bundles.
+    part_lods: BTreeMap<u32, PartLodGraphics>,
     animated_textures: Vec<Option<Arc<SceneTexture>>>,
     animated_preview: Vec<SceneGeometry>,
     animated_model: Option<Arc<voxy_model::ModelAsset>>,
@@ -451,6 +459,46 @@ struct PartGraphics {
     geometry: Arc<SceneGeometry>,
     outline: Option<Arc<SceneGeometry>>,
     texture: Option<Arc<SceneTexture>>,
+}
+#[derive(Debug)]
+struct WholePartGraphics {
+    node: u32,
+    local: Mat4,
+}
+#[derive(Debug)]
+struct PartLodGraphics {
+    bundle: voxy_render::SceneLodGeometry,
+    min: Vec3,
+    max: Vec3,
+}
+impl PartLodGraphics {
+    /// Selects one certified part level with the same policy/hysteresis as the
+    /// whole-model editor LOD path, falling back to the base part geometry.
+    fn for_view<'g>(
+        &'g self,
+        camera: Option<voxy_render::SceneCamera>,
+        world: Mat4,
+        viewport: [u32; 2],
+        history: &mut voxy_render::SceneLodHistory,
+    ) -> &'g SceneGeometry {
+        if let Some(camera) = camera
+            && let Ok(bounds) = camera.lod_bounds(world, self.min, self.max)
+            && let Ok((_, geometry)) = self.bundle.select_with_history(
+                camera,
+                bounds,
+                viewport,
+                voxy_render::LodPolicy {
+                    target_pixels: 1.0,
+                    hysteresis: 0.15,
+                },
+                history,
+            )
+        {
+            return geometry;
+        }
+        history.reset();
+        self.bundle.level(0).expect("validated part LOD base")
+    }
 }
 impl ModelGraphics {
     fn part(
@@ -465,9 +513,11 @@ impl ModelGraphics {
             None => Some((
                 self.geometry.base(),
                 self.outline.as_ref(),
-                (self.animated_textures.len() == 1)
-                    .then(|| self.animated_textures[0].as_deref())
-                    .flatten(),
+                self.whole_texture.as_deref().or_else(|| {
+                    (self.animated_textures.len() == 1)
+                        .then(|| self.animated_textures[0].as_deref())
+                        .flatten()
+                }),
             )),
             Some(index) => self.parts.get(&index).map(|part| {
                 (

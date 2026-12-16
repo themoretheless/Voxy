@@ -61,6 +61,9 @@ fn gpu_material_sampler_views_share_storage_and_render_distinct_filter_and_wrap_
             )
             .unwrap(),
         ],
+        texture: None,
+        part_lods: Default::default(),
+        part_textures: Default::default(),
     };
     let nearest = TextureSampling {
         wrap_u: TextureWrap::Clamp,

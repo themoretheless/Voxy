@@ -1,10 +1,24 @@
 //! One GPU publication per immutable model revision, shared across its scene owners.
-use crate::{ModelGraphics, PartGraphics, import::EditorAsset, selection_outline};
+use crate::{
+    ModelGraphics, PartGraphics, PartLodGraphics, WholePartGraphics, import::EditorAsset,
+    selection_outline,
+};
 use std::{
     collections::BTreeMap,
     sync::{Arc, Weak},
 };
 use voxy_render::{SceneError, SceneGeometry, SceneRenderer, SceneTexture, TextureSampling};
+
+fn mesh_bounds(mesh: &voxy_render::SceneMesh) -> (glam::Vec3, glam::Vec3) {
+    let mut min = glam::Vec3::splat(f32::INFINITY);
+    let mut max = glam::Vec3::splat(f32::NEG_INFINITY);
+    for vertex in mesh.vertices() {
+        let position = glam::Vec3::from_array(vertex.position);
+        min = min.min(position);
+        max = max.max(position);
+    }
+    (min, max)
+}
 #[derive(Debug)]
 pub(crate) struct GeometryBudgetExceeded {
     pub(crate) additional: u64,
@@ -593,6 +607,18 @@ impl ModelGraphics {
         for mesh in preview {
             total = total.saturating_add(SceneRenderer::mesh_allocation_bytes(mesh));
         }
+        for (node, archive) in &asset.part_lods {
+            if let Some(mesh) = asset
+                .nodes
+                .get(*node as usize)
+                .and_then(|node| node.mesh.as_ref())
+            {
+                total = total.saturating_add(
+                    SceneRenderer::certified_lod_mesh_allocation_bytes(mesh, archive)
+                        .unwrap_or(u64::MAX),
+                );
+            }
+        }
         total
     }
 
@@ -611,6 +637,11 @@ impl ModelGraphics {
                 }
             }
         }
+        bytes += self
+            .part_lods
+            .values()
+            .map(|part| part.bundle.allocation_bytes())
+            .sum::<u64>();
         bytes
             + self
                 .animated_preview
@@ -665,14 +696,21 @@ impl ModelGraphics {
                 geometry_cache.insert(key, (Arc::clone(&geometry), outline.clone()));
                 (geometry, outline)
             };
+            let binding = asset.part_textures.get(
+                &u32::try_from(index).map_err(|_| SceneError::GeometryCapacityExceeded)?,
+            );
+            let (image, sampling, use_mips) = binding.map_or(
+                (node.image, node.sampling, node.use_mips),
+                |binding| (Some(binding.image), binding.sampling, binding.use_mips),
+            );
             let texture = model_texture(
                 renderer,
                 device,
                 queue,
                 asset,
-                node.image,
-                node.sampling,
-                node.use_mips,
+                image,
+                sampling,
+                use_mips,
                 residency_cache,
                 &mut textures,
                 &mut images,
@@ -684,6 +722,71 @@ impl ModelGraphics {
                     outline,
                     texture,
                 },
+            );
+        }
+        // Raw static glTF/GLB whole models with any texture use per-node draws
+        // (grouped by node/material) so every material keeps its texture; the
+        // combined untextured mesh remains the single-draw fast path.
+        let mut whole_parts = Vec::new();
+        // Raw textured static models and multi-material certified bases (one
+        // certified mesh cannot carry multiple textures) use grouped per-node
+        // base draws; single/whole texture bindings keep the LOD path.
+        if (asset.lod.is_none()
+            || (asset.texture.is_none()
+                && asset.nodes.iter().any(|node| node.mesh.is_some() && node.image.is_some())))
+            && asset.animated.is_none()
+            && asset.nodes.iter().any(|node| node.mesh.is_some() && node.image.is_some())
+        {
+            let mut worlds = Vec::with_capacity(asset.nodes.len());
+            for (index, node) in asset.nodes.iter().enumerate() {
+                let local = node
+                    .local
+                    .matrix()
+                    .map_err(|_| SceneError::InvalidGeometry)?;
+                let world = node.parent.map_or(local, |parent| {
+                    worlds
+                        .get(parent)
+                        .copied()
+                        .unwrap_or(glam::Mat4::IDENTITY)
+                        * local
+                });
+                worlds.push(world);
+                if node.mesh.is_some() {
+                    whole_parts.push(WholePartGraphics {
+                        node: u32::try_from(index)
+                            .map_err(|_| SceneError::GeometryCapacityExceeded)?,
+                        local: world,
+                    });
+                }
+            }
+        }
+        let whole_texture = match asset.texture {
+            Some(binding) => model_texture(
+                renderer,
+                device,
+                queue,
+                asset,
+                Some(binding.image),
+                binding.sampling,
+                binding.use_mips,
+                residency_cache,
+                &mut textures,
+                &mut images,
+            )?,
+            None => None,
+        };
+        let mut part_lods = BTreeMap::new();
+        for (&node_index, archive) in &asset.part_lods {
+            let mesh = asset
+                .nodes
+                .get(node_index as usize)
+                .and_then(|node| node.mesh.as_ref())
+                .ok_or(SceneError::InvalidGeometry)?;
+            let bundle = renderer.upload_certified_lod_mesh(device, mesh, archive)?;
+            let (min, max) = mesh_bounds(mesh);
+            part_lods.insert(
+                node_index,
+                PartLodGraphics { bundle, min, max },
             );
         }
         let mut animated_textures = Vec::new();
@@ -712,6 +815,9 @@ impl ModelGraphics {
             geometry,
             outline,
             parts,
+            whole_texture,
+            whole_parts,
+            part_lods,
             animated_preview,
             animated_textures,
             animated_model: asset.animated.clone(),
@@ -877,6 +983,9 @@ mod tests {
             skinned_lod: None,
             nodes: vec![],
             images: vec![],
+            texture: None,
+            part_lods: Default::default(),
+            part_textures: Default::default(),
         };
         let preview = ModelGraphics::preview_meshes(&asset).unwrap();
         assert_eq!(preview.len(), 2);
@@ -900,6 +1009,9 @@ mod tests {
                 .ok()
                 .map(|m| renderer.upload_mesh(&device, &m).unwrap()),
             parts: BTreeMap::new(),
+            whole_texture: None,
+            whole_parts: Vec::new(),
+            part_lods: BTreeMap::new(),
             animated_preview: preview
                 .iter()
                 .map(|m| renderer.upload_mesh(&device, m).unwrap())
@@ -980,6 +1092,9 @@ mod tests {
             },
             outline: None,
             parts: BTreeMap::new(),
+            whole_texture: None,
+            whole_parts: Vec::new(),
+            part_lods: BTreeMap::new(),
             animated_preview: vec![],
             animated_textures: vec![],
             animated_model: None,
@@ -1156,6 +1271,9 @@ mod tests {
                     },
                     outline: None,
                     parts: BTreeMap::new(),
+                    whole_texture: None,
+                    whole_parts: Vec::new(),
+                    part_lods: BTreeMap::new(),
                     animated_preview: vec![],
                     animated_textures: vec![],
                     animated_model: None,
@@ -1274,6 +1392,9 @@ mod tests {
             skinned_lod: None,
             nodes: vec![],
             images: vec![],
+            texture: None,
+            part_lods: Default::default(),
+            part_textures: Default::default(),
         };
         assert!(models[&a].geometry_residency_valid(&asset));
         models.get_mut(&a).unwrap().outline = None;
@@ -1340,6 +1461,9 @@ mod tests {
                             mesh: voxy_render::SceneMesh::quad([1.; 4]),
                             nodes: vec![],
                             images: vec![],
+                            texture: None,
+                            part_lods: Default::default(),
+                            part_textures: Default::default(),
                         },
                         |_, _| Ok(vec![]),
                     )

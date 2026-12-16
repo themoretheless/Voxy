@@ -1646,6 +1646,21 @@ fn main() -> Result<(), Box<dyn Error>> {
         event_loop.run_app(&mut app)?;
         return Ok(());
     }
+    if let Some(index) = args.iter().position(|a| a == "--export-json") {
+        let path = args
+            .get(index + 1)
+            .ok_or("--export-json requires an output path")?;
+        let time_s = args
+            .iter()
+            .position(|a| a == "--export-time")
+            .and_then(|index| args.get(index + 1))
+            .map(|value| value.parse::<f32>())
+            .transpose()?
+            .unwrap_or(0.05);
+        let with_tube = args.iter().any(|a| a == "--export-tube");
+        export_mesh_json(Path::new(path), time_s, with_tube)?;
+        return Ok(());
+    }
 
     let gpu = GpuPipeline::new(None)?;
     let mut sim = VulvaSimulation::new();
@@ -1667,5 +1682,60 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     println!("LABIA TUBE INSERTION SNAPSHOT PASS: {DEFAULT_OUTPUT_PATH}");
+    Ok(())
+}
+
+/// Dumps the current simulation surface for offline path-traced look development.
+///
+/// The JSON schema is intentionally plain (flat float arrays) so external
+/// renderers do not need to replicate any Voxy shader or material state.
+fn export_mesh_json(path: &Path, time_s: f32, with_tube: bool) -> Result<(), Box<dyn Error>> {
+    let mut sim = VulvaSimulation::new();
+    let (mut vertices, kin) = sim.build_vertices(time_s);
+    let mut indices = VulvaSimulation::build_polar_grid_indices();
+    if with_tube {
+        let wetness = (0.85 + sim.lubricant_boost).clamp(0.0, 1.0);
+        append_tube_and_meniscus_mesh(&mut vertices, &mut indices, kin, wetness);
+    }
+    let positions: Vec<[f32; 3]> = vertices.iter().map(|v| v.position).collect();
+    let normals: Vec<[f32; 3]> = vertices.iter().map(|v| v.normal).collect();
+    let colors: Vec<[f32; 3]> = vertices.iter().map(|v| v.color).collect();
+    let region: Vec<f32> = vertices.iter().map(|v| v.tissue_props[0]).collect();
+    let roughness: Vec<f32> = vertices.iter().map(|v| v.tissue_props[1]).collect();
+    let sss: Vec<f32> = vertices.iter().map(|v| v.tissue_props[2]).collect();
+    let wetness: Vec<f32> = vertices.iter().map(|v| v.tissue_props[3]).collect();
+    let uv_world: Vec<[f32; 2]> = vertices.iter().map(|v| v.uv_world).collect();
+    let document = serde_json::json!({
+        "source": "crates/voxy_app/examples/labia_tube_insertion.rs",
+        "units": "millimetres",
+        "time_s": time_s,
+        "kinematics": {
+            "insertion_phase": kin.insertion_phase,
+            "tip_z_mm": kin.tip_z_mm,
+            "velocity_z_mm_s": kin.velocity_z_mm_s,
+        },
+        "with_tube": with_tube,
+        "positions": positions,
+        "normals": normals,
+        "colors": colors,
+        "region_id": region,
+        "roughness": roughness,
+        "sss": sss,
+        "wetness": wetness,
+        "uv_world": uv_world,
+        "indices": indices,
+    });
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, serde_json::to_vec(&document)?)?;
+    println!(
+        "LABIA MESH EXPORT: {} vertices, {} indices -> {}",
+        vertices.len(),
+        indices.len(),
+        path.display()
+    );
     Ok(())
 }

@@ -1,0 +1,384 @@
+{
+  "backend": "BrowserWebGpu",
+  "ticks": 130,
+  "destroyed": 91,
+  "audio": {
+    "frames": 272000,
+    "peak": 0.37925052642822266,
+    "rms": 0.18783268986428256
+  },
+  "phases": {
+    "settled": {
+      "cache": {
+        "builds": 204,
+        "entries": 8,
+        "evictions": 196,
+        "invalidations": 0,
+        "reuses": 624,
+        "revision": 1
+      },
+      "frames": 220800,
+      "listenerLocal": [
+        0,
+        0.05624999850988388,
+        0
+      ],
+      "listenerRenderLocal": [
+        0,
+        0.05624997615814209,
+        0
+      ],
+      "listenerWorld": [
+        16,
+        10.899999618530273,
+        16
+      ],
+      "peak": 0.37925052642822266,
+      "rms": 0.19914175485551963,
+      "samples": 441600,
+      "sources": [
+        {
+          "headShadow": 0,
+          "itd": 0.00011999999696854502,
+          "lowpassHz": 7757.3564453125,
+          "occlusionGain": 1,
+          "pinnaCutoffHz": 11000,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": 0.00011999999696854502,
+          "pinnaNotchDepth": 0,
+          "pitch": 1,
+          "position": [
+            16,
+            20.899999618530273,
+            16
+          ],
+          "role": "clear-above",
+          "staticGain": 1,
+          "time": 0.6000000238418579,
+          "voxelGain": 1
+        },
+        {
+          "headShadow": 0,
+          "itd": -0.00011999999696854502,
+          "lowpassHz": 600,
+          "occlusionGain": 0.015848932787775993,
+          "pinnaCutoffHz": 6500,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": -0.00011999999696854502,
+          "pinnaNotchDepth": 0,
+          "pitch": 1,
+          "position": [
+            16,
+            7.899999618530273,
+            16
+          ],
+          "role": "occluded-below",
+          "staticGain": 1,
+          "time": 0.6000000238418579,
+          "voxelGain": 0.015848932787775993
+        },
+        {
+          "headShadow": 0.3224126696586609,
+          "itd": 0.0003111462574452162,
+          "lowpassHz": 8152.80810546875,
+          "occlusionGain": 1,
+          "pinnaCutoffHz": 9085.896484375,
+          "pinnaElevationIld": 0.7276068925857544,
+          "pinnaElevationItd": 0.00005820854858029634,
+          "pinnaNotchDepth": 0.65484619140625,
+          "pitch": 1,
+          "position": [
+            20,
+            14.899999618530273,
+            22
+          ],
+          "role": "rear-right-above",
+          "staticGain": 1,
+          "time": 0.5999791622161865,
+          "voxelGain": 1
+        }
+      ],
+      "steps": 276,
+      "worldRevision": 1
+    },
+    "idle": {
+      "cache": {
+        "builds": 204,
+        "entries": 8,
+        "evictions": 196,
+        "invalidations": 0,
+        "reuses": 684,
+        "revision": 1
+      },
+      "frames": 236800,
+      "listenerLocal": [
+        0,
+        0.05624999850988388,
+        0
+      ],
+      "listenerRenderLocal": [
+        0,
+        0.05624997615814209,
+        0
+      ],
+      "listenerWorld": [
+        16,
+        10.899999618530273,
+        16
+      ],
+      "peak": 0.37925052642822266,
+      "rms": 0.19489274233712978,
+      "samples": 473600,
+      "sources": [
+        {
+          "headShadow": 0,
+          "itd": 0.00011999999696854502,
+          "lowpassHz": 7757.3564453125,
+          "occlusionGain": 1,
+          "pinnaCutoffHz": 11000,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": 0.00011999999696854502,
+          "pinnaNotchDepth": 0,
+          "pitch": 1,
+          "position": [
+            16,
+            20.899999618530273,
+            16
+          ],
+          "role": "clear-above",
+          "staticGain": 1,
+          "time": 0.9333333373069763,
+          "voxelGain": 1
+        },
+        {
+          "headShadow": 0,
+          "itd": -0.00011999999696854502,
+          "lowpassHz": 600,
+          "occlusionGain": 0.015848932787775993,
+          "pinnaCutoffHz": 6500,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": -0.00011999999696854502,
+          "pinnaNotchDepth": 0,
+          "pitch": 1,
+          "position": [
+            16,
+            7.899999618530273,
+            16
+          ],
+          "role": "occluded-below",
+          "staticGain": 1,
+          "time": 0.9333333373069763,
+          "voxelGain": 0.015848932787775993
+        },
+        {
+          "headShadow": 0.3224126696586609,
+          "itd": 0.0003111462574452162,
+          "lowpassHz": 8152.80810546875,
+          "occlusionGain": 1,
+          "pinnaCutoffHz": 9085.896484375,
+          "pinnaElevationIld": 0.7276068925857544,
+          "pinnaElevationItd": 0.00005820854858029634,
+          "pinnaNotchDepth": 0.65484619140625,
+          "pitch": 1,
+          "position": [
+            20,
+            14.899999618530273,
+            22
+          ],
+          "role": "rear-right-above",
+          "staticGain": 1,
+          "time": 0.9333124756813049,
+          "voxelGain": 1
+        }
+      ],
+      "steps": 296,
+      "worldRevision": 1
+    },
+    "moved": {
+      "cache": {
+        "builds": 243,
+        "entries": 8,
+        "evictions": 235,
+        "invalidations": 0,
+        "reuses": 771,
+        "revision": 1
+      },
+      "frames": 270400,
+      "listenerLocal": [
+        0.0677083358168602,
+        0.05624999850988388,
+        0
+      ],
+      "listenerRenderLocal": [
+        0.06770837306976318,
+        0.05624997615814209,
+        0
+      ],
+      "listenerWorld": [
+        17.08333396911621,
+        10.899999618530273,
+        16
+      ],
+      "peak": 0.37925052642822266,
+      "rms": 0.18738628399294682,
+      "samples": 540800,
+      "sources": [
+        {
+          "headShadow": 0,
+          "itd": 0.00011999999696854502,
+          "lowpassHz": 7757.3564453125,
+          "occlusionGain": 1,
+          "pinnaCutoffHz": 11000,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": 0.00011999999696854502,
+          "pinnaNotchDepth": 0,
+          "pitch": 1,
+          "position": [
+            17.08333396911621,
+            20.899999618530273,
+            16
+          ],
+          "role": "clear-above",
+          "staticGain": 1,
+          "time": 0.6333333253860474,
+          "voxelGain": 1
+        },
+        {
+          "headShadow": 0,
+          "itd": -0.00011999999696854502,
+          "lowpassHz": 600,
+          "occlusionGain": 0.015848932787775993,
+          "pinnaCutoffHz": 6500,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": -0.00011999999696854502,
+          "pinnaNotchDepth": 0,
+          "pitch": 1,
+          "position": [
+            17.08333396911621,
+            7.899999618530273,
+            16
+          ],
+          "role": "occluded-below",
+          "staticGain": 1,
+          "time": 0.6333333253860474,
+          "voxelGain": 0.015848932787775993
+        },
+        {
+          "headShadow": 0.3224126696586609,
+          "itd": 0.0003111462574452162,
+          "lowpassHz": 8152.80810546875,
+          "occlusionGain": 1,
+          "pinnaCutoffHz": 9085.896484375,
+          "pinnaElevationIld": 0.7276068925857544,
+          "pinnaElevationItd": 0.00005820854858029634,
+          "pinnaNotchDepth": 0.65484619140625,
+          "pitch": 1,
+          "position": [
+            21.08333396911621,
+            14.899999618530273,
+            22
+          ],
+          "role": "rear-right-above",
+          "staticGain": 1,
+          "time": 0.6333125233650208,
+          "voxelGain": 1
+        }
+      ],
+      "steps": 338,
+      "worldRevision": 1
+    },
+    "edited": {
+      "cache": {
+        "builds": 246,
+        "entries": 3,
+        "evictions": 235,
+        "invalidations": 8,
+        "reuses": 774,
+        "revision": 3
+      },
+      "frames": 272000,
+      "listenerLocal": [
+        0.0677083358168602,
+        0.05624999850988388,
+        0
+      ],
+      "listenerRenderLocal": [
+        0.06770837306976318,
+        0.05624997615814209,
+        0
+      ],
+      "listenerWorld": [
+        17.08333396911621,
+        10.899999618530273,
+        16
+      ],
+      "peak": 0.37925052642822266,
+      "rms": 0.18783268986428256,
+      "samples": 544000,
+      "sources": [
+        {
+          "headShadow": 0,
+          "itd": 0.00011999999696854502,
+          "lowpassHz": 7757.3564453125,
+          "occlusionGain": 1,
+          "pinnaCutoffHz": 11000,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": 0.00011999999696854502,
+          "pinnaNotchDepth": 0,
+          "pitch": 1,
+          "position": [
+            17.08333396911621,
+            20.899999618530273,
+            16
+          ],
+          "role": "clear-above",
+          "staticGain": 1,
+          "time": 0.6666666865348816,
+          "voxelGain": 1
+        },
+        {
+          "headShadow": 0,
+          "itd": -0.00011999999696854502,
+          "lowpassHz": 10545.0439453125,
+          "occlusionGain": 1,
+          "pinnaCutoffHz": 6500,
+          "pinnaElevationIld": 0,
+          "pinnaElevationItd": -0.00011999999696854502,
+          "pinnaNotchDepth": 0,
+          "pitch": 1,
+          "position": [
+            17.08333396911621,
+            7.899999618530273,
+            16
+          ],
+          "role": "occluded-below",
+          "staticGain": 1,
+          "time": 0.6666666865348816,
+          "voxelGain": 1
+        },
+        {
+          "headShadow": 0.3224126696586609,
+          "itd": 0.0003111462574452162,
+          "lowpassHz": 8152.80810546875,
+          "occlusionGain": 1,
+          "pinnaCutoffHz": 9085.896484375,
+          "pinnaElevationIld": 0.7276068925857544,
+          "pinnaElevationItd": 0.00005820854858029634,
+          "pinnaNotchDepth": 0.65484619140625,
+          "pitch": 1,
+          "position": [
+            21.08333396911621,
+            14.899999618530273,
+            22
+          ],
+          "role": "rear-right-above",
+          "staticGain": 1,
+          "time": 0.6666458249092102,
+          "voxelGain": 1
+        }
+      ],
+      "steps": 340,
+      "worldRevision": 3
+    }
+  }
+}

@@ -74,12 +74,14 @@
 //! advancing the baseline.
 use crate::GameplayError;
 use crate::{
-    AudioCone, AudioListenerSnapshot, AudioSource, SceneAudioSnapshot, compute_doppler_pitch_shift,
+    AudioCone, AudioListenerSnapshot, AudioSource, PinnaCue, SceneAudioSnapshot,
+    compute_doppler_pitch_shift,
 };
 use std::collections::{HashMap, HashSet};
 use voxy_audio::{
-    AudioError, Clip, Mixer, ReverbSettings, VoiceId, air_absorption_lowpass_cutoff_hz_at,
-    directional_cone_gain, occlusion_muffle_cutoff_hz, spatial_gains,
+    AudioError, Clip, MAX_INTERAURAL_DELAY_SECONDS, Mixer, ReverbSettings, VoiceId,
+    air_absorption_lowpass_cutoff_hz_at, directional_cone_gain, occlusion_muffle_cutoff_hz,
+    spatial_gains,
 };
 use voxy_scene::NodeId;
 #[derive(Debug)]
@@ -92,9 +94,13 @@ struct SourceVoice {
     forward: Option<[f32; 3]>,
     cone: Option<AudioCone>,
     cone_gain: f32,
-    /// Derived front/back + elevation pinna cutoff (`None` = level front/head
+    /// Derived front/back + elevation pinna cue (`None` = level front/head
     /// bypass, non-spatial, listenerless or coincident).
-    pinna_cutoff: Option<f32>,
+    pinna: Option<PinnaCue>,
+    /// Whether the restored cue carries the extended notch/elevation fields
+    /// (new wires). Legacy cutoff-only checkpoints keep writing cutoff-only
+    /// wires until the next sync or local geometry setter re-derives all cues.
+    pinna_extended: bool,
     /// Authored/user pitch; checkpointed instead of the Doppler-multiplied speed.
     base_pitch: f32,
     /// Last Doppler multiplier (`1.0` without an elapsed-time sync or motion).
@@ -167,7 +173,7 @@ struct SpatialRouteInput {
 }
 fn spatial_route(
     input: SpatialRouteInput,
-) -> Result<([f32; 2], Option<f32>, f32, f32, f32, Option<f32>), GameplayError> {
+) -> Result<([f32; 2], Option<f32>, f32, f32, f32, Option<PinnaCue>), GameplayError> {
     let SpatialRouteInput {
         listener,
         position,
@@ -224,9 +230,40 @@ fn spatial_route(
     );
     let head_shadow =
         crate::source_head_shadow_strength(listener.position, listener.right, position);
-    let pinna_cutoff =
-        crate::source_pinna_cutoff_hz(listener.position, listener.forward, listener.up, position);
-    Ok((gains, cutoff, cone_gain, itd, head_shadow, pinna_cutoff))
+    let pinna = crate::source_pinna_cue(
+        listener.position,
+        listener.right,
+        listener.forward,
+        listener.up,
+        position,
+    );
+    // Elevation ITD is a bounded deterministic offset added to the horizontal
+    // Woodworth delay; the mixer ring bound still applies.
+    let elevation_itd = pinna.map_or(0.0, |cue| cue.elevation_itd_seconds);
+    let itd =
+        (itd + elevation_itd).clamp(-MAX_INTERAURAL_DELAY_SECONDS, MAX_INTERAURAL_DELAY_SECONDS);
+    // Elevation ILD attenuates one ear (positive above → far ear, negative
+    // below → near ear); center/front/back lateral zero leaves both unchanged.
+    let mut gains = gains;
+    if let Some(cue) = pinna
+        && cue.elevation_ild_db != 0.0
+    {
+        let azimuth = crate::source_azimuth_radians(listener.position, listener.right, position);
+        if azimuth > 0.0 {
+            if cue.elevation_ild_db > 0.0 {
+                gains[0] *= 10.0_f32.powf(-cue.elevation_ild_db / 20.0);
+            } else {
+                gains[1] *= 10.0_f32.powf(cue.elevation_ild_db / 20.0);
+            }
+        } else if azimuth < 0.0 {
+            if cue.elevation_ild_db > 0.0 {
+                gains[1] *= 10.0_f32.powf(-cue.elevation_ild_db / 20.0);
+            } else {
+                gains[0] *= 10.0_f32.powf(cue.elevation_ild_db / 20.0);
+            }
+        }
+    }
+    Ok((gains, cutoff, cone_gain, itd, head_shadow, pinna))
 }
 fn validate_snapshot_reverb(
     reverb: Option<ReverbSettings>,
@@ -407,7 +444,7 @@ impl SceneAudioRuntime {
             {
                 return Err("invalid or duplicate scene audio source".into());
             }
-            let (gains, lowpass, cone_gain, itd, head_shadow, pinna_cutoff) =
+            let (gains, lowpass, cone_gain, itd, head_shadow, pinna) =
                 spatial_route(SpatialRouteInput {
                     listener: snapshot.listener,
                     position: Some(source.position),
@@ -462,7 +499,7 @@ impl SceneAudioRuntime {
                 cone_gain,
                 itd,
                 head_shadow,
-                pinna_cutoff,
+                pinna,
                 clip,
                 published_revision,
                 source_velocity,
@@ -479,7 +516,7 @@ impl SceneAudioRuntime {
             cone_gain,
             itd,
             head_shadow,
-            pinna_cutoff,
+            pinna,
             clip,
             published_revision,
             source_velocity,
@@ -507,7 +544,8 @@ impl SceneAudioRuntime {
                         forward: source.forward,
                         cone: source.cone,
                         cone_gain,
-                        pinna_cutoff,
+                        pinna,
+                        pinna_extended: pinna.is_some(),
                         base_pitch,
                         doppler_pitch: 1.0,
                         velocity: [0.0; 3],
@@ -542,8 +580,13 @@ impl SceneAudioRuntime {
                         if self.mixer.head_shadow(voice) != Some(head_shadow) {
                             self.mixer.set_voice_head_shadow(voice, head_shadow)?;
                         }
+                        let pinna_cutoff = pinna.map(|cue| cue.cutoff_hz);
                         if self.mixer.pinna(voice) != pinna_cutoff {
                             self.mixer.set_voice_pinna(voice, pinna_cutoff)?;
+                        }
+                        let pinna_notch = pinna.map_or(0.0, |cue| cue.notch_depth);
+                        if self.mixer.pinna_notch(voice).unwrap_or(0.0) != pinna_notch {
+                            self.mixer.set_voice_pinna_notch(voice, pinna_notch)?;
                         }
                         let effective = effective_pitch(entry.base_pitch, entry.doppler_pitch);
                         if self.mixer.speed(voice) != Some(effective) {
@@ -562,7 +605,8 @@ impl SceneAudioRuntime {
             entry.forward = source.forward;
             entry.cone = source.cone;
             entry.cone_gain = cone_gain;
-            entry.pinna_cutoff = pinna_cutoff;
+            entry.pinna = pinna;
+            entry.pinna_extended = pinna.is_some();
         }
         // Commit the previous-position/listener baseline only after the entire
         // apply loop succeeds. Preflight errors leave all state untouched;
@@ -868,6 +912,16 @@ impl SceneAudioRuntime {
         self.mixer.pinna(voice)
     }
 
+    /// Full front/back + elevation pinna cue for one source. `None` when every
+    /// cue is bypassed (level front-hemisphere/center, non-spatial,
+    /// listenerless, coincident) or unknown. A restored legacy cutoff-only
+    /// checkpoint reports `Some` with zero notch/elevation components until the
+    /// next sync re-derives the cue from scene geometry.
+    #[must_use]
+    pub fn source_pinna_cue(&self, owner: NodeId) -> Option<PinnaCue> {
+        self.sources.get(&owner)?.pinna
+    }
+
     /// Directional cone gain of one source from the latest snapshot in `[0, 1]`.
     /// `1.0` for a missing cone/forward, non-spatial source, listenerless
     /// source, or `outer_cone_degrees >= 360`. Restored checkpoints report `1.0`
@@ -971,7 +1025,7 @@ impl SceneAudioRuntime {
             return Ok(false);
         };
         entry.descriptor.spatial = spatial;
-        let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna_cutoff) =
+        let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna) =
             spatial_route(SpatialRouteInput {
                 listener: self.listener,
                 position: self.positions.get(&owner).copied(),
@@ -984,7 +1038,8 @@ impl SceneAudioRuntime {
                 rate: self.rate,
             })?;
         entry.cone_gain = cone_gain;
-        entry.pinna_cutoff = pinna_cutoff;
+        entry.pinna = pinna;
+        entry.pinna_extended = pinna.is_some();
         if let Some(voice) = entry.voice {
             self.mixer
                 .ramp_channel_gains(voice, channel_gains, 0)
@@ -998,8 +1053,13 @@ impl SceneAudioRuntime {
             if self.mixer.head_shadow(voice) != Some(head_shadow) {
                 self.mixer.set_voice_head_shadow(voice, head_shadow)?;
             }
+            let pinna_cutoff = pinna.map(|cue| cue.cutoff_hz);
             if self.mixer.pinna(voice) != pinna_cutoff {
                 self.mixer.set_voice_pinna(voice, pinna_cutoff)?;
+            }
+            let pinna_notch = pinna.map_or(0.0, |cue| cue.notch_depth);
+            if self.mixer.pinna_notch(voice).unwrap_or(0.0) != pinna_notch {
+                self.mixer.set_voice_pinna_notch(voice, pinna_notch)?;
             }
         }
         Ok(true)
@@ -1025,7 +1085,7 @@ impl SceneAudioRuntime {
         };
         entry.descriptor.near = near;
         entry.descriptor.far = far;
-        let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna_cutoff) =
+        let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna) =
             spatial_route(SpatialRouteInput {
                 listener: self.listener,
                 position: self.positions.get(&owner).copied(),
@@ -1038,7 +1098,8 @@ impl SceneAudioRuntime {
                 rate: self.rate,
             })?;
         entry.cone_gain = cone_gain;
-        entry.pinna_cutoff = pinna_cutoff;
+        entry.pinna = pinna;
+        entry.pinna_extended = pinna.is_some();
         if let Some(voice) = entry.voice {
             self.mixer
                 .ramp_channel_gains(voice, channel_gains, 0)
@@ -1052,8 +1113,13 @@ impl SceneAudioRuntime {
             if self.mixer.head_shadow(voice) != Some(head_shadow) {
                 self.mixer.set_voice_head_shadow(voice, head_shadow)?;
             }
+            let pinna_cutoff = pinna.map(|cue| cue.cutoff_hz);
             if self.mixer.pinna(voice) != pinna_cutoff {
                 self.mixer.set_voice_pinna(voice, pinna_cutoff)?;
+            }
+            let pinna_notch = pinna.map_or(0.0, |cue| cue.notch_depth);
+            if self.mixer.pinna_notch(voice).unwrap_or(0.0) != pinna_notch {
+                self.mixer.set_voice_pinna_notch(voice, pinna_notch)?;
             }
         }
         Ok(true)
@@ -4922,6 +4988,24 @@ mod tests {
             below.source_pinna_cutoff(below_owner),
             Some(voxy_audio::PINNA_ELEVATION_BELOW_CUTOFF_HZ)
         );
+        let back_cue = back.source_pinna_cue(back_owner).unwrap();
+        assert_eq!(back_cue.notch_depth, voxy_audio::PINNA_NOTCH_MAX_DEPTH);
+        assert_eq!(back_cue.elevation_itd_seconds, 0.0);
+        assert_eq!(back_cue.elevation_ild_db, 0.0);
+        let above_cue = above.source_pinna_cue(above_owner).unwrap();
+        assert_eq!(above_cue.notch_depth, 0.0);
+        assert!(
+            (above_cue.elevation_itd_seconds - voxy_audio::PINNA_ELEVATION_ITD_MAX_SECONDS).abs()
+                < 1e-9
+        );
+        assert_eq!(above_cue.elevation_ild_db, 0.0);
+        let below_cue = below.source_pinna_cue(below_owner).unwrap();
+        assert_eq!(below_cue.notch_depth, 0.0);
+        assert!(
+            (below_cue.elevation_itd_seconds + voxy_audio::PINNA_ELEVATION_ITD_MAX_SECONDS).abs()
+                < 1e-9
+        );
+        assert_eq!(below_cue.elevation_ild_db, 0.0);
         // Front bypasses; back, above and below attenuate 8 kHz; below is
         // stronger than above and all are stronger than front.
         let front_energy = rms(&front_high, 0);
@@ -4934,9 +5018,40 @@ mod tests {
                 && below_energy > back_energy,
             "front {front_energy} above {above_energy} below {below_energy} back {back_energy}"
         );
-        for out in [&front_high, &back_high, &above_high, &below_high] {
+        // Front and level-rear (center azimuth, zero elevation) keep equal ear
+        // energy; overhead/underfoot ITD delays one ear fractionally, so their
+        // steady-state RMS differs slightly rather than bit-exactly.
+        for out in [&front_high, &back_high] {
             assert_eq!(rms(out, 0), rms(out, 1));
         }
+        for out in [&above_high, &below_high] {
+            let left = rms(out, 0);
+            let right = rms(out, 1);
+            assert!(
+                (left - right).abs() / left.max(right) < 0.2,
+                "elevation ears {left} vs {right}"
+            );
+        }
+        // Front/back notch: a 4.8 kHz tone on the rear source is attenuated far
+        // more than the same level 8 kHz tone relative to the front bypass.
+        let notch = Clip::new(
+            48_000,
+            (0..4_800)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 4_800.0 / 48_000.0).sin() * 0.7;
+                    [x, x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let (_, _, front_notch) = render(Vec3::new(0.0, 0.0, -5.0), notch.clone());
+        let (_, _, back_notch) = render(Vec3::new(0.0, 0.0, 5.0), notch);
+        let high_ratio = back_energy / front_energy;
+        let notch_ratio = rms(&back_notch, 0) / rms(&front_notch, 0);
+        assert!(
+            notch_ratio < high_ratio * 0.6,
+            "notch ratio {notch_ratio} !< high ratio {high_ratio} * 0.6"
+        );
         // Low frequency sees little pinna loss; front and back stay close.
         let (_, _, front_low) = render(Vec3::new(0.0, 0.0, -5.0), low.clone());
         let (_, _, back_low) = render(Vec3::new(0.0, 0.0, 5.0), low);
@@ -4993,6 +5108,218 @@ mod tests {
             })
             .unwrap();
         assert_eq!(listenerless.source_pinna_cutoff(owner), None);
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers elevation ITD impulse order, lateral ILD channel ratios and center/front bypass in one fixture"
+    )]
+    fn pinna_elevation_itd_and_lateral_ild_shape_impulse_and_tone() {
+        let build = |position: Vec3, clip: Clip, frames: usize| {
+            let mut scene = SceneGraph::new(2);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(listener, AudioListener::default())
+                .unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: position,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 1.0,
+                        looping: true,
+                        spatial: true,
+                        near: 1.0,
+                        far: 20.0,
+                        reverb_send: 1.0,
+                    },
+                )
+                .unwrap();
+            let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+            runtime
+                .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                    Ok(clip.clone())
+                })
+                .unwrap();
+            let mut out = vec![[0.0; 2]; frames];
+            runtime.render(&mut out);
+            (runtime, owner, out)
+        };
+        let first = |frames: &[[f32; 2]], channel: usize| -> Option<usize> {
+            frames.iter().position(|frame| frame[channel] != 0.0)
+        };
+        let impulse = Clip::new(48_000, vec![[0.5, 0.5]]).unwrap();
+        // Level front and coincident center bypass every pinna component.
+        let (front, front_owner, front_out) = build(Vec3::new(0.0, 0.0, -5.0), impulse.clone(), 64);
+        assert_eq!(front.source_pinna_cue(front_owner), None);
+        assert_eq!(front.source_itd(front_owner), Some(0.0));
+        assert_eq!(
+            (first(&front_out, 0), first(&front_out, 1)),
+            (Some(0), Some(0))
+        );
+        assert_eq!(front_out[0][0], front_out[0][1]);
+        let (center, center_owner, center_out) = build(Vec3::ZERO, impulse.clone(), 64);
+        assert_eq!(center.source_pinna_cue(center_owner), None);
+        assert_eq!(
+            (first(&center_out, 0), first(&center_out, 1)),
+            (Some(0), Some(0))
+        );
+        // Overhead: positive elevation ITD delays the left (far) ear; underfoot
+        // reverses the sign so the right ear lags. No vertical ILD at center.
+        let (above, above_owner, above_out) = build(Vec3::new(0.0, 5.0, 0.0), impulse.clone(), 64);
+        let above_itd = above.source_itd(above_owner).unwrap();
+        assert!(
+            (above_itd - voxy_audio::PINNA_ELEVATION_ITD_MAX_SECONDS).abs() < 1e-8,
+            "above itd {above_itd}"
+        );
+        assert_eq!(first(&above_out, 1), Some(0));
+        let above_left = first(&above_out, 0).unwrap();
+        assert!(above_left > 0 && above_left < 8, "left first {above_left}");
+        let above_cue = above.source_pinna_cue(above_owner).unwrap();
+        assert_eq!(above_cue.elevation_ild_db, 0.0);
+        assert_eq!(above_cue.notch_depth, 0.0);
+        let (below, below_owner, below_out) = build(Vec3::new(0.0, -5.0, 0.0), impulse, 64);
+        let below_itd = below.source_itd(below_owner).unwrap();
+        assert!(
+            (below_itd + voxy_audio::PINNA_ELEVATION_ITD_MAX_SECONDS).abs() < 1e-8,
+            "below itd {below_itd}"
+        );
+        assert_eq!(first(&below_out, 0), Some(0));
+        let below_right = first(&below_out, 1).unwrap();
+        assert!(
+            below_right > 0 && below_right < 8,
+            "right first {below_right}"
+        );
+        assert_eq!(
+            below
+                .source_pinna_cue(below_owner)
+                .unwrap()
+                .elevation_ild_db,
+            0.0
+        );
+
+        // Low 200 Hz tone isolates ILD: head-shadow and cutoff are nearly flat
+        // there, while the ±1.5·elevation dB ear attenuation stays measurable.
+        let low = Clip::new(
+            48_000,
+            (0..4_800)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 200.0 / 48_000.0).sin() * 0.7;
+                    [x, x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let rms = |frames: &[[f32; 2]], channel: usize| -> f32 {
+            let sum: f64 = frames[1_200..]
+                .iter()
+                .map(|frame| f64::from(frame[channel]).powi(2))
+                .sum();
+            (sum / (frames.len() - 1_200) as f64).sqrt() as f32
+        };
+        let render_low = |position: Vec3| -> (SceneAudioRuntime, NodeId, Vec<[f32; 2]>) {
+            build(position, low.clone(), 4_800)
+        };
+        let (above_center, above_center_owner, above_center_low) =
+            render_low(Vec3::new(0.0, 5.0, 0.0));
+        assert_eq!(
+            above_center
+                .source_pinna_cue(above_center_owner)
+                .unwrap()
+                .elevation_ild_db,
+            0.0
+        );
+        let center_ratio = rms(&above_center_low, 0) / rms(&above_center_low, 1);
+        assert!(
+            (center_ratio - 1.0).abs() < 0.02,
+            "center ratio {center_ratio}"
+        );
+
+        let (above_right, above_right_owner, above_right_low) =
+            render_low(Vec3::new(5.0, 5.0, 0.0));
+        let (below_right, below_right_owner, below_right_low) =
+            render_low(Vec3::new(5.0, -5.0, 0.0));
+        let above_right_cue = above_right.source_pinna_cue(above_right_owner).unwrap();
+        let below_right_cue = below_right.source_pinna_cue(below_right_owner).unwrap();
+        assert!(above_right_cue.elevation_ild_db > 0.9);
+        assert!(below_right_cue.elevation_ild_db < -0.9);
+        let above_right_ratio = rms(&above_right_low, 0) / rms(&above_right_low, 1);
+        let below_right_ratio = rms(&below_right_low, 0) / rms(&below_right_low, 1);
+        assert!(
+            above_right_ratio < below_right_ratio * 0.9,
+            "above-right {above_right_ratio} vs below-right {below_right_ratio}"
+        );
+        // Mirror side: ILD selects the opposite ear; signed cue magnitude stays
+        // elevation-driven and the runtime uses azimuth sign for near/far.
+        let (above_left, above_left_owner, above_left_low) = render_low(Vec3::new(-5.0, 5.0, 0.0));
+        let (below_left, below_left_owner, below_left_low) = render_low(Vec3::new(-5.0, -5.0, 0.0));
+        assert_eq!(
+            above_left
+                .source_pinna_cue(above_left_owner)
+                .unwrap()
+                .elevation_ild_db,
+            above_right_cue.elevation_ild_db
+        );
+        assert_eq!(
+            below_left
+                .source_pinna_cue(below_left_owner)
+                .unwrap()
+                .elevation_ild_db,
+            below_right_cue.elevation_ild_db
+        );
+        let above_left_ratio = rms(&above_left_low, 1) / rms(&above_left_low, 0);
+        let below_left_ratio = rms(&below_left_low, 1) / rms(&below_left_low, 0);
+        assert!(
+            above_left_ratio < below_left_ratio * 0.9,
+            "above-left {above_left_ratio} vs below-left {below_left_ratio}"
+        );
+        // Level lateral sources bypass pinna entirely and anchor the pan/head-
+        // shadow-only ratio: above attenuates the far ear further, below moves
+        // the attenuation to the near ear. (5, 0, -5) is level front-right
+        // diagonal with the same azimuth/pan/ITD/head-shadow as (5, ±5, 0), so
+        // pinna fully bypasses and the ratio isolates the elevation ILD.
+        let (level_right, level_right_owner, level_right_low) =
+            render_low(Vec3::new(5.0, 0.0, -5.0));
+        assert_eq!(level_right.source_pinna_cue(level_right_owner), None);
+        let level_right_ratio = rms(&level_right_low, 0) / rms(&level_right_low, 1);
+        assert!(
+            above_right_ratio < level_right_ratio * 0.98,
+            "above-right {above_right_ratio} vs level {level_right_ratio}"
+        );
+        assert!(
+            below_right_ratio > level_right_ratio * 1.02,
+            "below-right {below_right_ratio} vs level {level_right_ratio}"
+        );
+        let (level_left, level_left_owner, level_left_low) = render_low(Vec3::new(-5.0, 0.0, -5.0));
+        assert_eq!(level_left.source_pinna_cue(level_left_owner), None);
+        let level_left_ratio = rms(&level_left_low, 1) / rms(&level_left_low, 0);
+        assert!(
+            above_left_ratio < level_left_ratio * 0.98,
+            "above-left {above_left_ratio} vs level {level_left_ratio}"
+        );
+        assert!(
+            below_left_ratio > level_left_ratio * 1.02,
+            "below-left {below_left_ratio} vs level {level_left_ratio}"
+        );
+        // Elevation ITD shifts the lateral total in opposite directions: the
+        // above source's positive offset is larger than the below source's.
+        let above_right_itd = above_right.source_itd(above_right_owner).unwrap();
+        let below_right_itd = below_right.source_itd(below_right_owner).unwrap();
+        assert!(
+            above_right_itd - below_right_itd > 0.000_16,
+            "lateral elevation ITD above={above_right_itd} below={below_right_itd}"
+        );
     }
     #[test]
     #[expect(

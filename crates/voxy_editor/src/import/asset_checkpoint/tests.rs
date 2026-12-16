@@ -108,6 +108,9 @@ fn static_asset() -> EditorAsset {
         skinned_lod: None,
         nodes: vec![node],
         images,
+        texture: None,
+        part_lods: Default::default(),
+        part_textures: Default::default(),
     }
 }
 #[test]

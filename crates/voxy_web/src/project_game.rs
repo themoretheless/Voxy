@@ -187,6 +187,8 @@ enum PartGeometry {
     },
     CpuMorph,
     Lod,
+    /// Per-part static certified LOD selected for concrete node `u32`.
+    PartLod(u32),
 }
 
 #[derive(Debug)]
@@ -194,6 +196,8 @@ struct ProjectModel {
     parts: Vec<ModelPart>,
     animation: Option<Arc<ModelAsset>>,
     lod: Option<ProjectLod>,
+    /// Per-node static certified LOD bundles keyed by `editor.model-part.v1` node.
+    part_lods: BTreeMap<u32, ProjectLod>,
 }
 
 #[derive(Debug)]
@@ -941,13 +945,17 @@ impl ProjectGame {
         // Preserve the exact state bytes for all non-LOD projects. Static
         // certified LOD scenes additionally expose their last selection pass
         // so browser qualification can assert candidate levels and errors.
-        let has_lod = self.graphics.instances.iter().any(|instance| {
-            instance.part.is_none()
-                && self
-                    .graphics
-                    .models
-                    .get(&instance.asset)
-                    .is_some_and(|model| model.lod.is_some())
+        let has_lod = self.graphics.instances.iter().any(|instance| match instance.part {
+            None => self
+                .graphics
+                .models
+                .get(&instance.asset)
+                .is_some_and(|model| model.lod.is_some()),
+            Some(node) => self
+                .graphics
+                .part_models
+                .get(&(instance.asset.clone(), node))
+                .is_some_and(|model| model.part_lods.contains_key(&node)),
         });
         if !has_lod {
             return Ok(document);
@@ -956,13 +964,21 @@ impl ProjectGame {
         let (target_pixels, hysteresis) = ProjectLod::policy();
         let mut instances = Vec::new();
         for instance in &self.graphics.instances {
-            if instance.part.is_some() {
-                continue;
-            }
-            let Some(model) = self.graphics.models.get(&instance.asset) else {
+            let model = match instance.part {
+                None => self.graphics.models.get(&instance.asset),
+                Some(node) => self
+                    .graphics
+                    .part_models
+                    .get(&(instance.asset.clone(), node)),
+            };
+            let Some(model) = model else {
                 continue;
             };
-            let Some(lod) = model.lod.as_ref() else {
+            let lod = match instance.part {
+                None => model.lod.as_ref(),
+                Some(node) => model.part_lods.get(&node),
+            };
+            let Some(lod) = lod else {
                 continue;
             };
             let observation = self.graphics.lod_observations.get(&instance.owner);
@@ -995,7 +1011,7 @@ impl ProjectGame {
                     )
                 }
             };
-            instances.push(serde_json::json!({
+            let mut entry = serde_json::json!({
                 "object": self.loaded.identity(instance.owner).map(|id| id.0.clone()),
                 "asset": instance.asset.0,
                 "desired": observation.map(|observation| observation.desired),
@@ -1004,7 +1020,11 @@ impl ProjectGame {
                     .map(|observation| observation.level_errors_px.clone())
                     .unwrap_or_default(),
                 "resident": resident,
-            }));
+            });
+            if let Some(part) = instance.part {
+                entry["part"] = part.into();
+            }
+            instances.push(entry);
         }
         instances.sort_by(|left, right| left["object"].as_str().cmp(&right["object"].as_str()));
         value
@@ -1096,6 +1116,7 @@ impl ProjectGame {
             gpu.renderer,
             gpu.device,
             &mut self.graphics.models,
+            &mut self.graphics.part_models,
             &self.graphics.instances,
             &worlds,
             &mut self.graphics.lod_histories,

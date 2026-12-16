@@ -2216,6 +2216,127 @@ mod lod_tests {
             "whole-far missing colors: {red}/{green}"
         );
     }
+
+    #[test]
+    #[ignore = "requires a real GPU adapter"]
+    fn offscreen_textured_certified_lod_and_per_part_lod_keep_bindings() {
+        let viewport = [960_u32, 540_u32];
+        let render = |relative: &str| {
+            let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../docs/engine-status-2026-12-12/vmodel")
+                .join(relative);
+            let registry = crate::loader::build_player_registry().unwrap();
+            let project = crate::loader::LoadedPlayerProject::open(&fixture, &registry).unwrap();
+            let mut runtime =
+                crate::runtime::StandaloneRuntime::start(registry, project, false).unwrap();
+            let mut target = OffscreenRenderer::create_for_test(&mut runtime, viewport).unwrap();
+            target.submit(&mut runtime, false).unwrap();
+            let png = target.png().unwrap();
+            let image = image::load_from_memory(&png).unwrap().to_rgba8();
+            let gfx = target.graphics();
+            let mut histories: Vec<_> = gfx
+                .lod_history
+                .values()
+                .map(voxy_render::SceneLodHistory::previous)
+                .collect();
+            histories.sort();
+            let mut models: Vec<_> = gfx
+                .models
+                .iter()
+                .map(|(key, model)| {
+                    let (lod, coarse) = match model.parts.first().map(|part| &part.geometry) {
+                        Some(super::lod::UploadedGeometry::Lod { bundle, .. }) => {
+                            (true, bundle.level(1).is_some())
+                        }
+                        _ => (false, false),
+                    };
+                    (key.0.clone(), key.1, lod, coarse)
+                })
+                .collect();
+            models.sort();
+            (image, histories, models)
+        };
+        let count = |image: &image::RgbaImage,
+                     center: [f32; 2],
+                     half_width: f32,
+                     half_height: f32|
+         -> (u32, u32) {
+            let (width, height) = image.dimensions();
+            let pixels_per_unit = (height as f32 / 2.0) / (8.0 * 0.577_350_269_189_625_7);
+            let left =
+                ((width as f32 / 2.0) + (center[0] - half_width) * pixels_per_unit).max(0.0) as u32;
+            let right = ((width as f32 / 2.0) + (center[0] + half_width) * pixels_per_unit)
+                .min(width as f32 - 1.0) as u32;
+            let top = ((height as f32 / 2.0) - (center[1] + half_height) * pixels_per_unit).max(0.0)
+                as u32;
+            let bottom = ((height as f32 / 2.0) - (center[1] - half_height) * pixels_per_unit)
+                .min(height as f32 - 1.0) as u32;
+            let mut red = 0;
+            let mut green = 0;
+            for y in top..=bottom {
+                for x in left..=right {
+                    let pixel = image.get_pixel(x, y).0;
+                    let (r, g, b) = (
+                        f32::from(pixel[0]),
+                        f32::from(pixel[1]),
+                        f32::from(pixel[2]),
+                    );
+                    red += u32::from(r >= 70.0 && r >= 1.4 * g && r >= 1.4 * b);
+                    green += u32::from(g >= 70.0 && g >= 1.4 * r && g >= 1.4 * b);
+                }
+            }
+            (red, green)
+        };
+        // Textured certified fixtures: embedded GLB texture (auto whole binding)
+        // and explicit OBJ recipe texture keep left-red/right-green on base and
+        // coarse levels alike.
+        let (image, histories, _) = render("textured/browser-textured-vmodel.vpak");
+        assert_eq!(
+            histories,
+            vec![Some(0), Some(0), Some(1), Some(1)],
+            "textured LOD selections"
+        );
+        for (name, center, half_red, half_green, minimum) in [
+            ("gltf-near", [-3.6, 0.5], [-4.6, 0.5], [-2.6, 0.5], 300),
+            ("obj-near", [3.6, 0.5], [2.6, 0.5], [4.6, 0.5], 300),
+            ("gltf-far", [-5.0, -3.6], [-5.125, -3.6], [-4.875, -3.6], 20),
+            ("obj-far", [5.0, -3.6], [4.875, -3.6], [5.125, -3.6], 20),
+        ] {
+            let half = if minimum > 100 {
+                (0.8, 1.8)
+            } else {
+                (0.1, 0.18)
+            };
+            let (red, green) = count(&image, half_red, half[0], half[1]);
+            assert!(red >= minimum, "{name} left red: {red}");
+            assert_eq!(green, 0, "{name} left leaked green: {green}");
+            let (red, green) = count(&image, half_green, half[0], half[1]);
+            assert!(green >= minimum, "{name} right green: {green}");
+            assert_eq!(red, 0, "{name} right leaked red: {red}");
+            let _ = center;
+        }
+        // Per-part static LOD: near part keeps LOD0 (coarse evicted, separate
+        // bundle), far part streams LOD1; raw-GLB part stays base geometry.
+        let (image, histories, models) = render("parts-lod/browser-parts-lod.vpak");
+        assert_eq!(histories, vec![Some(0), Some(1)], "per-part LOD selections");
+        assert_eq!(
+            models,
+            vec![
+                ("mesh".into(), Some(1), true, true),
+                ("mesh".into(), Some(2), true, false),
+                ("raw".into(), Some(2), false, false),
+            ]
+        );
+        let (red, green) = count(&image, [3.6, 0.5], 2.0, 2.0);
+        assert_eq!(red, 0, "part-near leaked red: {red}");
+        assert!(green >= 200, "part-near missing green: {green}");
+        let (red, green) = count(&image, [-3.6, 0.5], 2.0, 2.0);
+        assert_eq!(red, 0, "part-fallback leaked red: {red}");
+        assert!(green >= 200, "part-fallback missing green: {green}");
+        let (red, green) = count(&image, [-5.5, -3.7], 0.4, 0.4);
+        assert!(red >= 20, "part-far missing red: {red}");
+        assert_eq!(green, 0, "part-far leaked green: {green}");
+    }
 }
 
 #[cfg(test)]

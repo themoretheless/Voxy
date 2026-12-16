@@ -4,21 +4,23 @@
 //! certified in the editor renders with the same error bounds in a packaged game.
 use super::load_optional_model_sidecar;
 use glam::Mat4;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use voxy_assets::{AssetSourceProvider, SourcePath};
 use voxy_model::{
-    ImportedGltf, ImportedNode, ModelAsset, ModelGeometry, ModelImportConfig, ModelLimits,
-    import_project_gltf,
+    ImportedGltf, ImportedNode, LodModelRecipe, ModelAsset, ModelGeometry, ModelImportConfig,
+    ModelLimits, StaticTextureBinding, import_project_gltf, recipe_texture_binding,
+    static_texture_binding,
 };
 use voxy_render::{
-    CertifiedLodIndexSet, ImageAsset, LodArchiveLimits, ObjAsset, ObjLimits, SceneMesh,
-    SceneRenderer, SkinnedLodMesh,
+    CertifiedLodIndexSet, ImageAsset, ImageLimits, LodArchiveLimits, ObjAsset, ObjLimits,
+    SceneMesh, SceneRenderer, SkinnedLodMesh, TextureSampling,
 };
 
-/// Versioned recipe byte budget shared with the editor importer.
-pub(crate) const MAX_RECIPE_BYTES: usize = 4096;
 /// Per-source bound shared with the editor importer (`import::SOURCE_BYTES`).
 pub(crate) const SOURCE_BYTES: usize = 16 * 1024 * 1024;
+/// Versioned recipe byte budget shared with the editor importer.
+pub(crate) const MAX_RECIPE_BYTES: usize = voxy_model::MAX_LOD_RECIPE_BYTES;
 /// Limits shared with the editor importer for static certified archives.
 pub(crate) const LOD_ARCHIVE_LIMITS: LodArchiveLimits = LodArchiveLimits {
     bytes: 16 * 1024 * 1024,
@@ -53,8 +55,17 @@ const SKIN_MODEL_LIMITS: ModelLimits = ModelLimits {
     keys: 65_536,
 };
 
+/// A decoded texture binding attached to a certified static model or part.
+#[derive(Debug)]
+pub(crate) struct LoadedLodTexture {
+    pub image: ImageAsset,
+    pub sampling: TextureSampling,
+    pub use_mips: bool,
+}
+
 /// A validated static LOD base: post-sidecar combined mesh, certified index
-/// variants and optional glTF nodes/images for imported-part selection.
+/// variants, optional glTF nodes/images for imported-part selection, optional
+/// whole-model texture binding and optional per-part static certificates.
 #[derive(Debug)]
 pub(crate) struct StaticLodAsset {
     pub mesh: SceneMesh,
@@ -62,6 +73,15 @@ pub(crate) struct StaticLodAsset {
     pub nodes: Vec<ImportedNode>,
     pub images: Vec<ImageAsset>,
     pub from_gltf: bool,
+    /// Whole-model texture bound to every certified level and static fallback.
+    pub texture: Option<LoadedLodTexture>,
+    /// Per-node static certificates selected by `editor.model-part.v1`.
+    pub part_lods: BTreeMap<u32, Arc<CertifiedLodIndexSet>>,
+    /// Optional per-part texture overrides; otherwise the node's base binding.
+    pub part_textures: BTreeMap<u32, LoadedLodTexture>,
+    /// Multiple/mixed base textures without an explicit recipe `texture`: the
+    /// whole model renders grouped base per-node draws (no certified LOD).
+    pub multi_material: bool,
     /// Boxed so the static LOD enum variant does not inline the fixed-capacity config.
     pub sidecar: Option<Box<ModelImportConfig>>,
 }
@@ -81,15 +101,6 @@ pub(crate) enum LoadedLodModel {
     Skinned(SkinnedLodAsset),
 }
 
-/// Explicit versioned model recipe; neither filename probing nor recursive recipes.
-#[derive(Debug, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct LodModelRecipe {
-    version: u32,
-    base: String,
-    certificate: String,
-}
-
 struct BaseAsset {
     mesh: SceneMesh,
     nodes: Vec<ImportedNode>,
@@ -105,9 +116,17 @@ enum LoadedBase {
     },
 }
 
+struct ResolvedPartRecipe {
+    node: u32,
+    certificate_source: SourcePath,
+    texture_source: Option<SourcePath>,
+}
+
 struct RecipeContext {
     base_source: SourcePath,
     certificate_source: SourcePath,
+    texture_source: Option<SourcePath>,
+    parts: Vec<ResolvedPartRecipe>,
     sidecar: Option<ModelImportConfig>,
 }
 
@@ -117,18 +136,6 @@ fn extension(source: &SourcePath) -> String {
         .and_then(|ext| ext.to_str())
         .unwrap_or("")
         .to_ascii_lowercase()
-}
-
-fn parse_recipe(bytes: &[u8]) -> Result<LodModelRecipe, String> {
-    if bytes.len() > MAX_RECIPE_BYTES {
-        return Err("model recipe byte budget exceeded".into());
-    }
-    let recipe: LodModelRecipe =
-        serde_json::from_slice(bytes).map_err(|error| format!("model recipe: {error}"))?;
-    if recipe.version != 1 {
-        return Err("unsupported model recipe version".into());
-    }
-    Ok(recipe)
 }
 
 fn load_base(
@@ -235,7 +242,7 @@ fn load_recipe_context(
     // animated materials use its texture sampling settings like the editor.
     let sidecar = load_optional_model_sidecar(provider, source)?;
     let recipe_bytes = provider.read(&source.observation_id(), SOURCE_BYTES)?;
-    let recipe = parse_recipe(&recipe_bytes)?;
+    let recipe = LodModelRecipe::parse(&recipe_bytes)?;
     let base_source = source
         .sibling(&recipe.base)
         .map_err(|error| format!("model recipe base: {error}"))?;
@@ -245,10 +252,56 @@ fn load_recipe_context(
     let certificate_source = source
         .sibling(&recipe.certificate)
         .map_err(|error| format!("model recipe certificate: {error}"))?;
+    let texture_source = recipe
+        .texture
+        .map(|path| {
+            source
+                .sibling(&path)
+                .map_err(|error| format!("model recipe texture: {error}"))
+        })
+        .transpose()?;
+    let mut parts = Vec::with_capacity(recipe.parts.len());
+    for part in &recipe.parts {
+        let certificate_source = source.sibling(&part.certificate).map_err(|error| {
+            format!("model recipe part {} certificate: {error}", part.node)
+        })?;
+        let texture_source = part
+            .texture
+            .as_deref()
+            .map(|path| {
+                source
+                    .sibling(path)
+                    .map_err(|error| format!("model recipe part {} texture: {error}", part.node))
+            })
+            .transpose()?;
+        parts.push(ResolvedPartRecipe {
+            node: part.node,
+            certificate_source,
+            texture_source,
+        });
+    }
     Ok(RecipeContext {
         base_source,
         certificate_source,
+        texture_source,
+        parts,
         sidecar,
+    })
+}
+
+fn read_recipe_texture(
+    provider: &AssetSourceProvider,
+    source: &SourcePath,
+    sidecar: Option<&ModelImportConfig>,
+) -> Result<LoadedLodTexture, String> {
+    let bytes = provider.read(&source.observation_id(), SOURCE_BYTES)?;
+    let image = ImageAsset::decode(&bytes, ImageLimits::default())
+        .map_err(|error| format!("model texture {}: {error}", source.as_str()))?;
+    let binding = recipe_texture_binding(sidecar, 0);
+    Ok(LoadedLodTexture {
+        image,
+        sampling: binding.sampling,
+        use_mips: binding.use_mips,
     })
 }
 
@@ -262,12 +315,77 @@ fn finish_static_asset(
         .map_err(|error| format!("LOD certificate verification: {error:?}"))?;
     SceneRenderer::certified_lod_mesh_allocation_bytes(&base.mesh, &artifact)
         .map_err(|error| format!("LOD base identity: {error:?}"))?;
+    let mut part_lods = BTreeMap::new();
+    let mut part_textures = BTreeMap::new();
+    if !context.parts.is_empty() && !base.from_gltf {
+        return Err("model part certificates require a glTF hierarchy".into());
+    }
+    for part in &context.parts {
+        let Some(node) = base.nodes.get(part.node as usize) else {
+            return Err(format!("model recipe part {} is out of range", part.node));
+        };
+        let Some(mesh) = &node.mesh else {
+            return Err(format!("model recipe part {} has no mesh", part.node));
+        };
+        let certificate =
+            provider.read(&part.certificate_source.observation_id(), SOURCE_BYTES)?;
+        let artifact = voxy_render::decode_lod_archive(&certificate, LOD_ARCHIVE_LIMITS)
+            .map_err(|error| {
+                format!("model recipe part {} certificate: {error:?}", part.node)
+            })?;
+        SceneRenderer::certified_lod_mesh_allocation_bytes(mesh, &artifact).map_err(|error| {
+            format!("model recipe part {} base identity: {error:?}", part.node)
+        })?;
+        part_lods.insert(part.node, Arc::new(artifact));
+        if let Some(texture_source) = &part.texture_source {
+            part_textures.insert(
+                part.node,
+                read_recipe_texture(provider, texture_source, context.sidecar.as_ref())?,
+            );
+        }
+    }
+    let (texture, multi_material) = if let Some(texture_source) = &context.texture_source {
+        (
+            Some(read_recipe_texture(
+                provider,
+                texture_source,
+                context.sidecar.as_ref(),
+            )?),
+            false,
+        )
+    } else if base.from_gltf {
+        match static_texture_binding(&base.nodes) {
+            StaticTextureBinding::Single(binding) => {
+                let image = base
+                    .images
+                    .get(binding.image)
+                    .cloned()
+                    .ok_or_else(|| format!("model texture image {} is missing", binding.image))?;
+                (
+                    Some(LoadedLodTexture {
+                        image,
+                        sampling: binding.sampling,
+                        use_mips: binding.use_mips,
+                    }),
+                    false,
+                )
+            }
+            StaticTextureBinding::Multiple => (None, true),
+            StaticTextureBinding::None => (None, false),
+        }
+    } else {
+        (None, false)
+    };
     Ok(StaticLodAsset {
         mesh: base.mesh,
         artifact: Arc::new(artifact),
         nodes: base.nodes,
         images: base.images,
         from_gltf: base.from_gltf,
+        texture,
+        part_lods,
+        part_textures,
+        multi_material,
         sidecar: context.sidecar.map(Box::new),
     })
 }
@@ -278,6 +396,12 @@ fn finish_skinned_asset(
     mut model: ModelAsset,
     images: Vec<ImageAsset>,
 ) -> Result<SkinnedLodAsset, String> {
+    if !context.parts.is_empty() {
+        return Err("model part certificates require a static glTF base".into());
+    }
+    if context.texture_source.is_some() {
+        return Err("model texture binding requires a static base".into());
+    }
     let certificate = provider.read(&context.certificate_source.observation_id(), SOURCE_BYTES)?;
     if model.primitives.len() != 1 {
         return Err("skeletal LOD requires one primitive".into());

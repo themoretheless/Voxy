@@ -18,6 +18,16 @@
 //! `--allow-legacy-v1`) and does not read or validate `auth.epoch` (scoped
 //! paths load it only after selecting the scoped flow and fail closed on
 //! corrupt, unanchored or foreign-key epoch files).
+//!
+//! Identity mode is opt-in on the client with `--identity NAME` /
+//! `--identity-key FILE` or `VOXY_CLIENT_IDENTITY`/`VOXY_CLIENT_IDENTITY_KEY`
+//! (default key `CLIENT_DIRECTORY/<name>.key`). It uses versioned `VXID\x01`
+//! requests and `VXIR\x01` keyed replies binding identity/role/generation/nonce
+//! and stores per-identity `identity.<name>.watermark`/`epoch` anchored state.
+//! Implicit identity sessions are fresh random tokens per invocation/attempt;
+//! `VOXY_CLIENT_SESSION` pins an explicit token (useful for revocation/session
+//! invalidation tests). Identity replies are verified and replay-checked before
+//! parsing inner scoped payloads and before epoch/watermark persistence.
 use super::{
     APPLIED_INPUT_HEADER, MAX_SNAPSHOT_BYTES, Result, SEQUENCED_INPUT_HEADER, checkpoint,
     parse_scoped_id, tls,
@@ -27,16 +37,18 @@ use std::io::{Read, Write};
 use std::path::Path;
 use std::time::Duration;
 use voxy_scene::{
-    AuthenticatedRecordKind, AuthenticatedReply, NonceWatermark, PersistentWatermark,
-    ReplicationClient, ReplicationKey, SCOPED_APPLIED_INPUT_REPLY_HEADER,
-    SCOPED_APPLIED_INPUT_REQUEST_HEADER, SCOPED_CHECKPOINT_REQUEST_HEADER,
+    AuthenticatedRecordKind, AuthenticatedReply, IdentityCommand, IdentityReply, IdentityWireError,
+    NonceWatermark, PersistentWatermark, ReplicationClient, ReplicationKey,
+    SCOPED_APPLIED_INPUT_REPLY_HEADER, SCOPED_APPLIED_INPUT_REQUEST_HEADER,
+    SCOPED_CHECKPOINT_REPLY_HEADER, SCOPED_CHECKPOINT_REQUEST_HEADER,
     SCOPED_SEQUENCED_INPUT_ACK_HEADER, SCOPED_SEQUENCED_INPUT_REQUEST_HEADER,
     SceneDeltaStreamError, ScopedAuthenticatedSnapshotReply, ScopedCommandRequest,
-    ScopedSnapshotReply, SnapshotUpdate, authenticated_prefix_u64, read_authenticated_record,
-    read_scoped_record, scoped_record_scope,
+    ScopedSnapshotReply, SnapshotUpdate, authenticated_prefix_u64, encode_baseline_body,
+    encode_identity_request, random_identity_session_id, read_authenticated_record,
+    read_scoped_record, scoped_record_scope, validate_identity_name,
 };
 
-const USAGE: &str = "usage: voxy_server --connect IP:PORT SERVER_NAME CLIENT_DIRECTORY {watch COUNT INTERVAL_MS | send SEQUENCE left|right|jump | applied | save NEW.slot}; keyed commands verify replies with CLIENT_DIRECTORY/auth.key and persist replay state in CLIENT_DIRECTORY/auth.watermark; scoped watch/send/applied/save persist the accepted epoch in CLIENT_DIRECTORY/auth.epoch (anchored + locked) and use VOXY_CLIENT_SESSION (optional non-zero override) or the TLS client certificate identity session; set VOXY_CLIENT_LEGACY=1 to use legacy v1 requests against older servers that enable --allow-legacy-v1 (ignores auth.epoch)";
+const USAGE: &str = "usage: voxy_server --connect IP:PORT SERVER_NAME CLIENT_DIRECTORY [--identity NAME] [--identity-key FILE] {watch COUNT INTERVAL_MS | send SEQUENCE left|right|jump | applied | save NEW.slot}; keyed commands verify replies with CLIENT_DIRECTORY/auth.key and persist replay state in CLIENT_DIRECTORY/auth.watermark; scoped watch/send/applied/save persist the accepted epoch in CLIENT_DIRECTORY/auth.epoch (anchored + locked) and use VOXY_CLIENT_SESSION (optional non-zero override) or the TLS client certificate identity session; --identity/VOXY_CLIENT_IDENTITY (optionally with --identity-key/VOXY_CLIENT_IDENTITY_KEY or CLIENT_DIRECTORY/<name>.key) uses identity-mode VXID/VXIR wire and identity.<name>.watermark/epoch state; set VOXY_CLIENT_LEGACY=1 to use legacy v1 requests against older servers that enable --allow-legacy-v1 (ignores auth.epoch)";
 const WATERMARK_FILE: &str = "auth.watermark";
 const EPOCH_FILE: &str = "auth.epoch";
 // `auth.epoch`: magic + epoch u64 BE; with `auth.key`, a keyed-BLAKE3 tag
@@ -47,6 +59,8 @@ const EPOCH_MAGIC: &[u8] = b"VOXYEPOCH\x01";
 const EPOCH_TAG_DOMAIN: &[u8] = b"voxy.replication.client-epoch.v1";
 const CLIENT_SESSION_ENV: &str = "VOXY_CLIENT_SESSION";
 const CLIENT_LEGACY_ENV: &str = "VOXY_CLIENT_LEGACY";
+const CLIENT_IDENTITY_ENV: &str = "VOXY_CLIENT_IDENTITY";
+const CLIENT_IDENTITY_KEY_ENV: &str = "VOXY_CLIENT_IDENTITY_KEY";
 const WATCH_ATTEMPTS: usize = 3;
 const WATCH_RETRY_DELAY: Duration = Duration::from_millis(25);
 
@@ -122,8 +136,11 @@ pub(super) struct ClientEpoch {
 
 impl ClientEpoch {
     pub(super) fn load(directory: &Path, key: Option<&ReplicationKey>) -> Result<Self> {
-        let path = directory.join(EPOCH_FILE);
-        let inner = voxy_scene::PersistentClientEpoch::load(&path, key)
+        Self::load_path(&directory.join(EPOCH_FILE), key)
+    }
+
+    pub(super) fn load_path(path: &Path, key: Option<&ReplicationKey>) -> Result<Self> {
+        let inner = voxy_scene::PersistentClientEpoch::load(path, key)
             .map_err(|error| format!("{}: {error}", path.display()))?;
         Ok(Self { inner })
     }
@@ -551,11 +568,75 @@ fn accept_scoped_applied(
     clippy::too_many_lines,
     reason = "single CLI dispatch covers scoped and legacy watch/send/applied/save"
 )]
+struct ClientIdentitySelection {
+    name: String,
+    key: ReplicationKey,
+}
+
+fn parse_identity_options(
+    tail: &[OsString],
+) -> Result<(Option<String>, Option<OsString>, &[OsString])> {
+    let mut name: Option<String> = None;
+    let mut key_path: Option<OsString> = None;
+    let mut index = 0_usize;
+    while index < tail.len() {
+        match text(&tail[index])? {
+            "--identity" if name.is_none() => {
+                let value = tail.get(index + 1).ok_or(USAGE)?;
+                name = Some(text(value)?.to_string());
+                index += 2;
+            }
+            "--identity-key" if key_path.is_none() => {
+                let value = tail.get(index + 1).ok_or(USAGE)?;
+                key_path = Some(value.clone());
+                index += 2;
+            }
+            _ => break,
+        }
+    }
+    Ok((name, key_path, &tail[index..]))
+}
+
 pub(super) fn run(args: &[OsString]) -> Result<()> {
-    let [address, name, directory, command, rest @ ..] = args else {
+    let [address, name, directory, tail @ ..] = args else {
         return Err(USAGE.into());
     };
     let client = tls::Client::load(Path::new(directory), text(name)?, text(address)?.parse()?)?;
+    let (mut identity_name, mut identity_key_path, tail) = parse_identity_options(tail)?;
+    if identity_name.is_none()
+        && let Some(value) = std::env::var_os(CLIENT_IDENTITY_ENV)
+    {
+        identity_name = Some(text(&value)?.to_string());
+    }
+    if identity_key_path.is_none()
+        && let Some(value) = std::env::var_os(CLIENT_IDENTITY_KEY_ENV)
+    {
+        identity_key_path = Some(value);
+    }
+    if let Some(identity) = identity_name {
+        validate_identity_name(&identity, 64)
+            .map_err(|reason| format!("invalid client identity '{identity}': {reason}"))?;
+        let key_path = identity_key_path
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| Path::new(directory).join(format!("{identity}.key")));
+        let key = ReplicationKey::read_file(&key_path)
+            .map_err(|error| format!("{}: {error}", key_path.display()))?;
+        return run_identity(
+            &client,
+            Path::new(directory),
+            ClientIdentitySelection {
+                name: identity,
+                key,
+            },
+            tail,
+        );
+    }
+    if identity_key_path.is_some() {
+        return Err("--identity-key requires --identity/VOXY_CLIENT_IDENTITY".into());
+    }
+    let [command, rest @ ..] = tail else {
+        return Err(USAGE.into());
+    };
     let auth = tls::optional_auth_key(Path::new(directory))?;
     let mut watermark = match auth.as_ref() {
         Some(key) => Some(PersistentWatermark::load(
@@ -690,6 +771,358 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     };
     println!("{result}");
     Ok(())
+}
+
+fn identity_session_id(explicit: Option<u64>) -> u64 {
+    explicit.unwrap_or_else(random_identity_session_id)
+}
+
+struct IdentityReplyData {
+    reply: IdentityReply,
+    inner: Vec<u8>,
+}
+
+fn identity_round_trip(
+    client: &tls::Client,
+    selection: &ClientIdentitySelection,
+    watermark: &PersistentWatermark,
+    epoch_state: &ClientEpoch,
+    session_id: u64,
+    command: IdentityCommand,
+    body: &[u8],
+) -> Result<IdentityReplyData> {
+    let request = encode_identity_request(
+        &selection.key,
+        command,
+        &selection.name,
+        session_id,
+        epoch_state.epoch(),
+        body,
+    )
+    .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+    let mut stream = client.connect()?;
+    stream.write_all(&request)?;
+    stream.flush()?;
+    let reply = match IdentityReply::read_frame(&mut stream, MAX_SNAPSHOT_BYTES) {
+        Ok(reply) => reply,
+        Err(IdentityWireError::Rejected(message)) => {
+            return Err(format!("identity authorization rejected: {message}").into());
+        }
+        Err(error) => return Err(error.into()),
+    };
+    if !reply.verify(&selection.key) {
+        return Err("identity reply authentication failed".into());
+    }
+    if reply.command != command {
+        return Err("identity reply command mismatch".into());
+    }
+    if reply.identity != selection.name {
+        return Err("identity reply identity mismatch".into());
+    }
+    if validate_identity_name(&reply.role, 32).is_err() {
+        return Err("invalid role in identity reply".into());
+    }
+    if reply.nonce == 0 {
+        return Err("invalid identity reply nonce".into());
+    }
+    watermark.check(reply.nonce)?;
+    let inner = reply.inner.clone();
+    Ok(IdentityReplyData { reply, inner })
+}
+
+fn identity_retryable(error: &(dyn std::error::Error + 'static)) -> bool {
+    error
+        .downcast_ref::<IdentityWireError>()
+        .is_some_and(|error| matches!(error, IdentityWireError::Io(_)))
+        || error.downcast_ref::<std::io::Error>().is_some()
+}
+
+fn parse_inner_scope<'a>(
+    inner: &'a [u8],
+    header: [u8; 5],
+    session_id: u64,
+    label: &str,
+) -> Result<(u64, &'a [u8])> {
+    if inner.len() < 5 + 16 || inner[..5] != header {
+        return Err(format!("unexpected {label} reply header").into());
+    }
+    let mut cursor = &inner[5..];
+    let scope = ScopedCommandRequest::read(&mut cursor)?;
+    if scope.session_id != session_id || session_id == 0 {
+        return Err("replication session mismatch".into());
+    }
+    if scope.epoch == 0 {
+        return Err("invalid server epoch".into());
+    }
+    Ok((scope.epoch, cursor))
+}
+
+fn persist_identity_progress(
+    epoch_state: &mut ClientEpoch,
+    watermark: &mut PersistentWatermark,
+    reply: &IdentityReply,
+    server_epoch: u64,
+) -> Result<()> {
+    if server_epoch < epoch_state.epoch() {
+        return Err(format!(
+            "stale server epoch {server_epoch}; persisted client epoch is {}",
+            epoch_state.epoch()
+        )
+        .into());
+    }
+    epoch_state.accept(server_epoch)?;
+    watermark.accept(reply.nonce)?;
+    Ok(())
+}
+
+fn identity_watch_once(
+    client: &tls::Client,
+    selection: &ClientIdentitySelection,
+    receiver: &ReplicationClient,
+    watermark: &mut PersistentWatermark,
+    epoch_state: &mut ClientEpoch,
+    session_id: u64,
+) -> Result<(WatchReply, ReplicationClient)> {
+    let body = encode_baseline_body(receiver.request_scoped().baseline)?;
+    let data = identity_round_trip(
+        client,
+        selection,
+        watermark,
+        epoch_state,
+        session_id,
+        IdentityCommand::Snapshot,
+        &body,
+    )?;
+    let mut cursor = data.inner.as_slice();
+    let snapshot = ScopedSnapshotReply::read_frame(&mut cursor, MAX_SNAPSHOT_BYTES)
+        .map_err(|error| -> Box<dyn std::error::Error> { error.into() })?;
+    if !cursor.is_empty() {
+        return Err("trailing identity snapshot reply bytes".into());
+    }
+    if snapshot.session_id != session_id {
+        return Err("replication session mismatch".into());
+    }
+    let kind = update_kind(&snapshot.update);
+    let mut staged = receiver.clone();
+    staged.accept_scoped(snapshot)?;
+    let server_epoch = staged.epoch();
+    persist_identity_progress(epoch_state, watermark, &data.reply, server_epoch)?;
+    let state = staged.confirmed().ok_or("no authoritative state")?;
+    Ok((
+        WatchReply {
+            kind,
+            tick: state.tick,
+            crc32c: state.state_crc32c,
+            objects: state.document.objects.len(),
+        },
+        staged,
+    ))
+}
+
+fn identity_watch(
+    client: &tls::Client,
+    selection: &ClientIdentitySelection,
+    watermark: &mut PersistentWatermark,
+    epoch_state: &mut ClientEpoch,
+    count: usize,
+    interval_ms: u64,
+) -> Result<()> {
+    if !(1..=36000).contains(&count) || interval_ms > 60_000 {
+        return Err("invalid watch count or interval".into());
+    }
+    let explicit = client_session_override()?;
+    let mut session_id = identity_session_id(explicit);
+    let mut receiver = ReplicationClient::with_session(session_id)?;
+    for i in 0..count {
+        if i != 0 {
+            std::thread::sleep(Duration::from_millis(interval_ms));
+        }
+        let mut attempts = 0_usize;
+        let (reply, staged) = loop {
+            attempts += 1;
+            match identity_watch_once(
+                client,
+                selection,
+                &receiver,
+                watermark,
+                epoch_state,
+                session_id,
+            ) {
+                Ok(value) => break value,
+                Err(error) if identity_retryable(error.as_ref()) && attempts < WATCH_ATTEMPTS => {
+                    std::thread::sleep(WATCH_RETRY_DELAY);
+                    session_id = identity_session_id(explicit);
+                    receiver = ReplicationClient::with_session(session_id)?;
+                }
+                Err(error) => return Err(error),
+            }
+        };
+        receiver = staged;
+        println!(
+            "{}",
+            serde_json::json!({"tick":reply.tick,"crc32c":reply.crc32c,
+            "objects":reply.objects,"kind":reply.kind})
+        );
+    }
+    Ok(())
+}
+
+fn run_identity(
+    client: &tls::Client,
+    directory: &Path,
+    selection: ClientIdentitySelection,
+    tail: &[OsString],
+) -> Result<()> {
+    let [command, rest @ ..] = tail else {
+        return Err(USAGE.into());
+    };
+    let prefix = format!("identity.{}.", selection.name);
+    let watermark_path = directory.join(format!("{prefix}watermark"));
+    let epoch_path = directory.join(format!("{prefix}epoch"));
+    let mut watermark = PersistentWatermark::load(&watermark_path, &selection.key)?;
+    let mut epoch_state = ClientEpoch::load_path(&epoch_path, Some(&selection.key))?;
+    let explicit = client_session_override()?;
+    match (text(command)?, rest) {
+        ("watch", [count, interval]) => {
+            let count = text(count)?.parse()?;
+            let interval = text(interval)?.parse()?;
+            identity_watch(
+                client,
+                &selection,
+                &mut watermark,
+                &mut epoch_state,
+                count,
+                interval,
+            )?;
+        }
+        ("send", [number, key]) => {
+            let sequence: u64 = text(number)?.parse()?;
+            let key_byte = input_key_byte(text(key)?)?;
+            let session_id = identity_session_id(explicit);
+            let mut body = [0u8; 9];
+            body[..8].copy_from_slice(&sequence.to_be_bytes());
+            body[8] = key_byte;
+            let data = identity_round_trip(
+                client,
+                &selection,
+                &watermark,
+                &epoch_state,
+                session_id,
+                IdentityCommand::SequencedInput,
+                &body,
+            )?;
+            let (server_epoch, inner) = parse_inner_scope(
+                &data.inner,
+                SCOPED_SEQUENCED_INPUT_ACK_HEADER,
+                session_id,
+                "input ack",
+            )?;
+            if inner.len() != 8 {
+                return Err("invalid input acknowledgement length".into());
+            }
+            let accepted = u64::from_be_bytes(inner.try_into().map_err(|_| "invalid ack bytes")?);
+            if accepted != sequence || sequence == 0 {
+                return Err("input acknowledgement mismatch".into());
+            }
+            persist_identity_progress(&mut epoch_state, &mut watermark, &data.reply, server_epoch)?;
+            println!("{}", serde_json::json!({"accepted":accepted}));
+        }
+        ("applied", []) => {
+            let session_id = identity_session_id(explicit);
+            let data = identity_round_trip(
+                client,
+                &selection,
+                &watermark,
+                &epoch_state,
+                session_id,
+                IdentityCommand::Applied,
+                &[],
+            )?;
+            let (server_epoch, inner) = parse_inner_scope(
+                &data.inner,
+                SCOPED_APPLIED_INPUT_REPLY_HEADER,
+                session_id,
+                "applied input",
+            )?;
+            if inner.len() != 16 {
+                return Err("invalid applied input reply length".into());
+            }
+            let sequence =
+                u64::from_be_bytes(inner[..8].try_into().map_err(|_| "invalid applied bytes")?);
+            let applied =
+                u64::from_be_bytes(inner[8..].try_into().map_err(|_| "invalid applied tick")?);
+            if (sequence == 0) != (applied == 0) {
+                return Err("applied input acknowledgement mismatch".into());
+            }
+            persist_identity_progress(&mut epoch_state, &mut watermark, &data.reply, server_epoch)?;
+            println!(
+                "{}",
+                serde_json::json!({"sequence":sequence,"applied":applied})
+            );
+        }
+        ("save", [destination]) => {
+            let session_id = identity_session_id(explicit);
+            let data = identity_round_trip(
+                client,
+                &selection,
+                &watermark,
+                &epoch_state,
+                session_id,
+                IdentityCommand::Save,
+                &[],
+            )?;
+            let (server_epoch, inner) = parse_inner_scope(
+                &data.inner,
+                SCOPED_CHECKPOINT_REPLY_HEADER,
+                session_id,
+                "checkpoint",
+            )?;
+            if inner.len() < 8 + 8 + 8 + 4 {
+                return Err("invalid checkpoint reply length".into());
+            }
+            let tick = u64::from_be_bytes(inner[..8].try_into().map_err(|_| "invalid tick")?);
+            let sequence =
+                u64::from_be_bytes(inner[8..16].try_into().map_err(|_| "invalid sequence")?);
+            let applied = u64::from_be_bytes(
+                inner[16..24]
+                    .try_into()
+                    .map_err(|_| "invalid applied tick")?,
+            );
+            let size = usize::try_from(u32::from_be_bytes(
+                inner[24..28].try_into().map_err(|_| "invalid size")?,
+            ))
+            .map_err(|_| "invalid checkpoint size")?;
+            let bytes = inner
+                .get(28..28 + size)
+                .ok_or("truncated checkpoint payload")?;
+            if 28 + size != inner.len() {
+                return Err("trailing checkpoint payload bytes".into());
+            }
+            let slot =
+                voxy_player::desktop::save::Slot::<voxy_editor::EditorCamera>::decode(bytes)?;
+            if slot.ticks != tick || applied > tick || (sequence == 0) != (applied == 0) {
+                return Err("checkpoint tick and input acknowledgement disagree".into());
+            }
+            persist_identity_progress(&mut epoch_state, &mut watermark, &data.reply, server_epoch)?;
+            voxy_assets::save_atomic_new_file(Path::new(destination), bytes, MAX_SNAPSHOT_BYTES)?;
+            println!(
+                "{}",
+                serde_json::json!({"tick":tick,"sequence":sequence,"applied":applied,
+                "blake3":blake3::hash(bytes).to_string(),"bytes":bytes.len(),"scene":slot.scene_path})
+            );
+        }
+        _ => return Err(USAGE.into()),
+    }
+    Ok(())
+}
+
+fn input_key_byte(key: &str) -> Result<u8> {
+    match key {
+        "left" => Ok(0),
+        "right" => Ok(1),
+        "jump" => Ok(2),
+        _ => Err(USAGE.into()),
+    }
 }
 
 #[cfg(test)]

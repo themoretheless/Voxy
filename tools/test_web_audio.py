@@ -100,8 +100,14 @@ def validate_state(state, backend, fixture):
             f"initial rear occlusion {rear.get('occlusionGain')}")
     require(front.get("pinnaCutoffHz") is None,
             f"initial front pinna should bypass: {front.get('pinnaCutoffHz')}")
+    require(close(front.get("pinnaNotchDepth"), 0.0, 1e-6),
+            f"initial front notch {front.get('pinnaNotchDepth')}")
     require(close(rear.get("pinnaCutoffHz"), 5000.0, 1e-2),
             f"initial rear pinna {rear.get('pinnaCutoffHz')}")
+    require(close(rear.get("pinnaNotchDepth"), 0.9, 1e-2),
+            f"initial rear notch {rear.get('pinnaNotchDepth')}")
+    require(close(rear.get("pinnaElevationItd"), 0.0, 1e-7), "rear elevation ITD")
+    require(close(rear.get("pinnaElevationIld"), 0.0, 1e-6), "rear elevation ILD")
     require(close(initial.get("reverbWet"), 0.6, 1e-4),
             f"initial reverb wet {initial.get('reverbWet')}")
     require(close(initial.get("listenerPosition", [None])[2], 6.0, 1e-3),
@@ -124,6 +130,8 @@ def validate_state(state, backend, fixture):
             f"approach front pinna {front.get('pinnaCutoffHz')}")
     require(close(rear.get("pinnaCutoffHz"), 5000.0, 1e-2),
             f"approach rear pinna {rear.get('pinnaCutoffHz')}")
+    require(close(rear.get("pinnaNotchDepth"), 0.9, 1e-2),
+            f"approach rear notch {rear.get('pinnaNotchDepth')}")
 
     clear = phases["clear"]
     front = source_at(clear, -1, 1)
@@ -140,6 +148,13 @@ def validate_state(state, backend, fixture):
             f"clear front pinna {front.get('pinnaCutoffHz')}")
     require(5000.0 <= rear.get("pinnaCutoffHz", 0) <= 5500.0,
             f"clear rear pinna {rear.get('pinnaCutoffHz')}")
+    require(0.8 <= rear.get("pinnaNotchDepth", 0) <= 0.9,
+            f"clear rear notch {rear.get('pinnaNotchDepth')}")
+    require(close(front.get("pinnaNotchDepth"), 0.0, 1e-6),
+            f"clear front notch {front.get('pinnaNotchDepth')}")
+    require(close(front.get("pinnaElevationItd"), 0.0, 1e-7)
+            and close(front.get("pinnaElevationIld"), 0.0, 1e-6),
+            f"clear front elevation cues {front}")
 
 
 def run_backend(args, browser_path, fixture, url, backend, output):

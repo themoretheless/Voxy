@@ -29,7 +29,7 @@ impl Default for NodeCheckpointLimits {
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Sampling {
+pub(super) struct Sampling {
     wrap: [u8; 2],
     filter: [u8; 2],
     mip: Option<u8>,
@@ -64,7 +64,7 @@ fn decode_filter(v: u8) -> Result<TextureFilter, EditorError> {
     }
 }
 impl Sampling {
-    fn capture(v: TextureSampling) -> Self {
+    pub(super) fn capture(v: TextureSampling) -> Self {
         let TextureSampling {
             wrap_u,
             wrap_v,
@@ -80,7 +80,7 @@ impl Sampling {
             anisotropy,
         }
     }
-    fn prepare(&self) -> Result<TextureSampling, EditorError> {
+    pub(super) fn prepare(&self) -> Result<TextureSampling, EditorError> {
         Ok(TextureSampling {
             wrap_u: decode_wrap(self.wrap[0])?,
             wrap_v: decode_wrap(self.wrap[1])?,

@@ -1,0 +1,144 @@
+{
+  "base_commit": "f801f312",
+  "base_commit_time": "2026-12-16 18:55:34 +0400",
+  "release_binary": {
+    "path": "target/release/voxy_app",
+    "sha256": "a994fd5812bf09ec781c7d7927d3c917896be954068401a2ef68ed4275513627",
+    "built_at": "2026-12-16 19:15:55",
+    "used_for_windowed_runs": false,
+    "note": "Built from f801f312 + round-27 working tree + concurrent external auth/audio/model WIP; no windowed runs because M27P6 160Hz was offline."
+  },
+  "display_state": {
+    "m27p6_160hz_online": false,
+    "active_displays": 2,
+    "online": [
+      "built-in 120 Hz main display",
+      "LG UltraFine 60 Hz secondary"
+    ],
+    "windowed_runs": 0,
+    "note": "No windowed runs; all evidence is offscreen Metal or CPU/runtime tests."
+  },
+  "model": {
+    "per_quad_word": "macro_light: u32; bits 0..8 sky, 8..16 block, 16..24 sun, bit 24 valid; 0 = legacy no-light sentinel",
+    "sky_block_transport": "adjacent-air-cell sample of derived chunk LightVolume nibbles when the covering source chunk has light (near resident chunks passed by app: startup scene chunks, terrain existing/background meshes, edit-refresh derived chunks); otherwise coarse occupancy fallback: column-top sky openness (overhang factor 0.22) and emissive-block splat grid (radius 2 macro cells, attenuation)",
+    "sun_shadow": "deterministic horizon/occupancy march along near sun direction [0.4214,0.8228,0.3813], one coarse macro cell per step (2 blocks LOD1 / 4 blocks LOD2), max 16 steps (32/64 blocks); any solid macro cell on the ray marks the quad sun-occluded (sun=0) else 255; no per-voxel rays",
+    "shader": "voxel_photoreal-consistent formulas: sky_exposure=clamp(light.x,0.05,1), sun_visibility=smoothstep(0.34,0.86,sky_exposure)*raw_ao*light.z, block_light=pow(light.y,1.45)*vec3(3.35,2.15,1.08); palette/puddle/clearcoat/reflection/flashlight/fog unchanged; valid=0 selects exact pre-round-27 formulas",
+    "legacy_exactness": "PreparedFarLod::try_pack (empty light slice) emits macro_light=0; Metal test asserts rendered legacy image bytes equal old far output at 64x64 and 1920x1080"
+  },
+  "visual_old_vs_new": {
+    "representative_coarse_word": {
+      "sky": 90,
+      "block": 180,
+      "sun": 0,
+      "note": "representative coarse sample (sky 0.35, block 0.71, shadowed) used for offscreen Metal old-vs-new capture; runtime light distribution measured separately below"
+    },
+    "64x64": {
+      "diff_pixels": 1224,
+      "total_pixels": 4096,
+      "mean_abs_delta_hdr": 0.06016,
+      "psnr_db": 23.62
+    },
+    "1920x1080": {
+      "diff_pixels": 382554,
+      "total_pixels": 2073600,
+      "mean_abs_delta_hdr": 0.03695,
+      "psnr_db": 25.76
+    },
+    "runtime_light_distribution_flat_scene_release": {
+      "macros": 46,
+      "quads": 82785,
+      "light_quads": 82785,
+      "sun_occluded_quads": 29801,
+      "sun_occluded_fraction": 0.36,
+      "block_lit_quads": 0,
+      "sky_open_quads": 58377,
+      "sky_open_fraction": 0.705,
+      "note": "flat_scene has no emissive blocks; block light is covered by synthetic-lamp unit test (block >200/255 with lamp one coarse cell away) and its sun-shadow toggle (pillar -> 0, removed -> 255)."
+    }
+  },
+  "timings": {
+    "far_build_release_flat_scene": {
+      "macros": 46,
+      "quads": 82785,
+      "lit_transport_ms": 177.8,
+      "plain_empty_light_ms": 173.98,
+      "delta_ms": 3.82,
+      "delta_percent": 2.2,
+      "note": "cargo test --release -p voxy_runtime macro_light_transport -- --nocapture (runtime-release-build.txt); transport cost is the delta vs empty light map"
+    },
+    "far_build_debug_app_test": {
+      "macros": 9,
+      "quads": 3498,
+      "lit_build_ms": 466.67,
+      "note": "debug test binary, not representative absolute timing"
+    },
+    "far_pack_cpu_debug_app_test": {
+      "quads": 3498,
+      "pack_ms": 0.121,
+      "note": "10-iteration average in debug test binary"
+    },
+    "far_gpu_offscreen_1920x1080": {
+      "scene": "far-only, 1 macro quad, 40 iterations, 2 warmup, median of 3 alternating rounds, submit+poll wall time",
+      "legacy_ms": 0.86,
+      "lit_ms": 0.873,
+      "delta_ms": 0.013,
+      "legacy_samples": [
+        0.989,
+        0.827,
+        0.86
+      ],
+      "lit_samples": [
+        0.873,
+        0.872,
+        0.884
+      ],
+      "note": "noisy offscreen wall-clock, not GPU timestamp/windowed; small geometry so per-pass overhead dominates"
+    },
+    "upload_bytes": {
+      "far_gpu_quad_legacy_bytes": 36,
+      "far_gpu_quad_lit_bytes": 36,
+      "pre_round27_far_gpu_quad_bytes": 32,
+      "delta_bytes_per_quad": 4,
+      "app_test_quads": 3498,
+      "app_test_upload_bytes": 125928,
+      "startup_profile_quads_20446": 736056,
+      "startup_profile_vs_32B": 654272,
+      "startup_profile_delta_bytes": 81784,
+      "startup_profile_delta_percent": 12.5,
+      "flat_scene_82785_quads": 2980260,
+      "flat_scene_vs_32B": 2649120
+    }
+  },
+  "tests": {
+    "runtime_tests": {
+      "passed": 63,
+      "note": "+3: encode, emissive block+sun shadow, transport/build metric test"
+    },
+    "render_tests": {
+      "passed": 418,
+      "ignored": 76
+    },
+    "app_tests": {
+      "passed": 68,
+      "ignored": 3
+    },
+    "world_tests": 39,
+    "shell_tests": 33,
+    "tool_tests": 23,
+    "gpu_far_bodycam": "metal_offscreen_bodycam_photoreal_pass_draws_far_and_near_occludes_handoff ok (includes old-vs-new light, legacy-exact, GPU cost, scale/near tiers)"
+  },
+  "gates": {
+    "fmt": "our touched files rustfmt-clean; cargo fmt --all -- --check blocked by external editor/model/web WIP files",
+    "diff_check": "clean",
+    "depgraph": "blocked by external files over ceiling: voxy_audio/src/lib.rs 1550, voxy_editor/src/app/viewport.rs 1600, voxy_gameplay/src/audio_scene.rs 1700; no round-27 file over budget",
+    "clippy": "round-27 crates checked clean via clippy before external WIP broke workspace; workspace clippy blocked by external voxy_audio/voxy_scene/voxy_model WIP at final snapshot"
+  },
+  "residuals": [
+    "No windowed 160Hz measurement (M27P6 offline; no main-screen runs): far build/upload/GPU timings are offscreen/CPU only.",
+    "Old-vs-new visual capture uses a representative coarse light word (sky 0.35, block 0.71, shadowed), not a captured runtime window; runtime light distribution is measured separately (sun/shadow 36.0% of flat-scene quads, sky-open 70.5%, no emissive blocks in flat scene).",
+    "Block-light transport from actual chunk LightVolume nibbles is tested for effect (transport_changed true) but profile flat scene has no emissive blocks; warm block light pixels were shown with a synthetic lamp unit test, not in-window.",
+    "Far sun shadow is a 16-step coarse macro occupancy horizon march; no per-voxel soft shadow, no thin-overhang sub-cell shadowing, no bent-normal/trilinear light field, no puddle wall ray-march.",
+    "Upload bytes +4 B/quad (+12.5% for the 20,446-quad startup profile window; +331 KB for the 82,785-quad flat-scene window); in-window upload timing unmeasured.",
+    "Offscreen GPU delta (+0.013 ms on 1-quad far-only pass) is noisy and not representative of 20k-quad far scenes."
+  ]
+}

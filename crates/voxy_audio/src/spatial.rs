@@ -333,6 +333,18 @@ pub const PINNA_ELEVATION_ABOVE_CUTOFF_HZ: f32 = 11_000.0;
 pub const PINNA_ELEVATION_BELOW_CUTOFF_HZ: f32 = 6_500.0;
 /// Minimum `rear`/`|elevation|` magnitude treated as a bypass.
 pub const PINNA_BYPASS_EPSILON: f32 = 1.0e-6;
+/// Front/back spectral notch centre frequency (clamped below Nyquist per rate).
+pub const PINNA_NOTCH_CENTER_HZ: f32 = 4_800.0;
+/// Front/back spectral notch quality factor (`Q`).
+pub const PINNA_NOTCH_Q: f32 = 1.4;
+/// Maximum front/back notch mix depth reached directly behind the listener.
+pub const PINNA_NOTCH_MAX_DEPTH: f32 = 0.9;
+/// Maximum elevation-dependent ITD offset in seconds (`±` above/below).
+pub const PINNA_ELEVATION_ITD_MAX_SECONDS: f32 = 0.000_12;
+/// Maximum elevation-dependent ILD attenuation in dB applied to one ear.
+pub const PINNA_ELEVATION_ILD_MAX_DB: f32 = 1.5;
+/// Minimum listener-right lateral component that activates the elevation ILD.
+pub const PINNA_LATERAL_EPSILON: f32 = 1.0e-6;
 
 /// Maps listener-relative rear and signed elevation factors to a bounded pinna
 /// low-pass cutoff, or `None` for the level front-hemisphere/center bypass.
@@ -367,6 +379,42 @@ pub fn pinna_cutoff_hz(rear: f32, elevation: f32) -> Option<f32> {
         .min(elevation_cutoff)
         .clamp(PINNA_REAR_CUTOFF_HZ, PINNA_MAX_CUTOFF_HZ);
     Some(cutoff)
+}
+
+/// Deterministic front/back spectral-notch mix depth for `rear` in `[0, 1]`:
+/// `rear * PINNA_NOTCH_MAX_DEPTH`; nonfinite input maps to `0` (bypass).
+#[must_use]
+pub fn pinna_notch_depth(rear: f32) -> f32 {
+    if !rear.is_finite() {
+        return 0.0;
+    }
+    rear.clamp(0.0, 1.0) * PINNA_NOTCH_MAX_DEPTH
+}
+
+/// Signed deterministic elevation ITD offset in seconds:
+/// `elevation * PINNA_ELEVATION_ITD_MAX_SECONDS`; positive above the listener,
+/// negative below; nonfinite input maps to `0`. Added to the horizontal
+/// Woodworth ITD before the mixer's `MAX_INTERAURAL_DELAY_SECONDS` clamp.
+#[must_use]
+pub fn pinna_elevation_itd_seconds(elevation: f32) -> f32 {
+    if !elevation.is_finite() {
+        return 0.0;
+    }
+    elevation.clamp(-1.0, 1.0) * PINNA_ELEVATION_ITD_MAX_SECONDS
+}
+
+/// Signed elevation ILD magnitude in dB (`elevation * PINNA_ELEVATION_ILD_MAX_DB`)
+/// used by the runtime to attenuate one ear: positive values (above) attenuate
+/// the far ear, negative values (below) attenuate the near ear. Level lateral
+/// geometry (`|lateral| <= PINNA_LATERAL_EPSILON`) and nonfinite inputs map to
+/// `0` so center/front/back elevation stays interaurally balanced, and the
+/// result is bounded to `±PINNA_ELEVATION_ILD_MAX_DB`.
+#[must_use]
+pub fn pinna_elevation_ild_db(elevation: f32, lateral: f32) -> f32 {
+    if !elevation.is_finite() || !lateral.is_finite() || lateral.abs() <= PINNA_LATERAL_EPSILON {
+        return 0.0;
+    }
+    elevation.clamp(-1.0, 1.0) * PINNA_ELEVATION_ILD_MAX_DB
 }
 
 /// Computes the ISO 9613-1 atmospheric sound absorption coefficient $\alpha$ in $\text{dB/m}$
@@ -1062,5 +1110,47 @@ mod tests {
         );
         assert_eq!(pinna_cutoff_hz(f32::NAN, 0.0), None);
         assert_eq!(pinna_cutoff_hz(1.0, f32::INFINITY), None);
+    }
+
+    #[test]
+    fn pinna_notch_and_elevation_components_map_and_guard() {
+        assert_eq!(pinna_notch_depth(0.0), 0.0);
+        assert_eq!(pinna_notch_depth(0.5), PINNA_NOTCH_MAX_DEPTH * 0.5);
+        assert_eq!(pinna_notch_depth(1.0), PINNA_NOTCH_MAX_DEPTH);
+        assert_eq!(pinna_notch_depth(2.0), PINNA_NOTCH_MAX_DEPTH);
+        assert_eq!(pinna_notch_depth(-1.0), 0.0);
+        assert_eq!(pinna_notch_depth(f32::NAN), 0.0);
+        assert_eq!(pinna_elevation_itd_seconds(0.0), 0.0);
+        assert_eq!(
+            pinna_elevation_itd_seconds(1.0),
+            PINNA_ELEVATION_ITD_MAX_SECONDS
+        );
+        assert_eq!(
+            pinna_elevation_itd_seconds(-1.0),
+            -PINNA_ELEVATION_ITD_MAX_SECONDS
+        );
+        assert_eq!(
+            pinna_elevation_itd_seconds(2.0),
+            PINNA_ELEVATION_ITD_MAX_SECONDS
+        );
+        assert_eq!(pinna_elevation_itd_seconds(f32::INFINITY), 0.0);
+        assert_eq!(pinna_elevation_ild_db(1.0, 1.0), PINNA_ELEVATION_ILD_MAX_DB);
+        assert_eq!(
+            pinna_elevation_ild_db(-1.0, 1.0),
+            -PINNA_ELEVATION_ILD_MAX_DB
+        );
+        assert_eq!(
+            pinna_elevation_ild_db(2.0, -1.0),
+            PINNA_ELEVATION_ILD_MAX_DB
+        );
+        // Center/front/back elevation (lateral ~0) stays interaurally balanced.
+        assert_eq!(pinna_elevation_ild_db(1.0, 0.0), 0.0);
+        assert_eq!(
+            pinna_elevation_ild_db(1.0, PINNA_LATERAL_EPSILON / 2.0),
+            0.0
+        );
+        assert_eq!(pinna_elevation_ild_db(f32::NAN, 1.0), 0.0);
+        assert_eq!(pinna_elevation_ild_db(1.0, f32::NAN), 0.0);
+        assert_eq!((PINNA_NOTCH_CENTER_HZ, PINNA_NOTCH_Q), (4_800.0, 1.4));
     }
 }

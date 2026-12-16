@@ -15,6 +15,9 @@ fn candidate() -> ImportedAsset<import::EditorAsset> {
         skinned_lod: None,
         nodes: vec![],
         images: vec![],
+        texture: None,
+        part_lods: Default::default(),
+        part_textures: Default::default(),
     };
     voxy_assets::ImportInputs::new(0, 0)
         .finish(asset, |_, _| unreachable!())

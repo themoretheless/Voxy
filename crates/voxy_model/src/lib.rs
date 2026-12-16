@@ -26,6 +26,11 @@ pub use project_gltf::{
     ImportedGltf, ImportedNode, StaticPart, StaticPartError, import_playback_gltf,
     import_project_gltf, select_static_part,
 };
+mod lod_recipe;
+pub use lod_recipe::{
+    LodModelPartRecipe, LodModelRecipe, MAX_LOD_RECIPE_BYTES, MAX_LOD_RECIPE_PARTS,
+    StaticTextureBinding, recipe_texture_binding, static_texture_binding,
+};
 pub mod animals;
 mod checkpoint;
 mod gltf_animation;
@@ -53,7 +58,7 @@ pub enum ModelGeometry {
     Skinned(SkinnedMesh),
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ModelTexture {
     pub image: usize,
     pub sampling: voxy_render::TextureSampling,

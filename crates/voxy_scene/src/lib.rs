@@ -85,6 +85,8 @@ pub use prefab::{Prefab, PrefabError, PrefabNode};
 
 mod replication;
 mod replication_hardening;
+mod replication_identity;
+mod replication_identity_authority;
 mod replication_session;
 mod replication_session_auth;
 pub use replication::{
@@ -96,6 +98,15 @@ pub use replication_hardening::{
     STATE_ANCHOR_BYTES, STATE_ANCHOR_MAGIC, STATE_ANCHOR_SUFFIX, STATE_ANCHOR_TAG_DOMAIN,
     derive_session_id, persist_client_epoch, state_anchor_path,
 };
+pub use replication_identity::{
+    Capability, IDENTITY_ERROR_HEADER, IDENTITY_REPLY_HEADER, IDENTITY_REPLY_TAG_DOMAIN,
+    IDENTITY_REQUEST_HEADER, IDENTITY_REQUEST_TAG_DOMAIN, IdentityAudit, IdentityAuthError,
+    IdentityCommand, IdentityConfigError, IdentityReply, IdentityRequest, IdentityWireError,
+    certificate_fingerprint, certificate_fingerprint_hex, decode_baseline_body,
+    encode_baseline_body, encode_identity_error, encode_identity_request,
+    random_identity_session_id, validate_identity_name,
+};
+pub use replication_identity_authority::{AuthorizedIdentity, IdentityAuthority};
 pub use replication_session::{
     LEGACY_EPOCH, ReplicationClient, ReplicationServer, SCOPED_AUTHENTICATED_PREDICTION_HEADER,
     SCOPED_AUTHENTICATED_SNAPSHOT_HEADER, SCOPED_PREDICTION_REPLY_HEADER,

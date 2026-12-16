@@ -5,14 +5,14 @@ use super::{
     DrawSlot, ModelKey, StandaloneGraphics, UploadedModel, UploadedPart, ViewSetup,
     resolved_static_texture, select_model_part, upload_static_gltf_nodes,
 };
-use crate::loader::lod::StaticLodAsset;
+use crate::loader::lod::{LoadedLodTexture, StaticLodAsset};
 use crate::runtime::StandaloneRuntime;
 use glam::{Mat4, Vec3};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use voxy_render::{
     LodPolicy, SceneCamera, SceneGeometry, SceneLodGeometry, SceneLodHistory, SceneMesh,
-    SceneRenderer,
+    SceneRenderer, SceneTexture,
 };
 use voxy_scene::NodeId;
 
@@ -414,8 +414,47 @@ pub(super) fn mesh_bounds(mesh: &SceneMesh) -> (Vec3, Vec3) {
     (min, max)
 }
 
-/// Uploads the certified combined base as a streaming LOD bundle. Imported glTF
-/// parts keep the editor's non-LOD node geometry when a part is explicitly selected.
+fn upload_lod_texture(
+    texture: &LoadedLodTexture,
+    renderer: &SceneRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) -> Result<Arc<SceneTexture>, String> {
+    let uploaded = if texture.use_mips {
+        renderer.upload_image_mips(device, queue, &texture.image.mip_chain(), texture.sampling)
+    } else {
+        renderer.upload_image(device, queue, &texture.image, texture.sampling)
+    }
+    .map_err(|error| error.to_string())?;
+    Ok(Arc::new(uploaded))
+}
+
+fn upload_node_texture(
+    node: &voxy_model::ImportedNode,
+    images: &[voxy_render::ImageAsset],
+    renderer: &SceneRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+) -> Result<Option<Arc<SceneTexture>>, String> {
+    let Some(image) = node.image else {
+        return Ok(None);
+    };
+    let Some(image) = images.get(image) else {
+        return Ok(None);
+    };
+    let uploaded = if node.use_mips {
+        renderer.upload_image_mips(device, queue, &image.mip_chain(), node.sampling)
+    } else {
+        renderer.upload_image(device, queue, image, node.sampling)
+    }
+    .map_err(|error| error.to_string())?;
+    Ok(Some(Arc::new(uploaded)))
+}
+
+/// Uploads the certified combined base as a streaming LOD bundle with its
+/// whole-model texture binding. A concrete `editor.model-part.v1` selection
+/// uses its per-part certificate and node texture when present, otherwise the
+/// existing base-node fallback; both keep the node's base material binding.
 pub(super) fn upload_static_lod(
     asset: &StaticLodAsset,
     selected: Option<u32>,
@@ -429,6 +468,29 @@ pub(super) fn upload_static_lod(
         }
         let mut nodes = asset.nodes.clone();
         let mut node = select_model_part(&mut nodes, index)?.clone();
+        if let Some(artifact) = asset.part_lods.get(&index)
+            && let Some(mesh) = node.mesh.as_ref()
+        {
+            let bundle = renderer
+                .upload_streaming_certified_lod_mesh(device, mesh, Arc::clone(artifact))
+                .map_err(|error| error.to_string())?;
+            let (min, max) = mesh_bounds(mesh);
+            let texture = if let Some(texture) = asset.part_textures.get(&index) {
+                Some(upload_lod_texture(texture, renderer, device, queue)?)
+            } else {
+                upload_node_texture(&node, &asset.images, renderer, device, queue)?
+            };
+            return Ok(UploadedModel {
+                parts: vec![UploadedPart {
+                    local: Mat4::IDENTITY,
+                    geometry: UploadedGeometry::Lod { bundle, min, max },
+                    texture,
+                }],
+                animated: None,
+                animated_textures: Vec::new(),
+                skinned_lod: None,
+            });
+        }
         if let Some((_, sampling, use_mips)) =
             resolved_static_texture(&node, asset.sidecar.as_deref())
         {
@@ -446,15 +508,33 @@ pub(super) fn upload_static_lod(
             queue,
         );
     }
+    if asset.multi_material {
+        // Multiple base materials cannot share one certified mesh draw; keep
+        // per-node grouped base draws with their textures (bounded LOD0
+        // fallback, matching web and editor).
+        return upload_static_gltf_nodes(
+            &asset.nodes,
+            &asset.images,
+            asset.sidecar.as_deref().copied(),
+            renderer,
+            device,
+            queue,
+        );
+    }
     let bundle = renderer
         .upload_streaming_certified_lod_mesh(device, &asset.mesh, Arc::clone(&asset.artifact))
         .map_err(|error| error.to_string())?;
     let (min, max) = mesh_bounds(&asset.mesh);
+    let texture = asset
+        .texture
+        .as_ref()
+        .map(|texture| upload_lod_texture(texture, renderer, device, queue))
+        .transpose()?;
     Ok(UploadedModel {
         parts: vec![UploadedPart {
             local: Mat4::IDENTITY,
             geometry: UploadedGeometry::Lod { bundle, min, max },
-            texture: None,
+            texture,
         }],
         animated: None,
         animated_textures: Vec::new(),

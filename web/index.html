@@ -4,6 +4,7 @@
 <style>html,body{margin:0;height:100%;background:#080c12;color:#dce5f2;font:15px system-ui}canvas{width:100%;height:100%;display:block}header{position:fixed;top:12px;left:12px;padding:10px;background:#151c28cc;border-radius:8px}a{color:#7dc7ff}</style>
 <canvas id="scene" width="900" height="650"></canvas>
 <header>Voxy 2D/3D · <span id="status">Loading…</span> <a id="recover" hidden>Reload GPU</a><br>
+<button id="sound" type="button" aria-pressed="false" hidden>Sound off</button>
 <button id="lose-gpu" hidden>Lose GPU (diagnostic)</button>
 <span id="reflector-control" hidden>Reflector <select id="reflector-roughness" aria-label="Reflector roughness"><option value="0.1">0.1</option><option value="0.35" selected>0.35</option><option value="1">1</option></select> <select id="reflector-metallic" aria-label="Reflector metallic"><option value="0">0</option><option value="0.5" selected>0.5</option><option value="1">1</option></select></span>
 <label id="environment-intensity-control" hidden>Environment <select id="environment-intensity" aria-label="Environment intensity"><option value="0">Off</option><option value="0.5">0.5</option><option value="1" selected>1</option><option value="2">2</option></select></label>
@@ -12,10 +13,12 @@
 import init, {WebEngine} from './pkg/voxy_web.js?v=temporal-production-color-v2';
 import {createHdrLoader} from './hdr-environment.mjs';
 import {openHdrRecoveryStore} from './hdr-recovery-store.mjs';
+import {gameSound} from './game-sound.mjs';
 let environmentBusy=false;
 const status = document.querySelector('#status'), canvas = document.querySelector('#scene');
+const sound = gameSound();
 window.voxyDemo = {frames:0, error:null, backend:null, terrainBlocks:null, terrainError:null};
-let paused=false, appliedPause=null, time=0, last=null, characterTime=0, jump=false, driving=false;
+let paused=false, appliedPause=null, time=0, last=null, characterTime=0, audioTime=0, jump=false, driving=false;
 let waterEnabled=false, waterAwake=false, waterPending=false, waterTime=0;
 let startupEngine=null;
 function failStartup(error) {
@@ -146,6 +149,22 @@ try {
     window.voxyDemo.voxelQuads=quads; canvas.dataset.voxelQuads=String(quads);
     canvas.dataset.worldGeneration=engine.backend()==='BrowserWebGpu'?'gpu-27-chunks':'cpu';
     status.textContent=engine.backend()+' · '+(canvas.dataset.worldGeneration==='cpu'?'CPU':'GPU')+' voxel world: '+quads+' quads';
+    window.voxyDemo.audioStatus=()=>engine.voxel_audio_status();
+    const audioButton=document.querySelector('#sound');
+    audioButton.hidden=!window.AudioContext;
+    audioButton.addEventListener('click', async () => {
+      audioButton.disabled=true;
+      try {
+        const on=await sound.enable(audioButton.getAttribute('aria-pressed')!=='true');
+        audioButton.setAttribute('aria-pressed',String(on));
+        audioButton.textContent=on?'Sound on':'Sound off';
+      } catch {
+        audioButton.setAttribute('aria-pressed','false');
+        audioButton.textContent='Retry sound';
+      } finally {
+        audioButton.disabled=false;
+      }
+    });
     if(new URLSearchParams(location.search).get('worldCheck')==='1') {
       canvas.dataset.worldComparedBlocks=String(await engine.validate_voxel_world());
       status.textContent+=' · '+canvas.dataset.worldComparedBlocks+' blocks verified';
@@ -391,6 +410,15 @@ try {
             canvas.dataset.characterPosition=Array.from(engine.voxel_character_position()).join(',');
           }
         } catch(error) { stopEngine(String(error)); return; }
+      }
+      audioTime=Math.min(audioTime+elapsed,0.25);
+      if(!paused && audioTime>=1/60) {
+        try {
+          engine.voxel_audio_step();
+          sound.submit(engine.take_voxel_audio());
+          canvas.dataset.audioSteps=String((Number(canvas.dataset.audioSteps)||0)+1);
+        } catch(error) { stopEngine(String(error)); return; }
+        audioTime-=1/60;
       }
     }
     const ratio=Math.min(devicePixelRatio||1,2);

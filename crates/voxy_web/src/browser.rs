@@ -1,3 +1,4 @@
+mod audio;
 mod game;
 
 use glam::{Mat4, Quat, Vec3};
@@ -79,6 +80,8 @@ pub struct WebEngine {
     voxel_epoch: u64,
     voxel_water: Option<super::voxel_water::BrowserWater>,
     voxel_game: Option<super::voxel_game::VoxelGame>,
+    voxel_audio: Option<audio::VoxelAudio>,
+    voxel_audio_revision: u64,
     animated: Option<voxy_render::SkinnedMotionHistory>,
     animated_presentations: u32,
     animated_hdr: Option<super::animated_scene::HdrScene>,
@@ -286,6 +289,8 @@ impl WebEngine {
             voxel_epoch: 0,
             voxel_water: None,
             voxel_game: None,
+            voxel_audio: None,
+            voxel_audio_revision: 0,
             animated: None,
             animated_presentations: 0,
             animated_hdr: None,
@@ -540,6 +545,8 @@ impl WebEngine {
         self.voxel_water = None;
         self.voxel_world = Some(world);
         self.voxel_epoch = 1;
+        self.voxel_audio = None;
+        self.voxel_audio_revision = 1;
         u32::try_from(count).map_err(error)
     }
 
@@ -609,6 +616,7 @@ impl WebEngine {
     /// # Errors
     /// Reports absent simulation/world or an invalid fixture transaction.
     pub fn start_water_boundary_demo(&mut self) -> Result<(), JsValue> {
+        self.voxel_audio_revision = self.voxel_audio_revision.saturating_add(1);
         let scene = self
             .voxel_world
             .as_mut()
@@ -636,6 +644,7 @@ impl WebEngine {
     /// Rejects absent GPU simulation, occupied targets and edit/mesh failures.
     pub fn pour_voxel_water(&mut self) -> Result<(), JsValue> {
         use voxy_world::{EditSource, EditTxn, ResourceKey, Sample, VoxelView, VoxelWrite};
+        self.voxel_audio_revision = self.voxel_audio_revision.saturating_add(1);
         let epoch = self
             .voxel_epoch
             .checked_add(1)
@@ -699,6 +708,9 @@ impl WebEngine {
     /// # Errors
     /// Reports absent simulation, overflow, GPU, world or mesh failures.
     pub fn poll_voxel_water(&mut self) -> Result<i32, JsValue> {
+        // Water commits/streaming can change terrain residency; invalidate the
+        // external-world audio cache before the next extraction.
+        self.voxel_audio_revision = self.voxel_audio_revision.saturating_add(1);
         let protected = self
             .voxel_game
             .as_ref()
@@ -821,6 +833,7 @@ impl WebEngine {
     /// # Errors
     /// Reports absent worlds, edit/derivation/upload failures or epoch overflow.
     pub fn destroy_voxel_center(&mut self) -> Result<u32, JsValue> {
+        self.voxel_audio_revision = self.voxel_audio_revision.saturating_add(1);
         let epoch = self
             .voxel_epoch
             .checked_add(1)

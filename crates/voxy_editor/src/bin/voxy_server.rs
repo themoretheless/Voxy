@@ -36,8 +36,21 @@
 //! trusted state file are inherent limits without an external monotonic anchor:
 //! older nonces/epochs can be replayed after a full-pair rollback, and full
 //! deletion is indistinguishable from fresh state.
+//!
+//! Identity mode (`--identities FILE` / `VOXY_SERVER_IDENTITIES`, also
+//! `--identities` works with loopback) replaces shared-key/legacy dispatch with
+//! named per-client identities: strict JSON roles/capabilities/keys/certificate
+//! fingerprints, versioned `VXID\x01` requests, keyed `VXIR\x01` replies
+//! binding identity/role/generation/nonce, per-command authorization before any
+//! input/checkpoint/state mutation, hot reload with fail-closed malformed
+//! handling, session invalidation on revocation/role change and audit counters
+//! in `<identities>.audit.json`. Without `--identities`, all existing
+//! legacy/scoped behavior is unchanged.
 #[path = "voxy_server/checkpoint.rs"]
 mod checkpoint;
+#[cfg(feature = "remote-sessions")]
+#[path = "voxy_server/identity.rs"]
+mod identity;
 #[cfg(feature = "remote-sessions")]
 #[path = "voxy_server/remote.rs"]
 mod remote;
@@ -58,6 +71,8 @@ use std::time::{Duration, Instant};
 use voxy_editor::{
     CharacterReplicationSnapshot, GameHost, HeadlessGame, editor_component_registry,
 };
+#[cfg(feature = "remote-sessions")]
+use voxy_scene::IdentityAuthority;
 use voxy_scene::{
     AuthenticatedRecordKind, AuthenticatedReply, PersistentClientEpoch, PredictionUpdate,
     ReplicationKey, SCOPED_APPLIED_INPUT_REPLY_HEADER, SCOPED_APPLIED_INPUT_REQUEST_HEADER,
@@ -87,8 +102,10 @@ const SERVER_LEGACY_V1_ENV: &str = "VOXY_SERVER_ALLOW_LEGACY_V1";
 #[cfg(feature = "remote-sessions")]
 const SERVER_NO_SESSION_BINDING_ENV: &str = "VOXY_SERVER_NO_SESSION_BINDING";
 #[cfg(feature = "remote-sessions")]
+const SERVER_IDENTITIES_ENV: &str = "VOXY_SERVER_IDENTITIES";
+#[cfg(feature = "remote-sessions")]
 const TLS_AUTH_NONCE_FILE: &str = "auth.nonce";
-const USAGE: &str = "usage: voxy_server PROJECT.vpak IP:PORT [--local-input] [--epoch EPOCH] [--session ID] [--auth-key KEY_FILE] [--allow-legacy-v1] [--no-session-binding] | --tls SERVER_DIRECTORY (optional SERVER_DIRECTORY/auth.key); --epoch/VOXY_SERVER_EPOCH sets the instance epoch (default: persisted nonce block base when keyed, persisted SERVER_DIRECTORY/auth.epoch when unkeyed TLS, wall-clock otherwise); --session/VOXY_SERVER_SESSION explicitly binds scoped requests to one session id, otherwise TLS sessions bind to the client certificate identity unless --no-session-binding/VOXY_SERVER_NO_SESSION_BINDING=1; legacy v1 frames are rejected unless --allow-legacy-v1/VOXY_SERVER_ALLOW_LEGACY_V1=1; keyed sessions persist nonce high-water in SERVER_DIRECTORY/auth.nonce or <KEY_FILE>.nonce with a sibling .anchor companion (as do auth.epoch and client auth.watermark)";
+const USAGE: &str = "usage: voxy_server PROJECT.vpak IP:PORT [--local-input] [--epoch EPOCH] [--session ID] [--auth-key KEY_FILE] [--allow-legacy-v1] [--no-session-binding] [--identities FILE] | --tls SERVER_DIRECTORY (optional SERVER_DIRECTORY/auth.key); --epoch/VOXY_SERVER_EPOCH sets the instance epoch (default: persisted nonce block base when keyed, persisted SERVER_DIRECTORY/auth.epoch when unkeyed TLS, wall-clock otherwise); --session/VOXY_SERVER_SESSION explicitly binds scoped requests to one session id, otherwise TLS sessions bind to the client certificate identity unless --no-session-binding/VOXY_SERVER_NO_SESSION_BINDING=1; legacy v1 frames are rejected unless --allow-legacy-v1/VOXY_SERVER_ALLOW_LEGACY_V1=1; keyed sessions persist nonce high-water in SERVER_DIRECTORY/auth.nonce or <KEY_FILE>.nonce with a sibling .anchor companion (as do auth.epoch and client auth.watermark); --identities/VOXY_SERVER_IDENTITIES enables named per-client identity/role/capability authorization with strict config validation, hot reload/revocation and audit counters";
 
 struct LocalInput {
     commands: SyncSender<InputCommand>,
@@ -283,25 +300,54 @@ struct Endpoint {
     no_session_binding: bool,
     #[cfg(feature = "remote-sessions")]
     checkpoints: SyncSender<checkpoint::Request>,
+    #[cfg(feature = "remote-sessions")]
+    identities: Option<Arc<IdentityAuthority>>,
 }
 
 impl Endpoint {
     fn reply(&self, connection: TcpStream) -> Result<()> {
         let socket = socket::Socket::new(connection);
         match &self.transport {
-            Transport::Loopback => dispatch(
-                socket,
-                &self.state,
-                self.input.as_ref(),
-                self.auth.as_ref(),
-                None,
-                self.epoch,
-                self.expected_session,
-                self.allow_legacy_v1,
-            )?,
+            Transport::Loopback => {
+                #[cfg(feature = "remote-sessions")]
+                if let Some(authority) = &self.identities {
+                    return identity::serve(
+                        socket,
+                        &self.state,
+                        self.input.as_ref(),
+                        Some(&self.checkpoints),
+                        authority.as_ref(),
+                        None,
+                    );
+                }
+                dispatch(
+                    socket,
+                    &self.state,
+                    self.input.as_ref(),
+                    self.auth.as_ref(),
+                    None,
+                    self.epoch,
+                    self.expected_session,
+                    self.allow_legacy_v1,
+                )?;
+            }
             #[cfg(feature = "remote-sessions")]
             Transport::Secure(server) => {
-                let (mut connection, role, identity_session) = server.accept(socket)?;
+                let (mut connection, role, identity_session, peer_fingerprint) =
+                    server.accept(socket)?;
+                if let Some(authority) = &self.identities {
+                    identity::serve(
+                        &mut connection,
+                        &self.state,
+                        self.input.as_ref(),
+                        Some(&self.checkpoints),
+                        authority.as_ref(),
+                        Some(&peer_fingerprint),
+                    )?;
+                    connection.conn.send_close_notify();
+                    connection.flush()?;
+                    return Ok(());
+                }
                 let control = role == tls::Role::Controller;
                 let input = self.input.as_ref().filter(|_| control);
                 let checkpoints = control.then_some(&self.checkpoints);
@@ -875,6 +921,8 @@ fn main() -> Result<()> {
     let mut no_session_binding = false;
     #[cfg(feature = "remote-sessions")]
     let mut tls_directory: Option<&std::ffi::OsString> = None;
+    #[cfg(feature = "remote-sessions")]
+    let mut identities_arg: Option<&std::ffi::OsString> = None;
     let mut index = 0;
     while index < rest.len() {
         match rest[index].to_str() {
@@ -907,6 +955,11 @@ fn main() -> Result<()> {
                 tls_directory = Some(rest.get(index + 1).ok_or(USAGE)?);
                 index += 2;
             }
+            #[cfg(feature = "remote-sessions")]
+            Some("--identities") if identities_arg.is_none() => {
+                identities_arg = Some(rest.get(index + 1).ok_or(USAGE)?);
+                index += 2;
+            }
             _ => return Err(USAGE.into()),
         }
     }
@@ -918,13 +971,23 @@ fn main() -> Result<()> {
         no_session_binding |= env_flag(SERVER_NO_SESSION_BINDING_ENV);
     }
     #[cfg(feature = "remote-sessions")]
+    let identities_path = match identities_arg {
+        Some(value) => Some(PathBuf::from(value)),
+        None => std::env::var_os(SERVER_IDENTITIES_ENV).map(PathBuf::from),
+    };
+    let local_input_flag = local_input;
+    #[cfg(feature = "remote-sessions")]
+    if identities_path.is_some() {
+        local_input = true;
+    }
+    #[cfg(feature = "remote-sessions")]
     let (transport, local_input, auth_key, auth_nonce_path) = if let Some(directory) = tls_directory
     {
-        if local_input || auth_key_path.is_some() {
+        if local_input_flag || auth_key_path.is_some() {
             return Err("--tls cannot be combined with --local-input or --auth-key".into());
         }
         let server = tls::Server::load(Path::new(directory))?;
-        let input = server.has_controller();
+        let input = server.has_controller() || identities_path.is_some();
         let auth = server.auth_key();
         let nonce_path = auth
             .as_ref()
@@ -972,6 +1035,11 @@ fn main() -> Result<()> {
             None => persist_unkeyed_epoch(unkeyed_epoch_path.as_deref(), None)?,
         },
     };
+    #[cfg(feature = "remote-sessions")]
+    let identities = identities_path
+        .as_deref()
+        .map(|path| IdentityAuthority::new(path, epoch).map(Arc::new))
+        .transpose()?;
     run_package(
         Path::new(package),
         listener,
@@ -982,6 +1050,8 @@ fn main() -> Result<()> {
         expected_session,
         allow_legacy_v1,
         no_session_binding,
+        #[cfg(feature = "remote-sessions")]
+        identities,
     )
 }
 
@@ -1072,12 +1142,23 @@ fn run_package(
     expected_session: Option<u64>,
     allow_legacy_v1: bool,
     no_session_binding: bool,
+    #[cfg(feature = "remote-sessions")] identities: Option<Arc<IdentityAuthority>>,
 ) -> Result<()> {
     let local_address = listener.local_addr()?;
     let mut game = match transport {
         Transport::Loopback => {
-            let host = GameHost::new(editor_component_registry()?);
-            HeadlessGame::open_package(package, host)?
+            #[cfg(feature = "remote-sessions")]
+            if identities.is_some() {
+                HeadlessGame::portable_package(package, None)?
+            } else {
+                let host = GameHost::new(editor_component_registry()?);
+                HeadlessGame::open_package(package, host)?
+            }
+            #[cfg(not(feature = "remote-sessions"))]
+            {
+                let host = GameHost::new(editor_component_registry()?);
+                HeadlessGame::open_package(package, host)?
+            }
         }
         #[cfg(feature = "remote-sessions")]
         Transport::Secure(_) => HeadlessGame::portable_package(package, None)?,
@@ -1110,6 +1191,8 @@ fn run_package(
         no_session_binding,
         #[cfg(feature = "remote-sessions")]
         checkpoints,
+        #[cfg(feature = "remote-sessions")]
+        identities,
     });
     let network = thread::Builder::new()
         .name("voxy-snapshot-server".into())

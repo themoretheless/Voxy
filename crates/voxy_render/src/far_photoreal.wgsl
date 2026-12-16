@@ -12,11 +12,15 @@
 // occlusion, IES tactical flashlight (hotspot/spill/ring + GGX/clearcoat), Henyey-Greenstein
 // volumetric dust cone and overcast aerial-perspective fog.
 //
-// Deliberate far omissions (documented in `far_lod.rs` / `far-lod.md`): far macro chunks
-// carry no per-voxel light field, so sky exposure is approximated from coarse AO instead of
-// a 3D light volume, there is no ray-marched voxel sun shadow or puddle wall ray-march, and
-// there is no warm block light. Far terrain never uses skin/hair/eye coat paths. Those
-// remain near-only features of `voxel_photoreal.wgsl`.
+// Coarse far lighting (round 27; documented in `far_lod.rs` / `far-lod.md`): each far quad
+// carries a coarse `(sky, block, sun)` light sample in its `macro_light` vertex word.
+// Sky/block light comes from transported derived chunk light (`LightVolume` nibbles) when
+// available, otherwise from bounded coarse occupancy/emissive search; `sun` is a bounded
+// macro horizon/occupancy march along the shared near sun direction (no per-voxel rays).
+// `macro_light == 0` (legacy/no-light macros) selects the exact pre-round-27 formulas:
+// sky exposure from coarse AO only, no block light, sun visibility from AO + sky exposure.
+// Still far-only omissions: per-voxel light-field trilinear/bent-normal/ray-marched voxel
+// sun shadow and puddle wall ray-march, and skin/hair/eye coat paths.
 
 struct PhotorealCamera {
     view_proj: mat4x4<f32>,
@@ -40,6 +44,7 @@ struct VertexInput {
     @location(2) material_layer: vec2<u32>,
     @location(3) ao_diagonal: vec4<u32>,
     @location(4) macro_origin: vec4<i32>,
+    @location(5) macro_light: u32,
 };
 
 struct VertexOutput {
@@ -49,6 +54,7 @@ struct VertexOutput {
     @location(2) normal: vec3<f32>,
     @location(3) ao: f32,
     @location(4) world_pos: vec3<f32>,
+    @location(5) @interpolate(flat) light: vec4<f32>,
 };
 
 fn face_normal(face: u32) -> vec3<f32> {
@@ -110,6 +116,14 @@ fn vs_main(input: VertexInput) -> VertexOutput {
     output.normal = face_normal(face);
     output.ao = ao;
     output.world_pos = local;
+    // Coarse far light word (bits 0..8 sky, 8..16 block, 16..24 sun, bit 24 valid).
+    let encoded = input.macro_light;
+    output.light = vec4<f32>(
+        f32(encoded & 0xFFu) / 255.0,
+        f32((encoded >> 8u) & 0xFFu) / 255.0,
+        f32((encoded >> 16u) & 0xFFu) / 255.0,
+        f32((encoded >> 24u) & 0x1u),
+    );
     return output;
 }
 
@@ -398,17 +412,27 @@ fn shade_far(input: VertexOutput) -> vec4<f32> {
     let f0 = vec3<f32>(0.04);
     let multibounce_ao = gtao_multibounce(raw_ao, albedo);
 
-    // Overcast sky: no per-voxel light field, so approximate sky exposure from coarse AO
-    // (full open sky for exposed surfaces, dimmer under macro overhangs).
-    let sky_exposure = clamp(0.62 + 0.38 * raw_ao, 0.0, 1.0);
+    // Legacy fallback: overcast sky exposure from coarse AO only (exact pre-round-27).
+    let fallback_sky_exposure = clamp(0.62 + 0.38 * raw_ao, 0.0, 1.0);
+    let has_coarse_light = input.light.w > 0.5;
+    let sky_exposure = select(
+        fallback_sky_exposure,
+        clamp(input.light.x, 0.05, 1.0),
+        has_coarse_light,
+    );
     let zenith_radiance = vec3<f32>(1.52, 1.70, 1.96) * (0.14 + 0.86 * sky_exposure);
     let ground_bounce = vec3<f32>(0.25, 0.21, 0.17) * (0.16 + 0.84 * sky_exposure);
     let cie_factor = (1.0 + 2.0 * max(n.y, 0.0)) / 3.0;
     let sky_irradiance = mix(ground_bounce, zenith_radiance, clamp(0.30 + 0.70 * cie_factor, 0.0, 1.0));
 
-    // Cloud-break sun without the near ray-marched voxel shadow (AO + sky exposure only).
+    // Cloud-break sun: coarse horizon/occupancy shadow sample multiplies the AO/sky term;
+    // no-light quads keep the exact legacy AO + sky-exposure visibility.
     let sun_dir = normalize(vec3<f32>(0.42, 0.82, 0.38));
-    let sun_visibility = smoothstep(0.34, 0.86, sky_exposure) * raw_ao;
+    let sun_visibility = select(
+        smoothstep(0.34, 0.86, fallback_sky_exposure) * raw_ao,
+        smoothstep(0.34, 0.86, sky_exposure) * raw_ao * input.light.z,
+        has_coarse_light,
+    );
     let sun_radiance = vec3<f32>(2.95, 2.76, 2.48) * sun_visibility;
     let n_dot_l = max(dot(n, sun_dir), 0.0);
     let h_sun = normalize(view_dir + sun_dir);
@@ -433,8 +457,14 @@ fn shade_far(input: VertexOutput) -> vec4<f32> {
     let dust_steps = select(8, 2, fast);
     let volumetric_beam = flashlight_dust(camera.camera_eye.xyz, input.world_pos, dust_steps);
 
-    // No block-light term (far macros carry no per-voxel light volume).
-    var hdr_color = albedo * sky_irradiance * multibounce_ao
+    // Coarse warm block light (same near emission curve) when a coarse light sample exists;
+    // legacy/no-light quads add nothing (exact pre-round-27 output).
+    let block_light = select(
+        vec3<f32>(0.0),
+        pow(clamp(input.light.y, 0.0, 1.0), 1.45) * vec3<f32>(3.35, 2.15, 1.08),
+        has_coarse_light,
+    );
+    var hdr_color = albedo * (sky_irradiance + block_light) * multibounce_ao
         + sun_direct + env_specular + flashlight_direct + volumetric_beam;
 
     // Same atmospheric overcast aerial perspective as the near photoreal shader.

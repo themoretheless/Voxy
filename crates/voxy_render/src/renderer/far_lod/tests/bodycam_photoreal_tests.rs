@@ -377,6 +377,253 @@ fn metal_offscreen_bodycam_photoreal_pass_draws_far_and_near_occludes_handoff() 
             fast_diff_pixels > total / 100,
             "fast LOD should visibly differ from full detail: {fast_diff_pixels} pixels"
         );
+        // Round-27 coarse far macro light + sun-shadow: old (no-light sentinel) vs new
+        // per-quad macro_light word; plus exact legacy equality for an empty light slice.
+        let light_word = (1_u32 << 24) | (90_u32 << 8) | (180_u32 << 16); // sky 0.35, block 0.71, sun 0
+        let light_slice = [light_word];
+        let light_prepared = PreparedFarLod::try_pack_with_light(
+            &[(pos, &far_mesh, light_slice.as_slice())],
+            ChunkPos { x: 0, y: 0, z: 0 },
+        )
+        .unwrap();
+        let light_quads = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far photoreal light quads"),
+            contents: bytemuck::cast_slice(&light_prepared.quads),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        let empty_slice: &[u32] = &[];
+        let legacy_prepared = PreparedFarLod::try_pack_with_light(
+            &[(pos, &far_mesh, empty_slice)],
+            ChunkPos { x: 0, y: 0, z: 0 },
+        )
+        .unwrap();
+        let legacy_quads = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("far photoreal legacy quads"),
+            contents: bytemuck::cast_slice(&legacy_prepared.quads),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        // Old `try_pack` sentinel equals the empty-slice path (exact legacy default).
+        assert_eq!(legacy_prepared.quads, prepared.quads);
+        assert_eq!(legacy_prepared.bytes(), prepared.bytes());
+        println!(
+            "far macro light upload bytes {width}x{height}: legacy={} lit={} quads={} words=({} -> {})",
+            prepared.bytes(),
+            light_prepared.bytes(),
+            light_prepared.quad_count(),
+            legacy_prepared.quads[0].macro_light,
+            light_prepared.quads[0].macro_light
+        );
+        // Both paths now use the 36-byte FarGpuQuad (4-byte macro_light attribute added to
+        // the previous 32-byte layout); only the light word values differ.
+        assert_eq!(legacy_prepared.bytes(), light_prepared.bytes());
+        let render_lit = |far: &PreparedFarLod, far_buffer: &wgpu::Buffer| -> Vec<u8> {
+            let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("far light readback"),
+                size: u64::from(row_bytes) * u64::from(height),
+                usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                mapped_at_creation: false,
+            });
+            let mut encoder = device.create_command_encoder(&Default::default());
+            {
+                let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("far light pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &color_view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                        view: &depth_view,
+                        depth_ops: Some(wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(0.0),
+                            store: wgpu::StoreOp::Store,
+                        }),
+                        stencil_ops: None,
+                    }),
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                    multiview_mask: None,
+                });
+                pipelines::encode_far_layers(
+                    &mut pass,
+                    &far_pipeline,
+                    &camera_bind,
+                    &material_bind,
+                    far_buffer,
+                    &far.draws,
+                    view_projection,
+                    camera.eye,
+                    false,
+                );
+                pass.set_pipeline(&photoreal_pipeline.opaque);
+                pass.set_bind_group(0, &camera_bind, &[]);
+                pass.set_bind_group(1, &material_bind, &[]);
+                pass.set_vertex_buffer(0, near_quads.slice(..));
+                pass.draw(0..6, 0..1);
+            }
+            encoder.copy_texture_to_buffer(
+                color.as_image_copy(),
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &staging,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some(row_bytes),
+                        rows_per_image: Some(height),
+                    },
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+            let submission = queue.submit([encoder.finish()]);
+            let (tx, rx) = std::sync::mpsc::channel();
+            staging
+                .slice(..)
+                .map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+            device
+                .poll(wgpu::PollType::Wait {
+                    submission_index: Some(submission),
+                    timeout: None,
+                })
+                .unwrap();
+            rx.recv().unwrap().unwrap();
+            let mapped = staging.slice(..).get_mapped_range().unwrap();
+            let pixels = mapped.to_vec();
+            drop(mapped);
+            staging.unmap();
+            pixels
+        };
+        let lit_both = render_lit(&light_prepared, &light_quads);
+        let legacy_both = render_lit(&legacy_prepared, &legacy_quads);
+        assert_eq!(
+            legacy_both, both,
+            "empty light slice must reproduce legacy pixels exactly"
+        );
+        let mut lit_diff = 0usize;
+        let mut lit_abs = 0.0_f64;
+        let mut lit_sq = 0.0_f64;
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                let old_far = pixel(&both, x, y);
+                let new_far = pixel(&lit_both, x, y);
+                let old_luma = luma(old_far);
+                let new_luma = luma(new_far);
+                if (old_luma - new_luma).abs() > 0.02 {
+                    lit_diff += 1;
+                }
+                for (a, b) in [
+                    (old_far.0, new_far.0),
+                    (old_far.1, new_far.1),
+                    (old_far.2, new_far.2),
+                ] {
+                    let delta = f64::from((a - b).abs());
+                    lit_abs += delta;
+                    lit_sq += delta * delta;
+                }
+            }
+        }
+        let channels = (width as usize * height as usize * 3) as f64;
+        let lit_mean = lit_abs / channels;
+        let lit_psnr = if lit_sq > 0.0 {
+            10.0 * (3.0_f64 / (lit_sq / channels)).log10()
+        } else {
+            99.0
+        };
+        println!(
+            "far macro light old-vs-new {width}x{height}: diff_pixels={lit_diff} mean_abs_delta_hdr={lit_mean:.5} psnr_db={lit_psnr:.2}"
+        );
+        assert!(
+            lit_diff > total / 10,
+            "coarse far light must visibly change far pixels: {lit_diff}"
+        );
+        assert!(lit_psnr > 12.0, "old-vs-new PSNR too low: {lit_psnr:.2}");
+        if width == 1920 {
+            let bench_far = |far_buffer: &wgpu::Buffer,
+                             draws: &[super::super::far_lod::FarChunkDraws]|
+             -> f64 {
+                let run_once = |encoder: &mut wgpu::CommandEncoder| {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("far macro light cost pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: &color_view,
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: &depth_view,
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(0.0),
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    pipelines::encode_far_layers(
+                        &mut pass,
+                        &far_pipeline,
+                        &camera_bind,
+                        &material_bind,
+                        far_buffer,
+                        draws,
+                        view_projection,
+                        camera.eye,
+                        false,
+                    );
+                };
+                for _ in 0..2 {
+                    let mut encoder = device.create_command_encoder(&Default::default());
+                    run_once(&mut encoder);
+                    queue.submit([encoder.finish()]);
+                    let _ = device.poll(wgpu::PollType::wait_indefinitely());
+                }
+                let started = Instant::now();
+                for _ in 0..40 {
+                    let mut encoder = device.create_command_encoder(&Default::default());
+                    run_once(&mut encoder);
+                    let submission = queue.submit([encoder.finish()]);
+                    device
+                        .poll(wgpu::PollType::Wait {
+                            submission_index: Some(submission),
+                            timeout: None,
+                        })
+                        .unwrap();
+                }
+                started.elapsed().as_secs_f64() * 1000.0 / 40.0
+            };
+            let median = |mut values: Vec<f64>| -> f64 {
+                values.sort_by(f64::total_cmp);
+                values[values.len() / 2]
+            };
+            let mut old_samples = Vec::new();
+            let mut new_samples = Vec::new();
+            for _ in 0..3 {
+                old_samples.push(bench_far(&far_quads, &prepared.draws));
+                new_samples.push(bench_far(&light_quads, &light_prepared.draws));
+            }
+            let old_ms = median(old_samples.clone());
+            let new_ms = median(new_samples.clone());
+            println!(
+                "far macro light offscreen GPU cost 1920x1080: legacy={old_ms:.3} ms/iter (samples={old_samples:?}) lit={new_ms:.3} ms/iter (samples={new_samples:?}) delta={:+.3} ms",
+                new_ms - old_ms
+            );
+            assert!(
+                new_ms < old_ms * 1.5 + 0.25,
+                "coarse far light shader unexpectedly slow"
+            );
+        }
         // Scaled HDR scene target + bodycam post upscale: full vs 0.5 render scale.
         let full_post = crate::BodycamPostProcess::new(
             &device,

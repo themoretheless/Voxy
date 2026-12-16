@@ -30,11 +30,14 @@ pub use spatial::{
     ATMOSPHERE_MIN_TEMPERATURE_C, HEAD_SHADOW_FAR_LEFT, HEAD_SHADOW_FAR_RIGHT,
     HEAD_SHADOW_MAX_CUTOFF_HZ, HEAD_SHADOW_MIN_CUTOFF_HZ, MAX_HEAD_SHADOW_STRENGTH,
     OCCLUSION_MUFFLE_FLOOR_CUTOFF_HZ, OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ, PINNA_BYPASS_EPSILON,
-    PINNA_ELEVATION_ABOVE_CUTOFF_HZ, PINNA_ELEVATION_BELOW_CUTOFF_HZ, PINNA_MAX_CUTOFF_HZ,
-    PINNA_REAR_CUTOFF_HZ, air_absorption_lowpass_cutoff_hz, air_absorption_lowpass_cutoff_hz_at,
-    atmosphere_valid, biquad_lowpass_butterworth_coeffs, directional_cone_gain,
-    head_shadow_cutoff_hz, iso9613_air_absorption_db_per_m, iso9613_air_absorption_db_per_m_at,
-    occlusion_muffle_cutoff_hz, pinna_cutoff_hz, sabine_eyring_rt60, spatial_gains,
+    PINNA_ELEVATION_ABOVE_CUTOFF_HZ, PINNA_ELEVATION_BELOW_CUTOFF_HZ, PINNA_ELEVATION_ILD_MAX_DB,
+    PINNA_ELEVATION_ITD_MAX_SECONDS, PINNA_LATERAL_EPSILON, PINNA_MAX_CUTOFF_HZ,
+    PINNA_NOTCH_CENTER_HZ, PINNA_NOTCH_MAX_DEPTH, PINNA_NOTCH_Q, PINNA_REAR_CUTOFF_HZ,
+    air_absorption_lowpass_cutoff_hz, air_absorption_lowpass_cutoff_hz_at, atmosphere_valid,
+    biquad_lowpass_butterworth_coeffs, directional_cone_gain, head_shadow_cutoff_hz,
+    iso9613_air_absorption_db_per_m, iso9613_air_absorption_db_per_m_at,
+    occlusion_muffle_cutoff_hz, pinna_cutoff_hz, pinna_elevation_ild_db,
+    pinna_elevation_itd_seconds, pinna_notch_depth, sabine_eyring_rt60, spatial_gains,
     trace_voxel_occlusion_gain,
 };
 
@@ -398,6 +401,8 @@ fn delayed_sample(ring: &mut [f32], write: usize, delay: f32, sample: f32) -> f3
 const HEAD_SHADOW_STATE_LIMIT: f64 = 1.0e6;
 /// Magnitude ceiling for restored pinna filter memory.
 const PINNA_STATE_LIMIT: f64 = 1.0e6;
+/// Magnitude ceiling for restored pinna notch biquad state.
+const PINNA_NOTCH_STATE_LIMIT: f64 = 1.0e6;
 /// Head-shadow far-ear cutoff design ceiling as a fraction of the mixer rate,
 /// matching the spatial low-pass Nyquist guard.
 const HEAD_SHADOW_NYQUIST_RATIO: f32 = 0.45;
@@ -516,6 +521,89 @@ impl PinnaFilter {
     }
 }
 
+/// Deterministic front/back spectral notch for one voice (both ears).
+///
+/// A normalized two-pole peaking notch at [`PINNA_NOTCH_CENTER_HZ`] (clamped
+/// below Nyquist), `Q = PINNA_NOTCH_Q`, mixed over dry by `depth`:
+/// `out = x + depth * (notch(x) - x)`. Filters are applied to both ears after
+/// the pinna low-pass and before gain/bus routing. `depth == 0` (level
+/// front/hemisphere) creates no filter object at all, preserving the exact
+/// legacy bypass; `depth` is bounded to `[0, 1]` and state is guarded finite.
+#[derive(Debug, Clone, Copy)]
+struct PinnaNotch {
+    /// Mix depth in `(0, 1]`.
+    depth: f32,
+    b0: f64,
+    b1: f64,
+    b2: f64,
+    a1: f64,
+    a2: f64,
+    /// Direct-form-II-transposed state `[z1, z2]` per ear.
+    state: [[f64; 2]; 2],
+}
+impl PinnaNotch {
+    fn coefficients(rate: u32) -> (f64, f64, f64, f64, f64) {
+        let center = PINNA_NOTCH_CENTER_HZ.min(rate as f32 * HEAD_SHADOW_NYQUIST_RATIO);
+        let omega = 2.0 * std::f64::consts::PI * f64::from(center) / f64::from(rate.max(1));
+        let alpha = omega.sin() / (2.0 * f64::from(PINNA_NOTCH_Q));
+        let a0 = 1.0 + alpha;
+        let b0 = 1.0 / a0;
+        let b1 = -2.0 * omega.cos() / a0;
+        let b2 = b0;
+        let a1 = -2.0 * omega.cos() / a0;
+        let a2 = (1.0 - alpha) / a0;
+        (b0, b1, b2, a1, a2)
+    }
+    fn new(rate: u32, depth: f32, state: [[f64; 2]; 2]) -> Self {
+        let (b0, b1, b2, a1, a2) = Self::coefficients(rate);
+        Self {
+            depth,
+            b0,
+            b1,
+            b2,
+            a1,
+            a2,
+            state,
+        }
+    }
+    fn retune(&mut self, rate: u32, depth: f32) {
+        let (b0, b1, b2, a1, a2) = Self::coefficients(rate);
+        self.depth = depth;
+        self.b0 = b0;
+        self.b1 = b1;
+        self.b2 = b2;
+        self.a1 = a1;
+        self.a2 = a2;
+    }
+    fn reset(&mut self) {
+        self.state = [[0.0; 2]; 2];
+    }
+    fn process(&mut self, sample: [f32; 2]) -> [f32; 2] {
+        let mut out = sample;
+        for channel in 0..2 {
+            let input = f64::from(sample[channel]);
+            let [z1, z2] = self.state[channel];
+            let filtered = self.b0 * input + z1;
+            let next_z1 = self.b1 * input - self.a1 * filtered + z2;
+            let next_z2 = self.b2 * input - self.a2 * filtered;
+            if filtered.is_finite()
+                && next_z1.is_finite()
+                && next_z2.is_finite()
+                && next_z1.abs() <= PINNA_NOTCH_STATE_LIMIT
+                && next_z2.abs() <= PINNA_NOTCH_STATE_LIMIT
+            {
+                self.state[channel] = [next_z1, next_z2];
+                let mixed = input + f64::from(self.depth) * (filtered - input);
+                out[channel] = mixed as f32;
+            } else {
+                self.state[channel] = [0.0; 2];
+                out[channel] = 0.0;
+            }
+        }
+        out
+    }
+}
+
 #[derive(Debug)]
 struct Voice {
     id: VoiceId,
@@ -544,6 +632,9 @@ struct Voice {
     /// Front/back + elevation pinna low-pass, present iff the derived cue cutoff
     /// is `Some` (level front-hemisphere/center bypass is `None`).
     pinna: Option<PinnaFilter>,
+    /// Front/back spectral notch, present iff the derived rear notch depth is
+    /// nonzero and the cutoff cue is active; bypass is `None`.
+    pinna_notch: Option<PinnaNotch>,
     /// Remaining zero-input frames used to drain a trailing ear after a
     /// non-looping clip ends while ITD is active; zero for active voices and
     /// the exact legacy path. Bounded by [`itd_max_delay_samples`]. The count
@@ -615,8 +706,12 @@ fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
             Some(filter) => filter.process(shadowed),
             None => shadowed,
         };
+        let notched = match voice.pinna_notch.as_mut() {
+            Some(notch) => notch.process(spatialized),
+            None => spatialized,
+        };
         voice.tail_remaining -= 1;
-        return (spatialized, voice.tail_remaining == 0);
+        return (notched, voice.tail_remaining == 0);
     }
     let current = voice.clip.frames[voice.cursor];
     let next = if voice.cursor + 1 < voice.clip.frames.len() {
@@ -650,6 +745,10 @@ fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
     let spatialized = match voice.pinna.as_mut() {
         Some(filter) => filter.process(shadowed),
         None => shadowed,
+    };
+    let spatialized = match voice.pinna_notch.as_mut() {
+        Some(notch) => notch.process(spatialized),
+        None => spatialized,
     };
     voice.fraction += voice.speed;
     let mut release = false;
@@ -757,6 +856,7 @@ impl Mixer {
             head_shadow: 0.0,
             head_shadow_filter: None,
             pinna: None,
+            pinna_notch: None,
             tail_remaining: 0,
             lowpass: None,
         });
@@ -806,6 +906,9 @@ impl Mixer {
         }
         if let Some(pinna) = voice.pinna.as_mut() {
             pinna.reset();
+        }
+        if let Some(notch) = voice.pinna_notch.as_mut() {
+            notch.reset();
         }
         voice.tail_remaining = 0;
         Ok((frame as f64 / f64::from(voice.clip.rate)) as f32)
@@ -1038,10 +1141,13 @@ impl Mixer {
     /// `Some(cutoff_hz)` applies one bounded one-pole low-pass to both ears after
     /// ITD/head shadow and before gain/bus/channel and dry/wet routing; `None` is
     /// the exact bit-identical bypass used for level front-hemisphere, center,
-    /// non-spatial and listenerless geometry. Retuning the cutoff preserves
-    /// filter memory, and re-applying the same cutoff is a no-op. The scene
-    /// runtime derives the cutoff with [`pinna_cutoff_hz`]; callers may also set
-    /// it directly (for example in mixer tests or custom hosts).
+    /// non-spatial and listenerless geometry and also clears any front/back
+    /// spectral notch. Retuning the cutoff preserves filter memory, and
+    /// re-applying the same cutoff is a no-op. The scene runtime derives the
+    /// cutoff with [`pinna_cutoff_hz`]; callers may also set it directly (for
+    /// example in mixer tests or custom hosts). See
+    /// [`Self::set_voice_pinna_notch`] for the rear spectral notch applied after
+    /// this low-pass.
     /// # Errors
     /// Rejects nonfinite/out-of-range cutoffs (`0 < cutoff <= 20 kHz`) or foreign,
     /// stopped or finished voices.
@@ -1066,7 +1172,10 @@ impl Mixer {
                     voice.pinna = Some(PinnaFilter::new(rate, hz, [0.0; 2]));
                 }
             }
-            None => voice.pinna = None,
+            None => {
+                voice.pinna = None;
+                voice.pinna_notch = None;
+            }
         }
         Ok(())
     }
@@ -1080,6 +1189,53 @@ impl Mixer {
             .flatten()
             .find(|v| v.id == id)
             .and_then(|v| v.pinna.as_ref().map(|pinna| pinna.cutoff_hz))
+    }
+
+    /// Sets or clears the front/back spectral notch mix depth for one voice.
+    ///
+    /// `depth == 0.0` clears the notch (exact bypass); nonzero values in
+    /// `(0, 1]` apply a bounded two-pole notch at [`PINNA_NOTCH_CENTER_HZ`] to
+    /// both ears after the pinna low-pass. A notch requires an active pinna
+    /// cutoff (`set_voice_pinna(Some(..))`); retuning depth preserves biquad
+    /// memory, and `set_voice_pinna(None)` clears both cues.
+    /// # Errors
+    /// Rejects nonfinite/out-of-range depths, a notch without an active pinna
+    /// cutoff, or foreign, stopped or finished voices.
+    pub fn set_voice_pinna_notch(&mut self, id: VoiceId, depth: f32) -> Result<(), AudioError> {
+        if !depth.is_finite() || !(0.0..=1.0).contains(&depth) {
+            return Err(AudioError::InvalidFormat);
+        }
+        let rate = self.rate;
+        let voice = self
+            .voices
+            .iter_mut()
+            .flatten()
+            .find(|v| v.id == id)
+            .ok_or(AudioError::InvalidVoice)?;
+        if depth == 0.0 {
+            voice.pinna_notch = None;
+            return Ok(());
+        }
+        if voice.pinna.is_none() {
+            return Err(AudioError::InvalidFormat);
+        }
+        if let Some(notch) = voice.pinna_notch.as_mut() {
+            notch.retune(rate, depth);
+        } else {
+            voice.pinna_notch = Some(PinnaNotch::new(rate, depth, [[0.0; 2]; 2]));
+        }
+        Ok(())
+    }
+
+    /// Pinna spectral notch mix depth in `(0, 1]`, or `None` when bypassed or
+    /// for an unknown/stopped voice.
+    #[must_use]
+    pub fn pinna_notch(&self, id: VoiceId) -> Option<f32> {
+        self.voices
+            .iter()
+            .flatten()
+            .find(|v| v.id == id)
+            .and_then(|v| v.pinna_notch.as_ref().map(|notch| notch.depth))
     }
 
     /// Sets the per-voice post-mix reverb send in `[0, 1]`. Dry bus output is
@@ -3640,6 +3796,257 @@ mod tests {
             a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
             b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn pinna_notch_attenuates_center_tone_both_ears_and_validates() {
+        let center = Clip::new(
+            48_000,
+            (0..4_800)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 4_800.0 / 48_000.0).sin() * 0.7;
+                    [x, x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let low = Clip::new(
+            48_000,
+            (0..4_800)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 200.0 / 48_000.0).sin() * 0.7;
+                    [x, x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        // Keep the pinna low-pass at its 20 kHz ceiling so the notch is isolated.
+        let render = |clip: Clip, depth: Option<f32>| -> Vec<[f32; 2]> {
+            let mut mixer = Mixer::new(48_000, 1, 1).unwrap();
+            let id = mixer.play(clip, 0, 1.0, true).unwrap();
+            mixer.set_voice_pinna(id, Some(20_000.0)).unwrap();
+            if let Some(depth) = depth {
+                mixer.set_voice_pinna_notch(id, depth).unwrap();
+            }
+            let mut out = vec![[0.0; 2]; 4_800];
+            mixer.render(&mut out);
+            out
+        };
+        let plain = render(center.clone(), None);
+        let half = render(center.clone(), Some(0.45));
+        let deep = render(center.clone(), Some(0.9));
+        let plain_rms = channel_rms(&plain, 0, 1_200);
+        let half_rms = channel_rms(&half, 0, 1_200);
+        let deep_rms = channel_rms(&deep, 0, 1_200);
+        assert!(
+            deep_rms < half_rms * 0.75,
+            "{deep_rms} !< {half_rms} * 0.75"
+        );
+        assert!(
+            half_rms < plain_rms * 0.85,
+            "{half_rms} !< {plain_rms} * 0.85"
+        );
+        for out in [&plain, &half, &deep] {
+            for frame in out {
+                assert_eq!(frame[0].to_bits(), frame[1].to_bits());
+            }
+        }
+        // A 200 Hz tone is far below the 4.8 kHz notch and stays nearly intact.
+        let low_plain = render(low.clone(), None);
+        let low_notched = render(low, Some(0.9));
+        let ratio = channel_rms(&low_notched, 0, 1_200) / channel_rms(&low_plain, 0, 1_200);
+        assert!(ratio > 0.98, "low ratio {ratio}");
+        // Validation and bypass semantics.
+        let mut mixer = Mixer::new(48_000, 1, 1).unwrap();
+        let id = mixer
+            .play(Clip::new(48_000, vec![[0.1; 2]; 16]).unwrap(), 0, 1.0, true)
+            .unwrap();
+        assert_eq!(
+            mixer.set_voice_pinna_notch(id, 0.5),
+            Err(AudioError::InvalidFormat),
+            "notch requires an active cutoff"
+        );
+        mixer.set_voice_pinna(id, Some(20_000.0)).unwrap();
+        for invalid in [-0.1, 1.1, f32::NAN, f32::INFINITY] {
+            assert_eq!(
+                mixer.set_voice_pinna_notch(id, invalid),
+                Err(AudioError::InvalidFormat),
+                "depth {invalid}"
+            );
+        }
+        mixer.set_voice_pinna_notch(id, 0.7).unwrap();
+        assert_eq!(mixer.pinna_notch(id), Some(0.7));
+        assert_eq!(mixer.set_voice_pinna_notch(id, 0.0), Ok(()));
+        assert_eq!(mixer.pinna_notch(id), None);
+        assert_eq!(mixer.pinna(id), Some(20_000.0));
+        mixer.set_voice_pinna_notch(id, 0.7).unwrap();
+        mixer.set_voice_pinna(id, None).unwrap();
+        assert_eq!(mixer.pinna(id), None);
+        assert_eq!(mixer.pinna_notch(id), None);
+        assert_eq!(
+            mixer.set_voice_pinna_notch(id, 0.5),
+            Err(AudioError::InvalidFormat),
+            "notch after full bypass requires a cutoff"
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers notch checkpoint continuation, legacy strip, tamper, retune/seek/drain and clear semantics"
+    )]
+    fn pinna_notch_checkpoint_continuation_tamper_and_lifecycle_edges() {
+        let clip = Clip::new(
+            48_000,
+            (0..240)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 1_234.0 / 48_000.0).sin() * 0.6;
+                    [x, -x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut original = Mixer::new(48_000, 1, 1).unwrap();
+        let id = original.play(clip.clone(), 0, 1.0, true).unwrap();
+        original.set_voice_pinna(id, Some(20_000.0)).unwrap();
+        original.set_voice_pinna_notch(id, 0.65).unwrap();
+        original.render(&mut [[0.0; 2]; 31]);
+        let saved = original.checkpoint(|_| Some("pcm-v7".into())).unwrap();
+        {
+            let voice = saved.voices[0].as_ref().unwrap();
+            assert_eq!(voice.pinna_notch_depth, Some(0.65_f32.to_bits()));
+            assert_eq!(voice.pinna_notch_state.map(|state| state.len()), Some(4));
+        }
+        let serial = original.voice_checkpoint_key(id).unwrap();
+        let mut restored = saved.clone().prepare(|_| Some(clip.clone()), 4, 2).unwrap();
+        let restored_id = restored.restored_voice(serial).unwrap();
+        assert_eq!(restored.pinna_notch(restored_id), Some(0.65));
+        for block in 0..60 {
+            let mut a = vec![[0.0; 2]; [1, 7, 23, 0][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "notch block {block}"
+            );
+            assert_eq!(
+                original.checkpoint(|_| Some("pcm-v7".into())).unwrap(),
+                restored.checkpoint(|_| Some("pcm-v7".into())).unwrap()
+            );
+        }
+        // Legacy cutoff-only: strip notch fields; continue bit-exactly like a
+        // mixer that never applied the notch.
+        let mut control = Mixer::new(48_000, 1, 1).unwrap();
+        let control_id = control.play(clip.clone(), 0, 1.0, true).unwrap();
+        control.set_voice_pinna(control_id, Some(20_000.0)).unwrap();
+        control.render(&mut [[0.0; 2]; 31]);
+        let mut legacy = saved.clone();
+        {
+            let voice = legacy.voices[0].as_mut().unwrap();
+            voice.pinna_notch_depth = None;
+            voice.pinna_notch_state = None;
+        }
+        let mut legacy_restored = legacy
+            .clone()
+            .prepare(|_| Some(clip.clone()), 4, 2)
+            .unwrap();
+        let legacy_id = legacy_restored
+            .restored_voice(original.voice_checkpoint_key(id).unwrap())
+            .unwrap();
+        assert_eq!(legacy_restored.pinna_notch(legacy_id), None);
+        assert_eq!(legacy_restored.pinna(legacy_id), Some(20_000.0));
+        for block in 0..20 {
+            let mut a = vec![[0.0; 2]; [3, 11, 0, 1][block % 4]];
+            let mut b = a.clone();
+            control.render(&mut a);
+            legacy_restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "legacy notch block {block}"
+            );
+        }
+        // Tamper validation: range, presence pairing, corrupt state, and notch
+        // without a cutoff.
+        let prepare = |value: &MixerCheckpoint| {
+            value
+                .clone()
+                .prepare(|_| Some(clip.clone()), 4, 2)
+                .map(|_| ())
+        };
+        for invalid in [0.0, -0.1, 1.1, f32::NAN, f32::INFINITY] {
+            let mut bad = saved.clone();
+            bad.voices[0].as_mut().unwrap().pinna_notch_depth = Some(invalid.to_bits());
+            assert!(prepare(&bad).is_err(), "notch depth {invalid}");
+        }
+        let mut bad = saved.clone();
+        bad.voices[0].as_mut().unwrap().pinna_notch_state = None;
+        assert!(prepare(&bad).is_err(), "notch depth without state");
+        let mut bad = saved.clone();
+        bad.voices[0].as_mut().unwrap().pinna_notch_depth = None;
+        assert!(prepare(&bad).is_err(), "notch state without depth");
+        for invalid in [f64::NAN, f64::INFINITY, f64::MAX, -1.0e7] {
+            let mut bad = saved.clone();
+            bad.voices[0].as_mut().unwrap().pinna_notch_state = Some([invalid.to_bits(), 0, 0, 0]);
+            assert!(prepare(&bad).is_err(), "notch state {invalid}");
+        }
+        let mut bad = saved.clone();
+        {
+            let voice = bad.voices[0].as_mut().unwrap();
+            voice.pinna_cutoff_hz = None;
+            voice.pinna_state = None;
+        }
+        assert!(prepare(&bad).is_err(), "notch without cutoff");
+        // Explicit zero depth with no state is an accepted bypass marker.
+        let mut zero = saved.clone();
+        {
+            let voice = zero.voices[0].as_mut().unwrap();
+            voice.pinna_notch_depth = Some(0.0_f32.to_bits());
+            voice.pinna_notch_state = None;
+        }
+        assert!(prepare(&zero).is_ok());
+        // Retune preserves biquad state; seek resets both pinna memories while
+        // preserving cutoff/depth.
+        let before = *original.voices[0]
+            .as_ref()
+            .unwrap()
+            .pinna_notch
+            .as_ref()
+            .unwrap();
+        original.set_voice_pinna_notch(id, 0.35).unwrap();
+        let after = *original.voices[0]
+            .as_ref()
+            .unwrap()
+            .pinna_notch
+            .as_ref()
+            .unwrap();
+        assert_eq!(after.depth, 0.35);
+        assert_eq!(after.state, before.state);
+        original.seek_seconds(id, 0.0).unwrap();
+        let sought = *original.voices[0]
+            .as_ref()
+            .unwrap()
+            .pinna_notch
+            .as_ref()
+            .unwrap();
+        assert_eq!(sought.depth, 0.35);
+        assert_eq!(sought.state, [[0.0; 2]; 2]);
+        // Drain edges: notch rings during the bounded ITD drain and is truncated
+        // at release.
+        let click = Clip::new(48_000, vec![[0.5, 0.5]]).unwrap();
+        let mut drain = Mixer::new(48_000, 1, 1).unwrap();
+        let drain_id = drain.play(click, 0, 1.0, false).unwrap();
+        drain.set_voice_itd(drain_id, 5.3_f32 / 48_000.0).unwrap();
+        drain.set_voice_pinna(drain_id, Some(20_000.0)).unwrap();
+        drain.set_voice_pinna_notch(drain_id, 0.9).unwrap();
+        let mut out = vec![[0.0; 2]; 32];
+        drain.render(&mut out);
+        assert_eq!(drain.voice_time(drain_id), None);
+        assert_eq!(drain.pinna_notch(drain_id), None);
+        assert!(out.iter().flatten().all(|value| value.is_finite()));
+        assert!(out[..8].iter().any(|frame| *frame != [0.0; 2]));
     }
 
     #[test]

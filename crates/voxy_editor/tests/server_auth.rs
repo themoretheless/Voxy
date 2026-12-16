@@ -1,3 +1,4 @@
+use base64::Engine as _;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
@@ -10,16 +11,18 @@ use voxy_editor::{
 };
 use voxy_scene::{
     AUTHENTICATED_HEADER, AUTHENTICATED_OVERHEAD, AuthenticatedPredictionReply,
-    AuthenticatedRecordKind, AuthenticatedReply, NonceWatermark, PersistentClientEpoch,
-    PersistentWatermark, PredictionClient, PredictionUpdate, ReplicationClient, ReplicationKey,
-    SCOPED_AUTHENTICATED_CHARACTER_HEADER, SCOPED_AUTHENTICATED_PREDICTION_HEADER,
-    SCOPED_AUTHENTICATED_SNAPSHOT_HEADER, SCOPED_UNSEQUENCED_INPUT_ACK_HEADER,
-    SCOPED_UNSEQUENCED_INPUT_REQUEST_HEADER, SERVER_NONCE_BLOCK, SERVER_NONCE_BYTES,
-    SceneDeltaStreamError, SceneDocument, ScopedAuthenticatedPredictionReply,
-    ScopedAuthenticatedSnapshotReply, ScopedCommandRequest, ScopedPredictionReply, ScopedRequest,
-    ScopedSnapshotReply, ServerNonceCounter, SnapshotBaseline, SnapshotUpdate, TickSnapshot,
-    authenticated_prefix_u64, authenticated_record_overhead, persist_client_epoch,
-    read_authenticated_record, read_scoped_record, state_anchor_path, verify_scoped_record_tag,
+    AuthenticatedRecordKind, AuthenticatedReply, IdentityCommand, IdentityReply, IdentityWireError,
+    NonceWatermark, PersistentClientEpoch, PersistentWatermark, PredictionClient, PredictionUpdate,
+    ReplicationClient, ReplicationKey, SCOPED_AUTHENTICATED_CHARACTER_HEADER,
+    SCOPED_AUTHENTICATED_PREDICTION_HEADER, SCOPED_AUTHENTICATED_SNAPSHOT_HEADER,
+    SCOPED_UNSEQUENCED_INPUT_ACK_HEADER, SCOPED_UNSEQUENCED_INPUT_REQUEST_HEADER,
+    SERVER_NONCE_BLOCK, SERVER_NONCE_BYTES, SceneDeltaStreamError, SceneDocument,
+    ScopedAuthenticatedPredictionReply, ScopedAuthenticatedSnapshotReply, ScopedCommandRequest,
+    ScopedPredictionReply, ScopedRequest, ScopedSnapshotReply, ServerNonceCounter,
+    SnapshotBaseline, SnapshotUpdate, TickSnapshot, authenticated_prefix_u64,
+    authenticated_record_overhead, certificate_fingerprint_hex, encode_baseline_body,
+    encode_identity_request, persist_client_epoch, read_authenticated_record, read_scoped_record,
+    state_anchor_path, verify_scoped_record_tag,
 };
 
 const MAX_BYTES: usize = 64 * 1024;
@@ -867,6 +870,124 @@ fn remote_with_env(
         command.env(name, value);
     }
     run_with_timeout(command, Duration::from_secs(20))
+}
+
+fn write_identity_key(path: &Path, seed: u8) -> Result<(), Box<dyn std::error::Error>> {
+    std::fs::write(path, format!("{seed:02x}").repeat(32))?;
+    Ok(())
+}
+
+fn identity_roles() -> serde_json::Value {
+    serde_json::json!({
+        "controller": ["watch", "save", "send", "applied", "checkpoint", "character", "prediction", "input"],
+        "spectator": ["watch", "applied", "character", "prediction"],
+        "observer": ["watch"],
+        "operator": ["watch", "checkpoint"],
+        "sender": ["send", "input"],
+    })
+}
+
+fn identity_entry(
+    name: &str,
+    role: &str,
+    key_file: &str,
+    cert_fingerprint: Option<&str>,
+) -> serde_json::Value {
+    let mut entry = serde_json::json!({
+        "name": name,
+        "role": role,
+        "key_file": key_file,
+    });
+    if let Some(fingerprint) = cert_fingerprint {
+        entry["cert_fingerprint"] = serde_json::json!(fingerprint);
+    }
+    entry
+}
+
+fn identity_config(identities: Vec<serde_json::Value>, revoked: &[&str]) -> serde_json::Value {
+    serde_json::json!({
+        "version": 1,
+        "roles": identity_roles(),
+        "identities": identities,
+        "revoked": revoked,
+    })
+}
+
+fn write_identity_config(
+    path: &Path,
+    config: &serde_json::Value,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let temporary = path.with_extension("tmp");
+    std::fs::write(&temporary, serde_json::to_vec_pretty(config)?)?;
+    std::fs::rename(&temporary, path)?;
+    Ok(())
+}
+
+fn remote_identity(
+    client_dir: &Path,
+    address: SocketAddr,
+    identity: &str,
+    key_path: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> Result<(ExitStatus, String, String), Box<dyn std::error::Error>> {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_voxy_server"));
+    command
+        .arg("--connect")
+        .arg(address.to_string())
+        .arg("server.test")
+        .arg(client_dir)
+        .arg("--identity")
+        .arg(identity)
+        .arg("--identity-key")
+        .arg(key_path)
+        .args(args);
+    for (name, value) in envs {
+        command.env(name, value);
+    }
+    run_with_timeout(command, Duration::from_secs(20))
+}
+
+fn certificate_fingerprint_of(client_dir: &Path) -> Result<String, Box<dyn std::error::Error>> {
+    let pem = std::fs::read_to_string(client_dir.join("client.pem"))?;
+    let body = pem
+        .split("-----BEGIN CERTIFICATE-----")
+        .nth(1)
+        .and_then(|rest| rest.split("-----END CERTIFICATE-----").next())
+        .ok_or("missing PEM certificate body")?;
+    let compact: String = body.chars().filter(|ch| !ch.is_whitespace()).collect();
+    let der = base64::engine::general_purpose::STANDARD.decode(compact)?;
+    Ok(certificate_fingerprint_hex(&der))
+}
+
+fn identity_exchange(
+    address: SocketAddr,
+    key: &ReplicationKey,
+    command: IdentityCommand,
+    identity: &str,
+    session: u64,
+    epoch: u64,
+    body: &[u8],
+) -> std::result::Result<IdentityReply, String> {
+    let request = encode_identity_request(key, command, identity, session, epoch, body)
+        .map_err(|error| error.to_string())?;
+    let mut stream = connect(address).map_err(|error| error.to_string())?;
+    stream
+        .write_all(&request)
+        .and_then(|()| stream.flush())
+        .map_err(|error| error.to_string())?;
+    let reply = IdentityReply::read_frame(&mut stream, MAX_BYTES).map_err(|error| match error {
+        IdentityWireError::Rejected(message) => message,
+        other => other.to_string(),
+    })?;
+    if !reply.verify(key) {
+        return Err("identity reply authentication failed".to_string());
+    }
+    Ok(reply)
+}
+
+fn identity_snapshot_body() -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    Ok(encode_baseline_body(SnapshotBaseline::Full)?)
 }
 
 fn write_server_identity(
@@ -3414,5 +3535,988 @@ fn scoped_watch_watermark_failure_prints_nothing_and_keeps_state()
     assert!(stdout.trim().len() > 1);
     assert_eq!(read_client_epoch(&epoch_path, &key)?, 52);
     assert!(watermark_last(&watermark_path, &key)? > watermark_before);
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one loopback identity scenario covers the full command/role matrix, spoofing, hot reload, revocation and audit counters"
+)]
+fn identity_loopback_policy_matrix_spoof_revocation_and_hot_reload()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = TempRoot::new("identity-loopback")?;
+    let package = prepare_package(root.path())?;
+    let keys = [
+        ("alice", 0xa1_u8, ReplicationKey::from_bytes([0xa1; 32])),
+        ("bob", 0xb2_u8, ReplicationKey::from_bytes([0xb2; 32])),
+        ("carol", 0xc3_u8, ReplicationKey::from_bytes([0xc3; 32])),
+        ("dave", 0xd4_u8, ReplicationKey::from_bytes([0xd4; 32])),
+        ("erin", 0xe5_u8, ReplicationKey::from_bytes([0xe5; 32])),
+    ];
+    for (name, seed, _) in &keys {
+        write_identity_key(&root.path().join(format!("{name}.key")), *seed)?;
+    }
+    let config_path = root.path().join("identities.json");
+    let config = identity_config(
+        vec![
+            identity_entry("alice", "controller", "alice.key", None),
+            identity_entry("bob", "spectator", "bob.key", None),
+            identity_entry("carol", "observer", "carol.key", None),
+            identity_entry("dave", "operator", "dave.key", None),
+            identity_entry("erin", "sender", "erin.key", None),
+        ],
+        &[],
+    );
+    write_identity_config(&config_path, &config)?;
+    let config_text = config_path.to_str().ok_or("non-UTF-8 identity config")?;
+    let (_server, address) = start_server_strict_env(
+        &package,
+        &["--local-input", "--epoch", "91"],
+        &[("VOXY_SERVER_IDENTITIES", config_text)],
+    )?;
+    let baseline = identity_snapshot_body()?;
+    let exchange = |key: &ReplicationKey,
+                    command: IdentityCommand,
+                    identity: &str,
+                    session: u64,
+                    epoch: u64,
+                    body: &[u8]| {
+        identity_exchange(address, key, command, identity, session, epoch, body)
+    };
+    let all = [
+        IdentityCommand::Snapshot,
+        IdentityCommand::Save,
+        IdentityCommand::SequencedInput,
+        IdentityCommand::Applied,
+        IdentityCommand::Checkpoint,
+        IdentityCommand::Character,
+        IdentityCommand::Prediction,
+        IdentityCommand::UnsequencedInput,
+    ];
+    let allowed: &[(&str, &[IdentityCommand])] = &[
+        (
+            "alice",
+            &[
+                IdentityCommand::Snapshot,
+                IdentityCommand::Save,
+                IdentityCommand::SequencedInput,
+                IdentityCommand::Applied,
+                IdentityCommand::Checkpoint,
+                IdentityCommand::Character,
+                IdentityCommand::Prediction,
+                IdentityCommand::UnsequencedInput,
+            ],
+        ),
+        (
+            "bob",
+            &[
+                IdentityCommand::Snapshot,
+                IdentityCommand::Applied,
+                IdentityCommand::Character,
+                IdentityCommand::Prediction,
+            ],
+        ),
+        ("carol", &[IdentityCommand::Snapshot]),
+        (
+            "dave",
+            &[IdentityCommand::Snapshot, IdentityCommand::Checkpoint],
+        ),
+        (
+            "erin",
+            &[
+                IdentityCommand::SequencedInput,
+                IdentityCommand::UnsequencedInput,
+            ],
+        ),
+    ];
+    let mut session = 1000_u64;
+    for (name, _, key) in &keys {
+        let permitted = allowed
+            .iter()
+            .find(|(identity, _)| identity == name)
+            .map(|(_, commands)| *commands)
+            .unwrap_or(&[]);
+        for command in all {
+            session += 1;
+            let body = match command {
+                IdentityCommand::Snapshot | IdentityCommand::Prediction => baseline.clone(),
+                IdentityCommand::UnsequencedInput => vec![0],
+                IdentityCommand::SequencedInput => {
+                    let mut body = [0u8; 9];
+                    body[..8].copy_from_slice(&1_u64.to_be_bytes());
+                    body[8] = 1;
+                    body.to_vec()
+                }
+                _ => Vec::new(),
+            };
+            let result = exchange(key, command, name, session, 91, &body);
+            if permitted.contains(&command) {
+                let reply = result.map_err(|error| {
+                    format!("{name} should be allowed {}: {error}", command.name())
+                })?;
+                assert_eq!(reply.command, command);
+                assert_eq!(reply.identity, *name);
+                assert!(!reply.role.is_empty());
+                match command {
+                    IdentityCommand::Snapshot => {
+                        let mut cursor = reply.inner.as_slice();
+                        let snapshot = ScopedSnapshotReply::read_frame(&mut cursor, MAX_BYTES)?;
+                        assert!(cursor.is_empty());
+                        assert_eq!(snapshot.session_id, session);
+                        assert_eq!(snapshot.epoch, 91);
+                    }
+                    IdentityCommand::Prediction => {
+                        let mut cursor = reply.inner.as_slice();
+                        let prediction = ScopedPredictionReply::read_frame(&mut cursor, MAX_BYTES)?;
+                        assert!(cursor.is_empty());
+                        assert_eq!(prediction.session_id, session);
+                        assert_eq!(prediction.epoch, 91);
+                    }
+                    IdentityCommand::Character => {
+                        let (epoch, _, _, character) =
+                            CharacterReplicationSnapshot::accept_scoped_reply(
+                                &mut reply.inner.as_slice(),
+                                session,
+                                91,
+                                MAX_BYTES,
+                            )?;
+                        assert_eq!(epoch, 91);
+                        assert!(character.scene.tick > 0);
+                    }
+                    IdentityCommand::Checkpoint | IdentityCommand::Save => {
+                        assert_eq!(&reply.inner[..5], b"VXSG\x03");
+                        let mut cursor = &reply.inner[5..];
+                        let scope = ScopedCommandRequest::read(&mut cursor)?;
+                        assert_eq!(scope.session_id, session);
+                        assert_eq!(scope.epoch, 91);
+                        let tick = u64::from_be_bytes(cursor[..8].try_into()?);
+                        let sequence = u64::from_be_bytes(cursor[8..16].try_into()?);
+                        let applied = u64::from_be_bytes(cursor[16..24].try_into()?);
+                        let size = u32::from_be_bytes(cursor[24..28].try_into()?) as usize;
+                        assert_eq!(28 + size, cursor.len());
+                        assert!(size > 0);
+                        assert!(applied <= tick);
+                        assert_eq!(sequence == 0, applied == 0);
+                    }
+                    IdentityCommand::SequencedInput => {
+                        assert_eq!(&reply.inner[..5], b"VXSI\x06");
+                        let mut cursor = &reply.inner[5..];
+                        let scope = ScopedCommandRequest::read(&mut cursor)?;
+                        assert_eq!(scope.session_id, session);
+                        assert_eq!(cursor.len(), 8);
+                        assert_eq!(u64::from_be_bytes(cursor.try_into()?), 1);
+                    }
+                    IdentityCommand::UnsequencedInput => {
+                        assert_eq!(&reply.inner[..5], b"VXSI\x05");
+                        let mut cursor = &reply.inner[5..];
+                        let scope = ScopedCommandRequest::read(&mut cursor)?;
+                        assert_eq!(scope.session_id, session);
+                        assert!(cursor.is_empty());
+                    }
+                    IdentityCommand::Applied => {
+                        assert_eq!(&reply.inner[..5], b"VXSP\x06");
+                        let mut cursor = &reply.inner[5..];
+                        let scope = ScopedCommandRequest::read(&mut cursor)?;
+                        assert_eq!(scope.session_id, session);
+                        assert_eq!(cursor.len(), 16);
+                    }
+                }
+            } else {
+                let error = result.expect_err(&format!("{name} must be denied {}", command.name()));
+                assert!(
+                    error.contains("lacks capability")
+                        && error.contains(command.capability().name()),
+                    "unexpected denial for {name}/{}: {error}",
+                    command.name()
+                );
+            }
+        }
+    }
+
+    // Unauthorized send attempts above must not have advanced the input
+    // sequence. Alice (controller) can continue with sequence 2.
+    session += 1;
+    let mut body = [0u8; 9];
+    body[..8].copy_from_slice(&2_u64.to_be_bytes());
+    body[8] = 1;
+    let reply = exchange(
+        &keys[0].2,
+        IdentityCommand::SequencedInput,
+        "alice",
+        session,
+        91,
+        &body,
+    )?;
+    assert_eq!(&reply.inner[..5], b"VXSI\x06");
+    let mut cursor = &reply.inner[5..];
+    let _scope = ScopedCommandRequest::read(&mut cursor)?;
+    assert_eq!(u64::from_be_bytes(cursor.try_into()?), 2);
+
+    // Spoofed identity (wrong key), unknown identity and malformed envelope.
+    session += 1;
+    let error = exchange(
+        &keys[0].2,
+        IdentityCommand::Snapshot,
+        "bob",
+        session,
+        91,
+        &baseline,
+    )
+    .unwrap_err();
+    assert!(error.contains("request authentication failed"), "{error}");
+    let error = exchange(
+        &keys[0].2,
+        IdentityCommand::Snapshot,
+        "mallory",
+        session,
+        91,
+        &baseline,
+    )
+    .unwrap_err();
+    assert!(error.contains("unknown identity"), "{error}");
+    let mut malformed = connect(address)?;
+    malformed.write_all(&[b'V', b'X', b'I', b'D', 1, 0, 0])?;
+    malformed.flush()?;
+    let error = IdentityReply::read_frame(&mut malformed, MAX_BYTES).unwrap_err();
+    assert!(
+        error.to_string().contains("identity protocol rejected"),
+        "unexpected malformed error: {error}"
+    );
+
+    // Hot reload: downgrade alice controller -> observer. Her existing session
+    // is invalidated; unchanged bob's existing session remains valid; new alice
+    // sessions get observer capabilities and the advanced server epoch.
+    let alice_key = &keys[0].2;
+    let bob_key = &keys[1].2;
+    let bob_session = 5555_u64;
+    assert!(
+        exchange(
+            bob_key,
+            IdentityCommand::Snapshot,
+            "bob",
+            bob_session,
+            91,
+            &baseline
+        )
+        .is_ok()
+    );
+    let alice_session = 4444_u64;
+    assert!(
+        exchange(
+            alice_key,
+            IdentityCommand::Snapshot,
+            "alice",
+            alice_session,
+            91,
+            &baseline
+        )
+        .is_ok()
+    );
+    let downgraded = identity_config(
+        vec![
+            identity_entry("alice", "observer", "alice.key", None),
+            identity_entry("bob", "spectator", "bob.key", None),
+            identity_entry("carol", "observer", "carol.key", None),
+            identity_entry("dave", "operator", "dave.key", None),
+            identity_entry("erin", "sender", "erin.key", None),
+        ],
+        &[],
+    );
+    write_identity_config(&config_path, &downgraded)?;
+    let error = exchange(
+        alice_key,
+        IdentityCommand::Snapshot,
+        "alice",
+        alice_session,
+        91,
+        &baseline,
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("invalidated") || error.contains("session"),
+        "expected invalidated session, got: {error}"
+    );
+    let reply = exchange(
+        alice_key,
+        IdentityCommand::Snapshot,
+        "alice",
+        4445,
+        91,
+        &baseline,
+    )?;
+    assert_eq!(reply.role, "observer");
+    let mut cursor = reply.inner.as_slice();
+    let snapshot = ScopedSnapshotReply::read_frame(&mut cursor, MAX_BYTES)?;
+    assert_eq!(snapshot.epoch, 92);
+    let error = exchange(alice_key, IdentityCommand::Save, "alice", 4445, 91, &[]).unwrap_err();
+    assert!(
+        error.contains("lacks capability") && error.contains("save"),
+        "{error}"
+    );
+    assert!(
+        exchange(
+            bob_key,
+            IdentityCommand::Snapshot,
+            "bob",
+            bob_session,
+            91,
+            &baseline
+        )
+        .is_ok(),
+        "unchanged bob session must survive another identity's role change"
+    );
+
+    // Upgrade alice back to controller: old observer session is invalidated,
+    // a fresh session can save again.
+    write_identity_config(&config_path, &config)?;
+    let error = exchange(
+        alice_key,
+        IdentityCommand::Snapshot,
+        "alice",
+        4445,
+        92,
+        &baseline,
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("invalidated") || error.contains("session"),
+        "{error}"
+    );
+    let save_reply = exchange(alice_key, IdentityCommand::Save, "alice", 4446, 92, &[])?;
+    assert_eq!(save_reply.role, "controller");
+    assert_eq!(&save_reply.inner[..5], b"VXSG\x03");
+
+    // Revoke bob: existing and new bob sessions are rejected; alice's active
+    // session continues to work.
+    let revoked = identity_config(
+        vec![
+            identity_entry("alice", "controller", "alice.key", None),
+            identity_entry("bob", "spectator", "bob.key", None),
+            identity_entry("carol", "observer", "carol.key", None),
+            identity_entry("dave", "operator", "dave.key", None),
+            identity_entry("erin", "sender", "erin.key", None),
+        ],
+        &["bob"],
+    );
+    write_identity_config(&config_path, &revoked)?;
+    let error = exchange(
+        bob_key,
+        IdentityCommand::Snapshot,
+        "bob",
+        bob_session,
+        92,
+        &baseline,
+    )
+    .unwrap_err();
+    assert!(error.contains("revoked"), "{error}");
+    let error = exchange(
+        bob_key,
+        IdentityCommand::Snapshot,
+        "bob",
+        6666,
+        92,
+        &baseline,
+    )
+    .unwrap_err();
+    assert!(error.contains("revoked"), "{error}");
+    assert!(
+        exchange(alice_key, IdentityCommand::Save, "alice", 4446, 92, &[]).is_ok(),
+        "unchanged alice session must remain valid when only bob is revoked"
+    );
+
+    // Un-revoking bob does not resurrect his old session; a fresh session works.
+    write_identity_config(&config_path, &config)?;
+    let error = exchange(
+        bob_key,
+        IdentityCommand::Snapshot,
+        "bob",
+        bob_session,
+        93,
+        &baseline,
+    )
+    .unwrap_err();
+    assert!(
+        error.contains("invalidated") || error.contains("session"),
+        "un-revoked old session must stay invalidated: {error}"
+    );
+    assert!(
+        exchange(
+            bob_key,
+            IdentityCommand::Snapshot,
+            "bob",
+            6667,
+            93,
+            &baseline
+        )
+        .is_ok()
+    );
+
+    // Malformed reload fails closed and keeps the previous policy internally;
+    // fixing the file resumes service.
+    let valid_bytes = std::fs::read(&config_path)?;
+    std::fs::write(&config_path, b"{malformed identity config")?;
+    let error = exchange(
+        alice_key,
+        IdentityCommand::Snapshot,
+        "alice",
+        4446,
+        93,
+        &baseline,
+    )
+    .unwrap_err();
+    assert!(error.contains("config reload failed"), "{error}");
+    std::fs::write(&config_path, &valid_bytes)?;
+    assert!(
+        exchange(
+            alice_key,
+            IdentityCommand::Snapshot,
+            "alice",
+            4446,
+            93,
+            &baseline
+        )
+        .is_ok()
+    );
+
+    let audit_path = root.path().join("identities.json.audit.json");
+    let audit: serde_json::Value = serde_json::from_slice(&std::fs::read(&audit_path)?)?;
+    for reason in [
+        "capability_denied",
+        "spoofed_identity",
+        "unknown_identity",
+        "session_invalidated",
+        "revoked_identity",
+        "config_reload_failed",
+    ] {
+        assert!(
+            audit["denied_by_reason"][reason].as_u64().unwrap_or(0) >= 1,
+            "missing audit reason {reason}: {audit}"
+        );
+    }
+    assert!(audit["reloads_ok"].as_u64().unwrap_or(0) >= 5);
+    assert!(audit["reloads_failed"].as_u64().unwrap_or(0) >= 1);
+    assert!(audit["sessions_invalidated"].as_u64().unwrap_or(0) >= 3);
+    assert!(audit["allowed_total"].as_u64().unwrap_or(0) > 0);
+    assert!(audit["denied_total"].as_u64().unwrap_or(0) > 0);
+    Ok(())
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one TLS identity scenario covers remote CLI policy denials, certificate binding, explicit-session invalidation on downgrade/revocation, malformed reload and audit counters"
+)]
+fn identity_tls_remote_commands_reload_and_certificate_binding()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = TempRoot::new("identity-tls")?;
+    let package = prepare_package(root.path())?;
+    let server_dir = root.path().join("tls-server");
+    write_server_identity(&server_dir, None)?;
+    let client_dir = root.path().join("tls-client");
+    write_client_identity(&client_dir, None)?;
+    let server_dir_text = server_dir.to_str().ok_or("non-UTF-8 server dir")?;
+    let keys = [
+        ("alice", 0xa1_u8, ReplicationKey::from_bytes([0xa1; 32])),
+        ("bob", 0xb2_u8, ReplicationKey::from_bytes([0xb2; 32])),
+        ("carol", 0xc3_u8, ReplicationKey::from_bytes([0xc3; 32])),
+        ("dave", 0xd4_u8, ReplicationKey::from_bytes([0xd4; 32])),
+    ];
+    for (name, seed, _) in &keys {
+        write_identity_key(&root.path().join(format!("{name}.key")), *seed)?;
+    }
+    let alice_key = &keys[0].2;
+    let alice_key_path = root.path().join("alice.key");
+    let bob_key_path = root.path().join("bob.key");
+    let carol_key_path = root.path().join("carol.key");
+    let dave_key_path = root.path().join("dave.key");
+    let alice_fingerprint = certificate_fingerprint_of(&client_dir)?;
+    let wrong_fingerprint = certificate_fingerprint_hex(b"not the client certificate");
+    let base_identities = || {
+        vec![
+            identity_entry("alice", "controller", "alice.key", Some(&alice_fingerprint)),
+            identity_entry("bob", "spectator", "bob.key", None),
+            identity_entry("carol", "observer", "carol.key", None),
+            identity_entry("dave", "controller", "dave.key", Some(&wrong_fingerprint)),
+        ]
+    };
+    let config_path = root.path().join("identities.json");
+    write_identity_config(&config_path, &identity_config(base_identities(), &[]))?;
+    let config_text = config_path.to_str().ok_or("non-UTF-8 identity config")?;
+    let (_server, address) = start_server_strict_env(
+        &package,
+        &["--tls", server_dir_text, "--epoch", "81"],
+        &[("VOXY_SERVER_IDENTITIES", config_text)],
+    )?;
+    let alice_epoch_path = client_dir.join("identity.alice.epoch");
+    let alice_watermark_path = client_dir.join("identity.alice.watermark");
+
+    // Alice (controller, matching certificate fingerprint) can watch/save/send.
+    let (status, stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "alice",
+        &alice_key_path,
+        &["watch", "1", "0"],
+        &[],
+    )?;
+    assert!(status.success(), "alice watch failed: {stderr}");
+    let watch: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert!(watch["tick"].as_u64().is_some());
+    assert_eq!(
+        PersistentClientEpoch::load(&alice_epoch_path, Some(alice_key))?.epoch(),
+        81
+    );
+    let alice_slot = root.path().join("alice.slot");
+    let (status, _stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "alice",
+        &alice_key_path,
+        &["save", alice_slot.to_str().unwrap()],
+        &[],
+    )?;
+    assert!(status.success(), "alice save failed: {stderr}");
+    assert!(alice_slot.exists());
+    let (status, stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "alice",
+        &alice_key_path,
+        &["send", "1", "right"],
+        &[],
+    )?;
+    assert!(status.success(), "alice send failed: {stderr}");
+    let sent: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert_eq!(sent["accepted"], 1);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let (status, stdout, stderr) = remote_identity(
+            &client_dir,
+            address,
+            "alice",
+            &alice_key_path,
+            &["applied"],
+            &[],
+        )?;
+        assert!(status.success(), "alice applied failed: {stderr}");
+        let applied: serde_json::Value = serde_json::from_str(stdout.trim())?;
+        if applied["sequence"] == 1 {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "server did not apply alice input"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+
+    // Bob (spectator, same TLS certificate but a different identity key) can
+    // watch/apply but save/send are denied before any slot/watermark/input state.
+    let bob_watermark_path = client_dir.join("identity.bob.watermark");
+    let bob_slot = root.path().join("bob.slot");
+    let (status, stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "bob",
+        &bob_key_path,
+        &["watch", "1", "0"],
+        &[],
+    )?;
+    assert!(status.success(), "bob watch failed: {stderr}");
+    let watch: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert!(watch["tick"].as_u64().is_some());
+    let bob_watermark = std::fs::read(&bob_watermark_path)?;
+    let (status, stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "bob",
+        &bob_key_path,
+        &["save", bob_slot.to_str().unwrap()],
+        &[],
+    )?;
+    assert!(
+        !status.success(),
+        "bob save unexpectedly succeeded: {stdout}"
+    );
+    assert!(stdout.trim().is_empty());
+    assert!(
+        stderr.contains("lacks capability") && stderr.contains("save"),
+        "unexpected bob save denial: {stderr}"
+    );
+    assert!(!bob_slot.exists());
+    assert_eq!(std::fs::read(&bob_watermark_path)?, bob_watermark);
+    let (status, stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "bob",
+        &bob_key_path,
+        &["send", "2", "left"],
+        &[],
+    )?;
+    assert!(
+        !status.success(),
+        "bob send unexpectedly succeeded: {stdout}"
+    );
+    assert!(
+        stderr.contains("lacks capability") && stderr.contains("send"),
+        "unexpected bob send denial: {stderr}"
+    );
+    assert_eq!(std::fs::read(&bob_watermark_path)?, bob_watermark);
+    let (status, stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "bob",
+        &bob_key_path,
+        &["applied"],
+        &[],
+    )?;
+    assert!(status.success(), "bob applied failed: {stderr}");
+    let applied: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert_eq!(
+        applied["sequence"], 1,
+        "unauthorized bob send advanced input"
+    );
+
+    // Carol (observer) may only watch; save denied.
+    let (status, _stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "carol",
+        &carol_key_path,
+        &["watch", "1", "0"],
+        &[],
+    )?;
+    assert!(status.success(), "carol watch failed: {stderr}");
+    let carol_slot = root.path().join("carol.slot");
+    let (status, _stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "carol",
+        &carol_key_path,
+        &["save", carol_slot.to_str().unwrap()],
+        &[],
+    )?;
+    assert!(!status.success());
+    assert!(!carol_slot.exists());
+    assert!(stderr.contains("lacks capability"), "{stderr}");
+
+    // Spoofed identity, unknown identity and certificate-fingerprint mismatch
+    // use fresh client directories so identity-bound state files cannot mask
+    // the server-side authorization errors.
+    let spoof_dir = root.path().join("client-spoof");
+    write_client_identity(&spoof_dir, None)?;
+    let (status, _stdout, stderr) = remote_identity(
+        &spoof_dir,
+        address,
+        "bob",
+        &alice_key_path,
+        &["watch", "1", "0"],
+        &[],
+    )?;
+    assert!(!status.success());
+    assert!(
+        stderr.contains("request authentication failed"),
+        "unexpected spoofed identity error: {stderr}"
+    );
+    let unknown_dir = root.path().join("client-unknown");
+    write_client_identity(&unknown_dir, None)?;
+    let (status, _stdout, stderr) = remote_identity(
+        &unknown_dir,
+        address,
+        "mallory",
+        &alice_key_path,
+        &["watch", "1", "0"],
+        &[],
+    )?;
+    assert!(!status.success());
+    assert!(stderr.contains("unknown identity"), "{stderr}");
+    let dave_dir = root.path().join("client-dave");
+    write_client_identity(&dave_dir, None)?;
+    let (status, _stdout, stderr) = remote_identity(
+        &dave_dir,
+        address,
+        "dave",
+        &dave_key_path,
+        &["watch", "1", "0"],
+        &[],
+    )?;
+    assert!(!status.success());
+    assert!(
+        stderr.contains("fingerprint mismatch"),
+        "unexpected fingerprint error: {stderr}"
+    );
+
+    // Explicit-session hot reload: downgrade alice controller -> observer.
+    // Existing session/epoch is invalidated; no output/state advances; a fresh
+    // session observes the downgraded role and advanced epoch.
+    let (status, _stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "alice",
+        &alice_key_path,
+        &["watch", "1", "0"],
+        &[("VOXY_CLIENT_SESSION", "4242")],
+    )?;
+    assert!(status.success(), "explicit alice watch failed: {stderr}");
+    let epoch_before = std::fs::read(&alice_epoch_path)?;
+    let watermark_before = std::fs::read(&alice_watermark_path)?;
+    let mut downgraded = base_identities();
+    downgraded[0] = identity_entry("alice", "observer", "alice.key", Some(&alice_fingerprint));
+    write_identity_config(&config_path, &identity_config(downgraded.clone(), &[]))?;
+    let downgraded_slot = root.path().join("downgraded.slot");
+    let (status, stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "alice",
+        &alice_key_path,
+        &["save", downgraded_slot.to_str().unwrap()],
+        &[("VOXY_CLIENT_SESSION", "4242")],
+    )?;
+    assert!(
+        !status.success(),
+        "stale session save unexpectedly succeeded"
+    );
+    assert!(stdout.trim().is_empty());
+    assert!(
+        stderr.contains("invalidated") || stderr.contains("session"),
+        "unexpected downgrade error: {stderr}"
+    );
+    assert!(!downgraded_slot.exists());
+    assert_eq!(std::fs::read(&alice_epoch_path)?, epoch_before);
+    assert_eq!(std::fs::read(&alice_watermark_path)?, watermark_before);
+    let (status, stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "alice",
+        &alice_key_path,
+        &["watch", "1", "0"],
+        &[("VOXY_CLIENT_SESSION", "4242")],
+    )?;
+    assert!(
+        !status.success(),
+        "stale session watch unexpectedly succeeded: {stderr}"
+    );
+    assert!(stdout.trim().is_empty());
+    assert_eq!(std::fs::read(&alice_epoch_path)?, epoch_before);
+    assert_eq!(std::fs::read(&alice_watermark_path)?, watermark_before);
+    // Fresh implicit session under observer role: watch succeeds, save denied.
+    let (status, stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "alice",
+        &alice_key_path,
+        &["watch", "1", "0"],
+        &[],
+    )?;
+    assert!(status.success(), "fresh observer watch failed: {stderr}");
+    let _: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    let fresh_epoch = PersistentClientEpoch::load(&alice_epoch_path, Some(alice_key))?.epoch();
+    assert!(
+        fresh_epoch > 81,
+        "reload must advance identity epoch: {fresh_epoch}"
+    );
+    let observer_slot = root.path().join("observer.slot");
+    let (status, _stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "alice",
+        &alice_key_path,
+        &["save", observer_slot.to_str().unwrap()],
+        &[],
+    )?;
+    assert!(!status.success());
+    assert!(!observer_slot.exists());
+    assert!(stderr.contains("lacks capability"), "{stderr}");
+
+    // Revoke alice: old and new sessions rejected; no epoch/watermark movement.
+    let epoch_before_revoke = std::fs::read(&alice_epoch_path)?;
+    write_identity_config(
+        &config_path,
+        &identity_config(downgraded.clone(), &["alice"]),
+    )?;
+    let (status, stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "alice",
+        &alice_key_path,
+        &["watch", "1", "0"],
+        &[],
+    )?;
+    assert!(!status.success());
+    assert!(stdout.trim().is_empty());
+    assert!(
+        stderr.contains("revoked"),
+        "unexpected revoke error: {stderr}"
+    );
+    assert_eq!(std::fs::read(&alice_epoch_path)?, epoch_before_revoke);
+    // Un-revoke; stale explicit session remains invalidated, fresh session works.
+    write_identity_config(&config_path, &identity_config(downgraded, &[]))?;
+    let (status, _stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "alice",
+        &alice_key_path,
+        &["watch", "1", "0"],
+        &[("VOXY_CLIENT_SESSION", "4242")],
+    )?;
+    assert!(!status.success());
+    assert!(
+        stderr.contains("invalidated") || stderr.contains("session"),
+        "{stderr}"
+    );
+    let (status, _stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "alice",
+        &alice_key_path,
+        &["watch", "1", "0"],
+        &[],
+    )?;
+    assert!(status.success(), "unrevoked fresh watch failed: {stderr}");
+
+    // Malformed reload fails closed until the file is fixed.
+    let valid_bytes = std::fs::read(&config_path)?;
+    std::fs::write(&config_path, b"{broken identity config")?;
+    let (status, stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "alice",
+        &alice_key_path,
+        &["watch", "1", "0"],
+        &[],
+    )?;
+    assert!(!status.success());
+    assert!(stdout.trim().is_empty());
+    assert!(
+        stderr.contains("config reload failed"),
+        "unexpected malformed reload error: {stderr}"
+    );
+    std::fs::write(&config_path, &valid_bytes)?;
+    let (status, _stdout, stderr) = remote_identity(
+        &client_dir,
+        address,
+        "alice",
+        &alice_key_path,
+        &["watch", "1", "0"],
+        &[],
+    )?;
+    assert!(status.success(), "watch after reload fix failed: {stderr}");
+
+    // Identity selection also works through environment variables without
+    // explicit CLI flags.
+    let (status, stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["watch", "1", "0"],
+        &[
+            ("VOXY_CLIENT_IDENTITY", "bob"),
+            (
+                "VOXY_CLIENT_IDENTITY_KEY",
+                bob_key_path.to_str().ok_or("non-UTF-8 bob key path")?,
+            ),
+        ],
+    )?;
+    assert!(
+        status.success(),
+        "environment-selected identity watch failed: {stderr}"
+    );
+    let watch: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert!(watch["tick"].as_u64().is_some());
+
+    let audit_path = root.path().join("identities.json.audit.json");
+    let audit: serde_json::Value = serde_json::from_slice(&std::fs::read(&audit_path)?)?;
+    for reason in [
+        "capability_denied",
+        "session_invalidated",
+        "revoked_identity",
+        "certificate_mismatch",
+        "spoofed_identity",
+        "unknown_identity",
+        "config_reload_failed",
+    ] {
+        assert!(
+            audit["denied_by_reason"][reason].as_u64().unwrap_or(0) >= 1,
+            "missing audit reason {reason}: {audit}"
+        );
+    }
+    assert!(audit["reloads_ok"].as_u64().unwrap_or(0) >= 3);
+    assert!(audit["reloads_failed"].as_u64().unwrap_or(0) >= 1);
+    assert!(audit["sessions_invalidated"].as_u64().unwrap_or(0) >= 1);
+    assert!(audit["allowed_total"].as_u64().unwrap_or(0) > 0);
+    Ok(())
+}
+
+#[test]
+fn identity_config_startup_validation_fails_before_ready() -> Result<(), Box<dyn std::error::Error>>
+{
+    let root = TempRoot::new("identity-startup")?;
+    let package = prepare_package(root.path())?;
+    write_identity_key(&root.path().join("alice.key"), 0xa1)?;
+    write_identity_key(&root.path().join("bob.key"), 0xb2)?;
+    let check =
+        |label: &str, path: &Path, expected: &str| -> Result<(), Box<dyn std::error::Error>> {
+            let path_text = path.to_str().ok_or("non-UTF-8 identity config")?;
+            let (status, output) = failing_startup(
+                &package,
+                &["127.0.0.1:0", "--local-input", "--identities", path_text],
+            )?;
+            assert!(!status.success(), "{label} unexpectedly started: {output}");
+            assert!(
+                !output.contains(READY_PREFIX),
+                "{label} reported READY: {output}"
+            );
+            assert!(
+                output.contains(expected),
+                "{label} missing diagnostic '{expected}': {output}"
+            );
+            Ok(())
+        };
+
+    let malformed = root.path().join("malformed.json");
+    std::fs::write(&malformed, b"{not json")?;
+    check("malformed json", &malformed, "invalid JSON")?;
+
+    let missing_key = root.path().join("missing-key.json");
+    write_identity_config(
+        &missing_key,
+        &identity_config(
+            vec![identity_entry("alice", "controller", "absent.key", None)],
+            &[],
+        ),
+    )?;
+    check("missing key file", &missing_key, "absent.key")?;
+
+    let unknown_role = root.path().join("unknown-role.json");
+    write_identity_config(
+        &unknown_role,
+        &identity_config(
+            vec![identity_entry("alice", "ghost", "alice.key", None)],
+            &[],
+        ),
+    )?;
+    check("unknown role", &unknown_role, "unknown role")?;
+
+    let duplicate = root.path().join("duplicate.json");
+    write_identity_config(
+        &duplicate,
+        &identity_config(
+            vec![
+                identity_entry("alice", "controller", "alice.key", None),
+                identity_entry("bob", "spectator", "alice.key", None),
+            ],
+            &[],
+        ),
+    )?;
+    check("duplicate key", &duplicate, "same auth key")?;
+
+    let missing_path = root.path().join("does-not-exist.json");
+    check("missing config", &missing_path, "could not read config")?;
+
+    // Missing --identities value is a usage error (never READY).
+    let (status, output) =
+        failing_startup(&package, &["127.0.0.1:0", "--local-input", "--identities"])?;
+    assert!(!status.success());
+    assert!(!output.contains(READY_PREFIX));
     Ok(())
 }

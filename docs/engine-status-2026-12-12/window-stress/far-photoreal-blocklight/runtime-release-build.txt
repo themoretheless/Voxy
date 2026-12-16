@@ -1,0 +1,39 @@
+   Compiling physics v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/physics)
+   Compiling physics_voxel v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/physics_voxel)
+   Compiling voxy_runtime v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_runtime)
+warning: unused variable: `cells`
+   --> crates/voxy_runtime/src/far_lod/macro_light.rs:120:20
+    |
+120 |         for (&pos, cells) in volumes {
+    |                    ^^^^^ help: if this is intentional, prefix it with an underscore: `_cells`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `registry` is never read
+  --> crates/voxy_runtime/src/far_lod/macro_light.rs:73:5
+   |
+70 | pub(crate) struct MacroLightSampler<'a> {
+   |                   ----------------- field in this struct
+...
+73 |     registry: &'a BlockRegistry,
+   |     ^^^^^^^^
+   |
+   = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `voxy_runtime` (lib) generated 2 warnings (run `cargo fix --lib -p voxy_runtime` to apply 1 suggestion)
+warning: `voxy_runtime` (lib test) generated 2 warnings (2 duplicates)
+    Finished `release` profile [optimized] target(s) in 17.61s
+     Running unittests src/lib.rs (target/release/deps/voxy_runtime-1a35394936815f97)
+
+running 1 test
+far macro light build: macros=46 quads=82785 light_quads=82785 sun_occluded=29801 block_lit=0 sky_open=58377 transport_changed=true lit_ms=177.80 plain_ms=173.98
+test far_lod::tests::macro_light_transport_metrics_and_build_cost ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 60 filtered out; finished in 0.36s
+
+     Running tests/gameplay_loop.rs (target/release/deps/gameplay_loop-bd13cb6e815758d3)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s
+

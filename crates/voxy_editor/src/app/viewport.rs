@@ -421,6 +421,11 @@ impl App {
             graphics.transforms.retain(|(view, owner), _| {
                 views.iter().any(|v| v.0 == *view) && styles.materials.contains_key(owner)
             });
+            graphics
+                .whole_part_transforms
+                .retain(|(view, owner, _), _| {
+                    views.iter().any(|v| v.0 == *view) && styles.materials.contains_key(owner)
+                });
             graphics.lod_history.retain(|(view, owner), _| {
                 views.iter().any(|v| v.0 == *view) && styles.materials.contains_key(owner)
             });
@@ -556,7 +561,43 @@ impl App {
                         &graphics.queue,
                         material.light_color(styles.light),
                     )?;
-                    if !styles.parts.contains_key(&instance.owner) {
+                    if let Some(model) =
+                        graphics.models.get(&instance.component.asset)
+                    {
+                        for part in &model.whole_parts {
+                            let world = instance.world * part.local;
+                            let key = (view, instance.owner, part.node);
+                            let part_transform =
+                                match graphics.whole_part_transforms.entry(key) {
+                                    std::collections::hash_map::Entry::Occupied(entry) => {
+                                        entry.into_mut()
+                                    }
+                                    std::collections::hash_map::Entry::Vacant(entry) => {
+                                        entry.insert(graphics.renderer.create_transform(
+                                            &graphics.device,
+                                            world,
+                                        )?)
+                                    }
+                                };
+                            part_transform
+                                .update(&graphics.queue, view_projection * world)?;
+                            part_transform.update_scene_material(
+                                &graphics.queue,
+                                world,
+                                material.tint,
+                                light,
+                            )?;
+                            part_transform.update_scene_light_color(
+                                &graphics.queue,
+                                material.light_color(styles.light),
+                            )?;
+                        }
+                    }
+                    let whole_grouped = graphics
+                        .models
+                        .get(&instance.component.asset)
+                        .is_some_and(|model| !model.whole_parts.is_empty());
+                    if !styles.parts.contains_key(&instance.owner) && !whole_grouped {
                         requirements.push(gpu_model::LodViewRequest {
                             asset: &instance.component.asset,
                             camera: lod_camera,
@@ -709,37 +750,90 @@ impl App {
                         }
                         continue;
                     }
-                    if let Some(model) = graphics.models.get(&instance.component.asset)
-                        && let Some((geometry, _, texture)) =
-                            model.part(styles.parts.get(&instance.owner).copied())
-                    {
-                        let geometry = if styles.parts.contains_key(&instance.owner) {
-                            geometry
-                        } else {
-                            let history = graphics
-                                .lod_history
-                                .entry((view, instance.owner))
-                                .or_default();
-                            let previous = history.previous();
-                            let geometry = model.geometry.for_view(
-                                lod_camera,
-                                instance.world,
-                                [region[2], region[3]],
-                                history,
-                            );
-                            if previous != history.previous()
-                                && std::env::var_os("VOXY_LOD_TRACE").is_some()
-                            {
-                                eprintln!(
-                                    "LOD DRAW view={view} asset={} level={:?} triangles={} viewport={:?}",
-                                    instance.component.asset.0,
-                                    history.previous(),
-                                    geometry.index_count() / 3,
-                                    [region[2], region[3]]
-                                );
-                            }
-                            geometry
+                    if let Some(model) = graphics.models.get(&instance.component.asset) {
+                        let part_index = styles.parts.get(&instance.owner).copied();
+                        let Some((base_geometry, _, texture)) = model.part(part_index) else {
+                            continue;
                         };
+                        if let Some(part) = part_index {
+                            let geometry = if let Some(part_lod) = model.part_lods.get(&part) {
+                                let history = graphics
+                                    .lod_history
+                                    .entry((view, instance.owner))
+                                    .or_default();
+                                part_lod.for_view(
+                                    lod_camera,
+                                    instance.world,
+                                    [region[2], region[3]],
+                                    history,
+                                )
+                            } else {
+                                base_geometry
+                            };
+                            if styles.casters.contains(&instance.owner) {
+                                casters.push(fog_draw::OpaqueCaster {
+                                    geometry,
+                                    world: instance.world,
+                                });
+                            }
+                            draws.push(SceneDraw {
+                                geometry,
+                                texture: texture.unwrap_or(&graphics.texture),
+                                transform: &graphics.transforms[&(view, instance.owner)],
+                                overlay: false,
+                            });
+                            continue;
+                        }
+                        if !model.whole_parts.is_empty() {
+                            for part in &model.whole_parts {
+                                let Some(part_graphics) = model.parts.get(&part.node) else {
+                                    continue;
+                                };
+                                let Some(transform) = graphics
+                                    .whole_part_transforms
+                                    .get(&(view, instance.owner, part.node))
+                                else {
+                                    continue;
+                                };
+                                let geometry = part_graphics.geometry.as_ref();
+                                let world = instance.world * part.local;
+                                if styles.casters.contains(&instance.owner) {
+                                    casters.push(fog_draw::OpaqueCaster { geometry, world });
+                                }
+                                draws.push(SceneDraw {
+                                    geometry,
+                                    texture: part_graphics
+                                        .texture
+                                        .as_deref()
+                                        .unwrap_or(&graphics.texture),
+                                    transform,
+                                    overlay: false,
+                                });
+                            }
+                            continue;
+                        }
+                        let history = graphics
+                            .lod_history
+                            .entry((view, instance.owner))
+                            .or_default();
+                        let previous = history.previous();
+                        let geometry = model.geometry.for_view(
+                            lod_camera,
+                            instance.world,
+                            [region[2], region[3]],
+                            history,
+                        );
+                        if previous != history.previous()
+                            && std::env::var_os("VOXY_LOD_TRACE").is_some()
+                        {
+                            eprintln!(
+                                "LOD DRAW view={view} asset={} level={:?} triangles={} viewport={:?}",
+                                instance.component.asset.0,
+                                history.previous(),
+                                geometry.index_count() / 3,
+                                [region[2], region[3]]
+                            );
+                        }
                         if styles.casters.contains(&instance.owner) {
                             casters.push(fog_draw::OpaqueCaster {
                                 geometry,

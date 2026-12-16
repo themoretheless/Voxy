@@ -1,6 +1,6 @@
 //! Complete CPU EditorAsset graph. Import observations/catalog generations and
 //! native CPU/GPU publication belong to the enclosing App transaction.
-use super::node_checkpoint::{ImportedNodesCheckpoint, NodeCheckpointLimits};
+use super::node_checkpoint::{ImportedNodesCheckpoint, NodeCheckpointLimits, Sampling};
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::Arc};
@@ -69,12 +69,53 @@ impl Default for EditorAssetCheckpointLimits {
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct TextureBinding {
+    image: usize,
+    sampling: Sampling,
+    use_mips: bool,
+}
+impl TextureBinding {
+    fn capture(binding: voxy_model::ModelTexture) -> Self {
+        Self {
+            image: binding.image,
+            sampling: Sampling::capture(binding.sampling),
+            use_mips: binding.use_mips,
+        }
+    }
+    fn prepare(&self) -> Result<voxy_model::ModelTexture, EditorError> {
+        Ok(voxy_model::ModelTexture {
+            image: self.image,
+            sampling: self.sampling.prepare()?,
+            use_mips: self.use_mips,
+        })
+    }
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartLod {
+    node: u32,
+    lod: usize,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PartTexture {
+    node: u32,
+    binding: TextureBinding,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Asset {
     mesh: usize,
     nodes: usize,
     model: Option<usize>,
     lod: Option<usize>,
     skinned: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    texture: Option<TextureBinding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    part_lods: Vec<PartLod>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    part_textures: Vec<PartTexture>,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -328,6 +369,9 @@ impl EditorAssetCheckpoint {
                 skinned_lod,
                 nodes,
                 images,
+                texture,
+                part_lods,
+                part_textures,
             } = asset.as_ref();
             let mesh = chunks.push(
                 mesh.checkpoint()
@@ -335,7 +379,7 @@ impl EditorAssetCheckpoint {
                     .map_err(native)?,
                 limits,
             )?;
-            let nodes = chunks.push(
+            let nodes_chunk = chunks.push(
                 ImportedNodesCheckpoint::capture(nodes, images, limits.nodes)?
                     .to_json(limits.nodes.max_bytes)?
                     .into_bytes(),
@@ -346,9 +390,9 @@ impl EditorAssetCheckpoint {
                 next_model += 1;
                 id
             });
-            let lod = lod
-                .as_ref()
-                .map(|lod| -> Result<usize, EditorError> {
+            let (lod, part_lods) = {
+                let mut push_lod =
+                    |lod: &Arc<voxy_render::CertifiedLodIndexSet>| -> Result<usize, EditorError> {
                     let ptr = Arc::as_ptr(lod) as usize;
                     if let Some(id) = static_ids.get(&ptr) {
                         return Ok(*id);
@@ -365,8 +409,44 @@ impl EditorAssetCheckpoint {
                     manifest.lods.push(chunk);
                     static_ids.insert(ptr, id);
                     Ok(id)
+                };
+                let lod = lod.as_ref().map(&mut push_lod).transpose()?;
+                let mut captured = Vec::with_capacity(part_lods.len());
+                for (&node, archive) in part_lods {
+                    let Some(node_asset) = nodes.get(node as usize) else {
+                        return Err(bad());
+                    };
+                    let Some(mesh) = &node_asset.mesh else {
+                        return Err(bad());
+                    };
+                    voxy_render::SceneRenderer::certified_lod_mesh_allocation_bytes(mesh, archive)
+                        .map_err(native)?;
+                    captured.push(PartLod {
+                        node,
+                        lod: push_lod(archive)?,
+                    });
+                }
+                (lod, captured)
+            };
+            let texture = match texture {
+                Some(binding) if binding.image < images.len() => {
+                    Some(TextureBinding::capture(*binding))
+                }
+                Some(_) => return Err(bad()),
+                None => None,
+            };
+            let part_textures = part_textures
+                .iter()
+                .map(|(&node, binding)| {
+                    if binding.image >= images.len() {
+                        return Err(bad());
+                    }
+                    Ok(PartTexture {
+                        node,
+                        binding: TextureBinding::capture(*binding),
+                    })
                 })
-                .transpose()?;
+                .collect::<Result<Vec<_>, EditorError>>()?;
             let skinned = skinned_lod
                 .as_ref()
                 .map(|lod| -> Result<usize, EditorError> {
@@ -411,10 +491,13 @@ impl EditorAssetCheckpoint {
                 .transpose()?;
             manifest.assets.push(Asset {
                 mesh,
-                nodes,
+                nodes: nodes_chunk,
                 model,
                 lod,
                 skinned,
+                texture,
+                part_lods,
+                part_textures,
             });
         }
         let model_bytes =
@@ -472,6 +555,15 @@ impl EditorAssetCheckpoint {
         for a in &m.assets {
             own(a.mesh)?;
             own(a.nodes)?;
+            let mut part_nodes = std::collections::BTreeSet::new();
+            for part in &a.part_lods {
+                if part.lod >= m.lods.len() || !part_nodes.insert(part.node) {
+                    return Err(bad());
+                }
+            }
+            if a.part_textures.iter().any(|part| part.node == u32::MAX) {
+                return Err(bad());
+            }
             if let Some(id) = a.model {
                 if id != next_model {
                     return Err(bad());
@@ -723,6 +815,34 @@ impl EditorAssetCheckpoint {
                 .skinned
                 .map(|id| allocations.get(id).cloned().ok_or_else(bad))
                 .transpose()?;
+            let texture = a
+                .texture
+                .as_ref()
+                .map(TextureBinding::prepare)
+                .transpose()?;
+            if texture
+                .as_ref()
+                .is_some_and(|binding| binding.image >= nodes.images.len())
+            {
+                return Err(bad());
+            }
+            let mut part_lod_map = std::collections::BTreeMap::new();
+            for part in &a.part_lods {
+                let archive = lods.get(part.lod).cloned().ok_or_else(bad)?;
+                let node = nodes.nodes.get(part.node as usize).ok_or_else(bad)?;
+                let mesh = node.mesh.as_ref().ok_or_else(bad)?;
+                voxy_render::SceneRenderer::certified_lod_mesh_allocation_bytes(mesh, &archive)
+                    .map_err(|error| native(format!("part LOD binding: {error:?}")))?;
+                part_lod_map.insert(part.node, archive);
+            }
+            let mut part_texture_map = std::collections::BTreeMap::new();
+            for part in &a.part_textures {
+                let binding = part.binding.prepare()?;
+                if binding.image >= nodes.images.len() {
+                    return Err(bad());
+                }
+                part_texture_map.insert(part.node, binding);
+            }
             let asset = EditorAsset {
                 mesh,
                 lod,
@@ -730,6 +850,9 @@ impl EditorAssetCheckpoint {
                 skinned_lod,
                 nodes: nodes.nodes,
                 images: nodes.images,
+                texture,
+                part_lods: part_lod_map,
+                part_textures: part_texture_map,
             };
             totals.admit(&asset, limits)?;
             assets.push(Arc::new(asset));

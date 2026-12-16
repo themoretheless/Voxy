@@ -316,7 +316,18 @@ fn valid_source_itd(
     source_position: Option<[f32; 3]>,
     listener: Option<AudioListenerSnapshot>,
     itd: f32,
+    elevation_itd: Option<f32>,
 ) -> bool {
+    let elevation_offset = match elevation_itd {
+        None => 0.0,
+        Some(value)
+            if !value.is_finite()
+                || value.abs() > voxy_audio::PINNA_ELEVATION_ITD_MAX_SECONDS + 1e-9 =>
+        {
+            return false;
+        }
+        Some(value) => value,
+    };
     if itd == 0.0 {
         return true;
     }
@@ -329,7 +340,12 @@ fn valid_source_itd(
         return source_position.is_none();
     };
     let at = |temperature_c| {
-        crate::source_itd_seconds(listener.position, listener.right, position, temperature_c)
+        (crate::source_itd_seconds(listener.position, listener.right, position, temperature_c)
+            + elevation_offset)
+            .clamp(
+                -voxy_audio::MAX_INTERAURAL_DELAY_SECONDS,
+                voxy_audio::MAX_INTERAURAL_DELAY_SECONDS,
+            )
     };
     let low = at(voxy_audio::ATMOSPHERE_MIN_TEMPERATURE_C);
     let high = at(voxy_audio::ATMOSPHERE_MAX_TEMPERATURE_C);
@@ -361,29 +377,101 @@ fn valid_source_head_shadow(
     let expected = crate::source_head_shadow_strength(listener.position, listener.right, position);
     (strength - expected).abs() <= 1e-5
 }
-/// Validates a saved nonzero pinna cutoff against the listener/source geometry.
-/// `None` is the legacy/level-front/center bypass and is always accepted.
-/// Non-spatial sources and geometry that would bypass the cue reject a saved
-/// cutoff; a source baseline without a listener baseline rejects it, while
-/// both-baselines-absent partial wires retain acceptance mirroring ITD/head
-/// shadow.
+fn extended_pinna_wire(voice: &VoiceWire) -> bool {
+    voice.pinna_notch_depth.is_some()
+        || voice.pinna_notch_state.is_some()
+        || voice.pinna_elevation_itd.is_some()
+        || voice.pinna_elevation_ild.is_some()
+}
+
+/// Validates saved pinna state against the listener/source geometry.
+///
+/// A wire with none of the extended notch/elevation fields is the legacy
+/// cutoff-only shape: cutoff `None` is the exact bypass and cutoff `Some` is
+/// checked against [`crate::source_pinna_cutoff_hz`] with the prior null/zero
+/// geometry rules. An extended wire must carry a cutoff and match the full
+/// [`crate::source_pinna_cue`] (cutoff, notch depth, elevation ITD offset and
+/// elevation ILD) within `1e-2 Hz` / `1e-5` / `1e-7 s` / `1e-4 dB`; geometry
+/// that now bypasses the cue rejects extended state. Non-spatial sources and
+/// source-baseline-without-listener reject saved cues; both-baselines-absent
+/// partial wires retain acceptance mirroring ITD/head-shadow.
 fn valid_source_pinna(
     descriptor: &AudioSource,
     source_position: Option<[f32; 3]>,
     listener: Option<AudioListenerSnapshot>,
-    cutoff: Option<f32>,
+    voice: &VoiceWire,
 ) -> bool {
-    let Some(cutoff) = cutoff else {
-        return true;
-    };
-    if !descriptor.spatial {
+    let cutoff = voice.pinna_cutoff_hz.map(f32::from_bits);
+    let notch_depth = voice.pinna_notch_depth.map(f32::from_bits);
+    let elevation_itd = voice.pinna_elevation_itd.map(f32::from_bits);
+    let elevation_ild = voice.pinna_elevation_ild.map(f32::from_bits);
+    if let Some(value) = cutoff
+        && (!value.is_finite() || value <= 0.0 || value > voxy_audio::PINNA_MAX_CUTOFF_HZ)
+    {
         return false;
     }
-    let (Some(position), Some(listener)) = (source_position, listener) else {
-        return source_position.is_none();
-    };
-    crate::source_pinna_cutoff_hz(listener.position, listener.forward, listener.up, position)
-        .is_some_and(|expected| (cutoff - expected).abs() <= 1e-2)
+    if let Some(value) = notch_depth
+        && (!value.is_finite() || !(0.0..=1.0).contains(&value))
+    {
+        return false;
+    }
+    if let Some(value) = elevation_itd
+        && (!value.is_finite() || value.abs() > voxy_audio::PINNA_ELEVATION_ITD_MAX_SECONDS + 1e-9)
+    {
+        return false;
+    }
+    if let Some(value) = elevation_ild
+        && (!value.is_finite() || value.abs() > voxy_audio::PINNA_ELEVATION_ILD_MAX_DB + 1e-9)
+    {
+        return false;
+    }
+    if extended_pinna_wire(voice) {
+        let Some(cutoff) = cutoff else {
+            return false;
+        };
+        if !descriptor.spatial {
+            return false;
+        }
+        let (Some(position), Some(listener)) = (source_position, listener) else {
+            return source_position.is_none();
+        };
+        let Some(expected) = crate::source_pinna_cue(
+            listener.position,
+            listener.right,
+            listener.forward,
+            listener.up,
+            position,
+        ) else {
+            return false;
+        };
+        let near = |saved: f32, expected: f32, tolerance: f32| {
+            saved.is_finite() && expected.is_finite() && (saved - expected).abs() <= tolerance
+        };
+        near(cutoff, expected.cutoff_hz, 1e-2)
+            && near(notch_depth.unwrap_or(0.0), expected.notch_depth, 1e-5)
+            && near(
+                elevation_itd.unwrap_or(0.0),
+                expected.elevation_itd_seconds,
+                1e-7,
+            )
+            && near(
+                elevation_ild.unwrap_or(0.0),
+                expected.elevation_ild_db,
+                1e-4,
+            )
+    } else {
+        let Some(cutoff) = cutoff else {
+            return true;
+        };
+        if !descriptor.spatial {
+            return false;
+        }
+        let (Some(position), Some(listener)) = (source_position, listener) else {
+            return source_position.is_none();
+        };
+        crate::source_pinna_cutoff_hz(listener.position, listener.forward, listener.up, position)
+            .is_some_and(|expected| (cutoff - expected).abs() <= 1e-2)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -442,6 +530,22 @@ struct VoiceWire {
     /// `pinna_cutoff_hz` is present.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pinna_state: Option<[u64; 2]>,
+    /// Front/back spectral-nitze notch depth bits in `(0, 1]`; absent for
+    /// bypass/legacy cutoff-only wires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pinna_notch_depth: Option<u32>,
+    /// Per-ear notch biquad state `[z1, z2]` (left then right) as `f64` bits;
+    /// present iff notch depth is nonzero.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pinna_notch_state: Option<[u64; 4]>,
+    /// Signed elevation ITD offset bits (`±0.00012 s`); absent on legacy
+    /// cutoff-only wires and when the extended cue is bypassed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pinna_elevation_itd: Option<u32>,
+    /// Signed elevation ILD magnitude bits (`±1.5 dB`); absent on legacy
+    /// cutoff-only wires and when the lateral component is level.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pinna_elevation_ild: Option<u32>,
     bus: usize,
     gain: GainWire,
     channels: [GainWire; 2],
@@ -467,6 +571,10 @@ impl From<VoiceCheckpoint> for VoiceWire {
             head_shadow_state: v.head_shadow_state,
             pinna_cutoff_hz: v.pinna_cutoff_hz,
             pinna_state: v.pinna_state,
+            pinna_notch_depth: v.pinna_notch_depth,
+            pinna_notch_state: v.pinna_notch_state,
+            pinna_elevation_itd: None,
+            pinna_elevation_ild: None,
             bus: v.bus,
             gain: v.gain.into(),
             channels: v.channels.map(Into::into),
@@ -493,6 +601,8 @@ impl From<VoiceWire> for VoiceCheckpoint {
             head_shadow_state: v.head_shadow_state,
             pinna_cutoff_hz: v.pinna_cutoff_hz,
             pinna_state: v.pinna_state,
+            pinna_notch_depth: v.pinna_notch_depth,
+            pinna_notch_state: v.pinna_notch_state,
             bus: v.bus,
             gain: v.gain.into(),
             channels: v.channels.map(Into::into),
@@ -599,7 +709,30 @@ impl SceneAudioRuntime {
                 voice.speed = base_pitch.to_bits();
             }
         }
-        let mixer: MixerWire = mixer.into();
+        let mut mixer: MixerWire = mixer.into();
+        for source in self.sources.values() {
+            let Some(voice) = source.voice else {
+                continue;
+            };
+            let Ok(serial) = self.mixer.voice_reference_key(voice) else {
+                continue;
+            };
+            if !source.pinna_extended {
+                continue;
+            }
+            let Some(cue) = source.pinna else {
+                continue;
+            };
+            if let Some(wire) = mixer
+                .voices
+                .iter_mut()
+                .flatten()
+                .find(|wire| wire.serial == serial)
+            {
+                wire.pinna_elevation_itd = Some(cue.elevation_itd_seconds.to_bits());
+                wire.pinna_elevation_ild = Some(cue.elevation_ild_db.to_bits());
+            }
+        }
         let listener_motion = match self.listener {
             Some(listener) => {
                 if !valid_motion_position(listener.position)
@@ -795,28 +928,36 @@ impl SceneAudioCheckpoint {
             if sources.contains_key(&owner) {
                 return Err("aliased scene audio owner".into());
             }
+            let raw_voice = saved.voice.and_then(|serial| {
+                self.mixer
+                    .voices
+                    .iter()
+                    .flatten()
+                    .find(|voice| voice.serial == serial)
+            });
             let voice = if let Some(serial) = saved.voice {
                 if !references.insert(serial) {
                     return Err("aliased scene audio voice".into());
                 }
-                if let Some(v) = wire.voices.iter().flatten().find(|v| v.serial == serial)
+                if let Some(v) = raw_voice
                     && (v.bus != usize::from(saved.descriptor.bus)
                         || v.looping != saved.descriptor.looping
                         || f32::from_bits(v.reverb_send) != saved.descriptor.reverb_send)
                 {
                     return Err("incompatible scene audio voice".into());
                 }
-                if let Some(v) = wire.voices.iter().flatten().find(|v| v.serial == serial)
+                if let Some(v) = raw_voice
                     && !valid_source_itd(
                         &saved.descriptor,
                         saved.previous_position,
                         listener_baseline.map(|(listener, _)| listener),
                         f32::from_bits(v.itd),
+                        v.pinna_elevation_itd.map(f32::from_bits),
                     )
                 {
                     return Err("inconsistent audio interaural delay".into());
                 }
-                if let Some(v) = wire.voices.iter().flatten().find(|v| v.serial == serial)
+                if let Some(v) = raw_voice
                     && !valid_source_head_shadow(
                         &saved.descriptor,
                         saved.previous_position,
@@ -827,12 +968,12 @@ impl SceneAudioCheckpoint {
                 {
                     return Err("inconsistent audio head shadow".into());
                 }
-                if let Some(v) = wire.voices.iter().flatten().find(|v| v.serial == serial)
+                if let Some(v) = raw_voice
                     && !valid_source_pinna(
                         &saved.descriptor,
                         saved.previous_position,
                         listener_baseline.map(|(listener, _)| listener),
-                        v.pinna_cutoff_hz.map(f32::from_bits),
+                        v,
                     )
                 {
                     return Err("inconsistent audio pinna cue".into());
@@ -914,6 +1055,29 @@ impl SceneAudioCheckpoint {
                     mixer.set_speed(voice, effective)?;
                 }
             }
+            let (restored_pinna, restored_pinna_extended) = raw_voice.map_or((None, false), |v| {
+                let cutoff = v.pinna_cutoff_hz.map(f32::from_bits);
+                let extended = extended_pinna_wire(v);
+                let cue = cutoff.map(|cutoff_hz| PinnaCue {
+                    cutoff_hz,
+                    notch_depth: if extended {
+                        v.pinna_notch_depth.map_or(0.0, f32::from_bits)
+                    } else {
+                        0.0
+                    },
+                    elevation_itd_seconds: if extended {
+                        v.pinna_elevation_itd.map_or(0.0, f32::from_bits)
+                    } else {
+                        0.0
+                    },
+                    elevation_ild_db: if extended {
+                        v.pinna_elevation_ild.map_or(0.0, f32::from_bits)
+                    } else {
+                        0.0
+                    },
+                });
+                (cue, extended && cutoff.is_some())
+            });
             sources.insert(
                 owner,
                 SourceVoice {
@@ -925,7 +1089,8 @@ impl SceneAudioCheckpoint {
                     forward: None,
                     cone: None,
                     cone_gain: 1.0,
-                    pinna_cutoff: None,
+                    pinna: restored_pinna,
+                    pinna_extended: restored_pinna_extended,
                     base_pitch,
                     doppler_pitch,
                     velocity: source_velocity,
@@ -2955,8 +3120,21 @@ mod tests {
                 |_| Ok(impulse.clone()),
             )
             .unwrap();
+        let elevation_itd = crate::source_pinna_cue(
+            [1.0, 0.5, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0],
+            [0.0, 1.0, 0.0],
+            [-5.0, 0.0, -5.0],
+        )
+        .map_or(0.0, |cue| cue.elevation_itd_seconds);
         let moved_itd =
-            crate::source_itd_seconds([1.0, 0.5, 0.0], [1.0, 0.0, 0.0], [-5.0, 0.0, -5.0], 30.0);
+            (crate::source_itd_seconds([1.0, 0.5, 0.0], [1.0, 0.0, 0.0], [-5.0, 0.0, -5.0], 30.0)
+                + elevation_itd)
+                .clamp(
+                    -voxy_audio::MAX_INTERAURAL_DELAY_SECONDS,
+                    voxy_audio::MAX_INTERAURAL_DELAY_SECONDS,
+                );
         assert!(moved_itd < 0.0);
         assert_eq!(
             original.source_itd(owner).unwrap().to_bits(),
@@ -3514,8 +3692,21 @@ mod tests {
                 |_| Ok(impulse.clone()),
             )
             .unwrap();
+        let elevation_itd = crate::source_pinna_cue(
+            [1.0, 0.5, 0.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 0.0, -1.0],
+            [0.0, 1.0, 0.0],
+            [-5.0, 0.0, -5.0],
+        )
+        .map_or(0.0, |cue| cue.elevation_itd_seconds);
         let moved_itd =
-            crate::source_itd_seconds([1.0, 0.5, 0.0], [1.0, 0.0, 0.0], [-5.0, 0.0, -5.0], 30.0);
+            (crate::source_itd_seconds([1.0, 0.5, 0.0], [1.0, 0.0, 0.0], [-5.0, 0.0, -5.0], 30.0)
+                + elevation_itd)
+                .clamp(
+                    -voxy_audio::MAX_INTERAURAL_DELAY_SECONDS,
+                    voxy_audio::MAX_INTERAURAL_DELAY_SECONDS,
+                );
         let moved_strength =
             crate::source_head_shadow_strength([1.0, 0.5, 0.0], [1.0, 0.0, 0.0], [-5.0, 0.0, -5.0]);
         assert!(moved_itd < 0.0);
@@ -4630,12 +4821,44 @@ mod archive_integration_tests {
             !can_prepare(&bad),
             "pinna with source baseline but no listener baseline"
         );
+        // Extended-component tamper: notch depth, elevation ITD/ILD and notch
+        // state must match the rear-level geometry (notch 0.9, elevation 0).
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]["pinna_notch_depth"] = serde_json::json!(0.4_f32.to_bits());
+        assert!(!can_prepare(&bad), "notch depth inconsistent with geometry");
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]["pinna_elevation_itd"] =
+            serde_json::json!(0.000_12_f32.to_bits());
+        assert!(
+            !can_prepare(&bad),
+            "elevation ITD inconsistent with geometry"
+        );
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]["pinna_elevation_ild"] = serde_json::json!(1.5_f32.to_bits());
+        assert!(
+            !can_prepare(&bad),
+            "elevation ILD inconsistent with geometry"
+        );
+        let mut bad = wire.clone();
+        {
+            let voice = bad["mixer"]["voices"][0].as_object_mut().unwrap();
+            voice.remove("pinna_notch_depth");
+            voice.remove("pinna_notch_state");
+        }
+        assert!(
+            !can_prepare(&bad),
+            "extended wire missing the expected rear notch"
+        );
         // Legacy strip: pre-pinna wires bypass the cue and remain restorable.
         let mut legacy = wire.clone();
         {
             let voice = legacy["mixer"]["voices"][0].as_object_mut().unwrap();
             voice.remove("pinna_cutoff_hz");
             voice.remove("pinna_state");
+            voice.remove("pinna_notch_depth");
+            voice.remove("pinna_notch_state");
+            voice.remove("pinna_elevation_itd");
+            voice.remove("pinna_elevation_ild");
         }
         assert!(can_prepare(&legacy));
         let legacy_restored = SceneAudioCheckpoint::from_json(&legacy.to_string(), 65_536).unwrap();
@@ -4651,5 +4874,274 @@ mod archive_integration_tests {
         assert_eq!(legacy_restored.source_pinna_cutoff(legacy_owner), None);
         let mut legacy_out = [[0.0; 2]; 16];
         legacy_restored.render(&mut legacy_out);
+        // Cutoff-only legacy (task-162 shape): cutoff/state remain valid but
+        // notch/elevation are bypassed until the next sync; re-checkpointing
+        // keeps the legacy shape.
+        let mut cutoff_only = wire.clone();
+        {
+            let voice = cutoff_only["mixer"]["voices"][0].as_object_mut().unwrap();
+            voice.remove("pinna_notch_depth");
+            voice.remove("pinna_notch_state");
+            voice.remove("pinna_elevation_itd");
+            voice.remove("pinna_elevation_ild");
+        }
+        assert!(can_prepare(&cutoff_only));
+        let cutoff_restored =
+            SceneAudioCheckpoint::from_json(&cutoff_only.to_string(), 65_536).unwrap();
+        let (cutoff_target, _, cutoff_owner) = build(Vec3::new(0.0, 0.0, 5.0));
+        let mut cutoff_restored = cutoff_restored
+            .prepare(
+                &cutoff_target,
+                |id| (id.0 == "source").then_some(cutoff_owner),
+                |_| Some(clip.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(
+            cutoff_restored.source_pinna_cutoff(cutoff_owner),
+            Some(voxy_audio::PINNA_REAR_CUTOFF_HZ)
+        );
+        assert_eq!(
+            cutoff_restored.source_pinna_cue(cutoff_owner),
+            Some(PinnaCue {
+                cutoff_hz: voxy_audio::PINNA_REAR_CUTOFF_HZ,
+                notch_depth: 0.0,
+                elevation_itd_seconds: 0.0,
+                elevation_ild_db: 0.0,
+            })
+        );
+        let cutoff_again = cutoff_restored
+            .checkpoint(
+                |node| (node == cutoff_owner).then(|| ObjectId("source".into())),
+                |_| Some("pcm-v7".into()),
+                65_536,
+            )
+            .unwrap()
+            .to_json(65_536)
+            .unwrap();
+        let cutoff_wire: serde_json::Value = serde_json::from_str(&cutoff_again).unwrap();
+        assert!(
+            cutoff_wire["mixer"]["voices"][0]
+                .get("pinna_notch_depth")
+                .is_none()
+        );
+        assert!(
+            cutoff_wire["mixer"]["voices"][0]
+                .get("pinna_elevation_itd")
+                .is_none()
+        );
+        let mut cutoff_out = [[0.0; 2]; 16];
+        cutoff_restored.render(&mut cutoff_out);
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers elevated rear+lateral pinna wire state, continuation, tamper and legacy cutoff-only restore"
+    )]
+    fn pinna_extended_elevation_checkpoint_persists_notch_itd_ild_and_tamper() {
+        let source_position = Vec3::new(5.0, 5.0, 5.0);
+        let build = |position: Vec3| {
+            let mut scene = SceneGraph::new(2);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(listener, crate::AudioListener::default())
+                .unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: position,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 0.8,
+                        looping: true,
+                        spatial: true,
+                        near: 1.0,
+                        far: 20.0,
+                        reverb_send: 1.0,
+                    },
+                )
+                .unwrap();
+            (scene, owner)
+        };
+        let clip = Clip::new(
+            48_000,
+            (0..480)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 1_234.0 / 48_000.0).sin() * 0.6;
+                    [x, -x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let (scene, owner) = build(source_position);
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 2).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        let cue = original.source_pinna_cue(owner).unwrap();
+        assert!(cue.notch_depth > 0.5);
+        assert!(cue.elevation_itd_seconds > 0.0);
+        assert!(cue.elevation_ild_db > 0.8);
+        let horizontal_itd = crate::source_itd_seconds(
+            [0.0; 3],
+            [1.0, 0.0, 0.0],
+            source_position.to_array(),
+            voxy_audio::AIR_ABSORPTION_REFERENCE_TEMP_C,
+        );
+        assert!(
+            original.source_itd(owner).unwrap() > horizontal_itd + 0.000_06,
+            "elevation ITD should raise the lateral total"
+        );
+        original.render(&mut [[0.0; 2]; 31]);
+        let identify = |node| (node == owner).then(|| ObjectId("source".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+            .unwrap();
+        let json = saved.to_json(65_536).unwrap();
+        let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let voice = &wire["mixer"]["voices"][0];
+        assert_eq!(voice["pinna_cutoff_hz"], cue.cutoff_hz.to_bits());
+        assert_eq!(voice["pinna_notch_depth"], cue.notch_depth.to_bits());
+        assert_eq!(
+            voice["pinna_elevation_itd"],
+            cue.elevation_itd_seconds.to_bits()
+        );
+        assert_eq!(voice["pinna_elevation_ild"], cue.elevation_ild_db.to_bits());
+        assert!(voice["pinna_notch_state"].as_array().is_some());
+        let saved = SceneAudioCheckpoint::from_json(&json, 65_536).unwrap();
+        let (target, fresh_owner) = build(source_position);
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 65_536,
+        };
+        let mut restored = saved
+            .prepare(
+                &target,
+                |id| (id.0 == "source").then_some(fresh_owner),
+                |_| Some(clip.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(
+            restored.source_pinna_cue(fresh_owner).unwrap().notch_depth,
+            cue.notch_depth
+        );
+        assert_eq!(
+            restored
+                .source_pinna_cue(fresh_owner)
+                .unwrap()
+                .elevation_ild_db,
+            cue.elevation_ild_db
+        );
+        for block in 0..50 {
+            let mut a = vec![[0.0; 2]; [1, 7, 0, 11][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                original
+                    .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+                    .unwrap()
+                    .to_json(65_536)
+                    .unwrap(),
+                restored
+                    .checkpoint(
+                        |node| (node == fresh_owner).then(|| ObjectId("source".into())),
+                        |_| Some("pcm-v7".into()),
+                        65_536,
+                    )
+                    .unwrap()
+                    .to_json(65_536)
+                    .unwrap()
+            );
+        }
+        let can_prepare = |value: &serde_json::Value| -> bool {
+            SceneAudioCheckpoint::from_json(&value.to_string(), 65_536)
+                .and_then(|saved| {
+                    let (target, fresh_owner) = build(source_position);
+                    saved.prepare(
+                        &target,
+                        |id| (id.0 == "source").then_some(fresh_owner),
+                        |_| Some(clip.clone()),
+                        limits,
+                    )
+                })
+                .is_ok()
+        };
+        assert!(can_prepare(&wire));
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]["pinna_elevation_itd"] =
+            serde_json::json!((-cue.elevation_itd_seconds).to_bits());
+        assert!(!can_prepare(&bad), "elevation ITD tamper");
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]["pinna_elevation_ild"] = serde_json::json!(0.0_f32.to_bits());
+        assert!(!can_prepare(&bad), "elevation ILD tamper");
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]["pinna_notch_depth"] =
+            serde_json::json!((cue.notch_depth * 0.5).to_bits());
+        assert!(!can_prepare(&bad), "notch depth tamper");
+        let mut bad = wire.clone();
+        {
+            let voice = bad["mixer"]["voices"][0].as_object_mut().unwrap();
+            voice.remove("pinna_notch_state");
+        }
+        assert!(!can_prepare(&bad), "notch state tamper");
+        // Legacy cutoff-only on elevated geometry: strip extended components and
+        // restore the horizontal ITD only; accepted with zero notch/elevation.
+        let mut legacy = wire.clone();
+        {
+            let voice = legacy["mixer"]["voices"][0].as_object_mut().unwrap();
+            voice.remove("pinna_notch_depth");
+            voice.remove("pinna_notch_state");
+            voice.remove("pinna_elevation_itd");
+            voice.remove("pinna_elevation_ild");
+            voice["itd"] = serde_json::json!(horizontal_itd.to_bits());
+        }
+        assert!(can_prepare(&legacy));
+        let legacy_saved = SceneAudioCheckpoint::from_json(&legacy.to_string(), 65_536).unwrap();
+        let (legacy_target, legacy_owner) = build(source_position);
+        let mut legacy_restored = legacy_saved
+            .prepare(
+                &legacy_target,
+                |id| (id.0 == "source").then_some(legacy_owner),
+                |_| Some(clip.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(
+            legacy_restored.source_pinna_cue(legacy_owner),
+            Some(PinnaCue {
+                cutoff_hz: cue.cutoff_hz,
+                notch_depth: 0.0,
+                elevation_itd_seconds: 0.0,
+                elevation_ild_db: 0.0,
+            })
+        );
+        assert_eq!(
+            legacy_restored.source_itd(legacy_owner).unwrap().to_bits(),
+            horizontal_itd.to_bits()
+        );
+        let mut out = [[0.0; 2]; 16];
+        legacy_restored.render(&mut out);
     }
 }

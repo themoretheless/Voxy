@@ -334,6 +334,7 @@ impl App {
             self.active_view = 0;
             if let Some(graphics) = &mut self.graphics {
                 graphics.lod_history.clear();
+                graphics.whole_part_transforms.clear();
             }
             if let Some(panels) = &mut self.panels {
                 panels.invalidate_presentation();

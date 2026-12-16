@@ -717,7 +717,8 @@ fn create_far_pipelines_from_shader(
         1 => Uint8x4,
         2 => Uint16x2,
         3 => Uint8x4,
-        4 => Sint32x4
+        4 => Sint32x4,
+        5 => Uint32
     ];
     let vertex_buffer = wgpu::VertexBufferLayout {
         array_stride: size_of::<super::far_lod::FarGpuQuad>() as wgpu::BufferAddress,

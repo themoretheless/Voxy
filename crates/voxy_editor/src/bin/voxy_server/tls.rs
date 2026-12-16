@@ -12,7 +12,7 @@ use rustls::{
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::Arc;
-use voxy_scene::{ReplicationKey, derive_session_id};
+use voxy_scene::{ReplicationKey, certificate_fingerprint, derive_session_id};
 
 const PROTOCOL: &[u8] = b"voxy-game/1";
 const AUTH_KEY_FILE: &str = "auth.key";
@@ -119,7 +119,7 @@ impl Server {
     pub(super) fn accept(
         &self,
         mut socket: Socket,
-    ) -> Result<(StreamOwned<ServerConnection, Socket>, Role, u64)> {
+    ) -> Result<(StreamOwned<ServerConnection, Socket>, Role, u64, [u8; 32])> {
         let mut conn = ServerConnection::new(Arc::clone(&self.config))?;
         while conn.is_handshaking() {
             conn.complete_io(&mut socket)?;
@@ -139,7 +139,13 @@ impl Server {
             return Err("unregistered client identity".into());
         };
         let identity_session = derive_session_id(client.as_ref());
-        Ok((StreamOwned::new(conn, socket), role, identity_session))
+        let certificate_fingerprint = certificate_fingerprint(client.as_ref());
+        Ok((
+            StreamOwned::new(conn, socket),
+            role,
+            identity_session,
+            certificate_fingerprint,
+        ))
     }
 }
 

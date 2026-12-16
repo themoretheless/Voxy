@@ -62,11 +62,41 @@ def identities(work):
         shutil.copyfile(work / name / "client.pem", work / "server" / (out + ".pem"))
 
 
+def identity_setup(work):
+    """Create named per-client identities and a strict server identity config."""
+    folder = work / "identities"
+    folder.mkdir()
+    for name, seed in (("alice", 0xa1), ("bob", 0xb2), ("carol", 0xc3)):
+        (folder / f"{name}.key").write_text(f"{seed:02x}" * 32)
+    roles = {
+        "controller": ["watch", "save", "send", "applied", "checkpoint", "character", "prediction", "input"],
+        "spectator": ["watch", "applied", "character", "prediction"],
+        "observer": ["watch"],
+    }
+    write_identity_config(work, roles, "controller", [])
+
+
+def write_identity_config(work, roles, alice_role, revoked):
+    config = {
+        "version": 1,
+        "roles": roles,
+        "revoked": revoked,
+        "identities": [
+            {"name": "alice", "role": alice_role, "key_file": "identities/alice.key"},
+            {"name": "bob", "role": "spectator", "key_file": "identities/bob.key"},
+            {"name": "carol", "role": "observer", "key_file": "identities/carol.key"},
+        ],
+    }
+    temporary = work / "identities.json.tmp"
+    write_json(temporary, config)
+    temporary.replace(work / "identities.json")
+
+
 @contextmanager
-def serving(server, package, work, log):
+def serving(server, package, work, log, extra=()):
     with log.open("xb") as handle, subprocess.Popen(
-            [server, package, "127.0.0.1:0", "--tls", work / "server", "--allow-legacy-v1"], cwd=work,
-            stdout=subprocess.PIPE, stderr=handle) as process:
+            [server, package, "127.0.0.1:0", "--tls", work / "server", "--allow-legacy-v1", *extra],
+            cwd=work, stdout=subprocess.PIPE, stderr=handle) as process:
         try:
             ready = queue.Queue(maxsize=1)
 
@@ -203,11 +233,129 @@ def exercise(binaries, package, work, out, endpoint, transport):
                 ticks_replayed=ticks, final_slot=digest(last), same_slot_in_both_hosts=True)
 
 
+def exercise_identity(binaries, package, work, out, endpoint):
+    """Exercise identity-mode remote CLI policy, certificate binding, hot reload and revocation."""
+    suffix = ".exe" if os.name == "nt" else ""
+    server = binaries / ("voxy_server" + suffix)
+    alice_dir, spectator_dir = work / "controller", work / "spectator"
+    fresh_dir = work / "identity-fresh"
+    fresh_dir.mkdir()
+    for name in ("ca.pem", "client.pem", "client.key"):
+        shutil.copyfile(alice_dir / name, fresh_dir / name)
+    keys = work / "identities"
+    roles = {
+        "controller": ["watch", "save", "send", "applied", "checkpoint", "character", "prediction", "input"],
+        "spectator": ["watch", "applied", "character", "prediction"],
+        "observer": ["watch"],
+    }
+
+    def client(identity, identity_dir, *args, reject=False, env=None, key_name=None):
+        environment = os.environ.copy()
+        if env:
+            environment.update(env)
+        command = [server, "--connect", endpoint, "server.test", identity_dir,
+                   "--identity", identity,
+                   "--identity-key", keys / ((key_name or identity) + ".key"), *args]
+        result = subprocess.run(command, capture_output=True, timeout=60, env=environment)
+        if reject:
+            require(result.returncode != 0 and not result.stdout,
+                    f"identity {identity} unexpectedly succeeded: {result.stdout!r}")
+            return result.stderr.decode(errors="replace")
+        require(result.returncode == 0, result.stderr.decode(errors="replace")[-1024:])
+        return [json.loads(line) for line in result.stdout.splitlines()]
+
+    # Controller identity: watch/save/send/applied.
+    snapshots = client("alice", alice_dir, "watch", "2", "20")
+    require(snapshots[0]["kind"] == "full" and snapshots[1]["tick"] >= snapshots[0]["tick"],
+            "identity watch did not produce snapshots")
+    slot = out / "identity-alice.slot"
+    client("alice", alice_dir, "save", slot)
+    require(slot.exists(), "identity save did not write a slot")
+    client("alice", alice_dir, "send", "1", "right")
+    deadline = time.monotonic() + 10
+    while client("alice", alice_dir, "applied")[0]["sequence"] != 1:
+        require(time.monotonic() < deadline, "identity input was not applied")
+        time.sleep(0.05)
+
+    # Spectator identity over a spectator certificate: watch/applied allowed,
+    # save/send rejected before slot/watermark/input state.
+    client("bob", spectator_dir, "watch", "1", "0")
+    bob_slot = out / "identity-bob.slot"
+    denied = client("bob", spectator_dir, "save", bob_slot, reject=True)
+    require("lacks capability" in denied and "save" in denied, f"unexpected bob save denial: {denied}")
+    require(not bob_slot.exists(), "unauthorized identity save wrote a slot")
+    denied = client("bob", spectator_dir, "send", "2", "left", reject=True)
+    require("lacks capability" in denied and "send" in denied, f"unexpected bob send denial: {denied}")
+    require(client("bob", spectator_dir, "applied")[0]["sequence"] == 1,
+            "unauthorized identity send advanced input")
+    carol_slot = out / "identity-carol.slot"
+    denied = client("carol", spectator_dir, "save", carol_slot, reject=True)
+    require("lacks capability" in denied, f"unexpected carol denial: {denied}")
+    require(not carol_slot.exists(), "observer identity save wrote a slot")
+
+    # Spoofed and unknown identities are rejected server-side.
+    denied = client("bob", fresh_dir, "watch", "1", "0", reject=True, key_name="alice")
+    require("request authentication failed" in denied, f"unexpected spoof error: {denied}")
+    denied = client("mallory", fresh_dir, "watch", "1", "0", reject=True, key_name="alice")
+    require("unknown identity" in denied, f"unexpected unknown-identity error: {denied}")
+
+    # Explicit session registered as controller; downgrade alice to observer on
+    # disk and verify session/epoch invalidation, then fresh observer sessions.
+    client("alice", alice_dir, "watch", "1", "0", env={"VOXY_CLIENT_SESSION": "777"})
+    epoch_path = alice_dir / "identity.alice.epoch"
+    epoch_before = epoch_path.read_bytes()
+    write_identity_config(work, roles, "observer", [])
+    denied = client("alice", alice_dir, "watch", "1", "0", reject=True,
+                    env={"VOXY_CLIENT_SESSION": "777"})
+    require("invalidated" in denied or "session" in denied, f"unexpected downgrade error: {denied}")
+    require(epoch_path.read_bytes() == epoch_before, "failed downgrade watch changed client epoch")
+    client("alice", alice_dir, "watch", "1", "0")
+    observer_slot = out / "identity-observer.slot"
+    denied = client("alice", alice_dir, "save", observer_slot, reject=True)
+    require("lacks capability" in denied and "save" in denied, f"unexpected observer save denial: {denied}")
+    require(not observer_slot.exists(), "observer save wrote a slot")
+
+    # Revocation of bob; alice remains usable. Unrevoking does not resurrect the
+    # invalidated explicit session.
+    write_identity_config(work, roles, "observer", ["bob"])
+    denied = client("bob", spectator_dir, "watch", "1", "0", reject=True)
+    require("revoked" in denied, f"unexpected revoked error: {denied}")
+    write_identity_config(work, roles, "observer", [])
+    denied = client("alice", alice_dir, "watch", "1", "0", reject=True,
+                    env={"VOXY_CLIENT_SESSION": "777"})
+    require("invalidated" in denied or "session" in denied, f"unexpected stale session: {denied}")
+    client("alice", alice_dir, "watch", "1", "0")
+
+    # Malformed reload fails closed until the config is fixed.
+    config_path = work / "identities.json"
+    valid_config = config_path.read_bytes()
+    config_path.write_text("{broken identity config")
+    denied = client("alice", alice_dir, "watch", "1", "0", reject=True)
+    require("config reload failed" in denied, f"unexpected malformed reload error: {denied}")
+    config_path.write_bytes(valid_config)
+    client("alice", alice_dir, "watch", "1", "0")
+
+    audit = json.loads((work / "identities.json.audit.json").read_text())
+    for reason in ("capability_denied", "session_invalidated", "revoked_identity",
+                   "spoofed_identity", "unknown_identity", "config_reload_failed"):
+        require(audit["denied_by_reason"].get(reason, 0) >= 1, f"missing audit reason {reason}")
+    require(audit["reloads_ok"] >= 3 and audit["reloads_failed"] >= 1, "missing reload audit")
+    return dict(identity="alice/bob/carol", denied=["spectator_save", "spectator_send",
+                "observer_save", "spoofed_identity", "unknown_identity", "downgrade_session",
+                "revoked_identity", "malformed_reload"], audit=audit,
+                slots=[digest(slot)])
+
+
 def qualify(binaries, package, work, out):
     identities(work)
+    identity_setup(work)
     server = binaries / ("voxy_server.exe" if os.name == "nt" else "voxy_server")
     with serving(server, package, work, out / "server.log") as endpoint:
-        return exercise(binaries, package, work, out, endpoint, "loopback")
+        result = exercise(binaries, package, work, out, endpoint, "loopback")
+    with serving(server, package, work, out / "identity-server.log",
+                 ("--identities", str(work / "identities.json"))) as endpoint:
+        result["identity"] = exercise_identity(binaries, package, work, out, endpoint)
+    return result
 
 
 def main():

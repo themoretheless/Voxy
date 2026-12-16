@@ -110,6 +110,8 @@ pub fn psnr_db_from_mse(mse: f64, peak_signal: f64) -> Option<f64> {
 pub struct LodAdmissionCandidate {
     pub round: usize,
     pub asset: String,
+    /// Concrete node index for a per-part static certificate, or `None` whole.
+    pub part: Option<u32>,
     pub level: usize,
     pub bytes: u64,
     pub saved: u64,
@@ -119,8 +121,8 @@ pub struct LodAdmissionCandidate {
 /// Deterministic optional-level admission result for the browser LOD budget.
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct LodAdmissionPlan {
-    pub admitted: Vec<(String, usize)>,
-    pub pending: Vec<(String, usize)>,
+    pub admitted: Vec<(String, Option<u32>, usize)>,
+    pub pending: Vec<(String, Option<u32>, usize)>,
     pub remaining: u64,
 }
 
@@ -140,6 +142,7 @@ pub fn plan_lod_admission(
             })
             .then_with(|| right.resident.cmp(&left.resident))
             .then_with(|| left.asset.cmp(&right.asset))
+            .then_with(|| left.part.cmp(&right.part))
             .then_with(|| right.level.cmp(&left.level))
     });
     let mut remaining = headroom;
@@ -148,9 +151,9 @@ pub fn plan_lod_admission(
     for candidate in candidates.iter() {
         if candidate.bytes <= remaining {
             remaining -= candidate.bytes;
-            admitted.push((candidate.asset.clone(), candidate.level));
+            admitted.push((candidate.asset.clone(), candidate.part, candidate.level));
         } else {
-            pending.push((candidate.asset.clone(), candidate.level));
+            pending.push((candidate.asset.clone(), candidate.part, candidate.level));
         }
     }
     LodAdmissionPlan {
@@ -195,6 +198,7 @@ mod tests {
         LodAdmissionCandidate {
             round,
             asset: asset.into(),
+            part: None,
             level,
             bytes,
             saved,
@@ -223,14 +227,14 @@ mod tests {
         assert_eq!(
             plan.admitted,
             vec![
-                ("d".into(), 1),
-                ("c".into(), 1),
-                ("b".into(), 1),
-                ("e".into(), 2),
-                ("z".into(), 1),
+                ("d".into(), None, 1),
+                ("c".into(), None, 1),
+                ("b".into(), None, 1),
+                ("e".into(), None, 2),
+                ("z".into(), None, 1),
             ]
         );
-        assert_eq!(plan.pending, vec![("e".into(), 1), ("a".into(), 2)]);
+        assert_eq!(plan.pending, vec![("e".into(), None, 1), ("a".into(), None, 2)]);
     }
 
     #[test]
@@ -240,14 +244,14 @@ mod tests {
             candidate(0, "b", 1, 12, 3, false),
         ];
         let plan = plan_lod_admission(&mut candidates, 12);
-        assert_eq!(plan.admitted, vec![("a".into(), 1)]);
+        assert_eq!(plan.admitted, vec![("a".into(), None, 1)]);
         assert_eq!(plan.remaining, 0);
-        assert_eq!(plan.pending, vec![("b".into(), 1)]);
+        assert_eq!(plan.pending, vec![("b".into(), None, 1)]);
 
         let mut candidates = vec![candidate(0, "a", 1, 1, 1, false)];
         let plan = plan_lod_admission(&mut candidates, 0);
         assert!(plan.admitted.is_empty());
-        assert_eq!(plan.pending, vec![("a".into(), 1)]);
+        assert_eq!(plan.pending, vec![("a".into(), None, 1)]);
         assert_eq!(plan.remaining, 0);
     }
 }

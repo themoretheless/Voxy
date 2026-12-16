@@ -17,6 +17,7 @@
 //! | [`anchored_watermark_and_nonce_state_reject_rollback_deletion_and_torn_pairs`] | parent | primary-only rollback, companion/primary deletion, torn pair, whole-pair reset limit |
 //! | [`full_pair_rollback_replays_older_watermark_and_nonce_blocks`] | parent | documented full-pair rollback inherent limit: replay of older nonce/block |
 //! | [`unlocked_watermark_and_nonce_readers_retry_torn_pairs_and_fail_closed`] | writer + reader threads | bounded transient torn-pair retries, monotonic reads, persistent mismatch fail-closed |
+//! | [`identity_authorization_and_revocation_across_processes`] | 4 concurrent children + sequential children + parent | per-identity nonce blocks across processes, capability denial, revocation and downgrade hot reload |
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
@@ -26,9 +27,11 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use voxy_scene::{
-    AuthenticatedPredictionClient, ComponentRegistry, PersistentClientEpoch, PersistentWatermark,
-    PredictionUpdate, ReplicationKey, SceneDocument, ServerNonceBlock, ServerNonceCounter,
-    SnapshotUpdate, TickSnapshot, WatermarkFileError, state_anchor_path,
+    AuthenticatedPredictionClient, ComponentRegistry, IdentityAuthority, IdentityCommand,
+    IdentityRequest, PersistentClientEpoch, PersistentWatermark, PredictionUpdate, ReplicationKey,
+    SceneDocument, ServerNonceBlock, ServerNonceCounter, SnapshotBaseline, SnapshotUpdate,
+    TickSnapshot, WatermarkFileError, encode_baseline_body, encode_identity_request,
+    state_anchor_path,
 };
 
 const MAX_BYTES: usize = 256 * 1024;
@@ -38,6 +41,10 @@ const ENV_MODE: &str = "VOXY_AUTH_CHILD_MODE";
 const ENV_KEY_SEED: &str = "VOXY_AUTH_CHILD_KEY_SEED";
 const ENV_NONCE_PATH: &str = "VOXY_AUTH_CHILD_NONCE_PATH";
 const ENV_EPOCH_PATH: &str = "VOXY_AUTH_CHILD_EPOCH_PATH";
+const ENV_IDENTITY_CONFIG: &str = "VOXY_AUTH_CHILD_IDENTITY_CONFIG";
+const ENV_IDENTITY_NAME: &str = "VOXY_AUTH_CHILD_IDENTITY_NAME";
+const ENV_IDENTITY_COMMAND: &str = "VOXY_AUTH_CHILD_IDENTITY_COMMAND";
+const ENV_IDENTITY_SESSION: &str = "VOXY_AUTH_CHILD_IDENTITY_SESSION";
 const ENV_WATERMARK_PATH: &str = "VOXY_AUTH_CHILD_WATERMARK_PATH";
 const ENV_WALL_SEED: &str = "VOXY_AUTH_CHILD_WALL_SEED";
 const ENV_BLOCK_SIZE: &str = "VOXY_AUTH_CHILD_BLOCK_SIZE";
@@ -126,6 +133,44 @@ fn child_epoch() {
     ]);
 }
 
+fn child_identity() {
+    let config = PathBuf::from(require_env(ENV_IDENTITY_CONFIG));
+    let identity = require_env(ENV_IDENTITY_NAME);
+    let command = match require_env(ENV_IDENTITY_COMMAND).as_str() {
+        "watch" => IdentityCommand::Snapshot,
+        "save" => IdentityCommand::Save,
+        "send" => IdentityCommand::SequencedInput,
+        "applied" => IdentityCommand::Applied,
+        other => panic!("unknown child identity command {other}"),
+    };
+    let session = require_u64_env(ENV_IDENTITY_SESSION);
+    let key = key_from_seed(require_key_seed());
+    let authority = IdentityAuthority::new(&config, 1).expect("child identity authority");
+    let body = match command {
+        IdentityCommand::Snapshot => encode_baseline_body(SnapshotBaseline::Full).unwrap(),
+        IdentityCommand::SequencedInput => vec![0, 0, 0, 0, 0, 0, 0, 1, 0],
+        _ => Vec::new(),
+    };
+    let request = encode_identity_request(&key, command, &identity, session, 1, &body)
+        .and_then(|bytes| IdentityRequest::read_frame(&mut bytes.as_slice(), 1024 * 1024))
+        .expect("child identity request");
+    let mut fields = vec![("identity", identity), ("session", session.to_string())];
+    match authority.authorize(command, &request, None) {
+        Ok(authorized) => {
+            fields.push(("allowed", "1".to_string()));
+            fields.push(("role", authorized.role().to_string()));
+            fields.push(("nonce", authorized.nonce().to_string()));
+            fields.push(("epoch", authorized.epoch().to_string()));
+        }
+        Err(error) => {
+            fields.push(("allowed", "0".to_string()));
+            fields.push(("reason", error.reason().to_string()));
+            fields.push(("error", error.to_string()));
+        }
+    }
+    child_print(&fields);
+}
+
 fn child_print(fields: &[(&str, String)]) {
     let rendered: Vec<String> = fields
         .iter()
@@ -151,6 +196,7 @@ fn auth_multiprocess_child_worker() {
         "prediction_initial" => child_prediction_initial(),
         "prediction_replay" => child_prediction_replay(),
         "epoch" => child_epoch(),
+        "identity" => child_identity(),
         other => panic!("unknown multiprocess child mode {other}"),
     }
 }
@@ -1217,5 +1263,214 @@ fn unlocked_watermark_and_nonce_readers_retry_torn_pairs_and_fail_closed() {
             .unwrap()
             .map(|block| block.base),
         Some(final_block.base)
+    );
+}
+
+fn write_identity_artifact(path: &Path, seed: u8) {
+    std::fs::write(path, format!("{seed:02x}").repeat(32)).expect("write identity key");
+}
+
+fn write_identity_config(path: &Path, alice_role: &str, bob_revoked: bool) {
+    let roles = serde_json::json!({
+        "controller": ["watch", "save", "send", "applied", "checkpoint", "character", "prediction", "input"],
+        "spectator": ["watch", "applied"],
+        "observer": ["watch"],
+    });
+    let revoked = if bob_revoked {
+        serde_json::json!(["bob"])
+    } else {
+        serde_json::json!([])
+    };
+    let config = serde_json::json!({
+        "version": 1,
+        "roles": roles,
+        "revoked": revoked,
+        "identities": [
+            {"name": "alice", "role": alice_role, "key_file": "alice.key"},
+            {"name": "bob", "role": "spectator", "key_file": "bob.key"},
+        ],
+    });
+    let temporary = path.with_extension("tmp");
+    std::fs::write(
+        &temporary,
+        serde_json::to_vec_pretty(&config).expect("config JSON"),
+    )
+    .expect("write identity config temp");
+    std::fs::rename(&temporary, path).expect("rename identity config");
+}
+
+fn identity_child_request(
+    config: &Path,
+    identity: &str,
+    seed: u8,
+    command: &str,
+    session: u64,
+) -> Vec<BTreeMap<String, String>> {
+    run_child_request(&ChildRequest {
+        mode: "identity",
+        envs: vec![
+            (ENV_IDENTITY_CONFIG, config.to_string_lossy().into_owned()),
+            (ENV_IDENTITY_NAME, identity.to_string()),
+            (ENV_KEY_SEED, seed.to_string()),
+            (ENV_IDENTITY_COMMAND, command.to_string()),
+            (ENV_IDENTITY_SESSION, session.to_string()),
+        ],
+    })
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one multi-process identity matrix covers concurrent nonce blocks, capability denial, revocation and downgrade reload"
+)]
+fn identity_authorization_and_revocation_across_processes() {
+    let dir = TempDir::new("identity");
+    let config = dir.path().join("identities.json");
+    let alice_key_path = dir.path().join("alice.key");
+    let bob_key_path = dir.path().join("bob.key");
+    write_identity_artifact(&alice_key_path, 0xa1);
+    write_identity_artifact(&bob_key_path, 0xb2);
+    write_identity_config(&config, "controller", false);
+
+    // Concurrent processes authorize through separate authorities sharing the
+    // per-identity nonce files; capability denial never consumes a reply nonce.
+    let requests = vec![
+        ChildRequest {
+            mode: "identity",
+            envs: vec![
+                (ENV_IDENTITY_CONFIG, config.to_string_lossy().into_owned()),
+                (ENV_IDENTITY_NAME, "alice".into()),
+                (ENV_KEY_SEED, "161".into()),
+                (ENV_IDENTITY_COMMAND, "watch".into()),
+                (ENV_IDENTITY_SESSION, "1001".into()),
+            ],
+        },
+        ChildRequest {
+            mode: "identity",
+            envs: vec![
+                (ENV_IDENTITY_CONFIG, config.to_string_lossy().into_owned()),
+                (ENV_IDENTITY_NAME, "alice".into()),
+                (ENV_KEY_SEED, "161".into()),
+                (ENV_IDENTITY_COMMAND, "watch".into()),
+                (ENV_IDENTITY_SESSION, "1002".into()),
+            ],
+        },
+        ChildRequest {
+            mode: "identity",
+            envs: vec![
+                (ENV_IDENTITY_CONFIG, config.to_string_lossy().into_owned()),
+                (ENV_IDENTITY_NAME, "bob".into()),
+                (ENV_KEY_SEED, "178".into()),
+                (ENV_IDENTITY_COMMAND, "save".into()),
+                (ENV_IDENTITY_SESSION, "1003".into()),
+            ],
+        },
+        ChildRequest {
+            mode: "identity",
+            envs: vec![
+                (ENV_IDENTITY_CONFIG, config.to_string_lossy().into_owned()),
+                (ENV_IDENTITY_NAME, "bob".into()),
+                (ENV_KEY_SEED, "178".into()),
+                (ENV_IDENTITY_COMMAND, "watch".into()),
+                (ENV_IDENTITY_SESSION, "1004".into()),
+            ],
+        },
+    ];
+    let results = run_concurrent(requests);
+    let mut alice_nonces = Vec::new();
+    for (index, records) in results.iter().enumerate() {
+        let record = &records[0];
+        match index {
+            0 | 1 => {
+                assert_eq!(
+                    record.get("allowed").map(String::as_str),
+                    Some("1"),
+                    "{record:?}"
+                );
+                assert_eq!(record.get("role").map(String::as_str), Some("controller"));
+                alice_nonces.push(parse_u64(record, "nonce"));
+            }
+            2 => {
+                assert_eq!(
+                    record.get("allowed").map(String::as_str),
+                    Some("0"),
+                    "{record:?}"
+                );
+                assert_eq!(
+                    record.get("reason").map(String::as_str),
+                    Some("capability_denied")
+                );
+            }
+            _ => {
+                assert_eq!(
+                    record.get("allowed").map(String::as_str),
+                    Some("1"),
+                    "{record:?}"
+                );
+                assert_eq!(record.get("role").map(String::as_str), Some("spectator"));
+            }
+        }
+    }
+    assert_eq!(alice_nonces.len(), 2);
+    // Parent continuation reserves a disjoint block after all concurrent
+    // child reservations, so its nonce is strictly above every child nonce.
+    let parent_authority = IdentityAuthority::new(&config, 1).expect("parent identity authority");
+    let parent_key = key_from_seed(0xa1);
+    let parent_request = encode_identity_request(
+        &parent_key,
+        IdentityCommand::Snapshot,
+        "alice",
+        2000,
+        1,
+        &encode_baseline_body(SnapshotBaseline::Full).unwrap(),
+    )
+    .and_then(|bytes| IdentityRequest::read_frame(&mut bytes.as_slice(), 1024 * 1024))
+    .expect("parent identity request");
+    let authorized = parent_authority
+        .authorize(IdentityCommand::Snapshot, &parent_request, None)
+        .expect("parent identity authorize");
+    for child_nonce in &alice_nonces {
+        assert!(
+            authorized.nonce() > *child_nonce,
+            "parent nonce {} must follow child nonce {child_nonce}",
+            authorized.nonce()
+        );
+    }
+    assert!(alice_key_path.exists() && bob_key_path.exists());
+    assert!(config.with_extension("json.audit.json").exists());
+
+    // Hot reload revocation across processes: bob's new process sees revoked.
+    write_identity_config(&config, "controller", true);
+    let revoked = identity_child_request(&config, "bob", 0xb2, "watch", 1005);
+    assert_eq!(revoked[0].get("allowed").map(String::as_str), Some("0"));
+    assert_eq!(
+        revoked[0].get("reason").map(String::as_str),
+        Some("revoked_identity")
+    );
+    let alice_after_revoke = identity_child_request(&config, "alice", 0xa1, "watch", 1006);
+    assert_eq!(
+        alice_after_revoke[0].get("allowed").map(String::as_str),
+        Some("1")
+    );
+
+    // Role downgrade hot reload across processes: alice can watch but not save.
+    write_identity_config(&config, "observer", false);
+    let downgraded_save = identity_child_request(&config, "alice", 0xa1, "save", 1007);
+    assert_eq!(
+        downgraded_save[0].get("allowed").map(String::as_str),
+        Some("0")
+    );
+    assert_eq!(
+        downgraded_save[0].get("reason").map(String::as_str),
+        Some("capability_denied")
+    );
+    let downgraded_watch = identity_child_request(&config, "alice", 0xa1, "watch", 1008);
+    assert_eq!(
+        downgraded_watch[0].get("allowed").map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(
+        downgraded_watch[0].get("role").map(String::as_str),
+        Some("observer")
     );
 }

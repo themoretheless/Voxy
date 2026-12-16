@@ -49,13 +49,17 @@
 //!   near window.
 //!
 //! Lighting/translucency policy is documented at the renderer: far meshes preserve the
-//! opaque/cutout/translucent layers and materials of the coarse volume, while lighting is
-//! approximated (sun + sky ambient with coarse AO) instead of sampling per-voxel light.
+//! opaque/cutout/translucent layers and materials of the coarse volume. Round 27 adds a
+//! coarse per-quad light field (`macro_light.rs`): sky/block light transported from derived
+//! chunk `LightVolume` nibbles where available (else column-top openness + emissive splat)
+//! and a bounded coarse macro horizon/occupancy sun-shadow march; no per-voxel rays or
+//! per-voxel light volume are sampled.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use voxy_core::{CHUNK_EDGE, CancelToken, ChunkPos};
+use voxy_lighting::LightVolume;
 use voxy_mesher::{ChunkMesh, HALO_OFFSETS, MacroMeshingInput, MeshError, build_macro_mesh};
 use voxy_world::{
     BlockBounds, ChunkData, GenerationError, MACRO_MASK_WORDS, MACRO_SKIRT_DEPTH, MAX_MACRO_LOD,
@@ -66,12 +70,14 @@ use voxy_world::{
 use crate::BootstrapTerrainSource;
 
 mod cache;
+mod macro_light;
 use cache::{
     ChunkIdentity, MacroCacheKey, MacroVolumeKey, cache_context_fingerprint,
     collect_chunk_identities, config_fingerprint, macro_content_hash, macro_mask_hash,
     volume_source_key,
 };
 pub use cache::{FarLodCache, FarLodCacheStats};
+pub use macro_light::FarQuadLight;
 
 /// Largest supported far-layer radius in macro chunks.
 pub const MAX_FAR_LOD_RADIUS: i32 = 4;
@@ -330,6 +336,10 @@ impl FarLodBudgetUsage {
 pub struct FarLodMacro {
     pub pos: MacroChunkPos,
     pub mesh: ChunkMesh,
+    /// One coarse `(sky, block, sun)` light sample per mesh quad (opaque, cutout,
+    /// translucent order). Empty for manual/legacy macros: the renderer then sends the
+    /// no-light sentinel and the shader keeps its exact pre-round-27 formulas.
+    pub quad_light: Vec<FarQuadLight>,
 }
 
 /// Observable far-window counters for metrics and tests.
@@ -366,6 +376,14 @@ pub struct FarLodMetrics {
     pub cache_volume_entries: usize,
     /// Bytes resident in the cross-window raw macro volume cache after this build.
     pub cache_volume_bytes: usize,
+    /// Far quads carrying a coarse light sample (`quad_light.len()`).
+    pub light_quads: usize,
+    /// Far quads occluded in the bounded coarse sun/horizon march.
+    pub sun_occluded_quads: usize,
+    /// Far quads with non-zero coarse warm block light.
+    pub block_lit_quads: usize,
+    /// Far quads whose coarse sky sample is open (>=200/255), including transported light.
+    pub sky_open_quads: usize,
 }
 
 /// Immutable output of one far-LOD window build.
@@ -394,6 +412,10 @@ impl FarLodWindow {
             mix(macro_chunk.pos.x as u64);
             mix(macro_chunk.pos.y as u64);
             mix(macro_chunk.pos.z as u64);
+            mix(macro_chunk.quad_light.len() as u64);
+            for light in &macro_chunk.quad_light {
+                mix(u64::from(light.encode()));
+            }
             for layer in [
                 &macro_chunk.mesh.opaque,
                 &macro_chunk.mesh.cutout,
@@ -902,6 +924,13 @@ pub fn refresh_far_lod_after_edits(
 ///
 /// # Errors
 /// Returns configuration, budget, cancellation, generation or meshing failures.
+/// Layered [`refresh_far_lod_after_edits`] (no transported chunk light; legacy wrapper).
+///
+/// Use [`refresh_far_lod_after_edits_layered_lit`] to transport derived chunk light into
+/// the coarse macro light field.
+///
+/// # Errors
+/// Returns configuration, budget, cancellation, generation or meshing failures.
 #[expect(
     clippy::too_many_arguments,
     reason = "layered refresh carries source, world, placement, near layers, cache, config and cancellation"
@@ -916,7 +945,8 @@ pub fn refresh_far_lod_after_edits_layered(
     cache: &mut FarLodCache,
     cancel: &CancelToken,
 ) -> Result<FarLodWindow, FarLodError> {
-    build_far_lod_window_with_cache_layered(
+    let lights = BTreeMap::new();
+    refresh_far_lod_after_edits_layered_lit(
         source,
         world,
         center,
@@ -924,6 +954,35 @@ pub fn refresh_far_lod_after_edits_layered(
         near_layers,
         config,
         cache,
+        &lights,
+        cancel,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "layered refresh carries source, world, placement, near layers, cache, config and cancellation"
+)]
+pub fn refresh_far_lod_after_edits_layered_lit(
+    source: &BootstrapTerrainSource,
+    world: &World,
+    center: ChunkPos,
+    near_radius: i32,
+    near_layers: i32,
+    config: &FarLodConfig,
+    cache: &mut FarLodCache,
+    chunk_lights: &BTreeMap<ChunkPos, LightVolume>,
+    cancel: &CancelToken,
+) -> Result<FarLodWindow, FarLodError> {
+    build_far_lod_window_with_cache_layered_lit(
+        source,
+        world,
+        center,
+        near_radius,
+        near_layers,
+        config,
+        cache,
+        chunk_lights,
         cancel,
     )
 }
@@ -938,9 +997,16 @@ pub fn refresh_far_lod_after_edits_layered(
 ///
 /// # Errors
 /// Returns configuration, budget, cancellation, generation or meshing failures.
+/// Layered cached build without transported chunk light (legacy wrapper).
+///
+/// Use [`build_far_lod_window_with_cache_layered_lit`] to pass derived near-window chunk
+/// light into the coarse macro field.
+///
+/// # Errors
+/// Returns configuration, budget, cancellation, generation or meshing failures.
 #[expect(
     clippy::too_many_arguments,
-    reason = "layered build carries source, world, placement, cache, config and cancellation"
+    reason = "layered build carries source, world, placement, near layers, cache, config and cancellation"
 )]
 pub fn build_far_lod_window_with_cache_layered(
     source: &BootstrapTerrainSource,
@@ -950,6 +1016,35 @@ pub fn build_far_lod_window_with_cache_layered(
     near_layers: i32,
     config: &FarLodConfig,
     cache: &mut FarLodCache,
+    cancel: &CancelToken,
+) -> Result<FarLodWindow, FarLodError> {
+    let lights = BTreeMap::new();
+    build_far_lod_window_with_cache_layered_lit(
+        source,
+        world,
+        center,
+        near_radius,
+        near_layers,
+        config,
+        cache,
+        &lights,
+        cancel,
+    )
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "layered build carries source, world, placement, cache, config and cancellation"
+)]
+pub fn build_far_lod_window_with_cache_layered_lit(
+    source: &BootstrapTerrainSource,
+    world: &World,
+    center: ChunkPos,
+    near_radius: i32,
+    near_layers: i32,
+    config: &FarLodConfig,
+    cache: &mut FarLodCache,
+    chunk_lights: &BTreeMap<ChunkPos, LightVolume>,
     cancel: &CancelToken,
 ) -> Result<FarLodWindow, FarLodError> {
     if cancel.is_cancelled() {
@@ -982,8 +1077,16 @@ pub fn build_far_lod_window_with_cache_layered(
         &mut metrics,
         cancel,
     )?;
-    let mut window =
-        build_window_meshes(world, config, volumes, metrics, cache, config_hash, cancel)?;
+    let mut window = build_window_meshes(
+        world,
+        config,
+        volumes,
+        metrics,
+        cache,
+        config_hash,
+        chunk_lights,
+        cancel,
+    )?;
     let stats = cache.stats();
     window.metrics.cache_hits =
         usize::try_from(stats.hits.saturating_sub(stats_before.hits)).unwrap_or(usize::MAX);
@@ -1139,6 +1242,10 @@ fn accumulate_mesh_metrics(metrics: &mut FarLodMetrics, mesh: &ChunkMesh) {
     metrics.macro_chunks += 1;
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mesh build carries world, config, volumes, metrics, cache, config hash, light map and cancellation"
+)]
 fn build_window_meshes(
     world: &World,
     config: &FarLodConfig,
@@ -1146,9 +1253,16 @@ fn build_window_meshes(
     mut metrics: FarLodMetrics,
     cache: &mut FarLodCache,
     config_hash: u64,
+    chunk_lights: &BTreeMap<ChunkPos, LightVolume>,
     cancel: &CancelToken,
 ) -> Result<FarLodWindow, FarLodError> {
     let registry = world.registry();
+    let volume_cells: BTreeMap<MacroChunkPos, &MacroCells> = volumes
+        .iter()
+        .map(|(&pos, volume)| (pos, &volume.cells))
+        .collect();
+    let light_sampler = macro_light::MacroLightSampler::new(&volume_cells, chunk_lights, registry);
+    let mut light_metrics = macro_light::FarLightMetrics::default();
     let hashes: BTreeMap<MacroChunkPos, u64> = volumes
         .iter()
         .map(|(&pos, volume)| (pos, macro_content_hash(&volume.cells)))
@@ -1176,7 +1290,13 @@ fn build_window_meshes(
         };
         if let Some(mesh) = cache.lookup(pos, &key) {
             accumulate_mesh_metrics(&mut metrics, &mesh);
-            chunks.push(FarLodMacro { pos, mesh });
+            let quad_light = light_sampler.quad_lights(pos, &mesh);
+            macro_light::accumulate_light_metrics(&mut light_metrics, &quad_light);
+            chunks.push(FarLodMacro {
+                pos,
+                mesh,
+                quad_light,
+            });
             continue;
         }
         let input = MacroMeshingInput {
@@ -1197,8 +1317,18 @@ fn build_window_meshes(
         }
         cache.insert(pos, key, mesh.clone());
         accumulate_mesh_metrics(&mut metrics, &mesh);
-        chunks.push(FarLodMacro { pos, mesh });
+        let quad_light = light_sampler.quad_lights(pos, &mesh);
+        macro_light::accumulate_light_metrics(&mut light_metrics, &quad_light);
+        chunks.push(FarLodMacro {
+            pos,
+            mesh,
+            quad_light,
+        });
     }
+    metrics.light_quads = light_metrics.quads;
+    metrics.sun_occluded_quads = light_metrics.sun_occluded;
+    metrics.block_lit_quads = light_metrics.block_lit;
+    metrics.sky_open_quads = light_metrics.sky_open;
     Ok(FarLodWindow {
         config: config.clone(),
         chunks,
@@ -2410,6 +2540,7 @@ mod tests {
                 chunks: vec![FarLodMacro {
                     pos: macro_zero.pos,
                     mesh: macro_zero.mesh.clone(),
+                    quad_light: Vec::new(),
                 }],
                 metrics: FarLodMetrics::default(),
             },
@@ -2714,6 +2845,68 @@ mod tests {
         assert!(
             top_planes.contains(&72),
             "far layer should expose terrain above 64 outside the near cutout: {top_planes:?}"
+        );
+    }
+    #[test]
+    fn macro_light_transport_metrics_and_build_cost() {
+        use std::time::Instant;
+        let (scene, source) = flat_scene();
+        let config = FarLodConfig::default_hierarchical();
+        let cancel = CancelToken::new();
+        let lights: BTreeMap<_, _> = scene
+            .chunks
+            .iter()
+            .map(|chunk| (chunk.pos, chunk.light.clone()))
+            .collect();
+        let mut cache = FarLodCache::default();
+        let started = Instant::now();
+        let lit = build_far_lod_window_with_cache_layered_lit(
+            &source,
+            &scene.world,
+            scene.anchor,
+            0,
+            2,
+            &config,
+            &mut cache,
+            &lights,
+            &cancel,
+        )
+        .unwrap();
+        let lit_ms = started.elapsed().as_secs_f64() * 1000.0;
+        let mut plain_cache = FarLodCache::default();
+        let empty = BTreeMap::new();
+        let started = Instant::now();
+        let plain = build_far_lod_window_with_cache_layered_lit(
+            &source,
+            &scene.world,
+            scene.anchor,
+            0,
+            2,
+            &config,
+            &mut plain_cache,
+            &empty,
+            &cancel,
+        )
+        .unwrap();
+        let plain_ms = started.elapsed().as_secs_f64() * 1000.0;
+        assert_eq!(lit.metrics.light_quads, lit.metrics.quads);
+        assert_eq!(plain.metrics.light_quads, plain.metrics.quads);
+        for chunk in &lit.chunks {
+            assert_eq!(chunk.quad_light.len(), chunk.mesh.quad_count());
+        }
+        assert!(
+            lit.fingerprint() != plain.fingerprint(),
+            "transported chunk lights must change coarse far light samples"
+        );
+        assert!(lit.metrics.sun_occluded_quads <= lit.metrics.quads);
+        println!(
+            "far macro light build: macros={} quads={} light_quads={} sun_occluded={} block_lit={} sky_open={} transport_changed=true lit_ms={lit_ms:.2} plain_ms={plain_ms:.2}",
+            lit.metrics.macro_chunks,
+            lit.metrics.quads,
+            lit.metrics.light_quads,
+            lit.metrics.sun_occluded_quads,
+            lit.metrics.block_lit_quads,
+            lit.metrics.sky_open_quads,
         );
     }
 }

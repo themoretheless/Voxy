@@ -300,6 +300,57 @@ identity-derived (или явной) session и актуальным epoch. Remo
 `persist_client_epoch` (у `AuthenticatedPredictionClient` epoch персистится
 автоматически). Unkeyed scoped-кадры не аутентифицированы.
 
+### Идентичности, роли и отзыв доступа (`--identities`)
+
+Режим именованных клиентских идентичностей включается опционально
+`--identities FILE`/`VOXY_SERVER_IDENTITIES`; без него прежнее поведение
+legacy/scoped и TLS-ролей не меняется. Конфигурация — строгий JSON версии 1:
+`roles` (имя роли → набор возможностей `watch`, `save`, `send`, `applied`,
+`checkpoint`, `character`, `prediction`, `input`), `identities` (`name`, `role`,
+`key_file` относительно каталога конфигурации, опциональный
+`cert_fingerprint` — BLAKE3-256 hex от DER leaf-сертификата, `enabled`) и
+опциональный `revoked` список. Ошибки JSON/ролей/возможностей/путей/ключей,
+дубли имён/ключей/сертификатов и недоступные nonce-файлы останавливают запуск до
+READY. Каждая идентичность использует собственный ключ; TLS-сертификат может
+дополнительно привязываться по отпечатку (TLS-список доверенных сертификатов
+по-прежнему читается при старте, новый сертификат требует перезапуска).
+
+Клиент выбирает идентичность `--identity NAME --identity-key FILE` (или
+`VOXY_CLIENT_IDENTITY`/`VOXY_CLIENT_IDENTITY_KEY`, ключ по умолчанию
+`CLIENT_DIRECTORY/<name>.key`); TLS-сертификат берётся из каталога клиента.
+Запросы идут версионированным `VXID\x01` (семейство команды, имя идентичности,
+session, epoch, тело и keyed BLAKE3-тег); ответы — `VXIR\x01` (имя, роль,
+generation, nonce, вложенный unkeyed scoped-ответ и тег), ошибки авторизации —
+`VXIE\x01` с понятным текстом. Тег ответа и nonce привязаны к ключу
+идентичности; per-identity nonce high-water хранится в
+`<config>.<identity>.<key_fp>.nonce` с anchor companion, а клиентские
+`identity.<name>.watermark`/`identity.<name>.epoch` — anchored/locked. Политика
+проверяется до изменения очереди ввода, захвата checkpoint, слота/watermark и
+вывода; unauthorized запросы отклоняются с `lacks capability`/`revoked`/
+`unknown identity`/`fingerprint mismatch`/`request authentication failed`.
+Аудит-счётчики (allowed/denied по командам/идентичностям/причинам, reloads,
+sessions) пишутся в `<config>.audit.json` и доступны через
+`IdentityAuthority::audit`.
+
+Hot reload определяется по содержимому файла на каждом запросе: валидное
+изменение увеличивает identity-epoch и инвалидирует сессии изменённых,
+пониженных/повышенных или отозванных идентичностей (старые session id
+отклоняются, reconnect требует новой session; неизменённые идентичности
+сохраняют сессии). Отзыв (`enabled:false`/`revoked`) отклоняет и старые, и новые
+сессии; после снятия отзыва старая сессия остаётся инвалидированной, нужна
+новая. Повреждённый конфиг при reload переводит режим в fail-closed: все
+identity-запросы отклоняются с `config reload failed`, прежняя политика
+сохраняется внутри и восстанавливается после исправления файла. Remote-команды
+`watch`/`send`/`applied`/`save` поддерживают identity-режим; отдельной
+CLI-команды `character`/`prediction`/`checkpoint`/`input` нет — они доступны по
+identity-wire (и покрыты тестами). Старые primary-only state-файлы и полный
+откат пары остаются ограничениями, описанными выше. Идентичность обязана иметь
+`key_file` (per-identity ключ); `cert_fingerprint` — дополнительный фактор, а
+cert-only/subject-идентичности не поддерживаются. Реестр сессий и tombstone
+инвалидированных session id живут в памяти процесса сервера (после рестарта
+политика/отзыв из конфигурации сохраняются, но история конкретных session id
+сбрасывается); TLS-список сертификатов читается при старте.
+
 Номер команды начинается с единицы при запуске сервера. `accepted` подтверждает
 постановку в очередь. Дождитесь того же номера и тика применения в `applied`.
 При обрыве повторите последнюю команду с тем же номером и действием. Сервер

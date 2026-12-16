@@ -146,11 +146,18 @@ reflection approximation** with Lagarde specular occlusion, IES tactical flashli
 (hotspot/spill/ring + GGX/clearcoat) and the 8-step Henyey-Greenstein **volumetric dust
 cone**, plus overcast aerial-perspective fog (`1.18,1.28,1.44`).
 
+**Round-27 coarse lighting:** each far macro quad carries a coarse `(sky, block, sun)`
+light sample (`FarQuadLight`, packed into a `macro_light` vertex word). Sky/block light is
+transported from derived chunk `LightVolume` nibbles when available, with coarse
+occupancy/emissive fallback; `sun` is a bounded 16-step macro horizon/occupancy march along
+the near sun direction (no per-voxel rays). Shader applies the near sky/block/sun formulas;
+`macro_light = 0` keeps the exact legacy formulas.
+
 Deliberate far omissions (documented at the shader top and in `FAR_LOD_PHOTOREAL_POLICY`):
-no per-voxel light field (sky exposure is approximated from coarse macro AO rather than a
-3D light volume), no ray-marched voxel sun shadow or puddle wall ray-march occlusion, no
-warm block light, and no skin/hair/eye coat paths (far macros are terrain). Those remain
-near-only features. The near photoreal path is unchanged.
+no per-voxel trilinear/bent-normal light field, no ray-marched voxel/puddle-wall sun shadow
+(coarse horizon march instead), no sub-cell/thin-overhang shadowing, and no skin/hair/eye
+coat paths (far macros are terrain). Those remain near-only features. The near photoreal
+path is unchanged.
 
 GPU evidence (Metal offscreen, HDR Rgba16Float target, far-only / near-only / both):
 
@@ -193,33 +200,30 @@ Measured output (2026-12-16):
 ## Verification
 
 - `cargo test --locked -p voxy_world -p voxy_mesher -p voxy_runtime -p voxy_render --lib`
-  → world 39, mesher 19, runtime 60, render 417 passed / 76 ignored.
-- `cargo test --locked -p voxy_app --bin voxy_app` → **68 passed / 3 ignored** (includes
-  worker near prepack/refresh-policy, near-upload batch plan and reduced-vegetation tests);
-  `-p voxy_shell --lib` → 33 passed; runtime 60; render **418** passed / 76 ignored (Metal
-  bodycam quality/scale test moved to its own module; includes near-LOD, high/balanced/
-  performance visual matrix and near-shader offscreen cost, plus packed near-update test).
-  Tool tests **23** OK; fmt/diff/depgraph clean. `voxy_app`/`voxy_render`/`voxy_shell`/
-  `voxy_runtime` clippy clean and final workspace clippy clean (intermediate snapshots hit
-  concurrent external audio WIP that later landed); earlier notes about `terrain_window`
-  field order/editor/physics were historical (fixed/landed).
+  → world 39, mesher 19, runtime **63** (round-27 light tests +3), render **418** passed /
+  76 ignored.
+- `cargo test --locked -p voxy_app --bin voxy_app` → **68 passed / 3 ignored** (far light
+  build/pack metrics included in prepack test); `-p voxy_shell --lib` → 33 passed; tool
+  tests **23** OK. `metal_offscreen_bodycam_photoreal_pass_draws_far_and_near_occludes_handoff`
+  passes: adds old-vs-new coarse far-light capture (64×64 + 1920×1080), legacy no-light
+  pixel-equality assertion and offscreen far GPU cost (median of 3 alternating rounds).
 - `cargo test --locked -p voxy_render --lib metal_offscreen_draws_far_and_near_to_far_handoff`
   and `metal_offscreen_bodycam_photoreal_pass_draws_far_and_near_occludes_handoff` → ok
   (both run 64x64 and 1920x1080).
-- `cargo clippy --locked -p voxy_app -p voxy_render -p voxy_shell -p voxy_runtime --lib
-  --tests -- -D warnings` → clean; final workspace clippy → clean at the task-159 snapshot.
-- `cargo test --locked -p voxy_depgraph --offline` → all module-tree and production
-  line-budget checks pass for this task's files (`app_tick.rs` far-edit code was moved to
-  `app_tick/far_edit.rs`; `far_lod.rs` + `far_lod/cache.rs` both under 1500 production
-  lines). `crates/voxy_gameplay/src/physics_3d.rs` is now 1001 lines (split into
-  `physics_3d/*` submodules) and depgraph passes cleanly — the earlier 1600-line
-  oversized note is obsolete.
-- rustfmt check (`cargo fmt --all -- --check`) → clean; `git diff --check` → 0;
-  `python3 -m unittest tools/test_qualify_window_stress.py` → **22** tests OK (adds
-  `--window-monitor` refresh/name fallback rejection, mixed-display summary refusal and
-  MIXED README warning, `far_refresh.prepacked` extraction, scaled photoreal arms).
-  **depgraph** clean (all production files <1500 lines; `main.rs` 1498 total,
-  `far_lod.rs` 1496). Evidence binaries: `e1d29a45…` / `3a264b25…` / `3d9c1a86…`
+- Round-27 workspace gates were blocked by concurrent external WIP at the final snapshot:
+  `voxy_audio/src/checkpoint.rs` and `voxy_scene`/`voxy_model` clippy/build errors,
+  `voxy_editor`/`voxy_model`/`voxy_web` rustfmt diffs, and depgraph over-budget external
+  files (`voxy_audio/src/lib.rs` 1550, `voxy_editor/src/app/viewport.rs` 1600,
+  `voxy_gameplay/src/audio_scene.rs` 1700). Round-27 clippy findings in our files were
+  fixed; `cargo fmt --all -- --check` is blocked only by those external files; our touched
+  files are rustfmt-clean and `git diff --check` is 0.
+- `cargo test --locked -p voxy_depgraph --offline` → module-tree tests pass; the line-budget
+  test fails only on the three external files above; no round-27 file is listed (new
+  `far_lod/macro_light.rs` is small; `far_lod.rs` stays within its recorded ceiling).
+  Runtime/render/app/shell/world/tool tests pass as listed above.
+- Rustfmt on round-27 files → clean; `git diff --check` → 0;
+  `python3 -m unittest tools/test_qualify_window_stress.py` → **23** tests OK.
+  Evidence binaries: `e1d29a45…` / `3a264b25…` / `3d9c1a86…`
   (round 21/22), `570d1113…` (round 23: built 12:48:43 from baseline `e242cb92` +
   round-23 working-tree changes as of 12:48); final rebuild `c30b10cb…` (13:11:31) also
   includes later physics/gameplay edits (editor edits do not link into `voxy_app`) and
@@ -421,6 +425,50 @@ are documented in [`window-stress.md`](../window-stress.md) with raw artifacts u
   `queue.write_buffer`/state swap/vegetation GPU prepare and counted main-derive fallback
   remain; strict 8.33 ms unproven; scanout unmeasured.
 
+## Round-27: far photoreal coarse block light and bounded sun shadow (offscreen only)
+
+- **Display/evidence state:** M27P6 160 Hz offline all round (built-in 120 Hz + LG 60 Hz);
+  **no windowed runs**; no round-27 160 Hz intervals or in-window upload timings. Base
+  `f801f312`; release binary `a994fd58…` (built 19:15:55, external WIP included, not used
+  for windowed runs); evidence `window-stress/far-photoreal-blocklight/` (`README.md`,
+  `results.json`, `metal-far-light.txt`, `runtime-release-build.txt`, `app-far-light.txt`).
+- **Model:** `FarLodMacro.quad_light: Vec<FarQuadLight>` (sky/block/sun bytes per quad);
+  renderer packs a valid flag into a per-quad `macro_light: u32` word (`FarGpuQuad` 32→36
+  bytes); `macro_light = 0` keeps exact pre-round-27 shader formulas. Sky/block transport:
+  adjacent-air-cell sample of derived chunk `LightVolume` nibbles when the covering source
+  chunk has light (app passes startup scene chunks, terrain existing/background meshes and
+  edit-refresh derived chunks via `build/refresh_far_lod_*_layered_lit`), else coarse
+  column-top sky openness (overhang 0.22) + precomputed emissive-block splat grid (radius 2
+  macro cells). Sun: deterministic 16-step coarse macro horizon/occupancy march along
+  `[0.4214,0.8228,0.3813]` (2-block steps LOD1 / 4-block LOD2; 32/64-block reach); no
+  per-voxel rays. Shader applies near formulas: `sky_exposure=clamp(light.x,0.05,1)`,
+  `sun_visibility=smoothstep(0.34,0.86,sky_exposure)*raw_ao*light.z`,
+  `block_light=pow(light.y,1.45)*vec3(3.35,2.15,1.08)`; palette/puddles/clearcoat/
+  reflection/flashlight/fog unchanged. Cache/cutout/volume logic untouched; light included
+  in fingerprint and `FarLodMetrics` (`light_quads`, `sun_occluded_quads`,
+  `block_lit_quads`, `sky_open_quads`).
+- **Visual old-vs-new (Metal offscreen far+near, representative coarse word sky 0.35 /
+  block 0.71 / sun 0):** 64×64 = 1,224 diff pixels / mean abs HDR delta 0.06016 / PSNR
+  **23.62 dB**; 1920×1080 = 382,554 px / 0.03695 / PSNR **25.76 dB**. Empty light slice and
+  old `try_pack` render byte-identical to the old image at both resolutions (asserted).
+- **Runtime distribution (release flat_scene):** 46 macros / 82,785 quads; light on all
+  quads; `sun_occluded=29,801` (36.0%), `sky_open=58,377` (70.5%), `block_lit=0` (no
+  emissive blocks in flat scene); transport changes fingerprint. Synthetic-lamp unit test
+  gives block light >200/255 at distance 1 and sun 0 with pillar / 255 without.
+- **Timings/bytes:** release far build 177.80 ms lit vs 173.98 ms plain (**+3.82 ms,
+  +2.2%**) for 46 macros/82,785 quads; debug app test 9 macros/3,498 quads build 466.67 ms
+  (debug), pack 0.121 ms/avg; upload 125,928 B = 3,498×36 B. `FarGpuQuad` +4 B/quad:
+  startup profile 20,446 quads → 736,056 B (+81,784 B / +12.5% vs 32-B layout 654,272 B);
+  flat-scene 82,785 quads → 2,980,260 B (+331,140 B). Offscreen far-only GPU cost
+  (1920×1080, 1 quad, 40 iters, median of 3 alternating rounds): legacy 0.860 ms vs lit
+  0.873 ms (**+0.013 ms, +1.5%**; samples in evidence; noisy wall clock, not windowed/GPU
+  timestamp).
+- **Residuals:** no 160 Hz windowed evidence; visual old-vs-new uses a representative
+  coarse sample (runtime distribution measured separately); warm block-light pixels are
+  unit-tested only (flat scene has no emissive blocks); sun shadow is coarse 16-step
+  occupancy (no sub-cell/soft shadow, no bent-normal/trilinear light field, no puddle-wall
+  ray-march); in-window upload/GPU timing unmeasured; large-scene GPU cost unmeasured.
+
 ## Gaps / residuals
 
 - **Bodycam 1920×1080 (round 24/25):** valid 160 Hz evidence is still one pair only
@@ -448,10 +496,11 @@ are documented in [`window-stress.md`](../window-stress.md) with raw artifacts u
   refresh/name fallback and mixed-display summaries; the planned alternating 160 Hz
   far-edit/terrain stall A/B fell back and was discarded. Host load ~9–11; scanout not
   measured.
-- Far photoreal omissions remain deliberate: no per-voxel light field (sky exposure from
-  coarse AO), no ray-marched voxel sun shadow or puddle wall occlusion, no warm block
-  light, and no skin/hair/eye coats; near/far photoreal can therefore still differ
-  slightly at the horizon or under deep macro overhangs.
+- Far photoreal gaps after round 27: no per-voxel trilinear/bent-normal light field, no
+  ray-marched voxel/puddle-wall shadow (16-step coarse macro horizon/occupancy march
+  instead), no sub-cell/thin-overhang shadowing, and no skin/hair/eye coats; warm block
+  light is coarse/emissive-splat based. Near/far can still differ under deep overhangs,
+  thin shadows and at the horizon. No 160 Hz windowed round-27 evidence (M27P6 offline).
 - App far edit refresh runs on a coalesced background worker (`PendingFarRefresh`) and
   only uploads the finished layer on the main loop (a full far-buffer replacement; CPU/cache
   rebuild is incremental). Edits while a refresh runs coalesce into one follow-up; only

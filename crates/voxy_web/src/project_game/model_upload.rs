@@ -185,6 +185,7 @@ fn upload_animated(
         parts,
         animation: Some(Arc::new(model)),
         lod: None,
+        part_lods: BTreeMap::new(),
     })
 }
 
@@ -213,6 +214,7 @@ pub(super) fn empty_part_model() -> ProjectModel {
         parts: Vec::new(),
         animation: None,
         lod: None,
+        part_lods: BTreeMap::new(),
     }
 }
 
@@ -248,6 +250,7 @@ pub(super) fn upload_static_node_part(
         }],
         animation: None,
         lod: None,
+        part_lods: BTreeMap::new(),
     })
 }
 
@@ -319,6 +322,7 @@ pub(super) fn load_model(
                 }],
                 animation: None,
                 lod: None,
+                part_lods: BTreeMap::new(),
             })
         };
     if extension == "obj" {
@@ -387,10 +391,48 @@ pub(super) fn load_model(
             return upload_animated(model, &mut textures, remaining_geometry, skinner);
         }
     };
+    upload_static_gltf_nodes(
+        nodes,
+        &images,
+        sidecar,
+        renderer,
+        device,
+        queue,
+        remaining_geometry,
+    )
+}
+
+/// Groups textured static glTF/GLB nodes into per-node base draws. Used for
+/// whole models with mixed/multiple textures (including multi-material
+/// certified bases, where a single certified mesh cannot carry all textures).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "nodes, images, sidecar, renderer/device/queue and budget are all required"
+)]
+pub(super) fn upload_static_gltf_nodes(
+    nodes: Vec<voxy_model::ImportedNode>,
+    images: &[voxy_render::ImageAsset],
+    sidecar: Option<ModelImportConfig>,
+    renderer: &SceneRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    remaining_geometry: &mut UploadBudget,
+) -> Result<ProjectModel, JsValue> {
+    let upload_static = |mesh: &SceneMesh, remaining: &mut UploadBudget| {
+        let Some(cfg) = sidecar.filter(|cfg| cfg.changes_static_mesh()) else {
+            return upload_geometry(renderer, device, mesh, remaining);
+        };
+        upload_geometry(
+            renderer,
+            device,
+            &cfg.static_mesh(mesh).map_err(error)?,
+            remaining,
+        )
+    };
     let mut worlds: Vec<Mat4> = Vec::with_capacity(nodes.len());
     let mut parts = Vec::new();
     let mut geometry = BTreeMap::new();
-    let mut textures = ProjectTextures::new(renderer, device, queue, &images, sidecar);
+    let mut textures = ProjectTextures::new(renderer, device, queue, images, sidecar);
     for node in nodes {
         let mut local = node.local;
         if let Some(cfg) = sidecar {
@@ -423,6 +465,7 @@ pub(super) fn load_model(
         parts,
         animation: None,
         lod: None,
+        part_lods: BTreeMap::new(),
     })
 }
 

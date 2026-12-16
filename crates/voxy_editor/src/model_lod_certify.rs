@@ -11,7 +11,10 @@ use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::Write as _;
 use std::path::Path;
-use voxy_model::{ImportedGltf, ModelAsset, ModelGeometry, ModelLimits, import_project_gltf};
+use voxy_model::{
+    ImportedGltf, ModelAsset, ModelGeometry, ModelImportConfig, ModelLimits, StaticPart,
+    import_project_gltf,
+};
 use voxy_render::{
     CertifiedLodSubdivisionVariant, LodArchiveLimits, LodSearchBudget, LodSurface, ObjAsset,
     ObjLimits,
@@ -94,6 +97,9 @@ impl CertifyLodLimits {
 pub struct CertifyLodOptions {
     pub kind: Option<CertifyLodKind>,
     pub search: Option<CertifyLodSearch>,
+    /// Certify one static glTF node's local mesh for `editor.model-part.v1`
+    /// instead of the whole combined base.
+    pub part: Option<u32>,
     pub depth: u8,
     pub triangle_budget: u64,
     pub weight_bounds: Option<Vec<f32>>,
@@ -105,6 +111,7 @@ impl Default for CertifyLodOptions {
         Self {
             kind: None,
             search: None,
+            part: None,
             depth: DEFAULT_DEPTH,
             triangle_budget: DEFAULT_TRIANGLE_BUDGET,
             weight_bounds: None,
@@ -118,6 +125,8 @@ impl Default for CertifyLodOptions {
 pub struct CertifyLodReport {
     pub kind: CertifyLodKind,
     pub search: CertifyLodSearch,
+    /// Selected glTF node for a per-part archive, or `None` for a whole model.
+    pub part: Option<u32>,
     pub archive: Vec<u8>,
     pub base_indices: usize,
     pub level_indices: Vec<usize>,
@@ -247,6 +256,13 @@ pub fn parse_cli(
                     other => return Err(format!("unknown witness search {other:?}")),
                 });
             }
+            "--part" => {
+                options.part = Some(
+                    take(&mut index)?
+                        .parse()
+                        .map_err(|_| "invalid --part".to_owned())?,
+                );
+            }
             "--depth" => {
                 options.depth = take(&mut index)?
                     .parse()
@@ -266,7 +282,7 @@ pub fn parse_cli(
         index += 1;
     }
     let [base, coarse, output] = positional.as_slice() else {
-        return Err("usage: --certify-lod BASE COARSE OUTPUT [--kind static|skinned|morph] [--search indexed|subdivided] [--depth N] [--triangle-budget N] [--weight-bound F[,F...]] [--limits key=value,...]".into());
+        return Err("usage: --certify-lod BASE COARSE OUTPUT [--kind static|skinned|morph] [--search indexed|subdivided] [--part N] [--depth N] [--triangle-budget N] [--weight-bound F[,F...]] [--limits key=value,...]".into());
     };
     Ok((base.into(), coarse.into(), output.into(), options))
 }
@@ -277,9 +293,10 @@ pub fn run_cli(arguments: &[String]) -> Result<(), String> {
     let report = certify_lod(&base, &coarse, &options)?;
     write_atomic(&output, &report.archive)?;
     println!(
-        "kind={:?} search={:?} archive_bytes={} levels={} base_indices={} level_indices={:?} level_errors={:?} weight_bounds={:?}",
+        "kind={:?} search={:?} part={:?} archive_bytes={} levels={} base_indices={} level_indices={:?} level_errors={:?} weight_bounds={:?}",
         report.kind,
         report.search,
+        report.part,
         report.archive.len(),
         report.level_errors.len(),
         report.base_indices,
@@ -408,6 +425,60 @@ fn read_gltf(path: &Path) -> Result<(Vec<u8>, ImportedGltf), String> {
     })
     .map_err(|error| format!("{}: {error}", path.display()))?;
     Ok((bytes, imported))
+}
+
+fn read_import_sidecar(base: &Path) -> Result<Option<ModelImportConfig>, String> {
+    let name = base
+        .file_name()
+        .map(|name| format!("{}.import.json", name.to_string_lossy()))
+        .ok_or_else(|| format!("{}: base has no file name", base.display()))?;
+    let path = base.with_file_name(name);
+    if !path.is_file() {
+        return Ok(None);
+    }
+    let bytes = read_bounded(&path, voxy_model::MAX_IMPORT_CONFIG_BYTES as u64)?;
+    let config = ModelImportConfig::from_json(&bytes)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    config
+        .validate()
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    Ok(Some(config))
+}
+
+/// Applies a base `.import.json` sidecar to a static glTF/GLB import exactly as
+/// the editor/native/web LOD loaders do before certificate identity checks.
+fn apply_static_gltf_sidecar(
+    imported: ImportedGltf,
+    sidecar: Option<&ModelImportConfig>,
+) -> Result<ImportedGltf, String> {
+    let Some(cfg) = sidecar else {
+        return Ok(imported);
+    };
+    let ImportedGltf::Static {
+        mesh,
+        mut nodes,
+        images,
+    } = imported
+    else {
+        return Ok(imported);
+    };
+    let mesh = cfg
+        .static_mesh(&mesh)
+        .map_err(|error| format!("base sidecar: {error}"))?;
+    for node in &mut nodes {
+        node.local.translation = cfg.translation(node.local.translation);
+        if let Some(mesh) = &node.mesh {
+            node.mesh = Some(
+                cfg.static_mesh(mesh)
+                    .map_err(|error| format!("base sidecar: {error}"))?,
+            );
+        }
+    }
+    Ok(ImportedGltf::Static {
+        mesh,
+        nodes,
+        images,
+    })
 }
 
 fn coarse_indices(
@@ -563,33 +634,89 @@ pub fn certify_lod(
         (None, None)
     };
     let kind = resolve_kind(base, options.kind, bytes.as_deref(), imported.as_ref())?;
+    if options.part.is_some() && kind != CertifyLodKind::Static {
+        return Err("--part requires a static glTF/GLB base".into());
+    }
+    if options.part.is_some() && base_extension == "obj" {
+        return Err("--part requires a static glTF/GLB base".into());
+    }
     let search = options.search.unwrap_or(match kind {
         CertifyLodKind::Morph => CertifyLodSearch::Subdivided,
         CertifyLodKind::Static | CertifyLodKind::Skinned => CertifyLodSearch::Indexed,
     });
     match kind {
         CertifyLodKind::Static => {
-            let (positions, base_indices, base_obj) = if base_extension == "obj" {
-                let obj = read_obj(base)?;
-                let positions: Vec<[f32; 3]> =
-                    obj.mesh.vertices().iter().map(|v| v.position).collect();
-                let indices = obj.mesh.indices().to_vec();
-                (positions, indices, Some(obj))
-            } else {
-                let Some(ImportedGltf::Static { mesh, .. }) = imported else {
-                    return Err(format!(
-                        "{}: --kind static requires an OBJ, glTF or GLB static base",
-                        base.display()
-                    ));
-                };
-                (
-                    mesh.vertices()
-                        .iter()
-                        .map(|v| v.position)
-                        .collect::<Vec<[f32; 3]>>(),
-                    mesh.indices().to_vec(),
-                    None,
-                )
+            let sidecar = read_import_sidecar(base)?;
+            let (positions, base_indices, base_obj) = match options.part {
+                Some(part) => {
+                    let Some(ImportedGltf::Static { nodes, .. }) = imported
+                        .map(|imported| apply_static_gltf_sidecar(imported, sidecar.as_ref()))
+                        .transpose()?
+                    else {
+                        return Err(format!(
+                            "{}: --part requires a static glTF/GLB base",
+                            base.display()
+                        ));
+                    };
+                    let node = match voxy_model::select_static_part(&nodes, part) {
+                        Ok(StaticPart::Mesh(node)) => node,
+                        Ok(StaticPart::Empty) => {
+                            return Err(format!("model part {part} has no mesh"));
+                        }
+                        Err(error) => return Err(error.message(part)),
+                    };
+                    let mesh = node
+                        .mesh
+                        .as_ref()
+                        .ok_or_else(|| format!("model part {part} has no mesh"))?;
+                    (
+                        mesh.vertices()
+                            .iter()
+                            .map(|vertex| vertex.position)
+                            .collect::<Vec<[f32; 3]>>(),
+                        mesh.indices().to_vec(),
+                        None,
+                    )
+                }
+                None => {
+                    if base_extension == "obj" {
+                        let mut base_obj = read_obj(base)?;
+                        if let Some(cfg) = sidecar.as_ref() {
+                            base_obj.mesh = cfg
+                                .static_mesh(&base_obj.mesh)
+                                .map_err(|error| format!("base sidecar: {error}"))?;
+                        }
+                        let positions: Vec<[f32; 3]> = base_obj
+                            .mesh
+                            .vertices()
+                            .iter()
+                            .map(|vertex| vertex.position)
+                            .collect();
+                        let indices = base_obj.mesh.indices().to_vec();
+                        (positions, indices, Some(base_obj))
+                    } else {
+                        let Some(ImportedGltf::Static { mesh, .. }) = imported else {
+                            return Err(format!(
+                                "{}: --kind static requires an OBJ, glTF or GLB static base",
+                                base.display()
+                            ));
+                        };
+                        let mesh = match sidecar.as_ref() {
+                            Some(cfg) => cfg
+                                .static_mesh(&mesh)
+                                .map_err(|error| format!("base sidecar: {error}"))?,
+                            None => mesh,
+                        };
+                        (
+                            mesh.vertices()
+                                .iter()
+                                .map(|vertex| vertex.position)
+                                .collect::<Vec<[f32; 3]>>(),
+                            mesh.indices().to_vec(),
+                            None,
+                        )
+                    }
+                }
             };
             let coarse_indices = coarse_indices(base, coarse, kind, base_obj.as_ref())?;
             let generated = generate_witnesses(
@@ -614,6 +741,7 @@ pub fn certify_lod(
             Ok(CertifyLodReport {
                 kind,
                 search,
+                part: options.part,
                 archive,
                 base_indices: base_indices.len(),
                 level_indices: decoded
@@ -689,6 +817,7 @@ pub fn certify_lod(
                 Ok(CertifyLodReport {
                     kind,
                     search,
+                    part: None,
                     archive,
                     base_indices: base_indices.len(),
                     level_indices: decoded
@@ -761,6 +890,7 @@ pub fn certify_lod(
                 Ok(CertifyLodReport {
                     kind,
                     search,
+                    part: None,
                     archive,
                     base_indices: base_indices.len(),
                     level_indices: decoded
@@ -901,6 +1031,94 @@ mod tests {
         let coarse = write_indices("bad-kind", &[0, 1, 2]);
         assert!(certify_lod(&base, &coarse, &options).is_err());
         let _ = std::fs::remove_file(coarse);
+    }
+
+    #[test]
+    fn part_certificates_use_the_node_local_mesh() {
+        let base = fixture("parts/project/base.glb");
+        let coarse = write_indices("part", &[0, 1, 2, 0, 2, 3]);
+        for part in [1, 2] {
+            let options = CertifyLodOptions {
+                part: Some(part),
+                ..CertifyLodOptions::default()
+            };
+            let report = certify_lod(&base, &coarse, &options).unwrap();
+            assert_eq!(report.part, Some(part));
+            assert_eq!(report.kind, CertifyLodKind::Static);
+            assert_eq!(report.base_indices, 9);
+            assert_eq!(report.level_indices, vec![9, 6]);
+            let decoded =
+                voxy_render::decode_lod_archive(&report.archive, DEFAULT_LIMITS.static_limits())
+                    .unwrap();
+            assert_eq!(decoded.indices().levels().len(), 2);
+        }
+        // The whole combined mesh uses different local vertex domains per node.
+        let whole_coarse = write_indices("part-whole", &[0, 1, 2, 0, 2, 3, 5, 6, 7, 5, 7, 8]);
+        let error = certify_lod(
+            &base,
+            &whole_coarse,
+            &CertifyLodOptions {
+                part: Some(1),
+                ..CertifyLodOptions::default()
+            },
+        )
+        .unwrap_err();
+        assert!(
+            error.contains("coarse") || error.contains("witness generation"),
+            "{error}"
+        );
+        // Non-mesh node 0, out-of-range nodes and OBJ bases reject.
+        let non_mesh = certify_lod(
+            &base,
+            &coarse,
+            &CertifyLodOptions {
+                part: Some(0),
+                ..CertifyLodOptions::default()
+            },
+        )
+        .unwrap_err();
+        assert!(non_mesh.contains("model part 0 has no mesh"), "{non_mesh}");
+        let out_of_range = certify_lod(
+            &base,
+            &coarse,
+            &CertifyLodOptions {
+                part: Some(99),
+                ..CertifyLodOptions::default()
+            },
+        )
+        .unwrap_err();
+        assert!(
+            out_of_range.contains("invalid imported model part 99"),
+            "{out_of_range}"
+        );
+        let obj = certify_lod(
+            &fixture("project/base.obj"),
+            &fixture("project/lod-1.obj"),
+            &CertifyLodOptions {
+                part: Some(0),
+                ..CertifyLodOptions::default()
+            },
+        )
+        .unwrap_err();
+        assert!(
+            obj.contains("--part requires a static glTF/GLB base"),
+            "{obj}"
+        );
+        let skinned = certify_lod(
+            &fixture("skinned/project/base.glb"),
+            &coarse,
+            &CertifyLodOptions {
+                part: Some(0),
+                ..CertifyLodOptions::default()
+            },
+        )
+        .unwrap_err();
+        assert!(
+            skinned.contains("--part requires a static glTF/GLB base"),
+            "{skinned}"
+        );
+        let _ = std::fs::remove_file(coarse);
+        let _ = std::fs::remove_file(whole_coarse);
     }
 
     fn temp_test_dir(name: &str) -> PathBuf {

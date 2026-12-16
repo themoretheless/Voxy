@@ -148,6 +148,7 @@ impl App {
             graphics.animated_models.clear();
             graphics.liquid_revision = None;
             graphics.lod_history.clear();
+            graphics.whole_part_transforms.clear();
         }
         self.close_play_audio();
         if close_audio_device {

@@ -120,6 +120,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             response.response()
         );
     }
+    if let Some(index) = arguments.iter().position(|a| a == "--export-json") {
+        let path = arguments
+            .get(index + 1)
+            .ok_or("--export-json requires an output path")?;
+        model.preview_pose(0.);
+        let mesh = model.mesh_without_hair()?;
+        let vertices = mesh.vertices();
+        let document = serde_json::json!({
+            "source": "crates/voxy_app/examples/female_render.rs",
+            "units": "metres",
+            "body_parameters": model.body_parameters.to_json(),
+            "positions": vertices.iter().map(|v| v.position).collect::<Vec<_>>(),
+            "uv": vertices.iter().map(|v| v.uv).collect::<Vec<_>>(),
+            "colors": vertices.iter().map(|v| v.color).collect::<Vec<_>>(),
+            "material_coordinates": mesh.explicit_material_coordinates().unwrap_or_default().to_vec(),
+            "normals": mesh.authored_normals().unwrap_or_default().to_vec(),
+            "indices": mesh.indices().to_vec(),
+        });
+        if let Some(parent) = std::path::Path::new(path).parent()
+            && !parent.as_os_str().is_empty()
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        std::fs::write(path, serde_json::to_vec(&document)?)?;
+        println!(
+            "FEMALE MESH EXPORT: {} vertices, {} indices -> {path}",
+            vertices.len(),
+            mesh.indices().len()
+        );
+        return Ok(());
+    }
     let snapshot = arguments
         .iter()
         .position(|a| a == "--snapshot")

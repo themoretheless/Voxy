@@ -272,8 +272,13 @@ impl ApplicationHandler for VoxyApp {
                     let far_started = Instant::now();
                     let cache =
                         Arc::new(std::sync::Mutex::new(voxy_runtime::FarLodCache::default()));
+                    let startup_lights: BTreeMap<_, _> = scene
+                        .chunks
+                        .iter()
+                        .map(|chunk| (chunk.pos, chunk.light.clone()))
+                        .collect();
                     let far_result = match cache.lock() {
-                        Ok(mut guard) => voxy_runtime::build_far_lod_window_with_cache_layered(
+                        Ok(mut guard) => voxy_runtime::build_far_lod_window_with_cache_layered_lit(
                             &terrain_source,
                             &scene.world,
                             scene.anchor,
@@ -281,6 +286,7 @@ impl ApplicationHandler for VoxyApp {
                             self.terrain_layers,
                             &config,
                             &mut guard,
+                            &startup_lights,
                             &voxy_core::CancelToken::new(),
                         ),
                         Err(_) => Err(voxy_runtime::FarLodError::InvalidConfig(
@@ -298,12 +304,37 @@ impl ApplicationHandler for VoxyApp {
                             return;
                         }
                     };
+                    let far_light: Vec<Vec<u32>> = far
+                        .chunks
+                        .iter()
+                        .map(|chunk| {
+                            chunk
+                                .quad_light
+                                .iter()
+                                .map(|light| light.encode())
+                                .collect()
+                        })
+                        .collect();
                     let far_uploads = far
                         .chunks
                         .iter()
-                        .map(|chunk| (chunk.pos, &chunk.mesh))
+                        .zip(&far_light)
+                        .map(|(chunk, light)| (chunk.pos, &chunk.mesh, light.as_slice()))
                         .collect::<Vec<_>>();
-                    if let Err(error) = renderer.upload_far_lod(&far_uploads, scene.anchor) {
+                    let far_prepared = match voxy_render::PreparedFarLod::try_pack_with_light(
+                        &far_uploads,
+                        scene.anchor,
+                    ) {
+                        Ok(prepared) => prepared,
+                        Err(error) => {
+                            eprintln!("Voxy far LOD packing failed: {error}");
+                            self.startup_failure =
+                                Some(format!("Voxy far LOD packing failed: {error}"));
+                            event_loop.exit();
+                            return;
+                        }
+                    };
+                    if let Err(error) = renderer.upload_prepared_far_lod(far_prepared) {
                         eprintln!("Voxy far LOD upload failed: {error}");
                         self.startup_failure = Some(format!("Voxy far LOD upload failed: {error}"));
                         event_loop.exit();

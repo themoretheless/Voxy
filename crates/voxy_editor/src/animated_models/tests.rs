@@ -1015,6 +1015,9 @@ fn animated_lod_views_budget_and_cpu_fallback() {
                     skinned_lod: Some(lod.clone()),
                     nodes: Vec::new(),
                     images: Vec::new(),
+                    texture: None,
+                    part_lods: Default::default(),
+                    part_textures: Default::default(),
                 },
                 |_, _| unreachable!(),
             )

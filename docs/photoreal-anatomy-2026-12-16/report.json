@@ -1,0 +1,87 @@
+{
+  "schema": "voxy.photoreal_anatomy_lookdev.v1",
+  "date": "2026-12-16",
+  "status": "offline_lookdev_improved_not_photorealistic",
+  "photorealistic": false,
+  "in_engine": false,
+  "engine_baseline": "Voxy FemaleDemo 60,866-vertex CC0 female mesh + 24,897-vertex procedural pelvic manifold; single-pass wgpu prototypes; 1024x768 / 576x768; no IBL/shadows/SSS/post",
+  "renderer": {
+    "application": "Blender 5.3.0 Alpha (hash 870477355736)",
+    "engine": "Cycles",
+    "device": "Metal GPU, Apple M4 Max (40 cores)",
+    "samples": 128,
+    "adaptive_sampling": true,
+    "denoise": true,
+    "view_transform": "AgX",
+    "resolutions": {
+      "labia": "1200x1800",
+      "breasts": "1600x1200"
+    },
+    "hdri": {
+      "file": "assets/hdr/studio_small_03_1k.hdr",
+      "source": "Poly Haven Studio Small 03 (CC0)"
+    }
+  },
+  "reference_presets": {
+    "female_neutral": "assets/characters/blender-female/presets/nipple-neutral.json",
+    "female_cold": "assets/characters/blender-female/presets/nipple-cold.json"
+  },
+  "voxy_changes": {
+    "labia_tube_insertion.rs": "export-only --export-json PATH [--export-time T] [--export-tube]",
+    "female_render.rs": "export-only --export-json PATH (active --body-preset, hair excluded)",
+    "tools/photoreal-anatomy/": "look-dev scripts",
+    "assets/hdr/studio_small_03_1k.hdr": "CC0 studio HDRI (Poly Haven)"
+  },
+  "artifacts": {
+    "README.md": {
+      "bytes": 5485,
+      "sha256": "c522669704adc5a1bf340593b8dbc11f9d817be0ff48a652f951f316d487ace2"
+    },
+    "breasts_before_inengine.png": {
+      "bytes": 291737,
+      "sha256": "2aa93b823dd75cd8fc45f7e8ffe6738159f7251d948ec51c82bc23b0d7aa414b"
+    },
+    "breasts_cycles_cold.png": {
+      "bytes": 2669114,
+      "sha256": "220ccdcd58ffba75f4de69db9a9c2bf64b1e1cbfee7ccc11874e627190249756"
+    },
+    "breasts_cycles_neutral.png": {
+      "bytes": 2670286,
+      "sha256": "4b413d853208e5ba47a20558f454ba8a4f64495d52f7ec9bfe99d5f5dfa185e0"
+    },
+    "comparison_breasts.png": {
+      "bytes": 3218856,
+      "sha256": "d4a422801acbc885a2ab6b864ddc3dc2ab395b791f63cc1a7083170509a953cb"
+    },
+    "comparison_labia.png": {
+      "bytes": 1913950,
+      "sha256": "6897690efe3a64eaad69a05fac4a9694c642491c19a85ec6c8cf893124353293"
+    },
+    "labia_before_inengine.png": {
+      "bytes": 269503,
+      "sha256": "89e11cd0c2cdb8c9e320819a6274754d36fe95395865263352efcfc25ef7f7d7"
+    },
+    "labia_cycles_lookdev.png": {
+      "bytes": 3424689,
+      "sha256": "43f72312598fc15803dd13bed9c6a6210453674bd3d94eee6bcb8f1d3fbdce8a"
+    }
+  },
+  "raw_renders": "16-bit un-post-processed renders remain in /private/tmp/voxy-photoreal/renders/ (not committed)",
+  "known_artifacts": [
+    "thin crease line at the medial edge of both nipples in the chest render (source mesh/normals)",
+    "labia render has no physical depth of field (macro pinhole model)",
+    "uniform pink/peach palette and waxy specular highlights remain; no hair/fuzz"
+  ],
+  "remaining_photorealism_gaps": [
+    "no anatomical scan or high-end sculpt for vulva/breast; procedural grid + CC0 mannequin morphs only",
+    "no photo-derived PBR/SSS texture sets; all skin/areola detail is procedural",
+    "SSS/roughness constants are artistic, not measured; no clinical/photographic validation",
+    "offline Cycles look-dev only; not wired into Voxy real-time renderer",
+    "no vellus/pubic hair, no subdermal structure, no photo-reference A/B acceptance"
+  ],
+  "verification": {
+    "build": "cargo build -p voxy_app --example labia_tube_insertion --example female_render passed",
+    "normal_modes": "labia_tube_insertion snapshot PASS; female_render --chest --snapshot PASS",
+    "format": "rustfmt --edition 2024 --check passed for both modified examples"
+  }
+}
