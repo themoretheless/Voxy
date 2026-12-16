@@ -8,6 +8,11 @@ use voxy_ui::{FocusRouter, HitRegion, KeyAction, PointerAction, PointerRouter, W
 mod caret;
 pub use caret::TextCaretLayout;
 
+// Image-sequence video players are a sibling feature of the UI runtime. The
+// crate root re-exports this module's public items (see `lib.rs`).
+#[path = "video.rs"]
+pub mod video;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UiActionEvent {
     pub owner: NodeId,
@@ -760,6 +765,7 @@ impl SceneUiRuntime {
     /// Returns bounded extraction, invalid controls, monotonic identity exhaustion
     /// or router errors.
     pub fn refresh(&mut self, scene: &SceneGraph, viewport: [f32; 2]) -> Result<(), GameplayError> {
+        video::validate_video_player_descriptors(scene)?;
         let mut snapshot = extract_scene_ui(scene, viewport, self.capacity)?;
         let mut identities = HashMap::new();
         let mut bindings = BTreeMap::new();

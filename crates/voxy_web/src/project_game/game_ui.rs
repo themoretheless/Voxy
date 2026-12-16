@@ -22,6 +22,7 @@ use voxy_scene::{NodeId, SceneGraph, SceneSimulation};
 use wasm_bindgen::JsValue;
 
 const UI_IMAGE_SCHEMA: &str = "game.ui-image.v1";
+const VIDEO_PLAYER_SCHEMA: &str = "game.video-player.v1";
 
 fn ui_image_limits() -> ImageLimits {
     ImageLimits {
@@ -41,11 +42,13 @@ fn ui_image_sampling() -> TextureSampling {
 }
 
 /// Collect every authored UI image key, including elements that are hidden by
-/// active state, closed dropdowns or inactive tab pages, by encoding registered
+/// active state, closed dropdowns or inactive tab pages, plus every frame key
+/// of an authored image-sequence video player, by encoding registered
 /// components through the same codec registry used to load the scene.
-fn ui_image_texture_keys(graph: &SceneGraph) -> Result<BTreeSet<String>, JsValue> {
+fn ui_texture_keys(graph: &SceneGraph) -> Result<(BTreeSet<String>, BTreeSet<String>), JsValue> {
     let registry = super::project_registry()?;
-    let mut keys = BTreeSet::new();
+    let mut images = BTreeSet::new();
+    let mut frames = BTreeSet::new();
     for (node, _, _) in graph.nodes() {
         let components = registry
             .capture_registered_components(graph, node)
@@ -53,10 +56,19 @@ fn ui_image_texture_keys(graph: &SceneGraph) -> Result<BTreeSet<String>, JsValue
         if let Some(component) = components.get(UI_IMAGE_SCHEMA)
             && let Some(texture) = component.get("texture").and_then(serde_json::Value::as_str)
         {
-            keys.insert(texture.to_owned());
+            images.insert(texture.to_owned());
+        }
+        if let Some(component) = components.get(VIDEO_PLAYER_SCHEMA)
+            && let Some(frame_keys) = component
+                .get("frames")
+                .and_then(serde_json::Value::as_array)
+        {
+            for frame in frame_keys.iter().filter_map(serde_json::Value::as_str) {
+                frames.insert(frame.to_owned());
+            }
         }
     }
-    Ok(keys)
+    Ok((images, frames))
 }
 
 /// Decode the project UI image assets once for a loaded scene. The packaged
@@ -68,10 +80,14 @@ fn load_ui_image_assets(
     assets: &AssetLocations,
     graph: &SceneGraph,
 ) -> Result<BTreeMap<String, ImageAsset>, JsValue> {
-    let keys = ui_image_texture_keys(graph)?;
+    let (mut keys, frames) = ui_texture_keys(graph)?;
     if keys.len() > MAX_DECAL_TEXTURES {
         return Err(error("UI image texture count budget exceeded"));
     }
+    // A video frame sequence shows one game.ui-image.v1 texture at a time, so
+    // its preloaded frame keys are not limited by the simultaneous static UI
+    // image count. They still share the decoded RGBA8 byte budget below.
+    keys.extend(frames);
     let limits = ui_image_limits();
     let mut images = BTreeMap::new();
     let mut decoded_bytes = 0_u64;

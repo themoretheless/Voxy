@@ -254,9 +254,11 @@ impl App {
             .as_ref()
             .filter(|particles| !particles.is_empty())
         {
+            let trails = system.trail_strips();
             for (_, region, view_projection, _) in &views {
                 if let Some(mesh) = super::particles::build_mesh(
                     system.particles(),
+                    &trails,
                     *view_projection,
                     Vec2::new(region[2] as f32, region[3] as f32),
                 )? {

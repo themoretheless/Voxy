@@ -203,6 +203,7 @@ fn effects() -> Vec<SchemaEntry> {
                     max_depth: 1,
                     inherit_velocity: 0.,
                 }],
+                trail: None,
             },
         ),
         entry(

@@ -837,6 +837,7 @@ mod retirement_tests {
                 physics: None,
                 physics_2d: None,
                 animation_2d: None,
+                video: None,
                 particles: None,
                 decals: None,
                 physics_3d: None,

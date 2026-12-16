@@ -290,6 +290,7 @@ pub struct StandaloneRuntime {
     pub physics: Option<CharacterPhysics>,
     pub physics_2d: Scene2dPhysics,
     pub animation_2d: Scene2dAnimation,
+    pub video: voxy_gameplay::SceneVideoRuntime,
     pub animations: voxy_model_runtime::AnimationRuntime,
     pub(super) models: super::loader::models::ModelResources,
     pub particles: ParticleSystem,
@@ -489,6 +490,7 @@ impl StandaloneRuntime {
             physics,
             physics_2d,
             animation_2d,
+            video: voxy_gameplay::SceneVideoRuntime::new(64),
             particles,
             decals,
             camera_shake: CameraShake::default(),
@@ -928,6 +930,7 @@ impl StandaloneRuntime {
         let physics = &mut self.physics;
         let physics_2d = &mut self.physics_2d;
         let animation_2d = &mut self.animation_2d;
+        let video = &mut self.video;
         let models = &self.models;
         let animations = &mut self.animations;
         let has_playback = !models.revisions.is_empty();
@@ -971,6 +974,7 @@ impl StandaloneRuntime {
                     }
                     .step(scene, behaviors, &mut platform, dt, resolve_joint)
                     .map_err(|e| e.to_string())?;
+                    video.step(scene, dt as f32).map_err(|e| e.to_string())?;
                     step_scene_physics_joints(scene, resolve_joint, dt as f32, &mut platform)?;
                     let graphs = models.prepare(scene, dt)?;
                     // A rejected animation/character tick must not consume

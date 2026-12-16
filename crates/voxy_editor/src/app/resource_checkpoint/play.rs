@@ -615,6 +615,7 @@ impl App {
             physics,
             physics_2d: _,
             animation_2d: _,
+            video: _,
             particles: _,
             decals: _,
             physics_3d: _,

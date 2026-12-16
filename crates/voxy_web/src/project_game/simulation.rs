@@ -17,6 +17,7 @@ pub(super) struct Dynamics {
     triggers: voxy_gameplay::TriggerTracker,
     liquid: Option<voxy_gameplay::SceneLiquidRuntime>,
     decals: voxy_gameplay::SceneDecals,
+    video: voxy_gameplay::SceneVideoRuntime,
 }
 
 impl Dynamics {
@@ -71,6 +72,7 @@ impl Dynamics {
             triggers,
             liquid,
             decals,
+            video: voxy_gameplay::SceneVideoRuntime::new(64),
         })
     }
 
@@ -136,6 +138,9 @@ impl Dynamics {
         }
         .step(scene, behaviors, &mut platform, dt, resolve_joint)
         .map_err(|e| e.to_string())?;
+        self.video
+            .step(scene, dt as f32)
+            .map_err(|e| e.to_string())?;
         voxy_gameplay::step_scene_physics_joints(scene, resolve_joint, dt as f32, &mut platform)?;
         if let Some(liquid) = &mut self.liquid {
             liquid

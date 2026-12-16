@@ -250,6 +250,7 @@ fn prepare(
         physics,
         physics_2d,
         animation_2d,
+        video: voxy_gameplay::SceneVideoRuntime::new(64),
         particles,
         decals,
         camera_shake: CameraShake::default(),

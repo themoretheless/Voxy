@@ -1630,6 +1630,17 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   и `area_filter` на NPC-назначениях, стоимость в grid/polygon маршрутах,
   `find_path_filtered`, fingerprint v3 и replan. MCP-каталог расширен до
   86 схем; подробности и ограничения — [unity-parity-2026-12-17.md](unity-parity-2026-12-17.md).
+- Сверка 17 декабря 2026 года, Unity parity, раунд 2 (трейлы частиц, локализация,
+  UI VideoPlayer): `ParticleEmitter3D.trail: Option<ParticleTrail3D>` с
+  ограниченной историей вершин и `ParticleSystem::trail_strips`, рендер
+  сужающихся лент в editor/native; `LocalizationTable`,
+  `LocalizationLocale`, `UiLocalizedText` с fallback-цепочкой и
+  плейсхолдерами, разрешение текста в UI snapshot без мутации сцены;
+  `VideoPlayerElement` (`game.video-player.v1`) — image-sequence плеер
+  `SceneVideoRuntime` с loop/autoplay/start_frame/pause/seek и обновлением
+  `UiImage.texture`, подключённый в фиксированный шаг editor/native/web и
+  web-preload кадров. MCP-каталог расширен до 90 схем; подробности и
+  ограничения — [unity-parity-round-2-2026-12-17.md](unity-parity-round-2-2026-12-17.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

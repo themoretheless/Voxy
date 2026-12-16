@@ -20,6 +20,7 @@ pub(super) struct PlaySession {
     pub(super) physics: Option<CharacterPhysics>,
     pub(super) physics_2d: Option<voxy_gameplay::Scene2dPhysics>,
     pub(super) animation_2d: Option<voxy_gameplay::Scene2dAnimation>,
+    pub(super) video: Option<voxy_gameplay::SceneVideoRuntime>,
     pub(super) particles: Option<voxy_gameplay::ParticleSystem>,
     pub(super) decals: Option<voxy_gameplay::SceneDecals>,
     pub(super) physics_3d: Option<voxy_gameplay::Scene3dPhysics>,
@@ -51,6 +52,7 @@ impl PlaySession {
         self.physics = None;
         self.physics_2d = None;
         self.animation_2d = None;
+        self.video = None;
         self.particles = None;
         self.decals = None;
         self.physics_3d = None;

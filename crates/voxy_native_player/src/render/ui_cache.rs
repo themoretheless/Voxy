@@ -375,6 +375,10 @@ fn overlay_rects(
     }
     if !runtime.particles.is_empty() {
         let vp = compute_view_projection_for(runtime.shaken_view().as_ref(), viewport)?;
+        let trails = runtime.particles.trail_strips();
+        // Trails use the same logical-pixel overlay and painter order as the
+        // particle sprites; drawing them first keeps them behind the heads.
+        rects.extend(particle_trail_quads(&trails, vp, viewport));
         rects.extend(particle_sprites(
             runtime.particles.particles(),
             vp,

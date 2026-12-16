@@ -591,6 +591,7 @@ pub struct SceneUiSnapshot {
     pub elements: Vec<UiElementSnapshot>,
 }
 
+mod localization;
 mod semantics;
 
 fn intersection(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 4]> {
@@ -622,6 +623,10 @@ struct UiDescriptors {
     text_alignments: HashMap<NodeId, UiTextAlignment>,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "localization, text budgets and descriptor validation stay in one collection pass"
+)]
 fn collect_ui_descriptors(
     scene: &SceneGraph,
     capacity: usize,
@@ -629,12 +634,19 @@ fn collect_ui_descriptors(
 ) -> Result<UiDescriptors, GameplayError> {
     let mut descriptors = UiDescriptors::default();
     let mut text_bytes = 0_usize;
-    for (owner, descriptor) in scene.components::<UiElement>() {
+    let localized_text = localization::resolve_scene_ui_text(scene)?;
+    for (owner, authored) in scene.components::<UiElement>() {
         if descriptors.elements.len() >= capacity {
             return Err("scene UI element capacity".into());
         }
-        if !descriptor.valid() {
+        if !authored.valid() {
             return Err("invalid scene UI descriptor".into());
+        }
+        let mut descriptor = authored.clone();
+        if let Some(localized) = localized_text.get(&owner)
+            && let Some(text) = descriptor.text.as_mut()
+        {
+            text.content.clone_from(&localized.content);
         }
         text_bytes = text_bytes
             .checked_add(
@@ -647,7 +659,7 @@ fn collect_ui_descriptors(
         if text_bytes > 65536 {
             return Err("scene UI text capacity".into());
         }
-        descriptors.elements.insert(owner, descriptor.clone());
+        descriptors.elements.insert(owner, descriptor);
     }
     for (owner, tooltip) in scene.components::<UiTooltip>() {
         if !tooltip.valid() || !descriptors.elements.contains_key(&owner) {
@@ -670,7 +682,9 @@ fn collect_ui_descriptors(
         if !semantics.valid() {
             return Err("invalid game.ui-accessibility.v1 descriptor".into());
         }
-        descriptors.accessibility.insert(owner, semantics.clone());
+        let mut localized = semantics.clone();
+        localization::localize_accessibility(owner, &mut localized, &localized_text);
+        descriptors.accessibility.insert(owner, localized);
     }
     for (owner, input) in scene.components::<UiTextInput>() {
         if !input.valid() {

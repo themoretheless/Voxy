@@ -6,7 +6,10 @@ use serde::{Deserialize, Serialize};
 use voxy_scene::{NodeId, SceneGraph, Transform};
 
 mod helpers;
+mod trails;
 use helpers::*;
+use trails::TrailState;
+pub use trails::{ParticleTrail3D, ParticleTrailStrip3D, ParticleTrailVertex3D};
 
 /// Spawn-volume shape for an emitter.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -372,6 +375,9 @@ pub struct ParticleEmitter3D {
     /// Child emitters spawned on parent particle birth and/or death.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sub_emitters: Vec<ParticleSubEmitter3D>,
+    /// Optional trailing ribbon settings; absent keeps the legacy sprite-only behavior.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trail: Option<ParticleTrail3D>,
 }
 
 fn default_true() -> bool {
@@ -445,6 +451,7 @@ impl ParticleEmitter3D {
             )
             && self.sub_emitters.len() <= ParticleSubEmitter3D::MAX_PER_EMITTER
             && self.sub_emitters.iter().all(ParticleSubEmitter3D::valid)
+            && self.trail.as_ref().is_none_or(ParticleTrail3D::valid)
     }
 }
 
@@ -485,6 +492,8 @@ pub struct ParticleSystem {
     particle_emitters: Vec<u32>,
     /// Sub-emitter recursion depth of each live particle, parallel to `particles`.
     particle_depths: Vec<u32>,
+    /// Trail history of each live particle, parallel to `particles`.
+    particle_trails: Vec<Option<Box<TrailState>>>,
     next_emitter_id: u32,
     capacity: usize,
     seed: u32,
@@ -550,6 +559,7 @@ impl ParticleSystem {
             particles: Vec::new(),
             particle_emitters: Vec::new(),
             particle_depths: Vec::new(),
+            particle_trails: Vec::new(),
             next_emitter_id,
             capacity,
             seed: 0x9e37_79b9,
@@ -787,6 +797,7 @@ impl ParticleSystem {
             particles,
             particle_emitters,
             particle_depths,
+            particle_trails,
             ..
         } = self;
         for (index, particle) in particles.iter_mut().enumerate() {
@@ -929,6 +940,9 @@ impl ParticleSystem {
             } else {
                 0.0
             };
+            if let Some(trail) = particle_trails[index].as_mut() {
+                trail.sample(particle.position, particle.age);
+            }
         }
         let mut write = 0;
         let mut dying: Vec<(Particle3D, u32, u32)> = Vec::new();
@@ -938,6 +952,7 @@ impl ParticleSystem {
                     particles[write] = particles[read];
                     particle_emitters[write] = particle_emitters[read];
                     particle_depths[write] = particle_depths[read];
+                    particle_trails.swap(write, read);
                 }
                 write += 1;
             } else if has_sub_emitters {
@@ -951,6 +966,7 @@ impl ParticleSystem {
         particles.truncate(write);
         particle_emitters.truncate(write);
         particle_depths.truncate(write);
+        particle_trails.truncate(write);
         for (particle, emitter_id, depth) in dying {
             self.trigger_sub_emitters(&particle, emitter_id, depth, SubEmitterEvent::Death);
         }
@@ -1056,8 +1072,9 @@ impl ParticleSystem {
             let rotation = self.random_range(emitter.rotation_min, emitter.rotation_max);
             let angular_velocity =
                 self.random_range(emitter.angular_velocity_min, emitter.angular_velocity_max);
+            let position = (origin + jitter).to_array();
             self.particles.push(Particle3D {
-                position: (origin + jitter).to_array(),
+                position,
                 velocity: velocity.to_array(),
                 age: 0.0,
                 lifetime: emitter.lifetime,
@@ -1071,6 +1088,13 @@ impl ParticleSystem {
             });
             self.particle_emitters.push(emitter_id);
             self.particle_depths.push(depth);
+            self.particle_trails.push(
+                emitter
+                    .trail
+                    .as_ref()
+                    .filter(|trail| trail.enabled)
+                    .map(|trail| Box::new(TrailState::new(trail.clone(), position))),
+            );
             count -= 1;
             if !emitter.sub_emitters.is_empty()
                 && let Some(&born) = self.particles.last()
@@ -1127,11 +1151,12 @@ impl ParticleSystem {
         }
     }
 
-    /// Resets all particles and emitter accumulators.
+    /// Resets all particles, trail histories and emitter accumulators.
     pub fn clear(&mut self) {
         self.particles.clear();
         self.particle_emitters.clear();
         self.particle_depths.clear();
+        self.particle_trails.clear();
         for state in &mut self.emitters {
             state.accumulator = 0.0;
         }
@@ -1140,6 +1165,24 @@ impl ParticleSystem {
     #[must_use]
     pub fn particles(&self) -> &[Particle3D] {
         &self.particles
+    }
+
+    /// World-space snapshots of the live particle trails, oldest/tail vertex
+    /// first. Strips are ordered by particle index and each is bounded by its
+    /// emitter's `max_points`. A freshly born particle has a single-vertex strip
+    /// (renderers skip strips with fewer than two vertices). Empty when no
+    /// particle has an enabled trail; pausing leaves the snapshots unchanged.
+    #[must_use]
+    pub fn trail_strips(&self) -> Vec<ParticleTrailStrip3D> {
+        self.particle_trails
+            .iter()
+            .enumerate()
+            .filter_map(|(index, trail)| {
+                let trail = trail.as_deref()?;
+                let particle = self.particles.get(index)?;
+                Some(trail.snapshot(index, particle))
+            })
+            .collect()
     }
 
     #[must_use]
@@ -1278,6 +1321,7 @@ mod tests {
                     angular_velocity_max: 0.0,
                     sub_emitters: Vec::new(),
                     modules: Vec::new(),
+                    trail: None,
                 },
             )
             .unwrap();
@@ -1347,6 +1391,7 @@ mod tests {
                         angular_velocity_max: 0.0,
                         sub_emitters: Vec::new(),
                         modules: Vec::new(),
+                        trail: None,
                     }
                 )
                 .unwrap()
@@ -1380,6 +1425,7 @@ mod tests {
                         angular_velocity_max: 0.0,
                         sub_emitters: Vec::new(),
                         modules: Vec::new(),
+                        trail: None,
                     }
                 )
                 .is_err()
@@ -1417,6 +1463,7 @@ mod tests {
                     angular_velocity_max: 0.0,
                     sub_emitters: Vec::new(),
                     modules: Vec::new(),
+                    trail: None,
                 },
             )
             .unwrap();
@@ -1466,6 +1513,7 @@ mod tests {
                     angular_velocity_max: 0.0,
                     sub_emitters: Vec::new(),
                     modules: Vec::new(),
+                    trail: None,
                 },
             )
             .unwrap();
@@ -1502,6 +1550,7 @@ mod tests {
                 angular_velocity_max: 0.0,
                 sub_emitters: Vec::new(),
                 modules: Vec::new(),
+                trail: None,
             }
             .valid()
         );
@@ -1559,6 +1608,7 @@ mod tests {
                     angular_velocity_max: 0.0,
                     sub_emitters: Vec::new(),
                     modules: Vec::new(),
+                    trail: None,
                 },
             )
             .unwrap();
@@ -1600,6 +1650,7 @@ mod tests {
                     angular_velocity_max: 0.0,
                     sub_emitters: Vec::new(),
                     modules: Vec::new(),
+                    trail: None,
                 },
             )
             .unwrap();
@@ -1643,6 +1694,7 @@ mod tests {
                 angular_velocity_max: 0.0,
                 sub_emitters: Vec::new(),
                 modules: Vec::new(),
+                trail: None,
             }
             .valid()
         );
@@ -1676,6 +1728,7 @@ mod tests {
             angular_velocity_max: 0.0,
             sub_emitters: Vec::new(),
             modules: Vec::new(),
+            trail: None,
         };
         let owner = system
             .spawn(&mut scene, None, Transform::default(), emitter.clone())
@@ -1732,6 +1785,7 @@ mod tests {
             angular_velocity_max: 0.0,
             sub_emitters: Vec::new(),
             modules,
+            trail: None,
         }
     }
 
@@ -2650,5 +2704,197 @@ mod tests {
             invalid_name.name = Some(String::new());
             invalid_name.valid()
         });
+    }
+
+    fn trail_config(max_points: u8, min_vertex_distance: f32) -> ParticleTrail3D {
+        ParticleTrail3D {
+            enabled: true,
+            lifetime: 60.0,
+            min_vertex_distance,
+            max_points,
+            width_start: 4.0,
+            width_end: 0.0,
+            alpha_start: 1.0,
+            alpha_end: 0.0,
+        }
+    }
+
+    fn trail_emitter(trail: ParticleTrail3D) -> ParticleEmitter3D {
+        let mut emitter = module_emitter(0.0, Vec::new());
+        emitter.speed = 1.0;
+        emitter.direction = Some([1.0, 0.0, 0.0]);
+        emitter.trail = Some(trail);
+        emitter
+    }
+
+    #[test]
+    fn particle_trails_are_opt_in_and_legacy_serde_is_unchanged() {
+        let legacy = module_emitter(0.0, Vec::new());
+        assert!(legacy.trail.is_none());
+        assert!(
+            serde_json::to_value(&legacy)
+                .unwrap()
+                .get("trail")
+                .is_none()
+        );
+        let restored: ParticleEmitter3D =
+            serde_json::from_str(r#"{"rate":1.0,"lifetime":2.0,"speed":0.0}"#).unwrap();
+        assert!(restored.trail.is_none());
+        assert!(restored.valid());
+
+        let (scene, _, mut system) = module_scene([0.0; 3], module_emitter(0.0, Vec::new()));
+        system.step(&scene, 0.1).unwrap();
+        assert_eq!(system.len(), 1);
+        assert!(
+            system.trail_strips().is_empty(),
+            "legacy emission has no trail"
+        );
+
+        let mut trailing = legacy.clone();
+        trailing.trail = Some(ParticleTrail3D::default());
+        let json = serde_json::to_string(&trailing).unwrap();
+        assert!(json.contains("\"trail\""));
+        let round_trip: ParticleEmitter3D = serde_json::from_str(&json).unwrap();
+        assert_eq!(round_trip, trailing);
+
+        let mut invalid = trailing.clone();
+        invalid.trail = Some(ParticleTrail3D {
+            max_points: 1,
+            ..ParticleTrail3D::default()
+        });
+        assert!(!invalid.valid());
+        let mut bad_scene = SceneGraph::new(1);
+        let owner = bad_scene.spawn(None, Transform::default()).unwrap();
+        bad_scene.insert_component(owner, invalid).unwrap();
+        assert!(ParticleSystem::build(&bad_scene, 4).is_err());
+    }
+
+    #[test]
+    fn particle_trail_samples_follow_distance_cap_and_interpolate() {
+        let emitter = trail_emitter(trail_config(4, 0.15));
+        let (scene, _, mut system) = module_scene([0.0; 3], emitter);
+        let mut twin = ParticleSystem::build(&scene, 4).unwrap();
+        assert_eq!(system.len(), 1);
+        let initial = system.trail_strips();
+        assert_eq!(initial.len(), 1);
+        assert_eq!(initial[0].particle_index, 0);
+        assert_eq!(initial[0].points.len(), 1);
+        assert_eq!(system.trail_strips(), twin.trail_strips());
+
+        system.step(&scene, 0.1).unwrap(); // x = 0.1 < 0.15
+        twin.step(&scene, 0.1).unwrap();
+        assert_eq!(system.trail_strips()[0].points.len(), 1);
+        assert_eq!(system.trail_strips(), twin.trail_strips());
+
+        system.step(&scene, 0.1).unwrap(); // x = 0.2: sampled
+        twin.step(&scene, 0.1).unwrap();
+        let strip = &system.trail_strips()[0];
+        assert_eq!(strip.points.len(), 2);
+        assert_eq!(strip.points[0].position, [0.0, 0.0, 0.0]);
+        assert!((strip.points[1].position[0] - 0.2).abs() < 1.0e-5);
+        assert_eq!(strip.points[0].width, 0.0, "tail uses width_end");
+        assert_eq!(strip.points[1].width, 4.0, "head uses width_start");
+        assert_eq!(strip.points[0].color[3], 0.0);
+        assert_eq!(strip.points[1].color[3], 1.0);
+        assert_eq!(system.trail_strips(), twin.trail_strips());
+
+        for _ in 0..12 {
+            system.step(&scene, 0.1).unwrap();
+            twin.step(&scene, 0.1).unwrap();
+        }
+        let strip = &system.trail_strips()[0];
+        assert_eq!(strip.points.len(), 4, "max_points caps the strip");
+        assert!(
+            strip.points[0].position[0] > 0.0,
+            "oldest vertices slide off"
+        );
+        assert!(strip.points[0].width < strip.points[3].width);
+        assert_eq!(strip.points[3].width, 4.0);
+        assert_eq!(system.trail_strips(), twin.trail_strips());
+    }
+
+    #[test]
+    fn particle_trail_pause_freezes_and_death_clears_history() {
+        let mut emitter = trail_emitter(trail_config(8, 0.0));
+        emitter.lifetime = 0.3;
+        let (scene, _, mut system) = module_scene([0.0; 3], emitter);
+        for _ in 0..2 {
+            system.step(&scene, 0.1).unwrap();
+        }
+        let frozen_particles = system.particles().to_vec();
+        let frozen = system.trail_strips();
+        assert!(frozen[0].points.len() >= 3);
+        system.set_paused(true);
+        system.step(&scene, 0.25).unwrap();
+        assert_eq!(system.particles(), frozen_particles.as_slice());
+        assert_eq!(system.trail_strips(), frozen);
+        system.set_paused(false);
+        system.step(&scene, 0.05).unwrap();
+        assert_ne!(system.trail_strips(), frozen);
+        system.step(&scene, 0.1).unwrap(); // age 0.35 > lifetime 0.3
+        assert!(system.is_empty());
+        assert!(system.trail_strips().is_empty(), "death removes the trail");
+
+        let (scene, _, mut system) = module_scene([0.0; 3], trail_emitter(trail_config(8, 0.0)));
+        system.step(&scene, 0.1).unwrap();
+        assert_eq!(system.trail_strips().len(), 1);
+        system.clear();
+        assert!(system.trail_strips().is_empty());
+    }
+
+    #[test]
+    fn particle_trail_sub_emitters_use_the_target_emitter_config() {
+        let mut child = named_emitter("spark");
+        child.lifetime = 10.0;
+        child.speed = 2.0;
+        child.direction = Some([1.0, 0.0, 0.0]);
+        child.trail = Some(trail_config(3, 0.05));
+        let mut parent = named_emitter("parent");
+        parent.lifetime = 0.5;
+        parent.initial_burst = 1;
+        parent.sub_emitters = vec![sub_rule("spark", true, false, 2, 1)];
+        let (scene, _) = two_emitter_scene(parent, child);
+        let mut system = ParticleSystem::build(&scene, 32).unwrap();
+        assert_eq!(system.len(), 3);
+        let strips = system.trail_strips();
+        assert_eq!(strips.len(), 2, "only the sub-emitter children trail");
+        assert!(strips.iter().all(|strip| strip.particle_index != 0));
+        assert!(strips.iter().all(|strip| strip.points.len() == 1));
+        assert!(strips.iter().all(|strip| strip.points[0].width == 4.0));
+        system.step(&scene, 0.1).unwrap();
+        let strips = system.trail_strips();
+        assert_eq!(strips.len(), 2);
+        assert!(strips.iter().all(|strip| strip.points.len() == 2));
+        let mut twin = ParticleSystem::build(&scene, 32).unwrap();
+        twin.step(&scene, 0.1).unwrap();
+        assert_eq!(system.trail_strips(), twin.trail_strips());
+    }
+
+    #[test]
+    fn particle_trail_indices_follow_particle_compaction() {
+        let mut emitter = trail_emitter(trail_config(8, 0.0));
+        emitter.rate = 20.0;
+        emitter.initial_burst = 0;
+        emitter.lifetime = 0.45;
+        emitter.speed = 3.0;
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, emitter).unwrap();
+        let mut system = ParticleSystem::build(&scene, 32).unwrap();
+        for _ in 0..8 {
+            system.step(&scene, 0.1).unwrap();
+        }
+        assert!(!system.is_empty());
+        let strips = system.trail_strips();
+        assert!(!strips.is_empty());
+        for strip in strips {
+            let particle = &system.particles()[strip.particle_index];
+            assert!(strip.points.len() >= 2);
+            assert_eq!(
+                strip.points.last().unwrap().position,
+                particle.position,
+                "strip index follows the compacted particle list"
+            );
+        }
     }
 }

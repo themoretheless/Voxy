@@ -893,6 +893,97 @@ fn particle_sprites(
     keyed.into_iter().map(|(_, quad)| quad).collect()
 }
 
+/// Project one world-space trail point to logical screen pixels and clip depth.
+/// Points behind the camera or outside the clip volume are culled.
+fn project_particle_trail_point(
+    point: [f32; 3],
+    view_projection: Mat4,
+    viewport: Vec2,
+) -> Option<(Vec2, f32)> {
+    let clip = view_projection * Vec4::new(point[0], point[1], point[2], 1.0);
+    if !clip.is_finite() || clip.w <= 0.0 {
+        return None;
+    }
+    let ndc = clip.truncate() / clip.w;
+    if !ndc.is_finite()
+        || ndc.x < -1.0
+        || ndc.x > 1.0
+        || ndc.y < -1.0
+        || ndc.y > 1.0
+        || ndc.z < 0.0
+        || ndc.z > 1.0
+    {
+        return None;
+    }
+    Some((
+        Vec2::new(
+            (ndc.x * 0.5 + 0.5) * viewport.x,
+            (0.5 - ndc.y * 0.5) * viewport.y,
+        ),
+        ndc.z,
+    ))
+}
+
+/// Converts exposed trail strips into depth-sorted oriented screen quads.
+/// Each pair of consecutive strip vertices becomes one rotated rectangle whose
+/// long axis joins the two screen points and whose width and colour are the
+/// averages of the endpoints. Segments with an off-screen endpoint are culled.
+/// The caller paints these quads before `particle_sprites`, so trails sit
+/// behind particle heads in the overlay's painter order.
+fn particle_trail_quads(
+    trails: &[voxy_gameplay::ParticleTrailStrip3D],
+    view_projection: Mat4,
+    viewport: Vec2,
+) -> Vec<voxy_render::UiQuad> {
+    let mut keyed = Vec::new();
+    for trail in trails {
+        if trail.points.len() < 2 {
+            continue;
+        }
+        let projected: Vec<Option<(Vec2, f32)>> = trail
+            .points
+            .iter()
+            .map(|point| project_particle_trail_point(point.position, view_projection, viewport))
+            .collect();
+        for (index, pair) in trail.points.windows(2).enumerate() {
+            let (Some(tail), Some(head)) = (projected[index], projected[index + 1]) else {
+                continue;
+            };
+            let delta = head.0 - tail.0;
+            let length = delta.length();
+            if !length.is_finite() || length <= 1.0e-4 {
+                continue;
+            }
+            let width = (pair[0].width + pair[1].width) * 0.5;
+            if !width.is_finite() || width <= 0.0 {
+                continue;
+            }
+            let center = (tail.0 + head.0) * 0.5;
+            let mut color = [0.0; 4];
+            for (channel, value) in color.iter_mut().enumerate() {
+                *value = (pair[0].color[channel] + pair[1].color[channel]) * 0.5;
+            }
+            keyed.push((
+                (tail.1 + head.1) * 0.5,
+                voxy_render::UiQuad {
+                    rect: [
+                        center.x - length * 0.5,
+                        center.y - width * 0.5,
+                        length,
+                        width,
+                    ],
+                    color,
+                    // Rotation is counter-clockwise with clip-space y up, so the
+                    // screen-space (y down) delta needs its vertical sign flipped.
+                    rotation: (-delta.y).atan2(delta.x),
+                },
+            ));
+        }
+    }
+    keyed.sort_by(|left, right| right.0.total_cmp(&left.0));
+    keyed.into_iter().map(|(_, quad)| quad).collect()
+}
+
 fn model_part(graph: &voxy_scene::SceneGraph, owner: NodeId) -> Option<u32> {
     graph
         .component::<super::loader::StandaloneModelPart>(owner)
@@ -2510,6 +2601,101 @@ mod control_tests {
         assert_eq!(sprites.len(), 1);
         assert_eq!(sprites[0].rect, [45.0, 45.0, 10.0, 10.0]);
         assert_eq!(sprites[0].rotation, 1.25);
+    }
+    #[test]
+    fn particle_trail_quads_project_tapered_rotated_ribbons() {
+        let vertex = |position, color, width| voxy_gameplay::ParticleTrailVertex3D {
+            position,
+            color,
+            width,
+        };
+        let strip = voxy_gameplay::ParticleTrailStrip3D {
+            particle_index: 0,
+            points: vec![
+                vertex([-0.5, 0.0, 0.5], [1.0, 0.0, 0.0, 0.0], 0.0),
+                vertex([0.5, 0.0, 0.5], [0.0, 0.0, 1.0, 1.0], 4.0),
+            ],
+        };
+        let quads = particle_trail_quads(&[strip], Mat4::IDENTITY, Vec2::new(100.0, 100.0));
+        assert_eq!(quads.len(), 1);
+        for (actual, expected) in quads[0].rect.iter().zip([25.0, 49.0, 50.0, 2.0]) {
+            assert!((actual - expected).abs() < 1.0e-4, "{actual} vs {expected}");
+        }
+        assert_eq!(quads[0].color, [0.5, 0.0, 0.5, 0.5]);
+        assert_eq!(quads[0].rotation, 0.0);
+
+        // Screen points (40, 50) -> (50, 40): up-and-right is a positive angle
+        // in the sprite's clip-space (y up) rotation convention.
+        let diagonal = voxy_gameplay::ParticleTrailStrip3D {
+            particle_index: 0,
+            points: vec![
+                vertex([-0.2, 0.0, 0.5], [1.0; 4], 2.0),
+                vertex([0.0, 0.2, 0.5], [1.0; 4], 2.0),
+            ],
+        };
+        let quads = particle_trail_quads(&[diagonal], Mat4::IDENTITY, Vec2::new(100.0, 100.0));
+        assert_eq!(quads.len(), 1);
+        assert!((quads[0].rotation - std::f32::consts::FRAC_PI_4).abs() < 1.0e-5);
+        assert!((quads[0].rect[0] - (45.0 - 200.0_f32.sqrt() * 0.5)).abs() < 1.0e-4);
+        assert!((quads[0].rect[1] - (45.0 - 1.0)).abs() < 1.0e-4);
+    }
+    #[test]
+    fn particle_trail_quads_sort_far_to_near_and_cull_offscreen() {
+        let vertex = |position, color, width| voxy_gameplay::ParticleTrailVertex3D {
+            position,
+            color,
+            width,
+        };
+        let strip = |z: f32, half_x: f32| voxy_gameplay::ParticleTrailStrip3D {
+            particle_index: 0,
+            points: vec![
+                vertex([-half_x, 0.0, z], [1.0; 4], 2.0),
+                vertex([half_x, 0.0, z], [1.0; 4], 2.0),
+            ],
+        };
+        let quads = particle_trail_quads(
+            &[strip(0.2, 0.5), strip(0.8, 0.25)],
+            Mat4::IDENTITY,
+            Vec2::new(100.0, 100.0),
+        );
+        assert_eq!(quads.len(), 2);
+        assert!(quads[0].rect[2] < quads[1].rect[2], "far strip is first");
+        assert!((quads[0].rect[2] - 25.0).abs() < 1.0e-4);
+        assert!((quads[1].rect[2] - 50.0).abs() < 1.0e-4);
+
+        let offscreen = voxy_gameplay::ParticleTrailStrip3D {
+            particle_index: 0,
+            points: vec![
+                vertex([2.0, 0.0, 0.5], [1.0; 4], 2.0),
+                vertex([3.0, 0.0, 0.5], [1.0; 4], 2.0),
+            ],
+        };
+        let behind = voxy_gameplay::ParticleTrailStrip3D {
+            particle_index: 0,
+            points: vec![
+                vertex([0.0, 0.0, -1.0], [1.0; 4], 2.0),
+                vertex([0.0, 0.0, -2.0], [1.0; 4], 2.0),
+            ],
+        };
+        let zero_width = voxy_gameplay::ParticleTrailStrip3D {
+            particle_index: 0,
+            points: vec![
+                vertex([-0.5, 0.0, 0.5], [1.0; 4], 0.0),
+                vertex([0.5, 0.0, 0.5], [1.0; 4], 0.0),
+            ],
+        };
+        let single = voxy_gameplay::ParticleTrailStrip3D {
+            particle_index: 0,
+            points: vec![vertex([0.0, 0.0, 0.5], [1.0; 4], 2.0)],
+        };
+        assert!(
+            particle_trail_quads(
+                &[offscreen, behind, zero_width, single],
+                Mat4::IDENTITY,
+                Vec2::new(100.0, 100.0),
+            )
+            .is_empty()
+        );
     }
     #[test]
     fn tooltip_rect_clamps_inside_the_viewport() {

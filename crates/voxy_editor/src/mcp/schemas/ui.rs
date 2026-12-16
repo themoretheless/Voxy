@@ -1,10 +1,12 @@
 //! UI attachments. Keep the authored shape and the same defaults in the
 //! inspector, MCP resource, tools and schema completions.
 use super::{SchemaEntry, entry};
+use std::collections::BTreeMap;
 use voxy_gameplay::{
-    UiAccessibility, UiControl, UiDropdown, UiDropdownOption, UiImage, UiInputHints, UiLayoutChild,
-    UiLayoutGroup, UiRole, UiScroll, UiTabPage, UiTextAlignment, UiTextInput, UiTextScale,
-    UiTooltip,
+    LocalizationEntry, LocalizationLocale, LocalizationTable, UiAccessibility, UiControl,
+    UiDropdown, UiDropdownOption, UiImage, UiInputHints, UiLayoutChild, UiLayoutGroup,
+    UiLocalizedText, UiRole, UiScroll, UiTabPage, UiTextAlignment, UiTextInput, UiTextScale,
+    UiTooltip, VideoPlayerElement,
 };
 
 pub(super) fn entries() -> Vec<SchemaEntry> {
@@ -14,6 +16,54 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
             "ui",
             "Value control attached to game.ui-element.v1. This sample is a checkbox.",
             &UiControl::checkbox(false),
+        ),
+        entry(
+            "game.localization-table.v1",
+            "ui",
+            "Scene-wide localization table: declared locales, default/fallback locale and keyed translations; one active table is allowed.",
+            &LocalizationTable {
+                default_locale: "en-US".into(),
+                fallback_locale: Some("fr-FR".into()),
+                locales: vec!["en-US".into(), "fr-FR".into(), "de-DE".into()],
+                entries: vec![LocalizationEntry {
+                    key: "menu.start".into(),
+                    translations: BTreeMap::from([
+                        ("en-US".into(), "Start {name}".into()),
+                        ("fr-FR".into(), "Commencer {name}".into()),
+                        ("de-DE".into(), "Starten {name}".into()),
+                    ]),
+                }],
+            },
+        ),
+        entry(
+            "game.localization-locale.v1",
+            "ui",
+            "Active locale selection for one localization table; falls back through fallback_locale and default_locale.",
+            &LocalizationLocale {
+                locale: "fr-FR".into(),
+            },
+        ),
+        entry(
+            "game.ui-localized-text.v1",
+            "ui",
+            "Localization key and bounded arguments attached to game.ui-element.v1; resolves into the element's UiText content without mutating the scene.",
+            &UiLocalizedText {
+                key: "menu.start".into(),
+                arguments: BTreeMap::from([("name".into(), "Ada".into())]),
+            },
+        ),
+        entry(
+            "game.video-player.v1",
+            "ui",
+            "Image-sequence video player on a game.ui-element.v1 + game.ui-image.v1 owner: ordered frame texture keys, fps 0.1..120, loop/autoplay/start_frame; no codec or audio decoding.",
+            &VideoPlayerElement {
+                frames: vec!["ui/frame0".into(), "ui/frame1".into(), "ui/frame2".into()],
+                frames_per_second: 12.0,
+                looping: true,
+                autoplay: false,
+                start_frame: 0,
+                name: Some("Intro".into()),
+            },
         ),
         entry(
             "game.ui-accessibility.v1",

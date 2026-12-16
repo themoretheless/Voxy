@@ -141,6 +141,14 @@ impl App {
                             )
                             .map_err(motion_error)?;
                         } else if system == "dynamics.step" {
+                            if let Some(video) = self.play.video.as_mut() {
+                                let scene = access.write().map_err(|e| {
+                                    voxy_gameplay::GameplayFixedError::Motion(e.to_string())
+                                })?;
+                                video.step(scene, dt as f32).map_err(|e| {
+                                    voxy_gameplay::GameplayFixedError::Motion(e.to_string())
+                                })?;
+                            }
                             voxy_gameplay::SceneDynamics {
                                 animation: self.play.animation_2d.as_mut(),
                                 particles: self.play.particles.as_mut(),
@@ -721,6 +729,10 @@ impl App {
                 self.play.physics_2d =
                     Some(voxy_gameplay::Scene2dPhysics::build(&self.scene, 256)?);
                 self.play.animation_2d = Some(voxy_gameplay::Scene2dAnimation::build(&self.scene)?);
+                self.play.video = Some(voxy_gameplay::SceneVideoRuntime::build(
+                    &mut self.scene,
+                    64,
+                )?);
                 self.play.particles =
                     Some(voxy_gameplay::ParticleSystem::build(&self.scene, 4096)?);
                 self.play.decals = Some(voxy_gameplay::SceneDecals::build(&self.scene)?);

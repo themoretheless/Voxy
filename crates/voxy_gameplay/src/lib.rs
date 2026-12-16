@@ -31,6 +31,7 @@ mod kinematic;
 mod liquid_body;
 mod liquid_runtime;
 mod liquid_source;
+mod localization;
 mod navigation;
 mod physics_2d;
 mod physics_3d;
@@ -156,7 +157,8 @@ pub use navigation::{
 };
 pub use particles_3d::{
     Particle3D, ParticleEmitter3D, ParticleFieldShape3D, ParticleModule3D, ParticleShape3D,
-    ParticleSubEmitter3D, ParticleSystem,
+    ParticleSubEmitter3D, ParticleSystem, ParticleTrail3D, ParticleTrailStrip3D,
+    ParticleTrailVertex3D,
 };
 pub use physics_2d::{
     Cast2dHit, Overlap2dHit, Ray2dTarget, Raycast2dHit, RigidBody2D, Scene2dBodyCheckpoint,
@@ -194,6 +196,14 @@ mod decal_3d;
 mod dynamics;
 mod particles_3d;
 mod triggers;
+pub use localization::{
+    LOCALIZATION_LOCALE_SCHEMA, LOCALIZATION_TABLE_SCHEMA, LocalizationEntry, LocalizationLocale,
+    LocalizationTable, MAX_LOCALIZATION_ARGUMENT_KEY_BYTES, MAX_LOCALIZATION_ARGUMENT_VALUE_BYTES,
+    MAX_LOCALIZATION_ARGUMENTS, MAX_LOCALIZATION_ENTRIES, MAX_LOCALIZATION_KEY_BYTES,
+    MAX_LOCALIZATION_LOCALE_BYTES, MAX_LOCALIZATION_LOCALES, MAX_LOCALIZATION_TABLE_TEXT_BYTES,
+    MAX_LOCALIZATION_TEXT_BYTES, MAX_LOCALIZATION_TRANSLATIONS, UI_LOCALIZED_TEXT_SCHEMA,
+    UiLocalizedText, format_localized_text, validate_localization_metadata,
+};
 pub use triggers::{
     BoxTrigger, MAX_PAIRS as MAX_TRIGGER_PAIRS, TriggerEvent, TriggerPhase, TriggerTracker,
 };
@@ -204,6 +214,12 @@ pub use ui_actions::{
 pub use ui_input_hints::{UiHintSource, UiInputHints};
 pub use ui_layout::{
     UiLayoutAlign, UiLayoutChild, UiLayoutDirection, UiLayoutGroup, UiLayoutJustify,
+};
+pub use ui_runtime::video::{
+    MAX_VIDEO_FPS, MAX_VIDEO_FRAME_KEY_BYTES, MAX_VIDEO_FRAMES, MAX_VIDEO_NAME_BYTES,
+    MAX_VIDEO_PLAYERS, MIN_VIDEO_FPS, SceneVideoRuntime, SceneVideoRuntimeCheckpoint,
+    VIDEO_CHECKPOINT_VERSION, VIDEO_PLAYER_SCHEMA, VideoPlaybackStatus, VideoPlayerElement,
+    VideoPlayerState, validate_video_player_descriptors,
 };
 pub use ui_runtime::{
     FocusDirection, SceneUiCheckpoint, SceneUiRuntime, SceneUiSnapshotCheckpoint, TextCaretLayout,
@@ -476,9 +492,13 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<AudioChorusFilter>("game.audio-chorus.v1")?;
     registry.register::<UiElement>("game.ui-element.v1")?;
     registry.register::<UiImage>(UI_IMAGE_SCHEMA)?;
+    registry.register::<VideoPlayerElement>(VIDEO_PLAYER_SCHEMA)?;
     registry.register::<UiTextAlignment>("game.ui-text-alignment.v1")?;
     registry.register::<UiInputHints>("game.ui-input-hints.v1")?;
     registry.register::<UiTextScale>("game.ui-text-scale.v1")?;
+    registry.register::<LocalizationTable>("game.localization-table.v1")?;
+    registry.register::<LocalizationLocale>("game.localization-locale.v1")?;
+    registry.register::<UiLocalizedText>("game.ui-localized-text.v1")?;
     Ok(())
 }
 
@@ -825,6 +845,8 @@ fn validate_common_game_descriptors(
     triggers::validate_triggers(scene, capacity)
         .map_err(|error| format!("invalid game.box-trigger.v1 descriptor: {error}"))?;
     extract_scene_audio(scene, capacity)?;
+    validate_localization_metadata(scene)?;
+    validate_video_player_descriptors(scene)?;
     extract_scene_ui(scene, [1.0, 1.0], capacity)?;
     extract_scene_2d(
         scene,
