@@ -13,10 +13,10 @@ byte-identical.
 Final `web/pkg` rebuilt from the current tree with
 `VOXY_WEB_PROFILE=dev VOXY_WASM_BINDGEN=/tmp/voxy-wasm-bindgen-0.2.127/bin/wasm-bindgen web/build.sh`:
 
-- `web/pkg/voxy_web_bg.wasm`: 44,349,439 B, SHA-256
-  `74ecaa82e2341e5fa2eff0ae89b8b29b73858b336bded97d6f27070f812e4db0`
-- `web/pkg/voxy_web.js`: 172,886 B, SHA-256
-  `0a3c3d86c6ab069a37a9e56a5530094a550165b58a082febbe2d8c24ee3d590c`
+- `web/pkg/voxy_web_bg.wasm`: 44,736,982 B, SHA-256
+  `1e85c7dff28e7a9482f6882a510b100e506ee41bc9923e75520e74cc91aef0b8`
+- `web/pkg/voxy_web.js`: 174,780 B, SHA-256
+  `664985d4510474450a7d1866c234aa28cd1153b5fe99196d322da3c11f83db8a`
 - Browser: `Google Chrome Canary.app` (`Chrome/161.0.8219.4`) and
   `Microsoft Edge.app` (`Edg/159.0.4402.55`), headless. The qualification
   shell runs inside an outer process sandbox, so the test launcher adds
@@ -277,8 +277,9 @@ browser player, editor preview/Play and native player:
   expanded hierarchies and prefab documents remain valid. The scene object's
   world transform replaces the glTF node's local/parent transform, matching
   editor expanded hierarchies and the native `select_model_part` convention.
-  Selected parts deliberately use base geometry only (no per-part LOD),
-  matching native.
+  Selected parts use their per-part certified static LOD bundle when the
+  `.vmodel` recipe supplies one (`parts`, see below), otherwise the base node
+  geometry as the documented fallback.
 - **Hierarchy container** `{"node": 4294967295}`: expanded-hierarchy container;
   it draws nothing itself and its child objects carry concrete part indices.
   Children use their own scene transforms (copied from the imported node local
@@ -349,6 +350,158 @@ Metal adapter with
 `cargo test --locked -p voxy_native_player --lib offscreen_selected_model_parts -- --ignored`.
 `crates/voxy_model/src/project_gltf.rs` unit-tests `select_static_part`.
 
+## Model textures for certified LOD and OBJ
+
+Whole-model certified static `.vmodel` renders bind one texture to the shared
+certified `SceneLodGeometry` bundle, so base (LOD0), every coarse level and the
+static fallback all sample the same image and material:
+
+1. **Explicit recipe texture**: `{"version":1,"base":"...","certificate":"...",
+   "texture":"tex.png"}` resolves `tex.png` relative to the recipe source.
+   The image is validated/decoded at import (`ImageAsset::decode`, 64 MiB
+   source cap, 8192 px, 256 MiB decoded cap); sampling resolves through the
+   recipe/base `.import.json` model-wide default (`DEFAULT_MATERIAL_KEY`). The
+   explicit texture overrides any number of base materials and keeps LOD.
+2. **Automatic base texture**: without a recipe `texture`, glTF/GLB bases are
+   classified by `voxy_model::static_texture_binding`:
+   - all mesh-bearing nodes untextured → white fallback (no binding);
+   - all mesh-bearing nodes share one identical `(image, sampling, use_mips)`
+     binding → auto-bound to the whole certified bundle;
+   - mixed or multiple bindings → **grouped base fallback**: per-node base
+     draws keep each node's texture/material with LOD0 geometry (no certified
+     LOD), because one certified mesh cannot carry multiple textures. This is
+     consistent in native (`multi_material` flag), web and editor
+     (`whole_parts`); an explicit recipe `texture` is the way to keep LOD for a
+     multi-material base.
+3. **Raw static glTF/GLB** (no `.vmodel`): whole textured models use per-node
+   grouped draws with node textures/transforms in native, web and editor
+   (`ModelGraphics.whole_parts`); untextured models keep the single combined
+   mesh fast path. Raw OBJ stays white; textured OBJ uses a `.vmodel` recipe
+   with `texture` (OBJ `vt` UVs).
+
+Missing or invalid explicit recipe/part textures reject at import/load; a
+missing automatic base image rejects rather than silently misbinding. Binding
+adds no geometry: budgets are unchanged, the editor reuses `ResidencyCache` for
+image residency, and single-texture LOD remains one draw while grouped
+multi-material models draw once per mesh node (shared by `geometry_key`).
+Multi-material base fallback and missing/invalid texture rejection are covered
+by native loader tests (`static_lod_recipe_retains_per_material_base_and_recipe_sidecars`,
+`round27_textured_and_part_lod_fixtures_bind_expected_textures`).
+
+### Textured fixture and evidence
+
+- Generator: `textured/make_fixture.py` builds a 16×16 left-red/right-green
+  PNG, an embedded-texture GLB and a UV OBJ with a tiny bottom tab dropped by
+  the coarse indices (error 0.012 model units; 401 B certificates, levels
+  `[9,6]`), plus `model.vmodel` (auto binding) and `obj.vmodel`
+  (`"texture":"tex.png"`).
+- `project/base.glb` SHA-256 `31e18470…`, `project/base.obj` `19f6a2f1…`,
+  `project/tex.png` `8ad90c03…`, `project/proof.lod` = `project/obj.lod`
+  `af81dea3…`.
+- `textured/browser-textured-vmodel.vpak` (16,467 B, SHA-256 `5928d414…`,
+  sources=10 including GLB/OBJ bases, both certificates, `tex.png`, both
+  recipes and scene/assets).
+- Scene: `gltf-near`/`obj-near` (scale 4, coarse error > 1.15 px) and
+  `gltf-far`/`obj-far` (scale 0.5, coarse error ≤ 0.85 px).
+- Chrome Canary 161.0.8219.4 (`textured/evidence/report.json`): WebGPU/WebGL
+  byte-identical `8a42adc6…` (4,467 B; red 92,566 px, green 92,299 px); near
+  coarse errors 4.5766 px, far coarse errors 0.5855 px; all four objects show
+  left-red/right-green halves (base level near, coarse level far) with no
+  cross-color leakage.
+- Edge 159.0.4402.55 (`textured/evidence/edge/report.json`): WebGPU/WebGL
+  byte-identical `90a117d7…` (4,525 B; red 95,685, green 95,335; errors
+  4.6551 / 0.5955 px); identical region assertions.
+- Commands:
+
+```sh
+python3 tools/test_web_model_bindings.py --mode textures \
+  --browser "$CHROME" --pkg web/pkg --output docs/engine-status-2026-12-12/vmodel/textured/evidence
+python3 tools/test_web_model_bindings.py --mode textures \
+  --browser "$EDGE" --pkg web/pkg --output docs/engine-status-2026-12-12/vmodel/textured/evidence/edge
+```
+
+- Native real-adapter pixel test:
+  `render::lod_tests::offscreen_textured_certified_lod_and_per_part_lod_keep_bindings`
+  renders the textured and parts-lod packages at 960×540 and asserts the same
+  left-red/right-green regions, LOD histories (`[Some(0),Some(0),Some(1),Some(1)]`)
+  and per-part residency; it passes locally on Metal.
+
+## Per-part static LOD
+
+`voxy_editor --certify-lod BASE COARSE OUTPUT --part <node>` certifies one
+static glTF/GLB node's local mesh (after the base `.import.json` sidecar) for
+`editor.model-part.v1`; `COARSE` is an index list into that node's local mesh.
+It rejects OBJ bases, animated/skinned/morph bases, out-of-range nodes and
+non-mesh nodes (`model part N has no mesh`), re-verifies the archive and writes
+atomically. A `.vmodel` recipe binds the results with optional `parts`:
+
+```json
+{"version":1,"base":"base.glb","certificate":"proof.lod",
+ "parts":[{"node":1,"certificate":"left.lod"},
+          {"node":2,"certificate":"right.lod","texture":"optional.png"}]}
+```
+
+Recipes validate duplicate/`u32::MAX` part nodes, empty paths and the 512-part
+cap; each part archive identity is verified against the post-sidecar node mesh
+at import/load; `texture` on a part overrides the node's base material texture.
+Parts reuse the same static LOD policy (`target_pixels=1.0`,
+`hysteresis=0.15`), history and base fallback as whole models:
+
+- **Native/web**: every part model owns its own certified bundle, so each
+  selected part streams/evicts levels independently. With the fixture below,
+  `part-near` (scale 4) requests only LOD0, so its coarse level is evicted
+  (`resident [true,false]`), while `part-far` (scale 0.8) requests LOD1 and
+  keeps `[true,true]`. State LOD rows for part selections carry `"part": <node>`;
+  whole-model rows are unchanged. A raw GLB/OBJ part or a node without a part
+  certificate renders base node geometry with no LOD telemetry (the existing
+  `parts/` fixture is the fallback evidence).
+- **Editor**: per-part bundles are uploaded eagerly with all levels resident
+  (`upload_certified_lod_mesh`), counted in the same geometry preflight/budget;
+  selection/hysteresis and base fallback use `PartLodGraphics::for_view`. This
+  is the documented bounded editor version: no per-part streaming/eviction
+  (whole-model editor LOD streaming is unchanged).
+
+### Per-part LOD fixture and evidence
+
+- Generator: `parts-lod/make_fixture.py` reuses the parts `base.glb`
+  (`0378b21d…`), writes `left.indices`/`right.indices` (coarse `[0,1,2,0,2,3]`),
+  runs `--certify-lod --part 1/2`, a whole `proof.lod` (722 B, `8eaa04dc…`) and
+  the two part certificates `left.lod`/`right.lod` (377 B each, `e52f23e3…`).
+- `parts-lod/browser-parts-lod.vpak` (16,445 B, SHA-256 `acf205ce…`, sources=8:
+  `project.voxy`, `assets.json`, `main.scene.json`, `model.vmodel`, `base.glb`,
+  `proof.lod`, `left.lod`, `right.lod`).
+- Scene: `part-near` (node 2 green, scale 4), `part-far` (node 1 red, scale 0.8)
+  and `part-fallback` (raw GLB node 2 green, scale 4, no certificate).
+- Chrome Canary 161.0.8219.4 (`parts-lod/evidence/report.json`): WebGPU/WebGL
+  byte-identical `36b1c828…` (4,259 B; red 3,660, green 183,618); near coarse
+  error 3.0678 px, far coarse error 0.6517 px; LOD instances exactly
+  `part-near` (desired/selected 0/0, resident `[true,false]`, `part=2`) and
+  `part-far` (1/1, `[true,true]`, `part=1`); `part-fallback` has no LOD row;
+  region checks: `part-near`/`part-fallback` green-only, `part-far` red-only.
+- Edge 159.0.4402.55 (`parts-lod/evidence/edge/report.json`): WebGPU/WebGL
+  byte-identical `0dfaaf1a…` (4,330 B; red 3,782, green 189,728; errors
+  3.1205 / 0.6629 px); identical telemetry/region assertions.
+- Commands:
+
+```sh
+python3 tools/test_web_model_bindings.py --mode part-lod \
+  --browser "$CHROME" --pkg web/pkg --output docs/engine-status-2026-12-12/vmodel/parts-lod/evidence
+python3 tools/test_web_model_bindings.py --mode part-lod \
+  --browser "$EDGE" --pkg web/pkg --output docs/engine-status-2026-12-12/vmodel/parts-lod/evidence/edge
+```
+
+- Native GPU pixel test: the same ignored
+  `offscreen_textured_certified_lod_and_per_part_lod_keep_bindings` asserts the
+  per-part LOD pixel isolation, model keys/residency
+  (`("mesh",Some(1))` far coarse resident, `("mesh",Some(2))` near coarse
+  evicted, `("raw",Some(2))` non-LOD) and history `[Some(0),Some(1)]`.
+- Editor coverage: `crates/voxy_editor/tests/model_parts.rs`
+  (`textured_and_per_part_lod_fixtures_export_and_play`) exports both new
+  fixtures (closure includes `tex.png`/`left.lod`/`right.lod`) and opens them
+  in Play/packaged mode; `asset_checkpoint` round-trips texture bindings and
+  part certificates; `gpu_model` upload test asserts `whole_texture`,
+  `whole_parts` and eager `part_lods` residency against the same fixtures.
+
 ## LOD authoring CLI (`voxy_editor --certify-lod`)
 
 `voxy_editor --certify-lod BASE COARSE OUTPUT` certifies one coarse LOD level
@@ -364,12 +517,16 @@ file and preserve any existing output.
 
 Options: `--kind static|skinned|morph` (auto-detected from the base),
 `--search indexed|subdivided` (auto: indexed for static/skinned, subdivided for
-morph), `--depth N` (default 0), `--triangle-budget N` (default 4,000,000),
+morph), `--part N` (static glTF/GLB only: certify one node's local mesh),
+`--depth N` (default 0), `--triangle-budget N` (default 4,000,000),
 `--weight-bound F[,F...]` (morph; default authored `morph_weight_bounds()`),
 `--limits bytes=…,positions=…,levels=…,indices=…,cells=…,morphs=…,morph_vectors=…`
 (defaults match the editor/native archive limits). Errors are reported with
 the failing stage (`witness generation`, `archive encoding`/`re-verification`,
-`skeletal/morph LOD verification`, `morph LOD palette`).
+`skeletal/morph LOD verification`, `morph LOD palette`, `part certificate`/
+base identity). `--part` rejects OBJ bases, animated bases, out-of-range nodes
+and non-mesh nodes; base `.import.json` geometry transforms apply before
+identity checks exactly as in the importers.
 
 ```sh
 cargo build --locked -p voxy_editor --bin voxy_editor
@@ -390,16 +547,26 @@ target/debug/voxy_editor --certify-lod \
 target/debug/voxy_editor --certify-lod \
   docs/engine-status-2026-12-12/vmodel/morph-lod/project/base.glb \
   /tmp/morph.indices /tmp/morph.lod --weight-bound 0.5
+
+# Per-part static certificate for editor.model-part.v1 node 1
+target/debug/voxy_editor --certify-lod \
+  docs/engine-status-2026-12-12/vmodel/parts-lod/project/base.glb \
+  docs/engine-status-2026-12-12/vmodel/parts-lod/project/left.indices /tmp/left.lod \
+  --kind static --part 1
 ```
 
 `project/lod-1.obj` is the pinned meshopt probe output (`run_importer_probe.py`)
 used as the static coarse variant (SHA-256 `a5354d5c…`); it is not referenced
 by the package and does not change its closure. `project/proof.lod` (139,436 B,
 SHA-256 `03adaece…`), `skinned/project/proof.lod` (377 B, `cfea1d8d…`),
-`morph-lod/project/proof.lod` (467 B, `9aa8e683…`) and
-`parts/project/proof.lod` (722 B, `8eaa04dc…`) are reproduced byte-identically
-by the CLI. `tools/test_model_lod_authoring.py` checks all four fixtures,
-deterministic reruns, invalid indices, limit exhaustion and kind mismatch;
+`morph-lod/project/proof.lod` (467 B, `9aa8e683…`),
+`parts/project/proof.lod` (722 B, `8eaa04dc…`),
+`textured/project/proof.lod` = `obj.lod` (401 B, `af81dea3…`) and
+`parts-lod/project/proof.lod` (722 B, `8eaa04dc…`) plus its per-part
+`left.lod`/`right.lod` (377 B each, `e52f23e3…`) are reproduced
+byte-identically by the CLI. `tools/test_model_lod_authoring.py` checks all
+nine cases (including `--part 1/2`), deterministic reruns, invalid indices,
+limit exhaustion, kind mismatch, non-mesh/OBJ/animated `--part` rejection;
 evidence is in `authoring/report.json`.
 
 ## Existing regressions (final `web/pkg`, Chrome Canary)
@@ -511,6 +678,22 @@ python3 tools/test_web_model_parts.py --browser "$CHROME" --pkg web/pkg \
 python3 tools/test_web_model_parts.py --browser "$EDGE" --pkg web/pkg \
   --output "$VM/parts/evidence/edge"
 
+# Textured certified LOD fixture (GLB auto + OBJ recipe texture):
+python3 tools/test_web_model_bindings.py --mode textures --browser "$CHROME" --pkg web/pkg \
+  --output "$VM/textured/evidence"
+python3 tools/test_web_model_bindings.py --mode textures --browser "$EDGE" --pkg web/pkg \
+  --output "$VM/textured/evidence/edge"
+
+# Per-part static LOD fixture:
+python3 tools/test_web_model_bindings.py --mode part-lod --browser "$CHROME" --pkg web/pkg \
+  --output "$VM/parts-lod/evidence"
+python3 tools/test_web_model_bindings.py --mode part-lod --browser "$EDGE" --pkg web/pkg \
+  --output "$VM/parts-lod/evidence/edge"
+
+# Native real-adapter pixel checks (parts, textured LOD and per-part LOD):
+cargo test --locked -p voxy_native_player --lib offscreen_selected_model_parts -- --ignored
+cargo test --locked -p voxy_native_player --lib offscreen_textured_certified -- --ignored
+
 # Deterministic LOD authoring reproduction (static/skinned/morph/parts):
 python3 tools/test_model_lod_authoring.py --report "$VM/authoring/report.json"
 VOXY_WEB_NO_SANDBOX=1 python3 tools/test_web_browser.py --browser "$CHROME" --pkg web/pkg \
@@ -523,7 +706,9 @@ VOXY_WEB_NO_SANDBOX=1 python3 tools/test_web_browser.py --browser "$CHROME" --pk
 
 Evidence reports are under `evidence/`, `evidence/edge/`, `skinned/evidence/`,
 `skinned/evidence/edge/`, `morph/evidence/`, `morph/evidence/edge/`,
-`morph-lod/evidence/`, and `morph-lod/evidence/edge/`; decal evidence lives
+`morph-lod/evidence/`, `morph-lod/evidence/edge/`, `parts/evidence/`,
+`parts/evidence/edge/`, `textured/evidence/`, `textured/evidence/edge/`,
+`parts-lod/evidence/`, and `parts-lod/evidence/edge/`; decal evidence lives
 under `evidence/decals/{chrome,edge}/report.json` (see `decals/README.md`); each
 report carries the runtime hashes above.
 
@@ -547,19 +732,31 @@ report carries the runtime hashes above.
   replay instead. Web has no project checkpoint/restore API.
 - `editor.model-part.v1` is now honored for static glTF/GLB and static `.vmodel`
   bases in the browser player, editor preview/Play and native player, including
-  expanded-hierarchy containers. Selected parts intentionally render base node
-  geometry only (no per-part LOD), matching native; whole-model certified
-  static/skinned/morph LOD remains unchanged. Concrete parts on animated/
-  skinned/morph bases and on OBJ bases reject at validation. Browser E2E
-  covers valid part rendering/telemetry and the native real-adapter pixel test
-  above covers the same fixture; invalid-part rejection is covered by shared
-  `select_static_part` unit tests plus editor package/Play and native
+  expanded-hierarchy containers. Static parts use per-part certified LOD when
+  the recipe supplies `parts` (native/web stream and evict each part bundle
+  independently; editor loads all part levels eagerly under the geometry
+  budget with no per-part eviction) and fall back to base node geometry
+  otherwise. Per-part LOD is static-only: concrete parts on animated/skinned/
+  morph bases and on OBJ bases still reject. Whole-model certified static/
+  skinned/morph LOD remains unchanged. Invalid-part rejection is covered by
+  shared `select_static_part` unit tests plus editor package/Play and native
   project-load tests rather than a separate invalid browser package.
   Candidate selection uses the single browser primary camera.
-- Native selected-part pixel coverage is the `#[ignore]`d real-adapter test
-  `offscreen_selected_model_parts_render_only_selected_nodes` (passes locally on
-  Metal against the checked-in parts `.vpak`); GPU-less CI skips it, so browser
-  E2E remains the default pixel gate.
+- Certified whole-model LOD binds one texture per bundle. Multi-material/mixed
+  glTF bases without an explicit recipe `texture` cannot share one certified
+  mesh, so whole renders use grouped per-node base draws (textures preserved,
+  no certified LOD); an explicit recipe `texture` overrides all materials and
+  keeps LOD. Raw OBJ without a `.vmodel` recipe stays untextured (white); OBJ
+  material tint/base-color factors are not separately bound beyond vertex
+  colors and the optional single texture. Per-part texture overrides use the
+  same single-image binding (no per-material archives). The editor still
+  uploads the unused whole LOD bundle for multi-material certified bases
+  (counted in the geometry budget) while drawing grouped base parts.
+- Native real-adapter pixel coverage is the two `#[ignore]`d tests
+  `offscreen_selected_model_parts_render_only_selected_nodes` and
+  `offscreen_textured_certified_lod_and_per_part_lod_keep_bindings` (both pass
+  locally on Metal against the checked-in parts/textured/parts-lod `.vpak`s);
+  GPU-less CI skips them, so browser E2E remains the default pixel gate.
 - LOD authoring is exposed as the `voxy_editor --certify-lod` CLI (plus the
   public `voxy_editor::model_lod_certify` library API); there is no interactive
   GUI/MCP button for it, and producing a coarse variant/index list remains an
@@ -578,6 +775,8 @@ report carries the runtime hashes above.
   ~52x60 px.
 - Fixture `.vpak` files (`browser-vmodel.vpak`, `browser-skinned-vmodel.vpak`,
   `morph/morph-mixed.vpak`, `morph-lod/browser-morph-lod-vmodel.vpak`,
+  `parts/browser-model-parts.vpak`, `textured/browser-textured-vmodel.vpak`,
+  `parts-lod/browser-parts-lod.vpak`,
   `decals/browser-decals*.vpak`, `navigation/browser-navigation.vpak`) are
   versioned via `.gitignore` exceptions (decal E2E is documented in
   `decals/README.md`, dynamic navigation E2E in `navigation/README.md`);

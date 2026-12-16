@@ -1,19 +1,21 @@
-[1216/192419.304005:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
-[1216/192419.304277:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
-[70987:5771602:1216/192419.369486:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[1216/193339.023604:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[1216/193339.023978:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[80338:5831965:1216/193339.102890:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
 
-DevTools listening on ws://127.0.0.1:50219/devtools/browser/6c2fea87-ea23-489f-9650-621d34ebfbe0
+DevTools listening on ws://127.0.0.1:53058/devtools/browser/f1f8804c-3ec4-4660-a81b-69ebdc667117
 Trying to load the allocator multiple times. This is *not* supported.
-[71047:5772295:1216/192421.250497:ERROR:sandbox/mac/system_services.cc:31] SetApplicationIsDaemon: Error Domain=NSOSStatusErrorDomain Code=-50 "paramErr: error in user parameter list" (-50)
-[70993:5771610:1216/192421.919603:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
-[70993:5771610:1216/192421.919918:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
-[70993:5771610:1216/192421.919946:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
-[70993:5771610:1216/192421.919971:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
-[70993:5771610:1216/192421.920069:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
-[70993:5771610:1216/192421.920091:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
-[70993:5771610:1216/192421.920109:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
-[70993:5771610:1216/192421.920127:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
-[70993:5771610:1216/192421.920413:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
-[70993:5771610:1216/192421.920439:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
-[70993:5771610:1216/192421.920465:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
-[70993:5771610:1216/192421.920484:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
+[80396:5832469:1216/193341.175300:ERROR:sandbox/mac/system_services.cc:31] SetApplicationIsDaemon: Error Domain=NSOSStatusErrorDomain Code=-50 "paramErr: error in user parameter list" (-50)
+[80338:5831975:1216/193341.902711:ERROR:base/process/process_mac.cc:45] task_policy_set TASK_CATEGORY_POLICY: (os/kern) invalid argument (4)
+[80338:5831975:1216/193341.903036:ERROR:base/process/process_mac.cc:90] task_policy_set TASK_SUPPRESSION_POLICY: (os/kern) invalid argument (4)
+[80345:5831977:1216/193342.012024:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
+[80345:5831977:1216/193342.012312:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
+[80345:5831977:1216/193342.012325:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
+[80345:5831977:1216/193342.012340:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
+[80345:5831977:1216/193342.012457:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
+[80345:5831977:1216/193342.012468:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
+[80345:5831977:1216/193342.012481:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
+[80345:5831977:1216/193342.012496:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
+[80345:5831977:1216/193342.012794:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
+[80345:5831977:1216/193342.012811:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
+[80345:5831977:1216/193342.012828:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
+[80345:5831977:1216/193342.012905:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.

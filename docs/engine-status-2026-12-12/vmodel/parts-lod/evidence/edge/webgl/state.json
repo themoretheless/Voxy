@@ -1,0 +1,84 @@
+{
+  "package": "browser-parts-lod.vpak",
+  "status": "browser-parts-lod.vpak",
+  "backend": "Gl",
+  "ticks": 11,
+  "cameraTarget": [
+    0,
+    0,
+    0
+  ],
+  "objects": [
+    {
+      "id": "camera",
+      "model": null,
+      "part": null
+    },
+    {
+      "id": "part-fallback",
+      "model": "raw",
+      "part": 2
+    },
+    {
+      "id": "part-far",
+      "model": "mesh",
+      "part": 1
+    },
+    {
+      "id": "part-near",
+      "model": "mesh",
+      "part": 2
+    },
+    {
+      "id": "sun",
+      "model": null,
+      "part": null
+    }
+  ],
+  "lod": {
+    "instances": [
+      {
+        "asset": "mesh",
+        "desired": 1,
+        "level_errors_px": [
+          0,
+          0.6628566661991578
+        ],
+        "object": "part-far",
+        "part": 1,
+        "resident": [
+          true,
+          true
+        ],
+        "selected": 1
+      },
+      {
+        "asset": "mesh",
+        "desired": 0,
+        "level_errors_px": [
+          0,
+          3.1205066574128697
+        ],
+        "object": "part-near",
+        "part": 2,
+        "resident": [
+          true,
+          false
+        ],
+        "selected": 0
+      }
+    ],
+    "policy": {
+      "hysteresis": 0.15,
+      "target_pixels": 1
+    }
+  },
+  "canvas": {
+    "backingWidth": 1272,
+    "backingHeight": 711,
+    "cssWidth": 1272,
+    "cssHeight": 711,
+    "devicePixelRatio": 1
+  },
+  "capture": "capture.png"
+}

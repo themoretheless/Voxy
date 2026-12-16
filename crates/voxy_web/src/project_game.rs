@@ -935,6 +935,10 @@ impl ProjectGame {
             .to_vec()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "state serialization, LOD telemetry and selection rows share one coherent pass"
+    )]
     pub(crate) fn state(&self) -> Result<String, JsValue> {
         let document = self
             .loaded

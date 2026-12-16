@@ -1,0 +1,115 @@
+{
+  "package": "browser-textured-vmodel.vpak",
+  "status": "browser-textured-vmodel.vpak",
+  "backend": "BrowserWebGpu",
+  "ticks": 11,
+  "cameraTarget": [
+    0,
+    0,
+    0
+  ],
+  "objects": [
+    {
+      "id": "camera",
+      "model": null,
+      "part": null
+    },
+    {
+      "id": "gltf-far",
+      "model": "mesh",
+      "part": null
+    },
+    {
+      "id": "gltf-near",
+      "model": "mesh",
+      "part": null
+    },
+    {
+      "id": "obj-far",
+      "model": "obj",
+      "part": null
+    },
+    {
+      "id": "obj-near",
+      "model": "obj",
+      "part": null
+    },
+    {
+      "id": "sun",
+      "model": null,
+      "part": null
+    }
+  ],
+  "lod": {
+    "instances": [
+      {
+        "asset": "mesh",
+        "desired": 1,
+        "level_errors_px": [
+          0,
+          0.5955345885648079
+        ],
+        "object": "gltf-far",
+        "resident": [
+          true,
+          true
+        ],
+        "selected": 1
+      },
+      {
+        "asset": "mesh",
+        "desired": 0,
+        "level_errors_px": [
+          0,
+          4.655117504841678
+        ],
+        "object": "gltf-near",
+        "resident": [
+          true,
+          true
+        ],
+        "selected": 0
+      },
+      {
+        "asset": "obj",
+        "desired": 1,
+        "level_errors_px": [
+          0,
+          0.5955345885648079
+        ],
+        "object": "obj-far",
+        "resident": [
+          true,
+          true
+        ],
+        "selected": 1
+      },
+      {
+        "asset": "obj",
+        "desired": 0,
+        "level_errors_px": [
+          0,
+          4.655117504841678
+        ],
+        "object": "obj-near",
+        "resident": [
+          true,
+          true
+        ],
+        "selected": 0
+      }
+    ],
+    "policy": {
+      "hysteresis": 0.15,
+      "target_pixels": 1
+    }
+  },
+  "canvas": {
+    "backingWidth": 1272,
+    "backingHeight": 711,
+    "cssWidth": 1272,
+    "cssHeight": 711,
+    "devicePixelRatio": 1
+  },
+  "capture": "capture.png"
+}

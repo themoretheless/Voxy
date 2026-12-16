@@ -165,6 +165,10 @@ fn upload_static_lod(
     })
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "node mesh/certificate, images, texture override, renderer/device/queue and budget are all required"
+)]
 fn upload_static_part_lod(
     node_index: u32,
     node: &voxy_model::ImportedNode,
@@ -577,17 +581,6 @@ pub(crate) fn select_geometry<'a>(
     Some(lod.static_base())
 }
 
-/// Admits optional index levels for static LOD models against remaining
-/// browser model-geometry headroom, evicts unrequested levels and leaves the
-/// draw pass to select the resident level per instance.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "browser LOD admission joins the frame camera, package models and geometry budget"
-)]
-#[expect(
-    clippy::too_many_lines,
-    reason = "per-instance requests, eviction and streaming admission share one budget pass"
-)]
 fn static_lod<'a>(
     models: &'a BTreeMap<AssetId, ProjectModel>,
     part_models: &'a BTreeMap<(AssetId, u32), ProjectModel>,
@@ -622,6 +615,17 @@ fn static_lod_mut<'a>(
     }
 }
 
+/// Admits optional index levels for static LOD models (whole and per-part)
+/// against remaining browser model-geometry headroom, evicts unrequested
+/// levels and leaves the draw pass to select the resident level per instance.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "browser LOD admission joins the frame camera, whole/part models and geometry budget"
+)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "per-instance requests, eviction and streaming admission share one budget pass"
+)]
 pub(crate) fn select_lod(
     renderer: &SceneRenderer,
     device: &wgpu::Device,

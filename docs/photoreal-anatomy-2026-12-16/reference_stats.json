@@ -1,0 +1,76 @@
+{
+  "schema": "voxy.reference_folder_stats.v1",
+  "folder": "/Users/themoretheless/pCloud Drive/nyash",
+  "analyzed": "2026-12-16",
+  "privacy": "aggregate statistics only; no reference images copied, embedded or committed",
+  "inventory": {
+    "total_files_media": 7226,
+    "images": 7225,
+    "video_mp4": 1,
+    "images_payload_gb": 1.91,
+    "video_payload_gb": 1.04,
+    "total_payload_gb": 2.95,
+    "formats": {"jpg": 6841, "png": 358, "jpeg": 19, "gif": 5, "webp": 2, "mp4": 1},
+    "directories": {"root": 6802, "sorted": 419, "New folder (7)": 5},
+    "naming_groups": {"NYASH_ prefix": 4959, "screenshot/PNG/IMG_": 1287, "sorted": 419, "VK-style ID": 303, "other": 232, "UUID": 11, "image-N": 10, "New folder (7)": 5},
+    "dimensions": {"width_median": 640, "width_min": 180, "width_max": 4080, "height_median": 777, "height_min": 140, "height_max": 5616, "megapixels_median": 0.52, "megapixels_max": 21.03, "portrait": 4617, "landscape": 2478, "square": 130},
+    "quality": {"short_side_le_480": 1940, "short_side_le_720": 5110, "short_side_ge_900": 882, "short_side_ge_1080": 518, "sorted_short_side_median": 853, "root_short_side_median": 594},
+    "duplicates": {"unique_md5": 7212, "duplicate_groups": 13, "extra_copies": 13, "sorted_names_also_in_root": 10},
+    "corrupt": {"unreadable_or_truncated": 1, "example": "New folder (7)/12.jpg"},
+    "exif_first_800": {"with_exif": 787, "with_date": 419, "with_camera_model": 0}
+  },
+  "content": {
+    "classification": "mixed explicit adult internet material: modern amateur/studio photos, vintage/retro scans, screenshots/memes, a few close-ups; not a controlled anatomical reference set",
+    "curated_subset": "sorted/ (419) appears to be a manually curated selection; root is a raw dump; New folder (7) holds 5 vintage photos",
+    "watermarks_or_brands": "visible on many images (e.g. PornHub, BANG, trahbabah, NYASH-style marks)",
+    "typical_lighting": "amateur flash, phone HDR, window/ambient, mixed white balance; occasional studio; few controlled macro setups",
+    "coverage": "mostly full-body/selfie/sex-act views; vulva/areola macro coverage is a minority; high-skin-fraction (close-up) images are common but not clinical or consistently lit",
+    "provenance": "scraped third-party content; consent, age and licensing cannot be verified from files; not usable as texture/model assets or for redistribution"
+  },
+  "reference_color_statistics": {
+    "method": "skin mask in YCbCr + saturation/gating over 419 sorted images and 300 random root images (thumbnails <=512 px); medians/percentiles over skin pixels, aggregate only",
+    "sorted_419": {
+      "skin_median_rgb_srgb": [0.7216, 0.5490, 0.4471],
+      "skin_p10_rgb_srgb": [0.4039, 0.2667, 0.1922],
+      "skin_p90_rgb_srgb": [0.9137, 0.7686, 0.6941],
+      "median_saturation": 0.3625,
+      "median_luma": 0.5896,
+      "luma_p10": 0.3031,
+      "luma_p90": 0.7969,
+      "per_image_median_skin_fraction": 0.5739,
+      "closeups_skin_gt_0.55": 221
+    },
+    "root_sample_300": {
+      "skin_median_rgb_srgb": [0.7294, 0.5412, 0.4275],
+      "median_saturation": 0.3846,
+      "median_luma": 0.5868,
+      "luma_p10": 0.2981,
+      "luma_p90": 0.8063,
+      "per_image_median_skin_fraction": 0.5594,
+      "closeups_skin_gt_0.55": 152
+    },
+    "redder_mucosa_like_pixels_sorted": {"median_rgb_srgb": [0.6549, 0.4353, 0.3294], "median_saturation": 0.4725, "median_luma": 0.4897}
+  },
+  "render_comparison": {
+    "target_interpretation": "skin median ~ (0.73, 0.55, 0.44) sRGB, saturation ~0.36, luma ~0.59, luma p10..p90 ~0.30..0.80",
+    "first_pass_final": {
+      "labia_cycles_lookdev.png": {"median_rgb_srgb": [0.678, 0.526, 0.478], "median_saturation": 0.281, "median_luma": 0.562, "luma_p10": 0.360, "luma_p90": 0.664},
+      "breasts_cycles_cold.png": {"median_rgb_srgb": [0.757, 0.580, 0.502], "median_saturation": 0.340, "median_luma": 0.625, "luma_p10": 0.500, "luma_p90": 0.703}
+    },
+    "reference_informed_lighting_test": {
+      "note": "warmer/directional key, reduced cool fill and HDRI; raw renders measured",
+      "labia_v2_raw": {"median_rgb_srgb": [0.749, 0.584, 0.522], "median_saturation": 0.286, "median_luma": 0.624, "luma_p10": 0.369, "luma_p90": 0.759},
+      "breasts_v2_raw": {"median_rgb_srgb": [0.741, 0.576, 0.502], "median_saturation": 0.321, "median_luma": 0.617, "luma_p10": 0.425, "luma_p90": 0.697},
+      "after_grade_test": {
+        "labia_v2_graded": {"median_rgb_srgb": [0.690, 0.502, 0.431], "median_saturation": 0.354, "median_luma": 0.549, "luma_p10": 0.352, "luma_p90": 0.669},
+        "breasts_v2_graded": {"median_rgb_srgb": [0.725, 0.549, 0.463], "median_saturation": 0.375, "median_luma": 0.592, "luma_p10": 0.380, "luma_p90": 0.680}
+      }
+    }
+  },
+  "conclusions": [
+    "reference photos confirm the earlier critique: the first-pass renders were too cool/blue, slightly too flat and waxy; skin target is warmer with a wider tonal range",
+    "reference photos cannot supply the missing 3D geometry, calibrated SSS or clean PBR/SSS maps: mostly low/medium resolution, mixed lighting, watermarks, varied subjects and explicit non-clinical framing",
+    "use them only as private visual reference for palette/lighting/anatomy variability after selecting rights-cleared, consent/age-verified non-identifying close-ups; do not ingest, copy or redistribute them as assets",
+    "matching aggregate palette/contrast improves the look-dev but does not make the image photographic; the dominant remaining gap is still scan/sculpt geometry and photo-grade texture sets"
+  ]
+}

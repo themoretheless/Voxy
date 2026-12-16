@@ -405,10 +405,6 @@ pub(super) fn load_model(
 /// Groups textured static glTF/GLB nodes into per-node base draws. Used for
 /// whole models with mixed/multiple textures (including multi-material
 /// certified bases, where a single certified mesh cannot carry all textures).
-#[expect(
-    clippy::too_many_arguments,
-    reason = "nodes, images, sidecar, renderer/device/queue and budget are all required"
-)]
 pub(super) fn upload_static_gltf_nodes(
     nodes: Vec<voxy_model::ImportedNode>,
     images: &[voxy_render::ImageAsset],

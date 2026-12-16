@@ -1,15 +1,11 @@
-[1216/192415.612301:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
-[1216/192415.612545:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
-[70943:5770941:1216/192415.669490:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[1216/193334.440819:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[1216/193334.441124:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[80240:5830942:1216/193334.638103:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
 
-DevTools listening on ws://127.0.0.1:50158/devtools/browser/40acecf8-efa1-416e-a68f-399a9ddfa04e
+DevTools listening on ws://127.0.0.1:53009/devtools/browser/046e623c-712c-4cbc-a2c9-32a8913190f8
 Trying to load the allocator multiple times. This is *not* supported.
-[70984:5771379:1216/192418.199687:ERROR:sandbox/mac/system_services.cc:31] SetApplicationIsDaemon: Error Domain=NSOSStatusErrorDomain Code=-50 "paramErr: error in user parameter list" (-50)
-[70949:5770949:1216/192419.165268:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
-[70949:5770949:1216/192419.165753:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
-[70949:5770949:1216/192419.165770:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
-[70949:5770949:1216/192419.165786:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
-[70949:5770949:1216/192419.165962:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
-[70949:5770949:1216/192419.165989:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
-[70949:5770949:1216/192419.166008:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
-[70949:5770949:1216/192419.166026:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
+[80318:5831643:1216/193337.691624:ERROR:sandbox/mac/system_services.cc:31] SetApplicationIsDaemon: Error Domain=NSOSStatusErrorDomain Code=-50 "paramErr: error in user parameter list" (-50)
+[80263:5830960:1216/193338.864611:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
+[80263:5830960:1216/193338.866840:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.
+[80263:5830960:1216/193338.866914:ERROR:gpu/command_buffer/service/shared_image/shared_image_manager.cc:423] SharedImageManager::ProduceOverlay: Trying to Produce a Overlay representation from a non-existent mailbox.
+[80263:5830960:1216/193338.866942:ERROR:components/viz/service/display_embedder/skia_output_device_buffer_queue.cc:264] Invalid mailbox.

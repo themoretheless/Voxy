@@ -102,6 +102,60 @@ do
 done
 ```
 
+## Звук воксельного террейна в браузере
+
+Демо `index.html?voxel=1` теперь одновременно владеет реальным
+`voxy_world::World` (27 чанков) и аудио-рантаймом. Host
+([`browser/audio.rs`](../../crates/voxy_web/src/browser/audio.rs)) строит
+синтетическую `SceneGraph` с `AudioListener` в центре персонажа и тремя
+пространственными источниками относительно него: `clear-above` (+10 м),
+`occluded-below` (−3 м, пересекает твёрдые воксели террейна) и
+`rear-right-above` (+4/+4/+6 м, front/back notch + elevation ITD/ILD). Мировые
+координаты получаются точной инверсией `voxel_character_position()`
+(`world = local*16 + [16,10,16]`). Каждый фиксированный 1/60 с тик host
+вызывает `extract_scene_audio_with_voxel_world_cached(..., world, revision,
+&mut cache)` и `SceneAudioRuntime`; listener и источники следуют за
+персонажем. Кнопка `#sound` в `index.html` включает `AudioContext` по жесту,
+PCM уходит в `game-sound.mjs`; `window.voxyDemo.audioStatus()` и wasm-bindings
+`voxel_audio_step` / `take_voxel_audio` / `voxel_audio_status` отдают
+наблюдаемое состояние. Звуковой аккумулятор `audioTime` независим от
+GPU-контактов персонажа, поэтому аудио не замирает при pending-шаге.
+
+Внешний DDA-кэш (`ExternalVoxelOcclusionCache`, ёмкость 8, FIFO) ключуется
+точными позициями listener/source и host-ревизией мира; ревизия бампается на
+загрузке мира, `destroy_voxel_center`, `pour_voxel_water`,
+`start_water_boundary_demo` и `poll_voxel_water`. Статистика
+(`builds/reuses/evictions/invalidations/entries/revision`) входит в status.
+Полный snapshot террейна не копируется: на ревизию ≤ `32 × 3` ленивых
+sample'ов, между ревизиями — O(1) попадания.
+
+Headless E2E: [terrain-audio.mjs](../../web/tests/terrain-audio.mjs) +
+[test_web_terrain_audio.py](../../tools/test_web_terrain_audio.py). Проверяются
+Chrome Canary 161.0.8219.4 и Edge 159.0.4402.55 в WebGPU и WebGL:
+
+| Наблюдение | WebGPU | WebGL |
+|---|---|---|
+| settled: `occluded-below` combined / static / voxel | `0.015849 / 1.0 / 0.015849` | `0.015849 / 1.0 / 0.015849` |
+| `clear-above` / `rear-right-above` occlusion | `1.0` / `1.0` | `1.0` / `1.0` |
+| pinna: clear / below / rear | cutoff `11000 / 6500 / 9085.9 Гц`; ITD `+120 / −120 / +311.1 µs`; rear notch `0.655`, ILD `+0.728 дБ` | то же |
+| idle: cache builds / reuses | `204 → 204`; reuses растут (+60) | `201 → 201`; reuses растут (+60) |
+| D-движение: builds / listener local x | `→ 216`; x `+0.0208` | `→ 213`; x `+0.0208` |
+| `#destroy` (91 блок): revision / invalidations | `1 → 3`; `invalidations 8` | `1 → 2`; `invalidations 8` |
+| `#destroy`: `occluded-below` gain | `0.015849 → 1.0` | `0.015849 → 1.0` |
+
+Отчёты и состояния:
+[terrain Chrome Canary](audio/browser-e2e/terrain-chrome-canary/report.json),
+[terrain Edge](audio/browser-e2e/terrain-edge/report.json). E2E выполнен на
+приватной dev-сборке `/tmp/audio_pkg` (`voxy_web_bg.wasm`
+`e8ff9663e46e…`, `wasm-bindgen-cli 0.2.127`); отчёты фиксируют SHA-256
+wasm/JS; финальная пересборка `web/pkg` остаётся за lead.
+
+Границы: аудио есть только в режиме `voxel=1` (не в `terrain=1`/`gravity=1`/
+`waterCheck=1`/animated); синтетическая сцена — демонстрационный host внешнего
+`World`, а не произвольный игровой проект; проверены Chrome/Edge WebGPU+WebGL,
+не Firefox/Safari. `pinna` — детерминированная аппроксимация (см.
+[audio.md](audio.md)), не измеренный HRTF.
+
 ## R-15 · P1 · M · одновременное касание и движение
 
 В River Run при удержании направления вторым пальцем нельзя было разрушить

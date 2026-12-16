@@ -5,7 +5,7 @@
     "version": "Chrome/161.0.8219.4"
   },
   "runtime": {
-    "wasm_sha256": "03388a3fa4f13511042bea9bcb0ac51b7ac9be3bb9e735cbd76581aa2dfc0953",
+    "wasm_sha256": "1e85c7dff28e7a9482f6882a510b100e506ee41bc9923e75520e74cc91aef0b8",
     "bindings_sha256": "664985d4510474450a7d1866c234aa28cd1153b5fe99196d322da3c11f83db8a",
     "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
     "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",

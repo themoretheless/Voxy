@@ -1,1 +1,1 @@
-{"backend":"Gl","ticks":130,"destroyed":91,"audio":{"frames":155200,"peak":0.379250705242157,"rms":0.1757922163167874},"cache":{"builds":201,"entries":8,"evictions":193,"invalidations":0,"reuses":249,"revision":1}}
+{"backend":"Gl","ticks":130,"destroyed":91,"audio":{"frames":126400,"peak":0.37925076484680176,"rms":0.18745382970178573},"cache":{"builds":201,"entries":8,"evictions":193,"invalidations":0,"reuses":249,"revision":1}}

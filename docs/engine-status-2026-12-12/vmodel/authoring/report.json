@@ -6,25 +6,55 @@
       "archive_bytes": 139436,
       "sha256": "03adaece5d8caa8af729b1f816b5059d2b2df98fc168e6b30b58cb627c6c404d",
       "fixture_sha256": "03adaece5d8caa8af729b1f816b5059d2b2df98fc168e6b30b58cb627c6c404d",
-      "stdout": "kind=Static search=Indexed archive_bytes=139436 levels=2 base_indices=1536 level_indices=[1536, 768] level_errors=[0.0, 0.047309662758212655] weight_bounds=[]"
+      "stdout": "kind=Static search=Indexed part=None archive_bytes=139436 levels=2 base_indices=1536 level_indices=[1536, 768] level_errors=[0.0, 0.047309662758212655] weight_bounds=[]"
     },
     "skinned": {
       "archive_bytes": 377,
       "sha256": "cfea1d8d155ad6c8120c2d962b89bc56452d8f65765ef3f33a961198d9ffde98",
       "fixture_sha256": "cfea1d8d155ad6c8120c2d962b89bc56452d8f65765ef3f33a961198d9ffde98",
-      "stdout": "kind=Skinned search=Indexed archive_bytes=377 levels=2 base_indices=9 level_indices=[9, 6] level_errors=[0.0, 0.008000000379979614] weight_bounds=[]"
+      "stdout": "kind=Skinned search=Indexed part=None archive_bytes=377 levels=2 base_indices=9 level_indices=[9, 6] level_errors=[0.0, 0.008000000379979614] weight_bounds=[]"
     },
     "morph": {
       "archive_bytes": 467,
       "sha256": "9aa8e683d879187b8041e78cc0e2d445dda51555d22522f9f39226f39e7c65b3",
       "fixture_sha256": "9aa8e683d879187b8041e78cc0e2d445dda51555d22522f9f39226f39e7c65b3",
-      "stdout": "kind=Morph search=Subdivided archive_bytes=467 levels=2 base_indices=9 level_indices=[9, 6] level_errors=[0.0, 0.008000000379979623] weight_bounds=[0.5]"
+      "stdout": "kind=Morph search=Subdivided part=None archive_bytes=467 levels=2 base_indices=9 level_indices=[9, 6] level_errors=[0.0, 0.008000000379979623] weight_bounds=[0.5]"
     },
     "parts": {
       "archive_bytes": 722,
       "sha256": "8eaa04dce7629c07f8e15bc657e30795edd2cd1e9883980b661dbe2e8de5c4cf",
       "fixture_sha256": "8eaa04dce7629c07f8e15bc657e30795edd2cd1e9883980b661dbe2e8de5c4cf",
-      "stdout": "kind=Static search=Indexed archive_bytes=722 levels=2 base_indices=18 level_indices=[18, 12] level_errors=[0.0, 0.008000000380257171] weight_bounds=[]"
+      "stdout": "kind=Static search=Indexed part=None archive_bytes=722 levels=2 base_indices=18 level_indices=[18, 12] level_errors=[0.0, 0.008000000380257171] weight_bounds=[]"
+    },
+    "textured-gltf": {
+      "archive_bytes": 401,
+      "sha256": "af81dea3d872f51108c53b3897d2878675165a32a196db4cace9cc3b942c9662",
+      "fixture_sha256": "af81dea3d872f51108c53b3897d2878675165a32a196db4cace9cc3b942c9662",
+      "stdout": "kind=Static search=Indexed part=None archive_bytes=401 levels=2 base_indices=9 level_indices=[9, 6] level_errors=[0.0, 0.01200002431869513] weight_bounds=[]"
+    },
+    "textured-obj": {
+      "archive_bytes": 401,
+      "sha256": "af81dea3d872f51108c53b3897d2878675165a32a196db4cace9cc3b942c9662",
+      "fixture_sha256": "af81dea3d872f51108c53b3897d2878675165a32a196db4cace9cc3b942c9662",
+      "stdout": "kind=Static search=Indexed part=None archive_bytes=401 levels=2 base_indices=9 level_indices=[9, 6] level_errors=[0.0, 0.01200002431869513] weight_bounds=[]"
+    },
+    "parts-lod-whole": {
+      "archive_bytes": 722,
+      "sha256": "8eaa04dce7629c07f8e15bc657e30795edd2cd1e9883980b661dbe2e8de5c4cf",
+      "fixture_sha256": "8eaa04dce7629c07f8e15bc657e30795edd2cd1e9883980b661dbe2e8de5c4cf",
+      "stdout": "kind=Static search=Indexed part=None archive_bytes=722 levels=2 base_indices=18 level_indices=[18, 12] level_errors=[0.0, 0.008000000380257171] weight_bounds=[]"
+    },
+    "parts-lod-left": {
+      "archive_bytes": 377,
+      "sha256": "e52f23e3a97a992d532817d7767e50f31130a72c0070ce2bf4af626417cde096",
+      "fixture_sha256": "e52f23e3a97a992d532817d7767e50f31130a72c0070ce2bf4af626417cde096",
+      "stdout": "kind=Static search=Indexed part=Some(1) archive_bytes=377 levels=2 base_indices=9 level_indices=[9, 6] level_errors=[0.0, 0.008000000379979616] weight_bounds=[]"
+    },
+    "parts-lod-right": {
+      "archive_bytes": 377,
+      "sha256": "e52f23e3a97a992d532817d7767e50f31130a72c0070ce2bf4af626417cde096",
+      "fixture_sha256": "e52f23e3a97a992d532817d7767e50f31130a72c0070ce2bf4af626417cde096",
+      "stdout": "kind=Static search=Indexed part=Some(2) archive_bytes=377 levels=2 base_indices=9 level_indices=[9, 6] level_errors=[0.0, 0.008000000379979616] weight_bounds=[]"
     },
     "morph-authored-bounds": {
       "archive_bytes": 467,
@@ -34,6 +64,9 @@
   "rejections": [
     "out-of-range coarse index",
     "archive byte limit",
-    "skinned kind on morph base"
+    "skinned kind on morph base",
+    "non-mesh part node",
+    "part selection on OBJ base",
+    "part selection on animated base"
   ]
 }

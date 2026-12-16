@@ -79,3 +79,7 @@ They are **still CGI**, not photographs:
 - `rustfmt --edition 2024 --check` on both modified examples — passed.
 - Renders were produced by the scripts in `tools/photoreal-anatomy/`; image
   SHA-256 hashes are recorded in `report.json`.
+
+## Reference folder analysis (2026-12-16)
+
+A local reference folder (`/Users/themoretheless/pCloud Drive/nyash`) was inspected as an aggregate-only study: inventory, quality, provenance constraints, skin-tone/lighting statistics and its fit for this task. No reference images were copied or embedded. See [`reference-analysis.md`](reference-analysis.md) and [`reference_stats.json`](reference_stats.json).

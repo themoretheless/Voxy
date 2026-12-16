@@ -115,3 +115,7 @@ CC0 mannequin plus a procedural pelvic manifold (not a scan or high-end sculpt),
 all skin/areola detail is procedural (no photo PBR textures), there is no
 vellus/pubic hair, no measured SSS, and the scene is path-traced offline rather
 than rendered by Voxy. See the docs README for the full gap list.
+
+## Reference photo analysis
+
+See [`docs/photoreal-anatomy-2026-12-16/reference-analysis.md`](../../docs/photoreal-anatomy-2026-12-16/reference-analysis.md) for the aggregate analysis of the local `nyash` photo folder and why it can only be used as a private visual/statistical reference, not as texture or model input.

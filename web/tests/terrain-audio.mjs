@@ -114,10 +114,21 @@ try {
   const idleAudio = await captureAudio();
   assert.ok(idleAudio.frames > settledFrames, 'idle audio did not advance');
   // Move the listener with a real DOM key; sources follow and cache rebuilds.
+  const settledX = phases.idle.listenerLocal[0];
   await key('KeyD', 'd', 68, true);
-  await drive(40);
+  let moved = false;
+  for (let i = 0; i < 600 && !moved; i++) {
+    await evaluate('driveTerrain(1)');
+    const x = await evaluate(`(() => {
+      const c = document.querySelector('#scene');
+      const p = (c.dataset.characterPosition || '').split(',').map(Number);
+      return p.length === 3 && Number.isFinite(p[0]) ? p[0] : null;
+    })()`);
+    if (x !== null && Math.abs(x - settledX) > 0.02) moved = true;
+  }
   await key('KeyD', 'd', 68, false);
   await drive(2);
+  assert.ok(moved, 'D did not move the character/listener');
   phases.moved = await status();
   // Terrain edit: destroy the center blocks (world revision bump + cache
   // invalidation); the occluded-below path loses solids near the surface.

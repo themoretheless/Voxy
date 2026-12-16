@@ -27,7 +27,7 @@ pub struct ExternalVoxelCacheStats {
 /// Bounded cross-tick DDA-gain cache for a host-owned `voxy_world::World`.
 ///
 /// Keys are exact `(listener_bits, source_bits)` pairs; values are the bounded
-/// voxel DDA gain computed by [`voxel_world_occlusion_gain`]. When the host
+/// voxel DDA gain computed by [`crate::voxel_world_occlusion_gain`]. When the host
 /// reports a different `world_revision`, all entries are invalidated before the
 /// next extraction (the caller must bump the revision on every world edit,
 /// streaming/residency change or world replacement). Idle/static geometry with

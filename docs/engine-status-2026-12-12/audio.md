@@ -166,11 +166,11 @@ Chrome Canary и Edge, WebGPU+WebGL) даёт:
 | settled: occluded-below occlusion/static/voxel | `0.015849 / 1.0 / 0.015849` | `0.015849 / 1.0 / 0.015849` |
 | settled: rear-right-above occlusion | `1.0` | `1.0` |
 | pinna: clear-above / occluded-below / rear | cutoff `11000 / 6500 / 9085.9 Гц`; ITD `+120 / −120 / +311.1 µs`; rear notch `0.655`, ILD `+0.728 дБ` | то же |
-| settled → idle: cache builds / reuses | `204 → 204`, `reuses +60` | `201 → 201`, `reuses +60` |
-| moved (D): builds / listener x | `204 → 240/243`, listener local x `+0.0625/+0.0677` | `201 → 321`, local x `+0.2083` |
-| destroy (`#destroy`, 91 блок): revision / invalidations / builds | `rev 1 → 3`, `invalidations 8`, builds `→ 243/246` | `rev 1 → 2`, `invalidations 8`, builds `→ 327` |
-| destroy: occluded-below gain | `0.015849 → 1.0` | `0.015849 → 0.125893` |
-| audio steps / captured frames | напр. `354 × 800 = 283200`, peak `0.3793`, rms `0.1868` | `194 × 800 = 155200`, peak `0.3793`, rms `0.1758` |
+| settled → idle: cache builds / reuses | `204 → 204`; reuses `582 → 642` (Chrome) / `579 → 639` (Edge) | `201 → 201`; reuses `189 → 249` |
+| moved (D): builds / listener local x | `204 → 216`; x `+0.0208` | `201 → 213`; x `+0.0208` |
+| destroy (`#destroy`, 91 блок): revision / invalidations / builds | `rev 1 → 3`, `invalidations 8`; builds `→ 222` (Chrome) / `→ 219` (Edge); entries `6/3` | `rev 1 → 2`, `invalidations 8`; builds `→ 219`; entries `6` |
+| destroy: occluded-below gain | `0.015849 → 1.0` | `0.015849 → 1.0` |
+| audio steps / captured frames / peak / rms | Chrome `363 × 800 = 290400`, peak `0.37925`, rms `0.18034`; Edge `297 × 800 = 237600`, rms `0.19089` | `158 × 800 = 126400`, peak `0.37925`, rms `0.18745` |
 
 `staticGain = 1.0` на всех фазах (в синтетической сцене нет scene-static
 коллайдеров), поэтому `occlusionGain = min(static, voxel)` доказывает, что
@@ -179,8 +179,11 @@ Chrome Canary и Edge, WebGPU+WebGL) даёт:
 `clear-above` и `rear-right-above` остаются `1.0`. Кэш переиспользуется в
 idle-кадрах без новых build'ов, а движение/редактирование мира корректно
 инвалидирует его. WebGPU-вариант дополнительно прогоняет воду (`poll` после
-взрыва), поэтому revision может увеличиться на 2; это учтено проверками
-(`edited.revision > moved.revision`, invalidations/builds).
+взрыва), поэтому revision увеличивается на 2 (`1 → 3`), а WebGL — на 1
+(`1 → 2`); это учтено проверками (`edited.revision > moved.revision`,
+invalidations/builds). В WebGL `#destroy` также может очистить путь полностью
+или оставить 1 воксель — в текущем прогоне gain `1.0` на всех четырёх
+браузерах/бэкендах.
 
 Отчёты: [terrain Chrome Canary](audio/browser-e2e/terrain-chrome-canary/report.json),
 [terrain Edge](audio/browser-e2e/terrain-edge/report.json); состояния и логи —
@@ -427,8 +430,9 @@ ITD/head-shadow). Следующий sync пересчитывает cue из с
 `Sound::status` отдаёт JSON с `rms`/`peak`/`samples`, выбранной reverb-зоной
 (`reverb`, `reverbWet`), `listenerPosition` и массивом `sources`
 (`position`, `dopplerPitch`/`pitch`/`basePitch`, `occlusionGain`, `lowpassHz`,
-`pinnaCutoffHz`, `itd`, `headShadow`, `reverbSend`). Он не влияет на
-воспроизведение и используется E2E/диагностикой.
+`pinnaCutoffHz`, `pinnaNotchDepth`, `pinnaElevationItd`, `pinnaElevationIld`,
+`itd`, `headShadow`, `reverbSend`). Он не влияет на воспроизведение и
+используется E2E/диагностикой.
 
 Сцена: `CharacterBody`-слушатель в `[0,1,6]` (speed 4.0, gravity 0), передний
 источник в `[0,1,0]` (gain 0.8), задний источник в `[0,1,12]` (pinna),
@@ -438,7 +442,7 @@ ITD/head-shadow). Следующий sync пересчитывает cue из с
 удаление от источника).
 
 Наблюдаемые значения (`project_game_audio_status`), идентичные на Chrome
-Canary 161.0.8219.4 и Edge (Chromium 161) в WebGPU и WebGL:
+Canary 161.0.8219.4 и Edge 159.0.4402.55 в WebGPU и WebGL:
 
 | Фаза | listener | front Doppler | front occlusion | front lowpass | front pinna | rear pinna | reverb wet |
 |---|---|---|---:|---:|---|---:|---:|
@@ -448,7 +452,10 @@ Canary 161.0.8219.4 и Edge (Chromium 161) в WebGPU и WebGL:
 
 Дополнительно: rear Doppler `0.98834` на approach и `0.99762` на clear;
 захвачено 44 000 стерео-фреймов = 55 тиков × 800, фазы дали 24 000 и 20 000
-фреймов с ненулевой энергией; `peak = 0.26286`, `rms = 0.102315`.
+фреймов с ненулевой энергией; `peak = 0.26208`, `rms = 0.102109`. Задний
+источник имеет notch depth `0.9` (initial/approach) и `0.881` после
+бокового смещения; elevation-ITD/ILD у level-источников равны нулю
+(проверяется `test_web_audio.py`).
 Это подтверждает: Doppler растёт при приближении и падает при удалении,
 окклюзия спадает с 0.5 до 1.0 после обхода стены без restart голоса, reverb
 wet падает с 0.6 до 0 при выходе из зоны, а pinna остаётся bypass для
@@ -460,10 +467,12 @@ wet падает с 0.6 до 0 при выходе из зоны, а pinna ос�
 [Edge WebGPU](audio/browser-e2e/edge/webgpu/test.log),
 [Edge WebGL](audio/browser-e2e/edge/webgl/test.log);
 сводные `report.json` лежат в `audio/browser-e2e/{chrome-canary,edge}/`.
-`report.json` фиксирует SHA-256 wasm-пакета и фикстуры; E2E перегенерирован на финальной пересборке `web/pkg` (`voxy_web_bg.wasm`
-`74ecaa82…`, 44 349 439 B; `voxy_web.js` `0a3c3d86…`), собранной с
-`wasm-bindgen-cli 0.2.127` (см. `web/build.sh`); отчёты фиксируют этот wasm
-hash.
+`report.json` фиксирует SHA-256 wasm/JS-пакета и фикстуры. Оба browser-E2E
+(project-audio и terrain-audio) выполнены на приватной dev-сборке
+`/tmp/audio_pkg` из текущего дерева (`wasm-bindgen-cli 0.2.127`,
+`web/build.sh`-совместимая сборка): `voxy_web_bg.wasm` `e8ff9663e46e…`,
+`voxy_web.js` `664985d45104…`; `web/pkg` в дереве не перезаписывался —
+финальная пересборка остаётся за lead.
 
 ## `qualify_desktop.py`: Doppler vs portable audio RMS
 
@@ -498,12 +507,14 @@ target/debug --output ...`, без `--window`/`--capture`):
 `target/debug/voxy_player` (`8fa02228…`) и `voxy_editor` (`e77567da…`);
 серия «до» — бинарники до исправления (`d6a99ece…` / `ca0ef45e…`).
 
-Повторный headless-прогон после pinna- и кэш-изменений (текущие debug-бинарники
-`voxy_editor` `fc80314e…`, `voxy_player` `aeffd1f1…`): `sky-relay` — 17
-совпадающих состояний, `river-run` — 19, `atelier` — 19, все passed; native и
-portable `audio_rms` совпадают побитово:
-`0.014607685290725201`, `0.005529954335236301`, `0.01108405918273987`.
-Отчёт: [qualify-desktop-headless-after-pinna.json](audio/qualify-desktop-headless-after-pinna.json).
+Повторный headless-прогон после round-27 pinna notch / elevation ITD+ILD и
+external-cache (текущие debug-бинарники `voxy_editor` `a8c1b508…`,
+`voxy_player` `fbca5542…`): `sky-relay` — 17 совпадающих состояний,
+`river-run` — 19, `atelier` — 19, все passed; native и portable `audio_rms`
+совпадают побитово: `0.01455655763082418`, `0.00542222570282843`,
+`0.011079706477800672` (значения изменились относительно round-26 из-за
+pinna notch/elevation, паритет сохранён). Отчёт:
+[qualify-desktop-headless-after-r27.json](audio/qualify-desktop-headless-after-r27.json).
 
 ## Повторение
 
@@ -525,53 +536,67 @@ python3 tools/test_web_audio.py --pkg /tmp/audio_pkg \
 python3 tools/test_web_audio.py --pkg /tmp/audio_pkg --browser \
   "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" \
   --output docs/engine-status-2026-12-12/audio/browser-e2e/edge
+# browser terrain-world audio E2E (index.html?voxel=1, real 27-chunk World):
+python3 tools/test_web_terrain_audio.py --pkg /tmp/audio_pkg \
+  --output docs/engine-status-2026-12-12/audio/browser-e2e/terrain-chrome-canary
+python3 tools/test_web_terrain_audio.py --pkg /tmp/audio_pkg --browser \
+  "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge" \
+  --output docs/engine-status-2026-12-12/audio/browser-e2e/terrain-edge
 ```
 
 ## Ворота
 
-- `cargo test --locked -p voxy_audio --lib`: 74 прошли, 0 упали (включая новые
-  pinna mapping/filter/checkpoint-тесты).
-- `cargo test --locked -p voxy_gameplay --lib`: 844 прошли, 0 упали, 0 ignored.
-  Наши подмножества: `audio_` — 113/113, `pinna` — 3/3,
-  `authored_voxel_snapshot_cache` — 1/1, `audio_scene::tests` — 32/32.
+- `cargo test --locked -p voxy_audio --lib`: 77 прошли, 0 упали (включая
+  notch/elevation mapping, notch-filter/checkpoint и legacy-тесты).
+- `cargo test --locked -p voxy_gameplay --lib`: 849 прошли, 0 упали, 0 ignored.
+  Наши подмножества: `audio_` — 117/117, `pinna` — 6/6,
+  `external_world_cache` — 1/1, `authored_voxel_snapshot_cache` — 1/1.
 - `cargo test --locked -p voxy_editor --lib audio`: 49 прошли, 6 ignored;
-  `portable_play::tests`: 2/2. Полный `voxy_editor --lib`: 753 прошли, 0 упали,
+  `portable_play::tests`: 2/2. Полный `voxy_editor --lib`: 758 прошли, 0 упали,
   61 ignored.
-- `cargo test --locked -p voxy_native_player --lib`: 97 прошли, 6 ignored;
-  `-p voxy_player --lib`: 7; `-p voxy_web --lib`: 9; `cargo build --locked -p
+- `cargo test --locked -p voxy_native_player --lib`: 98 прошли, 8 ignored;
+  `-p voxy_player --lib`: 28; `-p voxy_web --lib`: 9; `cargo build --locked -p
   voxy_web --target wasm32-unknown-unknown --profile dev` — успешно (приватный
-  `/tmp/audio_pkg`, `wasm-bindgen-cli 0.2.127`).
+  `/tmp/audio_pkg` `e8ff9663e46e…`, `wasm-bindgen-cli 0.2.127`); `web/pkg` не
+  перезаписывался — финальная пересборка за lead.
 - `python3 tools/test_qualify_desktop.py` — 10/10; headless
-  `tools/qualify_desktop.py` — 3/3 игры (см. выше); браузерный E2E
-  `tools/test_web_audio.py` — 4/4 (Chrome Canary и Edge × WebGPU/WebGL).
+  `tools/qualify_desktop.py` — 3/3 игры (см. выше); браузерный project-audio
+  E2E `tools/test_web_audio.py` — 4/4; terrain-audio E2E
+  `tools/test_web_terrain_audio.py` — 4/4 (Chrome Canary и Edge ×
+  WebGPU/WebGL); `node --test` для `web/tests/{game-clock,game-loader,
+  game-sound,hdr-environment,device-loss,pause-lifecycle,startup-failure,
+  animated-recovery}.mjs` — 13/13.
 - `git diff --check` — exit 0; `cargo test --locked -p voxy_depgraph --offline`
   — все тесты прошли; `RUSTDOCFLAGS="-D warnings" cargo doc --no-deps -p
   voxy_audio -p voxy_gameplay` — успешно.
 - `cargo fmt --all -- --check` — exit 0.
 - Clippy: `cargo clippy --locked --workspace --all-targets -- -D warnings` —
-  exit 0 (после параллельных physics-фиксов); `--lib --tests` также exit 0.
+  exit 0.
 
 ## Остающиеся границы
 
 - Windowed/capture-прогон `qualify_desktop.py --window`/`--capture` в этой задаче
   не запускался (ограничение «без main-screen GUI»); headless-режим проверяет
   replay, слоты, audio RMS и portable-перенос. Оконные пути не менялись.
-- Web: браузерный `voxel_terrain`/`browser.rs` по-прежнему не имеет
-  аудио-рантайма, поэтому воксельная окклюзия слышна в web project games (сцена
-  с `VoxelCell`), но не в отдельном демо-режиме воксельного террейна. Внешний
-  `voxy_world::World` подключён через `extract_scene_audio_with_voxel_world` и
-  bounded-адаптер `voxel_world_occlusion_gain` (тесты на реальном `World`), но
-  production-host-а, где одновременно есть внешний террейн-мир и аудио, в
-  репозитории нет (`voxy_app` террейн-режим звук не микширует, editor MCP
-  world-сессии и native player разделены). Это документированная граница, а не
-  скрытая проводка.
+- Web: `index.html?voxel=1` теперь production-host с внешним `World` и аудио
+  (listener по персонажу, 3 пространственных источника, terrain-окклюзия,
+  pinna, cache, status-binding). Остальные режимы `index.html` (`terrain=1`,
+  `gravity=1`, `waterCheck=1`, animated) аудио не микшируют; `voxy_app`
+  террейн-режим, editor MCP world-сессии и native player с внешним `World`
+  по-прежнему разделены. Для них готовы `extract_scene_audio_with_voxel_world`
+  / `extract_scene_audio_with_voxel_world_cached` и bounded-адаптер
+  `voxel_world_occlusion_gain`; это осознанная граница, а не скрытая проводка.
 - Кэш authored-вокселей ограничен `VOXEL_SNAPSHOT_CACHE_ENTRIES = 4` записями
   на поток и FIFO-вытеснением; ключ включает только `VoxelCell`-владельцев,
   поэтому изменение не-воксельных объектов сцены кэш не инвалидирует (это
   соответствует содержимому `SceneVoxels`). Ошибки сборки не кэшируются.
-  Внешний `World` читается лениво; DDA ограничен 32 шагами, поэтому стена
-  дальше 32 вокселей от слушателя не учитывается voxel-моделью (scene-static
-  продолжает работать).
+  Внешний кэш (`EXTERNAL_VOXEL_CACHE_ENTRIES = 8`, FIFO) хранит только
+  DDA-gain по точным позициям и инвалидируется **только** при смене
+  host-переданного `world_revision`; host обязан бампать ревизию на любом
+  изменении мира/стриминга. DDA ограничен 32 шагами, поэтому стена дальше 32
+  вокселей от слушателя не учитывается voxel-моделью (scene-static продолжает
+  работать). В terrain-host стоимость/ревизию ограничивает число источников
+  (3) и шагов (≤96 sample/ревизию); полного snapshot террейна нет.
 - Воксельная модель считает только `CollisionShape::FullCube`; unloaded/
   unavailable ячейки и ячейки с концами отрезка не считаются твёрдыми.
 - Порог `18 дБ/воксель` и `min`-комбинирование — выбранная документированная
@@ -579,17 +604,24 @@ python3 tools/test_web_audio.py --pkg /tmp/audio_pkg --browser \
   публичные константы `VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL` и
   `VOXEL_OCCLUSION_MAX_STEPS`.
 - Pinna — детерминированная spherical-head/pinna-аппроксимация, а не измеренный
-  HRTF: один one-pole low-pass на оба уха, без pinna-нотчей, без вертикального
-  ITD и без изменения ITD/ILD/head-shadow; front/back кодируется rear-cutoff,
-  elevation — наклоном above/below с минимумом при обеих активных
-  составляющих; точный front/level/side/center/non-spatial/listenerless путь
-  остаётся бит-идентичным. Checkpoint-валидация cutoff использует допуск
-  `1e-2 Гц` и сохранённую геометрию baseline; partial-wire без обоих baseline
-  сохраняет legacy-acceptance, а listener identity/телепорт трактуется как
-  позиционное движение.
+  HRTF: one-pole cutoff на оба уха, узкополосный notch 4.8 кГц (depth ≤0.9,
+  `Q=1.4`), elevation-ITD ±120 µs и elevation-ILD ±1.5 дБ (аттенюация одного
+  уха при ненулевом lateral); нет зависимости от расстояния, вертикальных
+  pinna-нотчей, частотно-зависимого elevation-ILD и калибровки по
+  субъективным зачётам. Front/back = rear-cutoff + notch; elevation = cutoff +
+  ITD + ILD; при обеих активных составляющих cutoff — минимум. Точный
+  front/level/side/center/non-spatial/listenerless путь остаётся
+  бит-идентичным. Checkpoint-валидация extended-cue использует допуски
+  `1e-2 Гц` / `1e-5` / `1e-7 с` / `1e-4 дБ` и сохранённую геометрию baseline;
+  legacy cutoff-only wire сохраняет старое поведение до следующего sync;
+  partial-wire без обоих baseline сохраняет legacy-acceptance, а listener
+  identity/телепорт трактуется как позиционное движение.
 - Как и раньше, motion baseline в checkpoint проверяется по сохранённым данным;
   listener identity/телепорт и source remove/re-add трактуются как позиционное
   движение с клампингом.
 - Браузерный E2E покрывает Chrome Canary и Edge (WebGPU+WebGL) на приватной
   dev-сборке из текущего дерева; Firefox/Safari и финальный `web/pkg` не
   проверялись в этой задаче (финальную пересборку `web/pkg` выполняет lead).
+  Terrain-host слушает персонажа/источники в мировых координатах через
+  синтетическую `SceneGraph`; это не полноценный игровой микшер для
+  произвольных сцен/ассетов, а демонстрационный host внешнего `World`.

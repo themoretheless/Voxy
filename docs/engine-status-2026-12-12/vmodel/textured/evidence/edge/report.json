@@ -1,0 +1,491 @@
+{
+  "passed": true,
+  "mode": "textures",
+  "browser": {
+    "executable": "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+    "version": "Edg/159.0.4402.55"
+  },
+  "runtime": {
+    "wasm_sha256": "1e85c7dff28e7a9482f6882a510b100e506ee41bc9923e75520e74cc91aef0b8",
+    "bindings_sha256": "664985d4510474450a7d1866c234aa28cd1153b5fe99196d322da3c11f83db8a",
+    "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
+    "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",
+    "page_sha256": "af275d4ff9d63ec157392196bb215818d8754fbc5535443c322ae00efb9b0f83",
+    "clock_sha256": "b9d29b722233604663b928bdc204c87b7b54185fc3bd14a524e2cec8ec1d10a8"
+  },
+  "fixture": {
+    "path": "/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/vmodel/textured/browser-textured-vmodel.vpak",
+    "bytes": 16467,
+    "sha256": "5928d414fcbff641c42178bde417b62fa337e818197dc71ba5ff47ba971bcc0d",
+    "verified_entries": [
+      "base.glb",
+      "base.obj",
+      "tex.png",
+      "model.vmodel",
+      "obj.vmodel",
+      "proof.lod",
+      "obj.lod",
+      "main.scene.json"
+    ]
+  },
+  "results": {
+    "webgpu": {
+      "passed": true,
+      "backend": "BrowserWebGpu",
+      "lod": {
+        "near_coarse_errors_px": [
+          4.655117504841678,
+          4.655117504841678
+        ],
+        "far_coarse_errors_px": [
+          0.5955345885648079,
+          0.5955345885648079
+        ],
+        "instances": [
+          "gltf-far",
+          "gltf-near",
+          "obj-far",
+          "obj-near"
+        ]
+      },
+      "regions": {
+        "gltf-near-left": {
+          "rect": [
+            220,
+            178,
+            343,
+            455
+          ],
+          "red": 34071,
+          "green": 0
+        },
+        "gltf-near-right": {
+          "rect": [
+            374,
+            178,
+            497,
+            455
+          ],
+          "red": 0,
+          "green": 34071
+        },
+        "obj-near-left": {
+          "rect": [
+            774,
+            178,
+            897,
+            455
+          ],
+          "red": 34071,
+          "green": 0
+        },
+        "obj-near-right": {
+          "rect": [
+            928,
+            178,
+            1051,
+            455
+          ],
+          "red": 0,
+          "green": 34071
+        },
+        "gltf-far-left": {
+          "rect": [
+            233,
+            618,
+            249,
+            646
+          ],
+          "red": 448,
+          "green": 0
+        },
+        "gltf-far-right": {
+          "rect": [
+            253,
+            618,
+            268,
+            646
+          ],
+          "red": 0,
+          "green": 420
+        },
+        "obj-far-left": {
+          "rect": [
+            1003,
+            618,
+            1018,
+            646
+          ],
+          "red": 420,
+          "green": 0
+        },
+        "obj-far-right": {
+          "rect": [
+            1022,
+            618,
+            1038,
+            646
+          ],
+          "red": 0,
+          "green": 448
+        }
+      },
+      "capture": {
+        "sha256": "90a117d77b5395d77fe0853d48464e53fc5e5cce23f93a7924adbf97278ac8f2",
+        "bytes": 4525,
+        "width": 1272,
+        "height": 711,
+        "red_pixels": 95685,
+        "green_pixels": 95335,
+        "red_components": 4,
+        "green_components": 4,
+        "path": "webgpu/capture.png"
+      },
+      "browser_version": "Edg/159.0.4402.55",
+      "state": {
+        "package": "browser-textured-vmodel.vpak",
+        "status": "browser-textured-vmodel.vpak",
+        "backend": "BrowserWebGpu",
+        "ticks": 11,
+        "cameraTarget": [
+          0,
+          0,
+          0
+        ],
+        "objects": [
+          {
+            "id": "camera",
+            "model": null,
+            "part": null
+          },
+          {
+            "id": "gltf-far",
+            "model": "mesh",
+            "part": null
+          },
+          {
+            "id": "gltf-near",
+            "model": "mesh",
+            "part": null
+          },
+          {
+            "id": "obj-far",
+            "model": "obj",
+            "part": null
+          },
+          {
+            "id": "obj-near",
+            "model": "obj",
+            "part": null
+          },
+          {
+            "id": "sun",
+            "model": null,
+            "part": null
+          }
+        ],
+        "lod": {
+          "instances": [
+            {
+              "asset": "mesh",
+              "desired": 1,
+              "level_errors_px": [
+                0,
+                0.5955345885648079
+              ],
+              "object": "gltf-far",
+              "resident": [
+                true,
+                true
+              ],
+              "selected": 1
+            },
+            {
+              "asset": "mesh",
+              "desired": 0,
+              "level_errors_px": [
+                0,
+                4.655117504841678
+              ],
+              "object": "gltf-near",
+              "resident": [
+                true,
+                true
+              ],
+              "selected": 0
+            },
+            {
+              "asset": "obj",
+              "desired": 1,
+              "level_errors_px": [
+                0,
+                0.5955345885648079
+              ],
+              "object": "obj-far",
+              "resident": [
+                true,
+                true
+              ],
+              "selected": 1
+            },
+            {
+              "asset": "obj",
+              "desired": 0,
+              "level_errors_px": [
+                0,
+                4.655117504841678
+              ],
+              "object": "obj-near",
+              "resident": [
+                true,
+                true
+              ],
+              "selected": 0
+            }
+          ],
+          "policy": {
+            "hysteresis": 0.15,
+            "target_pixels": 1
+          }
+        },
+        "canvas": {
+          "backingWidth": 1272,
+          "backingHeight": 711,
+          "cssWidth": 1272,
+          "cssHeight": 711,
+          "devicePixelRatio": 1
+        },
+        "capture": "capture.png"
+      }
+    },
+    "webgl": {
+      "passed": true,
+      "backend": "Gl",
+      "lod": {
+        "near_coarse_errors_px": [
+          4.655117504841678,
+          4.655117504841678
+        ],
+        "far_coarse_errors_px": [
+          0.5955345885648079,
+          0.5955345885648079
+        ],
+        "instances": [
+          "gltf-far",
+          "gltf-near",
+          "obj-far",
+          "obj-near"
+        ]
+      },
+      "regions": {
+        "gltf-near-left": {
+          "rect": [
+            220,
+            178,
+            343,
+            455
+          ],
+          "red": 34071,
+          "green": 0
+        },
+        "gltf-near-right": {
+          "rect": [
+            374,
+            178,
+            497,
+            455
+          ],
+          "red": 0,
+          "green": 34071
+        },
+        "obj-near-left": {
+          "rect": [
+            774,
+            178,
+            897,
+            455
+          ],
+          "red": 34071,
+          "green": 0
+        },
+        "obj-near-right": {
+          "rect": [
+            928,
+            178,
+            1051,
+            455
+          ],
+          "red": 0,
+          "green": 34071
+        },
+        "gltf-far-left": {
+          "rect": [
+            233,
+            618,
+            249,
+            646
+          ],
+          "red": 448,
+          "green": 0
+        },
+        "gltf-far-right": {
+          "rect": [
+            253,
+            618,
+            268,
+            646
+          ],
+          "red": 0,
+          "green": 420
+        },
+        "obj-far-left": {
+          "rect": [
+            1003,
+            618,
+            1018,
+            646
+          ],
+          "red": 420,
+          "green": 0
+        },
+        "obj-far-right": {
+          "rect": [
+            1022,
+            618,
+            1038,
+            646
+          ],
+          "red": 0,
+          "green": 448
+        }
+      },
+      "capture": {
+        "sha256": "90a117d77b5395d77fe0853d48464e53fc5e5cce23f93a7924adbf97278ac8f2",
+        "bytes": 4525,
+        "width": 1272,
+        "height": 711,
+        "red_pixels": 95685,
+        "green_pixels": 95335,
+        "red_components": 4,
+        "green_components": 4,
+        "path": "webgl/capture.png"
+      },
+      "browser_version": "Edg/159.0.4402.55",
+      "state": {
+        "package": "browser-textured-vmodel.vpak",
+        "status": "browser-textured-vmodel.vpak",
+        "backend": "Gl",
+        "ticks": 11,
+        "cameraTarget": [
+          0,
+          0,
+          0
+        ],
+        "objects": [
+          {
+            "id": "camera",
+            "model": null,
+            "part": null
+          },
+          {
+            "id": "gltf-far",
+            "model": "mesh",
+            "part": null
+          },
+          {
+            "id": "gltf-near",
+            "model": "mesh",
+            "part": null
+          },
+          {
+            "id": "obj-far",
+            "model": "obj",
+            "part": null
+          },
+          {
+            "id": "obj-near",
+            "model": "obj",
+            "part": null
+          },
+          {
+            "id": "sun",
+            "model": null,
+            "part": null
+          }
+        ],
+        "lod": {
+          "instances": [
+            {
+              "asset": "mesh",
+              "desired": 1,
+              "level_errors_px": [
+                0,
+                0.5955345885648079
+              ],
+              "object": "gltf-far",
+              "resident": [
+                true,
+                true
+              ],
+              "selected": 1
+            },
+            {
+              "asset": "mesh",
+              "desired": 0,
+              "level_errors_px": [
+                0,
+                4.655117504841678
+              ],
+              "object": "gltf-near",
+              "resident": [
+                true,
+                true
+              ],
+              "selected": 0
+            },
+            {
+              "asset": "obj",
+              "desired": 1,
+              "level_errors_px": [
+                0,
+                0.5955345885648079
+              ],
+              "object": "obj-far",
+              "resident": [
+                true,
+                true
+              ],
+              "selected": 1
+            },
+            {
+              "asset": "obj",
+              "desired": 0,
+              "level_errors_px": [
+                0,
+                4.655117504841678
+              ],
+              "object": "obj-near",
+              "resident": [
+                true,
+                true
+              ],
+              "selected": 0
+            }
+          ],
+          "policy": {
+            "hysteresis": 0.15,
+            "target_pixels": 1
+          }
+        },
+        "canvas": {
+          "backingWidth": 1272,
+          "backingHeight": 711,
+          "cssWidth": 1272,
+          "cssHeight": 711,
+          "devicePixelRatio": 1
+        },
+        "capture": "capture.png"
+      }
+    }
+  }
+}
