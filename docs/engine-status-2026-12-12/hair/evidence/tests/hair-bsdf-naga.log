@@ -1,4 +1,10 @@
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.15s
+# command: cargo test --locked -p voxy_render --test hair_bsdf_shader
+# cwd: /Users/themoretheless/Documents/Sources/voxy
+# utc: 2026-12-16T19:41:56Z
+# git head: bb5d37e871193f2dc479a728138deba2c4b2bd71 (dirty=349)
+
+   Compiling voxy_render v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_render)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.73s
      Running tests/hair_bsdf_shader.rs (target/debug/deps/hair_bsdf_shader-445b3007a6ca30d5)
 
 running 1 test

@@ -97,6 +97,55 @@ pub(super) struct FemaleGpu {
     pub(super) material_creases: Vec<f32>,
     pub(super) atlas_update: AtlasUpdate,
     pub(super) last_view_position: Option<Vec3>,
+    /// Shader-consuming hair material constants the opaque hair pipeline was
+    /// last compiled for (`HairSurfaceMaterial` with only roughness/cuticle
+    /// mapped; geometry/colour fields such as `strand_radius_m` and
+    /// `fibre_color_linear` do not trigger a recompile).
+    pub(super) hair_material: crate::HairMaterial,
+    /// Whether the hair geometry uses the explicit-director (tangent) material.
+    pub(super) hair_material_tangent: bool,
+}
+
+impl FemaleGpu {
+    /// Recompiles the opaque hair material when the active preset changed a
+    /// shader-consuming constant (`roughness`/`cuticle`, or AO strength if it
+    /// were overridden). Compares the derived [`crate::HairMaterial`], not the
+    /// raw `HairSurfaceMaterial`, so geometry/colour-only changes
+    /// (`strand_radius_m`, `fibre_color_linear`) and preset name/JSON churn do
+    /// not recompile. Called before each frame so live preset reloads take
+    /// effect without rebuilding geometry; no-op when equal.
+    pub(super) fn sync_hair_material(
+        &mut self,
+        female: &FemaleDemo,
+        scene: &voxy_render::SceneRenderer,
+        device: &wgpu::Device,
+    ) -> DemoResult {
+        let surface = female.hair_surface_material();
+        let material = crate::HairMaterial::from_surface_material(&surface);
+        if material == self.hair_material {
+            return Ok(());
+        }
+        let shader = if self.hair_material_tangent {
+            crate::hair_material_tangent_shader_with_params(&material)
+        } else {
+            crate::hair_material_shader_with_params(&material)
+        };
+        if let Some(hair) = &mut self.hair_geometry {
+            pollster::block_on(scene.set_geometry_opaque_shader(device, hair, &shader))?;
+            eprintln!(
+                "HAIR MATERIAL recompiled roughness={:.3} cuticle={:.3} variant={}",
+                surface.roughness,
+                surface.cuticle,
+                if self.hair_material_tangent {
+                    "tangent"
+                } else {
+                    "base"
+                }
+            );
+        }
+        self.hair_material = material;
+        Ok(())
+    }
 }
 
 /// Which resident GPU paths this run uses, from the environment and the model.
@@ -166,11 +215,11 @@ fn resident_hair_geometry(
         &female.gpu_hair_vertex_tangents(mesh)?,
     )?;
     hair.update_index_partition(gpu.queue, if female.show_hair { &indices } else { &[] })?;
-    pollster::block_on(gpu.scene.set_geometry_opaque_shader(
-        gpu.device,
-        &mut hair,
-        crate::FEMALE_HAIR_MATERIAL_TANGENT_SHADER,
-    ))?;
+    let hair_shader = crate::hair_material_tangent_shader(&female.hair_surface_material());
+    pollster::block_on(
+        gpu.scene
+            .set_geometry_opaque_shader(gpu.device, &mut hair, &hair_shader),
+    )?;
     let input = female.gpu_hair_surface_input()?;
     let base = mesh
         .vertices()
@@ -213,7 +262,12 @@ fn resident_hair_geometry(
     })
 }
 
-fn async_partitions(plan: Plan, gpu: &DemoGpu<'_>, mesh: &SceneMesh) -> DemoResult<BodyGeometry> {
+fn async_partitions(
+    plan: Plan,
+    female: &FemaleDemo,
+    gpu: &DemoGpu<'_>,
+    mesh: &SceneMesh,
+) -> DemoResult<BodyGeometry> {
     let (body, hair) = partition_hair(mesh).map_err(std::io::Error::other)?;
     let mut partitions = if plan.surface_light {
         gpu.scene
@@ -225,10 +279,11 @@ fn async_partitions(plan: Plan, gpu: &DemoGpu<'_>, mesh: &SceneMesh) -> DemoResu
     let mut body_owner = partitions.pop().unwrap();
     body_owner.update_index_partition(gpu.queue, &body)?;
     hair_owner.update_index_partition(gpu.queue, &hair)?;
+    let hair_shader = crate::hair_material_shader(&female.hair_surface_material());
     pollster::block_on(gpu.scene.set_geometry_opaque_shader(
         gpu.device,
         &mut hair_owner,
-        crate::FEMALE_HAIR_MATERIAL_SHADER,
+        &hair_shader,
     ))?;
     Ok(BodyGeometry {
         cube: body_owner,
@@ -247,7 +302,7 @@ fn body_geometry(
         return resident_hair_geometry(female, plan, gpu, mesh);
     }
     if plan.async_full {
-        return async_partitions(plan, gpu, mesh);
+        return async_partitions(plan, female, gpu, mesh);
     }
     let cube = if plan.secondary {
         gpu.scene
@@ -477,6 +532,9 @@ impl FemaleScene {
             .scene
             .upload_mesh(gpu.device, &crate::diagnostic_legend::mesh(&legend_labels)?)?;
         let texture = complexion_atlas(female, &gpu)?;
+        let hair_material =
+            crate::HairMaterial::from_surface_material(&female.hair_surface_material());
+        let hair_material_tangent = gpu_hair.is_some();
         self.gpu = Some(FemaleGpu {
             cube,
             hair_geometry,
@@ -501,6 +559,8 @@ impl FemaleScene {
             material_creases: female.face_parameters.material_signature(),
             atlas_update: AtlasUpdate::default(),
             last_view_position: None,
+            hair_material,
+            hair_material_tangent,
         });
         self.start_full_model_worker(gpu.paused)?;
         Ok(texture)

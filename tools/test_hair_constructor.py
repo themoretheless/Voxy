@@ -440,6 +440,8 @@ class ServerTests(unittest.TestCase):
         self.assertIn("optionLabel", html)
         self.assertIn("Короткая слоистая", html)
         self.assertIn("Авто (по стилю)", html)
+        self.assertIn("Коса-рыбка", html)
+        self.assertIn("Два пучка", html)
         self.assertIn("clearErrorIfClean", html)
         self.assertIn("renderGroup", html)
         self.assertIn("Сбросить группу", html)

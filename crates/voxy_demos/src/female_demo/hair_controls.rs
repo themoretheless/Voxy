@@ -69,6 +69,14 @@ impl FemaleDemo {
     pub fn hair_guide_count(&self) -> usize {
         self.hair.gpu_surface_frames().len() / crate::hair_generator::GUIDE_NODES
     }
+    /// Active hairstyle/material parameters of the current groom.
+    pub fn hair_parameters(&self) -> &crate::hair_parameters::HairParameters {
+        self.hair.hair_parameters()
+    }
+    /// Shader-facing hair material profile of the current groom.
+    pub fn hair_surface_material(&self) -> crate::hair_parameters::HairSurfaceMaterial {
+        self.hair.hair_surface_material()
+    }
     #[allow(
         dead_code,
         reason = "retained hair-only stepping helper; main loop advances via hair_physics_head_matrix"

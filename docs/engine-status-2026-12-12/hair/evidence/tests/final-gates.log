@@ -1,31 +1,41 @@
 === hair_bsdf tests
+ROUGHNESS ENERGY r=0.12 ratio=0.997
+ROUGHNESS ENERGY r=0.22 ratio=0.991
+ROUGHNESS ENERGY r=0.35 ratio=1.000
+ROUGHNESS ENERGY r=0.60 ratio=0.793
+ROUGHNESS ENERGY r=0.80 ratio=0.689
+ROUGHNESS ENERGY r=1.00 ratio=0.646
+hair BSDF default: 72 outputs, worst relative error 2.59e-4 (hair_shade(vec3<f32>(0,-1,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),0.6, 0.55) expected 0.09904846 got 0.09930753)
 hair BSDF WGSL/CPU consistency: 162 outputs, worst relative error 7.12e-4 (hair_shade(vec3<f32>(1,0.2,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),1, 0.42000002) expected 0.4436417 got 0.44435355)
-test hair_bsdf::tests::wgsl_bsdf_matches_cpu_reference_on_gpu ... ok
-
-test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 426 filtered out; finished in 0.46s
-
+hair BSDF rough0.85-cuticle0.9: 72 outputs, worst relative error 2.58e-4 (hair_shade(vec3<f32>(0,-1,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),0.6, 0.55) expected 0.13419262 got 0.1344502)
+hair BSDF rough0.1-cuticle0.1-ao-off: 72 outputs, worst relative error 2.06e-3 (hair_shade(vec3<f32>(1,0.2,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),0.25, 0.36) expected 0.27009925 got 0.27215496)
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 431 filtered out; finished in 0.76s
 === naga
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 
 === groom parity
-GROOM PIXELS tick=1 vertices=2363760 occupied=59970 maximum_u8_error=5 differing_channels=34 bounds=Vec3(-0.13087325, 0.41061288, -0.13314833)..Vec3(0.1675583, 0.8334808, 0.16198109)
-GROOM PIXELS tick=31 vertices=2363760 occupied=59195 maximum_u8_error=1 differing_channels=3 bounds=Vec3(-0.13087325, 0.3831366, -0.13314833)..Vec3(0.1675583, 0.80600446, 0.16198109)
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 432 filtered out; finished in 38.58s
+GROOM PIXELS adapter=AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+GROOM PIXELS tick=1 vertices=2363760 occupied=59970 maximum_u8_error=6 differing_channels=186 differing_pixels=94 bounds=Vec3(-0.13087325, 0.41061288, -0.13314833)..Vec3(0.1675583, 0.8334808, 0.16198109)
+GROOM PIXELS tick=31 vertices=2363760 occupied=59195 maximum_u8_error=0 differing_channels=0 differing_pixels=0 bounds=Vec3(-0.13087325, 0.3831366, -0.13314833)..Vec3(0.1675583, 0.80600446, 0.16198109)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 442 filtered out; finished in 42.72s
 === full lib
-test result: ok. 263 passed; 0 failed; 170 ignored; 0 measured; 0 filtered out; finished in 26.19s
-test result: ok. 418 passed; 0 failed; 76 ignored; 0 measured; 0 filtered out; finished in 5.43s
+test result: ok. 273 passed; 0 failed; 170 ignored; 0 measured; 0 filtered out; finished in 61.01s
+test result: ok. 418 passed; 0 failed; 76 ignored; 0 measured; 0 filtered out; finished in 8.09s
 === clippy workspace
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.33s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.63s
+=== examples
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.73s
 === boundary
+
 Engine boundaries passed: 11 owners, 47 packages; production transitive dependencies checked.
 === fmt
-0
+fmt diffs: 0
 === depgraph
 test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
-test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.05s
 test vendored_wgpu_patches_preserve_core_device_identity_and_metal_surface_autorelease ... FAILED
 test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 DONE

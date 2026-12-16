@@ -1,1 +1,9 @@
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.33s
+# command: cargo clippy --locked --workspace --all-targets -- -D warnings
+# cwd: /Users/themoretheless/Documents/Sources/voxy
+# utc: 2026-12-16T19:44:06Z
+# git head: bb5d37e871193f2dc479a728138deba2c4b2bd71 (dirty=354)
+
+    Checking voxy_demos v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_demos)
+    Checking voxy_app v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_app)
+    Checking voxy_ray_probe v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_ray_probe)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 13.63s

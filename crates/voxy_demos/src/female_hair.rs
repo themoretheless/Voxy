@@ -1,7 +1,7 @@
 //! Cosserat guide rods with contacts against the animated anatomical surface.
 use crate::hair_generator;
 use crate::hair_parameters::FOLLOWERS_PER_GUIDE as FOLLOWERS;
-use crate::hair_parameters::{HairParameters, hair_fibre_color, render_fibre_radius};
+use crate::hair_parameters::{HairParameters, hair_fibre_encoding, render_fibre_radius};
 use glam::{Mat4, Quat, Vec3};
 use physics::hair::{HairMaterial, HairRod, HairSystem, RootPose, TriangleMesh};
 use std::collections::BTreeMap;
@@ -917,6 +917,7 @@ impl FemaleHair {
         indices.reserve(self.render_indices.len());
         for (i, strand) in self.system.rods().iter().enumerate() {
             let points = strand.positions();
+            let root = points[0].map(|x| x as f32);
             for (j, p) in points.iter().enumerate() {
                 let p = Vec3::from_array(p.map(|x| x as f32));
                 let frame = strand.orientations()[j.min(strand.orientations().len() - 1)];
@@ -936,8 +937,10 @@ impl FemaleHair {
                 let radial_normals = [u, v, -u, -v];
                 let section = radial_normals.map(|normal| normal * radius);
                 for fibre in 0..FOLLOWERS {
-                    let center = p + basis * self.render_offsets[i][j * FOLLOWERS + fibre];
-                    let color = hair_fibre_color(&self.parameters, i, fibre);
+                    let offset = self.render_offsets[i][j * FOLLOWERS + fibre];
+                    let center = p + basis * offset;
+                    let color =
+                        hair_fibre_encoding(&self.parameters, i, fibre, t, offset.length(), root);
                     for (offset, normal) in section.into_iter().zip(radial_normals) {
                         if let Some(normals) = &mut normals {
                             normals.push(normal.to_array());

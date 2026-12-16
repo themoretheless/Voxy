@@ -192,7 +192,15 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
     let globe_dy=dpdy(in.color.rgb*2.0-vec3<f32>(1.0));
     // Opaque prelit fibres have their own material. They must not run skin
     // pore/pigment integration or be mistaken for a liquid film.
-    if in.uv.x == -7.0 { return texel*in.color; }
+    // The opaque pipeline uses alpha blending, so vertex AO (color.a) must be
+    // applied as an opaque darkening factor rather than returned as alpha:
+    // the prelit path has no BSDF, so AO is approximated by a 0.35..1.0 curve
+    // (roots/inner layers darker, flyaways/outer layers unchanged) and alpha is
+    // fixed at 1.0. Roughness/cuticle (BSDF constants) do not apply here.
+    if in.uv.x == -7.0 {
+        let prelit_ao = mix(0.35, 1.0, clamp(in.color.a, 0.0, 1.0));
+        return vec4<f32>(texel.rgb * in.color.rgb * prelit_ao, 1.0);
+    }
     let texel_step=max(vec2<f32>(1.0/4096.0,1.0/2048.0),(abs(uv_dx)+abs(uv_dy))*0.5);
     let height_xp=filtered_microheight(material_uv+vec2<f32>(texel_step.x,0.0),uv_dx,uv_dy);
     let height_xm=filtered_microheight(material_uv-vec2<f32>(texel_step.x,0.0),uv_dx,uv_dy);

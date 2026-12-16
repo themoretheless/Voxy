@@ -292,6 +292,7 @@ fn back_band_coverage(hair: &FemaleHair) -> (f64, usize, usize) {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn preset_assets_are_complete_validated_and_distinct() {
     let schema = HairParameters::schema();
     let keys: Vec<String> = schema
@@ -313,14 +314,101 @@ fn preset_assets_are_complete_validated_and_distinct() {
         }
     }
     let files = preset_files();
-    assert!(
-        files.len() >= 10,
-        "expected at least 10 presets, got {}",
-        files.len()
+    let slugs: std::collections::BTreeSet<String> = files
+        .iter()
+        .map(|path| path.file_stem().unwrap().to_string_lossy().to_string())
+        .collect();
+    let expected_slugs: std::collections::BTreeSet<String> = [
+        "afro-puff",
+        "auburn-highlights",
+        "beach-waves",
+        "bob",
+        "braid",
+        "braided-crown",
+        "brown-to-blonde-ombre",
+        "coily-afro",
+        "copper-red",
+        "curly",
+        "curly-fringe",
+        "fishtail-braid",
+        "half-up",
+        "high-ponytail",
+        "jet-black",
+        "lob",
+        "long-curtain-bangs",
+        "low-bun",
+        "pixie",
+        "platinum-blonde",
+        "platinum-roots",
+        "salt-and-pepper",
+        "side-swept-bangs",
+        "silver-gray",
+        "sleek-long",
+        "soft-waves",
+        "space-buns",
+        "sun-kissed-balayage",
+        "twin-tails",
+        "wavy-bob",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect();
+    assert_eq!(
+        slugs, expected_slugs,
+        "preset slug set drifted from the documented 30-preset catalogue"
+    );
+    assert_eq!(files.len(), 30, "expected exactly 30 presets");
+    assert_eq!(
+        schema.as_array().unwrap().len(),
+        38,
+        "expected 38 controls in the schema"
+    );
+    assert_eq!(
+        HairParameters::schema()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["group"].as_str().unwrap())
+            .collect::<std::collections::BTreeSet<_>>()
+            .len(),
+        7,
+        "expected 7 control groups"
     );
     let mut styles: std::collections::BTreeSet<&'static str> = std::collections::BTreeSet::new();
     let mut pigment_variants = 0usize;
+    let mut serialized: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+    const COLOUR_PRESETS: [&str; 5] = [
+        "brown-to-blonde-ombre",
+        "sun-kissed-balayage",
+        "auburn-highlights",
+        "platinum-roots",
+        "salt-and-pepper",
+    ];
+    // The 19 round-28 presets must stay colour-effect free (their values are
+    // unchanged apart from the new default-valued keys).
+    const LEGACY_PRESETS: [&str; 19] = [
+        "beach-waves",
+        "bob",
+        "braid",
+        "braided-crown",
+        "coily-afro",
+        "copper-red",
+        "curly",
+        "half-up",
+        "high-ponytail",
+        "jet-black",
+        "lob",
+        "low-bun",
+        "pixie",
+        "platinum-blonde",
+        "side-swept-bangs",
+        "silver-gray",
+        "sleek-long",
+        "soft-waves",
+        "twin-tails",
+    ];
     for path in &files {
+        let slug = path.file_stem().unwrap().to_string_lossy().to_string();
         let text = std::fs::read_to_string(path).unwrap();
         let raw: serde_json::Value = serde_json::from_str(&text).unwrap();
         let object = raw.as_object().expect("preset must be a JSON object");
@@ -344,6 +432,28 @@ fn preset_assets_are_complete_validated_and_distinct() {
             "{}: to_json must round-trip cleanly",
             path.display()
         );
+        assert!(
+            serialized.insert(parameters.to_json().to_string()),
+            "{slug}: duplicate preset values"
+        );
+        let has_colour_effect = parameters.tip_eumelanin_delta != 0.0
+            || parameters.tip_pheomelanin_delta != 0.0
+            || parameters.tip_gray_delta != 0.0
+            || parameters.highlight_strength != 0.0
+            || parameters.lowlight_strength != 0.0
+            || parameters.color_variation != 0.0;
+        if COLOUR_PRESETS.contains(&slug.as_str()) {
+            assert!(
+                has_colour_effect,
+                "{slug}: colour preset has no colour effects"
+            );
+        } else if LEGACY_PRESETS.contains(&slug.as_str()) {
+            assert!(
+                !has_colour_effect,
+                "{slug}: legacy round-28 preset gained colour effects"
+            );
+        }
+        assert_eq!(parameters.ao_strength, 1.0, "{slug}: AO disabled in preset");
         if parameters.geometry_is_default() {
             pigment_variants += 1;
             assert!(
@@ -355,31 +465,38 @@ fn preset_assets_are_complete_validated_and_distinct() {
             styles.insert(parameters.style.as_str());
         }
     }
-    for style in [
-        Hairstyle::SleekLong,
-        Hairstyle::SoftWaves,
-        Hairstyle::BeachWaves,
-        Hairstyle::Bob,
-        Hairstyle::Lob,
-        Hairstyle::Pixie,
-        Hairstyle::Curly,
-        Hairstyle::Afro,
-        Hairstyle::SideSweptBangs,
-        Hairstyle::HighPonytail,
-        Hairstyle::LowBun,
-        Hairstyle::HalfUp,
-        Hairstyle::TwinTails,
-        Hairstyle::Braid,
-        Hairstyle::BraidedCrown,
-    ] {
-        assert!(
-            styles.contains(style.as_str()),
-            "missing preset style {}",
-            style.as_str()
-        );
-    }
-    assert!(pigment_variants >= 3, "expected pigment variants");
-    assert!(files.len() > styles.len());
+    // Presets cover 17 of the 23 style archetypes; the seven generic/alternate
+    // recipes without a dedicated preset are short-layered (canonical),
+    // straight, coily, long-layered, low-ponytail, bun and (checked below)
+    // none other. This set is pinned so coverage changes are deliberate.
+    let expected_styles: std::collections::BTreeSet<&'static str> = Hairstyle::ALL
+        .into_iter()
+        .filter(|style| {
+            !matches!(
+                style,
+                Hairstyle::ShortLayered
+                    | Hairstyle::Straight
+                    | Hairstyle::Coily
+                    | Hairstyle::LongLayered
+                    | Hairstyle::LowPonytail
+                    | Hairstyle::Bun
+            )
+        })
+        .map(Hairstyle::as_str)
+        .collect();
+    assert_eq!(styles, expected_styles, "preset style coverage drifted");
+    assert_eq!(expected_styles.len(), 17);
+    assert_eq!(Hairstyle::ALL.len(), 23);
+    assert_eq!(crate::hair_parameters::TieStyle::ALL.len(), 13);
+    assert_eq!(
+        pigment_variants, 4,
+        "expected 4 canonical-geometry pigment variants"
+    );
+    assert_eq!(
+        serialized.len(),
+        files.len(),
+        "preset values are not distinct"
+    );
 }
 
 #[test]
@@ -418,7 +535,11 @@ fn default_parameters_are_bit_identical_to_canonical_groom() {
         assert_eq!(a.uv, b.uv, "default hair uv changed");
         assert_eq!(a.color, b.color, "default hair colour changed");
         assert_eq!(a.uv, [-7.0, a.uv[1]]);
-        assert_eq!(a.color[3], 1.0, "default alpha must be 1.0");
+        assert!(
+            (0.15..=1.0).contains(&a.color[3]),
+            "default AO alpha outside [0.15, 1.0]: {}",
+            a.color[3]
+        );
     }
     // Empty JSON patch and a full default map both equal the default model.
     assert_eq!(HairParameters::from_json("{}").unwrap(), default);
@@ -448,7 +569,7 @@ fn default_parameters_are_bit_identical_to_canonical_groom() {
             changed += 1;
         }
         assert_eq!(b.uv[0], -7.0);
-        assert_eq!(b.color[3], 1.0);
+        assert!((0.15..=1.0).contains(&b.color[3]));
         assert!(
             b.color
                 .iter()
@@ -571,6 +692,266 @@ fn back_centre_is_covered_without_gap() {
     }
 }
 
+fn append_vertices(hair: &FemaleHair) -> Vec<voxy_render::SceneVertex> {
+    let mut vertices = Vec::new();
+    let mut indices = Vec::new();
+    hair.append(&mut vertices, &mut indices);
+    vertices
+}
+
+fn guide_node_range(guide: usize, node: usize) -> std::ops::Range<usize> {
+    let stride = FOLLOWERS_PER_GUIDE * 4;
+    let start = guide * 21 * stride + node * stride;
+    start..start + stride
+}
+
+#[test]
+fn photoreal_colour_and_ao_reach_the_vertex_stream() {
+    let body = body();
+    let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    let mean_rgb = |vertices: &[voxy_render::SceneVertex], range: std::ops::Range<usize>| {
+        let mut sum = [0.0f32; 3];
+        for vertex in &vertices[range.clone()] {
+            for c in 0..3 {
+                sum[c] += vertex.color[c];
+            }
+        }
+        let n = range.len() as f32;
+        [sum[0] / n, sum[1] / n, sum[2] / n]
+    };
+    let mean_alpha = |vertices: &[voxy_render::SceneVertex], range: std::ops::Range<usize>| {
+        vertices[range].iter().map(|v| v.color[3]).sum::<f32>() / (FOLLOWERS_PER_GUIDE * 4) as f32
+    };
+
+    // Default canonical groom: AO is active (not flat 1.0), root darker than tip,
+    // bounded and deterministic.
+    let canonical = build(&body, &HairParameters::default());
+    let first = append_vertices(&canonical);
+    let second = append_vertices(&canonical);
+    assert_eq!(first.len(), second.len());
+    assert_eq!(
+        first.len(),
+        canonical.system.rods().len() * 21 * FOLLOWERS_PER_GUIDE * 4
+    );
+    for guide in [0usize, 17, 91] {
+        for (a, b) in first
+            .iter()
+            .zip(&second)
+            .skip(guide * 21 * FOLLOWERS_PER_GUIDE * 4)
+            .take(21 * FOLLOWERS_PER_GUIDE * 4)
+        {
+            assert_eq!(a.color, b.color, "AO/colour must be deterministic");
+        }
+    }
+    let alphas: Vec<f32> = first.iter().map(|v| v.color[3]).collect();
+    assert!(
+        alphas.iter().all(|a| (0.15..=1.0).contains(a)),
+        "canonical AO outside [0.15, 1.0]"
+    );
+    let min_alpha = alphas.iter().copied().fold(f32::INFINITY, f32::min);
+    let max_alpha = alphas.iter().copied().fold(0.0f32, f32::max);
+    assert!(
+        min_alpha < 0.7,
+        "canonical AO has no dark roots/undersides: {min_alpha}"
+    );
+    assert!(
+        max_alpha > 0.98,
+        "canonical AO never reaches full exposure: {max_alpha}"
+    );
+    for guide in [0usize, 40, 200] {
+        let root_alpha = mean_alpha(&first, guide_node_range(guide, 0));
+        let tip_alpha = mean_alpha(&first, guide_node_range(guide, 20));
+        assert!(
+            root_alpha < tip_alpha,
+            "guide {guide}: root AO {root_alpha} not darker than tip AO {tip_alpha}"
+        );
+    }
+
+    // ao_strength = 0 disables AO exactly and leaves RGB bit-identical.
+    let no_ao = build(&body, &custom(serde_json::json!({"ao_strength": 0.0})));
+    assert!(no_ao.hair_parameters().geometry_is_default());
+    let no_ao_vertices = append_vertices(&no_ao);
+    assert!(no_ao_vertices.iter().all(|v| v.color[3] == 1.0));
+    for (a, b) in first.iter().zip(&no_ao_vertices) {
+        assert_eq!(a.position, b.position, "AO controls changed geometry");
+        assert_eq!(a.color[..3], b.color[..3], "AO controls changed RGB");
+    }
+
+    // Ombre preset: root darker than tip in RGB and AO, tips much lighter.
+    let ombre_params =
+        HairParameters::from_file(preset_dir().join("brown-to-blonde-ombre.json")).unwrap();
+    let ombre = build(&body, &ombre_params);
+    let ombre_vertices = append_vertices(&ombre);
+    let mut root_l = 0.0;
+    let mut tip_l = 0.0;
+    let mut count = 0usize;
+    for guide in (0..ombre.system.rods().len()).step_by(7) {
+        root_l += luma(mean_rgb(&ombre_vertices, guide_node_range(guide, 0)));
+        tip_l += luma(mean_rgb(&ombre_vertices, guide_node_range(guide, 20)));
+        count += 1;
+    }
+    root_l /= count as f32;
+    tip_l /= count as f32;
+    assert!(
+        tip_l > root_l * 2.0,
+        "ombre tips not lighter than roots: root {root_l} tip {tip_l}"
+    );
+    let ombre_alphas: Vec<f32> = ombre_vertices.iter().map(|v| v.color[3]).collect();
+    assert!(ombre_alphas.iter().all(|a| (0.15..=1.0).contains(a)));
+    assert!(ombre_vertices.iter().any(|v| v.color[3] < 0.8));
+
+    // Salt-and-pepper: grey fraction increases toward the tips.
+    let pepper = HairParameters::from_file(preset_dir().join("salt-and-pepper.json")).unwrap();
+    let pepper_tip = crate::hair_parameters::hair_fibre_pigment(&pepper, 3, 5, 1.0);
+    let pepper_root = crate::hair_parameters::hair_fibre_pigment(&pepper, 3, 5, 0.0);
+    assert!(
+        pepper_tip[2] > pepper_root[2] + 0.2,
+        "salt-and-pepper grey does not increase toward tips"
+    );
+}
+
+#[test]
+fn tied_styles_build_wrap_bands_and_plait() {
+    let body = body();
+    for (name, min_wraps) in [
+        ("high-ponytail", 10),
+        ("low-bun", 10),
+        ("half-up", 8),
+        ("twin-tails", 8),
+        ("braid", 10),
+        ("fishtail-braid", 10),
+        ("space-buns", 8),
+    ] {
+        let parameters = HairParameters::from_file(preset_dir().join(format!("{name}.json")))
+            .unwrap()
+            .patched(&serde_json::json!({"density": 0.40}))
+            .unwrap();
+        let hair = build(&body, &parameters);
+        let total = hair.system.rods().len();
+        let wraps = hair
+            .system
+            .rods()
+            .iter()
+            .filter(|rod| guide_arc(rod) < 0.34)
+            .count();
+        assert!(
+            wraps >= min_wraps && wraps * 3 < total,
+            "{name}: expected a minority wrap band >= {min_wraps}, got {wraps}/{total}"
+        );
+        let regular = hair
+            .system
+            .rods()
+            .iter()
+            .filter(|rod| guide_arc(rod) >= 0.34)
+            .count();
+        assert!(
+            regular > total / 2,
+            "{name}: too few regular guides: {regular}/{total}"
+        );
+    }
+    // Braided crown has no wrap ring (its band is the braid itself), and its
+    // guides follow the full band arc.
+    let crown = HairParameters::from_file(preset_dir().join("braided-crown.json"))
+        .unwrap()
+        .patched(&serde_json::json!({"density": 0.40}))
+        .unwrap();
+    let crown_hair = build(&body, &crown);
+    let crown_wraps = crown_hair
+        .system
+        .rods()
+        .iter()
+        .filter(|rod| guide_arc(rod) < 0.34)
+        .count();
+    assert_eq!(crown_wraps, 0, "braided-crown should not use tie wraps");
+    assert!(
+        crown_hair
+            .system
+            .rods()
+            .iter()
+            .all(|rod| guide_arc(rod) > 0.36)
+    );
+}
+
+#[test]
+fn append_lod_preserves_ao_alpha_and_colour() {
+    use voxy_render::SceneVertex;
+    let body = body();
+    let parameters = custom(serde_json::json!({
+        "style": "soft-waves", "length_m": 0.42, "density": 0.40, "fringe_length_m": 0.0,
+    }));
+    let key = |v: &SceneVertex| -> [u32; 9] {
+        [
+            v.position[0].to_bits(),
+            v.position[1].to_bits(),
+            v.position[2].to_bits(),
+            v.uv[0].to_bits(),
+            v.uv[1].to_bits(),
+            v.color[0].to_bits(),
+            v.color[1].to_bits(),
+            v.color[2].to_bits(),
+            v.color[3].to_bits(),
+        ]
+    };
+    let hair = build(&body, &parameters);
+    let mut full = Vec::new();
+    let mut full_indices = Vec::new();
+    hair.append(&mut full, &mut full_indices);
+    let mut lod = Vec::new();
+    let mut lod_indices = Vec::new();
+    hair.append_lod(&mut lod, &mut lod_indices, 0.0008);
+    assert!(!lod.is_empty(), "LOD stream is empty");
+    assert!(
+        lod.len() < full.len(),
+        "LOD did not simplify: {} vs {} full vertices",
+        lod.len(),
+        full.len()
+    );
+    assert!(
+        lod.len().is_multiple_of(FOLLOWERS_PER_GUIDE * 4),
+        "LOD must keep whole follower sections: {}",
+        lod.len()
+    );
+    assert!(lod_indices.len().is_multiple_of(6));
+    assert!(
+        lod_indices
+            .iter()
+            .all(|index| (*index as usize) < lod.len()),
+        "LOD index out of range"
+    );
+    // Every LOD vertex is bit-identical (position, uv, RGB and AO alpha) to a
+    // vertex of the full stream; AO therefore survives simplification.
+    let full_set: std::collections::HashSet<[u32; 9]> = full.iter().map(key).collect();
+    assert!(
+        lod.iter().all(|vertex| full_set.contains(&key(vertex))),
+        "LOD vertex differs from the full stream"
+    );
+    let alphas: Vec<f32> = lod.iter().map(|vertex| vertex.color[3]).collect();
+    assert!(
+        alphas.iter().all(|alpha| (0.15..=1.0).contains(alpha)),
+        "LOD AO alpha outside [0.15, 1.0]"
+    );
+    assert!(
+        alphas.iter().any(|alpha| *alpha < 0.8),
+        "LOD stream lost the AO darkening"
+    );
+    assert!(lod.iter().all(|vertex| vertex.uv[0] == -7.0));
+    // ao_strength = 0: the LOD stream carries flat alpha 1.0 and still simplifies.
+    let no_ao_params = parameters
+        .patched(&serde_json::json!({"ao_strength": 0.0}))
+        .unwrap();
+    let no_ao = build(&body, &no_ao_params);
+    let mut lod_off = Vec::new();
+    let mut lod_off_indices = Vec::new();
+    no_ao.append_lod(&mut lod_off, &mut lod_off_indices, 0.0008);
+    assert!(!lod_off.is_empty() && lod_off.len() < full.len());
+    assert!(
+        lod_off.iter().all(|vertex| vertex.color[3] == 1.0),
+        "ao_strength = 0 must restore flat 1.0 in the LOD stream"
+    );
+    // The LOD index stream is independent of the discarded full index stream.
+    assert_ne!(lod_indices, full_indices);
+}
+
 #[test]
 fn representative_presets_build_admit_and_stay_bounded() {
     let body = body();
@@ -595,7 +976,7 @@ fn representative_presets_build_admit_and_stay_bounded() {
                 && v.color.iter().all(|x| x.is_finite())
                 && v.uv[0] == -7.0
                 && (0.0..=1.0).contains(&v.uv[1])
-                && v.color[3] == 1.0
+                && (0.15..=1.0).contains(&v.color[3])
         }));
     }
 }
@@ -1000,7 +1381,11 @@ fn every_preset_admits_without_penetration_and_stays_bounded() {
             );
             assert_eq!(vertex.uv[0], -7.0, "{name}: hair uv marker");
             assert!((0.0..=1.0).contains(&vertex.uv[1]), "{name}: uv.y");
-            assert_eq!(vertex.color[3], 1.0, "{name}: alpha contract");
+            assert!(
+                (0.15..=1.0).contains(&vertex.color[3]),
+                "{name}: alpha {} outside AO bounds",
+                vertex.color[3]
+            );
             assert!(
                 vertex.color[..3].iter().all(|x| x.is_finite() && *x >= 0.0),
                 "{name}: colour"
@@ -1008,7 +1393,7 @@ fn every_preset_admits_without_penetration_and_stays_bounded() {
         }
         count += 1;
     }
-    assert!(count >= 10);
+    assert_eq!(count, 30, "slow sweep must cover all 30 presets");
     // Prepared-body canonical count is 469; default on the plain asset is the
     // same canonical cell selection, keeping both assets on the same path.
     let prepared = prepared_body();

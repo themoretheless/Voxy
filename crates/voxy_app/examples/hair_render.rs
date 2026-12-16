@@ -3,6 +3,7 @@ use glam::Vec3;
 use voxy_demos::female_complexion;
 use voxy_demos::female_demo;
 use voxy_demos::female_eyes;
+use voxy_demos::full_model_worker;
 use voxy_render::{GraphicsOptions, SceneCamera, SceneDraw, SceneProjection, SceneRenderer};
 #[expect(
     clippy::too_many_lines,
@@ -31,6 +32,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         model.set_hair_parameters(parameters)?;
     }
     let output = option_path("--output")?.unwrap_or("/tmp/voxy-cosserat-hair.png");
+    // Compose the hair BSDF from the active preset's HairSurfaceMaterial
+    // (roughness/cuticle), matching the female_render secondary path.
+    let hair_material_shader = voxy_demos::hair_material_shader(&model.hair_surface_material());
     let instance = GraphicsOptions::default().create_instance();
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
@@ -80,6 +84,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
+    // Dedicated hair partition with the composed BSDF, like female_render's
+    // secondary path: the body keeps the default material, hair uses
+    // hair_bsdf.wgsl + female_hair_material.wgsl with injected material
+    // constants so `--hair-preset` roughness/cuticle are visible here.
+    let initial_mesh = model.mesh()?;
+    let (initial_body, initial_hair) = full_model_worker::partition_hair(&initial_mesh)?;
+    let mut partitions = renderer.upload_shared_mesh_partitions(&device, &initial_mesh)?;
+    let mut hair_geometry = partitions.pop().ok_or("missing hair partition")?;
+    let mut geometry = partitions.pop().ok_or("missing body partition")?;
+    geometry.update_index_partition(&queue, &initial_body)?;
+    hair_geometry.update_index_partition(&queue, &initial_hair)?;
+    pollster::block_on(renderer.set_geometry_opaque_shader(
+        &device,
+        &mut hair_geometry,
+        &hair_material_shader,
+    ))?;
     let mut frames = Vec::new();
     for frame in 0..2 {
         if frame == 1 {
@@ -87,7 +107,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 model.advance(1. / 60.)?;
             }
         }
-        let geometry = renderer.upload_mesh(&device, &model.mesh()?)?;
+        let mesh = model.mesh()?;
+        let (body_indices, hair_indices) = full_model_worker::partition_hair(&mesh)?;
+        // The partition handles share one vertex buffer; updating the body
+        // handle updates positions/normals/colour/AO for both draws.
+        geometry.update(&queue, &mesh)?;
+        geometry.update_index_partition(&queue, &body_indices)?;
+        hair_geometry.update_index_partition(&queue, &hair_indices)?;
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         renderer.encode(
             &mut encoder,
@@ -99,12 +125,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 b: 0.14,
                 a: 1.,
             },
-            &[SceneDraw {
-                geometry: &geometry,
-                texture: &texture,
-                transform: &transform,
-                overlay: false,
-            }],
+            &[
+                SceneDraw {
+                    geometry: &geometry,
+                    texture: &texture,
+                    transform: &transform,
+                    overlay: false,
+                },
+                SceneDraw {
+                    geometry: &hair_geometry,
+                    texture: &texture,
+                    transform: &transform,
+                    overlay: false,
+                },
+            ],
         );
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {

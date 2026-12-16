@@ -6,16 +6,17 @@ loopback, принимает JSON-пресет, проверяет его по �
 рядом нативный просмотр перечитывает пресет на следующем кадре и перестраивает только
 причёску.
 
-Схема содержит 30 регуляторов в 6 группах:
+Схема содержит 38 регуляторов в 7 группах:
 
 | Группа | Регуляторы |
 | --- | --- |
-| Причёска | `style` (21 архетип), `length_m` (0.06–0.85 м), `density` (0.35–1.7×), `volume_lift`, `layering` |
+| Причёска | `style` (23 архетипа: добавлены `fishtail-braid` и `space-buns`), `length_m` (0.06–0.85 м), `density` (0.35–1.7×), `volume_lift`, `layering` |
 | Линия роста и пробор | `parting` (none/center/left/right), `parting_depth`, `hairline_height`, `temple_recession` |
 | Чёлка | `fringe_length_m` (0 — без чёлки), `fringe_width_m`, `fringe_side_sweep` (−1…1) |
 | Текстура | `wave_amplitude_m`, `wave_frequency` (cycles/m), `curl_radius_m`, `curl_tightness`, `frizz`, `flyaways`, `clump_strength`, `clump_size` |
-| Причёски с завязкой | `tie_style` (auto/none/ponytail/high-ponytail/low-ponytail/bun/low-bun/half-up/twin-tails/braid/braided-crown), `tie_height`, `tie_tightness`, `tie_hold` |
+| Причёски с завязкой | `tie_style` (13 вариантов: auto/none/ponytail/high-ponytail/low-ponytail/bun/low-bun/half-up/twin-tails/braid/braided-crown/fishtail-braid/space-buns), `tie_height`, `tie_tightness`, `tie_hold` |
 | Волос | `strand_thickness_mm`, `eumelanin`, `pheomelanin`, `gray`, `roughness`, `cuticle` |
+| Свет и цвет | `ao_strength` (0–1), `tip_eumelanin_delta` (−0.8…0.8), `tip_pheomelanin_delta` (−0.8…0.8), `tip_gray_delta` (−1…1), `highlight_strength`, `highlight_frequency` (0–12 cycles), `lowlight_strength`, `color_variation` |
 
 Полный список с диапазонами, шагами, единицами и русскими подписями — в
 `assets/characters/hair-controls.json`. Семантика: `style` задаёт архетип и базовые кривые,
@@ -24,13 +25,32 @@ loopback, принимает JSON-пресет, проверяет его по �
 задаётся `eumelanin`/`pheomelanin`/`gray` и видимо влияет на цвет. Значения по умолчанию
 сохраняют канонический гроум (469 направляющих, короткая слоистая стрижка) бит-в-бит.
 
-Ограничения текущего шейдера: `roughness` и `cuticle` сохраняются в `HairParameters` и
-`HairSurfaceMaterial`, но **не передаются в вершины и не потребляются текущим WGSL** — в
-шейдере используются фиксированные константы с детерминированной вариацией по волокну,
-поэтому ползунки `roughness`/`cuticle` и соответствующие значения пресетов пока не дают
-видимого эффекта. Аналогично `color.a` (exposure/AO) в текущих потоках всегда равен `1.0`:
-шейдер умеет умножать на него яркость и учитывать в dual scattering, но это wiring-only и
-на картинку сейчас не влияет; отдельного AO-канала у волос нет.
+Материал и цвет зависят от пути рендера — важно различать два режима:
+
+- **Полный BSDF (композитор материала).** Галерея (`hair_gallery`) и её evidence, а также
+  `hair_render --hair-preset` (после task-184) и `female_render --secondary-motion` (без
+  `--film`) / `--gpu-hair-render` пересобирают шейдер через `voxy_demos::hair_material_shader(&demo.hair_surface_material())`,
+  подставляя в BSDF константы пресета: `roughness` управляет ширинами
+  продольного/азимутального лобов, dual-scattering и энергетической компенсацией;
+  `cuticle` — наклоном кутикулы, усилением R/TRT/glint и длиной поглощения;
+  `ao_strength` задаёт exposure/AO в `color.a` (затенение корней, внутренних и нижних
+  слоёв; на CPU-пути гроума; GPU-резидентный scatter пока пишет `alpha = 1.0`);
+  группа «Свет и цвет» меняет `color.rgb` волокна (сдвиг пигмента к кончикам,
+  `highlight_*`/`lowlight_strength`, `color_variation`).
+- **Prelit-превью конструктора.** Живой `hair_constructor` (`FemaleScene::animation()`)
+  использует упрощённый prelit-путь `female_material.wgsl`, а не полный fibre BSDF. После
+  task-184 AO там применяется как **непрозрачное затемнение**: `rgb = texel.rgb *
+  in.color.rgb * mix(0.35, 1.0, clamp(ao, 0, 1))`, `alpha = 1` (без прозрачности и
+  просвечивания), а цветовые регуляторы видны через `color.rgb`. Однако `roughness`,
+  `cuticle` и полный BSDF (specular/dual-scattering отклик) в prelit-превью **не
+  вычисляются** — их изменение в конструкторе не видно. `female_render` со снапшотом по
+  умолчанию (и film-путь) использует тот же prelit-материал с теми же ограничениями.
+  Чтобы увидеть полный материал, откройте галерею (`tools/render_hair_gallery.py`),
+  запустите `hair_render --hair-preset` или `female_render --secondary-motion` без
+  `--film` / `--gpu-hair-render` (см. `docs/engine-status-2026-12-12/hair/rendering.md`).
+- Пресеты с градиентом (омбре, балаяж, платиновые корни, соль с перцем) используют
+  сдвиги пигмента к кончикам; в prelit-превью они видны как градиент `color.rgb`, а в
+  полном BSDF — вместе с AO/roughness/cuticle.
 
 ## Запуск
 
@@ -86,7 +106,10 @@ python3 tools/hair-constructor/server.py --preset /tmp/my-hair.json --port 0
   вне диапазона отклоняются с текстом ошибки, текущий корректный пресет не меняется.
 - **Сохранить в библиотеку.** Открывает диалог с идентификатором пресета (строчные латинские
   буквы, цифры, `-` и `_`, до 48 символов) и атомарно создаёт/перезаписывает
-  `assets/characters/hair-presets/<id>.json`.
+  `assets/characters/hair-presets/<id>.json`. Библиотека содержит 30 пресетов (18
+используемых архетипов, включая `fishtail-braid`, `space-buns`, `curly-fringe`, `wavy-bob`,
+`afro-puff`, `long-curtain-bangs`, а также цветовые `brown-to-blonde-ombre`,
+`sun-kissed-balayage`, `auburn-highlights`, `platinum-roots`, `salt-and-pepper`).
 - **Ошибки валидации.** Ошибка показывается баннером и подсветкой поля; она снимается при
   исправлении значения, загрузке/сбросе или успешном сохранении. Клиент не отправляет
   заведомо недопустимые числа, а сервер независимо повторяет проверку.
@@ -208,11 +231,26 @@ cargo build --locked -p voxy_app --example hair_constructor --example hair_galle
 - Конструктор и предпросмотр показывают причёску в покое (после начального разрешения
   контактов генератором); симуляция волос и столкновения проверяются Rust-тестами
   `voxy_demos` (задача 173), а не в UI.
+- Живой предпросмотр конструктора идёт по prelit-пути `female_material.wgsl`: AO —
+  непрозрачное затемнение (`mix(0.35, 1, ao)`), `roughness`/`cuticle` и полный fibre BSDF
+  не вычисляются. Полный материал доступен в галерее, `hair_render --hair-preset` и
+  `female_render --secondary-motion` (без `--film`) / `--gpu-hair-render`; не ожидайте,
+  что ползунки `roughness`/`cuticle` изменят prelit-превью конструктора.
 - Пресеты — художественные ориентиры, а не измеренные стрижки: крайние сочетания
   параметров могут давать пересечения прядей с телом или неестественный контур.
-- `roughness` и `cuticle` пока не влияют на изображение (шейдер использует фиксированные
-  константы); `color.a`/AO в текущих потоках равен `1.0` (wiring-only). Ползунки остаются
-  в схеме как авторские параметры на будущее и для сериализации пресетов.
+- `roughness`, `cuticle`, `ao_strength` и цветовые регуляторы влияют на полный BSDF через
+  композитор шейдера (галерея, `hair_render --hair-preset`, `female_render
+  --secondary-motion` без `--film` / `--gpu-hair-render`); в prelit-путях
+  (`hair_constructor`, `female_render` по умолчанию/film) AO работает как непрозрачное
+  затемнение RGB, а `roughness`/`cuticle`/BSDF не вычисляются. На GPU-резидентном
+  scatter-пути `color.a` (AO) пока остаётся `1.0`.
+- Dynamics в галерее — короткое оседание (0.2 с) с гравитацией, слабым встроенным ветром и
+  наклоном головы из idle-анимации; это не wind-tunnel и не длительная симуляция ходьбы.
+  Метрики устойчивости — эвристики (границы/растяжение/смещение/допуск солвера), а не
+  проверка пересечения с поверхностью тела; визуальный обзор dynamics-листа дополняет их.
+- Авто-кадрирование меняет масштаб между стилями: coverage/bbox в пикселях несравнимы
+  напрямую между длинными и короткими причёсками; `--framing fixed` возвращает единые
+  камеры round-28.
 - Нет попрядового редактирования, кисти, выбора произвольного цвета (только
   эумеланин/феомеланин/седина) и отдельных прядей у лица; `style` — фиксированный набор
   архетипов, а не свободная форма.

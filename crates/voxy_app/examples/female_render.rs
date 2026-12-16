@@ -389,6 +389,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     pollster::block_on(renderer.reload_shader(&device, &shader))?;
     let mesh = model.mesh()?;
+    // Hair material constants (roughness/cuticle) are composed into the shared
+    // BSDF; the active preset was applied above before geometry upload.
+    let hair_material_shader = voxy_demos::hair_material_shader(&model.hair_surface_material());
     // Match the interactive full-model renderer: hair shares the same vertex
     // streams but uses a separate opaque anisotropic material and index partition.
     let dedicated_hair = secondary_motion && !arguments.iter().any(|a| a == "--film");
@@ -423,7 +426,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pollster::block_on(renderer.set_geometry_opaque_shader(
             &device,
             &mut hair_geometry,
-            voxy_demos::FEMALE_HAIR_MATERIAL_SHADER,
+            &hair_material_shader,
         ))?;
         let body = model.mesh_without_hair()?;
         (renderer.upload_mesh(&device, &body)?, Some(hair_geometry))
@@ -441,7 +444,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pollster::block_on(renderer.set_geometry_opaque_shader(
             &device,
             &mut hair_geometry,
-            voxy_demos::FEMALE_HAIR_MATERIAL_SHADER,
+            &hair_material_shader,
         ))?;
         (body_geometry, Some(hair_geometry))
     } else {

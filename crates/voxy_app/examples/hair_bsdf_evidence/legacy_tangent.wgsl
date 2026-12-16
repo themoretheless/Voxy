@@ -43,5 +43,7 @@ fn unit(v: vec3<f32>) -> vec3<f32> { return v * inverseSqrt(max(dot(v,v),1e-12))
  let facing = max(dot(n,l),0.0);
  let specular = (vec3<f32>(0.12)*(p32*p2*p)
   +vec3<f32>(0.065,0.035,0.018)*(s8*s4))*facing;
- return vec4<f32>(in.color.rgb*(0.28+0.72*diffuse)+specular,in.color.a);
+ // Opaque output: alpha is fixed at 1.0 (matching the round-28 all-1.0 stream),
+ // so the opaque pipeline's alpha blending never consumes vertex AO from color.a.
+ return vec4<f32>(in.color.rgb*(0.28+0.72*diffuse)+specular,1.0);
 }

@@ -28,5 +28,13 @@
   "pheomelanin": 0.48,
   "gray": 0.0,
   "roughness": 0.42,
-  "cuticle": 0.45
+  "cuticle": 0.45,
+  "ao_strength": 1.0,
+  "tip_eumelanin_delta": 0.0,
+  "tip_pheomelanin_delta": 0.0,
+  "tip_gray_delta": 0.0,
+  "highlight_strength": 0.0,
+  "highlight_frequency": 2.0,
+  "lowlight_strength": 0.0,
+  "color_variation": 0.0
 }

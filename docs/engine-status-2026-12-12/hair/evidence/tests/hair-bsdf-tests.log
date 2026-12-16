@@ -1,17 +1,34 @@
-    Blocking waiting for file lock on build directory
-   Compiling voxy_demos v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_demos)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.69s
+# command: cargo test --locked -p voxy_demos --lib hair_bsdf -- --nocapture
+# cwd: /Users/themoretheless/Documents/Sources/voxy
+# utc: 2026-12-16T19:41:55Z
+# git head: bb5d37e871193f2dc479a728138deba2c4b2bd71 (dirty=349)
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.27s
      Running unittests src/lib.rs (target/debug/deps/voxy_demos-8eaf842f7ca89936)
 
-running 7 tests
+running 12 tests
+test hair_bsdf::tests::longitudinal_and_azimuthal_lobes_match_cpu_references ... ok
 test hair_bsdf::tests::melanin_absorption_matches_reference_and_spectral_order ... ok
 test hair_bsdf::tests::glint_dual_scattering_and_fresnel_match_references ... ok
-test hair_bsdf::tests::component_profiles_and_shoulder_are_bounded ... ok
 test hair_bsdf::tests::pigment_inversion_recovers_published_presets ... ok
-test hair_bsdf::tests::longitudinal_and_azimuthal_lobes_match_cpu_references ... ok
+test hair_bsdf::tests::component_profiles_and_shoulder_are_bounded ... ok
+test hair_bsdf::tests::hair_material_recompile_key_uses_only_shader_constants ... ok
 test hair_bsdf::tests::assembled_shading_orders_pigment_geometry_and_exposure ... ok
+test hair_bsdf::tests::material_controls_change_shading ... ok
+ROUGHNESS ENERGY r=0.12 ratio=0.997
+ROUGHNESS ENERGY r=0.22 ratio=0.991
+ROUGHNESS ENERGY r=0.35 ratio=1.000
+ROUGHNESS ENERGY r=0.60 ratio=0.793
+ROUGHNESS ENERGY r=0.80 ratio=0.689
+ROUGHNESS ENERGY r=1.00 ratio=0.646
+test hair_bsdf::tests::roughness_does_not_boost_high_r_energy ... ok
+test hair_bsdf::tests::material_mapping_and_composer_are_consistent ... ok
+hair BSDF default: 72 outputs, worst relative error 2.59e-4 (hair_shade(vec3<f32>(0,-1,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),0.6, 0.55) expected 0.09904846 got 0.09930753)
 hair BSDF WGSL/CPU consistency: 162 outputs, worst relative error 7.12e-4 (hair_shade(vec3<f32>(1,0.2,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),1, 0.42000002) expected 0.4436417 got 0.44435355)
 test hair_bsdf::tests::wgsl_bsdf_matches_cpu_reference_on_gpu ... ok
+hair BSDF rough0.85-cuticle0.9: 72 outputs, worst relative error 2.58e-4 (hair_shade(vec3<f32>(0,-1,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),0.6, 0.55) expected 0.13419262 got 0.1344502)
+hair BSDF rough0.1-cuticle0.1-ao-off: 72 outputs, worst relative error 2.06e-3 (hair_shade(vec3<f32>(1,0.2,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),0.25, 0.36) expected 0.27009925 got 0.27215496)
+test hair_bsdf::tests::wgsl_material_parameters_match_cpu_on_gpu ... ok
 
-test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 426 filtered out; finished in 0.46s
+test result: ok. 12 passed; 0 failed; 0 ignored; 0 measured; 431 filtered out; finished in 0.76s
 

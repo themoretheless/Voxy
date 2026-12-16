@@ -7,6 +7,7 @@
 //! assembled BSDF mirrors the WGSL operation order; GPU consistency tests
 //! evaluate the shader and compare it against these functions.
 use glam::Vec3;
+use std::fmt::Write as _;
 
 #[allow(clippy::approx_constant)]
 pub const HAIR_PI: f32 = 3.14159265;
@@ -47,8 +48,201 @@ pub const HAIR_DUAL_FORWARD: f32 = 0.82;
 pub const HAIR_DUAL_DENSITY: f32 = 0.75;
 pub const HAIR_DUAL_DEPTH: f32 = 6.0;
 
+pub const HAIR_GLINT_STRENGTH: f32 = 1.0;
+pub const HAIR_AO_STRENGTH: f32 = 1.0;
+
 pub const HAIR_SHOULDER_START: f32 = 0.42;
 pub const HAIR_SHOULDER_RANGE: f32 = 0.38;
+
+/// Tunable material constants injected into the delimited MATERIAL CONSTANTS
+/// block of `hair_bsdf.wgsl`. `HairMaterial::default()` reproduces the round-28
+/// fixed shader constants exactly, so default evidence/parity stay comparable.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HairMaterial {
+    pub cuticle_tilt: f32,
+    pub long_roughness: f32,
+    pub az_roughness: f32,
+    pub aspect_ratio: f32,
+    pub cuticle_path_mm: f32,
+    pub glint_strength: f32,
+    pub ao_strength: f32,
+    pub r_gain: f32,
+    pub tt_gain: f32,
+    pub trt_gain: f32,
+    pub diffuse_gain: f32,
+    pub ambient_gain: f32,
+    pub ms_gain: f32,
+    pub key_radiance: [f32; 3],
+    pub dual_forward: f32,
+    pub dual_density: f32,
+    pub dual_depth: f32,
+    pub shoulder_start: f32,
+    pub shoulder_range: f32,
+}
+
+impl Default for HairMaterial {
+    fn default() -> Self {
+        Self {
+            cuticle_tilt: HAIR_CUTICLE_TILT,
+            long_roughness: HAIR_LONG_ROUGHNESS,
+            az_roughness: HAIR_AZ_ROUGHNESS,
+            aspect_ratio: HAIR_ASPECT_RATIO,
+            cuticle_path_mm: HAIR_CUTICLE_PATH_MM,
+            glint_strength: HAIR_GLINT_STRENGTH,
+            ao_strength: HAIR_AO_STRENGTH,
+            r_gain: HAIR_R_GAIN,
+            tt_gain: HAIR_TT_GAIN,
+            trt_gain: HAIR_TRT_GAIN,
+            diffuse_gain: HAIR_DIFFUSE_GAIN,
+            ambient_gain: HAIR_AMBIENT_GAIN,
+            ms_gain: HAIR_MS_GAIN,
+            key_radiance: HAIR_KEY_RADIANCE,
+            dual_forward: HAIR_DUAL_FORWARD,
+            dual_density: HAIR_DUAL_DENSITY,
+            dual_depth: HAIR_DUAL_DEPTH,
+            shoulder_start: HAIR_SHOULDER_START,
+            shoulder_range: HAIR_SHOULDER_RANGE,
+        }
+    }
+}
+
+impl HairMaterial {
+    /// `HairParameters::roughness` default; the mapping is anchored here.
+    pub const DEFAULT_ROUGHNESS: f32 = 0.35;
+    /// `HairParameters::cuticle` default; the mapping is anchored here.
+    pub const DEFAULT_CUTICLE: f32 = 0.5;
+
+    /// Maps `HairParameters::{roughness, cuticle}` to shader constants.
+    ///
+    /// * roughness `r` (0..=1): lobe widths scale linearly from the default
+    ///   (`az = 0.20 * r/0.35`, `long = 0.105 * r/0.35`, clamped to
+    ///   `0.05..0.50` / `0.05..0.25`); dual-scattering density and depth scale
+    ///   with `clamp(r/0.35, 0.6, 1.4)`; forward scatter moves from `0.82` by
+    ///   `0.10 * (r/0.35 - 1)`, clamped to `0.70..0.90`. Because the lobes are
+    ///   peak-normalised, their integral grows with width. R's azimuthal
+    ///   `|c|` shape is roughness-independent while its longitudinal width
+    ///   scales with `long`; TT/TRT scale with both `long` and `az`. Each
+    ///   lobe's gain is therefore scaled by the inverse width ratio:
+    ///   R × `clamp(0.105 / long, 0.20, 2.0)`, TT/TRT ×
+    ///   `clamp((0.105 * 0.20) / (long * az), 0.08, 6.8)`. For `r > default`
+    ///   both are multiplied by an extra softening attenuation
+    ///   `(r/0.35)^-0.55`: a broad unit-peak sheen covers more pixels, so
+    ///   without it r=0.80 renders ~40% brighter in pixel-mean luminance.
+    ///   Integrated energy is ~1.0x default at r=0.12..0.35 and deliberately
+    ///   falls to ~0.66x at r=0.80 / ~0.61x at r=1.0; rendered pixel-mean
+    ///   luminance stays within ~12% of default (hair close-up offscreen A/B:
+    ///   r=0.12 -11.4%, r=0.80 -7.2%, low-vs-high +4.8%). Roughness
+    ///   sharpens/narrows highlights at low r and broadens/dims peaks at high
+    ///   r without acting as an exposure boost.
+    /// * cuticle `c` (0..=1): `k = 0.5 + c` scales cuticle tilt, cuticle
+    ///   absorption path, glint strength and R gain (`0.65 + 0.70 c`), and TRT
+    ///   gain (`0.70 + 0.60 c`). At `r = 0.35, c = 0.5` every value equals
+    ///   [`HairMaterial::default()`].
+    #[must_use]
+    pub fn from_controls(roughness: f32, cuticle: f32) -> Self {
+        let defaults = Self::default();
+        let r = if roughness.is_finite() {
+            roughness.clamp(0.0, 1.0)
+        } else {
+            Self::DEFAULT_ROUGHNESS
+        };
+        let c = if cuticle.is_finite() {
+            cuticle.clamp(0.0, 1.0)
+        } else {
+            Self::DEFAULT_CUTICLE
+        };
+        let r_ratio = r / Self::DEFAULT_ROUGHNESS;
+        let cuticle_scale = 0.5 + c;
+        let dual_scale = r_ratio.clamp(0.6, 1.4);
+        let long_roughness = (defaults.long_roughness * r_ratio).clamp(0.05, 0.25);
+        let az_roughness = (defaults.az_roughness * r_ratio).clamp(0.05, 0.50);
+        // Peak-normalised lobes integrate with their widths: R with `long`
+        // only (azimuthal |c| is roughness-independent), TT/TRT with
+        // `long * az`. Compensate each lobe's width, then apply an extra
+        // softening attenuation for r > default so a broader sheen covering
+        // more pixels keeps rendered pixel-mean luminance stable (a broad
+        // unit-peak lobe is spread over more pixels; without this, r=0.80
+        // rendered ~40% brighter in mean luma). The extra attenuation is
+        // deliberately stronger than pure energy conservation at high r: the
+        // wide unit-peak sheen covers more pixels, so integrated energy falls
+        // to ~0.6x at r=0.80-1.0 while pixel-mean luminance stays near default.
+        let r_energy = (defaults.long_roughness / long_roughness).clamp(0.08, 2.2);
+        let tt_trt_energy = ((defaults.long_roughness * defaults.az_roughness)
+            / (long_roughness * az_roughness))
+            .clamp(0.08, 6.8);
+        let high_atten = if r_ratio > 1.0 {
+            r_ratio.powf(-0.55)
+        } else {
+            1.0
+        };
+        let r_energy = r_energy * high_atten;
+        let tt_trt_energy = tt_trt_energy * high_atten;
+        Self {
+            cuticle_tilt: defaults.cuticle_tilt * cuticle_scale,
+            long_roughness,
+            az_roughness,
+            aspect_ratio: defaults.aspect_ratio,
+            cuticle_path_mm: defaults.cuticle_path_mm * cuticle_scale,
+            glint_strength: cuticle_scale,
+            ao_strength: defaults.ao_strength,
+            r_gain: defaults.r_gain * (0.65 + 0.70 * c) * r_energy,
+            tt_gain: defaults.tt_gain * tt_trt_energy,
+            trt_gain: defaults.trt_gain * (0.70 + 0.60 * c) * tt_trt_energy,
+            diffuse_gain: defaults.diffuse_gain,
+            ambient_gain: defaults.ambient_gain,
+            ms_gain: defaults.ms_gain,
+            key_radiance: defaults.key_radiance,
+            dual_forward: (defaults.dual_forward + 0.10 * (r_ratio - 1.0)).clamp(0.70, 0.90),
+            dual_density: defaults.dual_density * dual_scale,
+            dual_depth: defaults.dual_depth * dual_scale,
+            shoulder_start: defaults.shoulder_start,
+            shoulder_range: defaults.shoulder_range,
+        }
+    }
+
+    /// Material constants for a `HairSurfaceMaterial` from the active
+    /// `HairParameters`. `strand_radius_m` and `fibre_color_linear` live in the
+    /// vertex stream / geometry and are not shader constants.
+    #[must_use]
+    pub fn from_surface_material(material: &crate::hair_parameters::HairSurfaceMaterial) -> Self {
+        Self::from_controls(material.roughness, material.cuticle)
+    }
+
+    /// `(constant name, WGSL right-hand side)` pairs for the material block.
+    #[must_use]
+    pub fn wgsl_constants(&self) -> Vec<(&'static str, String)> {
+        vec![
+            ("HAIR_CUTICLE_TILT", format!("{:.6}", self.cuticle_tilt)),
+            ("HAIR_LONG_ROUGHNESS", format!("{:.6}", self.long_roughness)),
+            ("HAIR_AZ_ROUGHNESS", format!("{:.6}", self.az_roughness)),
+            ("HAIR_ASPECT_RATIO", format!("{:.6}", self.aspect_ratio)),
+            (
+                "HAIR_CUTICLE_PATH_MM",
+                format!("{:.6}", self.cuticle_path_mm),
+            ),
+            ("HAIR_GLINT_STRENGTH", format!("{:.6}", self.glint_strength)),
+            ("HAIR_AO_STRENGTH", format!("{:.6}", self.ao_strength)),
+            ("HAIR_R_GAIN", format!("{:.6}", self.r_gain)),
+            ("HAIR_TT_GAIN", format!("{:.6}", self.tt_gain)),
+            ("HAIR_TRT_GAIN", format!("{:.6}", self.trt_gain)),
+            ("HAIR_DIFFUSE_GAIN", format!("{:.6}", self.diffuse_gain)),
+            ("HAIR_AMBIENT_GAIN", format!("{:.6}", self.ambient_gain)),
+            ("HAIR_MS_GAIN", format!("{:.6}", self.ms_gain)),
+            (
+                "HAIR_KEY_RADIANCE",
+                format!(
+                    "vec3<f32>({:.6}, {:.6}, {:.6})",
+                    self.key_radiance[0], self.key_radiance[1], self.key_radiance[2]
+                ),
+            ),
+            ("HAIR_DUAL_FORWARD", format!("{:.6}", self.dual_forward)),
+            ("HAIR_DUAL_DENSITY", format!("{:.6}", self.dual_density)),
+            ("HAIR_DUAL_DEPTH", format!("{:.6}", self.dual_depth)),
+            ("HAIR_SHOULDER_START", format!("{:.6}", self.shoulder_start)),
+            ("HAIR_SHOULDER_RANGE", format!("{:.6}", self.shoulder_range)),
+        ]
+    }
+}
 
 pub fn unit(v: [f32; 3]) -> [f32; 3] {
     let v = Vec3::from_array(v);
@@ -144,9 +338,15 @@ pub fn kajiya_diffuse(cos_theta_i: f32) -> f32 {
 
 #[must_use]
 pub fn tone_shoulder(rgb: [f32; 3]) -> [f32; 3] {
+    tone_shoulder_with(rgb, HAIR_SHOULDER_START, HAIR_SHOULDER_RANGE)
+}
+
+/// Display shoulder with explicit start/range (injected material constants).
+#[must_use]
+pub fn tone_shoulder_with(rgb: [f32; 3], shoulder_start: f32, shoulder_range: f32) -> [f32; 3] {
     let x = Vec3::from_array(rgb).max(Vec3::ZERO);
-    let start = Vec3::splat(HAIR_SHOULDER_START);
-    let range = Vec3::splat(HAIR_SHOULDER_RANGE);
+    let start = Vec3::splat(shoulder_start);
+    let range = Vec3::splat(shoulder_range);
     let over = (x - start).max(Vec3::ZERO);
     let rolled = x.min(start) + range * (Vec3::ONE - (-over / range).exp());
     rolled.clamp(Vec3::ZERO, Vec3::splat(0.98)).to_array()
@@ -173,7 +373,7 @@ fn longitudinal_peaks(theta_h: f32, tilt: f32, beta: f32) -> [f32; 3] {
     clippy::too_many_arguments,
     reason = "mirrors the explicit WGSL BSDF parameters and operation order"
 )]
-pub fn bsdf_eval(
+pub fn bsdf_eval_with_material(
     tangent: [f32; 3],
     normal: [f32; 3],
     light: [f32; 3],
@@ -184,13 +384,15 @@ pub fn bsdf_eval(
     long_roughness: f32,
     az_roughness: f32,
     aspect_ratio: f32,
+    material: &HairMaterial,
 ) -> [f32; 3] {
     let t = Vec3::from_array(unit(tangent));
     let n = Vec3::from_array(unit(normal));
     let l = Vec3::from_array(unit(light));
     let v = Vec3::from_array(unit(view));
     let tint = Vec3::from_array(fibre_colour).clamp(Vec3::splat(0.0001), Vec3::splat(1.0));
-    let ao = exposure.clamp(0.0, 1.0);
+    let ao_raw = exposure.clamp(0.0, 1.0);
+    let ao = 1.0 - material.ao_strength * (1.0 - ao_raw);
 
     let sin_theta_i = t.dot(l).clamp(-1.0, 0.9995);
     let sin_theta_o = t.dot(v).clamp(-1.0, 0.9995);
@@ -233,7 +435,8 @@ pub fn bsdf_eval(
         let h_perp = h_perp_raw / h_perp_len;
         phi_h = b.dot(h_perp).atan2(n.dot(h_perp));
     }
-    let glint = eccentricity_glint(phi_h, aspect_ratio);
+    let glint_raw = eccentricity_glint(phi_h, aspect_ratio);
+    let glint = 1.0 + (glint_raw - 1.0) * material.glint_strength;
     let glint_r = 1.0 + 0.35 * (glint - 1.0);
 
     let pigment = pigment_from_fibre_colour(tint.to_array());
@@ -241,11 +444,11 @@ pub fn bsdf_eval(
         pigment[0] * HAIR_EUMELANIN_CONC,
         pigment[1] * HAIR_PHEOMELANIN_CONC,
     ));
-    let cuticle_filter = (-sigma_a * HAIR_CUTICLE_PATH_MM).exp();
+    let cuticle_filter = (-sigma_a * material.cuticle_path_mm).exp();
     let trt_filter = (-sigma_a * HAIR_TRT_PATH_MM).exp();
 
-    let dual_depth = HAIR_DUAL_DEPTH * (1.2 - 0.5 * ao);
-    let t_f = dual_scattering(HAIR_DUAL_FORWARD, HAIR_DUAL_DENSITY, dual_depth);
+    let dual_depth = material.dual_depth * (1.2 - 0.5 * ao);
+    let t_f = dual_scattering(material.dual_forward, material.dual_density, dual_depth);
     let bundle = 1.0 + 0.55 * (t_f - 1.0);
 
     let r_col = cuticle_filter * glint_r;
@@ -256,28 +459,65 @@ pub fn bsdf_eval(
     let tt_lobe = ml.y * an.y * one_minus_f * one_minus_f * tt_col * bundle;
     let trt_lobe = ml.z * an.z * fresnel * one_minus_f * one_minus_f * trt_col * glint;
 
-    let key = Vec3::from_array(HAIR_KEY_RADIANCE);
+    let key = Vec3::from_array(material.key_radiance);
     let direct = key
         * cos_theta_i
-        * (r_lobe * HAIR_R_GAIN + tt_lobe * HAIR_TT_GAIN + trt_lobe * HAIR_TRT_GAIN);
+        * (r_lobe * material.r_gain + tt_lobe * material.tt_gain + trt_lobe * material.trt_gain);
 
     let kajiya = kajiya_diffuse(cos_theta_i);
-    let direct_diffuse = tint * key * HAIR_DIFFUSE_GAIN * kajiya;
+    let direct_diffuse = tint * key * material.diffuse_gain * kajiya;
 
     let sky = Vec3::new(0.10, 0.11, 0.13).lerp(
         Vec3::new(0.46, 0.52, 0.62),
         (0.5 + 0.5 * n.y).clamp(0.0, 1.0),
     );
-    let ambient = tint * sky * HAIR_AMBIENT_GAIN;
-    let multiple = (tint * 0.75 + Vec3::splat(0.02)) * sky * (1.0 - t_f) * HAIR_MS_GAIN;
+    let ambient = tint * sky * material.ambient_gain;
+    let multiple = (tint * 0.75 + Vec3::splat(0.02)) * sky * (1.0 - t_f) * material.ms_gain;
 
     let total = (direct + direct_diffuse + ambient + multiple) * ao;
     total.max(Vec3::ZERO).to_array()
 }
 
+/// Default-material convenience wrapper around [`bsdf_eval_with_material`].
+#[must_use]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors the explicit WGSL BSDF parameters and operation order"
+)]
+pub fn bsdf_eval(
+    tangent: [f32; 3],
+    normal: [f32; 3],
+    light: [f32; 3],
+    view: [f32; 3],
+    fibre_colour: [f32; 3],
+    exposure: f32,
+    cuticle_tilt: f32,
+    long_roughness: f32,
+    az_roughness: f32,
+    aspect_ratio: f32,
+) -> [f32; 3] {
+    bsdf_eval_with_material(
+        tangent,
+        normal,
+        light,
+        view,
+        fibre_colour,
+        exposure,
+        cuticle_tilt,
+        long_roughness,
+        az_roughness,
+        aspect_ratio,
+        &HairMaterial::default(),
+    )
+}
+
 /// Mirrors `hair_shade` in `hair_bsdf.wgsl` (per-fibre variation + shoulder).
 #[must_use]
-pub fn shade(
+#[expect(
+    clippy::too_many_arguments,
+    reason = "mirrors the WGSL hair_shade inputs plus the injected material constants"
+)]
+pub fn shade_with_material(
     tangent: [f32; 3],
     normal: [f32; 3],
     light: [f32; 3],
@@ -285,6 +525,7 @@ pub fn shade(
     fibre_colour: [f32; 3],
     exposure: f32,
     arc: f32,
+    material: &HairMaterial,
 ) -> [f32; 3] {
     let c = Vec3::from_array(fibre_colour).clamp(Vec3::splat(0.0001), Vec3::splat(1.0));
     let seed = Vec3::new(c.x * 17.31, c.y * 29.73, c.z * 43.19)
@@ -293,13 +534,13 @@ pub fn shade(
     let h2 = hash31((seed + Vec3::new(5.9, 8.3, 2.1)).to_array());
     let h3 = hash31((seed + Vec3::new(9.7, 3.1, 6.5)).to_array());
     let h4 = hash31((seed + Vec3::new(7.1, 11.3, 0.9)).to_array());
-    let tilt = HAIR_CUTICLE_TILT
+    let tilt = material.cuticle_tilt
         * (0.72 + 0.56 * h1)
         * (1.0 + 0.22 * (arc * 9.0 + h2 * HAIR_TWO_PI).sin());
-    let long_roughness = HAIR_LONG_ROUGHNESS * (0.82 + 0.36 * h3);
-    let az_roughness = HAIR_AZ_ROUGHNESS * (0.85 + 0.30 * h4);
-    let aspect = (HAIR_ASPECT_RATIO + 0.07 * (h2 - 0.5)).clamp(0.72, 0.95);
-    let radiance = bsdf_eval(
+    let long_roughness = material.long_roughness * (0.82 + 0.36 * h3);
+    let az_roughness = material.az_roughness * (0.85 + 0.30 * h4);
+    let aspect = (material.aspect_ratio + 0.07 * (h2 - 0.5)).clamp(0.72, 0.95);
+    let radiance = bsdf_eval_with_material(
         tangent,
         normal,
         light,
@@ -310,602 +551,130 @@ pub fn shade(
         long_roughness,
         az_roughness,
         aspect,
+        material,
     );
-    tone_shoulder(radiance)
+    tone_shoulder_with(radiance, material.shoulder_start, material.shoulder_range)
+}
+
+/// Default-material convenience wrapper around [`shade_with_material`].
+#[must_use]
+pub fn shade(
+    tangent: [f32; 3],
+    normal: [f32; 3],
+    light: [f32; 3],
+    view: [f32; 3],
+    fibre_colour: [f32; 3],
+    exposure: f32,
+    arc: f32,
+) -> [f32; 3] {
+    shade_with_material(
+        tangent,
+        normal,
+        light,
+        view,
+        fibre_colour,
+        exposure,
+        arc,
+        &HairMaterial::default(),
+    )
+}
+
+// --- WGSL composition ------------------------------------------------------
+
+/// Name of the `const` declaration on a WGSL line, if any.
+fn wgsl_const_name(line: &str) -> Option<&str> {
+    let rest = line.trim_start().strip_prefix("const ")?;
+    rest.split_once(':').map(|(name, _)| name.trim())
+}
+
+/// Replaces the delimited MATERIAL CONSTANTS block in a BSDF template with
+/// `material`'s values; all other text is preserved.
+fn patch_material_constants(template: &str, material: &HairMaterial) -> String {
+    let values = material.wgsl_constants();
+    let mut out = String::with_capacity(template.len() + 256);
+    let mut in_block = false;
+    for line in template.lines() {
+        if line.contains(">>> MATERIAL CONSTANTS") {
+            in_block = true;
+        } else if line.contains("<<< MATERIAL CONSTANTS") {
+            in_block = false;
+        } else if in_block
+            && let Some(name) = wgsl_const_name(line)
+            && let Some((_, value)) = values.iter().find(|(key, _)| *key == name)
+        {
+            let ty = line
+                .split_once(':')
+                .and_then(|(_, rest)| rest.split_once('='))
+                .map_or("f32", |(ty, _)| ty.trim());
+            let _ = writeln!(out, "const {name}: {ty} = {value};");
+            continue;
+        }
+        out.push_str(line);
+        out.push('\n');
+    }
+    out
+}
+
+fn bsdf_template() -> &'static str {
+    include_str!("hair_bsdf.wgsl")
+}
+
+/// `hair_bsdf.wgsl` with the material constants injected. The default
+/// [`HairMaterial`] returns the template verbatim, so the composed default
+/// shader is byte-identical to `FEMALE_HAIR_MATERIAL_SHADER`.
+#[must_use]
+pub fn hair_bsdf_shader_with_params(material: &HairMaterial) -> String {
+    if *material == HairMaterial::default() {
+        bsdf_template().to_owned()
+    } else {
+        patch_material_constants(bsdf_template(), material)
+    }
+}
+
+/// BSDF module for a `HairSurfaceMaterial` from the active parameters.
+#[must_use]
+pub fn hair_bsdf_shader_with_material(
+    material: &crate::hair_parameters::HairSurfaceMaterial,
+) -> String {
+    hair_bsdf_shader_with_params(&HairMaterial::from_surface_material(material))
+}
+
+/// Composed geometric-tangent hair material for explicit constants.
+#[must_use]
+pub fn hair_material_shader_with_params(material: &HairMaterial) -> String {
+    format!(
+        "{}\n{}",
+        hair_bsdf_shader_with_params(material),
+        include_str!("female_hair_material.wgsl")
+    )
+}
+
+/// Composed explicit-director hair material for explicit constants.
+#[must_use]
+pub fn hair_material_tangent_shader_with_params(material: &HairMaterial) -> String {
+    format!(
+        "{}\n{}",
+        hair_bsdf_shader_with_params(material),
+        include_str!("female_hair_material_tangent.wgsl")
+    )
+}
+
+/// Composed geometric-tangent hair material for a `HairSurfaceMaterial`.
+/// `Transform` ABI and vertex layout are unchanged; only the material
+/// constants in `hair_bsdf.wgsl` differ from the default shader.
+#[must_use]
+pub fn hair_material_shader(material: &crate::hair_parameters::HairSurfaceMaterial) -> String {
+    hair_material_shader_with_params(&HairMaterial::from_surface_material(material))
+}
+
+/// Composed explicit-director hair material for a `HairSurfaceMaterial`.
+#[must_use]
+pub fn hair_material_tangent_shader(
+    material: &crate::hair_parameters::HairSurfaceMaterial,
+) -> String {
+    hair_material_tangent_shader_with_params(&HairMaterial::from_surface_material(material))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn vec3(v: [f32; 3]) -> Vec3 {
-        Vec3::from_array(v)
-    }
-
-    #[test]
-    fn pigment_inversion_recovers_published_presets() {
-        // (name, eumelanin, pheomelanin, gray, expected inverted E, P, tolerance)
-        let presets = [
-            ("default-brown", 0.80, 0.20, 0.0, 0.80, 0.20, 2e-3),
-            ("jet-black", 0.97, 0.05, 0.0, 0.97, 0.05, 2e-2),
-            ("chestnut", 0.62, 0.42, 0.0, 0.62, 0.42, 2e-2),
-            ("copper-red", 0.28, 0.85, 0.0, 0.28, 0.85, 2e-2),
-            ("honey-blonde", 0.25, 0.42, 0.0, 0.25, 0.42, 2e-2),
-            ("ash-blonde", 0.16, 0.10, 0.0, 0.16, 0.10, 2e-2),
-        ];
-        for (name, e, p, gray, expect_e, expect_p, tol) in presets {
-            let colour = pigment_contract_colour(e, p, gray);
-            let [got_e, got_p] = pigment_from_fibre_colour(colour);
-            assert!(
-                (got_e - expect_e).abs() < tol && (got_p - expect_p).abs() < tol,
-                "{name}: colour {colour:?} -> E {got_e} P {got_p}, expected {expect_e} {expect_p}"
-            );
-        }
-        // Shade multipliers from the canonical groom stay within pigment bounds.
-        for shade in [0.8, 0.84, 0.88, 0.92, 0.96, 1.0, 1.04] {
-            let c = vec3(HAIR_CANONICAL) * shade;
-            let [e, p] = pigment_from_fibre_colour(c.to_array());
-            assert!((0.6..=1.0).contains(&e), "shade {shade}: E {e}");
-            assert!((0.0..=0.4).contains(&p), "shade {shade}: P {p}");
-        }
-        // Any neutral/grey fibre colour clamps to a valid pigment pair.
-        for colour in [[0.2, 0.2, 0.21], [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]] {
-            let [e, p] = pigment_from_fibre_colour(colour);
-            assert!(e.is_finite() && p.is_finite());
-            assert!((0.0..=1.0).contains(&e) && (0.0..=1.0).contains(&p));
-        }
-    }
-
-    #[test]
-    fn melanin_absorption_matches_reference_and_spectral_order() {
-        for (eu, ph) in [(0.0, 0.0), (1.0, 0.5), (8.0, 1.0), (2.8, 4.25), (10.0, 0.0)] {
-            let expected = voxy_render::hair_melanin_absorption_sigma_a(eu, ph);
-            let actual = melanin_sigma_a(eu, ph);
-            for c in 0..3 {
-                assert!((expected[c] - actual[c]).abs() < 1e-6);
-            }
-            if eu > 0.0 {
-                assert!(actual[0] <= actual[1] && actual[1] <= actual[2]);
-            }
-        }
-        // More eumelanin darkens all channels; pheomelanin keeps red brighter
-        // relative to blue than eumelanin does.
-        let light = melanin_sigma_a(1.0, 0.0);
-        let dark = melanin_sigma_a(10.0, 0.0);
-        assert!(dark[0] > light[0] && dark[2] > light[2]);
-        let eu_col = melanin_sigma_a(5.0, 0.0);
-        let ph_col = melanin_sigma_a(0.0, 5.0);
-        assert!(ph_col[2] / ph_col[0] > eu_col[2] / eu_col[0]);
-    }
-
-    #[test]
-    fn longitudinal_and_azimuthal_lobes_match_cpu_references() {
-        for tilt in [-0.052, -0.03, 0.0, 0.04] {
-            for beta in [0.05, 0.155, 0.3, 0.5] {
-                for step in -20..=20 {
-                    let theta_h = step as f32 * 0.05;
-                    let expected =
-                        crate::female_hair::marschner_longitudinal_lobes(theta_h, tilt, beta);
-                    let actual = longitudinal_lobes(theta_h, tilt, beta);
-                    for lobe in 0..3 {
-                        assert!(
-                            (expected[lobe] - actual[lobe]).abs() < 1e-6,
-                            "tilt {tilt} beta {beta} theta {theta_h}: {expected:?} vs {actual:?}"
-                        );
-                    }
-                }
-            }
-        }
-        // Peak ordering: each lobe peaks at its own centre (R at 2*alpha,
-        // TT at -alpha, TRT at -3*alpha); R at its centre dominates the R lobe.
-        let alpha = HAIR_CUTICLE_TILT;
-        let r = longitudinal_lobes(2.0 * alpha, alpha, 0.155);
-        let tt = longitudinal_lobes(-alpha, alpha, 0.155);
-        let trt = longitudinal_lobes(-3.0 * alpha, alpha, 0.155);
-        let off = 0.2;
-        assert!(r[0] > longitudinal_lobes(2.0 * alpha + off, alpha, 0.155)[0]);
-        assert!(tt[1] > longitudinal_lobes(-alpha + off, alpha, 0.155)[1]);
-        assert!(trt[2] > longitudinal_lobes(-3.0 * alpha + off, alpha, 0.155)[2]);
-        // R and TT peaks are separated; TRT peaks on the far side of TT.
-        assert!(r[0] > longitudinal_lobes(-alpha, alpha, 0.155)[0]);
-        assert!(trt[2] > longitudinal_lobes(-alpha, alpha, 0.155)[2]);
-        // TT is the narrowest lobe and TRT the broadest.
-        let off = 0.05;
-        let r_off = longitudinal_lobes(2.0 * alpha + off, alpha, 0.155)[0];
-        let tt_off = longitudinal_lobes(-alpha + off, alpha, 0.155)[1];
-        let trt_off = longitudinal_lobes(-3.0 * alpha + off, alpha, 0.155)[2];
-        assert!(tt_off / tt[1] < r_off / r[0] && r_off / r[0] < trt_off / trt[2]);
-
-        for beta in [0.05, 0.235, 0.6, 1.0] {
-            for step in 0..=64 {
-                let c = -1.0 + step as f32 / 32.0;
-                let expected = voxy_render::marschner_azimuthal_scattering_n(c, beta);
-                let actual = azimuthal_n(c, beta);
-                for lobe in 0..3 {
-                    assert!((expected[lobe] - actual[lobe]).abs() < 1e-5);
-                }
-            }
-            // R peaks at c = 1 (Delta phi = 0), TT at c = 0 (backscatter),
-            // TRT at |c| = 0.5 (Delta phi ~ 120 deg).
-            assert!(azimuthal_n(1.0, beta)[0] >= azimuthal_n(0.0, beta)[0]);
-            assert!(azimuthal_n(0.0, beta)[1] >= azimuthal_n(1.0, beta)[1]);
-            assert!(azimuthal_n(0.5, beta)[2] >= azimuthal_n(0.0, beta)[2]);
-        }
-    }
-
-    #[test]
-    fn glint_dual_scattering_and_fresnel_match_references() {
-        for ratio in [0.55, 0.7, 0.84, 0.95, 1.0] {
-            for step in -16..=16 {
-                let phi = step as f32 * 0.125;
-                let expected = crate::female_hair::elliptical_fiber_eccentricity_glint(phi, ratio);
-                let actual = eccentricity_glint(phi, ratio);
-                assert!((expected - actual).abs() < 1e-6);
-            }
-        }
-        // Elliptical fibre glints at phi = 0 and is neutral for a round fibre.
-        assert!(eccentricity_glint(0.0, 0.84) > eccentricity_glint(0.0, 1.0));
-        assert!((eccentricity_glint(0.0, 1.0) - 1.0).abs() < 1e-6);
-        assert!((eccentricity_glint(std::f32::consts::FRAC_PI_4, 0.84) - 1.0).abs() < 1e-5);
-
-        for (a_f, density, depth) in [
-            (0.82, 0.75, 0.0),
-            (0.82, 0.75, 1.0),
-            (0.82, 0.75, 3.15),
-            (0.82, 0.75, 10.0),
-            (0.5, 1.2, 4.0),
-            (0.0, 1.0, 4.0),
-        ] {
-            let expected = voxy_render::dual_scattering_hair_attenuation(a_f, density, depth);
-            let actual = dual_scattering(a_f, density, depth);
-            assert!((expected - actual).abs() < 1e-6);
-        }
-        assert_eq!(dual_scattering(0.82, 0.75, 0.0), 1.0);
-        let shallow = dual_scattering(0.82, 0.75, 1.0);
-        let deep = dual_scattering(0.82, 0.75, 10.0);
-        assert!(shallow > deep && deep >= 0.0);
-
-        // Fresnel: F0 at normal incidence, monotone to 1 as incidence grazes.
-        assert!((fresnel(1.0) - HAIR_F0).abs() < 1e-6);
-        assert!(fresnel(0.0) > 0.99);
-        let mut prior = 0.0;
-        for step in 0..=20 {
-            // Iterate from normal incidence (c = 1) toward grazing (c = 0).
-            let c = 1.0 - step as f32 / 20.0;
-            let f = fresnel(c);
-            assert!((0.0..=1.0).contains(&f) && f >= prior - 1e-6);
-            prior = f;
-        }
-    }
-
-    #[test]
-    fn assembled_shading_orders_pigment_geometry_and_exposure() {
-        let light = [-0.4, 0.7, 0.6];
-        let view = [0.0, 0.0, 1.0];
-        let normal = [0.0, 0.0, 1.0];
-        // A strand perpendicular to the half vector receives the R-lobe sheen.
-        let tangent = [1.0, 0.2, 0.0];
-        let presets = [
-            ("jet-black", 0.97, 0.05, 0.0),
-            ("default-brown", 0.80, 0.20, 0.0),
-            ("honey-blonde", 0.25, 0.42, 0.0),
-            ("ash-blonde", 0.16, 0.10, 0.0),
-        ];
-        let mut luma = Vec::new();
-        for (name, e, p, gray) in presets {
-            let colour = pigment_contract_colour(e, p, gray);
-            let out = shade(tangent, normal, light, view, colour, 1.0, 0.5);
-            assert!(
-                out.iter()
-                    .all(|c| c.is_finite() && (0.0..=0.98).contains(c)),
-                "{name}: {out:?}"
-            );
-            luma.push((name, 0.2126 * out[0] + 0.7152 * out[1] + 0.0722 * out[2]));
-        }
-        // Brighter pigments stay brighter in the assembled response.
-        assert!(
-            luma[3].1 > luma[2].1 && luma[2].1 > luma[1].1 && luma[1].1 > luma[0].1,
-            "{luma:?}"
-        );
-
-        // Red hair keeps a larger red/green ratio than brown under diffuse +
-        // ambient dominated geometry (vertical strand, light from above-front).
-        let red = pigment_contract_colour(0.28, 0.85, 0.0);
-        let brown = pigment_contract_colour(0.80, 0.20, 0.0);
-        let vertical = [0.0, -1.0, 0.0];
-        let red_out = shade(vertical, normal, light, view, red, 1.0, 0.5);
-        let brown_out = shade(vertical, normal, light, view, brown, 1.0, 0.5);
-        assert!(red_out[0] / red_out[1] > 1.15 * brown_out[0] / brown_out[1]);
-
-        // Exposure/AO scales the response monotonically and zero exposure is black.
-        let colour = pigment_contract_colour(0.8, 0.2, 0.0);
-        let dark = shade(tangent, normal, light, view, colour, 0.25, 0.5);
-        let mid = shade(tangent, normal, light, view, colour, 0.6, 0.5);
-        let full = shade(tangent, normal, light, view, colour, 1.0, 0.5);
-        assert!(dark.iter().sum::<f32>() < mid.iter().sum::<f32>());
-        assert!(mid.iter().sum::<f32>() < full.iter().sum::<f32>());
-        assert_eq!(
-            shade(tangent, normal, light, view, colour, 0.0, 0.5),
-            [0.0; 3]
-        );
-
-        // Deterministic and within bounds across a sweep of geometries and
-        // highlight-heavy orientations (no plastic white clipping).
-        let mut peak: f32 = 0.0;
-        for t in -4..=4 {
-            for n in -2..=2 {
-                for arc in [0.0, 0.33, 0.75, 1.0] {
-                    let out = shade(
-                        [t as f32 * 0.25, 1.0 - 0.1 * n as f32, 0.2],
-                        [n as f32 * 0.3, 0.2, 1.0],
-                        light,
-                        view,
-                        colour,
-                        if (t + n) % 2 == 0 { 1.0 } else { 0.7 },
-                        arc,
-                    );
-                    assert!(
-                        out.iter()
-                            .all(|c| c.is_finite() && (0.0..=0.98).contains(c))
-                    );
-                    peak = peak.max(out.iter().copied().fold(0.0, f32::max));
-                    let again = shade(
-                        [t as f32 * 0.25, 1.0 - 0.1 * n as f32, 0.2],
-                        [n as f32 * 0.3, 0.2, 1.0],
-                        light,
-                        view,
-                        colour,
-                        if (t + n) % 2 == 0 { 1.0 } else { 0.7 },
-                        arc,
-                    );
-                    assert_eq!(out, again);
-                }
-            }
-        }
-        assert!(peak > 0.08, "BSDF must produce a visible response: {peak}");
-        assert!(
-            peak < 0.98,
-            "soft shoulder must keep highlights off white: {peak}"
-        );
-    }
-
-    #[test]
-    fn component_profiles_and_shoulder_are_bounded() {
-        // Kajiya-Kay response: 1.0 perpendicular to the light, 0.25 along it.
-        assert!((kajiya_diffuse(1.0) - 1.0).abs() < 1e-6);
-        assert!((kajiya_diffuse(0.0) - 0.25).abs() < 1e-6);
-        // Soft shoulder is identity below the start, monotone, and asymptotic.
-        for v in [0.0, 0.1, 0.42, 0.6, 1.0, 2.0, 10.0, 1e4] {
-            let out = tone_shoulder([v, v, v]);
-            assert!(
-                out.iter()
-                    .all(|c| c.is_finite() && (0.0..=0.98).contains(c))
-            );
-        }
-        assert_eq!(tone_shoulder([0.2, 0.3, 0.42]), [0.2, 0.3, 0.42]);
-        assert!(tone_shoulder([0.6, 0.6, 0.6])[0] < 0.6);
-        assert!(tone_shoulder([1.0, 1.0, 1.0])[0] < 1.0);
-        assert!(tone_shoulder([10.0, 10.0, 10.0])[0] <= 0.98);
-        // Hash stays in [0, 1) and changes with the fibre seed.
-        for i in 0..64 {
-            let h = hash31([i as f32 * 0.37, i as f32 * 0.81 + 0.3, 0.5]);
-            assert!((0.0..=1.0).contains(&h));
-        }
-        assert_ne!(hash31([0.1, 0.2, 0.3]), hash31([0.3, 0.2, 0.1]));
-        // Unit normalisation is safe for degenerate inputs.
-        let degenerate = bsdf_eval(
-            [0.0; 3],
-            [0.0; 3],
-            [0.0; 3],
-            [0.0; 3],
-            [0.055, 0.022, 0.009],
-            1.0,
-            -0.052,
-            0.155,
-            0.235,
-            0.84,
-        );
-        assert!(degenerate.iter().all(|c| c.is_finite()));
-    }
-
-    /// Evaluates the real WGSL module on the GPU and compares it against this
-    /// Rust mirror. Skips when no GPU adapter is available.
-    #[test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "single table-driven GPU probe for every BSDF component"
-    )]
-    fn wgsl_bsdf_matches_cpu_reference_on_gpu() {
-        use std::fmt::Write as _;
-        use wgpu::util::DeviceExt;
-        struct Probe {
-            source: String,
-            expected: Vec<f32>,
-            sources: Vec<String>,
-        }
-        impl Probe {
-            fn new() -> Self {
-                Self {
-                    source: String::new(),
-                    expected: Vec::new(),
-                    sources: Vec::new(),
-                }
-            }
-            fn scalar(&mut self, wgsl: &str, cpu: f32, tol: f32) {
-                let index = self.expected.len() / 2;
-                let _ = writeln!(self.source, "out[{index}]=f32({wgsl});");
-                self.sources.push(wgsl.to_owned());
-                self.expected.push(cpu);
-                self.expected.push(tol);
-            }
-            fn vector(&mut self, wgsl: &str, cpu: [f32; 3], tol: f32) {
-                for c in 0..3 {
-                    let index = self.expected.len() / 2;
-                    let _ = writeln!(self.source, "out[{index}]=({wgsl})[{c}];");
-                    self.sources.push(wgsl.to_owned());
-                    self.expected.push(cpu[c]);
-                    self.expected.push(tol);
-                }
-            }
-        }
-        let mut probe = Probe::new();
-
-        for (e, p) in [
-            (0.8, 0.2),
-            (0.97, 0.05),
-            (0.28, 0.85),
-            (0.16, 0.10),
-            (0.25, 0.42),
-            (0.5, 0.15),
-        ] {
-            let colour = pigment_contract_colour(e, p, 0.0);
-            let v = format!(
-                "hair_pigment_from_colour(vec3<f32>({:.6},{:.6},{:.6}))",
-                colour[0], colour[1], colour[2]
-            );
-            let cpu = pigment_from_fibre_colour(colour);
-            probe.scalar(&format!("{v}.x"), cpu[0], 5e-4);
-            probe.scalar(&format!("{v}.y"), cpu[1], 5e-4);
-        }
-        for (eu, ph) in [(4.8, 1.0), (9.7, 0.25), (2.8, 4.25), (0.0, 0.0)] {
-            let v = format!("hair_melanin_sigma_a({eu},{ph})");
-            probe.vector(&v, melanin_sigma_a(eu, ph), 5e-5);
-        }
-        for (theta_h, tilt, beta) in [
-            (-0.104, -0.052, 0.155),
-            (0.052, -0.052, 0.155),
-            (0.156, -0.052, 0.155),
-            (0.37, -0.04, 0.08),
-            (-0.5, 0.03, 0.4),
-        ] {
-            let v = format!("hair_longitudinal_lobes({theta_h},{tilt},{beta})");
-            probe.vector(&v, longitudinal_lobes(theta_h, tilt, beta), 2e-5);
-        }
-        for (c, beta) in [
-            (0.0, 0.235),
-            (0.25, 0.235),
-            (0.5, 0.235),
-            (1.0, 0.235),
-            (0.7, 0.08),
-            (0.3, 0.7),
-        ] {
-            let v = format!("hair_azimuthal_n({c},{beta})");
-            probe.vector(&v, azimuthal_n(c, beta), 2e-5);
-        }
-        for c in [0.0, 0.25, 0.5, 0.75, 0.95, 1.0] {
-            let v = format!("hair_fresnel({c})");
-            probe.scalar(&v, fresnel(c), 2e-6);
-        }
-        for (phi, ratio) in [
-            (0.0, 0.84),
-            (0.4, 0.84),
-            (0.785, 0.84),
-            (1.2, 0.7),
-            (0.0, 1.0),
-        ] {
-            let v = format!("hair_eccentricity_glint({phi},{ratio})");
-            probe.scalar(&v, eccentricity_glint(phi, ratio), 2e-5);
-        }
-        for (a_f, density, depth) in [
-            (0.82, 0.75, 3.15),
-            (0.82, 0.75, 1.0),
-            (0.82, 0.75, 9.0),
-            (0.5, 1.2, 4.0),
-        ] {
-            let v = format!("hair_dual_scattering({a_f},{density},{depth})");
-            probe.scalar(&v, dual_scattering(a_f, density, depth), 5e-5);
-        }
-        for v in [0.0, 0.25, 0.5, 1.0, 2.0, 5.0] {
-            let expr = format!("hair_tone_shoulder(vec3<f32>({v}))");
-            probe.vector(&expr, tone_shoulder([v, v, v]), 2e-5);
-        }
-
-        // Assembled BSDF at explicit fibre parameters and per-fibre variation.
-        let geo = [
-            (
-                [1.0, 0.2, 0.0],
-                [0.0, 0.0, 1.0],
-                1.0,
-                -0.052,
-                0.155,
-                0.235,
-                0.84,
-            ),
-            (
-                [0.0, -1.0, 0.0],
-                [0.0, 0.3, 0.95],
-                1.0,
-                -0.04,
-                0.12,
-                0.2,
-                0.8,
-            ),
-            ([0.2, 0.9, 0.3], [0.3, 0.2, 0.9], 0.7, -0.06, 0.18, 0.3, 0.9),
-            (
-                [-0.3, 0.5, -0.8],
-                [0.1, 0.6, 0.7],
-                1.0,
-                -0.03,
-                0.1,
-                0.15,
-                0.75,
-            ),
-        ];
-        let light = [-0.4f32, 0.7, 0.6];
-        let view = [0.0f32, 0.0, 1.0];
-        for (gi, (t, n, ao, tilt, bl, bn, aspect)) in geo.iter().enumerate() {
-            for (pi, colour) in [
-                pigment_contract_colour(0.8, 0.2, 0.0),
-                pigment_contract_colour(0.28, 0.85, 0.0),
-                pigment_contract_colour(0.16, 0.10, 0.0),
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let eval_expr = format!(
-                    "hair_bsdf_eval(vec3<f32>({},{},{}),vec3<f32>({},{},{}),vec3<f32>({},{},{}),vec3<f32>({},{},{}),vec3<f32>({:.6},{:.6},{:.6}),{}, {}, {}, {}, {})",
-                    t[0],
-                    t[1],
-                    t[2],
-                    n[0],
-                    n[1],
-                    n[2],
-                    light[0],
-                    light[1],
-                    light[2],
-                    view[0],
-                    view[1],
-                    view[2],
-                    colour[0],
-                    colour[1],
-                    colour[2],
-                    ao,
-                    tilt,
-                    bl,
-                    bn,
-                    aspect
-                );
-                let cpu = bsdf_eval(*t, *n, light, view, colour, *ao, *tilt, *bl, *bn, *aspect);
-                probe.vector(&eval_expr, cpu, 5e-3);
-                let arc = 0.31 + 0.17 * gi as f32 + 0.11 * pi as f32;
-                let shade_expr = format!(
-                    "hair_shade(vec3<f32>({},{},{}),vec3<f32>({},{},{}),vec3<f32>({},{},{}),vec3<f32>({},{},{}),vec3<f32>({:.6},{:.6},{:.6}),{}, {})",
-                    t[0],
-                    t[1],
-                    t[2],
-                    n[0],
-                    n[1],
-                    n[2],
-                    light[0],
-                    light[1],
-                    light[2],
-                    view[0],
-                    view[1],
-                    view[2],
-                    colour[0],
-                    colour[1],
-                    colour[2],
-                    ao,
-                    arc
-                );
-                let cpu_shade = shade(*t, *n, light, view, colour, *ao, arc);
-                probe.vector(&shade_expr, cpu_shade, 5e-3);
-            }
-        }
-
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let Ok(adapter) = pollster::block_on(instance.request_adapter(&Default::default())) else {
-            eprintln!("no GPU adapter; skipped WGSL hair BSDF consistency");
-            return;
-        };
-        let (device, queue) = pollster::block_on(adapter.request_device(&Default::default()))
-            .expect("GPU device for hair BSDF consistency");
-        let outputs = probe.expected.len() / 2;
-        let source = format!(
-            "{}\n@group(0) @binding(0) var<storage, read_write> out: array<f32>;\n@compute @workgroup_size(1) fn main() {{\n{}\n}}\n",
-            include_str!("hair_bsdf.wgsl"),
-            probe.source
-        );
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("hair BSDF consistency"),
-            source: wgpu::ShaderSource::Wgsl(source.into()),
-        });
-        let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
-            label: Some("hair BSDF consistency"),
-            layout: None,
-            module: &module,
-            entry_point: Some("main"),
-            compilation_options: Default::default(),
-            cache: None,
-        });
-        let size = (outputs * 4) as u64;
-        let storage = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some("hair BSDF outputs"),
-            contents: &vec![0u8; outputs * 4],
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC,
-        });
-        let readback = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("hair BSDF readback"),
-            size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("hair BSDF bind"),
-            layout: &pipeline.get_bind_group_layout(0),
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: storage.as_entire_binding(),
-            }],
-        });
-        let mut encoder = device.create_command_encoder(&Default::default());
-        {
-            let mut pass = encoder.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&pipeline);
-            pass.set_bind_group(0, &bind, &[]);
-            pass.dispatch_workgroups(1, 1, 1);
-        }
-        encoder.copy_buffer_to_buffer(&storage, 0, &readback, 0, size);
-        queue.submit([encoder.finish()]);
-        readback.slice(..).map_async(wgpu::MapMode::Read, |_| {});
-        device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .expect("GPU poll for hair BSDF consistency");
-        let data = readback
-            .slice(..)
-            .get_mapped_range()
-            .expect("map hair BSDF");
-        let actual: Vec<f32> = bytemuck_cast(&data);
-        drop(data);
-        readback.unmap();
-
-        let mut worst = 0.0f32;
-        let mut worst_source = String::new();
-        for (i, chunk) in probe.expected.chunks_exact(2).enumerate() {
-            let expected = chunk[0];
-            let tol = chunk[1];
-            let got = actual[i];
-            let error = (got - expected).abs();
-            let scaled = error / expected.abs().max(1.0);
-            if scaled > worst {
-                worst = scaled;
-                worst_source = format!("{} expected {expected} got {got}", probe.sources[i]);
-            }
-            assert!(
-                got.is_finite() && scaled <= tol,
-                "WGSL vs CPU mismatch at {i} ({}): expected {expected}, got {got}, error {error} > tol {tol}",
-                probe.sources[i]
-            );
-        }
-        eprintln!(
-            "hair BSDF WGSL/CPU consistency: {outputs} outputs, worst relative error {worst:.2e} ({worst_source})"
-        );
-    }
-
-    fn bytemuck_cast(bytes: &[u8]) -> Vec<f32> {
-        bytes
-            .chunks_exact(4)
-            .map(|c| f32::from_ne_bytes(c.try_into().expect("four bytes")))
-            .collect()
-    }
-}
+#[path = "hair_bsdf_tests.rs"]
+mod tests;

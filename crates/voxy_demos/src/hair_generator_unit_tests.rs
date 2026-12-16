@@ -38,6 +38,7 @@ fn deterministic_hashes_and_texture_are_stable() {
         length: 0.25,
         fringe: false,
         tie_height: 0.75,
+        wrap: None,
     };
     let curve = build_curve(&params, &recipe, &input);
     let start = curve.texture_start.unwrap();

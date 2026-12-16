@@ -1,54 +1,325 @@
 {
-  "generated_at": "2026-12-16T21:34:16+04:00",
+  "generated_at": "2026-12-16T23:48:48+04:00",
   "host": "macOS-27.3-arm64-arm-64bit-Mach-O",
-  "base_commit": "152656204d27b96c6d61e0d5502c75ba2e03876f",
+  "base_commit": "bb5d37e871193f2dc479a728138deba2c4b2bd71",
   "working_tree": {
     "dirty": true,
-    "status_lines": 101,
-    "status_sha256": "b92d8f651170c934889c1b5b15d49b1225f984d20a3bf66da881b5fa7478fe00"
+    "status_lines": 379,
+    "status_sha256": "8500a0a2bf3a4a9fee731c2537f8f01c89a2a1d23fc8c0baada79a0b570e1d09"
   },
   "binary": "target/release/examples/hair_gallery",
-  "binary_sha256": "c27b36f48bb7ae4bbe2462055fe8cc0c29f284956470fc331e666db4797678dd",
+  "binary_sha256": "42e0c3e22427da69ae470509bfc799a4ddac6eb1eb34a334e740c4a0ed84ff2d",
   "build_command": "cargo build --locked -p voxy_app --example hair_gallery --release",
-  "render_command": "/Users/themoretheless/Documents/Sources/voxy/target/release/examples/hair_gallery --presets-dir /Users/themoretheless/Documents/Sources/voxy/assets/characters/hair-presets --out-dir ... --width 1920 --height 1080 --samples 4 --views front,side,back,close-up --layout sheet --labels /Users/themoretheless/Documents/Sources/voxy/tools/hair-constructor/preset-labels.json",
+  "render_command": "/Users/themoretheless/Documents/Sources/voxy/target/release/examples/hair_gallery --presets-dir /Users/themoretheless/Documents/Sources/voxy/assets/characters/hair-presets --out-dir ... --width 1920 --height 1080 --samples 4 --views front,side,back,close-up --layout sheet --mode both --framing auto --dynamics-ticks 24 --dynamics-dt 0.008333333333333333 --labels /Users/themoretheless/Documents/Sources/voxy/tools/hair-constructor/preset-labels.json",
   "presets_dir": "assets/characters/hair-presets",
   "preset_sha256": {
-    "beach-waves": "eaf7cec54a2d458aa3046aad5182d4709602a1b2d725308387dc9a6369e9546e",
-    "bob": "949aafb000a8466eaa49b9bd27a6f13ee07d589e6d06a92f816726854ae10f32",
-    "braid": "21d426bdd1eb49420d7a5cfdb1b0b31f6646fe70bc3bfeaeb717ba9844683d60",
-    "braided-crown": "346215ffc1288a3a3310cb00c1d8184f220c1fa9a4fa799b90e5a8696291006e",
-    "coily-afro": "0da8f1d8c33043045802ec2fb9494081c2b7b8518eb3c685224809d2c86cbf88",
-    "copper-red": "d7308d955b43f8b1fabe0c040f6d661aedbc5a4321881c85ba5debad0b371136",
-    "curly": "9c1cc13b51f7b8e9bea0da587443bfd9f95662a0898682bb18b9d5649a768112",
-    "half-up": "17d5e336c110faca1816a0325c486dd9b71ee68002adb1f630d06ea37b38eb13",
-    "high-ponytail": "b22ad36c3fa299c60c6281ed5882a7bc719f53b8f9e13f7d584ef67e37c57432",
-    "jet-black": "fdf899b992d5e663c9e42afe35922b63069f1a41cc92caf97112013808667d00",
-    "lob": "ae3b6e950829ee19de9355d13b98e576a2e8dfcc2a2d655d8ebacec6a24b553e",
-    "low-bun": "f7b07b2188269e4c1e585945fc5f6a7188533c6220917fa1344989d68102854e",
-    "pixie": "fb6642530dc85801fa0a1bce2a98a826228f4f6d486648da47e25b84e1afe022",
-    "platinum-blonde": "15598ff6f4b4ef5f85ae0e88acf066217d0bd16c3aad1b4e7734d8b5cbd1b8d4",
-    "side-swept-bangs": "95eed407d306a313592e34c3f2cf4ac5e5ba925fb1e078e7ed4ed4cbf185c980",
-    "silver-gray": "2da16c89146c879020a9053729fb41ce623115c820a58cfb6e7c9dc938525158",
-    "sleek-long": "1e60bf9846ccd331ff8e15e08041dd07766b4f69a3c4cd021ca2474c42482cb3",
-    "soft-waves": "3534c4f74f6a604b5c4d0434dab0a77a1c207754ab58f53c1353914f28e0f15e",
-    "twin-tails": "120d0b60bd98e4ec907fc502fa868fbb60921721bd1bc537b35ad6ed352f8fee"
+    "afro-puff": "4646271e13b58ff3652ae43a70e40ac1aed0a8b87e5ef46efba922c58f4f962e",
+    "auburn-highlights": "6d17f5a140b9cac5f5e6d0b74202ce274b7cbf0dfbf55aa807b3da08bd3c95ff",
+    "beach-waves": "acccbb6fabf72d59d94fac5224b2a9cc708204305f8d1822f72b10698abac03e",
+    "bob": "bd0e045802aba153ecb24cbdcb7026cf1fe47d9482da1db6566dfd17823e2fd1",
+    "braid": "06a97648ef9d8f2bfafa53852d705e1ebf930716ca83959fb8ae495109fa4984",
+    "braided-crown": "6baec0bd90aac190f094558d7e78ff2d2c707a508ec5ab57a1d6fe9887a0ba40",
+    "brown-to-blonde-ombre": "e6ce0dbe357c71ff41e1e646eff21e7b93e159149cba20a59a80a96d69673931",
+    "coily-afro": "bc594c4348efaa6af6120299458bf053db4c38b39e02cf4dbd00dee88798c043",
+    "copper-red": "f1ed523bc58739cbe2899184d5324446875dba264f9be3af1fadf080dcf658c7",
+    "curly-fringe": "df646c514cbd7085b474f50c77aaec3a6e83a027497c779d78e46bc10f9198a4",
+    "curly": "389e51b3428dda60768391fe3cff99b7ceb582cff288da0b52f69eaabf46b405",
+    "fishtail-braid": "bea3560e30c4bbea4750bda19eb3a723e26b5465eadc70432fcf15452cdb303f",
+    "half-up": "eb3f8bba281fc5bf76301a6199521e81aa2fd5d927fcbf15ef5ede948df9a695",
+    "high-ponytail": "6e03b66994b7a9885a206e5b20f0eded6a85686d27f904282920feb2dcb43fa9",
+    "jet-black": "d7afcaaf91980678370ad94a7116f470509d158d6cb5f1b3156e47f43eb793a8",
+    "lob": "f53e46ee0d7fadb6ea96e6b03250d930698ce0aeca51d00bb7a7210b5a390972",
+    "long-curtain-bangs": "64ae0c9bfe59d3ad2aa54d1bbc4dc4d07b1d2e6cf175022557586ec7d75f191c",
+    "low-bun": "732343b92a320d452e1a068252c6474a90ec7a7d86db36706e682d8b797940f7",
+    "pixie": "f554fa272d8d73440514eed9d2407734722839acce7bb35b718b7b09e251470d",
+    "platinum-blonde": "3ef6f46b2854d8fd8f97a8860c73ca912bb4c4dbb335dd5163f4905c9f93c78f",
+    "platinum-roots": "415b525840185f46a53102f60ec501dff6a1b847eb5e6e1b57296b4505f26d93",
+    "salt-and-pepper": "e5a8994b3992eef68c775baa15bc2efe0344d7613d18f83f769e37d9577da9ce",
+    "side-swept-bangs": "c656597870b2b5cf67cd1391bd2182faf8929704cd0be65f92b249fe9f4dc17e",
+    "silver-gray": "b4792f2372b05647c98c5b2b17b289bcf7ce2290a6e3dde6970f6d09b723434a",
+    "sleek-long": "a16abd01de861abad835ffe634a909fb3622ed01ae11c2bdbee2944ccee6f5e8",
+    "soft-waves": "5e21bc2ed1f57e8607b629952abca241060a380c5ddb0e5a10359fb2c52e5d57",
+    "space-buns": "a86f41dac9380d6c18844d2e663393d18601b3cb0032fc9a4b442b3de860c7c3",
+    "sun-kissed-balayage": "96ef4aa0cac53eae02f3300581b3fbf737d18dfc20f394b9008160b8f8557c20",
+    "twin-tails": "e131d2fd1ba92e7d61e931f97a3730c55707916090ab2e43302d9decd46a7633",
+    "wavy-bob": "722034710e8be6423b57dedfff47f78dcbdc391c6f0dd7bf7f53c2e81c027945"
   },
-  "schema_sha256": "0d2d1933a9b081f3c4761432a54c24cb2cb1a7906f877464774a0fc30ed79f55",
-  "labels_sha256": "a6790791a142a8dd87983eb797914481bc892694ba019082b2b17b6233da2ccb",
-  "tool_sha256": "c4a62b38f76df01a22885e60c7f22cf9396663b1ca05f88e13ea13ba6d3b7ece",
+  "schema_sha256": "2fecef327b8d9b5cd05e041e49f7fd8d4ee4786f453857c9c539463c7fc09242",
+  "labels_sha256": "d6245521fb3a2272326449b4ce53ff13dbe5a12b1fa2bb79cd3361cab226240b",
+  "tool_sha256": "09f16865c2d869179949d103db253148fc359144505ad7e9404cf689fe9ad4df",
   "source_sha256": {
-    "crates/voxy_demos/src/hair_generator.rs": "ebb4fcd7be1d2e13aa4d082cace952c6ba561c16d39bf7539647515cf54fce4b",
-    "crates/voxy_demos/src/hair_parameters.rs": "82e1274bdb9346b46d35f7d76794075a24e5417b964433de70c7945bc4fb69e6",
-    "crates/voxy_demos/src/female_hair.rs": "1b4634a538d28097eaf8103d7f761875c29c59cceb15456df369f7db74348054",
+    "crates/voxy_demos/src/hair_generator.rs": "728b6fab21824f44142872709f8b31e9a88adda4108ba4b0709b8dbd71b771cc",
+    "crates/voxy_demos/src/hair_generator_tied.rs": "2c935e916569db71739a99467224542d866d402abfb309a354c41f4c12a17d24",
+    "crates/voxy_demos/src/hair_parameters.rs": "ff435388a943ae5b2e5bf43d3673c77de6dec752814ba2ea7727cf9e9e74fd7f",
+    "crates/voxy_demos/src/female_hair.rs": "5c0ef3f0df79eb3a473721c08cb020cbf9619ec0c3d6f2c44ce7029452a5bcc8",
+    "crates/voxy_demos/src/female_demo/hair_controls.rs": "0bc373a27c68067776a7b63a674c17db32e9c8edf16ca5fbffe6a00c5de1efe1",
     "crates/voxy_demos/src/female_hair_material.wgsl": "0a7818dba7487e9ffa921c41dbb4ec71102fe1acb884ee2c33c0adeca3f4dc74",
     "crates/voxy_demos/src/female_hair_material_tangent.wgsl": "c84f19a8f2515946755a4c8751f2af0608f127e2a15551c521a6d444c07137b5",
-    "crates/voxy_demos/src/hair_bsdf.wgsl": "5e5b405eea3f9fa9b10f217a164622e009c0494780a116b7113250f12f6a99a0",
-    "crates/voxy_demos/src/hair_bsdf.rs": "74cc090e99b9a8241ae4ed5fb360273cf9d4e22eda0c9242021bf2bb3bf4c232",
-    "crates/voxy_app/examples/hair_gallery.rs": "052fa071c845574994c90a0ac07139b226f3acbe7b4269a0da2ab699a129bc2b",
+    "crates/voxy_demos/src/hair_bsdf.wgsl": "ffd6825d90151a1e6ac720ca399d3cd697f0ae7bfaf0b1e66379d38e96e2036e",
+    "crates/voxy_demos/src/hair_bsdf.rs": "b1650eaad097958914038f3e2677fdf65de1ececbf56f51f21586e944699dde3",
+    "crates/voxy_app/examples/hair_gallery.rs": "520c03ef14079a7dfd4ffc606f9444a443a6a5ef5eade9adc7ee00c7fb2fe694",
     "crates/voxy_app/examples/hair_gallery/sheet.rs": "e058db8e41649863ffe8a3f596c97e08dd86c78ad0abcca41a660574850f0a0c",
-    "tools/render_hair_gallery.py": "c4a62b38f76df01a22885e60c7f22cf9396663b1ca05f88e13ea13ba6d3b7ece"
+    "crates/voxy_app/examples/hair_gallery/metrics.rs": "a1ff59b9c0c4ecb713bc525b294b3a13f45f4b8984a4d55da3d427d4266fd3fc",
+    "crates/voxy_app/examples/hair_gallery/framing.rs": "c9699d0a87cf637e3a66d66d5284b9b603b735014f212076b26afb7f2b4107ba",
+    "crates/voxy_app/examples/hair_gallery/dynamics.rs": "8b7d74b257287ce820dfec1ea82aff8cd92399668349fc7a1d671aedb62faa6d",
+    "tools/render_hair_gallery.py": "09f16865c2d869179949d103db253148fc359144505ad7e9404cf689fe9ad4df",
+    "tools/hair_gallery_compare.py": "ce7772efac1fe6dd701f9fd9f14db7728cd86f416e4a2674342b6792f6f08954"
   },
   "layout": "sheet",
+  "mode": "both",
+  "framing": "auto",
+  "dynamics_config": {
+    "ticks": 24,
+    "dt_seconds": 0.008333333333333333,
+    "start_time_seconds": 1.25,
+    "simulated_seconds": 0.2,
+    "gravity_m_s2": 9.81,
+    "wind": "built-in sinusoidal air drag [0.05*sin(1.7t), 0, 0.02*sin(2.3t)] m/s",
+    "head_motion": "relaxed rig idle clip started at t=1.25 s: head yaw ~+0.048 rad (~2.8 deg) plus small spine/chest sway and arm gesture; rest groom is canonical t=0",
+    "solver": "FemaleDemo::advance: Cosserat hair (CPU) + elastic skin solver, contacts/self-contact enabled"
+  },
+  "dynamics_timings": {
+    "afro-puff": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 6139.5,
+      "avg_step_ms": 255.81,
+      "admitted": true
+    },
+    "auburn-highlights": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 3774.1,
+      "avg_step_ms": 157.26,
+      "admitted": true
+    },
+    "beach-waves": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 3770.1,
+      "avg_step_ms": 157.09,
+      "admitted": true
+    },
+    "bob": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 2441.5,
+      "avg_step_ms": 101.73,
+      "admitted": true
+    },
+    "braid": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 17249.9,
+      "avg_step_ms": 718.75,
+      "admitted": true
+    },
+    "braided-crown": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 28702.0,
+      "avg_step_ms": 1195.92,
+      "admitted": true
+    },
+    "brown-to-blonde-ombre": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 4496.4,
+      "avg_step_ms": 187.35,
+      "admitted": true
+    },
+    "coily-afro": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 10768.6,
+      "avg_step_ms": 448.69,
+      "admitted": true
+    },
+    "copper-red": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 2409.9,
+      "avg_step_ms": 100.41,
+      "admitted": true
+    },
+    "curly-fringe": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 3556.5,
+      "avg_step_ms": 148.19,
+      "admitted": true
+    },
+    "curly": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 12098.2,
+      "avg_step_ms": 504.09,
+      "admitted": true
+    },
+    "fishtail-braid": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 11566.3,
+      "avg_step_ms": 481.93,
+      "admitted": true
+    },
+    "half-up": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 8451.0,
+      "avg_step_ms": 352.13,
+      "admitted": true
+    },
+    "high-ponytail": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 20545.9,
+      "avg_step_ms": 856.08,
+      "admitted": true
+    },
+    "jet-black": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 2566.6,
+      "avg_step_ms": 106.94,
+      "admitted": true
+    },
+    "lob": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 4277.6,
+      "avg_step_ms": 178.23,
+      "admitted": true
+    },
+    "long-curtain-bangs": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 5799.3,
+      "avg_step_ms": 241.64,
+      "admitted": true
+    },
+    "low-bun": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 8081.3,
+      "avg_step_ms": 336.72,
+      "admitted": true
+    },
+    "pixie": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 2838.6,
+      "avg_step_ms": 118.28,
+      "admitted": true
+    },
+    "platinum-blonde": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 2159.7,
+      "avg_step_ms": 89.99,
+      "admitted": true
+    },
+    "platinum-roots": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 3189.9,
+      "avg_step_ms": 132.91,
+      "admitted": true
+    },
+    "salt-and-pepper": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 4443.3,
+      "avg_step_ms": 185.14,
+      "admitted": true
+    },
+    "side-swept-bangs": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 4569.6,
+      "avg_step_ms": 190.4,
+      "admitted": true
+    },
+    "silver-gray": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 2535.1,
+      "avg_step_ms": 105.63,
+      "admitted": true
+    },
+    "sleek-long": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 3900.1,
+      "avg_step_ms": 162.5,
+      "admitted": true
+    },
+    "soft-waves": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 4129.2,
+      "avg_step_ms": 172.05,
+      "admitted": true
+    },
+    "space-buns": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 6729.2,
+      "avg_step_ms": 280.39,
+      "admitted": true
+    },
+    "sun-kissed-balayage": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 4466.6,
+      "avg_step_ms": 186.11,
+      "admitted": true
+    },
+    "twin-tails": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 5399.5,
+      "avg_step_ms": 224.98,
+      "admitted": true
+    },
+    "wavy-bob": {
+      "ticks": 24,
+      "start_s": 1.25,
+      "simulated_s": 0.2,
+      "settle_ms": 2925.8,
+      "avg_step_ms": 121.91,
+      "admitted": true
+    }
+  },
   "adapter": "Apple M4 Max",
   "backend": "Metal",
   "target": "1920x1080",
@@ -61,18 +332,18 @@
   ],
   "determinism": {
     "verified": true,
-    "files_compared": 22,
-    "byte_identical": 13,
-    "within_gpu_pixel_tolerance": 8,
-    "json_tolerated": 1,
-    "pixels_compared": 25447680,
-    "differing_pixels": 73,
+    "files_compared": 34,
+    "byte_identical": 17,
+    "within_gpu_pixel_tolerance": 15,
+    "json_tolerated": 2,
+    "pixels_compared": 61324800,
+    "differing_pixels": 173,
     "max_channel_delta": 7,
-    "metrics_identical": true,
+    "metrics_identical": false,
     "metrics_within_tolerance": true,
-    "metrics_numeric_diffs": 0,
-    "metrics_max_numeric_delta": 0.0,
-    "thumbnails_identical": true,
+    "metrics_numeric_diffs": 6,
+    "metrics_max_numeric_delta": 1.0,
+    "thumbnails_identical": false,
     "thumbnails_within_tolerance": true,
     "tolerance": {
       "max_channel_delta": 40,
@@ -100,27 +371,86 @@
       {
         "file": "contact-sheet.png",
         "within_tolerance": true,
-        "pixels_compared": 10932480,
-        "differing_pixels": 26,
+        "pixels_compared": 17184000,
+        "differing_pixels": 34,
         "max_channel_delta": 2,
-        "allowed_differing_pixels": 10932,
+        "allowed_differing_pixels": 17184,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "dynamics/contact-sheet.png",
+        "within_tolerance": true,
+        "pixels_compared": 17184000,
+        "differing_pixels": 76,
+        "max_channel_delta": 4,
+        "allowed_differing_pixels": 17184,
         "status": "within_gpu_pixel_tolerance"
       },
       {
         "file": "metrics.json",
         "within_tolerance": true,
-        "numeric_identical": true,
-        "numeric_diffs": 0,
-        "max_numeric_delta": 0.0,
-        "details": [],
+        "numeric_identical": false,
+        "numeric_diffs": 6,
+        "max_numeric_delta": 1.0,
+        "details": [
+          {
+            "path": "presets[4].views.front.hair_pixels",
+            "first": 111559.0,
+            "second": 111560.0,
+            "delta": 1.0
+          },
+          {
+            "path": "presets[15].views.front.luminance.p50",
+            "first": 0.0924,
+            "second": 0.09239,
+            "delta": 1e-05
+          },
+          {
+            "path": "presets[19].dynamics.views.close-up.luminance.mean",
+            "first": 0.25859,
+            "second": 0.25858,
+            "delta": 1e-05
+          },
+          {
+            "path": "presets[19].dynamics.views.close-up.luminance.p90",
+            "first": 0.38477,
+            "second": 0.38475,
+            "delta": 2e-05
+          },
+          {
+            "path": "presets[23].dynamics.views.side.luminance.mean",
+            "first": 0.15088,
+            "second": 0.15089,
+            "delta": 1e-05
+          },
+          {
+            "path": "presets[26].dynamics.views.side.luminance.p90",
+            "first": 0.18794,
+            "second": 0.18795,
+            "delta": 1e-05
+          }
+        ],
         "kind": "metrics"
+      },
+      {
+        "file": "sheets/afro-puff.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/auburn-highlights.png",
+        "within_tolerance": true,
+        "pixels_compared": 2073600,
+        "differing_pixels": 10,
+        "max_channel_delta": 7,
+        "allowed_differing_pixels": 2073,
+        "status": "within_gpu_pixel_tolerance"
       },
       {
         "file": "sheets/beach-waves.png",
         "within_tolerance": true,
         "pixels_compared": 2073600,
-        "differing_pixels": 12,
-        "max_channel_delta": 7,
+        "differing_pixels": 10,
+        "max_channel_delta": 4,
         "allowed_differing_pixels": 2073,
         "status": "within_gpu_pixel_tolerance"
       },
@@ -133,30 +463,57 @@
         "within_tolerance": true,
         "pixels_compared": 2073600,
         "differing_pixels": 1,
-        "max_channel_delta": 2,
+        "max_channel_delta": 1,
         "allowed_differing_pixels": 2073,
         "status": "within_gpu_pixel_tolerance"
       },
       {
         "file": "sheets/braided-crown.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/brown-to-blonde-ombre.png",
         "within_tolerance": true,
         "pixels_compared": 2073600,
-        "differing_pixels": 4,
-        "max_channel_delta": 7,
+        "differing_pixels": 2,
+        "max_channel_delta": 1,
         "allowed_differing_pixels": 2073,
         "status": "within_gpu_pixel_tolerance"
       },
       {
         "file": "sheets/coily-afro.png",
-        "status": "byte_identical"
+        "within_tolerance": true,
+        "pixels_compared": 2073600,
+        "differing_pixels": 7,
+        "max_channel_delta": 3,
+        "allowed_differing_pixels": 2073,
+        "status": "within_gpu_pixel_tolerance"
       },
       {
         "file": "sheets/copper-red.png",
         "status": "byte_identical"
       },
       {
+        "file": "sheets/curly-fringe.png",
+        "within_tolerance": true,
+        "pixels_compared": 2073600,
+        "differing_pixels": 5,
+        "max_channel_delta": 4,
+        "allowed_differing_pixels": 2073,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
         "file": "sheets/curly.png",
         "status": "byte_identical"
+      },
+      {
+        "file": "sheets/fishtail-braid.png",
+        "within_tolerance": true,
+        "pixels_compared": 2073600,
+        "differing_pixels": 4,
+        "max_channel_delta": 3,
+        "allowed_differing_pixels": 2073,
+        "status": "within_gpu_pixel_tolerance"
       },
       {
         "file": "sheets/half-up.png",
@@ -175,13 +532,22 @@
         "within_tolerance": true,
         "pixels_compared": 2073600,
         "differing_pixels": 4,
-        "max_channel_delta": 2,
+        "max_channel_delta": 6,
         "allowed_differing_pixels": 2073,
         "status": "within_gpu_pixel_tolerance"
       },
       {
-        "file": "sheets/low-bun.png",
+        "file": "sheets/long-curtain-bangs.png",
         "status": "byte_identical"
+      },
+      {
+        "file": "sheets/low-bun.png",
+        "within_tolerance": true,
+        "pixels_compared": 2073600,
+        "differing_pixels": 3,
+        "max_channel_delta": 1,
+        "allowed_differing_pixels": 2073,
+        "status": "within_gpu_pixel_tolerance"
       },
       {
         "file": "sheets/pixie.png",
@@ -192,17 +558,30 @@
         "status": "byte_identical"
       },
       {
-        "file": "sheets/side-swept-bangs.png",
+        "file": "sheets/platinum-roots.png",
         "status": "byte_identical"
       },
       {
-        "file": "sheets/silver-gray.png",
+        "file": "sheets/salt-and-pepper.png",
         "within_tolerance": true,
         "pixels_compared": 2073600,
-        "differing_pixels": 15,
-        "max_channel_delta": 7,
+        "differing_pixels": 7,
+        "max_channel_delta": 2,
         "allowed_differing_pixels": 2073,
         "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "sheets/side-swept-bangs.png",
+        "within_tolerance": true,
+        "pixels_compared": 2073600,
+        "differing_pixels": 1,
+        "max_channel_delta": 1,
+        "allowed_differing_pixels": 2073,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "sheets/silver-gray.png",
+        "status": "byte_identical"
       },
       {
         "file": "sheets/sleek-long.png",
@@ -212,26 +591,43 @@
         "file": "sheets/soft-waves.png",
         "within_tolerance": true,
         "pixels_compared": 2073600,
-        "differing_pixels": 10,
-        "max_channel_delta": 6,
-        "allowed_differing_pixels": 2073,
-        "status": "within_gpu_pixel_tolerance"
-      },
-      {
-        "file": "sheets/twin-tails.png",
-        "within_tolerance": true,
-        "pixels_compared": 2073600,
-        "differing_pixels": 1,
+        "differing_pixels": 6,
         "max_channel_delta": 1,
         "allowed_differing_pixels": 2073,
         "status": "within_gpu_pixel_tolerance"
       },
       {
-        "file": "thumbnails.json",
+        "file": "sheets/space-buns.png",
         "status": "byte_identical"
+      },
+      {
+        "file": "sheets/sun-kissed-balayage.png",
+        "within_tolerance": true,
+        "pixels_compared": 2073600,
+        "differing_pixels": 3,
+        "max_channel_delta": 1,
+        "allowed_differing_pixels": 2073,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "sheets/twin-tails.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/wavy-bob.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "thumbnails.json",
+        "within_tolerance": true,
+        "byte_identical": false,
+        "kind": "thumbnails",
+        "differing_bytes": 1,
+        "max_channel_delta": 1
       }
     ],
     "mismatches": []
   },
-  "contact_sheet_blake3": "61eef0d250c85ab41666cfad69b44df142efecb4233a753d1404d8c6e24ec072"
+  "contact_sheet_blake3": "79b261c612f27e5585ef3b05e3140f22d8b75cfb043d628cd3125d3366466b63",
+  "dynamics_contact_sheet_blake3": "d5d02c2858947d8aa4eb117b11e89e1ff52cc1d13fd2c6022b222bac2900c08a"
 }

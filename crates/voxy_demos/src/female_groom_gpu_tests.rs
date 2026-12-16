@@ -39,9 +39,19 @@ fn resident_groom_draw_matches_cpu_on_two_poses() {
         let material_override = std::env::var("VOXY_GROOM_MATERIAL_OVERRIDE")
             .ok()
             .map(|path| std::fs::read_to_string(path).expect("explicit diagnostic material path"));
+        // The resident GPU scatter stream still emits `color.a = 1.0` while the
+        // CPU append stream carries per-fibre AO; neutralize AO strength so this
+        // pixel-parity test compares geometry/scatter/tangent/material constants
+        // rather than the documented CPU-only AO channel.
+        let parity_material = {
+            let mut params =
+                crate::HairMaterial::from_surface_material(&demo.hair_surface_material());
+            params.ao_strength = 0.0;
+            crate::hair_material_tangent_shader_with_params(&params)
+        };
         let material = material_override
             .as_deref()
-            .unwrap_or(crate::FEMALE_HAIR_MATERIAL_TANGENT_SHADER);
+            .unwrap_or(parity_material.as_str());
         let mut input = demo.gpu_hair_surface_input().unwrap();
         assert_eq!(input.vertex_count(), 2_363_760);
         let job = program.create_job(&device, input.bytes()).unwrap();
@@ -246,8 +256,13 @@ fn resident_groom_draw_matches_cpu_on_two_poses() {
                 .max()
                 .unwrap();
             let differing = reference.iter().zip(actual).filter(|(a, b)| a != b).count();
+            let differing_pixels = reference
+                .chunks_exact(4)
+                .zip(actual.chunks_exact(4))
+                .filter(|(a, b)| a != b)
+                .count();
             eprintln!(
-                "GROOM PIXELS tick={tick} vertices={} occupied={occupied} maximum_u8_error={maximum} differing_channels={differing} bounds={min:?}..{max:?}",
+                "GROOM PIXELS tick={tick} vertices={} occupied={occupied} maximum_u8_error={maximum} differing_channels={differing} differing_pixels={differing_pixels} bounds={min:?}..{max:?}",
                 input.vertex_count()
             );
             assert!(

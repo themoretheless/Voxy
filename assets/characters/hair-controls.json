@@ -25,7 +25,9 @@
       "half-up",
       "twin-tails",
       "braid",
-      "braided-crown"
+      "braided-crown",
+      "fishtail-braid",
+      "space-buns"
     ],
     "kind": "enum"
   },
@@ -238,7 +240,9 @@
       "half-up",
       "twin-tails",
       "braid",
-      "braided-crown"
+      "braided-crown",
+      "fishtail-braid",
+      "space-buns"
     ],
     "kind": "enum"
   },
@@ -327,6 +331,86 @@
     "group": "Волос",
     "label": "Кутикула",
     "default": 0.5,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "ao_strength",
+    "group": "Свет и цвет",
+    "label": "Затенение корней и нижних слоёв (AO)",
+    "default": 1.0,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "tip_eumelanin_delta",
+    "group": "Свет и цвет",
+    "label": "Сдвиг эумеланина к кончикам",
+    "default": 0.0,
+    "min": -0.8,
+    "max": 0.8,
+    "step": 0.02,
+    "unit": ""
+  },
+  {
+    "key": "tip_pheomelanin_delta",
+    "group": "Свет и цвет",
+    "label": "Сдвиг феомеланина к кончикам",
+    "default": 0.0,
+    "min": -0.8,
+    "max": 0.8,
+    "step": 0.02,
+    "unit": ""
+  },
+  {
+    "key": "tip_gray_delta",
+    "group": "Свет и цвет",
+    "label": "Сдвиг седины к кончикам",
+    "default": 0.0,
+    "min": -1.0,
+    "max": 1.0,
+    "step": 0.02,
+    "unit": ""
+  },
+  {
+    "key": "highlight_strength",
+    "group": "Свет и цвет",
+    "label": "Блики (highlight)",
+    "default": 0.0,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "highlight_frequency",
+    "group": "Свет и цвет",
+    "label": "Частота бликов",
+    "default": 2.0,
+    "min": 0.0,
+    "max": 12.0,
+    "step": 0.5,
+    "unit": "cycles"
+  },
+  {
+    "key": "lowlight_strength",
+    "group": "Свет и цвет",
+    "label": "Тёмные пряди (lowlight)",
+    "default": 0.0,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "color_variation",
+    "group": "Свет и цвет",
+    "label": "Разброс цвета прядей",
+    "default": 0.0,
     "min": 0.0,
     "max": 1.0,
     "step": 0.05,

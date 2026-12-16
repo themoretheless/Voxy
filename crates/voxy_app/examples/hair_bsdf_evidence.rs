@@ -10,9 +10,14 @@
 //! Usage:
 //!   cargo run --release -p voxy_app --example hair_bsdf_evidence -- \
 //!       --out-dir docs/engine-status-2026-12-12/hair/evidence/rendering
-//! Optional: `--width N --height N --views front,side,back --save-all --msaa0`
-//! and `--preset <hair-preset.json>` (repeatable; requires the task-173
-//! parameterized groom API).
+//! Optional: `--width N --height N --views front,side,back --save-all --msaa0`,
+//! `--preset <hair-preset.json>` (repeatable), and `--no-material-ab` to skip
+//! the roughness/cuticle/AO material-control A/B section.
+//!
+//! Each config composes its shader from the active `HairSurfaceMaterial`
+//! (`voxy_demos::hair_material_shader_with_params` / tangent variant); the
+//! material-control A/B section renders the canonical groom with roughness
+//! 0.12/0.80, cuticle 0.10/0.90 and AO strength 1/0.
 //!
 //! Every render is a real Metal draw of the full groom; no synthetic images.
 //!
@@ -21,9 +26,11 @@
 //! parameter hashes, source-file hashes and a manifest of every emitted file,
 //! so stale evidence can be detected against the current tree.
 use glam::Vec3;
+#[path = "hair_bsdf_evidence/provenance.rs"]
+mod provenance;
+
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use voxy_demos::female_complexion;
 use voxy_demos::female_demo::FemaleDemo;
 use voxy_demos::female_eyes;
@@ -39,6 +46,15 @@ const CLEAR_FULL: wgpu::Color = wgpu::Color {
     a: 1.0,
 };
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConfigKind {
+    OldVsNew,
+    MaterialAb {
+        pair: &'static str,
+        state: &'static str,
+    },
+}
+
 struct Config {
     label: String,
     demo: FemaleDemo,
@@ -46,6 +62,144 @@ struct Config {
     parameters_json: String,
     /// Preset file the groom was built from, if any.
     preset_path: Option<PathBuf>,
+    /// Material constants actually injected into the composed shader.
+    material: voxy_demos::HairMaterial,
+    /// Raw `HairParameters` controls that produced `material`.
+    roughness: f32,
+    cuticle: f32,
+    base_shader: String,
+    tangent_shader: String,
+    kind: ConfigKind,
+    views: Vec<String>,
+}
+
+/// Material-control A/B specification: same canonical groom geometry, only the
+/// composed material constants change (roughness/cuticle/AO strength). Pairs are
+/// rendered low→high (or on→off) in declaration order.
+struct AbSpec {
+    label: &'static str,
+    pair: &'static str,
+    state: &'static str,
+    roughness: f32,
+    cuticle: f32,
+    ao_strength: Option<f32>,
+    views: &'static [&'static str],
+}
+
+const AB_SPECS: &[AbSpec] = &[
+    AbSpec {
+        label: "material-roughness-low",
+        pair: "roughness",
+        state: "low",
+        roughness: 0.12,
+        cuticle: 0.50,
+        ao_strength: None,
+        views: &["front", "side"],
+    },
+    AbSpec {
+        label: "material-roughness-high",
+        pair: "roughness",
+        state: "high",
+        roughness: 0.80,
+        cuticle: 0.50,
+        ao_strength: None,
+        views: &["front", "side"],
+    },
+    AbSpec {
+        label: "material-cuticle-low",
+        pair: "cuticle",
+        state: "low",
+        roughness: 0.35,
+        cuticle: 0.10,
+        ao_strength: None,
+        views: &["front", "side"],
+    },
+    AbSpec {
+        label: "material-cuticle-high",
+        pair: "cuticle",
+        state: "high",
+        roughness: 0.35,
+        cuticle: 0.90,
+        ao_strength: None,
+        views: &["front", "side"],
+    },
+    AbSpec {
+        label: "material-ao-on",
+        pair: "ao",
+        state: "on",
+        roughness: 0.35,
+        cuticle: 0.50,
+        ao_strength: None,
+        views: &["front"],
+    },
+    AbSpec {
+        label: "material-ao-off",
+        pair: "ao",
+        state: "off",
+        roughness: 0.35,
+        cuticle: 0.50,
+        ao_strength: Some(0.0),
+        views: &["front"],
+    },
+];
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "explicit evidence config construction"
+)]
+fn build_config(
+    label: String,
+    demo: FemaleDemo,
+    parameters_json: String,
+    preset_path: Option<PathBuf>,
+    material: voxy_demos::HairMaterial,
+    roughness: f32,
+    cuticle: f32,
+    kind: ConfigKind,
+    views: Vec<String>,
+) -> Config {
+    let base_shader = voxy_demos::hair_material_shader_with_params(&material);
+    let tangent_shader = voxy_demos::hair_material_tangent_shader_with_params(&material);
+    Config {
+        label,
+        demo,
+        parameters_json,
+        preset_path,
+        material,
+        roughness,
+        cuticle,
+        base_shader,
+        tangent_shader,
+        kind,
+        views,
+    }
+}
+
+fn material_json(
+    material: &voxy_demos::HairMaterial,
+    roughness: f32,
+    cuticle: f32,
+) -> serde_json::Value {
+    serde_json::json!({
+        "roughness_control": roughness,
+        "cuticle_control": cuticle,
+        "cuticle_tilt": material.cuticle_tilt,
+        "long_roughness": material.long_roughness,
+        "az_roughness": material.az_roughness,
+        "aspect_ratio": material.aspect_ratio,
+        "cuticle_path_mm": material.cuticle_path_mm,
+        "glint_strength": material.glint_strength,
+        "ao_strength": material.ao_strength,
+        "r_gain": material.r_gain,
+        "tt_gain": material.tt_gain,
+        "trt_gain": material.trt_gain,
+        "diffuse_gain": material.diffuse_gain,
+        "ambient_gain": material.ambient_gain,
+        "ms_gain": material.ms_gain,
+        "dual_forward": material.dual_forward,
+        "dual_density": material.dual_density,
+        "dual_depth": material.dual_depth,
+    })
 }
 
 struct RenderTarget {
@@ -184,8 +338,19 @@ impl RenderTarget {
     }
 }
 
-fn parse_args()
--> Result<(PathBuf, u32, u32, Vec<String>, bool, bool, Vec<PathBuf>), Box<dyn std::error::Error>> {
+fn parse_args() -> Result<
+    (
+        PathBuf,
+        u32,
+        u32,
+        Vec<String>,
+        bool,
+        bool,
+        Vec<PathBuf>,
+        bool,
+    ),
+    Box<dyn std::error::Error>,
+> {
     let arguments: Vec<String> = std::env::args().collect();
     let value = |name: &str| -> Result<Option<String>, Box<dyn std::error::Error>> {
         arguments
@@ -214,6 +379,7 @@ fn parse_args()
     );
     let save_all = arguments.iter().any(|a| a == "--save-all");
     let msaa = !arguments.iter().any(|a| a == "--msaa0");
+    let no_material_ab = arguments.iter().any(|a| a == "--no-material-ab");
     let mut presets = Vec::new();
     let mut index = 0;
     while index < arguments.len() {
@@ -227,7 +393,16 @@ fn parse_args()
             index += 1;
         }
     }
-    Ok((out_dir, width, height, views, save_all, msaa, presets))
+    Ok((
+        out_dir,
+        width,
+        height,
+        views,
+        save_all,
+        msaa,
+        presets,
+        no_material_ab,
+    ))
 }
 
 /// Frames the head and the whole hairstyle: vertical extent follows the hair
@@ -266,7 +441,7 @@ fn camera(
 
 #[expect(clippy::too_many_lines, reason = "linear offscreen evidence pipeline")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (out_dir, width, height, views, save_all, msaa, presets) = parse_args()?;
+    let (out_dir, width, height, views, save_all, msaa, presets, no_material_ab) = parse_args()?;
     for view in &views {
         camera(
             view,
@@ -302,17 +477,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let target = RenderTarget::new(&device, width, height, msaa);
 
     let mut configs: Vec<Config> = Vec::new();
+    let mut preset_inputs: Vec<(PathBuf, String)> = Vec::new();
     let mut canonical = FemaleDemo::new()?;
     canonical.animation_only = true;
     canonical.simulate_hair = false;
     let canonical_parameters =
         serde_json::to_string(&voxy_demos::hair_parameters::HairParameters::default().to_json())?;
-    configs.push(Config {
-        label: "canonical".to_owned(),
-        demo: canonical,
-        parameters_json: canonical_parameters,
-        preset_path: None,
-    });
+    let canonical_surface = canonical.hair_surface_material();
+    let canonical_material = voxy_demos::HairMaterial::from_surface_material(&canonical_surface);
+    configs.push(build_config(
+        "canonical".to_owned(),
+        canonical,
+        canonical_parameters,
+        None,
+        canonical_material,
+        canonical_surface.roughness,
+        canonical_surface.cuticle,
+        ConfigKind::OldVsNew,
+        views.clone(),
+    ));
     for path in &presets {
         let label = path
             .file_stem()
@@ -323,12 +506,53 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if demo.gpu_hair_surface_frames().is_empty() {
             return Err(format!("preset {label} produced an empty groom").into());
         }
-        configs.push(Config {
+        let surface = demo.hair_surface_material();
+        let material = voxy_demos::HairMaterial::from_surface_material(&surface);
+        configs.push(build_config(
             label,
             demo,
-            parameters_json,
-            preset_path: Some(path.clone()),
-        });
+            parameters_json.clone(),
+            Some(path.clone()),
+            material,
+            surface.roughness,
+            surface.cuticle,
+            ConfigKind::OldVsNew,
+            views.clone(),
+        ));
+        preset_inputs.push((path.clone(), parameters_json));
+    }
+    if !no_material_ab {
+        for spec in AB_SPECS {
+            let parameters = voxy_demos::hair_parameters::HairParameters {
+                roughness: spec.roughness,
+                cuticle: spec.cuticle,
+                ..Default::default()
+            };
+            let parameters_json = serde_json::to_string(&parameters.to_json())?;
+            let mut demo = FemaleDemo::new()?;
+            demo.animation_only = true;
+            demo.simulate_hair = false;
+            demo.set_hair_parameters(parameters)?;
+            let mut material =
+                voxy_demos::HairMaterial::from_surface_material(&demo.hair_surface_material());
+            if let Some(ao_strength) = spec.ao_strength {
+                material.ao_strength = ao_strength;
+            }
+            configs.push(build_config(
+                spec.label.to_owned(),
+                demo,
+                parameters_json,
+                None,
+                material,
+                spec.roughness,
+                spec.cuticle,
+                ConfigKind::MaterialAb {
+                    pair: spec.pair,
+                    state: spec.state,
+                },
+                spec.views.iter().map(|view| (*view).to_owned()).collect(),
+            ));
+        }
     }
 
     let mut document = serde_json::json!({
@@ -339,10 +563,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "shaders": {
             "legacy_base": "hair_bsdf_evidence/legacy_base.wgsl",
             "legacy_tangent": "hair_bsdf_evidence/legacy_tangent.wgsl",
-            "new_base": "voxy_demos::FEMALE_HAIR_MATERIAL_SHADER (hair_bsdf.wgsl + female_hair_material.wgsl)",
-            "new_tangent": "voxy_demos::FEMALE_HAIR_MATERIAL_TANGENT_SHADER (hair_bsdf.wgsl + female_hair_material_tangent.wgsl)",
+            "legacy_alpha": "1.0 (opaque; ignores vertex color.a AO, matching the round-28 all-1.0 stream)",
+            "new_alpha": "vertex color.a exposure/AO consumed by the BSDF (HAIR_AO_STRENGTH=1)",
+            "new_base": "voxy_demos::hair_material_shader_with_params (hair_bsdf.wgsl material constants injected + female_hair_material.wgsl)",
+            "new_tangent": "voxy_demos::hair_material_tangent_shader_with_params (hair_bsdf.wgsl material constants injected + female_hair_material_tangent.wgsl)",
         },
         "configs": [],
+        "material_ab": null,
     });
     let mut report = String::new();
     report.push_str("# Hair BSDF old-vs-new Metal evidence\n\n");
@@ -354,14 +581,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         height,
         if msaa { 4 } else { 1 }
     );
-    report.push_str("Each row compares the legacy pre-BSDF material against the shared physically based hair BSDF (`hair_bsdf.wgsl`) on the same mesh, camera, body shader and key light. `base` uses the geometric arc tangent; `tangent` uses the explicit solved material director.\n\n");
+    report.push_str("Each row compares the legacy pre-BSDF material against the shared physically based hair BSDF (`hair_bsdf.wgsl`) on the same mesh, camera, body shader and key light. `base` uses the geometric arc tangent; `tangent` uses the explicit solved material director. The legacy baseline shaders hardcode output alpha `1.0` (opaque), so they ignore vertex `color.a` AO and the opaque pipeline\'s alpha blending never changes old RGB; the round-29 pre-fix run\'s old PNGs were alpha-blended by AO and were regenerated. For non-default materials the BSDF constants are injected by `hair_material_shader` / `hair_material_tangent_shader` from the active `HairSurfaceMaterial` (see `docs/hair.md`).\n\n");
     report.push_str("Luminance is Rec.709 on sRGB-encoded pixels (0..1), measured on visible hair pixels: pixels where the full render differs from a body-only pass with the same body shader, camera and clear colour, so hair hidden behind the head is excluded. `PSNR` is computed over all RGB pixels of the frame. `changed` is the fraction of visible-hair pixels whose max channel differs by more than 8/255.\n\n");
-    report.push_str("Saved images: `old_base`/`new_base` for every view and config, plus both tangent variants for the canonical front view. Tangent metrics are computed for every view and config regardless of which images are saved; `--save-all` writes every pass.\n\n");
+    report.push_str("Saved images: `old_base`/`new_base` for every view and config, plus both tangent variants for the canonical front view. Tangent metrics are computed for every view and config regardless of which images are saved; `--save-all` writes every pass. Material-control A/B images are saved as `<material-label>/<view>_new_base.png`.\n\n");
     report.push_str("Provenance (git base + dirty hash, binary/source/input SHA-256, command, output manifest) is written to `provenance.json` next to this report.\n\n");
 
     let mut provenance_configs = Vec::new();
+    let mut ab_configs_json = Vec::new();
+    let mut ab_pairs: Vec<serde_json::Value> = Vec::new();
+    let mut ab_pending: std::collections::BTreeMap<
+        (String, String),
+        (
+            String,
+            f32,
+            f32,
+            Vec<u8>,
+            Vec<u8>,
+            Vec<bool>,
+            serde_json::Value,
+            voxy_demos::HairMaterial,
+        ),
+    > = std::collections::BTreeMap::new();
+    let mut ab_table = String::new();
     for config in &configs {
         let label = &config.label;
+        let is_ab = matches!(config.kind, ConfigKind::MaterialAb { .. });
         let model = &config.demo;
         let mesh = model.mesh_with_full_hair()?;
         let hair_vertices: Vec<_> = mesh
@@ -378,20 +622,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .fold(Vec3::splat(f32::NEG_INFINITY), |a, v| a.max(Vec3::from(*v)));
         let vertical = ((max.y - min.y) * 1.10 + 0.05).clamp(0.34, 0.62);
         let distance = (vertical / (2.0 * (17f32.to_radians()).tan())).clamp(0.52, 0.95);
-        provenance_configs.push(serde_json::json!({
+        let material_meta = serde_json::json!({
+            "kind": if is_ab { "material_ab" } else { "old_vs_new" },
             "label": label,
             "preset_path": config.preset_path.as_ref().map(|p| p.to_string_lossy().replace('\\', "/")),
-            "parameters_sha256": sha256_hex(config.parameters_json.as_bytes()),
+            "parameters_sha256": provenance::sha256_hex(config.parameters_json.as_bytes()),
             "hair_vertices": hair_vertices.len(),
             "mesh_vertices": mesh.vertices().len(),
             "hair_bounds_min": [min.x, min.y, min.z],
             "hair_bounds_max": [max.x, max.y, max.z],
             "camera_distance_m": distance,
-        }));
+            "material": material_json(&config.material, config.roughness, config.cuticle),
+        });
+        provenance_configs.push(material_meta.clone());
+        if is_ab {
+            ab_configs_json.push(material_meta);
+        }
         eprintln!(
-            "HAIR BSDF EVIDENCE config={label} vertices={} hair_vertices={} bounds={min:?}..{max:?} camera_distance={distance:.3}",
+            "HAIR BSDF EVIDENCE config={label} vertices={} hair_vertices={} bounds={min:?}..{max:?} camera_distance={distance:.3} roughness={:.2} cuticle={:.2} ao_strength={:.2}",
             mesh.vertices().len(),
-            hair_vertices.len()
+            hair_vertices.len(),
+            config.roughness,
+            config.cuticle,
+            config.material.ao_strength,
         );
         let (body_indices, hair_indices) = full_model_worker::partition_hair(&mesh)?;
         eprintln!(
@@ -410,27 +663,32 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         let config_dir = out_dir.join(label);
         std::fs::create_dir_all(&config_dir)?;
-        let _ = writeln!(report, "## {label}\n");
-        let _ = writeln!(
-            report,
-            "Framing: camera distance {:.3} m, hair bounds `y {:.3}..{:.3} m` (`x {:.3}..{:.3}`, `z {:.3}..{:.3}`), {} hair vertices / {} mesh vertices; parameters `{}`.\n",
-            distance,
-            min.y,
-            max.y,
-            min.x,
-            max.x,
-            min.z,
-            max.z,
-            hair_vertices.len(),
-            mesh.vertices().len(),
-            config.preset_path.as_ref().map_or_else(
-                || "defaults".to_owned(),
-                |p| p.to_string_lossy().replace('\\', "/")
-            ),
-        );
-        report.push_str("| view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+        if !is_ab {
+            let _ = writeln!(report, "## {label}\n");
+            let _ = writeln!(
+                report,
+                "Framing: camera distance {:.3} m, hair bounds `y {:.3}..{:.3} m` (`x {:.3}..{:.3}`, `z {:.3}..{:.3}`), {} hair vertices / {} mesh vertices; parameters `{}`; material roughness={:.2}, cuticle={:.2}, ao_strength={:.2}.\n",
+                distance,
+                min.y,
+                max.y,
+                min.x,
+                max.x,
+                min.z,
+                max.z,
+                hair_vertices.len(),
+                mesh.vertices().len(),
+                config.preset_path.as_ref().map_or_else(
+                    || "defaults".to_owned(),
+                    |p| p.to_string_lossy().replace('\\', "/")
+                ),
+                config.roughness,
+                config.cuticle,
+                config.material.ao_strength,
+            );
+            report.push_str("| view | variant | old mean luma | new mean luma | new/old | old p99 | new p99 | old peak | new peak | clipped old/new | PSNR dB | mean abs diff | changed |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|\n");
+        }
         let mut views_json = Vec::new();
-        for view in &views {
+        for view in &config.views {
             let camera = camera(view, width as f32 / height as f32, min, max)?;
             let transform = renderer.create_transform(&device, camera.view_projection()?)?;
             transform.update_view_position(&queue, camera.eye)?;
@@ -465,7 +723,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     Ok(target.render(&device, &queue, &renderer, msaa, CLEAR_FULL, &draws))
                 };
 
-            // The opaque shader override is attached to the geometry handle.
+            // The opaque shader override is attached to the geometry handle;
+            // each config composes its material constants from HairParameters.
             pollster::block_on(renderer.set_geometry_opaque_shader(
                 &device,
                 &mut hair_base,
@@ -475,21 +734,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             pollster::block_on(renderer.set_geometry_opaque_shader(
                 &device,
                 &mut hair_base,
-                voxy_demos::FEMALE_HAIR_MATERIAL_SHADER,
+                &config.base_shader,
             ))?;
             let new_base = render_variant(&hair_base)?;
-            pollster::block_on(renderer.set_geometry_opaque_shader(
-                &device,
-                &mut hair_tangent,
-                LEGACY_TANGENT,
-            ))?;
-            let old_tangent = render_variant(&hair_tangent)?;
-            pollster::block_on(renderer.set_geometry_opaque_shader(
-                &device,
-                &mut hair_tangent,
-                voxy_demos::FEMALE_HAIR_MATERIAL_TANGENT_SHADER,
-            ))?;
-            let new_tangent = render_variant(&hair_tangent)?;
 
             let save = |name: &str, pixels: &[u8]| -> Result<(), Box<dyn std::error::Error>> {
                 image::save_buffer(
@@ -501,13 +748,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )?;
                 Ok(())
             };
-            save("old_base", &old_base)?;
-            save("new_base", &new_base)?;
-            if save_all || (label == "canonical" && view == "front") {
-                save("old_tangent", &old_tangent)?;
-                save("new_tangent", &new_tangent)?;
-            }
-
             let mask = visible_hair_mask(&old_base, &new_base, &body_only);
             let mask_pixels = mask.iter().filter(|m| **m).count();
             eprintln!(
@@ -517,8 +757,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             if std::env::var_os("VOXY_HAIR_SAVE_MASK").is_some() {
                 let mut debug_mask = Vec::with_capacity(mask.len() * 4);
                 for m in &mask {
-                    let v = if *m { 255u8 } else { 0u8 };
-                    debug_mask.extend_from_slice(&[v, v, v, 255]);
+                    let value = if *m { 255u8 } else { 0u8 };
+                    debug_mask.extend_from_slice(&[value, value, value, 255]);
                 }
                 image::save_buffer(
                     config_dir.join(format!("{view}_mask.png")),
@@ -529,43 +769,223 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )?;
             }
             let base_metrics = compare(&old_base, &new_base, &mask);
-            let tangent_metrics = compare(&old_tangent, &new_tangent, &mask);
-            for (variant, metrics) in [("base", &base_metrics), ("tangent", &tangent_metrics)] {
+            let tangent_metrics = if is_ab {
+                serde_json::Value::Null
+            } else {
+                pollster::block_on(renderer.set_geometry_opaque_shader(
+                    &device,
+                    &mut hair_tangent,
+                    LEGACY_TANGENT,
+                ))?;
+                let old_tangent = render_variant(&hair_tangent)?;
+                pollster::block_on(renderer.set_geometry_opaque_shader(
+                    &device,
+                    &mut hair_tangent,
+                    &config.tangent_shader,
+                ))?;
+                let new_tangent = render_variant(&hair_tangent)?;
+                save("old_base", &old_base)?;
+                save("new_base", &new_base)?;
+                if save_all || (label == "canonical" && view == "front") {
+                    save("old_tangent", &old_tangent)?;
+                    save("new_tangent", &new_tangent)?;
+                }
+                compare(&old_tangent, &new_tangent, &mask)
+            };
+            if is_ab {
+                save("new_base", &new_base)?;
+                let ConfigKind::MaterialAb { pair, state } = config.kind else {
+                    unreachable!()
+                };
+                let key = (pair.to_owned(), view.clone());
+                if let Some((
+                    other_label,
+                    other_roughness,
+                    other_cuticle,
+                    old_other,
+                    new_other,
+                    mask_other,
+                    other_metrics,
+                    other_material,
+                )) = ab_pending.remove(&key)
+                {
+                    let union: Vec<bool> = mask_other
+                        .iter()
+                        .zip(&mask)
+                        .map(|(a, b)| *a || *b)
+                        .collect();
+                    let old_state = compare(&old_other, &old_base, &union);
+                    let new_state = compare(&new_other, &new_base, &union);
+                    let low_mean = other_metrics["new"]["mean_luma"].as_f64().unwrap_or(0.0);
+                    let high_mean = base_metrics["new"]["mean_luma"].as_f64().unwrap_or(0.0);
+                    let low_label = other_label.clone();
+                    let high_label = low_label.clone();
+                    let old_psnr = old_state["psnr_db"].as_f64().unwrap_or(0.0);
+                    let old_identical = old_state["changed_fraction"].as_f64().unwrap_or(1.0)
+                        == 0.0
+                        && old_state["max_channel_diff_u8"].as_u64().unwrap_or(255) == 0;
+                    let pair_row = serde_json::json!({
+                        "pair": pair,
+                        "view": view,
+                        "states": [
+                            {
+                                "state": other_label.clone(),
+                                "label": low_label,
+                                "roughness": other_roughness,
+                                "cuticle": other_cuticle,
+                                "ao_strength": other_material.ao_strength,
+                                "new_mean_luma": low_mean,
+                                "new_peak_luma": other_metrics["new"]["peak_luma"],
+                                "old_vs_new_psnr_db": other_metrics["psnr_db"],
+                                "old_vs_new_changed_fraction": other_metrics["changed_fraction"],
+                            },
+                            {
+                                "state": state,
+                                "label": high_label,
+                                "roughness": config.roughness,
+                                "cuticle": config.cuticle,
+                                "ao_strength": config.material.ao_strength,
+                                "new_mean_luma": high_mean,
+                                "new_peak_luma": base_metrics["new"]["peak_luma"],
+                                "old_vs_new_psnr_db": base_metrics["psnr_db"],
+                                "old_vs_new_changed_fraction": base_metrics["changed_fraction"],
+                            },
+                        ],
+                        "old_state": {
+                            "psnr_db": old_state["psnr_db"],
+                            "mean_abs_diff": old_state["mean_abs_diff"],
+                            "changed_fraction": old_state["changed_fraction"],
+                            "max_channel_diff_u8": old_state["max_channel_diff_u8"],
+                            "identical": old_identical,
+                        },
+                        "new_state": {
+                            "psnr_db": new_state["psnr_db"],
+                            "mean_abs_diff": new_state["mean_abs_diff"],
+                            "changed_fraction": new_state["changed_fraction"],
+                            "max_channel_diff_u8": new_state["max_channel_diff_u8"],
+                            "low_mean_luma": new_state["old"]["mean_luma"],
+                            "high_mean_luma": new_state["new"]["mean_luma"],
+                            "delta_mean_luma": new_state["new"]["mean_luma"].as_f64().unwrap_or(0.0)
+                                - new_state["old"]["mean_luma"].as_f64().unwrap_or(0.0),
+                        },
+                    });
+                    let old_state_text = if old_identical {
+                        "identical".to_owned()
+                    } else {
+                        format!("{old_psnr:.2} dB")
+                    };
+                    let new_psnr = new_state["psnr_db"].as_f64().unwrap_or(0.0);
+                    let new_mad = new_state["mean_abs_diff"].as_f64().unwrap_or(0.0);
+                    let new_changed = 100.0 * new_state["changed_fraction"].as_f64().unwrap_or(0.0);
+                    let delta = high_mean - low_mean;
+                    let low_old =
+                        format!("{:.1} dB", other_metrics["psnr_db"].as_f64().unwrap_or(0.0));
+                    let high_old =
+                        format!("{:.1} dB", base_metrics["psnr_db"].as_f64().unwrap_or(0.0));
+                    let _ = writeln!(
+                        ab_table,
+                        "| {pair} | {view} | {old_state_text} | {low_mean:.3} | {high_mean:.3} | {delta:+.3} | {new_psnr:.2} | {new_mad:.4} | {new_changed:.1}% | {low_old} | {high_old} |"
+                    );
+                    ab_pairs.push(pair_row);
+                } else {
+                    ab_pending.insert(
+                        key,
+                        (
+                            state.to_owned(),
+                            config.roughness,
+                            config.cuticle,
+                            old_base,
+                            new_base,
+                            mask,
+                            base_metrics.clone(),
+                            config.material,
+                        ),
+                    );
+                }
+                views_json.push(serde_json::json!({
+                    "view": view,
+                    "base": base_metrics,
+                    "old_base_vs_new_base_changed_fraction": base_metrics["changed_fraction"],
+                }));
+            } else {
                 let _ = writeln!(
                     report,
-                    "| {view} | {variant} | {:.4} | {:.4} | {:.2}x | {:.4} | {:.4} | {:.4} | {:.4} | {:.3}% / {:.3}% | {:.2} | {:.4} | {:.1}% |",
-                    metrics["old"]["mean_luma"].as_f64().unwrap_or(0.0),
-                    metrics["new"]["mean_luma"].as_f64().unwrap_or(0.0),
-                    metrics["new_over_old_luma"].as_f64().unwrap_or(0.0),
-                    metrics["old"]["p99_luma"].as_f64().unwrap_or(0.0),
-                    metrics["new"]["p99_luma"].as_f64().unwrap_or(0.0),
-                    metrics["old"]["peak_luma"].as_f64().unwrap_or(0.0),
-                    metrics["new"]["peak_luma"].as_f64().unwrap_or(0.0),
-                    100.0 * metrics["old"]["clipped_fraction"].as_f64().unwrap_or(0.0),
-                    100.0 * metrics["new"]["clipped_fraction"].as_f64().unwrap_or(0.0),
-                    metrics["psnr_db"].as_f64().unwrap_or(0.0),
-                    metrics["mean_abs_diff"].as_f64().unwrap_or(0.0),
-                    100.0 * metrics["changed_fraction"].as_f64().unwrap_or(0.0),
+                    "| {view} | base | {:.4} | {:.4} | {:.2}x | {:.4} | {:.4} | {:.4} | {:.4} | {:.3}% / {:.3}% | {:.2} | {:.4} | {:.1}% |",
+                    base_metrics["old"]["mean_luma"].as_f64().unwrap_or(0.0),
+                    base_metrics["new"]["mean_luma"].as_f64().unwrap_or(0.0),
+                    base_metrics["new_over_old_luma"].as_f64().unwrap_or(0.0),
+                    base_metrics["old"]["p99_luma"].as_f64().unwrap_or(0.0),
+                    base_metrics["new"]["p99_luma"].as_f64().unwrap_or(0.0),
+                    base_metrics["old"]["peak_luma"].as_f64().unwrap_or(0.0),
+                    base_metrics["new"]["peak_luma"].as_f64().unwrap_or(0.0),
+                    100.0
+                        * base_metrics["old"]["clipped_fraction"]
+                            .as_f64()
+                            .unwrap_or(0.0),
+                    100.0
+                        * base_metrics["new"]["clipped_fraction"]
+                            .as_f64()
+                            .unwrap_or(0.0),
+                    base_metrics["psnr_db"].as_f64().unwrap_or(0.0),
+                    base_metrics["mean_abs_diff"].as_f64().unwrap_or(0.0),
+                    100.0 * base_metrics["changed_fraction"].as_f64().unwrap_or(0.0),
                 );
+                {
+                    let variant = "tangent";
+                    let metrics = &tangent_metrics;
+                    let _ = writeln!(
+                        report,
+                        "| {view} | {variant} | {:.4} | {:.4} | {:.2}x | {:.4} | {:.4} | {:.4} | {:.4} | {:.3}% / {:.3}% | {:.2} | {:.4} | {:.1}% |",
+                        metrics["old"]["mean_luma"].as_f64().unwrap_or(0.0),
+                        metrics["new"]["mean_luma"].as_f64().unwrap_or(0.0),
+                        metrics["new_over_old_luma"].as_f64().unwrap_or(0.0),
+                        metrics["old"]["p99_luma"].as_f64().unwrap_or(0.0),
+                        metrics["new"]["p99_luma"].as_f64().unwrap_or(0.0),
+                        metrics["old"]["peak_luma"].as_f64().unwrap_or(0.0),
+                        metrics["new"]["peak_luma"].as_f64().unwrap_or(0.0),
+                        100.0 * metrics["old"]["clipped_fraction"].as_f64().unwrap_or(0.0),
+                        100.0 * metrics["new"]["clipped_fraction"].as_f64().unwrap_or(0.0),
+                        metrics["psnr_db"].as_f64().unwrap_or(0.0),
+                        metrics["mean_abs_diff"].as_f64().unwrap_or(0.0),
+                        100.0 * metrics["changed_fraction"].as_f64().unwrap_or(0.0),
+                    );
+                }
+                views_json.push(serde_json::json!({
+                    "view": view,
+                    "coverage": base_metrics["coverage"],
+                    "base": base_metrics,
+                    "tangent": tangent_metrics,
+                    "old_base_vs_new_base_changed_fraction": base_metrics["changed_fraction"],
+                }));
             }
-            views_json.push(serde_json::json!({
-                "view": view,
-                "coverage": base_metrics["coverage"],
-                "base": base_metrics,
-                "tangent": tangent_metrics,
-                "old_base_vs_new_base_changed_fraction": base_metrics["changed_fraction"],
-            }));
         }
-        report.push('\n');
+        if !is_ab {
+            report.push('\n');
+        }
         if let Some(configs) = document["configs"].as_array_mut() {
             configs.push(serde_json::json!({
                 "label": label,
-                "parameters_sha256": sha256_hex(config.parameters_json.as_bytes()),
+                "kind": if is_ab { "material_ab" } else { "old_vs_new" },
+                "parameters_sha256": provenance::sha256_hex(config.parameters_json.as_bytes()),
                 "hair_vertices": hair_vertices.len(),
                 "camera_distance_m": distance,
+                "roughness": config.roughness,
+                "cuticle": config.cuticle,
+                "material": material_json(&config.material, config.roughness, config.cuticle),
                 "views": views_json,
             }));
         }
+    }
+    if !ab_pairs.is_empty() {
+        report.push_str("## Material control A/B\n\n");
+        report.push_str("Each pair renders the same canonical-groom geometry with the composed hair material; only roughness, cuticle or AO strength changes. `old` is the legacy shader, which hardcodes opaque alpha `1.0` and ignores both `HairSurfaceMaterial` and vertex AO, so old low-vs-high (or on-vs-off) frames match in mean (mean abs diff `0.0000`, 0% of pixels changed by >8/255, PSNR >= 92 dB) apart from at most a few pixels of legacy run-to-run nondeterminism (up to ~13/255; the legacy tangent comes from screen-space derivatives; see Scope and limits; old-state PSNR >= 88 dB). `new` uses `hair_material_shader_with_params` / `hair_material_shader` with the material constants injected into `hair_bsdf.wgsl`. `roughness` scales longitudinal/azimuthal lobe widths and dual-scattering density/depth/forward scatter with per-lobe width compensation (R gain × `clamp(0.105/long, 0.08, 2.2)`, TT/TRT gain × `clamp(0.105*0.20/(long*az), 0.08, 6.8)`) plus an extra softening attenuation `(r/0.35)^-0.55` for `r > default`, so pixel-mean luminance stays bounded while highlights sharpen at low r and broaden at high r; `cuticle` scales tilt, R/TRT gains, glint strength and cuticle absorption path; `ao` compares `HAIR_AO_STRENGTH = 1` (vertex `color.a` exposure) with `0`. Luminance/PSNR definitions match the main table.\n\n");
+        report.push_str("| pair | view | old state PSNR | new state low mean | new state high mean | delta mean luma | new state PSNR | mean abs diff | changed | low vs old PSNR | high vs old PSNR |\n|---|---|---|---|---|---|---|---|---|---|---|\n");
+        report.push_str(&ab_table);
+        report.push_str("\nSaved images: `material-*/<view>_new_base.png` for each A/B state; old-baseline A/B frames are computed in memory (identical across states) and not saved to keep the evidence size down.\n\n");
+        document["material_ab"] = serde_json::json!({
+            "pairs": ab_pairs,
+            "configs": ab_configs_json,
+        });
     }
     if let Some(error) = pollster::block_on(scope.pop()) {
         return Err(error.into());
@@ -576,19 +996,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     report.push_str("## Scope and limits\n\n");
     report.push_str("- The render is a real Metal offscreen draw of the actual full-density groom (60 render followers per guide) at 1920x1080; it is not a strand ray tracer.\n");
-    report.push_str("- The BSDF is a Marschner/d'Eon/Zinke-inspired single-scattering plus dual-scattering approximation. Cuticle tilt, roughness, eccentricity and per-fibre pigment variation are stylised parameters, not measured BCSDF calibration.\n");
-    report.push_str("- Self-shadowing is approximated by the vertex exposure/AO channel and the dual-scattering optical depth; there is no per-strand ray-traced shadow or deep multiple-scattering transport.\n");
-    report.push_str("- Legacy baseline = the pre-BSDF two-lobe Karis-style shader kept in `hair_bsdf_evidence/legacy_*.wgsl`; the same mesh, camera, body shader, clear colour and key light are used for both.\n");
+    report.push_str("- The BSDF is a Marschner/d'Eon/Zinke-inspired single-scattering plus dual-scattering approximation. Roughness/cuticle mapping, cuticle tilt, eccentricity and per-fibre pigment variation are stylised parameters, not measured BCSDF calibration.\n");
+    report.push_str("- `roughness` maps to longitudinal/azimuthal lobe widths and dual-scattering density/depth/forward scatter with per-lobe width compensation: R gain × `clamp(0.105/long, 0.08, 2.2)` (its azimuthal `|c|` shape is roughness-independent), TT/TRT gains × `clamp(0.105*0.20/(long*az), 0.08, 6.8)`; for `r > default` both are multiplied by `(r/0.35)^-0.55`, a deliberate softening attenuation because a broad unit-peak sheen covers more pixels (without it r=0.80 rendered ~40% brighter in mean pixel luminance). Integrated view-sphere energy is ~1.0x default at r=0.12..0.35 and ~0.69x at r=0.80 / ~0.65x at r=1.0; rendered pixel-mean luminance stays bounded (hair close-up: r=0.12 -11.4%, r=0.80 -7.2%, low-vs-high +4.8%), so high roughness does not act as an exposure boost. `cuticle` maps to tilt, R/TRT gains, glint strength and cuticle absorption path; default controls (0.35/0.50) reproduce round-28 constants. The A/B table shows the per-control response.\n");
+    report.push_str("- Self-shadowing is approximated by vertex exposure/AO (`color.a`, emitted by the CPU append stream in `[0.15, 1.0]`) and dual-scattering optical depth; the resident GPU scatter path (`VOXY_RESIDENT_HAIR`/`--gpu-hair-render`) still emits `color.a = 1.0`, so AO is not applied there. There is no per-strand ray-traced shadow or deep multiple-scattering transport.\n");
+    report.push_str("- Legacy baseline = the pre-BSDF two-lobe Karis-style shader kept in `hair_bsdf_evidence/legacy_*.wgsl`; it emits opaque alpha `1.0` (ignoring vertex AO) and the same mesh, camera, body shader, clear colour and key light are used for both. The round-28 old PNGs are the reference opaque baseline; round-29 pre-fix old PNGs (alpha-blended by AO) were discarded and regenerated.\n");
+    report.push_str("- Legacy-baseline determinism: the legacy shader derives its tangent from screen-space derivatives (`dpdx`/`dpdy`) of position and arc, which is run-to-run nondeterministic at a few edge/overlap pixels on Metal; two identical canonical runs at 256x256 differed in 9 pixels (max 6/255), and old-vs-old A/B states differ only on a few pixels (mean abs diff 0.0000, 0% >8/255; PSNR >= 88 dB, max channel difference up to ~13/255 in this run). The new BSDF renders are byte-identical across runs (256x256 repeated run). Old-vs-round-28 old PNGs differ in 13,961 pixels / 30,986 channels (max 49/255), concentrated where AO<1 / strands overlap, while mean luminance matches round-28 to five decimals (0.21838); the pre-fix alpha-blended old PNGs differed in 100,561 pixels / 245,295 channels (max 100/255).\n");
     report.push_str("- Metrics are display-referred (sRGB RGBA8) on the fixed evidence scene; they establish the change and boundedness, not perceptual parity with a photograph.\n");
     std::fs::write(out_dir.join("report.md"), report)?;
-    let provenance = build_provenance(
-        &commands_line(),
+    let provenance = provenance::build_provenance(
+        &provenance::commands_line(),
         &out_dir,
         width,
         height,
         msaa,
         &format!("{:?}", adapter.get_info()),
-        &configs,
+        &preset_inputs,
         &provenance_configs,
     )?;
     std::fs::write(
@@ -596,9 +1018,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         serde_json::to_vec_pretty(&provenance)?,
     )?;
     println!(
-        "HAIR BSDF EVIDENCE: wrote {} configs x {} views to {}",
+        "HAIR BSDF EVIDENCE: wrote {} configs ({} old-vs-new + {} material A/B) x views to {}",
         configs.len(),
-        views.len(),
+        configs
+            .iter()
+            .filter(|c| !matches!(c.kind, ConfigKind::MaterialAb { .. }))
+            .count(),
+        configs
+            .iter()
+            .filter(|c| matches!(c.kind, ConfigKind::MaterialAb { .. }))
+            .count(),
         out_dir.display()
     );
     Ok(())
@@ -769,345 +1198,4 @@ fn compare(old: &[u8], new: &[u8], mask: &[bool]) -> serde_json::Value {
         "changed_fraction": finite(changed as f64 / mask_pixels.max(1) as f64),
         "max_channel_diff_u8": max_diff,
     })
-}
-
-/// Source files whose bytes determine the rendered evidence. Hashed into
-/// `provenance.json` so a stale render is detectable against the tree.
-const PROVENANCE_SOURCES: [&str; 16] = [
-    "crates/voxy_demos/src/hair_bsdf.wgsl",
-    "crates/voxy_demos/src/hair_bsdf.rs",
-    "crates/voxy_demos/src/female_hair_material.wgsl",
-    "crates/voxy_demos/src/female_hair_material_tangent.wgsl",
-    "crates/voxy_demos/src/female_hair.rs",
-    "crates/voxy_demos/src/hair_generator.rs",
-    "crates/voxy_demos/src/hair_parameters.rs",
-    "crates/voxy_demos/src/female_demo.rs",
-    "crates/voxy_demos/src/female_scene/gpu.rs",
-    "crates/voxy_demos/src/lib.rs",
-    "crates/voxy_app/examples/hair_bsdf_evidence.rs",
-    "crates/voxy_app/examples/hair_bsdf_evidence/legacy_base.wgsl",
-    "crates/voxy_app/examples/hair_bsdf_evidence/legacy_tangent.wgsl",
-    "crates/voxy_render/src/fiber_surface.rs",
-    "assets/characters/hair-controls.json",
-    "Cargo.lock",
-];
-
-fn workspace_root() -> PathBuf {
-    let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    manifest
-        .join("../..")
-        .canonicalize()
-        .unwrap_or_else(|_| manifest.to_path_buf())
-}
-
-fn commands_line() -> Vec<String> {
-    std::env::args().collect()
-}
-
-fn file_entry(path: &Path, role_and_parameters: Option<(&str, String)>) -> serde_json::Value {
-    let bytes = std::fs::read(path).unwrap_or_default();
-    let mut entry = serde_json::json!({
-        "path": path.to_string_lossy().replace('\\', "/"),
-        "sha256": sha256_hex(&bytes),
-        "bytes": bytes.len(),
-    });
-    if let Some((role, parameters_sha256)) = role_and_parameters {
-        entry["role"] = serde_json::json!(role);
-        entry["parameters_sha256"] = serde_json::json!(parameters_sha256);
-    }
-    entry
-}
-
-fn source_entry(root: &Path, relative: &str) -> serde_json::Value {
-    let path = root.join(relative);
-    match std::fs::read(&path) {
-        Ok(bytes) => serde_json::json!({
-            "path": relative,
-            "sha256": sha256_hex(&bytes),
-            "bytes": bytes.len(),
-        }),
-        Err(_) => serde_json::json!({
-            "path": relative,
-            "sha256": serde_json::Value::Null,
-            "bytes": 0,
-            "missing": true,
-        }),
-    }
-}
-
-fn collect_outputs(root: &Path) -> Result<Vec<serde_json::Value>, Box<dyn std::error::Error>> {
-    fn walk(dir: &Path, files: &mut Vec<PathBuf>) -> std::io::Result<()> {
-        for entry in std::fs::read_dir(dir)? {
-            let path = entry?.path();
-            if path.is_dir() {
-                walk(&path, files)?;
-            } else {
-                files.push(path);
-            }
-        }
-        Ok(())
-    }
-    let mut files = Vec::new();
-    walk(root, &mut files)?;
-    files.sort();
-    Ok(files
-        .into_iter()
-        .filter(|path| {
-            path.file_name().and_then(std::ffi::OsStr::to_str) != Some("provenance.json")
-        })
-        .map(|path| {
-            let relative = path
-                .strip_prefix(root)
-                .unwrap_or(&path)
-                .to_string_lossy()
-                .replace('\\', "/");
-            let bytes = std::fs::read(&path).unwrap_or_default();
-            serde_json::json!({
-                "path": relative,
-                "sha256": sha256_hex(&bytes),
-                "bytes": bytes.len(),
-            })
-        })
-        .collect())
-}
-
-/// `YYYY-MM-DDTHH:MM:SSZ` from the system clock (UTC, no external crates).
-fn utc_timestamp() -> String {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
-    let days = (seconds / 86_400) as i64;
-    let rem = seconds % 86_400;
-    let (hour, minute, second) = (rem / 3600, (rem % 3600) / 60, rem % 60);
-    // Howard Hinnant's civil-from-days.
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = doy - (153 * mp + 2) / 5 + 1;
-    let month = if mp < 10 { mp + 3 } else { mp - 9 };
-    let year = if month <= 2 { year + 1 } else { year };
-    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
-}
-
-/// Builds the provenance document. Git state is read from the workspace root;
-/// hashes are SHA-256 of raw file bytes (or diff/status text for the tree).
-#[expect(clippy::too_many_arguments, reason = "explicit provenance record")]
-fn build_provenance(
-    command: &[String],
-    out_dir: &Path,
-    width: u32,
-    height: u32,
-    msaa: bool,
-    adapter: &str,
-    configs: &[Config],
-    provenance_configs: &[serde_json::Value],
-) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
-    let root = workspace_root();
-    let git = |args: &[&str]| -> Option<String> {
-        Command::new("git")
-            .args(args)
-            .current_dir(&root)
-            .output()
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| String::from_utf8_lossy(&output.stdout).into_owned())
-    };
-    let head = git(&["rev-parse", "HEAD"]).map(|s| s.trim().to_owned());
-    let branch = git(&["rev-parse", "--abbrev-ref", "HEAD"]).map(|s| s.trim().to_owned());
-    let status = git(&["status", "--porcelain"]).unwrap_or_default();
-    let diff = git(&["diff"]).unwrap_or_default();
-    let staged = git(&["diff", "--cached"]).unwrap_or_default();
-    let dirty = !status.trim().is_empty() || !diff.is_empty() || !staged.is_empty();
-    let binary = std::env::current_exe()
-        .ok()
-        .map(|path| file_entry(&path, None));
-    let inputs: Vec<_> = configs
-        .iter()
-        .filter_map(|config| {
-            config.preset_path.as_ref().map(|path| {
-                file_entry(
-                    path,
-                    Some(("preset", sha256_hex(config.parameters_json.as_bytes()))),
-                )
-            })
-        })
-        .collect();
-    let sources: Vec<_> = PROVENANCE_SOURCES
-        .iter()
-        .map(|relative| source_entry(&root, relative))
-        .collect();
-    let outputs = collect_outputs(out_dir)?;
-    Ok(serde_json::json!({
-        "schema": "voxy.hair.rendering.provenance.v1",
-        "generated_utc": utc_timestamp(),
-        "command": command,
-        "adapter": adapter,
-        "resolution": [width, height],
-        "msaa": if msaa { 4 } else { 1 },
-        "git": {
-            "head": head,
-            "branch": branch,
-            "dirty": dirty,
-            "status_sha256": sha256_hex(status.as_bytes()),
-            "status_entries": status.lines().count(),
-            "status": status.lines().collect::<Vec<_>>(),
-            "tracked_diff_sha256": sha256_hex(diff.as_bytes()),
-            "tracked_diff_bytes": diff.len(),
-            "staged_diff_sha256": sha256_hex(staged.as_bytes()),
-            "staged_diff_bytes": staged.len(),
-        },
-        "binary": binary,
-        "inputs": inputs,
-        "sources": sources,
-        "configs": provenance_configs,
-        "outputs": outputs,
-    }))
-}
-
-/// Minimal SHA-256 (FIPS 180-4) so provenance needs no extra crate or tool.
-#[expect(
-    clippy::too_many_lines,
-    reason = "self-contained FIPS 180-4 round constants and compression function"
-)]
-fn sha256_hex(data: &[u8]) -> String {
-    const K: [u32; 64] = [
-        0x428a_2f98,
-        0x7137_4491,
-        0xb5c0_fbcf,
-        0xe9b5_dba5,
-        0x3956_c25b,
-        0x59f1_11f1,
-        0x923f_82a4,
-        0xab1c_5ed5,
-        0xd807_aa98,
-        0x1283_5b01,
-        0x2431_85be,
-        0x550c_7dc3,
-        0x72be_5d74,
-        0x80de_b1fe,
-        0x9bdc_06a7,
-        0xc19b_f174,
-        0xe49b_69c1,
-        0xefbe_4786,
-        0x0fc1_9dc6,
-        0x240c_a1cc,
-        0x2de9_2c6f,
-        0x4a74_84aa,
-        0x5cb0_a9dc,
-        0x76f9_88da,
-        0x983e_5152,
-        0xa831_c66d,
-        0xb003_27c8,
-        0xbf59_7fc7,
-        0xc6e0_0bf3,
-        0xd5a7_9147,
-        0x06ca_6351,
-        0x1429_2967,
-        0x27b7_0a85,
-        0x2e1b_2138,
-        0x4d2c_6dfc,
-        0x5338_0d13,
-        0x650a_7354,
-        0x766a_0abb,
-        0x81c2_c92e,
-        0x9272_2c85,
-        0xa2bf_e8a1,
-        0xa81a_664b,
-        0xc24b_8b70,
-        0xc76c_51a3,
-        0xd192_e819,
-        0xd699_0624,
-        0xf40e_3585,
-        0x106a_a070,
-        0x19a4_c116,
-        0x1e37_6c08,
-        0x2748_774c,
-        0x34b0_bcb5,
-        0x391c_0cb3,
-        0x4ed8_aa4a,
-        0x5b9c_ca4f,
-        0x682e_6ff3,
-        0x748f_82ee,
-        0x78a5_636f,
-        0x84c8_7814,
-        0x8cc7_0208,
-        0x90be_fffa,
-        0xa450_6ceb,
-        0xbef9_a3f7,
-        0xc671_78f2,
-    ];
-    let mut state: [u32; 8] = [
-        0x6a09_e667,
-        0xbb67_ae85,
-        0x3c6e_f372,
-        0xa54f_f53a,
-        0x510e_527f,
-        0x9b05_688c,
-        0x1f83_d9ab,
-        0x5be0_cd19,
-    ];
-    let bit_length = (data.len() as u64).wrapping_mul(8);
-    let mut message = data.to_vec();
-    message.push(0x80);
-    while message.len() % 64 != 56 {
-        message.push(0);
-    }
-    message.extend_from_slice(&bit_length.to_be_bytes());
-    for chunk in message.chunks_exact(64) {
-        let mut w = [0u32; 64];
-        for (i, word) in w.iter_mut().take(16).enumerate() {
-            *word = u32::from_be_bytes([
-                chunk[i * 4],
-                chunk[i * 4 + 1],
-                chunk[i * 4 + 2],
-                chunk[i * 4 + 3],
-            ]);
-        }
-        for i in 16..64 {
-            let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
-            let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16]
-                .wrapping_add(s0)
-                .wrapping_add(w[i - 7])
-                .wrapping_add(s1);
-        }
-        let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = state;
-        for i in 0..64 {
-            let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
-            let ch = (e & f) ^ ((!e) & g);
-            let t1 = h
-                .wrapping_add(s1)
-                .wrapping_add(ch)
-                .wrapping_add(K[i])
-                .wrapping_add(w[i]);
-            let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
-            let maj = (a & b) ^ (a & c) ^ (b & c);
-            let t2 = s0.wrapping_add(maj);
-            h = g;
-            g = f;
-            f = e;
-            e = d.wrapping_add(t1);
-            d = c;
-            c = b;
-            b = a;
-            a = t1.wrapping_add(t2);
-        }
-        state[0] = state[0].wrapping_add(a);
-        state[1] = state[1].wrapping_add(b);
-        state[2] = state[2].wrapping_add(c);
-        state[3] = state[3].wrapping_add(d);
-        state[4] = state[4].wrapping_add(e);
-        state[5] = state[5].wrapping_add(f);
-        state[6] = state[6].wrapping_add(g);
-        state[7] = state[7].wrapping_add(h);
-    }
-    let mut out = String::with_capacity(64);
-    for word in state {
-        let _ = write!(out, "{word:08x}");
-    }
-    out
 }

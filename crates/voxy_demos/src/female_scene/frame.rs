@@ -165,6 +165,7 @@ impl FemaleScene {
             audit.poll(frame.device)?;
         }
         r.poll_atlas(female, frame)?;
+        r.sync_hair_material(female, frame.scene, frame.device)?;
         let view_position = female.eye();
         if r.last_view_position != Some(view_position) {
             frame

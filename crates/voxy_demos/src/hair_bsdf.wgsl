@@ -12,9 +12,18 @@
 //   * azimuthal d'Eon/Marschner N distributions for R, TT and TRT as a
 //     function of cos(Delta phi / 2) and azimuthal roughness beta_n. Same
 //     formulas as `marschner_azimuthal_scattering_n`.
-//   * Fresnel reflection at the cuticle (Schlick, F0 = 0.0456 for n = 1.55).
+//   * Fresnel reflection at the cuticle (Schlick, F0 = 0.0456, equivalent to
+//     n = (1+sqrt(F0))/(1-sqrt(F0)) ~ 1.543).
+//   * material controls from `HairSurfaceMaterial` are injected into the
+//     delimited MATERIAL CONSTANTS block below by the Rust composer
+//     (`hair_material_shader` / `hair_material_tangent_shader`): roughness
+//     drives longitudinal/azimuthal lobe widths and dual-scattering density /
+//     depth / forward scatter; cuticle drives tilt, R/TRT strength, glint
+//     strength and cuticle absorption path. Default controls
+//     (roughness=0.35, cuticle=0.5) reproduce the round-28 constants exactly.
 //   * cuticle tilt / longitudinal / azimuthal roughness / cross-section
-//     aspect vary deterministically per fibre from the vertex colour and arc.
+//     aspect vary deterministically per fibre from the vertex colour and arc
+//     around the material base values.
 //   * melanin absorption: the vertex colour is the task-173 pigment contract
 //     output (linear fibre colour from eumelanin/pheomelanin). We invert that
 //     contract (exact on the R/G channels) to recover normalised pigment
@@ -30,7 +39,11 @@
 //     coherent TT lobe and feeds a broad multiple-scattering glow.
 //   * thin-fibre Kajiya-Kay diffuse plus hemispheric ambient/sky fill.
 //   * per-fibre exposure/AO from vertex `color.a` (contract: rgb = linear
-//     fibre colour, a = exposure/AO, uv.x = -7, uv.y = arc t; default a = 1).
+//     fibre colour, a = exposure/AO, uv.x = -7, uv.y = arc t; the CPU append
+//     stream emits AO in [0.15, 1.0] by default, `ao_strength = 0` or the
+//     resident GPU scatter stream emits 1.0).
+//     `ao = 1 - HAIR_AO_STRENGTH * (1 - clamp(a,0,1))` scales the response and
+//     deepens the dual-scattering path; `HAIR_AO_STRENGTH = 0` disables it.
 //   * display-referred soft shoulder keeps highlights below white clipping.
 //
 // The CPU mirror `hair_bsdf.rs` keeps the same constants and formulas; the GPU
@@ -44,13 +57,30 @@ const HAIR_SQRT_2PI: f32 = 2.5066283;
 // Cuticle optics.
 const HAIR_IOR: f32 = 1.55;
 const HAIR_F0: f32 = 0.0456;
+
+// >>> MATERIAL CONSTANTS (injected by the Rust composer; keep names stable)
 const HAIR_CUTICLE_TILT: f32 = -0.052; // rad, ~ -3 deg; scales toward the tip
 const HAIR_LONG_ROUGHNESS: f32 = 0.105; // rad
 const HAIR_AZ_ROUGHNESS: f32 = 0.20;
 const HAIR_ASPECT_RATIO: f32 = 0.84; // elliptical minor/major axis ratio
+const HAIR_CUTICLE_PATH_MM: f32 = 0.012; // cuticle absorption path (mm)
+const HAIR_GLINT_STRENGTH: f32 = 1.0; // scales elliptical caustic modulation
+const HAIR_AO_STRENGTH: f32 = 1.0; // 0 ignores vertex color.a exposure/AO
+const HAIR_R_GAIN: f32 = 2.2;
+const HAIR_TT_GAIN: f32 = 1.35;
+const HAIR_TRT_GAIN: f32 = 5.5;
+const HAIR_DIFFUSE_GAIN: f32 = 0.28;
+const HAIR_AMBIENT_GAIN: f32 = 0.70;
+const HAIR_MS_GAIN: f32 = 0.50;
+const HAIR_KEY_RADIANCE: vec3<f32> = vec3<f32>(2.50, 2.38, 2.22);
+const HAIR_DUAL_FORWARD: f32 = 0.82;
+const HAIR_DUAL_DENSITY: f32 = 0.75;
+const HAIR_DUAL_DEPTH: f32 = 6.0;
+const HAIR_SHOULDER_START: f32 = 0.42;
+const HAIR_SHOULDER_RANGE: f32 = 0.38;
+// <<< MATERIAL CONSTANTS
 
-// Internal path lengths through the pigmented fibre (mm).
-const HAIR_CUTICLE_PATH_MM: f32 = 0.012;
+// Internal path length through the pigmented fibre for TRT (mm).
 const HAIR_TRT_PATH_MM: f32 = 0.26;
 
 // Task-173 pigment contract (`HairParameters::pigment_rgb`).
@@ -63,26 +93,6 @@ const HAIR_REF_PHEOMELANIN: f32 = 0.2;
 // Normalised pigment fractions -> d'Eon melanin concentrations (mm^-1).
 const HAIR_EUMELANIN_CONC: f32 = 10.0;
 const HAIR_PHEOMELANIN_CONC: f32 = 5.0;
-
-// Lobe gains calibrated for the fixed key light (exposure calibration, not a
-// measured BCSDF normalisation).
-const HAIR_R_GAIN: f32 = 2.2;
-const HAIR_TT_GAIN: f32 = 1.35;
-const HAIR_TRT_GAIN: f32 = 5.5;
-const HAIR_DIFFUSE_GAIN: f32 = 0.28;
-const HAIR_AMBIENT_GAIN: f32 = 0.70;
-const HAIR_MS_GAIN: f32 = 0.50;
-const HAIR_KEY_RADIANCE: vec3<f32> = vec3<f32>(2.50, 2.38, 2.22);
-
-// Zinke dual-scattering multiple-scattering parameters.
-const HAIR_DUAL_FORWARD: f32 = 0.82;
-const HAIR_DUAL_DENSITY: f32 = 0.75;
-const HAIR_DUAL_DEPTH: f32 = 6.0;
-
-// Display soft shoulder: identity below START, smooth exponential roll-off to
-// START + RANGE, so highlights never flatten into pure white.
-const HAIR_SHOULDER_START: f32 = 0.42;
-const HAIR_SHOULDER_RANGE: f32 = 0.38;
 
 fn hair_unit(v: vec3<f32>) -> vec3<f32> {
     return v * inverseSqrt(max(dot(v, v), 1e-12));
@@ -225,7 +235,8 @@ fn hair_bsdf_eval(
     let l = hair_unit(light);
     let v = hair_unit(view);
     let tint = clamp(fibre_colour, vec3<f32>(0.0001), vec3<f32>(1.0));
-    let ao = clamp(exposure, 0.0, 1.0);
+    let ao_raw = clamp(exposure, 0.0, 1.0);
+    let ao = 1.0 - HAIR_AO_STRENGTH * (1.0 - ao_raw);
 
     // Longitudinal angles relative to the fibre's normal plane.
     let sin_theta_i = clamp(dot(t, l), -1.0, 0.9995);
@@ -274,7 +285,8 @@ fn hair_bsdf_eval(
         let h_perp = h_perp_raw / h_perp_len;
         phi_h = atan2(dot(b, h_perp), dot(n, h_perp));
     }
-    let glint = hair_eccentricity_glint(phi_h, aspect_ratio);
+    let glint_raw = hair_eccentricity_glint(phi_h, aspect_ratio);
+    let glint = 1.0 + (glint_raw - 1.0) * HAIR_GLINT_STRENGTH;
     let glint_r = mix(1.0, glint, 0.35);
 
     // Melanin absorption: invert the pigment contract, convert to d'Eon

@@ -1,4 +1,9 @@
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s
+# command: cargo test --locked -p voxy_demos --lib resident_groom_draw_matches_cpu_on_two_poses -- --ignored --nocapture
+# cwd: /Users/themoretheless/Documents/Sources/voxy
+# utc: 2026-12-16T19:41:57Z
+# git head: bb5d37e871193f2dc479a728138deba2c4b2bd71 (dirty=349)
+
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.20s
      Running unittests src/lib.rs (target/debug/deps/voxy_demos-8eaf842f7ca89936)
 
 running 1 test
@@ -6,13 +11,25 @@ BODY MODEL: 60866 vertices, 121728 triangles; actual surface skin: 636 vertices,
 HAIR: 469 Cosserat guides, 20 segments each; E=4 GPa, fiber diameter=80 um; animated triangle contacts + guide self-contact
 Facial render mouth opening: 340 seal triangles
 GROOM PIXELS adapter=AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
-GROOM PIXELS tick=1 vertices=2363760 occupied=59970 maximum_u8_error=5 differing_channels=34 bounds=Vec3(-0.13087325, 0.41061288, -0.13314833)..Vec3(0.1675583, 0.8334808, 0.16198109)
-GROOM PIXEL DIFFERENCE tick=1 x=233 y=145 CPU=[15, 10, 7, 255] GPU=[18, 13, 10, 255]
+GROOM PIXELS tick=1 vertices=2363760 occupied=59970 maximum_u8_error=6 differing_channels=186 differing_pixels=94 bounds=Vec3(-0.13087325, 0.41061288, -0.13314833)..Vec3(0.1675583, 0.8334808, 0.16198109)
+GROOM PIXEL DIFFERENCE tick=1 x=236 y=149 CPU=[27, 17, 12, 255] GPU=[23, 14, 9, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=229 y=150 CPU=[16, 8, 3, 255] GPU=[18, 8, 3, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=254 y=152 CPU=[58, 47, 38, 255] GPU=[56, 46, 37, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=257 y=152 CPU=[41, 32, 24, 255] GPU=[43, 34, 27, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=247 y=154 CPU=[34, 21, 14, 255] GPU=[37, 24, 16, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=250 y=155 CPU=[62, 50, 40, 255] GPU=[62, 49, 38, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=253 y=157 CPU=[39, 29, 22, 255] GPU=[42, 32, 24, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=249 y=160 CPU=[66, 54, 43, 255] GPU=[65, 52, 42, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=246 y=161 CPU=[60, 48, 39, 255] GPU=[64, 52, 42, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=239 y=162 CPU=[21, 12, 7, 255] GPU=[19, 11, 6, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=209 y=163 CPU=[61, 47, 36, 255] GPU=[65, 50, 38, 255]
 GROOM PIXEL DIFFERENCE tick=1 x=207 y=164 CPU=[71, 57, 45, 255] GPU=[74, 59, 46, 255]
-GROOM PIXEL DIFFERENCE tick=1 x=200 y=173 CPU=[55, 44, 35, 255] GPU=[53, 41, 33, 255]
-GROOM PIXEL DIFFERENCE tick=1 x=258 y=181 CPU=[41, 32, 25, 255] GPU=[46, 36, 28, 255]
-GROOM PIXELS tick=31 vertices=2363760 occupied=59195 maximum_u8_error=1 differing_channels=3 bounds=Vec3(-0.13087325, 0.3831366, -0.13314833)..Vec3(0.1675583, 0.80600446, 0.16198109)
+GROOM PIXEL DIFFERENCE tick=1 x=212 y=165 CPU=[51, 37, 27, 255] GPU=[51, 36, 25, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=261 y=166 CPU=[34, 26, 21, 255] GPU=[31, 23, 18, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=308 y=166 CPU=[18, 11, 8, 255] GPU=[16, 10, 7, 255]
+GROOM PIXEL DIFFERENCE tick=1 x=210 y=179 CPU=[61, 43, 31, 255] GPU=[55, 39, 27, 255]
+GROOM PIXELS tick=31 vertices=2363760 occupied=59195 maximum_u8_error=0 differing_channels=0 differing_pixels=0 bounds=Vec3(-0.13087325, 0.3831366, -0.13314833)..Vec3(0.1675583, 0.80600446, 0.16198109)
 test female_demo::resident_groom_render_tests::resident_groom_draw_matches_cpu_on_two_poses ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 432 filtered out; finished in 38.58s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 442 filtered out; finished in 42.72s
 

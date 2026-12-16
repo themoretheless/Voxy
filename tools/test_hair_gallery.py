@@ -25,13 +25,21 @@ def thumb(seed: int) -> bytes:
     return bytes((seed * 17 + index * 3) % 256 for index in range(32 * 18 * 3))
 
 
-def make_view(metrics_module, coverage=0.1, mean=0.1, clipped=0.0, bbox=None, pixels=5000, path="views/a-front.png"):
+def make_view(
+    metrics_module,
+    coverage=0.1,
+    mean=0.1,
+    clipped=0.0,
+    bbox=None,
+    pixels=5000,
+    path="views/a-front.png",
+    margin=2,
+):
     bbox = bbox or [2, 2, 10, 6]
     width_px = bbox[2] - bbox[0] + 1
     height_px = bbox[3] - bbox[1] + 1
-    file_path = Path(path)
     return {
-        "file": str(file_path),
+        "file": str(Path(path)) if path is not None else None,
         "blake3": "0" * 64,
         "coverage": coverage,
         "hair_pixels": pixels,
@@ -55,16 +63,18 @@ def make_view(metrics_module, coverage=0.1, mean=0.1, clipped=0.0, bbox=None, pi
             "height_px": height_px,
             "centroid_normalized": [0.4, 0.5],
             "density": 0.5,
-            "frame_margin_px": 2,
-            "touches_frame": False,
+            "frame_margin_px": margin,
+            "touches_frame": margin <= 1,
         },
     }
 
 
-def make_metrics(module, presets, width=16, height=9):
-    return {
-        "schema": 1,
+def make_metrics(module, presets, width=16, height=9, mode="rest", framing="fixed", **extra):
+    payload = {
+        "schema": 2,
         "tool": "hair_gallery",
+        "mode": mode,
+        "framing": framing,
         "width": width,
         "height": height,
         "layout": "split",
@@ -75,14 +85,16 @@ def make_metrics(module, presets, width=16, height=9):
         "views": ["front", "side", "back", "close-up"],
         "presets": presets,
     }
+    payload.update(extra)
+    return payload
 
 
-def make_preset(module, preset_id, style="sleek-long", title=None, views=None):
+def make_preset(module, preset_id, style="sleek-long", title=None, views=None, dynamics=None, cameras=None):
     views = views or {
         view: make_view(module, path=f"views/{preset_id}-{view}.png")
         for view in ("front", "side", "back", "close-up")
     }
-    return {
+    preset = {
         "id": preset_id,
         "title": title or preset_id,
         "description": f"{preset_id} description",
@@ -93,8 +105,12 @@ def make_preset(module, preset_id, style="sleek-long", title=None, views=None):
         "gray": 0.0,
         "preset_file_blake3": "1" * 64,
         "parameters_blake3": "2" * 64,
+        "cameras": cameras or {},
         "views": views,
     }
+    if dynamics is not None:
+        preset["dynamics"] = dynamics
+    return preset
 
 
 SCHEMA = [
@@ -103,7 +119,7 @@ SCHEMA = [
         "group": "Причёска",
         "label": "Тип",
         "kind": "enum",
-        "options": ["sleek-long", "bob"],
+        "options": ["sleek-long", "bob", "pixie"],
         "default": "sleek-long",
     },
     {
@@ -317,6 +333,13 @@ class OrchestratorHelperTests(unittest.TestCase):
         (self.root / "README.md").write_text("x", encoding="utf-8")
         self.assertEqual(self.module.discover_presets(self.root), ["a", "b", "c"])
         self.assertEqual(self.module.discover_presets(self.root, ["c", "a"]), ["a", "c"])
+        # Match the Rust binary's full-filename sort: '-' sorts before '.'.
+        for name in ("curly", "curly-fringe", "curly-waves"):
+            (self.root / f"{name}.json").write_text("{}", encoding="utf-8")
+        self.assertEqual(
+            self.module.discover_presets(self.root),
+            ["a", "b", "c", "curly-fringe", "curly-waves", "curly"],
+        )
         with self.assertRaises(ValueError):
             self.module.discover_presets(self.root, ["missing"])
         empty = self.root / "empty"
@@ -326,15 +349,25 @@ class OrchestratorHelperTests(unittest.TestCase):
 
     def test_parse_gallery_stdout_handles_spaces_in_adapter_name(self):
         lines = [
-            "HAIR GALLERY: adapter=Apple M27 Max backend=Metal target=1920x1080 samples=4 presets=18 views=front,side,back,close-up",
+            "HAIR GALLERY: adapter=Apple M27 Max backend=Metal target=1920x1080 samples=4 layout=sheet mode=both framing=auto presets=30 views=front,side,back,close-up",
             "CONTACT_SHEET file=/tmp/x/contact-sheet.png size=1920x5000 blake3=" + "a" * 64,
+            "DYNAMICS_CONTACT_SHEET file=/tmp/x/dynamics/contact-sheet.png size=1920x8000 blake3=" + "b" * 64,
+            "DYNAMICS id=sleek-long ticks=24 start_s=1.250 simulated_s=0.200 settle_ms=3500.4 avg_step_ms=145.85 admitted=true",
         ]
         info = self.module.parse_gallery_stdout(lines)
         self.assertEqual(info["adapter"], "Apple M27 Max")
         self.assertEqual(info["backend"], "Metal")
         self.assertEqual(info["samples"], "4")
+        self.assertEqual(info["mode"], "both")
+        self.assertEqual(info["framing"], "auto")
         self.assertEqual(info["contact_sheet_size"], "1920x5000")
         self.assertEqual(info["contact_sheet_blake3"], "a" * 64)
+        self.assertEqual(info["dynamics_contact_sheet_blake3"], "b" * 64)
+        timing = info["dynamics_timings"]["sleek-long"]
+        self.assertEqual(timing["ticks"], 24)
+        self.assertEqual(timing["start_s"], 1.25)
+        self.assertEqual(timing["settle_ms"], 3500.4)
+        self.assertTrue(timing["admitted"])
 
     def test_dig_helper(self):
         payload = {"views": {"front": {"luminance": {"mean": 0.25}}}}
@@ -482,6 +515,12 @@ class OrchestratorHelperTests(unittest.TestCase):
                 "max_clipped_fraction": self.module.MAX_CLIPPED_FRACTION,
                 "min_mean_luminance": self.module.MIN_MEAN_LUMINANCE,
                 "min_hair_coverage": self.module.MIN_HAIR_COVERAGE,
+                "min_framing_margin_px": self.module.MIN_FRAMING_MARGIN_PX,
+                "min_framing_height_fraction": self.module.MIN_FRAMING_HEIGHT_FRACTION,
+                "min_head_box_fill": self.module.MIN_HEAD_BOX_FILL,
+                "max_framing_height_fraction": self.module.MAX_FRAMING_HEIGHT_FRACTION,
+                "dynamics_ticks": 24,
+                "dynamics_dt": 1.0 / 120.0,
             },
         )
         failures = self.module.validate_evidence(metrics, recomputed, evidence, ids, thresholds)
@@ -500,12 +539,18 @@ class OrchestratorHelperTests(unittest.TestCase):
         source_hashes = provenance.get("source_sha256", {})
         for expected in (
             "crates/voxy_demos/src/hair_generator.rs",
+            "crates/voxy_demos/src/hair_generator_tied.rs",
             "crates/voxy_demos/src/hair_parameters.rs",
             "crates/voxy_demos/src/female_hair.rs",
+            "crates/voxy_demos/src/female_demo/hair_controls.rs",
             "crates/voxy_demos/src/hair_bsdf.wgsl",
             "crates/voxy_demos/src/female_hair_material.wgsl",
             "crates/voxy_app/examples/hair_gallery.rs",
+            "crates/voxy_app/examples/hair_gallery/metrics.rs",
+            "crates/voxy_app/examples/hair_gallery/framing.rs",
+            "crates/voxy_app/examples/hair_gallery/dynamics.rs",
             "tools/render_hair_gallery.py",
+            "tools/hair_gallery_compare.py",
         ):
             self.assertIn(expected, source_hashes)
             self.assertEqual(
@@ -525,7 +570,17 @@ class OrchestratorHelperTests(unittest.TestCase):
         readme = (evidence / "README.md").read_text(encoding="utf-8")
         for needle in (
             "Mask visibility caveat",
-            "head-to-hips",
+            "Auto-framing",
+            "union",
+            "head/shoulder box",
+            "weak fallback proxy",
+            "Thresholds sit just below",
+            "margins",
+            "rest and dynamics",
+            "prelit",
+            "MiB (",
+            "Dynamics and stability",
+            "Frames and motion deltas",
             "slow-tests",
             "Back views",
             "braided-crown",
@@ -535,12 +590,53 @@ class OrchestratorHelperTests(unittest.TestCase):
             self.assertIn(needle, readme)
         self.assertNotIn("head-to-waist", readme)
         self.assertIn("determinism", provenance)
+        self.assertEqual(metrics["mode"], "both")
+        self.assertEqual(metrics["framing"], "auto")
+        self.assertEqual(provenance["mode"], "both")
+        self.assertEqual(provenance["framing"], "auto")
+        dynamics_sheet = metrics.get("dynamics_contact_sheet")
+        self.assertTrue((evidence / dynamics_sheet).is_file())
+        timings = provenance["dynamics_timings"]
+        self.assertEqual(set(timings), set(ids))
+        for entry in timings.values():
+            self.assertEqual(entry["ticks"], 24)
+            self.assertTrue(entry["admitted"])
         details = provenance["determinism"]["details"]
         for item in details:
             self.assertIn("file", item)
         for preset in metrics["presets"]:
             for view in preset["views"].values():
                 self.assertTrue((evidence / view["file"]).is_file())
+            self.assertIsInstance(preset.get("dynamics"), dict)
+            self.assertTrue(preset["dynamics"]["admitted"])
+            self.assertFalse(preset["dynamics"]["stability"]["exploded"])
+            self.assertEqual(
+                preset["cameras"],
+                preset["dynamics"]["cameras"],
+                f"{preset['id']}: rest and dynamics must share cameras",
+            )
+        # Distinctness thresholds must equal the documented module defaults, with
+        # reported margins over the measured minimums.
+        for key, attr in (
+            ("min_all_pair_diff", "MIN_ALL_PAIR_DIFF"),
+            ("min_style_pair_diff", "MIN_STYLE_PAIR_DIFF"),
+            ("min_variant_pair_diff", "MIN_VARIANT_PAIR_DIFF"),
+        ):
+            self.assertEqual(summary["thresholds"][key], getattr(self.module, attr), key)
+        self.assertGreaterEqual(
+            summary["distinctness"]["min_all_pair"]["mean_abs_diff"]
+            - summary["thresholds"]["min_all_pair_diff"],
+            0.01,
+        )
+        self.assertGreaterEqual(
+            summary["distinctness"]["min_variant_pair"]["mean_abs_diff"]
+            - summary["thresholds"]["min_variant_pair_diff"],
+            0.02,
+        )
+        # Margins are also recorded explicitly in summary.json for auditability.
+        self.assertGreaterEqual(summary["threshold_margins"]["min_all_pair_diff"], 0.01)
+        self.assertGreaterEqual(summary["threshold_margins"]["min_style_pair_diff"], 0.01)
+        self.assertGreaterEqual(summary["threshold_margins"]["min_variant_pair_diff"], 0.02)
 
 
 def png_bytes(width, height, channels, rows, filter_types=None):
@@ -614,6 +710,290 @@ def filtered_png(width, height, channels, pixels, filter_types):
         + chunk(b"IDAT", zlib.compress(bytes(raw)))
         + chunk(b"IEND", b"")
     )
+
+
+class FramingDynamicsTests(unittest.TestCase):
+    def setUp(self):
+        self.module = load_module()
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tempdir.cleanup)
+        self.root = Path(self.tempdir.name)
+        self.thresholds = {
+            "min_all_pair_diff": 0.35,
+            "min_style_pair_diff": 0.35,
+            "min_variant_pair_diff": 0.8,
+            "max_clipped_fraction": 0.05,
+            "min_mean_luminance": 0.006,
+            "min_hair_coverage": 0.004,
+            "min_framing_margin_px": self.module.MIN_FRAMING_MARGIN_PX,
+            "min_framing_height_fraction": self.module.MIN_FRAMING_HEIGHT_FRACTION,
+            "max_framing_height_fraction": self.module.MAX_FRAMING_HEIGHT_FRACTION,
+            "dynamics_ticks": 24,
+            "dynamics_dt": 1.0 / 120.0,
+        }
+
+    def auto_cameras(self, front_distance=1.0, framing="auto"):
+        """Cameras that frame the 0.48 m head/shoulder box in the 160x90 test frame."""
+        target = [0.0, 0.67, 0.03]
+        return {
+            "front": {
+                "eye": [0.0, 0.67, target[2] + front_distance],
+                "target": target,
+                "vertical_fov_deg": 34.0,
+                "distance_m": front_distance,
+                "framing": framing,
+            },
+            "side": {
+                "eye": [front_distance, 0.67, 0.03],
+                "target": target,
+                "vertical_fov_deg": 34.0,
+                "distance_m": front_distance,
+                "framing": framing,
+            },
+            "back": {
+                "eye": [0.0, 0.67, target[2] - front_distance],
+                "target": target,
+                "vertical_fov_deg": 34.0,
+                "distance_m": front_distance,
+                "framing": framing,
+            },
+            "close-up": {
+                "eye": [0.14, 0.75, 0.66],
+                "target": [0.0, 0.71, 0.03],
+                "vertical_fov_deg": 32.0,
+                "distance_m": 0.79,
+                "framing": framing,
+            },
+        }
+
+    def auto_preset(
+        self, preset_id, style, bbox_front=None, margin=24, dynamics=True, cameras=None, **dynamics_extra
+    ):
+        width, height = 160, 90
+        views = {}
+        for view in ("front", "side", "back", "close-up"):
+            box = bbox_front if (view == "front" and bbox_front) else [25, 10, 135, 80]
+            views[view] = make_view(
+                self.module,
+                bbox=box,
+                margin=margin if view != "close-up" else 0,
+                path=f"views/{preset_id}-{view}.png",
+            )
+        cameras = cameras or self.auto_cameras()
+        static_views = {
+            view: make_view(self.module, bbox=[25, 10, 135, 80], margin=margin, path=None)
+            for view in ("front", "side", "back", "close-up")
+        }
+        for view in static_views:
+            static_views[view]["file"] = None
+        payload = make_preset(self.module, preset_id, style=style, views=views, cameras=cameras)
+        if dynamics:
+            stability = {
+                "admitted": True,
+                "error": None,
+                "finite": True,
+                "root_displacement_m": {"mean_m": 0.005, "max_m": 0.01},
+                "tip_displacement_m": {"mean_m": 0.02, "max_m": 0.05},
+                "node_displacement_m": {"mean_m": 0.01, "max_m": 0.05},
+                "guide_length_ratio_min": 0.999,
+                "guide_length_ratio_max": 1.001,
+                "max_radius_from_head_m": 0.5,
+                "min_y_m": 0.1,
+                "max_abs_x_m": 0.2,
+                "max_abs_z_m": 0.2,
+                "exploded": False,
+                "flags": [],
+                "notes": "",
+            }
+            stability.update(dynamics_extra)
+            payload["dynamics"] = {
+                "admitted": stability["admitted"],
+                "error": stability["error"],
+                "mesh_blake3": "3" * 64,
+                "cameras": json.loads(json.dumps(cameras)),
+                "stability": stability,
+                "views": static_views,
+            }
+        return payload, width, height
+
+    def build(self, presets, width, height, mode="both", framing="auto", **extra):
+        if mode == "both":
+            extra.setdefault("dynamics_contact_sheet", "dynamics/contact-sheet.png")
+        metrics = make_metrics(
+            self.module, presets, width=width, height=height, mode=mode, framing=framing, **extra
+        )
+        for preset in presets:
+            for view in preset["views"].values():
+                if view.get("file"):
+                    path = self.root / view["file"]
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(b"png")
+        (self.root / "dynamics").mkdir(parents=True, exist_ok=True)
+        (self.root / "dynamics" / "contact-sheet.png").write_bytes(b"png")
+        for preset_id, _style in ((p["id"], p["style"]) for p in presets):
+            (self.root / f"{preset_id}.json").write_text(
+                json.dumps({"style": _style, "length_m": 0.5}), encoding="utf-8"
+            )
+        thumbnails = {
+            preset["id"]: {
+                view: bytes([(index * 37 + index % 7) % 256] * 100)
+                for index, view in enumerate(("front", "side", "back", "close-up"))
+            }
+            for preset in presets
+        }
+        # Distinct thumbnails per preset for the distinctness checks.
+        for index, preset_id in enumerate(thumbnails):
+            thumbnails[preset_id] = {
+                view: bytes([(10 + index * 60) % 256] * 100)
+                for view in ("front", "side", "back", "close-up")
+            }
+        summary = self.module.build_summary(
+            metrics,
+            thumbnails,
+            self.root,
+            SCHEMA,
+            [preset["id"] for preset in presets],
+            ["front", "side", "back", "close-up"],
+        )
+        return metrics, summary
+
+    def test_auto_framing_accepts_good_margins_and_fill(self):
+        preset, width, height = self.auto_preset("a", "sleek-long")
+        other, _, _ = self.auto_preset("b", "bob", bbox_front=[35, 18, 125, 72], margin=30)
+        metrics, summary = self.build([preset, other], width, height)
+        self.assertEqual(
+            self.module.validate_evidence(
+                metrics, summary, self.root, ["a", "b"], self.thresholds
+            ),
+            [],
+        )
+
+    def test_auto_framing_rejects_bottom_clip_and_tiny_short_style(self):
+        clipped, width, height = self.auto_preset("a", "sleek-long", margin=4)
+        tiny, _, _ = self.auto_preset("b", "pixie", bbox_front=[70, 40, 90, 48], margin=24)
+        metrics, summary = self.build([tiny, clipped], width, height)
+        failures = self.module.validate_evidence(
+            metrics, summary, self.root, ["b", "a"], self.thresholds
+        )
+        self.assertTrue(
+            any("a/rest/front: auto-framing margin 4px" in failure for failure in failures),
+            failures,
+        )
+        self.assertTrue(
+            any("b/rest/front: auto-framing too small" in failure for failure in failures),
+            failures,
+        )
+        self.assertFalse(any("b/rest/front: auto-framing margin" in failure for failure in failures))
+
+    def test_close_up_is_exempt_from_framing_margin_checks(self):
+        preset, width, height = self.auto_preset("a", "sleek-long", margin=24)
+        other, _, _ = self.auto_preset("b", "bob", margin=24)
+        preset["views"]["close-up"]["silhouette"]["frame_margin_px"] = 0
+        preset["dynamics"]["views"]["close-up"]["silhouette"]["frame_margin_px"] = 0
+        metrics, summary = self.build([preset, other], width, height)
+        failures = self.module.validate_evidence(
+            metrics, summary, self.root, ["a", "b"], self.thresholds
+        )
+        self.assertEqual(failures, [])
+
+    def test_fixed_framing_skips_auto_margin_checks(self):
+        preset, width, height = self.auto_preset("a", "sleek-long", margin=2)
+        other, _, _ = self.auto_preset("b", "bob", margin=2)
+        metrics, summary = self.build([preset, other], width, height, framing="fixed")
+        failures = self.module.validate_evidence(
+            metrics, summary, self.root, ["a", "b"], self.thresholds
+        )
+        self.assertEqual(failures, [])
+
+    def test_dynamics_validation_rejects_failures(self):
+        good, width, height = self.auto_preset("a", "sleek-long")
+        bad, _, _ = self.auto_preset(
+            "b",
+            "bob",
+            admitted=False,
+            error="solver rejected",
+            exploded=True,
+            flags=["root_drift", "guide_stretch"],
+        )
+        metrics, summary = self.build([good, bad], width, height, framing="fixed")
+        failures = self.module.validate_evidence(
+            metrics, summary, self.root, ["a", "b"], self.thresholds
+        )
+        joined = "\n".join(failures)
+        self.assertIn("b: dynamics not admitted", joined)
+        self.assertIn("b: dynamics stability flags", joined)
+        self.assertIn("b: dynamics fatal flag root_drift", joined)
+        self.assertIn("b: dynamics fatal flag guide_stretch", joined)
+
+    def test_missing_dynamics_contact_sheet_is_rejected(self):
+        preset, width, height = self.auto_preset("a", "sleek-long")
+        other, _, _ = self.auto_preset("b", "bob")
+        metrics, summary = self.build([preset, other], width, height, framing="fixed")
+        (self.root / "dynamics" / "contact-sheet.png").unlink()
+        failures = self.module.validate_evidence(
+            metrics, summary, self.root, ["a", "b"], self.thresholds
+        )
+        self.assertTrue(any("missing dynamics contact sheet" in failure for failure in failures))
+
+    def test_summary_includes_motion_and_coverage_deltas(self):
+        preset, width, height = self.auto_preset("a", "sleek-long")
+        other, _, _ = self.auto_preset("b", "bob")
+        metrics, summary = self.build([preset, other], width, height, framing="fixed")
+        entry = summary["presets"][0]
+        self.assertIn("dynamics", entry)
+        self.assertIn("coverage_delta", entry["dynamics"])
+        self.assertIn("luminance_delta", entry["dynamics"])
+        self.assertIn("front", entry["dynamics"]["coverage_delta"])
+        self.assertEqual(entry["dynamics"]["stability"]["root_displacement_m"]["mean_m"], 0.005)
+        self.assertNotIn("settle_ms", json.dumps(summary))
+
+
+    def test_rest_and_dynamics_cameras_must_match(self):
+        preset, width, height = self.auto_preset("a", "sleek-long")
+        other, _, _ = self.auto_preset("b", "bob")
+        preset["dynamics"]["cameras"]["front"]["eye"][2] += 0.25
+        metrics, summary = self.build([preset, other], width, height)
+        failures = self.module.validate_evidence(
+            metrics, summary, self.root, ["a", "b"], self.thresholds
+        )
+        self.assertTrue(
+            any("rest and dynamics cameras differ for ['front']" in failure for failure in failures),
+            failures,
+        )
+
+    def test_head_box_fill_and_frame_bounds_are_validated(self):
+        small, width, height = self.auto_preset(
+            "a", "sleek-long", cameras=self.auto_cameras(front_distance=3.0)
+        )
+        other, _, _ = self.auto_preset("b", "bob")
+        metrics, summary = self.build([small, other], width, height)
+        failures = self.module.validate_evidence(
+            metrics, summary, self.root, ["a", "b"], self.thresholds
+        )
+        self.assertTrue(
+            any("a/rest/front: head/shoulder box fill" in failure for failure in failures),
+            failures,
+        )
+        near, _, _ = self.auto_preset(
+            "c", "bob", cameras=self.auto_cameras(front_distance=0.55)
+        )
+        metrics, summary = self.build([near, other], width, height)
+        # Preset order in metrics must match expected ids.
+        failures = self.module.validate_evidence(
+            metrics, summary, self.root, ["c", "b"], self.thresholds
+        )
+        self.assertTrue(
+            any("c/rest/front: head/shoulder box outside frame" in failure for failure in failures),
+            failures,
+        )
+
+    def test_parse_args_defaults_match_threshold_constants(self):
+        args = self.module.parse_args([])
+        self.assertEqual(args.min_all_pair_diff, self.module.MIN_ALL_PAIR_DIFF)
+        self.assertEqual(args.min_style_pair_diff, self.module.MIN_STYLE_PAIR_DIFF)
+        self.assertEqual(args.min_variant_pair_diff, self.module.MIN_VARIANT_PAIR_DIFF)
+        self.assertEqual(args.dynamics_ticks, self.module.DEFAULT_DYNAMICS_TICKS)
+        self.assertEqual(args.dynamics_dt, self.module.DEFAULT_DYNAMICS_DT)
 
 
 class PngDeterminismTests(unittest.TestCase):

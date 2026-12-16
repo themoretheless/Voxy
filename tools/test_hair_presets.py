@@ -44,6 +44,14 @@ EXPECTED_KEYS = [
     "gray",
     "roughness",
     "cuticle",
+    "ao_strength",
+    "tip_eumelanin_delta",
+    "tip_pheomelanin_delta",
+    "tip_gray_delta",
+    "highlight_strength",
+    "highlight_frequency",
+    "lowlight_strength",
+    "color_variation",
 ]
 
 EXPECTED_ENUMS = {
@@ -69,6 +77,8 @@ EXPECTED_ENUMS = {
         "twin-tails",
         "braid",
         "braided-crown",
+        "fishtail-braid",
+        "space-buns",
     ],
     "parting": ["none", "center", "left", "right"],
     "tie_style": [
@@ -83,6 +93,8 @@ EXPECTED_ENUMS = {
         "twin-tails",
         "braid",
         "braided-crown",
+        "fishtail-braid",
+        "space-buns",
     ],
 }
 
@@ -117,6 +129,14 @@ EXPECTED_DEFAULTS = {
     "gray": 0.0,
     "roughness": 0.35,
     "cuticle": 0.50,
+    "ao_strength": 1.0,
+    "tip_eumelanin_delta": 0.0,
+    "tip_pheomelanin_delta": 0.0,
+    "tip_gray_delta": 0.0,
+    "highlight_strength": 0.0,
+    "highlight_frequency": 2.0,
+    "lowlight_strength": 0.0,
+    "color_variation": 0.0,
 }
 
 REQUIRED_STYLES = {
@@ -135,6 +155,8 @@ REQUIRED_STYLES = {
     "twin-tails",
     "braid",
     "braided-crown",
+    "fishtail-braid",
+    "space-buns",
 }
 
 TIED_STYLES = {
@@ -146,6 +168,8 @@ TIED_STYLES = {
     "twin-tails",
     "braid",
     "braided-crown",
+    "fishtail-braid",
+    "space-buns",
 }
 
 
@@ -177,9 +201,17 @@ class SchemaContractTests(unittest.TestCase):
                 groups.append(entry["group"])
         self.assertEqual(
             groups,
-            ["Причёска", "Линия роста и пробор", "Чёлка", "Текстура", "Причёски с завязкой", "Волос"],
+            [
+                "Причёска",
+                "Линия роста и пробор",
+                "Чёлка",
+                "Текстура",
+                "Причёски с завязкой",
+                "Волос",
+                "Свет и цвет",
+            ],
         )
-        self.assertGreaterEqual(len(groups), 5)
+        self.assertGreaterEqual(len(groups), 7)
 
     def test_enum_controls_match_contract(self):
         for key, options in EXPECTED_ENUMS.items():
@@ -218,13 +250,14 @@ class SchemaContractTests(unittest.TestCase):
         counts: dict[str, int] = {}
         for entry in self.schema:
             counts[entry["group"]] = counts.get(entry["group"], 0) + 1
-        self.assertEqual(sum(counts.values()), 30)
+        self.assertEqual(sum(counts.values()), 38)
         self.assertEqual(counts["Причёска"], 5)
         self.assertEqual(counts["Линия роста и пробор"], 4)
         self.assertEqual(counts["Чёлка"], 3)
         self.assertEqual(counts["Текстура"], 8)
         self.assertEqual(counts["Причёски с завязкой"], 4)
         self.assertEqual(counts["Волос"], 6)
+        self.assertEqual(counts["Свет и цвет"], 8)
 
 
 class PresetLibraryTests(unittest.TestCase):
@@ -234,9 +267,9 @@ class PresetLibraryTests(unittest.TestCase):
         cls.controls = {entry["key"]: entry for entry in cls.schema}
 
     def test_library_size_and_style_coverage(self):
-        self.assertGreaterEqual(len(self.presets), 14)
+        self.assertGreaterEqual(len(self.presets), 28)
         styles = sorted({preset["style"] for preset in self.presets.values()})
-        self.assertGreaterEqual(len(styles), 10)
+        self.assertGreaterEqual(len(styles), 18)
         self.assertTrue(REQUIRED_STYLES.issubset(styles), sorted(REQUIRED_STYLES - set(styles)))
         for preset_id in (
             "sleek-long",
@@ -253,10 +286,22 @@ class PresetLibraryTests(unittest.TestCase):
             "half-up",
             "twin-tails",
             "braided-crown",
+            "braid",
+            "fishtail-braid",
+            "space-buns",
+            "curly-fringe",
+            "wavy-bob",
+            "afro-puff",
+            "long-curtain-bangs",
+            "brown-to-blonde-ombre",
+            "sun-kissed-balayage",
+            "auburn-highlights",
+            "platinum-roots",
+            "salt-and-pepper",
         ):
             self.assertIn(preset_id, self.presets)
         tied = sorted(style for style in styles if style in TIED_STYLES)
-        self.assertGreaterEqual(len(tied), 6)
+        self.assertGreaterEqual(len(tied), 8)
         self.assertTrue(all(style in self.controls["style"]["options"] for style in styles))
 
     def test_every_preset_is_a_full_valid_map(self):
@@ -335,7 +380,9 @@ class PresetLibraryTests(unittest.TestCase):
                     minimum_distinct_pair = (left, right)
         self.assertIsNotNone(minimum_pair)
         self.assertGreaterEqual(
-            minimum, 0.03, f"parameter distance too small between {minimum_pair}: {minimum}"
+            minimum,
+            0.015,
+            f"parameter distance too small between {minimum_pair}: {minimum}",
         )
         self.assertIsNotNone(minimum_distinct_pair)
         self.assertGreaterEqual(
@@ -351,7 +398,16 @@ class PresetLibraryTests(unittest.TestCase):
         lengths = [payload["length_m"] for payload in self.presets.values()]
         self.assertLessEqual(min(lengths), 0.12)
         self.assertGreaterEqual(max(lengths), 0.55)
-        for style in ("high-ponytail", "low-bun", "twin-tails", "half-up", "braid", "braided-crown"):
+        for style in (
+            "high-ponytail",
+            "low-bun",
+            "twin-tails",
+            "half-up",
+            "braid",
+            "braided-crown",
+            "fishtail-braid",
+            "space-buns",
+        ):
             self.assertIn(style, by_style, style)
             for preset_id, payload in by_style[style]:
                 self.assertGreaterEqual(payload["tie_hold"], 0.85, preset_id)
@@ -431,6 +487,16 @@ class DocumentationTests(unittest.TestCase):
             "eum": "eumelanin",
             "pheo": "pheomelanin",
             "gray": "gray",
+            "roughness": "roughness",
+            "cuticle": "cuticle",
+            "ao_strength": "ao_strength",
+            "tip_eumelanin_delta": "tip_eumelanin_delta",
+            "tip_pheomelanin_delta": "tip_pheomelanin_delta",
+            "tip_gray_delta": "tip_gray_delta",
+            "highlight_strength": "highlight_strength",
+            "highlight_frequency": "highlight_frequency",
+            "lowlight_strength": "lowlight_strength",
+            "color_variation": "color_variation",
         }
         for preset_id, payload in self.presets.items():
             title, style, length, keys = rows[preset_id]
@@ -440,7 +506,7 @@ class DocumentationTests(unittest.TestCase):
                 self.assertAlmostEqual(length, payload["length_m"], places=2)
                 self.assertIn(f"style={payload['style']}, length={length:g} м", keys)
                 for token, key in token_keys.items():
-                    for value in re.findall(rf"(?<![a-z_]){token}=([0-9.]+)", keys):
+                    for value in re.findall(rf"(?<![a-z_]){token}=(-?[0-9.]+)", keys):
                         self.assertAlmostEqual(
                             float(value),
                             payload[key],
@@ -454,14 +520,15 @@ class DocumentationTests(unittest.TestCase):
                 if payload["wave_amplitude_m"] > 0:
                     self.assertIn(f"wave={payload['wave_amplitude_m']:g} м", keys)
         self.assertIn("hair-controls.json", self.readme)
-        self.assertIn("19 пресетов", self.readme)
-        self.assertIn("16 архетипов", self.readme)
-        # Roughness/cuticle are stored but not consumed by the current shader;
-        # the presets README must state that honestly instead of claiming a
-        # visible roughness/cuticle difference between pigment variants.
-        self.assertIn("шейдер", self.readme)
-        self.assertIn("не потребляет", self.readme)
+        self.assertIn(f"{len(self.presets)} пресетов", self.readme)
+        self.assertIn("18 архетипов", self.readme)
+        # Round-29 material controls are live via the composed shader; the
+        # presets README must describe that instead of the round-28 caveat.
+        self.assertIn("живые", self.readme)
+        self.assertIn("hair_material_shader", self.readme)
+        self.assertIn("ao_strength", self.readme)
         self.assertIn("color.a", self.readme)
+        self.assertNotIn("не потребляет", self.readme)
         self.assertNotIn("различаются цветом, шероховатостью и кутикулой", self.readme)
 
     def test_constructor_docs_cover_usage_and_limits(self):

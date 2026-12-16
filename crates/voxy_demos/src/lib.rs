@@ -102,7 +102,16 @@ pub mod wet_fem_preview;
 pub mod xray_demo;
 pub use face_preview::FacePreview;
 
+pub use hair_bsdf::{
+    HairMaterial, hair_bsdf_shader_with_material, hair_bsdf_shader_with_params,
+    hair_material_shader, hair_material_shader_with_params, hair_material_tangent_shader,
+    hair_material_tangent_shader_with_params,
+};
+
 /// Shared physically based hair-fibre BSDF prepended to both hair materials.
+/// This is the default-material template; hosts with non-default
+/// `HairSurfaceMaterial` controls compose a shader through
+/// [`hair_material_shader`] / [`hair_material_tangent_shader`].
 pub const HAIR_BSDF_SHADER: &str = include_str!("hair_bsdf.wgsl");
 /// WGSL for the geometric-tangent hair material drawn by the shell and examples.
 pub const FEMALE_HAIR_MATERIAL_SHADER: &str = concat!(

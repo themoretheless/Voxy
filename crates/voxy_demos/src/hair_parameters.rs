@@ -12,6 +12,13 @@
 //! * **fibre material** (`strand_thickness_mm`, `eumelanin`, `pheomelanin`, `gray`,
 //!   `roughness`, `cuticle`): changes render colour/radius and the material profile;
 //!   guide curves and solver state are untouched.
+//! * **light and colour** (`ao_strength`, `tip_*_delta`, `highlight_strength`,
+//!   `highlight_frequency`, `lowlight_strength`, `color_variation`): bakes
+//!   root→tip pigment gradients, highlight/lowlight ribbons, per-clump/fibre
+//!   variation into `color.rgb` and exposure/AO into `color.a`; guide curves and
+//!   solver state are untouched. All-zero new controls keep the historical RGB
+//!   stream exactly; `ao_strength` defaults to `1.0`, so the default groom gains
+//!   varied `color.a` while its geometry/solver/RGB stay bit-identical.
 //!
 //! # Render vertex encoding contract
 //!
@@ -22,13 +29,20 @@
 //! * `uv.x = -7.0`: hair-material marker used by the renderer and `partition_hair`.
 //! * `uv.y = t`: normalised arc position along the guide, `0` at the follicle to `1`
 //!   at the tip (constant across the four sides of one section ring).
-//! * `color.rgb`: linear-light fibre colour derived from the pigment controls.
-//!   Default pigment reproduces the canonical brown `(0.055, 0.022, 0.009) * shade`
-//!   with `shade = 0.8 + ((guide + fibre) % 7) * 0.04`; non-default pigment uses
-//!   [`pigment_rgb`] times the same guide shade and a deterministic per-fibre
-//!   brightness variation in `0.90..=1.10` (see [`hair_fibre_shade`]).
-//! * `color.a`: fibre exposure / ambient-occlusion factor, `1.0` by default. The
-//!   generator emits `1.0`; the shader may multiply its own depth/AO term by it.
+//! * `color.rgb`: linear-light fibre colour from [`hair_fibre_color`]: root→tip
+//!   pigment gradient (`smoothstep(t)` toward `eumelanin + tip_eumelanin_delta`,
+//!   etc.), per-clump/fibre variation, highlight/lowlight ribbons, then
+//!   [`pigment_rgb`] × guide shade × per-fibre variation. At default controls it is
+//!   exactly the canonical `(0.055, 0.022, 0.009) * shade` with
+//!   `shade = 0.8 + ((guide + fibre) % 7) * 0.04`.
+//! * `color.a`: fibre exposure/AO from [`hair_fibre_exposure`] in `[0.15, 1.0]`.
+//!   Deterministic: root darkening near the scalp, lower exposure on back and
+//!   low/under layers and on inner follower fibres, ~`1.0` on outer/flyaway fibres;
+//!   `ao_strength` scales the effect (`0` ⇒ all `1.0`). The hair BSDF multiplies
+//!   the shaded response by this channel (`HAIR_AO_STRENGTH = 1.0` composer
+//!   default applies the vertex alpha directly). The resident GPU-scatter path
+//!   (`FiberSurfaceInput`/`fiber_surface.wgsl`) still writes `1.0`; AO and the new
+//!   colour effects apply to the CPU `append`/`append_with_normals`/LOD stream.
 //! * tangent stream (`append_with_normals` / `FiberSurfaceFrame`): the guide
 //!   material frame supplies the fibre direction (`w_blue`/`z` axis); the radial
 //!   section normals are `±u`, `±v`. The shader receives the director through the
@@ -38,10 +52,8 @@
 //! packed into `SceneVertex`; `strand_thickness_mm` scales physical rod radius,
 //! mass and contact radius as well as the render fibre radius (also when only
 //! material controls change on the canonical geometry), while `roughness` and
-//! `cuticle` are exposed through [`HairSurfaceMaterial`] for future shader
-//! wiring — the current shaders use fixed base constants and do not consume
-//! them, so those two sliders have no visible effect today. `color.a` is emitted
-//! as `1.0` in every produced stream (exposure/AO is a wiring-only channel).
+//! `cuticle` are exposed through [`HairSurfaceMaterial`] and consumed by the
+//! composed hair BSDF material (`hair_bsdf::hair_material_shader`).
 use crate::DemoError;
 
 /// Linear-light colour of the canonical brown groom at the default pigment.
@@ -115,10 +127,14 @@ pub enum Hairstyle {
     Braid,
     /// Braid wrapped around the head like a crown.
     BraidedCrown,
+    /// Two-strand fishtail/herringbone braid.
+    FishtailBraid,
+    /// Two buns high on the sides of the head.
+    SpaceBuns,
 }
 impl Hairstyle {
     /// Every style in schema order.
-    pub const ALL: [Self; 21] = [
+    pub const ALL: [Self; 23] = [
         Self::ShortLayered,
         Self::Straight,
         Self::SleekLong,
@@ -140,6 +156,8 @@ impl Hairstyle {
         Self::TwinTails,
         Self::Braid,
         Self::BraidedCrown,
+        Self::FishtailBraid,
+        Self::SpaceBuns,
     ];
     /// Stable JSON/schema name.
     pub fn as_str(self) -> &'static str {
@@ -165,6 +183,8 @@ impl Hairstyle {
             Self::TwinTails => "twin-tails",
             Self::Braid => "braid",
             Self::BraidedCrown => "braided-crown",
+            Self::FishtailBraid => "fishtail-braid",
+            Self::SpaceBuns => "space-buns",
         }
     }
     /// Parses a stable name.
@@ -186,6 +206,8 @@ impl Hairstyle {
             Self::TwinTails => TieStyle::TwinTails,
             Self::Braid => TieStyle::Braid,
             Self::BraidedCrown => TieStyle::BraidedCrown,
+            Self::FishtailBraid => TieStyle::FishtailBraid,
+            Self::SpaceBuns => TieStyle::SpaceBuns,
             _ => TieStyle::None,
         }
     }
@@ -220,10 +242,14 @@ pub enum TieStyle {
     Braid,
     /// Braid wrapped around the head.
     BraidedCrown,
+    /// Two-strand fishtail/herringbone braid.
+    FishtailBraid,
+    /// Two buns on the upper sides of the head.
+    SpaceBuns,
 }
 impl TieStyle {
     /// Every tie style in schema order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::Auto,
         Self::None,
         Self::Ponytail,
@@ -235,6 +261,8 @@ impl TieStyle {
         Self::TwinTails,
         Self::Braid,
         Self::BraidedCrown,
+        Self::FishtailBraid,
+        Self::SpaceBuns,
     ];
     /// Stable JSON/schema name.
     pub fn as_str(self) -> &'static str {
@@ -250,6 +278,8 @@ impl TieStyle {
             Self::TwinTails => "twin-tails",
             Self::Braid => "braid",
             Self::BraidedCrown => "braided-crown",
+            Self::FishtailBraid => "fishtail-braid",
+            Self::SpaceBuns => "space-buns",
         }
     }
     /// Parses a stable name.
@@ -387,6 +417,8 @@ const STYLE_OPTIONS: &[&str] = &[
     "twin-tails",
     "braid",
     "braided-crown",
+    "fishtail-braid",
+    "space-buns",
 ];
 const PARTING_OPTIONS: &[&str] = &["none", "center", "left", "right"];
 const TIE_OPTIONS: &[&str] = &[
@@ -401,6 +433,8 @@ const TIE_OPTIONS: &[&str] = &[
     "twin-tails",
     "braid",
     "braided-crown",
+    "fishtail-braid",
+    "space-buns",
 ];
 
 const CONTROLS: &[Control] = &[
@@ -664,6 +698,86 @@ const CONTROLS: &[Control] = &[
         "",
     ),
     number("cuticle", "Волос", "Кутикула", 0.50, 0.0, 1.0, 0.05, ""),
+    number(
+        "ao_strength",
+        "Свет и цвет",
+        "Затенение корней и нижних слоёв (AO)",
+        1.0,
+        0.0,
+        1.0,
+        0.05,
+        "",
+    ),
+    number(
+        "tip_eumelanin_delta",
+        "Свет и цвет",
+        "Сдвиг эумеланина к кончикам",
+        0.0,
+        -0.80,
+        0.80,
+        0.02,
+        "",
+    ),
+    number(
+        "tip_pheomelanin_delta",
+        "Свет и цвет",
+        "Сдвиг феомеланина к кончикам",
+        0.0,
+        -0.80,
+        0.80,
+        0.02,
+        "",
+    ),
+    number(
+        "tip_gray_delta",
+        "Свет и цвет",
+        "Сдвиг седины к кончикам",
+        0.0,
+        -1.0,
+        1.0,
+        0.02,
+        "",
+    ),
+    number(
+        "highlight_strength",
+        "Свет и цвет",
+        "Блики (highlight)",
+        0.0,
+        0.0,
+        1.0,
+        0.05,
+        "",
+    ),
+    number(
+        "highlight_frequency",
+        "Свет и цвет",
+        "Частота бликов",
+        2.0,
+        0.0,
+        12.0,
+        0.5,
+        "cycles",
+    ),
+    number(
+        "lowlight_strength",
+        "Свет и цвет",
+        "Тёмные пряди (lowlight)",
+        0.0,
+        0.0,
+        1.0,
+        0.05,
+        "",
+    ),
+    number(
+        "color_variation",
+        "Свет и цвет",
+        "Разброс цвета прядей",
+        0.0,
+        0.0,
+        1.0,
+        0.05,
+        "",
+    ),
 ];
 
 fn all_controls() -> impl Iterator<Item = &'static Control> {
@@ -750,6 +864,23 @@ pub struct HairParameters {
     pub roughness: f32,
     /// Cuticle tilt/scale strength in `0..=1`.
     pub cuticle: f32,
+    /// Strength of the baked per-fibre exposure/AO channel (`0` disables, all
+    /// `color.a = 1.0`).
+    pub ao_strength: f32,
+    /// Eumelanin shift from root to tip (negative lightens the tips).
+    pub tip_eumelanin_delta: f32,
+    /// Pheomelanin shift from root to tip.
+    pub tip_pheomelanin_delta: f32,
+    /// Grey-fraction shift from root to tip.
+    pub tip_gray_delta: f32,
+    /// Sun-kissed highlight ribbon strength in `0..=1`.
+    pub highlight_strength: f32,
+    /// Highlight ribbon cycles per guide length.
+    pub highlight_frequency: f32,
+    /// Dark lowlight ribbon strength in `0..=1`.
+    pub lowlight_strength: f32,
+    /// Per-clump/per-fibre pigment and shade variation in `0..=1`.
+    pub color_variation: f32,
 }
 
 impl Default for HairParameters {
@@ -785,6 +916,14 @@ impl Default for HairParameters {
             gray: DEFAULT_GRAY,
             roughness: 0.35,
             cuticle: 0.50,
+            ao_strength: 1.0,
+            tip_eumelanin_delta: 0.0,
+            tip_pheomelanin_delta: 0.0,
+            tip_gray_delta: 0.0,
+            highlight_strength: 0.0,
+            highlight_frequency: 2.0,
+            lowlight_strength: 0.0,
+            color_variation: 0.0,
         }
     }
 }
@@ -820,6 +959,14 @@ impl HairParameters {
             "gray" => self.gray,
             "roughness" => self.roughness,
             "cuticle" => self.cuticle,
+            "ao_strength" => self.ao_strength,
+            "tip_eumelanin_delta" => self.tip_eumelanin_delta,
+            "tip_pheomelanin_delta" => self.tip_pheomelanin_delta,
+            "tip_gray_delta" => self.tip_gray_delta,
+            "highlight_strength" => self.highlight_strength,
+            "highlight_frequency" => self.highlight_frequency,
+            "lowlight_strength" => self.lowlight_strength,
+            "color_variation" => self.color_variation,
             _ => return None,
         })
     }
@@ -861,6 +1008,14 @@ impl HairParameters {
             "gray" => self.gray = value,
             "roughness" => self.roughness = value,
             "cuticle" => self.cuticle = value,
+            "ao_strength" => self.ao_strength = value,
+            "tip_eumelanin_delta" => self.tip_eumelanin_delta = value,
+            "tip_pheomelanin_delta" => self.tip_pheomelanin_delta = value,
+            "tip_gray_delta" => self.tip_gray_delta = value,
+            "highlight_strength" => self.highlight_strength = value,
+            "highlight_frequency" => self.highlight_frequency = value,
+            "lowlight_strength" => self.lowlight_strength = value,
+            "color_variation" => self.color_variation = value,
             _ => return false,
         }
         true
@@ -1063,9 +1218,12 @@ impl HairParameters {
     pub fn linear_fibre_color(&self) -> [f32; 3] {
         pigment_rgb(self.eumelanin, self.pheomelanin, self.gray)
     }
-    /// Material profile forwarded to shader/material consumers. `roughness` and
-    /// `cuticle` are carried here for future material wiring; the current hair
-    /// shaders use fixed base constants and do not read them yet.
+    /// Material profile forwarded to the composed hair material
+    /// (`hair_bsdf::hair_material_shader` / `hair_material_tangent_shader`,
+    /// which inject `roughness` and `cuticle` into the WGSL material constants).
+    /// Per-fibre exposure/AO is baked into vertex `color.a`, not carried here;
+    /// `strand_radius_m` is the render fibre radius derived from
+    /// `strand_thickness_mm`.
     pub fn surface_material(&self) -> HairSurfaceMaterial {
         HairSurfaceMaterial {
             roughness: self.roughness,
@@ -1105,12 +1263,13 @@ pub fn pigment_rgb(eumelanin: f32, pheomelanin: f32, gray: f32) -> [f32; 3] {
     })
 }
 
-/// Deterministic per-fibre brightness variation for non-default pigment.
-/// Returns `1.0` at the default pigment so the canonical constant is preserved.
+/// Deterministic per-fibre brightness variation for non-default pigment or active
+/// colour effects. Returns `1.0` at the default pigment with no colour effects so
+/// the canonical constant is preserved exactly.
 #[must_use]
 pub fn hair_fibre_shade(parameters: &HairParameters, guide: usize, fibre: usize) -> f32 {
     let shade = 0.8 + ((guide + fibre) % 7) as f32 * 0.04;
-    if parameters.pigment_is_default() {
+    if parameters.pigment_is_default() && !has_colour_effects(parameters) {
         shade
     } else {
         let hash = fibre_hash(guide, fibre);
@@ -1130,12 +1289,151 @@ fn fibre_hash(guide: usize, fibre: usize) -> f32 {
     (x >> 8) as f32 / (1u32 << 24) as f32
 }
 
-/// Colour (linear RGB) and exposure/AO alpha for one rendered fibre.
+/// Hash over `(guide, slot, stream)` used for clump/fibre colour effects.
+fn colour_hash(guide: usize, slot: usize, stream: u32) -> f32 {
+    let mut x = (guide as u32)
+        .wrapping_mul(0x9e37_79b9)
+        .wrapping_add((slot as u32).wrapping_mul(0x85eb_ca6b))
+        .wrapping_add(stream.wrapping_mul(0xc2b2_ae35));
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x2c1b_3c6d);
+    x ^= x >> 12;
+    x = x.wrapping_mul(0x297a_2d39);
+    x ^= x >> 15;
+    (x >> 8) as f32 / (1u32 << 24) as f32
+}
+
+fn smooth01(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+fn clump_count(parameters: &HairParameters) -> usize {
+    (2.0 + ((1.0 - parameters.clump_size.clamp(0.0, 1.0)) * 10.0).round()) as usize
+}
+
+/// True when any gradient/highlight/lowlight/variation control is non-default.
+fn has_colour_effects(parameters: &HairParameters) -> bool {
+    parameters.tip_eumelanin_delta != 0.0
+        || parameters.tip_pheomelanin_delta != 0.0
+        || parameters.tip_gray_delta != 0.0
+        || parameters.highlight_strength != 0.0
+        || parameters.lowlight_strength != 0.0
+        || parameters.color_variation != 0.0
+}
+
+/// Deterministic pigment `(eumelanin, pheomelanin, gray)` for one fibre at arc
+/// position `t` (`0` root, `1` tip), including root→tip gradient, per-clump and
+/// per-fibre variation, highlight ribboning and lowlights. All components are
+/// clamped to `0..=1` so the BSDF inversion always receives valid pigment.
 #[must_use]
-pub fn hair_fibre_color(parameters: &HairParameters, guide: usize, fibre: usize) -> [f32; 4] {
+pub fn hair_fibre_pigment(
+    parameters: &HairParameters,
+    guide: usize,
+    fibre: usize,
+    t: f32,
+) -> [f32; 3] {
+    let ease = smooth01(t);
+    let mut e = parameters.eumelanin + parameters.tip_eumelanin_delta * ease;
+    let mut p = parameters.pheomelanin + parameters.tip_pheomelanin_delta * ease;
+    let mut g = parameters.gray + parameters.tip_gray_delta * ease;
+    let clump = fibre % clump_count(parameters);
+    let variation = parameters.color_variation.clamp(0.0, 1.0);
+    if variation > 0.0 {
+        let clump_tone = colour_hash(guide, clump, 11) * 2.0 - 1.0;
+        let fibre_tone = colour_hash(guide, fibre, 12) * 2.0 - 1.0;
+        e += (0.16 * clump_tone + 0.08 * fibre_tone) * variation;
+        p += (0.12 * clump_tone + 0.06 * fibre_tone) * variation;
+        g += 0.10 * clump_tone * variation;
+    }
+    let freq = parameters.highlight_frequency.max(0.0);
+    let highlight = parameters.highlight_strength.clamp(0.0, 1.0);
+    if highlight > 0.0 {
+        let phase = colour_hash(guide, clump, 13) * std::f32::consts::TAU;
+        let ribbon = 0.5 + 0.5 * (std::f32::consts::TAU * freq * t + phase).sin();
+        let clump_weight = 0.30 + 0.70 * colour_hash(guide, clump, 14);
+        let fibre_weight = 0.65 + 0.35 * colour_hash(guide, fibre, 15);
+        let weight = highlight * clump_weight * fibre_weight * (0.35 + 0.65 * ribbon);
+        e *= 1.0 - 0.60 * weight;
+        p *= 1.0 - 0.25 * weight;
+    }
+    let lowlight = parameters.lowlight_strength.clamp(0.0, 1.0);
+    if lowlight > 0.0 {
+        let phase = colour_hash(guide, clump, 16) * std::f32::consts::TAU;
+        let ribbon = 0.5 + 0.5 * (std::f32::consts::TAU * freq * t + phase).sin();
+        let clump_weight = 0.30 + 0.70 * colour_hash(guide, clump, 17);
+        let fibre_weight = 0.65 + 0.35 * colour_hash(guide, fibre, 18);
+        let weight = lowlight * clump_weight * fibre_weight * (0.35 + 0.65 * ribbon);
+        e += (1.0 - e) * 0.90 * weight;
+        p *= 1.0 - 0.50 * weight;
+    }
+    [e.clamp(0.0, 1.0), p.clamp(0.0, 1.0), g.clamp(0.0, 1.0)]
+}
+
+/// Linear-light RGB colour for one rendered fibre at arc position `t`, including
+/// root→tip gradient/highlights/lowlights/variation and the guide/fibre shade.
+/// At default controls the result is exactly the historical
+/// `(0.055, 0.022, 0.009) * shade` stream.
+#[must_use]
+pub fn hair_fibre_color(
+    parameters: &HairParameters,
+    guide: usize,
+    fibre: usize,
+    t: f32,
+) -> [f32; 3] {
+    let pigment = hair_fibre_pigment(parameters, guide, fibre, t);
+    let base = pigment_rgb(pigment[0], pigment[1], pigment[2]);
     let shade = hair_fibre_shade(parameters, guide, fibre);
-    let base = parameters.linear_fibre_color();
-    [base[0] * shade, base[1] * shade, base[2] * shade, 1.0]
+    let extra = 1.0
+        + 0.20
+            * parameters.color_variation.clamp(0.0, 1.0)
+            * (colour_hash(guide, fibre, 19) * 2.0 - 1.0);
+    let scale = shade * extra;
+    [base[0] * scale, base[1] * scale, base[2] * scale]
+}
+
+/// Per-fibre exposure/AO in `[0.15, 1.0]`: root darkening near the scalp, lower
+/// exposure on back and low/under layers and on inner follower fibres, full
+/// exposure on outer/flyaway fibres. Deterministic; `ao_strength = 0` returns
+/// exactly `1.0`.
+#[must_use]
+pub fn hair_fibre_exposure(
+    parameters: &HairParameters,
+    guide: usize,
+    fibre: usize,
+    t: f32,
+    offset_length: f32,
+    root: [f32; 3],
+) -> f32 {
+    let strength = parameters.ao_strength.clamp(0.0, 1.0);
+    if strength <= 0.0 {
+        return 1.0;
+    }
+    let t = t.clamp(0.0, 1.0);
+    let radius = (offset_length.max(0.0) / 0.005).clamp(0.0, 1.5);
+    let outer = ((radius - 1.0) / 0.5).clamp(0.0, 1.0);
+    let root_dark = 0.50 * (1.0 - smooth01(t / 0.20));
+    let layer = (0.22 * smooth01(-root[2] / 0.10) + 0.18 * smooth01((0.80 - root[1]) / 0.12))
+        * (1.0 - 0.75 * outer);
+    let inner = 0.22 * (1.0 - radius.min(1.0)) * (1.0 - 0.75 * outer);
+    let jitter = (colour_hash(guide, fibre, 21) - 0.5) * 0.06;
+    let occlusion = (root_dark + layer + inner + jitter).clamp(0.0, 0.85);
+    (1.0 - strength * occlusion).clamp(0.15, 1.0)
+}
+
+/// Complete per-fibre vertex colour: `[r, g, b, exposure/AO]`.
+#[must_use]
+pub fn hair_fibre_encoding(
+    parameters: &HairParameters,
+    guide: usize,
+    fibre: usize,
+    t: f32,
+    offset_length: f32,
+    root: [f32; 3],
+) -> [f32; 4] {
+    let rgb = hair_fibre_color(parameters, guide, fibre, t);
+    let exposure = hair_fibre_exposure(parameters, guide, fibre, t, offset_length, root);
+    [rgb[0], rgb[1], rgb[2], exposure]
 }
 
 /// Render strand radius in metres for a guide parameter set. The canonical
@@ -1162,236 +1460,5 @@ pub fn control_keys() -> Vec<&'static str> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn defaults_match_schema_and_schema_matches_compiled_asset() {
-        let asset: serde_json::Value = serde_json::from_str(include_str!(
-            "../../../assets/characters/hair-controls.json"
-        ))
-        .expect("compiled hair control schema");
-        assert_eq!(HairParameters::schema(), asset);
-        let defaults = HairParameters::default();
-        assert_eq!(
-            defaults.to_json()["style"],
-            serde_json::json!("short-layered")
-        );
-        assert_eq!(defaults.to_json()["tie_style"], serde_json::json!("auto"));
-        assert_eq!(defaults.to_json()["parting"], serde_json::json!("none"));
-        assert_eq!(defaults.eumelanin, 0.80);
-        for c in all_controls() {
-            if c.options.is_empty() {
-                let value = defaults.value(c.key).unwrap();
-                assert_eq!(value, c.default as f32, "{} default drift", c.key);
-            } else {
-                assert_eq!(defaults.option(c.key).unwrap(), default_option(c));
-            }
-        }
-        assert!(defaults.validate().is_ok());
-        assert!(defaults.geometry_is_default());
-        assert!(defaults.followers_are_default());
-        assert!(defaults.pigment_is_default());
-        assert_eq!(defaults.bounded_guide_count(), 469);
-    }
-
-    #[test]
-    fn json_roundtrip_and_patching_are_atomic() {
-        let p = HairParameters::default()
-            .patched(&serde_json::json!({
-                "style": "bob",
-                "length_m": 0.22,
-                "parting": "left",
-                "frizz": 0.4,
-                "eumelanin": 0.35,
-                "pheomelanin": 0.6
-            }))
-            .unwrap();
-        assert_eq!(p.style, Hairstyle::Bob);
-        assert_eq!(p.parting, Parting::Left);
-        assert!((p.length_m - 0.22).abs() < 1e-7);
-        let roundtrip = HairParameters::from_json(&p.to_json().to_string()).unwrap();
-        assert_eq!(roundtrip, p);
-        assert_eq!(roundtrip.to_json(), p.to_json());
-        // Invalid patch leaves the original untouched and rejects atomically.
-        let before = p.clone();
-        for bad in [
-            serde_json::json!({"length_m": 1.2}),
-            serde_json::json!({"unknown_key": 1.0}),
-            serde_json::json!({"density": "dense"}),
-            serde_json::json!({"style": "mohawk"}),
-            serde_json::json!({"parting": "diagonal"}),
-            serde_json::json!({"fringe_length_m": -1.0}),
-            serde_json::json!({"length_m": 0.4, "density": 99.0}),
-            serde_json::json!({"length_m": 0.4, "mystery": 1.0}),
-            serde_json::json!([1, 2, 3]),
-        ] {
-            assert!(p.patched(&bad).is_err(), "accepted invalid patch {bad}");
-        }
-        assert_eq!(p, before);
-        let nonfinite = serde_json::json!({"length_m": f64::NAN});
-        assert!(p.patched(&nonfinite).is_err());
-        assert!(
-            p.patched(&serde_json::json!({"length_m": f64::INFINITY}))
-                .is_err()
-        );
-        assert!(HairParameters::from_json("{not json").is_err());
-        assert!(HairParameters::from_json(r#"{"length_m": 0.4}"#).is_ok());
-    }
-
-    #[test]
-    fn defaults_are_bit_identical_through_json() {
-        let json = HairParameters::default().to_json();
-        let decoded = HairParameters::from_json(&json.to_string()).unwrap();
-        assert_eq!(decoded, HairParameters::default());
-        assert!(decoded.geometry_is_default());
-        assert_eq!(
-            decoded.linear_fibre_color(),
-            CANONICAL_BROWN_LINEAR,
-            "default pigment formula must reproduce the canonical brown exactly"
-        );
-    }
-
-    #[test]
-    fn pigment_monotonicity_and_gray_desaturation() {
-        let base = pigment_rgb(0.80, 0.20, 0.0);
-        assert_eq!(base, CANONICAL_BROWN_LINEAR);
-        let black = pigment_rgb(0.98, 0.05, 0.0);
-        let blonde = pigment_rgb(0.12, 0.18, 0.0);
-        let red = pigment_rgb(0.25, 0.85, 0.0);
-        let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-        assert!(luma(black) < luma(base));
-        assert!(luma(base) < luma(blonde));
-        assert!(
-            red[0] / red[2] > base[0] / base[2],
-            "pheomelanin must warm the hue"
-        );
-        assert!(blonde[0] / blonde[2] < red[0] / red[2]);
-        let gray = pigment_rgb(0.80, 0.20, 0.85);
-        assert!((gray[0] - gray[1]).abs() < 0.03);
-        for c in [base, black, blonde, red, gray] {
-            assert!(c.iter().all(|v| v.is_finite() && *v >= 0.0));
-        }
-    }
-
-    #[test]
-    fn tie_resolution_and_guide_bounds() {
-        let ties: Vec<_> = Hairstyle::ALL
-            .iter()
-            .map(|s| (s.as_str(), s.auto_tie()))
-            .collect();
-        assert_eq!(Hairstyle::HighPonytail.auto_tie(), TieStyle::Ponytail);
-        assert_eq!(Hairstyle::BraidedCrown.auto_tie(), TieStyle::BraidedCrown);
-        assert!(
-            ties.iter()
-                .any(|(name, tie)| *name == "bun" && *tie == TieStyle::Bun)
-        );
-        let p = HairParameters::default()
-            .patched(&serde_json::json!({"tie_style": "none"}))
-            .unwrap();
-        assert_eq!(p.resolved_tie(), TieStyle::None);
-        let tied = HairParameters::default()
-            .patched(&serde_json::json!({"style": "braid"}))
-            .unwrap();
-        assert_eq!(tied.resolved_tie(), TieStyle::Braid);
-        assert!(tied.uses_hold());
-        for density in [0.35f64, 0.5, 1.0, 1.7] {
-            let count = HairParameters::default()
-                .patched(&serde_json::json!({"density": density}))
-                .unwrap()
-                .bounded_guide_count();
-            assert!(
-                (MIN_GUIDE_COUNT..=MAX_GUIDE_COUNT).contains(&count),
-                "{count}"
-            );
-        }
-        assert_eq!(
-            HairParameters::default()
-                .patched(&serde_json::json!({"density": 1.7}))
-                .unwrap()
-                .bounded_guide_count(),
-            MAX_GUIDE_COUNT
-        );
-    }
-
-    #[test]
-    fn tie_controls_are_inert_on_untied_styles_and_helpers_are_ordered() {
-        // No-op tie controls on the default (untied) style must not abandon the
-        // canonical fast path.
-        for patch in [
-            serde_json::json!({"tie_style": "none"}),
-            serde_json::json!({"tie_hold": 0.5}),
-            serde_json::json!({"tie_height": 0.8}),
-            serde_json::json!({"tie_tightness": 0.2}),
-            serde_json::json!({"tie_style": "none", "tie_hold": 0.1, "tie_height": 0.2}),
-        ] {
-            let parameters = HairParameters::default().patched(&patch).unwrap();
-            assert!(
-                parameters.geometry_is_default(),
-                "no-op tie patch abandoned canonical path: {patch}"
-            );
-            assert_eq!(parameters.resolved_tie(), TieStyle::None);
-            assert!(!parameters.uses_hold());
-        }
-        // A tie on an untied style or any change on a tied style is geometry.
-        assert!(
-            !HairParameters::default()
-                .patched(&serde_json::json!({"tie_style": "ponytail"}))
-                .unwrap()
-                .geometry_is_default()
-        );
-        assert!(
-            !HairParameters::default()
-                .patched(&serde_json::json!({"style": "high-ponytail"}))
-                .unwrap()
-                .geometry_is_default()
-        );
-        let untied_ponytail = HairParameters::default()
-            .patched(&serde_json::json!({"style": "high-ponytail", "tie_style": "none"}))
-            .unwrap();
-        assert!(!untied_ponytail.geometry_is_default());
-        assert_eq!(untied_ponytail.resolved_tie(), TieStyle::None);
-        assert!(!untied_ponytail.uses_hold());
-        // effective_length clamps both ends.
-        let short_pixie = HairParameters::default()
-            .patched(&serde_json::json!({"style": "pixie", "length_m": 0.20}))
-            .unwrap();
-        assert!((short_pixie.effective_length() - 0.15).abs() < 1e-6);
-        let tiny = HairParameters::default()
-            .patched(&serde_json::json!({"style": "bob", "length_m": 0.06}))
-            .unwrap();
-        assert!((tiny.effective_length() - 0.12).abs() < 1e-6);
-        // control_keys follows schema order and matches schema entries.
-        let keys = control_keys();
-        let schema_keys: Vec<_> = HairParameters::schema()
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|entry| entry["key"].as_str().unwrap().to_owned())
-            .collect();
-        assert_eq!(
-            keys,
-            schema_keys.iter().map(String::as_str).collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
-    fn fibre_encoding_default_and_variant() {
-        let defaults = HairParameters::default();
-        let shade = 0.8 + ((3 + 5) % 7) as f32 * 0.04;
-        assert_eq!(
-            hair_fibre_color(&defaults, 3, 5),
-            [0.055 * shade, 0.022 * shade, 0.009 * shade, 1.0]
-        );
-        let blonde = HairParameters::default()
-            .patched(&serde_json::json!({"eumelanin": 0.15, "pheomelanin": 0.2}))
-            .unwrap();
-        let a = hair_fibre_color(&blonde, 0, 0);
-        let b = hair_fibre_color(&blonde, 0, 1);
-        assert_ne!(a, b, "non-default pigment must vary per fibre");
-        assert_eq!(a[3], 1.0);
-        assert!(a[0] > hair_fibre_color(&defaults, 0, 0)[0]);
-        assert!(blonde.surface_material().strand_radius_m > 0.0);
-        assert_eq!(render_fibre_radius(&defaults), 0.00030);
-    }
-}
+#[path = "hair_parameters_tests.rs"]
+mod tests;

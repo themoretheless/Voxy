@@ -28,6 +28,8 @@ use physics::hair::{HairMaterial, HairRod, TriangleMesh};
 use std::collections::BTreeMap;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 use voxy_render::SceneVertex;
+#[path = "hair_generator_tied.rs"]
+mod tied;
 
 /// Number of nodes per guide (20 segments), matching the canonical groom.
 pub(crate) const GUIDE_NODES: usize = 21;
@@ -208,6 +210,18 @@ fn recipe(style: Hairstyle) -> Recipe {
             hold_bonus: 0.50,
             ..BASE_RECIPE
         },
+        Hairstyle::FishtailBraid => Recipe {
+            lift: 0.05,
+            tie_height_bias: -0.50,
+            hold_bonus: 0.35,
+            ..BASE_RECIPE
+        },
+        Hairstyle::SpaceBuns => Recipe {
+            lift: 0.10,
+            tie_height_bias: 0.0,
+            hold_bonus: 0.50,
+            ..BASE_RECIPE
+        },
     }
 }
 
@@ -221,6 +235,7 @@ pub(crate) fn style_max_length(style: Hairstyle) -> f32 {
         Hairstyle::Lob => 0.38,
         Hairstyle::Curly => 0.48,
         Hairstyle::BraidedCrown => 0.46,
+        Hairstyle::SpaceBuns => 0.46,
         _ => 0.85,
     }
 }
@@ -233,6 +248,7 @@ pub(crate) fn style_min_length(style: Hairstyle) -> f32 {
         Hairstyle::Bob => 0.12,
         Hairstyle::Curly => 0.14,
         Hairstyle::Lob => 0.20,
+        Hairstyle::SpaceBuns => 0.10,
         _ => 0.06,
     }
 }
@@ -379,34 +395,23 @@ fn target_length(parameters: &HairParameters, recipe: &Recipe, vary: f32) -> f32
     (base * (1.0 - 0.16 * layering * vary)).max(0.03)
 }
 
-/// Builds the continuous gather path from a follicle to a tie point.
-#[allow(clippy::too_many_arguments)]
-fn gather_point(
-    root: Vec3,
-    polar: f32,
-    azim: f32,
+/// Precomputed wrap/tie-band guide: a short hair wrap that encircles the
+/// gathered bundle at the tie, bun base or braid top.
+#[derive(Clone, Copy)]
+struct WrapInput {
+    /// Tie point used for the gather path.
     tie_polar: f32,
     tie_azim: f32,
-    u: f32,
+    /// Ring centre and axis (bundle/tail direction).
+    center: Vec3,
+    axis: Vec3,
+    radius: f32,
+    axial: f32,
+    phase: f32,
+    turns: f32,
     puff: f32,
     lift: f32,
     bundle: Vec3,
-) -> Vec3 {
-    let e = smoothstep(u);
-    let p = polar + (tie_polar - polar) * e;
-    let a = azim + short_angle(azim, tie_azim) * e;
-    let radial = direction(p, a);
-    let scale = GATHER_SCALE + puff * (PI * u).sin() + 0.01 * lift;
-    let point = envelope(p, a, scale)
-        + radial * (0.004 * e + lift * 0.010 * (1.0 - u))
-        + bundle * smoothstep((u - 0.25) / 0.75);
-    root.lerp(point, ((u * HEAD_RADIUS_MEAN) / 0.012).min(1.0))
-}
-
-/// Arc distance along the scalp from a follicle to a tie point.
-fn gather_distance(polar: f32, azim: f32, tie_polar: f32, tie_azim: f32) -> f32 {
-    let angle = direction(polar, azim).angle_between(direction(tie_polar, tie_azim));
-    (HEAD_RADIUS_MEAN * angle).max(0.0)
 }
 
 struct GuideInput {
@@ -419,6 +424,7 @@ struct GuideInput {
     length: f32,
     fringe: bool,
     tie_height: f32,
+    wrap: Option<WrapInput>,
 }
 
 /// Authored dense curve plus optional texture start and hanging drape direction.
@@ -428,6 +434,9 @@ struct CurveOutput {
     /// Hanging direction (`+Z` front drape, `-Z` back drape) and the arc distance
     /// from the root from which that drape direction applies.
     drape: Option<(Vec3, f32)>,
+    /// Overrides the resample target length (used by wrap guides so the whole
+    /// ring is kept instead of being truncated to the style guide length).
+    resample_target: Option<f32>,
 }
 
 impl CurveOutput {
@@ -436,11 +445,15 @@ impl CurveOutput {
             points,
             texture_start,
             drape: None,
+            resample_target: None,
         }
     }
 }
 
 fn build_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput) -> CurveOutput {
+    if let Some(wrap) = input.wrap {
+        return tied::wrap_curve(parameters, recipe, input, wrap);
+    }
     let tie = parameters.resolved_tie();
     match tie {
         TieStyle::None => {
@@ -452,7 +465,7 @@ fn build_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput)
         }
         TieStyle::HalfUp => {
             if input.polar < 0.95 {
-                ponytail_curve(parameters, recipe, input, true)
+                tied::ponytail_curve(parameters, recipe, input, true)
             } else if input.fringe {
                 fringe_curve(parameters, recipe, input)
             } else {
@@ -460,12 +473,14 @@ fn build_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput)
             }
         }
         TieStyle::Ponytail | TieStyle::HighPonytail | TieStyle::LowPonytail => {
-            ponytail_curve(parameters, recipe, input, input.tie_height > 0.45)
+            tied::ponytail_curve(parameters, recipe, input, input.tie_height > 0.45)
         }
-        TieStyle::TwinTails => twin_tails_curve(parameters, recipe, input),
-        TieStyle::Bun | TieStyle::LowBun => bun_curve(parameters, recipe, input),
-        TieStyle::Braid => braid_curve(parameters, recipe, input),
-        TieStyle::BraidedCrown => crown_curve(parameters, recipe, input),
+        TieStyle::TwinTails => tied::twin_tails_curve(parameters, recipe, input),
+        TieStyle::Bun | TieStyle::LowBun => tied::bun_curve(parameters, recipe, input),
+        TieStyle::Braid => tied::braid_curve(parameters, recipe, input),
+        TieStyle::FishtailBraid => tied::fishtail_curve(parameters, recipe, input),
+        TieStyle::SpaceBuns => tied::space_buns_curve(parameters, recipe, input),
+        TieStyle::BraidedCrown => tied::crown_curve(parameters, recipe, input),
         TieStyle::Auto => free_curve(parameters, recipe, input),
     }
 }
@@ -559,6 +574,7 @@ fn free_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput) 
             .normalize(),
             d_scalp,
         )),
+        resample_target: None,
     }
 }
 
@@ -570,7 +586,14 @@ fn fringe_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput
         length,
         ..
     } = *input;
-    let sweep = parameters.fringe_side_sweep.clamp(-1.0, 1.0);
+    // Centre-parting with no explicit sweep opens the fringe as two curtain
+    // halves: left roots sweep toward +X, right roots toward -X.
+    let curtain = parameters.parting == Parting::Center && parameters.fringe_side_sweep == 0.0;
+    let sweep = if curtain {
+        if root.x >= 0.0 { 0.55 } else { -0.55 }
+    } else {
+        parameters.fringe_side_sweep.clamp(-1.0, 1.0)
+    };
     let target_azim = FRAC_PI_2 - sweep * 0.95;
     let lift = (recipe.lift + parameters.volume_lift).clamp(0.0, 1.0);
     let scale = 1.0 + 0.01 * lift;
@@ -598,341 +621,6 @@ fn fringe_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput
         points.push(root.lerp(point, transition));
     }
     CurveOutput::head_only(points, Some(0.02))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn gather_samples(
-    points: &mut Vec<Vec3>,
-    input: &GuideInput,
-    tie_polar: f32,
-    tie_azim: f32,
-    d_gather: f32,
-    puff: f32,
-    lift: f32,
-    bundle: Vec3,
-    length: f32,
-) {
-    let gather_count = if length <= d_gather {
-        CURVE_SAMPLES
-    } else {
-        ((CURVE_SAMPLES as f32) * (d_gather / length)).round() as usize
-    }
-    .clamp(2, CURVE_SAMPLES);
-    for i in 0..=gather_count {
-        let u = i as f32 / gather_count as f32;
-        points.push(gather_point(
-            input.root,
-            input.polar,
-            input.azim,
-            tie_polar,
-            tie_azim,
-            u,
-            puff,
-            lift,
-            bundle,
-        ));
-    }
-}
-
-fn twin_tails_curve(
-    parameters: &HairParameters,
-    recipe: &Recipe,
-    input: &GuideInput,
-) -> CurveOutput {
-    let side_sign = if input.root.x >= 0.0 { 1.0 } else { -1.0 };
-    let tie_azim = if side_sign > 0.0 { -0.25 } else { -PI + 0.25 };
-    let tie_pol = (1.35 - 0.35 * (input.tie_height - 0.75)).clamp(1.05, 1.65);
-    let d_gather = gather_distance(input.polar, input.azim, tie_pol, tie_azim);
-    let lift = (recipe.lift + parameters.volume_lift).clamp(0.0, 1.0);
-    let puff = (1.0 - parameters.tie_tightness) * 0.12;
-    let bundle = bundle_offset(
-        input,
-        tie_pol,
-        tie_azim,
-        0.004 + 0.012 * parameters.tie_tightness,
-    );
-    let mut points = Vec::with_capacity(CURVE_SAMPLES + 1);
-    if input.length <= d_gather {
-        gather_samples(
-            &mut points,
-            input,
-            tie_pol,
-            tie_azim,
-            d_gather,
-            puff,
-            lift,
-            bundle,
-            input.length,
-        );
-        return CurveOutput::head_only(points, Some(d_gather + 0.01));
-    }
-    gather_samples(
-        &mut points,
-        input,
-        tie_pol,
-        tie_azim,
-        d_gather,
-        puff,
-        lift,
-        bundle,
-        input.length,
-    );
-    let tail_len = input.length - d_gather;
-    let tie = tie_point(tie_pol, tie_azim) + bundle;
-    let outward = direction(tie_pol, tie_azim);
-    let p1 = tie + outward * 0.045 + Vec3::new(0.0, -0.010, -0.010);
-    let p2 = tie + outward * 0.035 + Vec3::new(0.0, -0.110, -0.065);
-    let p3 = tie + outward * 0.030 + Vec3::new(0.0, -(tail_len + 0.070), -0.070);
-    let tail_samples = CURVE_SAMPLES - points.len() + 1;
-    for i in 1..=tail_samples {
-        let u = i as f32 / tail_samples as f32;
-        points.push(cubic_bezier(tie, p1, p2, p3, u));
-    }
-    CurveOutput {
-        points,
-        texture_start: Some(d_gather + 0.01),
-        drape: Some((Vec3::new(0.0, 0.0, -1.0), d_gather + 0.015)),
-    }
-}
-
-fn ponytail_curve(
-    parameters: &HairParameters,
-    recipe: &Recipe,
-    input: &GuideInput,
-    high: bool,
-) -> CurveOutput {
-    let tie_pol = tie_polar(input.tie_height);
-    let tie_azim = -FRAC_PI_2;
-    let d_gather = gather_distance(input.polar, input.azim, tie_pol, tie_azim);
-    let lift = (recipe.lift + parameters.volume_lift).clamp(0.0, 1.0);
-    let puff = (1.0 - parameters.tie_tightness) * 0.12;
-    let bundle = bundle_offset(
-        input,
-        tie_pol,
-        tie_azim,
-        0.004 + 0.012 * parameters.tie_tightness,
-    );
-    let mut points = Vec::with_capacity(CURVE_SAMPLES + 1);
-    if input.length <= d_gather {
-        gather_samples(
-            &mut points,
-            input,
-            tie_pol,
-            tie_azim,
-            d_gather,
-            puff,
-            lift,
-            bundle,
-            input.length,
-        );
-        return CurveOutput::head_only(points, Some(d_gather + 0.01));
-    }
-    gather_samples(
-        &mut points,
-        input,
-        tie_pol,
-        tie_azim,
-        d_gather,
-        puff,
-        lift,
-        bundle,
-        input.length,
-    );
-    let tail_len = input.length - d_gather;
-    let tie = tie_point(tie_pol, tie_azim) + bundle;
-    let outward = direction(tie_pol, tie_azim);
-    let tight = parameters.tie_tightness;
-    let (p1, p2, p3) = if high {
-        (
-            tie + outward * 0.045 + Vec3::new(0.0, 0.020, 0.0),
-            tie + outward * (0.080 + 0.020 * tight) + Vec3::new(0.0, -0.090, 0.0),
-            tie + outward * 0.072 + Vec3::new(0.0, -(tail_len + 0.10), 0.0),
-        )
-    } else {
-        (
-            tie + outward * 0.030 + Vec3::new(0.0, -0.020, 0.0),
-            tie + outward * (0.038 + 0.015 * tight) + Vec3::new(0.0, -0.100, 0.0),
-            tie + outward * 0.030 + Vec3::new(0.0, -(tail_len + 0.06), 0.0),
-        )
-    };
-    let tail_samples = CURVE_SAMPLES - points.len() + 1;
-    for i in 1..=tail_samples {
-        let u = i as f32 / tail_samples as f32;
-        points.push(cubic_bezier(tie, p1, p2, p3, u));
-    }
-    CurveOutput {
-        points,
-        texture_start: Some(d_gather + 0.01),
-        drape: Some((Vec3::new(0.0, 0.0, -1.0), d_gather + 0.015)),
-    }
-}
-
-fn bun_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput) -> CurveOutput {
-    let tie_pol = tie_polar(input.tie_height);
-    let tie_azim = -FRAC_PI_2;
-    let d_gather = gather_distance(input.polar, input.azim, tie_pol, tie_azim);
-    let lift = (recipe.lift + parameters.volume_lift).clamp(0.0, 1.0);
-    let puff = (1.0 - parameters.tie_tightness) * 0.12;
-    let bundle = bundle_offset(
-        input,
-        tie_pol,
-        tie_azim,
-        0.004 + 0.012 * parameters.tie_tightness,
-    );
-    let mut points = Vec::with_capacity(CURVE_SAMPLES + 1);
-    if input.length <= d_gather + 0.02 {
-        gather_samples(
-            &mut points,
-            input,
-            tie_pol,
-            tie_azim,
-            d_gather,
-            puff,
-            lift,
-            bundle,
-            input.length,
-        );
-        return CurveOutput::head_only(points, None);
-    }
-    gather_samples(
-        &mut points,
-        input,
-        tie_pol,
-        tie_azim,
-        d_gather,
-        puff,
-        lift,
-        bundle,
-        input.length,
-    );
-    let tie = tie_point(tie_pol, tie_azim) + bundle;
-    let outward = direction(tie_pol, tie_azim);
-    let mut e1 = outward.cross(Vec3::Y);
-    if e1.length_squared() < 1e-4 {
-        e1 = Vec3::X;
-    }
-    e1 = e1.normalize();
-    let e2 = outward.cross(e1).normalize_or_zero();
-    let tight = parameters.tie_tightness;
-    let ring_center = tie + outward * (0.030 + 0.008 * tight);
-    let ring_radius = 0.018 + 0.014 * hash_stream(input.seed, 0x77, 0);
-    let axial = (hash_stream(input.seed, 0x79, 0) - 0.5) * 0.020;
-    let turns = 1.1 + 1.6 * tight;
-    let phase = hash_stream(input.seed, 0x33, 0) * TAU;
-    let tail_samples = CURVE_SAMPLES - points.len() + 1;
-    for i in 1..=tail_samples {
-        let u = i as f32 / tail_samples as f32;
-        let blend = smoothstep(u / 0.22);
-        let angle = phase + TAU * turns * u;
-        let ring =
-            ring_center + (e1 * angle.cos() + e2 * angle.sin()) * ring_radius + outward * axial;
-        points.push(tie.lerp(ring, blend));
-    }
-    CurveOutput::head_only(points, None)
-}
-
-fn braid_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput) -> CurveOutput {
-    let tie_pol = tie_polar(input.tie_height);
-    let tie_azim = -FRAC_PI_2;
-    let d_gather = gather_distance(input.polar, input.azim, tie_pol, tie_azim);
-    let lift = (recipe.lift + parameters.volume_lift).clamp(0.0, 1.0);
-    let puff = (1.0 - parameters.tie_tightness) * 0.12;
-    let bundle = bundle_offset(
-        input,
-        tie_pol,
-        tie_azim,
-        0.003 + 0.008 * parameters.tie_tightness,
-    );
-    let mut points = Vec::with_capacity(CURVE_SAMPLES + 1);
-    if input.length <= d_gather + 0.02 {
-        gather_samples(
-            &mut points,
-            input,
-            tie_pol,
-            tie_azim,
-            d_gather,
-            puff,
-            lift,
-            bundle,
-            input.length,
-        );
-        return CurveOutput::head_only(points, Some(d_gather + 0.01));
-    }
-    gather_samples(
-        &mut points,
-        input,
-        tie_pol,
-        tie_azim,
-        d_gather,
-        puff,
-        lift,
-        bundle,
-        input.length,
-    );
-    let tie = tie_point(tie_pol, tie_azim) + bundle;
-    let tight = parameters.tie_tightness;
-    let plait_len = 0.070 - 0.025 * tight;
-    let amplitude = 0.010 + 0.012 * tight;
-    let slot = ((input.index as f32 + 0.5) / input.count as f32).sqrt();
-    let phase = input.index as f32 * 2.399963 + hash_stream(input.seed, 0x55, 0) * 0.9;
-    let lateral_amp = amplitude * (0.35 + 0.65 * slot);
-    let tail_len = input.length - d_gather;
-    let tail_samples = CURVE_SAMPLES - points.len() + 1;
-    for i in 1..=tail_samples {
-        let u = i as f32 / tail_samples as f32;
-        let a = u * tail_len;
-        let center = tie + Vec3::new(0.0, -a, -0.010 - 0.025 * smoothstep(a / 0.15));
-        let angle = TAU * a / plait_len + phase;
-        let taper = 1.0 - 0.55 * smoothstep((u - 0.82) / 0.18);
-        let lateral = lateral_amp * angle.sin() * taper;
-        let radial = lateral_amp * 0.8 * angle.cos() * taper;
-        points.push(center + Vec3::new(lateral, 0.0, radial));
-    }
-    CurveOutput {
-        points,
-        texture_start: Some(d_gather + 0.01),
-        drape: Some((Vec3::new(0.0, 0.0, -1.0), d_gather + 0.015)),
-    }
-}
-
-fn crown_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput) -> CurveOutput {
-    let guide_pol = input.polar;
-    let guide_azim = input.azim;
-    let band_polar = (1.05 - 0.35 * (input.tie_height - 0.75)).clamp(0.80, 1.35);
-    let tight = parameters.tie_tightness;
-    let plait_len = 0.070 - 0.025 * tight;
-    let slot = ((input.index as f32 + 0.5) / input.count as f32).sqrt();
-    let phase = input.index as f32 * 2.399963 + hash_stream(input.seed, 0x55, 0) * 0.7;
-    let lift = (recipe.lift + parameters.volume_lift).clamp(0.0, 1.0);
-    let mut points = Vec::with_capacity(CURVE_SAMPLES + 1);
-    for i in 0..=CURVE_SAMPLES {
-        let d = input.length * i as f32 / CURVE_SAMPLES as f32;
-        let transition = (d / 0.012).min(1.0);
-        let approach = smoothstep(d / 0.06);
-        let polar_d = (guide_pol + (band_polar - guide_pol) * approach).clamp(0.35, 2.10);
-        let sweep_angle = ((d - 0.04).max(0.0)) / 0.105;
-        let azim_d = guide_azim + sweep_angle;
-        let wobble_arc = (d - 0.04).max(0.0);
-        let wobble = TAU * wobble_arc / plait_len + phase;
-        let wobble_gate = approach * smoothstep(wobble_arc / 0.05);
-        // Spread the overlapping crown-braid passes across a finite cross-section
-        // so guides do not stack at the same band point (which would make the
-        // contact active set unsolvable) and the braid reads as a thicker ridge.
-        let polar_w =
-            (polar_d + (0.050 + 0.035 * slot) * wobble.sin() * wobble_gate).clamp(0.35, 2.10);
-        let scale = 0.985
-            + (0.045 + 0.035 * slot) * tight * (0.5 + 0.5 * wobble.cos()) * wobble_gate
-            + 0.020 * lift;
-        let radial = direction(polar_w, azim_d);
-        let point = envelope(polar_w, azim_d, scale)
-            + radial
-                * (0.004
-                    + 0.010 * slot
-                    + (0.007 + 0.008 * slot) * tight * wobble.cos() * wobble_gate
-                    + lift * 0.012 * (1.0 - approach));
-        points.push(input.root.lerp(point, transition));
-    }
-    CurveOutput::head_only(points, None)
 }
 
 /// Applies deterministic wave and curl offsets along a transported frame.
@@ -1158,6 +846,7 @@ pub(crate) fn generate_guides(
     let mut roots = Vec::with_capacity(follicles.len());
     let mut root_bindings = Vec::with_capacity(follicles.len());
     let guide_count = follicles.len();
+    let wrap_plans = tied::plan_wraps(parameters, &style_recipe, tie_height, &follicles);
     for (index, follicle) in follicles.iter().enumerate() {
         let local = (follicle.root - HEAD_CENTER) / HEAD_RADII;
         let local_len = local.length().max(1e-6);
@@ -1169,7 +858,9 @@ pub(crate) fn generate_guides(
         };
         let vary = hash_stream(follicle.cell_seed(), 0x51ED, 0) * 2.0 - 1.0;
         let length = target_length(parameters, &style_recipe, vary);
-        let is_fringe = fringe_allowed
+        let wrap = wrap_plans[index];
+        let is_fringe = wrap.is_none()
+            && fringe_allowed
             && parameters.fringe_length_m > 0.0
             && follicle.root.z > 0.03
             && follicle.root.x.abs() < parameters.fringe_width_m;
@@ -1194,8 +885,10 @@ pub(crate) fn generate_guides(
             length: guide_len,
             fringe: is_fringe,
             tie_height,
+            wrap,
         };
         let curve = build_curve(parameters, &style_recipe, &input);
+        let target_len = curve.resample_target.unwrap_or(guide_len);
         let textured = match curve.texture_start {
             Some(start) => {
                 apply_texture(&curve.points, parameters, &style_recipe, input.seed, start)
@@ -1231,7 +924,7 @@ pub(crate) fn generate_guides(
                 projected[i] = raw + normal * (CURVE_CLEARANCE - signed) as f32;
             }
         }
-        let mut points: Vec<[f64; 3]> = resample(&projected, guide_len)?;
+        let mut points: Vec<[f64; 3]> = resample(&projected, target_len)?;
         // Keep the authored rest curve outside the exact anatomical collider,
         // using the same drape direction for hanging nodes as the dense curve.
         let mut arc = 0.0f32;
