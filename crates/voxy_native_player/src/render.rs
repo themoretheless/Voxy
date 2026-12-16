@@ -288,7 +288,13 @@ impl StandaloneGraphics {
         self.ui_geometry = None;
         self.ui_cache = ui_cache::UiCache::default();
         for (owner, model_id) in graph.components::<String>() {
-            let key = (model_id.clone(), model_part(graph, owner));
+            let part = model_part(graph, owner);
+            // Expanded-hierarchy containers (`u32::MAX`) own children that draw
+            // individual parts; the container itself has no geometry.
+            if part == Some(u32::MAX) {
+                continue;
+            }
+            let key = (model_id.clone(), part);
             if !self.models.contains_key(&key) {
                 let uploaded = upload_project_model(
                     &runtime.project.provider,
@@ -934,6 +940,9 @@ fn upload_project_model(
         );
     }
     if ext == "obj" {
+        if selected.is_some() {
+            return Err("model part selection requires a glTF hierarchy".into());
+        }
         let limits = ObjLimits::default();
         let raw = provider.read(&source.observation_id(), limits.source_bytes)?;
         let text = std::str::from_utf8(&raw).map_err(|e| e.to_string())?;
@@ -1049,9 +1058,11 @@ fn select_model_part(
     nodes: &mut [voxy_model::ImportedNode],
     index: u32,
 ) -> Result<&voxy_model::ImportedNode, String> {
+    let position = usize::try_from(index).map_err(|_| format!("missing model part {index}"))?;
+    // In-range non-mesh nodes (hierarchy containers/helpers) draw nothing,
+    // matching editor expanded hierarchies and browser part selection.
     let node = nodes
-        .get_mut(index as usize)
-        .filter(|node| node.mesh.is_some())
+        .get_mut(position)
         .ok_or_else(|| format!("missing model part {index}"))?;
     // The scene hierarchy already applies this node's authored local transform.
     node.parent = None;
@@ -1243,7 +1254,12 @@ mod tests {
             material: voxy_model::DEFAULT_MATERIAL_KEY.into(),
         }];
         assert!(select_model_part(&mut nodes, 1).is_err());
-        assert!(select_model_part(&mut nodes, 0).is_err());
+        // An in-range non-mesh node is a no-op/container part: it draws nothing
+        // and still uses the scene object transform once when a mesh is added.
+        let empty = select_model_part(&mut nodes, 0).unwrap();
+        assert!(empty.mesh.is_none());
+        assert_eq!(empty.parent, None);
+        assert_eq!(empty.local.matrix().unwrap(), Mat4::IDENTITY);
         nodes[0].mesh = Some(
             SceneMesh::new(
                 [[0., 0., 0.], [1., 0., 0.], [0., 1., 0.]]
@@ -1863,6 +1879,140 @@ mod lod_tests {
         .unwrap();
     }
 
+    fn part_project(root: &Path, assets: &str, objects: serde_json::Value) {
+        std::fs::write(root.join("assets.json"), assets.as_bytes()).unwrap();
+        std::fs::write(
+            root.join("main.scene.json"),
+            serde_json::to_vec(&serde_json::json!({"version": 1, "objects": objects})).unwrap(),
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("project.voxy"),
+            br#"{"version":1,"name":"PartsPlayer","asset_manifest":"assets.json","startup_scene":"main.scene.json"}"#,
+        )
+        .unwrap();
+    }
+
+    fn start_project(root: &Path) -> Result<crate::runtime::StandaloneRuntime, String> {
+        let registry = crate::loader::build_player_registry().unwrap();
+        let project = crate::loader::LoadedPlayerProject::open(root, &registry)?;
+        crate::runtime::StandaloneRuntime::start(registry, project, false)
+    }
+
+    fn part_object(id: &str, parent: Option<&str>, node: u32) -> serde_json::Value {
+        serde_json::json!({
+            "id": id,
+            "parent": parent,
+            "name": id,
+            "active": true,
+            "translation": [0.0, 0.0, 0.0],
+            "rotation": [0.0, 0.0, 0.0, 1.0],
+            "scale": [1.0, 1.0, 1.0],
+            "components": {
+                "editor.model.v1": "mesh",
+                "editor.model-part.v1": {"node": node},
+            }
+        })
+    }
+
+    fn copy_project_files(source: &Path, target: &Path) {
+        std::fs::create_dir_all(target).unwrap();
+        for name in [
+            "base.glb",
+            "base.obj",
+            "proof.lod",
+            "model.vmodel",
+            "assets.json",
+            "project.voxy",
+            "main.scene.json",
+        ] {
+            let path = source.join(name);
+            if path.is_file() {
+                std::fs::copy(path, target.join(name)).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn model_part_projects_validate_static_nodes_and_reject_unsupported_bases() {
+        let dir = TempDir::new("parts");
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../voxy_editor/examples/scene3d/assembly.glb"),
+            dir.0.join("assembly.glb"),
+        )
+        .unwrap();
+        let assets = r#"{"version":1,"assets":[{"asset":"mesh","source":"assembly.glb"}]}"#;
+        part_project(
+            &dir.0,
+            assets,
+            serde_json::json!([
+                {"id": "whole", "parent": null, "name": "whole", "active": true,
+                 "translation": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0, 1.0],
+                 "scale": [1.0, 1.0, 1.0], "components": {"editor.model.v1": "mesh"}},
+                part_object("direct", None, 1),
+                part_object("root-container", None, 0),
+                part_object("container", None, u32::MAX),
+                part_object("child", Some("container"), 2),
+            ]),
+        );
+        // Whole models, direct parts and expanded-hierarchy containers/children
+        // all validate; node 0 is a non-mesh root and node 1/2 are mesh nodes.
+        let runtime = start_project(&dir.0).expect("valid part project must start");
+        drop(runtime);
+
+        part_project(
+            &dir.0,
+            assets,
+            serde_json::json!([part_object("bad", None, 99)]),
+        );
+        let Err(error) = start_project(&dir.0) else {
+            panic!("invalid model part must reject");
+        };
+        assert!(error.contains("missing model part 99"), "{error}");
+
+        // Animated `.vmodel` bases require whole-model owners.
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/engine-status-2026-12-12/vmodel");
+        let skinned = TempDir::new("parts-skinned");
+        copy_project_files(&docs.join("skinned/project"), &skinned.0);
+        let mut scene: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(skinned.0.join("main.scene.json")).unwrap())
+                .unwrap();
+        scene["objects"][0]["components"]["editor.model-part.v1"] = serde_json::json!({"node": 0});
+        std::fs::write(
+            skinned.0.join("main.scene.json"),
+            serde_json::to_vec(&scene).unwrap(),
+        )
+        .unwrap();
+        let Err(error) = start_project(&skinned.0) else {
+            panic!("animated model part must reject");
+        };
+        assert!(
+            error.contains("animated models require a whole-model owner"),
+            "{error}"
+        );
+
+        // OBJ bases have no glTF node hierarchy.
+        let obj = TempDir::new("parts-obj");
+        copy_project_files(&docs.join("project"), &obj.0);
+        let mut scene: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(obj.0.join("main.scene.json")).unwrap()).unwrap();
+        scene["objects"][0]["components"]["editor.model-part.v1"] = serde_json::json!({"node": 0});
+        std::fs::write(
+            obj.0.join("main.scene.json"),
+            serde_json::to_vec(&scene).unwrap(),
+        )
+        .unwrap();
+        let Err(error) = start_project(&obj.0) else {
+            panic!("OBJ model part must reject");
+        };
+        assert!(
+            error.contains("model part selection requires a glTF hierarchy"),
+            "{error}"
+        );
+    }
+
     #[test]
     #[ignore = "requires a real GPU adapter"]
     #[expect(
@@ -1983,6 +2133,88 @@ mod lod_tests {
         }
         let png = target.png().unwrap();
         assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+    }
+
+    #[test]
+    #[ignore = "requires a real GPU adapter"]
+    fn offscreen_selected_model_parts_render_only_selected_nodes() {
+        // Reuses the checked-in part fixture package: whole certified static
+        // LOD instances (near/far), direct vmodel/raw GLB parts, an expanded
+        // hierarchy container with two children and an empty container.
+        let viewport = [960_u32, 540_u32];
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/engine-status-2026-12-12/vmodel/parts/browser-model-parts.vpak");
+        let registry = crate::loader::build_player_registry().unwrap();
+        let project = crate::loader::LoadedPlayerProject::open(&fixture, &registry).unwrap();
+        let mut runtime =
+            crate::runtime::StandaloneRuntime::start(registry, project, false).unwrap();
+        let mut target = OffscreenRenderer::create_for_test(&mut runtime, viewport).unwrap();
+        target.submit(&mut runtime, false).unwrap();
+        let png = target.png().unwrap();
+        let image = image::load_from_memory(&png).unwrap().to_rgba8();
+        let (width, height) = image.dimensions();
+        assert_eq!((width, height), (viewport[0], viewport[1]));
+        let pixels_per_unit = (height as f32 / 2.0) / (8.0 * 0.577_350_269_189_625_7);
+        let classify = |x: u32, y: u32| -> (u32, u32) {
+            let pixel = image.get_pixel(x, y).0;
+            let (r, g, b) = (
+                f32::from(pixel[0]),
+                f32::from(pixel[1]),
+                f32::from(pixel[2]),
+            );
+            (
+                u32::from(r >= 70.0 && r >= 1.4 * g && r >= 1.4 * b),
+                u32::from(g >= 70.0 && g >= 1.4 * r && g >= 1.4 * b),
+            )
+        };
+        let count = |center: [f32; 2], half_width: f32, half_height: f32| -> (u32, u32) {
+            let left =
+                ((width as f32 / 2.0) + (center[0] - half_width) * pixels_per_unit).max(0.0) as u32;
+            let right = ((width as f32 / 2.0) + (center[0] + half_width) * pixels_per_unit)
+                .min(width as f32 - 1.0) as u32;
+            let top = ((height as f32 / 2.0) - (center[1] + half_height) * pixels_per_unit).max(0.0)
+                as u32;
+            let bottom = ((height as f32 / 2.0) - (center[1] - half_height) * pixels_per_unit)
+                .min(height as f32 - 1.0) as u32;
+            let mut red = 0;
+            let mut green = 0;
+            for y in top..=bottom {
+                for x in left..=right {
+                    let (is_red, is_green) = classify(x, y);
+                    red += is_red;
+                    green += is_green;
+                }
+            }
+            (red, green)
+        };
+        // Direct node 2 (green) and raw GLB node 1 (red) must not leak the
+        // other node's color (whole-model rendering would show both).
+        let (red, green) = count([5.8, 0.9], 0.75, 0.75);
+        assert_eq!(red, 0, "part-direct leaked red: {red}");
+        assert!(green >= 60, "part-direct missing green: {green}");
+        let (red, green) = count([-5.8, -2.6], 0.75, 0.75);
+        assert!(red >= 60, "part-raw missing red: {red}");
+        assert_eq!(green, 0, "part-raw leaked green: {green}");
+        // Expanded-hierarchy container draws nothing; its children draw parts.
+        let (red, green) = count([-0.3, -3.2], 0.75, 0.75);
+        assert!(red >= 60, "hier-left missing red: {red}");
+        assert_eq!(green, 0, "hier-left leaked green: {green}");
+        let (red, green) = count([3.3, -3.2], 0.75, 0.75);
+        assert_eq!(red, 0, "hier-right leaked red: {red}");
+        assert!(green >= 60, "hier-right missing green: {green}");
+        let (red, green) = count([2.4, 2.4], 1.1, 0.6);
+        assert_eq!((red, green), (0, 0), "empty container drew geometry");
+        // Whole certified-LOD instances still render both nodes.
+        let (red, green) = count([-3.6, 1.2], 3.6, 2.0);
+        assert!(
+            red >= 100 && green >= 100,
+            "whole-near missing colors: {red}/{green}"
+        );
+        let (red, green) = count([5.8, 2.6], 0.65, 0.35);
+        assert!(
+            red >= 10 && green >= 10,
+            "whole-far missing colors: {red}/{green}"
+        );
     }
 }
 

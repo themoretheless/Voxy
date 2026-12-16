@@ -1512,6 +1512,22 @@ mod tests {
             "voxel wall occlusion must apply in the native host: {occlusion}"
         );
         assert!(runtime.audio_runtime.source_lowpass(owner).is_some());
+        // Unchanged authored cells reuse the cross-tick voxel snapshot.
+        let cache_before = voxy_gameplay::voxel_snapshot_cache_stats();
+        let cached = extract_scene_audio(&runtime.project.loaded.graph, 128).unwrap();
+        let cache_after = voxy_gameplay::voxel_snapshot_cache_stats();
+        assert_eq!(cache_after.builds, cache_before.builds);
+        assert!(cache_after.reuses > cache_before.reuses);
+        assert_eq!(
+            cached
+                .sources
+                .iter()
+                .find(|source| source.owner == owner)
+                .unwrap()
+                .occlusion_gain
+                .to_bits(),
+            occlusion.to_bits()
+        );
         let voxel_nodes: Vec<_> = runtime
             .project
             .loaded

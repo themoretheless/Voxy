@@ -85,8 +85,8 @@ impl App {
                                 .scene
                                 .component::<ModelInstance>(*node)?
                                 .and_then(|model| self.catalog.snapshot(&model.asset))
-                            && usize::try_from(part.node)
-                                .map_or(true, |index| index >= asset.value().nodes.len())
+                            && voxy_model::select_static_part(&asset.value().nodes, part.node)
+                                .is_err()
                         {
                             return Err(voxy_scene::SceneGraphError::InvalidNode);
                         }
@@ -577,7 +577,7 @@ impl App {
             if part.node != u32::MAX
                 && let Some(model) = loaded.graph.component::<String>(node)?
                 && let Some(asset) = self.catalog.snapshot(&AssetId(model.clone()))
-                && part.node as usize >= asset.value().nodes.len()
+                && voxy_model::select_static_part(&asset.value().nodes, part.node).is_err()
             {
                 return Err("invalid imported model part".into());
             }

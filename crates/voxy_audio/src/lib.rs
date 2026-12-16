@@ -1,6 +1,7 @@
 //! Owner-thread PCM mixer with per-voice low-pass, signed fractional Woodworth
-//! ITD delay lines, azimuth-driven far-ear head-shadow filtering, reverb send
-//! and post-mix stereo reverb. Device I/O and decoding belong to separate adapters.
+//! ITD delay lines, azimuth-driven far-ear head-shadow filtering, a bounded
+//! front/back + elevation pinna low-pass, reverb send and post-mix stereo
+//! reverb. Device I/O and decoding belong to separate adapters.
 mod checkpoint;
 mod pcm_archive;
 pub use checkpoint::{
@@ -28,11 +29,13 @@ pub use spatial::{
     ATMOSPHERE_MAX_TEMPERATURE_C, ATMOSPHERE_MIN_HUMIDITY_PERCENT, ATMOSPHERE_MIN_PRESSURE_KPA,
     ATMOSPHERE_MIN_TEMPERATURE_C, HEAD_SHADOW_FAR_LEFT, HEAD_SHADOW_FAR_RIGHT,
     HEAD_SHADOW_MAX_CUTOFF_HZ, HEAD_SHADOW_MIN_CUTOFF_HZ, MAX_HEAD_SHADOW_STRENGTH,
-    OCCLUSION_MUFFLE_FLOOR_CUTOFF_HZ, OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ,
-    air_absorption_lowpass_cutoff_hz, air_absorption_lowpass_cutoff_hz_at, atmosphere_valid,
-    biquad_lowpass_butterworth_coeffs, directional_cone_gain, head_shadow_cutoff_hz,
-    iso9613_air_absorption_db_per_m, iso9613_air_absorption_db_per_m_at,
-    occlusion_muffle_cutoff_hz, sabine_eyring_rt60, spatial_gains, trace_voxel_occlusion_gain,
+    OCCLUSION_MUFFLE_FLOOR_CUTOFF_HZ, OCCLUSION_MUFFLE_REFERENCE_CUTOFF_HZ, PINNA_BYPASS_EPSILON,
+    PINNA_ELEVATION_ABOVE_CUTOFF_HZ, PINNA_ELEVATION_BELOW_CUTOFF_HZ, PINNA_MAX_CUTOFF_HZ,
+    PINNA_REAR_CUTOFF_HZ, air_absorption_lowpass_cutoff_hz, air_absorption_lowpass_cutoff_hz_at,
+    atmosphere_valid, biquad_lowpass_butterworth_coeffs, directional_cone_gain,
+    head_shadow_cutoff_hz, iso9613_air_absorption_db_per_m, iso9613_air_absorption_db_per_m_at,
+    occlusion_muffle_cutoff_hz, pinna_cutoff_hz, sabine_eyring_rt60, spatial_gains,
+    trace_voxel_occlusion_gain,
 };
 
 /// Evaluates Woodworth's spherical-head Interaural Time Difference (ITD) in seconds
@@ -393,6 +396,8 @@ fn delayed_sample(ring: &mut [f32], write: usize, delay: f32, sample: f32) -> f3
 
 /// Magnitude ceiling for restored head-shadow far-ear filter memory.
 const HEAD_SHADOW_STATE_LIMIT: f64 = 1.0e6;
+/// Magnitude ceiling for restored pinna filter memory.
+const PINNA_STATE_LIMIT: f64 = 1.0e6;
 /// Head-shadow far-ear cutoff design ceiling as a fraction of the mixer rate,
 /// matching the spatial low-pass Nyquist guard.
 const HEAD_SHADOW_NYQUIST_RATIO: f32 = 0.45;
@@ -452,6 +457,65 @@ impl HeadShadowFilter {
     }
 }
 
+/// Deterministic front/back + elevation pinna approximation for one voice.
+///
+/// Both ears pass through the same bounded one-pole low-pass:
+/// `y[n] = y[n-1] + alpha * (x[n] - y[n-1])`, with
+/// `alpha = 1 - exp(-2*pi*cutoff/rate)` and `cutoff` clamped below Nyquist.
+/// The scene/runtime derives `cutoff` from the listener-relative rear and
+/// signed elevation factors (see [`pinna_cutoff_hz`]); level front-hemisphere
+/// geometry, coincident sources and non-spatial/listenerless sources create no
+/// filter object at all, keeping the existing center/front legacy path
+/// bit-identical. This is a bounded spherical-head/pinna approximation, not a
+/// measured HRTF dataset: front/back and elevation change the high-frequency
+/// spectrum (rear 20 kHz→5 kHz, above 20 kHz→11 kHz, below 20 kHz→6.5 kHz) while
+/// DC gain stays one and the near/far ILD/ITD/head-shadow cues remain intact.
+#[derive(Debug, Clone, Copy)]
+struct PinnaFilter {
+    /// Requested cutoff in Hz (`0 < cutoff <= PINNA_MAX_CUTOFF_HZ`).
+    cutoff_hz: f32,
+    /// One-pole smoothing coefficient in `(0, 1]`.
+    alpha: f64,
+    /// Previous output `y[n-1]` per ear.
+    memory: [f64; 2],
+}
+impl PinnaFilter {
+    fn alpha(rate: u32, cutoff_hz: f32) -> f64 {
+        let cutoff = cutoff_hz.min(rate as f32 * HEAD_SHADOW_NYQUIST_RATIO);
+        let omega = 2.0 * std::f64::consts::PI * f64::from(cutoff) / f64::from(rate);
+        1.0 - (-omega).exp()
+    }
+    fn new(rate: u32, cutoff_hz: f32, memory: [f64; 2]) -> Self {
+        Self {
+            cutoff_hz,
+            alpha: Self::alpha(rate, cutoff_hz),
+            memory,
+        }
+    }
+    fn retune(&mut self, rate: u32, cutoff_hz: f32) {
+        self.cutoff_hz = cutoff_hz;
+        self.alpha = Self::alpha(rate, cutoff_hz);
+    }
+    fn reset(&mut self) {
+        self.memory = [0.0; 2];
+    }
+    fn process(&mut self, sample: [f32; 2]) -> [f32; 2] {
+        let mut out = sample;
+        for channel in 0..2 {
+            let input = f64::from(sample[channel]);
+            let filtered = self.memory[channel] + self.alpha * (input - self.memory[channel]);
+            if filtered.is_finite() {
+                self.memory[channel] = filtered;
+                out[channel] = filtered as f32;
+            } else {
+                self.memory[channel] = 0.0;
+                out[channel] = 0.0;
+            }
+        }
+        out
+    }
+}
+
 #[derive(Debug)]
 struct Voice {
     id: VoiceId,
@@ -477,6 +541,9 @@ struct Voice {
     /// Far-ear one-pole filter, present iff `head_shadow > 0.0` and `itd != 0.0`
     /// (far-ear side derived from the ITD sign).
     head_shadow_filter: Option<HeadShadowFilter>,
+    /// Front/back + elevation pinna low-pass, present iff the derived cue cutoff
+    /// is `Some` (level front-hemisphere/center bypass is `None`).
+    pinna: Option<PinnaFilter>,
     /// Remaining zero-input frames used to drain a trailing ear after a
     /// non-looping clip ends while ITD is active; zero for active voices and
     /// the exact legacy path. Bounded by [`itd_max_delay_samples`]. The count
@@ -521,15 +588,16 @@ fn sync_head_shadow(voice: &mut Voice, rate: u32) {
 /// Advances one voice by one output frame and returns its ITD/head-shadow
 /// spatialized stereo sample plus whether the voice releases capacity after
 /// this frame. Active voices read/resample the clip, run the optional low-pass,
-/// then per-ear fractional ITD, then the optional far-ear head-shadow one-pole;
-/// the near ear stays untouched. Non-looping voices with active ITD stay alive
-/// to drain pending lagging-ear history with zero input (the head-shadow filter
-/// processes that delayed tail too), while zero-ITD voices release exactly at
-/// the clip end (legacy path). Draining always implies `looping == false`;
+/// then per-ear fractional ITD, then the optional far-ear head-shadow one-pole,
+/// then the optional pinna cue on both ears; the head-shadow near ear stays
+/// untouched. Non-looping voices with active ITD stay alive to drain pending
+/// lagging-ear history with zero input (the head-shadow and pinna filters
+/// process that delayed tail too), while zero-ITD voices release exactly at the
+/// clip end (legacy path). Draining always implies `looping == false`;
 /// `set_looping(true)` cancels the tail and restarts at cursor 0. The drain
 /// length comes from ITD alone (`ceil(d)`): when it ends the voice releases and
-/// any residual far-ear head-shadow IIR state is discarded rather than drained
-/// further.
+/// any residual far-ear head-shadow or pinna IIR state is discarded rather than
+/// drained further.
 fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
     if voice.tail_remaining > 0 {
         // Drain a one-shot voice's lagging-ear tail with zero input. The
@@ -539,9 +607,13 @@ fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
             Some(delay) => delay.process([0.0, 0.0]),
             None => [0.0, 0.0],
         };
-        let spatialized = match voice.head_shadow_filter.as_mut() {
+        let shadowed = match voice.head_shadow_filter.as_mut() {
             Some(filter) => filter.process(delayed),
             None => delayed,
+        };
+        let spatialized = match voice.pinna.as_mut() {
+            Some(filter) => filter.process(shadowed),
+            None => shadowed,
         };
         voice.tail_remaining -= 1;
         return (spatialized, voice.tail_remaining == 0);
@@ -569,9 +641,15 @@ fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
     };
     // Head shadow applies after ITD and before gain/bus/channel and dry/wet
     // routing; the near ear passes through untouched.
-    let spatialized = match voice.head_shadow_filter.as_mut() {
+    let shadowed = match voice.head_shadow_filter.as_mut() {
         Some(filter) => filter.process(delayed),
         None => delayed,
+    };
+    // Pinna front/back + elevation cue applies after head shadow and before
+    // gain/bus/channel and dry/wet routing; both ears share the same low-pass.
+    let spatialized = match voice.pinna.as_mut() {
+        Some(filter) => filter.process(shadowed),
+        None => shadowed,
     };
     voice.fraction += voice.speed;
     let mut release = false;
@@ -678,6 +756,7 @@ impl Mixer {
             itd_delay: None,
             head_shadow: 0.0,
             head_shadow_filter: None,
+            pinna: None,
             tail_remaining: 0,
             lowpass: None,
         });
@@ -724,6 +803,9 @@ impl Mixer {
         }
         if let Some(filter) = voice.head_shadow_filter.as_mut() {
             filter.memory = 0.0;
+        }
+        if let Some(pinna) = voice.pinna.as_mut() {
+            pinna.reset();
         }
         voice.tail_remaining = 0;
         Ok((frame as f64 / f64::from(voice.clip.rate)) as f32)
@@ -949,6 +1031,55 @@ impl Mixer {
             .flatten()
             .find(|v| v.id == id)
             .map(|v| v.head_shadow)
+    }
+
+    /// Sets or clears the front/back + elevation pinna cue for one voice.
+    ///
+    /// `Some(cutoff_hz)` applies one bounded one-pole low-pass to both ears after
+    /// ITD/head shadow and before gain/bus/channel and dry/wet routing; `None` is
+    /// the exact bit-identical bypass used for level front-hemisphere, center,
+    /// non-spatial and listenerless geometry. Retuning the cutoff preserves
+    /// filter memory, and re-applying the same cutoff is a no-op. The scene
+    /// runtime derives the cutoff with [`pinna_cutoff_hz`]; callers may also set
+    /// it directly (for example in mixer tests or custom hosts).
+    /// # Errors
+    /// Rejects nonfinite/out-of-range cutoffs (`0 < cutoff <= 20 kHz`) or foreign,
+    /// stopped or finished voices.
+    pub fn set_voice_pinna(&mut self, id: VoiceId, cutoff: Option<f32>) -> Result<(), AudioError> {
+        let cutoff = match cutoff {
+            Some(hz) if hz.is_finite() && hz > 0.0 && hz <= PINNA_MAX_CUTOFF_HZ => Some(hz),
+            Some(_) => return Err(AudioError::InvalidFormat),
+            None => None,
+        };
+        let rate = self.rate;
+        let voice = self
+            .voices
+            .iter_mut()
+            .flatten()
+            .find(|v| v.id == id)
+            .ok_or(AudioError::InvalidVoice)?;
+        match cutoff {
+            Some(hz) => {
+                if let Some(pinna) = voice.pinna.as_mut() {
+                    pinna.retune(rate, hz);
+                } else {
+                    voice.pinna = Some(PinnaFilter::new(rate, hz, [0.0; 2]));
+                }
+            }
+            None => voice.pinna = None,
+        }
+        Ok(())
+    }
+
+    /// Pinna low-pass cutoff in Hz, or `None` when bypassed or for an
+    /// unknown/stopped voice.
+    #[must_use]
+    pub fn pinna(&self, id: VoiceId) -> Option<f32> {
+        self.voices
+            .iter()
+            .flatten()
+            .find(|v| v.id == id)
+            .and_then(|v| v.pinna.as_ref().map(|pinna| pinna.cutoff_hz))
     }
 
     /// Sets the per-voice post-mix reverb send in `[0, 1]`. Dry bus output is
@@ -3258,6 +3389,257 @@ mod tests {
         assert!(out[7..].iter().all(|frame| *frame == [0.0; 2]));
         assert_eq!(mixer.voice_time(id), None);
         assert_eq!(mixer.head_shadow(id), None);
+    }
+
+    #[test]
+    fn pinna_filter_attenuates_high_frequencies_both_ears_and_bypass_is_bit_exact() {
+        let high = Clip::new(
+            48_000,
+            (0..4_800)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 8_000.0 / 48_000.0).sin() * 0.7;
+                    [x, x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let low = Clip::new(
+            48_000,
+            (0..4_800)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 200.0 / 48_000.0).sin() * 0.7;
+                    [x, x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let render = |clip: Clip, pinna: Option<f32>| -> Vec<[f32; 2]> {
+            let mut mixer = Mixer::new(48_000, 1, 1).unwrap();
+            let id = mixer.play(clip, 0, 1.0, true).unwrap();
+            if let Some(cutoff) = pinna {
+                mixer.set_voice_pinna(id, Some(cutoff)).unwrap();
+            }
+            let mut out = vec![[0.0; 2]; 4_800];
+            mixer.render(&mut out);
+            out
+        };
+        let bits = |frames: &[[f32; 2]]| -> Vec<u32> {
+            frames
+                .iter()
+                .flatten()
+                .map(|sample| sample.to_bits())
+                .collect()
+        };
+        // Default and explicit None are exact bypasses.
+        let no_pinna = render(high.clone(), None);
+        let mut explicit = Mixer::new(48_000, 1, 1).unwrap();
+        let explicit_id = explicit.play(high.clone(), 0, 1.0, true).unwrap();
+        explicit.set_voice_pinna(explicit_id, None).unwrap();
+        let mut explicit_out = vec![[0.0; 2]; 4_800];
+        explicit.render(&mut explicit_out);
+        assert_eq!(bits(&no_pinna), bits(&explicit_out));
+        // A 5 kHz pinna low-pass attenuates 8 kHz on both ears (same filter on
+        // stereo-duplicated input) while leaving 200 Hz nearly untouched.
+        let filtered = render(high.clone(), Some(5_000.0));
+        let before = channel_rms(&no_pinna, 0, 1_200);
+        let after = channel_rms(&filtered, 0, 1_200);
+        assert!(after < before * 0.7, "{after} !< {before} * 0.7");
+        assert_eq!(
+            channel_rms(&filtered, 0, 1_200),
+            channel_rms(&filtered, 1, 1_200)
+        );
+        for frame in 0..4_800 {
+            assert_eq!(filtered[frame][0].to_bits(), filtered[frame][1].to_bits());
+        }
+        let low_bypass = render(low.clone(), None);
+        let low_filtered = render(low, Some(5_000.0));
+        let low_before = channel_rms(&low_bypass, 0, 1_200);
+        let low_after = channel_rms(&low_filtered, 0, 1_200);
+        assert!(
+            low_after / low_before > 0.98,
+            "low frequency ratio {}",
+            low_after / low_before
+        );
+        // A lower cutoff attenuates the same high frequency more.
+        let lower = render(high, Some(2_500.0));
+        assert!(channel_rms(&lower, 0, 1_200) < after);
+        // Validation and foreign/stopped voices.
+        let mut mixer = Mixer::new(48_000, 1, 1).unwrap();
+        let id = mixer
+            .play(Clip::new(48_000, vec![[0.1; 2]; 8]).unwrap(), 0, 1.0, true)
+            .unwrap();
+        assert_eq!(mixer.pinna(id), None);
+        for invalid in [
+            0.0,
+            -1.0,
+            f32::NAN,
+            f32::INFINITY,
+            PINNA_MAX_CUTOFF_HZ + 1.0,
+        ] {
+            assert_eq!(
+                mixer.set_voice_pinna(id, Some(invalid)),
+                Err(AudioError::InvalidFormat),
+                "cutoff {invalid}"
+            );
+        }
+        assert_eq!(mixer.pinna(id), None);
+        mixer.set_voice_pinna(id, Some(6_000.0)).unwrap();
+        assert_eq!(mixer.pinna(id), Some(6_000.0));
+        mixer.stop(id).unwrap();
+        assert_eq!(mixer.pinna(id), None);
+        assert_eq!(
+            mixer.set_voice_pinna(id, Some(6_000.0)),
+            Err(AudioError::InvalidVoice)
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers pinna checkpoint continuation, legacy strip, tamper, seek/retune/drain and loop edges"
+    )]
+    fn pinna_checkpoint_continuation_tamper_and_lifecycle_edges() {
+        let clip = Clip::new(
+            48_000,
+            (0..240)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 2_400.0 / 48_000.0).sin() * 0.6;
+                    [x, -x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut original = Mixer::new(48_000, 1, 1).unwrap();
+        let id = original.play(clip.clone(), 0, 1.0, true).unwrap();
+        original.set_voice_pinna(id, Some(6_000.0)).unwrap();
+        original.render(&mut [[0.0; 2]; 31]);
+        let saved = original.checkpoint(|_| Some("pcm-v7".into())).unwrap();
+        let saved_voice = saved.voices[0].as_ref().unwrap();
+        assert_eq!(saved_voice.pinna_cutoff_hz, Some(6_000.0_f32.to_bits()));
+        assert!(saved_voice.pinna_state.is_some());
+        let serial = original.voice_checkpoint_key(id).unwrap();
+        let mut restored = saved.clone().prepare(|_| Some(clip.clone()), 4, 2).unwrap();
+        let restored_id = restored.restored_voice(serial).unwrap();
+        assert_eq!(restored.pinna(restored_id), Some(6_000.0));
+        for block in 0..60 {
+            let mut a = vec![[0.0; 2]; [1, 7, 23, 0][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "pinna block {block}"
+            );
+            assert_eq!(
+                original.checkpoint(|_| Some("pcm-v7".into())).unwrap(),
+                restored.checkpoint(|_| Some("pcm-v7".into())).unwrap()
+            );
+        }
+        // Legacy strip: pre-pinna wires keep playing bit-exactly like a mixer
+        // that never had the cue.
+        let mut control = Mixer::new(48_000, 1, 1).unwrap();
+        control.play(clip.clone(), 0, 1.0, true).unwrap();
+        control.render(&mut [[0.0; 2]; 31]);
+        let mut legacy = saved.clone();
+        {
+            let voice = legacy.voices[0].as_mut().unwrap();
+            voice.pinna_cutoff_hz = None;
+            voice.pinna_state = None;
+        }
+        let mut legacy_restored = legacy.prepare(|_| Some(clip.clone()), 4, 2).unwrap();
+        let legacy_id = legacy_restored
+            .restored_voice(original.voice_checkpoint_key(id).unwrap())
+            .unwrap();
+        assert_eq!(legacy_restored.pinna(legacy_id), None);
+        for block in 0..20 {
+            let mut a = vec![[0.0; 2]; [3, 11, 0, 1][block % 4]];
+            let mut b = a.clone();
+            control.render(&mut a);
+            legacy_restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "legacy pinna block {block}"
+            );
+        }
+        // Tamper validation: cutoff/state presence mismatch, range, corrupt
+        // memory.
+        let prepare = |value: &MixerCheckpoint| {
+            value
+                .clone()
+                .prepare(|_| Some(clip.clone()), 4, 2)
+                .map(|_| ())
+        };
+        for invalid in [0.0, -1.0, f32::NAN, f32::INFINITY, 20_001.0] {
+            let mut bad = saved.clone();
+            bad.voices[0].as_mut().unwrap().pinna_cutoff_hz = Some(invalid.to_bits());
+            assert!(prepare(&bad).is_err(), "cutoff {invalid}");
+        }
+        let mut bad = saved.clone();
+        bad.voices[0].as_mut().unwrap().pinna_state = None;
+        assert!(prepare(&bad).is_err(), "cutoff without memory");
+        let mut bad = saved.clone();
+        bad.voices[0].as_mut().unwrap().pinna_cutoff_hz = None;
+        assert!(prepare(&bad).is_err(), "memory without cutoff");
+        for invalid in [f64::NAN, f64::INFINITY, f64::MAX, -1.0e7] {
+            let mut bad = saved.clone();
+            bad.voices[0].as_mut().unwrap().pinna_state = Some([invalid.to_bits(), 0]);
+            assert!(prepare(&bad).is_err(), "memory {invalid}");
+        }
+        // Retune preserves memory; seek resets memory but keeps the cutoff.
+        let before = *original.voices[0].as_ref().unwrap().pinna.as_ref().unwrap();
+        original.set_voice_pinna(id, Some(12_000.0)).unwrap();
+        let after = *original.voices[0].as_ref().unwrap().pinna.as_ref().unwrap();
+        assert_eq!(after.cutoff_hz, 12_000.0);
+        assert_eq!(after.memory, before.memory);
+        assert_ne!(after.alpha, before.alpha);
+        original.seek_seconds(id, 0.0).unwrap();
+        let sought = *original.voices[0].as_ref().unwrap().pinna.as_ref().unwrap();
+        assert_eq!(sought.cutoff_hz, 12_000.0);
+        assert_eq!(sought.memory, [0.0, 0.0]);
+        original.set_voice_pinna(id, None).unwrap();
+        assert_eq!(original.pinna(id), None);
+        // Drain/loop edges: a one-frame click with ITD and pinna drains its
+        // bounded ITD tail with the pinna filter applied and then releases;
+        // enabling looping during drain keeps the pinna state across a
+        // checkpoint restore.
+        let click = Clip::new(48_000, vec![[0.5, 0.5]]).unwrap();
+        let itd = 5.3_f32 / 48_000.0;
+        let mut drain = Mixer::new(48_000, 1, 1).unwrap();
+        let drain_id = drain.play(click.clone(), 0, 1.0, false).unwrap();
+        drain.set_voice_itd(drain_id, itd).unwrap();
+        drain.set_voice_pinna(drain_id, Some(5_000.0)).unwrap();
+        let mut drained = vec![[0.0; 2]; 32];
+        drain.render(&mut drained);
+        assert_eq!(drain.voice_time(drain_id), None);
+        assert_eq!(drain.pinna(drain_id), None);
+        // Near right ear starts on frame 0 (pinna-filtered); far left arrives at
+        // the fractional ITD taps around frames 5..=6 and is pinna-filtered too.
+        assert!(drained[0][1] != 0.0);
+        assert!(drained[5..8].iter().any(|frame| frame[0] != 0.0));
+        let mut looping = Mixer::new(48_000, 1, 1).unwrap();
+        let loop_id = looping.play(click.clone(), 0, 1.0, false).unwrap();
+        looping.set_voice_itd(loop_id, itd).unwrap();
+        looping.set_voice_pinna(loop_id, Some(5_000.0)).unwrap();
+        looping.render(&mut [[0.0; 2]; 1]);
+        looping.set_looping(loop_id, true).unwrap();
+        looping.render(&mut [[0.0; 2]; 12]);
+        let loop_saved = looping.checkpoint(|_| Some("pcm-v7".into())).unwrap();
+        assert_eq!(
+            loop_saved.voices[0].as_ref().unwrap().pinna_cutoff_hz,
+            Some(5_000.0_f32.to_bits())
+        );
+        assert!(loop_saved.voices[0].as_ref().unwrap().pinna_state.is_some());
+        let mut loop_restored = loop_saved.prepare(|_| Some(click.clone()), 4, 2).unwrap();
+        let mut a = vec![[0.0; 2]; 24];
+        let mut b = a.clone();
+        looping.render(&mut a);
+        loop_restored.render(&mut b);
+        assert_eq!(
+            a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+        );
     }
 
     #[test]

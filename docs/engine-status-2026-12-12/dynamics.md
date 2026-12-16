@@ -35,6 +35,16 @@ v8; основная сцена: v3; пустой стартовый сейв sw
 прогон скрипта без патчей проходит и воспроизводит `native.json`; браузерный
 `project-dynamics.mjs` (Chrome WebGPU/WebGL) сверяет те же координаты и проходит.
 
+Раунд 26 (2026-12-16): oriented joints получили sleep/wake (static-load probe,
+combined joint+contact islands, транзитивный wake, checkpoint bits) и multi-hop
+наследование скорости/CCD-hints по dynamic joint graph с bounded joint-only
+refinement; исправлены two-pass simultaneous springs и anchored projection (world
+anchor = 2 constraints). Для assembly это меняет последний бит `bob` на тике 100 (сэмпл 63) и
+слоты (`interrupted_slot`/`final_slot`/`final_scene`), `expected.json`/`native.json`
+перегенерированы; `verify_assembly` и браузерный `project-dynamics.mjs` проходят.
+Jointed bodies в oriented-joint сценах теперь засыпают при покое и просыпаются от
+команд/движущегося якоря/мотора/контакта; unjointed/mesh slope sleep не изменён.
+
 - В версии 2 [состояния тел](../../crates/voxy_gameplay/src/body_checkpoint.rs)
   сохраняются координаты и скорости решения в двойной точности по частям.
   Если координаты сцены и решения противоречат друг другу, загрузка отклоняется.

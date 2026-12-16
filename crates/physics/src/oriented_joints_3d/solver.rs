@@ -57,21 +57,28 @@ fn max_substep_duration(initial_speed: f64, acceleration: f64, limit: f64) -> f6
 }
 
 impl World {
-    /// Wakes jointed bodies, applies spring forces at the start-of-step pose
-    /// and then adds gravity to awake bodies.
+    /// Applies spring forces at the start-of-step pose and then adds gravity to
+    /// awake bodies. `sleep::wake_step` (called by the stepping loop before and
+    /// after each advance) is responsible for waking jointed bodies; this
+    /// function only keeps bodies that are already awake integrating and
+    /// defensively wakes a "sleeping" body whose residual speed exceeds
+    /// [`SLEEP_LINEAR_VELOCITY_3D`].
     ///
     /// Spring forces (including damping) are evaluated before gravity is added
     /// to velocities, so a spring at rest has no gravity-induced damping bias
     /// and its discrete equilibrium matches the continuous Hooke equilibrium.
     fn prepare(&mut self, gravity: [f64; 3], dt: f64) -> Result<(), OrientedJoints3dError> {
-        for (index, motion) in self.motions.iter_mut().enumerate().skip(1) {
-            let jointed = self.jointed.get(index).copied().unwrap_or(false);
+        for motion in self.motions.iter_mut().skip(1) {
             let speed = sleep_speed(
                 motion.velocity,
                 motion.angular_velocity,
                 motion.sleep_radius,
             );
-            if !jointed && motion.sleeping && speed <= SLEEP_LINEAR_VELOCITY_3D {
+            // Sleeping bodies stay asleep (zero residual velocity) regardless
+            // of joints; a nonzero residual above the sleep threshold wakes
+            // them, and `sleep::wake_step` handles all external/joint wake
+            // conditions.
+            if motion.sleeping && speed <= SLEEP_LINEAR_VELOCITY_3D {
                 motion.velocity = [0.0; 3];
                 motion.angular_velocity = [0.0; 3];
             } else {
@@ -158,19 +165,123 @@ impl World {
                 break;
             }
         }
+        // Rigid joint chains that follow a moving world anchor or an active
+        // motor converge slowly under PGS because blocks share bodies (for
+        // example a body welded to a rotating target and a second body welded
+        // to the first: resetting the first block each pass leaves only a small
+        // fraction of the correction for the downstream weld). A bounded
+        // joint-only refinement pass after the combined contact/joint solve
+        // lets multi-hop anchor velocity/angular velocity propagate to the
+        // chain without changing contact behaviour or the iteration budget of
+        // static scenes.
+        if joints_need_refinement(self) {
+            let budget = iterations
+                .saturating_mul(24)
+                .min(JOINT_REFINEMENT_ITERATIONS_3D);
+            for _ in 0..budget {
+                if !solve_joints_once(self, &mut joints) {
+                    break;
+                }
+            }
+        }
         Ok(contacts)
     }
 
     /// Support-graph sleeping with a contact-hull balance test around the
     /// centre of mass, mirroring the composite core. Jointed bodies never
     /// sleep.
+    /// Static-load equilibrium probe for jointed islands.
+    ///
+    /// Starting from rest, applies gravity and spring impulses, then solves
+    /// contacts and joints for one load step at the current pose. A pose that
+    /// is genuinely supported (hanging hinge, resting stack, limit carrying the
+    /// gravity load, balanced spring chain) leaves only solver residual, while
+    /// a turning point, a hinge limit that gravity pulls away from, or an
+    /// unbalanced spring produces motion. Returns a per-motion flag; the probe
+    /// restores all velocities and sleeping flags before returning.
+    #[allow(clippy::too_many_lines)]
+    fn static_load_probe(
+        &mut self,
+        constraints: &[ContactConstraint],
+        gravity: [f64; 3],
+        dt: f64,
+        iterations: usize,
+    ) -> Vec<bool> {
+        let count = self.motions.len();
+        let saved: Vec<(f64, f64, f64, f64, f64, f64, bool)> = self.motions[1..]
+            .iter()
+            .map(|motion| {
+                (
+                    motion.velocity[0],
+                    motion.velocity[1],
+                    motion.velocity[2],
+                    motion.angular_velocity[0],
+                    motion.angular_velocity[1],
+                    motion.angular_velocity[2],
+                    motion.sleeping,
+                )
+            })
+            .collect();
+        for motion in &mut self.motions[1..] {
+            motion.velocity = [0.0; 3];
+            motion.angular_velocity = [0.0; 3];
+            motion.sleeping = false;
+        }
+        let _ = apply_spring_forces(self, dt);
+        for motion in &mut self.motions[1..] {
+            motion.velocity[0] += gravity[0] * dt;
+            motion.velocity[1] += gravity[1] * dt;
+            motion.velocity[2] += gravity[2] * dt;
+        }
+        let mut probe_contacts = constraints.to_vec();
+        let mut probe_joints = build_velocity_constraints(self, dt);
+        let probe_iterations = iterations.saturating_mul(4).clamp(16, 128);
+        for _ in 0..probe_iterations {
+            let mut changed = solve_contacts_once(self, &mut probe_contacts);
+            changed |= solve_joints_once(self, &mut probe_joints);
+            if !changed {
+                break;
+            }
+        }
+        let mut disturbed = vec![false; count];
+        for index in 1..count {
+            let motion = &self.motions[index];
+            let speed = sleep_speed(
+                motion.velocity,
+                motion.angular_velocity,
+                motion.sleep_radius,
+            );
+            disturbed[index] = speed > SLEEP_LOAD_PROBE_SPEED_3D;
+        }
+        for (motion, state) in self.motions[1..].iter_mut().zip(saved) {
+            motion.velocity = [state.0, state.1, state.2];
+            motion.angular_velocity = [state.3, state.4, state.5];
+            motion.sleeping = state.6;
+        }
+        disturbed
+    }
+
+    #[allow(clippy::too_many_lines)]
     fn settle(
         &mut self,
         constraints: &[ContactConstraint],
         gravity: [f64; 3],
         dt: f64,
         mesh_contacts: bool,
+        iterations: usize,
     ) {
+        if !self.joints.is_empty() {
+            let load_disturbed = self.static_load_probe(constraints, gravity, dt, iterations);
+            super::sleep::settle_jointed(
+                self,
+                constraints,
+                gravity,
+                dt,
+                mesh_contacts,
+                &load_disturbed,
+            );
+            return;
+        }
         let count = self.motions.len();
         if constraints.is_empty() {
             for motion in &mut self.motions[1..] {
@@ -280,12 +391,20 @@ impl World {
         iterations: usize,
         mesh: Option<&TriangleMesh3D>,
     ) -> Result<(), OrientedJoints3dError> {
+        if !self.joints.is_empty() {
+            let before = super::contacts::collect_contacts(self, None)?;
+            super::sleep::wake_step(self, gravity, dt, &before)?;
+        }
         self.prepare(gravity, dt)?;
         self.advance(dt)?;
+        if !self.joints.is_empty() {
+            let after = super::contacts::collect_contacts(self, None)?;
+            super::sleep::wake_step(self, gravity, dt, &after)?;
+        }
         self.project_positions(iterations, mesh)?;
         let contacts = self.solve_velocities(dt, iterations, mesh)?;
         let mesh_contacts = mesh.is_some_and(|mesh| !mesh.is_empty());
-        self.settle(&contacts, gravity, dt, mesh_contacts);
+        self.settle(&contacts, gravity, dt, mesh_contacts, iterations);
         Ok(())
     }
 
@@ -372,6 +491,9 @@ impl World {
     fn motion_ratio_with(&self, radii: &[f64], limits: &[f64], dt: f64) -> f64 {
         let mut worst = 0.0_f64;
         for (index, motion) in self.motions.iter().enumerate().skip(1) {
+            if motion.sleeping {
+                continue;
+            }
             let anchor_linear = self.anchor_linear_speed.get(index).copied().unwrap_or(0.0);
             let anchor_angular = self.anchor_angular_speed.get(index).copied().unwrap_or(0.0);
             let linear = (norm(motion.velocity) + anchor_linear) * dt;
@@ -458,6 +580,10 @@ impl World {
             return Err(OrientedJoints3dError::InvalidBody);
         }
         let radii = self.motion_radii();
+        if !self.joints.is_empty() {
+            let before = super::contacts::collect_contacts(self, None)?;
+            super::sleep::wake_step(self, gravity, dt, &before)?;
+        }
         let initial = self.velocity_snapshot();
         // Probe the in-tick velocity change over the whole tick. For a single
         // spring per body, gravity and spring impulses make the post-prepare
@@ -489,6 +615,9 @@ impl World {
         let mut required_estimate = 1.0_f64;
         for index in 1..self.motions.len() {
             let state = initial[index - 1];
+            if state.sleeping {
+                continue;
+            }
             let anchor_linear = self.anchor_linear_speed.get(index).copied().unwrap_or(0.0);
             let anchor_angular = self.anchor_angular_speed.get(index).copied().unwrap_or(0.0);
             let linear = (norm(state.velocity) + anchor_linear) * dt
@@ -514,6 +643,10 @@ impl World {
             if used >= MAX_SUBSTEPS_3D {
                 return Err(OrientedJoints3dError::Capacity);
             }
+            if !self.joints.is_empty() {
+                let before = super::contacts::collect_contacts(self, None)?;
+                super::sleep::wake_step(self, gravity, remaining, &before)?;
+            }
             let snapshot = self.velocity_snapshot();
             // Probe the acceleration at the current state (positions and
             // centre-of-mass velocities are unchanged by `prepare`).
@@ -522,6 +655,9 @@ impl World {
             let mut candidate = remaining;
             for index in 1..self.motions.len() {
                 let state = snapshot[index - 1];
+                if state.sleeping {
+                    continue;
+                }
                 let linear_acceleration =
                     scale(sub(probe[index - 1].velocity, state.velocity), dt.recip());
                 let angular_acceleration = scale(
@@ -577,10 +713,14 @@ impl World {
             }
 
             self.advance(candidate)?;
+            if !self.joints.is_empty() {
+                let after = super::contacts::collect_contacts(self, None)?;
+                super::sleep::wake_step(self, gravity, candidate, &after)?;
+            }
             self.project_positions(iterations, mesh)?;
             let contacts = self.solve_velocities(candidate, iterations, mesh)?;
             let mesh_contacts = mesh.is_some_and(|mesh| !mesh.is_empty());
-            self.settle(&contacts, gravity, candidate, mesh_contacts);
+            self.settle(&contacts, gravity, candidate, mesh_contacts, iterations);
             used += 1;
             remaining = (remaining - candidate).max(0.0);
         }
@@ -643,6 +783,35 @@ impl World {
     }
 }
 
+/// Upper bound on the joint-only refinement iterations after the combined
+/// contact/joint solve for moving-anchor or motor-driven chains.
+const JOINT_REFINEMENT_ITERATIONS_3D: usize = 256;
+
+/// Residual speed (m/s, including rotational rim speed) that the static-load
+/// probe may leave for a pose to count as equilibrium. A body at a turning
+/// point or at a hinge limit that gravity pulls away from is not in static
+/// equilibrium even though its instantaneous residual velocity is small.
+const SLEEP_LOAD_PROBE_SPEED_3D: f64 = 0.01;
+
+/// True when any joint follows a moving world anchor or has an active motor,
+/// i.e. when a rigid chain may need extra joint-only passes to propagate the
+/// target velocity through multiple hops.
+fn joints_need_refinement(world: &World) -> bool {
+    world.joints.iter().any(|joint| {
+        [&joint.a, &joint.b].iter().any(|binding| {
+            binding.motion == WORLD
+                && (binding.fixed_velocity != [0.0; 3]
+                    || binding.fixed_angular_velocity != [0.0; 3])
+        }) || matches!(
+            joint.kind,
+            super::world::ResolvedKind::Hinge {
+                motor: Some(motor),
+                ..
+            } if motor.max_torque > 0.0
+        )
+    })
+}
+
 fn sleep_speed(velocity: [f64; 3], angular_velocity: [f64; 3], radius: f64) -> f64 {
     crate::oriented_3d::sleep_speed_3d(velocity, angular_velocity, radius)
 }
@@ -673,7 +842,7 @@ fn cross_2d(origin: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     (a[0] - origin[0]) * (b[1] - origin[1]) - (a[1] - origin[1]) * (b[0] - origin[0])
 }
 
-fn convex_hull_2d(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
+pub(super) fn convex_hull_2d(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
     let mut sorted: Vec<[f64; 2]> = points
         .iter()
         .copied()
@@ -712,7 +881,7 @@ fn convex_hull_2d(points: &[[f64; 2]]) -> Vec<[f64; 2]> {
     lower
 }
 
-fn point_in_convex_hull(hull: &[[f64; 2]], point: [f64; 2], tolerance: f64) -> bool {
+pub(super) fn point_in_convex_hull(hull: &[[f64; 2]], point: [f64; 2], tolerance: f64) -> bool {
     match hull.len() {
         0 => false,
         1 => (point[0] - hull[0][0]).hypot(point[1] - hull[0][1]) <= tolerance,
@@ -734,7 +903,7 @@ fn point_in_convex_hull(hull: &[[f64; 2]], point: [f64; 2], tolerance: f64) -> b
     }
 }
 
-fn gravity_plane_basis(gravity: [f64; 3]) -> Option<([f64; 3], [f64; 3])> {
+pub(super) fn gravity_plane_basis(gravity: [f64; 3]) -> Option<([f64; 3], [f64; 3])> {
     let magnitude = norm(gravity);
     if !magnitude.is_finite() || magnitude == 0.0 {
         return None;
@@ -864,8 +1033,10 @@ pub fn step_oriented_bodies_with_joints_3d_ccd(
 /// material-less (each dynamic part uses its own friction and restitution).
 /// Contact candidates are queried per dynamic part with the world's
 /// broad-phase margin; contacts are appended after pair contacts in part index
-/// and candidate-triangle order. Jointed bodies still never sleep; unjointed
-/// bodies resting on the mesh sleep with the support-graph/contact-hull rule.
+/// and candidate-triangle order. Jointed bodies sleep with the same
+/// joint/contact island rule as the pair path, including mesh contact support in
+/// the static-load probe; unjointed bodies resting on the mesh sleep with the
+/// support-graph/contact-hull rule and slope-sleep limit.
 ///
 /// This is the joint-enabled counterpart of
 /// [`crate::oriented_composite_3d::step_oriented_scene_with_mesh_3d`]. The

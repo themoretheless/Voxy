@@ -92,6 +92,9 @@ struct SourceVoice {
     forward: Option<[f32; 3]>,
     cone: Option<AudioCone>,
     cone_gain: f32,
+    /// Derived front/back + elevation pinna cutoff (`None` = level front/head
+    /// bypass, non-spatial, listenerless or coincident).
+    pinna_cutoff: Option<f32>,
     /// Authored/user pitch; checkpointed instead of the Doppler-multiplied speed.
     base_pitch: f32,
     /// Last Doppler multiplier (`1.0` without an elapsed-time sync or motion).
@@ -164,7 +167,7 @@ struct SpatialRouteInput {
 }
 fn spatial_route(
     input: SpatialRouteInput,
-) -> Result<([f32; 2], Option<f32>, f32, f32, f32), GameplayError> {
+) -> Result<([f32; 2], Option<f32>, f32, f32, f32, Option<f32>), GameplayError> {
     let SpatialRouteInput {
         listener,
         position,
@@ -177,10 +180,10 @@ fn spatial_route(
         rate,
     } = input;
     if !spatial {
-        return Ok(([1.0; 2], None, 1.0, 0.0, 0.0));
+        return Ok(([1.0; 2], None, 1.0, 0.0, 0.0, None));
     }
     let Some((listener, position)) = listener.zip(position) else {
-        return Ok(([0.0; 2], None, 1.0, 0.0, 0.0));
+        return Ok(([0.0; 2], None, 1.0, 0.0, 0.0, None));
     };
     let cone_gain = match (forward, cone) {
         (Some(forward), Some(cone)) => directional_cone_gain(
@@ -221,7 +224,9 @@ fn spatial_route(
     );
     let head_shadow =
         crate::source_head_shadow_strength(listener.position, listener.right, position);
-    Ok((gains, cutoff, cone_gain, itd, head_shadow))
+    let pinna_cutoff =
+        crate::source_pinna_cutoff_hz(listener.position, listener.forward, listener.up, position);
+    Ok((gains, cutoff, cone_gain, itd, head_shadow, pinna_cutoff))
 }
 fn validate_snapshot_reverb(
     reverb: Option<ReverbSettings>,
@@ -402,17 +407,18 @@ impl SceneAudioRuntime {
             {
                 return Err("invalid or duplicate scene audio source".into());
             }
-            let (gains, lowpass, cone_gain, itd, head_shadow) = spatial_route(SpatialRouteInput {
-                listener: snapshot.listener,
-                position: Some(source.position),
-                forward: source.forward,
-                cone: source.cone,
-                spatial: d.spatial,
-                near: d.near,
-                far: d.far,
-                occlusion_gain: source.occlusion_gain,
-                rate: self.rate,
-            })?;
+            let (gains, lowpass, cone_gain, itd, head_shadow, pinna_cutoff) =
+                spatial_route(SpatialRouteInput {
+                    listener: snapshot.listener,
+                    position: Some(source.position),
+                    forward: source.forward,
+                    cone: source.cone,
+                    spatial: d.spatial,
+                    near: d.near,
+                    far: d.far,
+                    occlusion_gain: source.occlusion_gain,
+                    rate: self.rate,
+                })?;
             let source_velocity = match (valid_elapsed, self.positions.get(&source.owner).copied())
             {
                 (Some(dt), Some(old_position)) => {
@@ -456,6 +462,7 @@ impl SceneAudioRuntime {
                 cone_gain,
                 itd,
                 head_shadow,
+                pinna_cutoff,
                 clip,
                 published_revision,
                 source_velocity,
@@ -472,6 +479,7 @@ impl SceneAudioRuntime {
             cone_gain,
             itd,
             head_shadow,
+            pinna_cutoff,
             clip,
             published_revision,
             source_velocity,
@@ -499,6 +507,7 @@ impl SceneAudioRuntime {
                         forward: source.forward,
                         cone: source.cone,
                         cone_gain,
+                        pinna_cutoff,
                         base_pitch,
                         doppler_pitch: 1.0,
                         velocity: [0.0; 3],
@@ -533,6 +542,9 @@ impl SceneAudioRuntime {
                         if self.mixer.head_shadow(voice) != Some(head_shadow) {
                             self.mixer.set_voice_head_shadow(voice, head_shadow)?;
                         }
+                        if self.mixer.pinna(voice) != pinna_cutoff {
+                            self.mixer.set_voice_pinna(voice, pinna_cutoff)?;
+                        }
                         let effective = effective_pitch(entry.base_pitch, entry.doppler_pitch);
                         if self.mixer.speed(voice) != Some(effective) {
                             self.mixer.set_speed(voice, effective)?;
@@ -550,6 +562,7 @@ impl SceneAudioRuntime {
             entry.forward = source.forward;
             entry.cone = source.cone;
             entry.cone_gain = cone_gain;
+            entry.pinna_cutoff = pinna_cutoff;
         }
         // Commit the previous-position/listener baseline only after the entire
         // apply loop succeeds. Preflight errors leave all state untouched;
@@ -844,6 +857,17 @@ impl SceneAudioRuntime {
         self.sources.get(&owner).map(|entry| entry.occlusion_gain)
     }
 
+    /// Front/back + elevation pinna cutoff in Hz for one active source, or
+    /// `None` when bypassed (level front-hemisphere/center, non-spatial,
+    /// listenerless, coincident) or unknown. Restored checkpoints keep their
+    /// saved pinna cutoff/memory until the next `synchronize` re-derives the
+    /// cue from listener/source geometry.
+    #[must_use]
+    pub fn source_pinna_cutoff(&self, owner: NodeId) -> Option<f32> {
+        let voice = self.sources.get(&owner)?.voice?;
+        self.mixer.pinna(voice)
+    }
+
     /// Directional cone gain of one source from the latest snapshot in `[0, 1]`.
     /// `1.0` for a missing cone/forward, non-spatial source, listenerless
     /// source, or `outer_cone_degrees >= 360`. Restored checkpoints report `1.0`
@@ -930,8 +954,9 @@ impl SceneAudioRuntime {
 
     /// Enables or disables spatial routing for one active source, reapplying
     /// stereo gains, the latest snapshot's cone and occlusion gains, and the
-    /// combined air-absorption/occlusion-muffle low-pass and signed Woodworth
-    /// ITD and head-shadow strength for the current geometry. A locally enabled source uses its stored snapshot forward,
+    /// combined air-absorption/occlusion-muffle low-pass, signed Woodworth ITD,
+    /// head-shadow strength and front/back+elevation pinna cue for the current
+    /// geometry. A locally enabled source uses its stored snapshot forward,
     /// cone, and occlusion until the next `synchronize` re-derives them; a
     /// restored checkpoint has no stored forward/cone until that sync, so cone
     /// gain is `1.0` in the meantime.
@@ -946,7 +971,7 @@ impl SceneAudioRuntime {
             return Ok(false);
         };
         entry.descriptor.spatial = spatial;
-        let (channel_gains, lowpass, cone_gain, itd, head_shadow) =
+        let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna_cutoff) =
             spatial_route(SpatialRouteInput {
                 listener: self.listener,
                 position: self.positions.get(&owner).copied(),
@@ -959,6 +984,7 @@ impl SceneAudioRuntime {
                 rate: self.rate,
             })?;
         entry.cone_gain = cone_gain;
+        entry.pinna_cutoff = pinna_cutoff;
         if let Some(voice) = entry.voice {
             self.mixer
                 .ramp_channel_gains(voice, channel_gains, 0)
@@ -972,6 +998,9 @@ impl SceneAudioRuntime {
             if self.mixer.head_shadow(voice) != Some(head_shadow) {
                 self.mixer.set_voice_head_shadow(voice, head_shadow)?;
             }
+            if self.mixer.pinna(voice) != pinna_cutoff {
+                self.mixer.set_voice_pinna(voice, pinna_cutoff)?;
+            }
         }
         Ok(true)
     }
@@ -979,7 +1008,7 @@ impl SceneAudioRuntime {
     /// Changes spatial near/far range for one active source and re-applies gains,
     /// the latest snapshot's cone and occlusion gains, the combined
     /// air-absorption and occlusion-muffle low-pass, the derived signed
-    /// Woodworth ITD and the head-shadow strength.
+    /// Woodworth ITD, the head-shadow strength and the pinna cue.
     /// # Errors
     /// Rejects invalid ranges or mixer failures.
     pub fn set_source_range(
@@ -996,7 +1025,7 @@ impl SceneAudioRuntime {
         };
         entry.descriptor.near = near;
         entry.descriptor.far = far;
-        let (channel_gains, lowpass, cone_gain, itd, head_shadow) =
+        let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna_cutoff) =
             spatial_route(SpatialRouteInput {
                 listener: self.listener,
                 position: self.positions.get(&owner).copied(),
@@ -1009,6 +1038,7 @@ impl SceneAudioRuntime {
                 rate: self.rate,
             })?;
         entry.cone_gain = cone_gain;
+        entry.pinna_cutoff = pinna_cutoff;
         if let Some(voice) = entry.voice {
             self.mixer
                 .ramp_channel_gains(voice, channel_gains, 0)
@@ -1021,6 +1051,9 @@ impl SceneAudioRuntime {
             }
             if self.mixer.head_shadow(voice) != Some(head_shadow) {
                 self.mixer.set_voice_head_shadow(voice, head_shadow)?;
+            }
+            if self.mixer.pinna(voice) != pinna_cutoff {
+                self.mixer.set_voice_pinna(voice, pinna_cutoff)?;
             }
         }
         Ok(true)
@@ -3817,16 +3850,15 @@ mod tests {
         assert!(out[..base].iter().all(|frame| frame[1] == 0.0));
         let expected_far = ((far_alpha * f64::from(far_input_at_base)) as f32) * gains[1];
         assert!((out[base][1] - expected_far).abs() < 1e-6);
-        // Front, back and coincident sources have azimuth 0, exact zero ITD and
-        // arrive at both ears on frame 0 (no delay, equal-power pan).
-        for position in [
-            Vec3::new(0.0, 0.0, -5.0),
-            Vec3::new(0.0, 0.0, 5.0),
-            Vec3::ZERO,
-        ] {
+        // Front and coincident sources have azimuth 0, exact zero ITD/head
+        // shadow and level front-hemisphere pinna bypass: both ears get the
+        // impulse on frame 0 with no tail.
+        let mut front_impulse = [0.0_f32; 2];
+        for position in [Vec3::new(0.0, 0.0, -5.0), Vec3::ZERO] {
             let (mut runtime, owner) = fixture(position, AudioListener::default());
             assert_eq!(runtime.source_itd(owner), Some(0.0));
             assert_eq!(runtime.source_head_shadow(owner), Some(0.0));
+            assert_eq!(runtime.source_pinna_cutoff(owner), None);
             assert_eq!(
                 runtime.source_itd(owner).unwrap().to_bits(),
                 0.0_f32.to_bits()
@@ -3837,7 +3869,26 @@ mod tests {
             assert_eq!(first_nonzero(&out, 1), Some(0));
             assert_eq!(out[0][0], out[0][1]);
             assert!(out[1..].iter().all(|frame| *frame == [0.0; 2]));
+            if position.z < 0.0 {
+                front_impulse = out[0];
+            }
         }
+        // Directly behind the listener keeps zero ITD/head shadow but the
+        // front/back pinna cue applies: both ears are low-passed and now ring
+        // past frame 0, distinguishing rear from front energy/spectrum.
+        let (mut rear_runtime, rear_owner) =
+            fixture(Vec3::new(0.0, 0.0, 5.0), AudioListener::default());
+        assert_eq!(rear_runtime.source_itd(rear_owner), Some(0.0));
+        assert_eq!(rear_runtime.source_head_shadow(rear_owner), Some(0.0));
+        assert_eq!(
+            rear_runtime.source_pinna_cutoff(rear_owner),
+            Some(voxy_audio::PINNA_REAR_CUTOFF_HZ)
+        );
+        let mut rear_out = vec![[0.0; 2]; 64];
+        rear_runtime.render(&mut rear_out);
+        assert_eq!(rear_out[0][0], rear_out[0][1]);
+        assert_ne!(rear_out[0], front_impulse);
+        assert!(rear_out[1..].iter().any(|frame| *frame != [0.0; 2]));
         // Listener atmosphere changes Woodworth's speed of sound without a
         // restart while head-shadow strength stays geometry-derived (0.5):
         // 60 degC shortens the 45-degree delay (floor 18 -> 17) and -50 degC
@@ -4434,7 +4485,11 @@ mod tests {
         let clear_left = clear_out[0][0];
         let clear_right = clear_out[delayed_right][1];
         assert_eq!(clear_out[0][1], 0.0);
-        assert_eq!(clear_out[delayed_right][0], 0.0);
+        // The source is behind the listener relative to the default listener
+        // facing, so the pinna cue filters the near left ear too; at the far
+        // arrival frame its tail is small and finite instead of exactly zero.
+        assert!(clear_out[delayed_right][0].is_finite());
+        assert!(clear_out[delayed_right][0].abs() < clear_left.abs());
         assert!(clear_left.abs() > 1e-6 && clear_right.abs() > 1e-6);
         assert!((clear_coned_out[0][0] / clear_left - expected_cone).abs() < 1e-4);
         assert!((clear_coned_out[delayed_right][1] / clear_right - expected_cone).abs() < 1e-4);
@@ -4775,6 +4830,169 @@ mod tests {
         runtime.render(&mut output);
         let attenuation = (10.0 - 4.0) / (10.0 - 1.0);
         assert!((output[127][1] - 0.25 * attenuation).abs() < 1e-5);
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers front/back/elevation pinna spectra, low-frequency preservation and bypass cases in one fixture"
+    )]
+    fn pinna_cue_front_back_elevation_spectra_and_center_bypass() {
+        let high = Clip::new(
+            48_000,
+            (0..4_800)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 8_000.0 / 48_000.0).sin() * 0.7;
+                    [x, x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let low = Clip::new(
+            48_000,
+            (0..4_800)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 200.0 / 48_000.0).sin() * 0.7;
+                    [x, x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let render = |position: Vec3, clip: Clip| -> (SceneAudioRuntime, NodeId, Vec<[f32; 2]>) {
+            let mut scene = SceneGraph::new(2);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(listener, AudioListener::default())
+                .unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: position,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 1.0,
+                        looping: true,
+                        spatial: true,
+                        near: 1.0,
+                        far: 20.0,
+                        reverb_send: 1.0,
+                    },
+                )
+                .unwrap();
+            let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+            runtime
+                .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                    Ok(clip.clone())
+                })
+                .unwrap();
+            let mut out = vec![[0.0; 2]; 4_800];
+            runtime.render(&mut out);
+            (runtime, owner, out)
+        };
+        let rms = |frames: &[[f32; 2]], channel: usize| -> f32 {
+            let sum: f64 = frames[1_200..]
+                .iter()
+                .map(|frame| f64::from(frame[channel]).powi(2))
+                .sum();
+            (sum / (frames.len() - 1_200) as f64).sqrt() as f32
+        };
+        let (front, front_owner, front_high) = render(Vec3::new(0.0, 0.0, -5.0), high.clone());
+        let (back, back_owner, back_high) = render(Vec3::new(0.0, 0.0, 5.0), high.clone());
+        let (above, above_owner, above_high) = render(Vec3::new(0.0, 5.0, 0.0), high.clone());
+        let (below, below_owner, below_high) = render(Vec3::new(0.0, -5.0, 0.0), high.clone());
+        assert_eq!(front.source_pinna_cutoff(front_owner), None);
+        assert_eq!(
+            back.source_pinna_cutoff(back_owner),
+            Some(voxy_audio::PINNA_REAR_CUTOFF_HZ)
+        );
+        assert_eq!(
+            above.source_pinna_cutoff(above_owner),
+            Some(voxy_audio::PINNA_ELEVATION_ABOVE_CUTOFF_HZ)
+        );
+        assert_eq!(
+            below.source_pinna_cutoff(below_owner),
+            Some(voxy_audio::PINNA_ELEVATION_BELOW_CUTOFF_HZ)
+        );
+        // Front bypasses; back, above and below attenuate 8 kHz; below is
+        // stronger than above and all are stronger than front.
+        let front_energy = rms(&front_high, 0);
+        let back_energy = rms(&back_high, 0);
+        let above_energy = rms(&above_high, 0);
+        let below_energy = rms(&below_high, 0);
+        assert!(
+            front_energy > above_energy
+                && above_energy > below_energy
+                && below_energy > back_energy,
+            "front {front_energy} above {above_energy} below {below_energy} back {back_energy}"
+        );
+        for out in [&front_high, &back_high, &above_high, &below_high] {
+            assert_eq!(rms(out, 0), rms(out, 1));
+        }
+        // Low frequency sees little pinna loss; front and back stay close.
+        let (_, _, front_low) = render(Vec3::new(0.0, 0.0, -5.0), low.clone());
+        let (_, _, back_low) = render(Vec3::new(0.0, 0.0, 5.0), low);
+        let low_ratio = rms(&back_low, 0) / rms(&front_low, 0);
+        assert!(low_ratio > 0.96, "low ratio {low_ratio}");
+        // Center/coincident and side sources bypass the pinna cue.
+        let (center, center_owner, _) = render(Vec3::ZERO, high.clone());
+        let (side, side_owner, _) = render(Vec3::new(5.0, 0.0, 0.0), high.clone());
+        assert_eq!(center.source_pinna_cutoff(center_owner), None);
+        assert_eq!(side.source_pinna_cutoff(side_owner), None);
+        // Non-spatial and listenerless sources bypass.
+        let mut scene = SceneGraph::new(2);
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(0.0, 0.0, 5.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "tone".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: false,
+                    near: 1.0,
+                    far: 20.0,
+                    reverb_send: 1.0,
+                },
+            )
+            .unwrap();
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let mut non_spatial = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        non_spatial
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(high.clone())
+            })
+            .unwrap();
+        assert_eq!(non_spatial.source_pinna_cutoff(owner), None);
+        scene.set_active(listener, false).unwrap();
+        let mut listenerless = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        listenerless
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(high.clone())
+            })
+            .unwrap();
+        assert_eq!(listenerless.source_pinna_cutoff(owner), None);
     }
     #[test]
     #[expect(

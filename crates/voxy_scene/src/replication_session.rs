@@ -115,7 +115,7 @@ impl ReplicationServer {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct ReplicationClient {
     confirmed: Option<TickSnapshot>,
     last_nonce: Option<u64>,
@@ -1385,24 +1385,6 @@ impl PredictionClient {
 }
 
 impl AuthenticatedPredictionClient {
-    /// Current session id; changes on [`Self::reset`] (new connection).
-    #[must_use]
-    pub const fn session_id(&self) -> u64 {
-        self.client.session_id()
-    }
-
-    /// Last validated server epoch, or `0` before the first scoped full reply.
-    #[must_use]
-    pub const fn epoch(&self) -> u64 {
-        self.client.epoch()
-    }
-
-    /// Builds a scoped prediction request carrying session/epoch and baseline.
-    #[must_use]
-    pub fn request_scoped(&self) -> ScopedRequest {
-        self.client.request_scoped()
-    }
-
     /// Authenticates and transactionally applies a decoded scoped prediction
     /// reply; the tag covers session, epoch, ticks and canonical payload.
     /// Session/epoch rules precede replay checking; epoch changes require a full
@@ -1454,11 +1436,13 @@ impl AuthenticatedPredictionClient {
             update: reply.update,
         };
         let scene = staged.accept_scoped_reply(registry, capacity, scoped_reply)?;
-        if let Some(persistent) = &mut self.persistent {
-            persistent
-                .accept(nonce)
-                .map_err(|error| DocumentError::Invalid(error.to_string()))?;
-        }
+        // Persist epoch and replay watermark before committing observable state.
+        crate::replication_hardening::persist_prediction_state(
+            &mut self.persistent_epoch,
+            &mut self.persistent,
+            reply.epoch,
+            nonce,
+        )?;
         self.watermark.accept(nonce)?;
         self.client = staged;
         Ok(scene)

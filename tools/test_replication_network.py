@@ -93,7 +93,7 @@ def verify(image, binaries, package, out, work):
         docker("network", "create", "--internal", "--driver", "bridge", network)
         stack.callback(docker, "network", "rm", network)
         server = container(stack, image, network, host, GUEST + "/voxy_server", GUEST + "/game.vpak",
-                           f"0.0.0.0:{PORT}", "--tls", GUEST + "/server")
+                           f"0.0.0.0:{PORT}", "--tls", GUEST + "/server", "--allow-legacy-v1")
         deadline = time.monotonic() + 60
         while "VOXY SERVER READY" not in docker("logs", server):
             if time.monotonic() > deadline or docker("inspect", "--format", "{{.State.Running}}",

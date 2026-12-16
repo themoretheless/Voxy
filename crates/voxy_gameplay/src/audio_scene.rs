@@ -14,13 +14,24 @@
 //! Spatial sources with an active listener also derive a signed Woodworth
 //! interaural time delay and a head-shadow strength from the listener's right
 //! axis and the source delta; center/front/back geometry is an exact
-//! zero-delay, zero-shadow legacy path.
+//! zero-delay, zero-shadow legacy path. Listener orientation (`forward` local
+//! `-Z`, `up` local `+Y`) additionally derives a bounded front/back + elevation
+//! pinna low-pass cutoff; level front-hemisphere, side, center/coincident,
+//! non-spatial and listenerless geometry stays the exact pinna bypass. Authored
+//! voxel snapshots are cached per thread by a structural fingerprint of all
+//! `VoxelCell` owners, so unchanged scenes reuse the built world across ticks
+//! while any cell edit/activation/insertion/removal invalidates it; external
+//! hosts can use the bounded [`voxel_world_occlusion_gain`] adapter.
 use crate::support::{MAX_COLLIDERS, MAX_QUERIES};
 use crate::{
-    GameplayError, PhysicsError, RayQuery, SceneQueries, SceneVoxels, SupportQueryBudget, VoxelCell,
+    AngularMotion, BoxCollider, CharacterBody, GameplayError, KinematicBody, LiquidBody,
+    PhysicsError, RayQuery, RigidBody3D, SceneQueries, SceneVoxels, SupportQueryBudget, VoxelCell,
 };
 use glam::{DVec3, Vec3};
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 use voxy_audio::{
     AIR_ABSORPTION_REFERENCE_PRESSURE_KPA, AIR_ABSORPTION_REFERENCE_RH_PCT,
     AIR_ABSORPTION_REFERENCE_TEMP_C, ATMOSPHERE_MAX_TEMPERATURE_C, ATMOSPHERE_MIN_TEMPERATURE_C,
@@ -50,6 +61,182 @@ pub const VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL: f32 = 18.0;
 /// Maximum voxel DDA steps per source/listener segment; longer segments stop
 /// after this bound and only count solid voxels visited within it.
 pub const VOXEL_OCCLUSION_MAX_STEPS: u32 = 32;
+/// Maximum cached authored `SceneVoxels` worlds retained per thread.
+pub const VOXEL_SNAPSHOT_CACHE_ENTRIES: usize = 4;
+
+/// Observable counters for the thread-local authored-voxel snapshot cache.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VoxelSnapshotCacheStats {
+    /// Successful `SceneVoxels::snapshot` builds (cache misses).
+    pub builds: u64,
+    /// Extractions that reused a cached world with an unchanged voxel key.
+    pub reuses: u64,
+    /// Cached worlds evicted because the per-thread entry cap was reached.
+    pub evictions: u64,
+    /// Current number of cached worlds.
+    pub entries: usize,
+}
+
+/// Everything `SceneVoxels::snapshot` reads from a `VoxelCell` owner. Transform
+/// and component bits are included so moving/activating a cell, changing its
+/// collider or adding a component that makes the cell invalid all invalidate
+/// the cached world; unrelated scene transforms do not.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+struct VoxelCellKey {
+    node: NodeId,
+    translation: [u32; 3],
+    rotation: [u32; 4],
+    scale: [u32; 3],
+    active: bool,
+    box_collider: Option<[u32; 3]>,
+    forbidden_components: u8,
+}
+
+impl VoxelCellKey {
+    fn capture(scene: &SceneGraph, node: NodeId) -> Option<Self> {
+        let local = scene.local(node).ok()?;
+        let parent = scene.parent(node).ok()?;
+        let box_collider = scene
+            .component::<BoxCollider>(node)
+            .ok()
+            .flatten()
+            .map(|collider| collider.half_extents.map(f32::to_bits));
+        let forbidden = |present: bool, bit: u8| if present { bit } else { 0 };
+        let forbidden_components = forbidden(parent.is_some(), 1)
+            | forbidden(
+                scene
+                    .component::<CharacterBody>(node)
+                    .ok()
+                    .flatten()
+                    .is_some(),
+                2,
+            )
+            | forbidden(
+                scene
+                    .component::<KinematicBody>(node)
+                    .ok()
+                    .flatten()
+                    .is_some(),
+                4,
+            )
+            | forbidden(
+                scene.component::<LiquidBody>(node).ok().flatten().is_some(),
+                8,
+            )
+            | forbidden(
+                scene
+                    .component::<AngularMotion>(node)
+                    .ok()
+                    .flatten()
+                    .is_some(),
+                16,
+            )
+            | forbidden(
+                scene
+                    .component::<RigidBody3D>(node)
+                    .ok()
+                    .flatten()
+                    .is_some(),
+                32,
+            );
+        Some(Self {
+            node,
+            translation: local.translation.to_array().map(f32::to_bits),
+            rotation: local.rotation.to_array().map(f32::to_bits),
+            scale: local.scale.to_array().map(f32::to_bits),
+            active: scene.active_self(node).ok()?,
+            box_collider,
+            forbidden_components,
+        })
+    }
+}
+
+fn voxel_cell_key(scene: &SceneGraph) -> Option<Vec<VoxelCellKey>> {
+    let mut cells = Vec::new();
+    for (node, _) in scene.components::<VoxelCell>() {
+        cells.push(VoxelCellKey::capture(scene, node)?);
+    }
+    (!cells.is_empty()).then_some(cells)
+}
+
+struct VoxelSnapshotCache {
+    entries: HashMap<Vec<VoxelCellKey>, Arc<SceneVoxels>>,
+    order: VecDeque<Vec<VoxelCellKey>>,
+    stats: VoxelSnapshotCacheStats,
+}
+
+impl VoxelSnapshotCache {
+    fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            order: VecDeque::new(),
+            stats: VoxelSnapshotCacheStats::default(),
+        }
+    }
+    fn insert(&mut self, key: Vec<VoxelCellKey>, value: Arc<SceneVoxels>) {
+        while self.entries.len() >= VOXEL_SNAPSHOT_CACHE_ENTRIES {
+            let Some(oldest) = self.order.pop_front() else {
+                break;
+            };
+            if self.entries.remove(&oldest).is_some() {
+                self.stats.evictions = self.stats.evictions.saturating_add(1);
+            }
+        }
+        self.order.push_back(key.clone());
+        self.entries.insert(key, value);
+        self.stats.builds = self.stats.builds.saturating_add(1);
+        self.stats.entries = self.entries.len();
+    }
+    fn stats(&self) -> VoxelSnapshotCacheStats {
+        VoxelSnapshotCacheStats {
+            entries: self.entries.len(),
+            ..self.stats
+        }
+    }
+}
+
+thread_local! {
+    static VOXEL_SNAPSHOT_CACHE: RefCell<VoxelSnapshotCache> =
+        RefCell::new(VoxelSnapshotCache::new());
+}
+
+/// Returns thread-local authored-voxel snapshot cache counters. The cache is
+/// keyed by a structural fingerprint of every `VoxelCell` owner (identity,
+/// transform, activity, collider and invalidating components), so an unchanged
+/// scene reuses the built world across extractions while any voxel-cell edit,
+/// activation, insertion, removal or checkpoint-restored state invalidates it.
+#[must_use]
+pub fn voxel_snapshot_cache_stats() -> VoxelSnapshotCacheStats {
+    VOXEL_SNAPSHOT_CACHE.with(|cache| cache.borrow().stats())
+}
+
+#[cfg(test)]
+pub(crate) fn reset_voxel_snapshot_cache() {
+    VOXEL_SNAPSHOT_CACHE.with(|cache| {
+        *cache.borrow_mut() = VoxelSnapshotCache::new();
+    });
+}
+
+fn scene_voxel_snapshot(scene: &SceneGraph) -> Option<Arc<SceneVoxels>> {
+    let key = voxel_cell_key(scene)?;
+    let hit = VOXEL_SNAPSHOT_CACHE.with(|cache| {
+        let mut cache = cache.borrow_mut();
+        if let Some(found) = cache.entries.get(&key) {
+            let found = Arc::clone(found);
+            cache.stats.reuses = cache.stats.reuses.saturating_add(1);
+            Some(found)
+        } else {
+            None
+        }
+    });
+    if let Some(found) = hit {
+        return Some(found);
+    }
+    let snapshot = Arc::new(SceneVoxels::snapshot(scene).ok()?);
+    VOXEL_SNAPSHOT_CACHE.with(|cache| cache.borrow_mut().insert(key, Arc::clone(&snapshot)));
+    Some(snapshot)
+}
+
 /// Minimum authored reverb room extent per axis in meters.
 pub const AUDIO_REVERB_MIN_ROOM_M: f32 = 1.0;
 /// Maximum authored reverb room extent per axis in meters.
@@ -382,13 +569,21 @@ pub struct AudioSourceSnapshot {
     /// world is available. The runtime also derives its occlusion muffle
     /// low-pass cutoff from this combined gain.
     pub occlusion_gain: f32,
+    /// Derived front/back + elevation pinna cutoff in Hz, or `None` for the
+    /// exact level front-hemisphere/center/non-spatial/listenerless bypass.
+    pub pinna_cutoff_hz: Option<f32>,
     /// Per-source post-mix reverb send echoed from the descriptor.
     pub reverb_send: f32,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AudioListenerSnapshot {
     pub position: [f32; 3],
+    /// Normalized listener right axis (local `+X`).
     pub right: [f32; 3],
+    /// Normalized listener forward axis (local `-Z`, matching camera/glTF).
+    pub forward: [f32; 3],
+    /// Normalized listener up axis (local `+Y`).
+    pub up: [f32; 3],
     pub temperature_c: f32,
     pub humidity_percent: f32,
     pub pressure_kpa: f32,
@@ -622,6 +817,13 @@ fn select_reverb_zone(
 ///   precedence over authored cells. Voxel work is bounded by the 128-cell/
 ///   8-chunk [`crate::SceneVoxels`] budget, the per-source step cap and the
 ///   source capacity.
+/// - Each active spatial source with an active listener also carries a
+///   front/back + elevation pinna cutoff (`pinna_cutoff_hz`) derived from
+///   [`source_pinna_cutoff_hz`]; front-hemisphere/side/center geometry,
+///   non-spatial sources and listenerless scenes carry `None` (exact bypass).
+///   Authored voxel worlds are reused from a bounded thread-local cache keyed
+///   by node identity, local transform bits, activity, collider extents and
+///   invalidating components; explicit worlds bypass the cache.
 /// # Errors
 /// Rejects invalid descriptors, capacity, competing active listeners or invalid
 /// world geometry. Missing listeners are explicit rather than a guessed camera.
@@ -653,6 +855,10 @@ pub fn extract_scene_audio(
 /// worlds fall back to the scene-static occlusion result.
 /// # Errors
 /// Same as [`extract_scene_audio`]; voxel world failures never fail extraction.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one extraction pass validates descriptors, atmosphere, cone, pinna, reverb and combined static/voxel occlusion"
+)]
 pub fn extract_scene_audio_with_voxel_world(
     scene: &SceneGraph,
     max_sources: usize,
@@ -687,16 +893,26 @@ pub fn extract_scene_audio_with_voxel_world(
                 let world = scene.world_matrix(owner)?;
                 let position = world.transform_point3(Vec3::ZERO);
                 let right = world.transform_vector3(Vec3::X);
+                let forward = world.transform_vector3(Vec3::NEG_Z);
+                let up = world.transform_vector3(Vec3::Y);
                 if !position.is_finite()
                     || !right.is_finite()
                     || !right.length_squared().is_finite()
                     || right.length_squared() <= 1e-12
+                    || !forward.is_finite()
+                    || !forward.length_squared().is_finite()
+                    || forward.length_squared() <= 1e-12
+                    || !up.is_finite()
+                    || !up.length_squared().is_finite()
+                    || up.length_squared() <= 1e-12
                 {
                     return Err("invalid audio listener geometry".into());
                 }
                 Ok(AudioListenerSnapshot {
                     position: position.to_array(),
                     right: right.normalize().to_array(),
+                    forward: forward.normalize().to_array(),
+                    up: up.normalize().to_array(),
                     temperature_c: descriptor.temperature_c,
                     humidity_percent: descriptor.humidity_percent,
                     pressure_kpa: descriptor.pressure_kpa,
@@ -727,14 +943,29 @@ pub fn extract_scene_audio_with_voxel_world(
             .filter(|forward| forward.is_finite())
             .map(|forward| forward.to_array());
         let cone = scene.component::<AudioCone>(owner)?.copied();
+        let position_array = position.to_array();
+        let active = scene.active_in_hierarchy(owner)?;
+        let pinna_cutoff_hz = (descriptor.spatial && active)
+            .then(|| {
+                listener.and_then(|listener| {
+                    source_pinna_cutoff_hz(
+                        listener.position,
+                        listener.forward,
+                        listener.up,
+                        position_array,
+                    )
+                })
+            })
+            .flatten();
         sources.push(AudioSourceSnapshot {
             owner,
             descriptor: descriptor.clone(),
-            active: scene.active_in_hierarchy(owner)?,
-            position: position.to_array(),
+            active,
+            position: position_array,
             forward,
             cone,
             occlusion_gain: 1.0,
+            pinna_cutoff_hz,
             reverb_send: descriptor.reverb_send,
         });
     }
@@ -945,15 +1176,30 @@ fn apply_occlusion_passes(
         && occludable
         && scene.components::<VoxelCell>().next().is_some()
     {
-        SceneVoxels::snapshot(scene).ok()
+        scene_voxel_snapshot(scene)
     } else {
         None
     };
     if let Some(listener) = listener
-        && let Some(world) = voxel_world.or(authored_voxels.as_ref().map(SceneVoxels::world))
+        && let Some(world) = voxel_world.or(authored_voxels.as_deref().map(SceneVoxels::world))
     {
         apply_voxel_occlusion(listener, world, sources);
     }
+}
+
+/// Bounded adapter for a host-owned `voxy_world::World` (for example terrain
+/// chunks): computes one listener→source voxel-occlusion gain with at most
+/// [`VOXEL_OCCLUSION_MAX_STEPS`] lazily sampled DDA cells and
+/// [`VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL`] dB per loaded `FullCube` cell.
+/// Endpoint cells are excluded like the scene-static policy; unloaded/
+/// unavailable cells and DDA/coordinate failures fall back to `1.0`. Hosts can
+/// also pass the same world to [`extract_scene_audio_with_voxel_world`] to apply
+/// it to every active spatial source; no terrain-world host in this repository
+/// currently mixes audio, so this adapter is the tested integration point for
+/// such a host (the browser voxel-terrain demo has no audio runtime).
+#[must_use]
+pub fn voxel_world_occlusion_gain(world: &World, listener: [f32; 3], source: [f32; 3]) -> f32 {
+    voxel_occlusion_gain(world, listener, source)
 }
 
 /// Computes the acoustic Doppler pitch multiplier for a source and listener moving in 3D space.
@@ -1107,6 +1353,59 @@ pub fn source_head_shadow_strength(
         listener_right,
         source_position,
     ))
+}
+
+/// Front/back + elevation pinna cutoff for a source relative to the listener.
+///
+/// The source direction is `normalize(source - listener)`; `rear =
+/// clamp(-dot(direction, forward), 0, 1)` and `elevation =
+/// clamp(dot(direction, up), -1, 1)` use the listener's normalized local
+/// `-Z`/`+Y` axes. Level front-hemisphere geometry (including the exact front,
+/// side and centered directions) returns `None` and keeps the existing
+/// bit-exact legacy path; rear sources and elevated/underfoot sources map to a
+/// bounded low-pass cutoff from [`voxy_audio::pinna_cutoff_hz`]. Nonfinite,
+/// degenerate-basis or coincident geometry returns `None`.
+#[must_use]
+pub fn source_pinna_cutoff_hz(
+    listener_position: [f32; 3],
+    listener_forward: [f32; 3],
+    listener_up: [f32; 3],
+    source_position: [f32; 3],
+) -> Option<f32> {
+    if listener_position
+        .iter()
+        .chain(&listener_forward)
+        .chain(&listener_up)
+        .chain(&source_position)
+        .any(|value| !value.is_finite())
+    {
+        return None;
+    }
+    let delta = std::array::from_fn::<f64, 3, _>(|axis| {
+        f64::from(source_position[axis]) - f64::from(listener_position[axis])
+    });
+    let distance = delta.iter().map(|value| value * value).sum::<f64>().sqrt();
+    if !distance.is_finite() || distance <= 1.0e-6 {
+        return None;
+    }
+    let normalize = |axis: [f32; 3]| -> Option<[f64; 3]> {
+        let values = axis.map(f64::from);
+        let length = values.iter().map(|value| value * value).sum::<f64>().sqrt();
+        (length.is_finite() && length > 1.0e-12).then(|| values.map(|value| value / length))
+    };
+    let forward = normalize(listener_forward)?;
+    let up = normalize(listener_up)?;
+    let direction = delta.map(|value| value / distance);
+    let dot = |basis: [f64; 3]| -> f64 {
+        direction
+            .iter()
+            .zip(basis)
+            .map(|(value, basis)| value * basis)
+            .sum::<f64>()
+    };
+    let rear = (-dot(forward)).clamp(0.0, 1.0) as f32;
+    let elevation = dot(up).clamp(-1.0, 1.0) as f32;
+    voxy_audio::pinna_cutoff_hz(rear, elevation)
 }
 
 /// Evaluates inverse-distance spatial audio gain attenuation with a smooth $C^1$ window
@@ -1806,6 +2105,10 @@ mod tests {
             .sources[0]
             .occlusion_gain;
         assert!((gain - one_voxel).abs() < 1e-5, "{gain} vs {one_voxel}");
+        // The bounded external-world adapter returns the same per-segment gain
+        // for hosts that want to query occlusion directly (≤32 DDA steps).
+        let adapter = voxel_world_occlusion_gain(voxels.world(), [0.5, 0.5, 0.5], [4.5, 0.5, 0.5]);
+        assert!((adapter - one_voxel).abs() < 1e-5, "adapter {adapter}");
         // Voxel occlusion only applies to active spatial sources with an active
         // listener, matching the scene-static policy.
         scene
@@ -1953,6 +2256,188 @@ mod tests {
         assert_eq!(
             extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain,
             1.0
+        );
+    }
+    #[test]
+    fn authored_voxel_snapshot_cache_reuses_and_invalidates_on_cell_changes() {
+        reset_voxel_snapshot_cache();
+        let (mut scene, listener, _source) = audio_pair([0.5, 0.5, 0.5], [4.5, 0.5, 0.5]);
+        let first = voxel_cell(&mut scene, [2, 0, 0]);
+        let second = voxel_cell(&mut scene, [3, 0, 0]);
+        scene.set_active(second, false).unwrap();
+        let one_voxel = 10.0_f32.powf(-VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL / 20.0);
+        let two_voxels = 10.0_f32.powf(-2.0 * VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL / 20.0);
+        let stats = || voxel_snapshot_cache_stats();
+        let gain = extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain;
+        assert!((gain - one_voxel).abs() < 1e-5);
+        assert_eq!(stats().builds, 1, "first extraction builds the voxel world");
+        assert_eq!(stats().reuses, 0);
+        // Unchanged scene: the next extraction reuses the cached world.
+        let gain = extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain;
+        assert!((gain - one_voxel).abs() < 1e-5);
+        assert_eq!(stats().builds, 1);
+        assert_eq!(stats().reuses, 1);
+        // Activation changes the cell key and rebuilds.
+        scene.set_active(first, false).unwrap();
+        assert_eq!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain,
+            1.0
+        );
+        assert_eq!(stats().builds, 2);
+        assert_eq!(stats().reuses, 1);
+        // Returning to the original cell state hits the retained entry again.
+        scene.set_active(first, true).unwrap();
+        let gain = extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain;
+        assert!((gain - one_voxel).abs() < 1e-5);
+        assert_eq!(stats().builds, 2);
+        assert_eq!(stats().reuses, 2);
+        // Activating the second cell invalidates via the fingerprint; two
+        // solids then use two-voxel attenuation.
+        scene.set_active(second, true).unwrap();
+        let gain = extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain;
+        assert!((gain - two_voxels).abs() < 1e-5);
+        assert_eq!(stats().builds, 3);
+        // Removing a VoxelCell component changes the key; with one cell left
+        // the cache is bypassed rather than serving stale occupancy.
+        scene.remove_component::<VoxelCell>(first).unwrap();
+        let gain = extract_scene_audio(&scene, 1).unwrap().sources[0].occlusion_gain;
+        assert!((gain - one_voxel).abs() < 1e-5);
+        assert_eq!(stats().builds, 4);
+        // A different scene identity (fresh NodeIds) never aliases the cache,
+        // and the per-thread entry cap evicts oldest worlds.
+        for _ in 0..VOXEL_SNAPSHOT_CACHE_ENTRIES {
+            let (fresh, _, _) = audio_pair([0.5, 0.5, 0.5], [4.5, 0.5, 0.5]);
+            let mut fresh = fresh;
+            voxel_cell(&mut fresh, [2, 0, 0]);
+            let gain = extract_scene_audio(&fresh, 1).unwrap().sources[0].occlusion_gain;
+            assert!((gain - one_voxel).abs() < 1e-5);
+        }
+        let stats = voxel_snapshot_cache_stats();
+        assert_eq!(stats.entries, VOXEL_SNAPSHOT_CACHE_ENTRIES);
+        assert!(stats.evictions >= 1);
+        assert!(stats.builds >= 5);
+        let _ = listener;
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers front/back/elevation/rotated-listener/non-spatial/listenerless pinna geometry in one fixture"
+    )]
+    fn pinna_cue_geometry_distinguishes_front_back_elevation_and_rotated_listener() {
+        let pinna_for = |listener: [f32; 3], source: [f32; 3]| -> Option<f32> {
+            let (scene, _, _) = audio_pair(listener, source);
+            extract_scene_audio(&scene, 1).unwrap().sources[0].pinna_cutoff_hz
+        };
+        // Level front hemisphere (front and side) and coincident/center keep
+        // the exact bit-identical pinna bypass.
+        assert_eq!(pinna_for([0.0; 3], [0.0, 0.0, -5.0]), None);
+        assert_eq!(pinna_for([0.0; 3], [5.0, 0.0, 0.0]), None);
+        assert_eq!(pinna_for([0.0; 3], [0.0; 3]), None);
+        // Rear and elevation map to bounded distinct cutoffs.
+        assert_eq!(
+            pinna_for([0.0; 3], [0.0, 0.0, 5.0]),
+            Some(voxy_audio::PINNA_REAR_CUTOFF_HZ)
+        );
+        assert_eq!(
+            pinna_for([0.0; 3], [0.0, 5.0, 0.0]),
+            Some(voxy_audio::PINNA_ELEVATION_ABOVE_CUTOFF_HZ)
+        );
+        assert_eq!(
+            pinna_for([0.0; 3], [0.0, -5.0, 0.0]),
+            Some(voxy_audio::PINNA_ELEVATION_BELOW_CUTOFF_HZ)
+        );
+        let diagonal = std::f32::consts::FRAC_1_SQRT_2;
+        let front_up = pinna_for([0.0; 3], [0.0, 5.0, -5.0]).unwrap();
+        assert!(
+            (front_up
+                - (voxy_audio::PINNA_MAX_CUTOFF_HZ
+                    + (voxy_audio::PINNA_ELEVATION_ABOVE_CUTOFF_HZ
+                        - voxy_audio::PINNA_MAX_CUTOFF_HZ)
+                        * diagonal))
+                .abs()
+                < 1e-2,
+            "{front_up}"
+        );
+        let front_down = pinna_for([0.0; 3], [0.0, -5.0, -5.0]).unwrap();
+        assert!(
+            (front_down
+                - (voxy_audio::PINNA_MAX_CUTOFF_HZ
+                    + (voxy_audio::PINNA_ELEVATION_BELOW_CUTOFF_HZ
+                        - voxy_audio::PINNA_MAX_CUTOFF_HZ)
+                        * diagonal))
+                .abs()
+                < 1e-2,
+            "{front_down}"
+        );
+        // Rear+elevated combines by the lower (stronger) cutoff.
+        let rear_up = pinna_for([0.0; 3], [0.0, 5.0, 5.0]).unwrap();
+        let expected_rear = voxy_audio::PINNA_MAX_CUTOFF_HZ
+            + (voxy_audio::PINNA_REAR_CUTOFF_HZ - voxy_audio::PINNA_MAX_CUTOFF_HZ) * diagonal;
+        assert!((rear_up - expected_rear).abs() < 1e-2, "{rear_up}");
+        // Listener yaw +90° maps world -X to forward, so [-5,0,0] is front and
+        // [+5,0,0] is behind.
+        let rotated = |source: [f32; 3]| -> Option<f32> {
+            let mut scene = SceneGraph::new(3);
+            let listener = scene
+                .spawn(
+                    None,
+                    Transform {
+                        rotation: glam::Quat::from_rotation_y(std::f32::consts::FRAC_PI_2),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(listener, AudioListener::default())
+                .unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::from_array(source),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene.insert_component(owner, audio_source(true)).unwrap();
+            extract_scene_audio(&scene, 1).unwrap().sources[0].pinna_cutoff_hz
+        };
+        assert_eq!(rotated([-5.0, 0.0, 0.0]), None);
+        assert_eq!(
+            rotated([5.0, 0.0, 0.0]),
+            Some(voxy_audio::PINNA_REAR_CUTOFF_HZ)
+        );
+        // Non-spatial and listenerless sources bypass the cue.
+        let (mut scene, _, source) = audio_pair([0.0; 3], [0.0, 0.0, 5.0]);
+        assert!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0]
+                .pinna_cutoff_hz
+                .is_some()
+        );
+        scene.insert_component(source, audio_source(false)).unwrap();
+        assert_eq!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0].pinna_cutoff_hz,
+            None
+        );
+        let (mut scene, listener, _) = audio_pair([0.0; 3], [0.0, 0.0, 5.0]);
+        scene.set_active(listener, false).unwrap();
+        assert_eq!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0].pinna_cutoff_hz,
+            None
+        );
+        // Direct helper degenerate/nonfinite fallbacks.
+        assert_eq!(
+            source_pinna_cutoff_hz([0.0; 3], [0.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 5.0]),
+            None
+        );
+        assert_eq!(
+            source_pinna_cutoff_hz(
+                [f32::NAN, 0.0, 0.0],
+                [0.0, 0.0, -1.0],
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 5.0]
+            ),
+            None
         );
     }
     #[test]

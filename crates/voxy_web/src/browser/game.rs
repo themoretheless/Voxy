@@ -191,6 +191,19 @@ impl WebEngine {
         self.project_game.as_mut()?.take_audio()
     }
 
+    /// Observable host audio state for moving-audio E2E and diagnostics:
+    /// accumulated RMS/peak/sample count, reverb selection, listener position
+    /// and per-source Doppler/occlusion/pinna/low-pass/ITD values as JSON.
+    ///
+    /// # Errors
+    /// Rejects a missing project game or serialization failure.
+    pub fn project_game_audio_status(&self) -> Result<String, JsValue> {
+        self.project_game
+            .as_ref()
+            .ok_or_else(|| error("no project game"))?
+            .audio_status()
+    }
+
     /// Count completed loads, including restarts of the current scene.
     #[must_use]
     pub fn project_scene_transitions(&self) -> u32 {

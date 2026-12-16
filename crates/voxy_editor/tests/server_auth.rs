@@ -10,16 +10,16 @@ use voxy_editor::{
 };
 use voxy_scene::{
     AUTHENTICATED_HEADER, AUTHENTICATED_OVERHEAD, AuthenticatedPredictionReply,
-    AuthenticatedRecordKind, AuthenticatedReply, NonceWatermark, PersistentWatermark,
-    PredictionClient, PredictionUpdate, ReplicationClient, ReplicationKey,
+    AuthenticatedRecordKind, AuthenticatedReply, NonceWatermark, PersistentClientEpoch,
+    PersistentWatermark, PredictionClient, PredictionUpdate, ReplicationClient, ReplicationKey,
     SCOPED_AUTHENTICATED_CHARACTER_HEADER, SCOPED_AUTHENTICATED_PREDICTION_HEADER,
     SCOPED_AUTHENTICATED_SNAPSHOT_HEADER, SCOPED_UNSEQUENCED_INPUT_ACK_HEADER,
-    SCOPED_UNSEQUENCED_INPUT_REQUEST_HEADER, SERVER_NONCE_BLOCK, SERVER_NONCE_BYTES, SceneDocument,
-    ScopedAuthenticatedPredictionReply, ScopedAuthenticatedSnapshotReply, ScopedCommandRequest,
-    ScopedPredictionReply, ScopedRequest, ScopedSnapshotReply, ServerNonceCounter,
-    SnapshotBaseline, SnapshotUpdate, TickSnapshot, authenticated_prefix_u64,
-    authenticated_record_overhead, read_authenticated_record, read_scoped_record,
-    scoped_record_tag, verify_scoped_record_tag,
+    SCOPED_UNSEQUENCED_INPUT_REQUEST_HEADER, SERVER_NONCE_BLOCK, SERVER_NONCE_BYTES,
+    SceneDeltaStreamError, SceneDocument, ScopedAuthenticatedPredictionReply,
+    ScopedAuthenticatedSnapshotReply, ScopedCommandRequest, ScopedPredictionReply, ScopedRequest,
+    ScopedSnapshotReply, ServerNonceCounter, SnapshotBaseline, SnapshotUpdate, TickSnapshot,
+    authenticated_prefix_u64, authenticated_record_overhead, persist_client_epoch,
+    read_authenticated_record, read_scoped_record, state_anchor_path, verify_scoped_record_tag,
 };
 
 const MAX_BYTES: usize = 64 * 1024;
@@ -141,6 +141,30 @@ fn start_server_env(
     args: &[&str],
     envs: &[(&str, &str)],
 ) -> Result<(Server, SocketAddr), Box<dyn std::error::Error>> {
+    start_server_inner(package, args, envs, true)
+}
+
+fn start_server_strict(
+    package: &Path,
+    args: &[&str],
+) -> Result<(Server, SocketAddr), Box<dyn std::error::Error>> {
+    start_server_inner(package, args, &[], false)
+}
+
+fn start_server_strict_env(
+    package: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+) -> Result<(Server, SocketAddr), Box<dyn std::error::Error>> {
+    start_server_inner(package, args, envs, false)
+}
+
+fn start_server_inner(
+    package: &Path,
+    args: &[&str],
+    envs: &[(&str, &str)],
+    allow_legacy: bool,
+) -> Result<(Server, SocketAddr), Box<dyn std::error::Error>> {
     let mut command = Command::new(env!("CARGO_BIN_EXE_voxy_server"));
     command
         .arg(package)
@@ -148,6 +172,9 @@ fn start_server_env(
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if allow_legacy && !args.contains(&"--allow-legacy-v1") {
+        command.arg("--allow-legacy-v1");
+    }
     for (name, value) in envs {
         command.env(name, value);
     }
@@ -301,22 +328,17 @@ fn read_client_epoch(path: &Path, key: &ReplicationKey) -> Result<u64, Box<dyn s
     Ok(u64::from_be_bytes(epoch_bytes))
 }
 
+/// Test helper: writes a complete, internally consistent anchored epoch pair
+/// (`auth.epoch` + `.anchor`) under `key`, used to create a foreign-key-tagged
+/// epoch file and verify foreign-key tag rejection (not just missing-anchor).
 fn write_keyed_client_epoch(
     path: &Path,
     epoch: u64,
     key: &ReplicationKey,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut bytes = b"VOXYEPOCH\x01".to_vec();
-    let epoch_bytes = epoch.to_be_bytes();
-    bytes.extend_from_slice(&epoch_bytes);
-    bytes.extend_from_slice(&scoped_record_tag(
-        key,
-        b"voxy.replication.client-epoch.v1",
-        0,
-        &[],
-        &epoch_bytes,
-    ));
-    std::fs::write(path, bytes)?;
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(state_anchor_path(path));
+    persist_client_epoch(path, Some(key), epoch)?;
     Ok(())
 }
 
@@ -1169,12 +1191,14 @@ fn invalid_or_unwritable_server_nonce_fails_before_ready() -> Result<(), Box<dyn
     assert_eq!(std::fs::read(&nonce_path)?, tampered);
 
     std::fs::remove_file(&nonce_path)?;
+    let _ = std::fs::remove_file(state_anchor_path(&nonce_path));
     ServerNonceCounter::load_or_reserve(&nonce_path, &other, 100, SERVER_NONCE_BLOCK)?;
     let wrong_key_bytes = std::fs::read(&nonce_path)?;
     expect_failure("wrong key")?;
     assert_eq!(std::fs::read(&nonce_path)?, wrong_key_bytes);
 
     std::fs::remove_file(&nonce_path)?;
+    let _ = std::fs::remove_file(state_anchor_path(&nonce_path));
     std::fs::create_dir(&nonce_path)?;
     expect_failure("directory")?;
     std::fs::remove_dir(&nonce_path)?;
@@ -2474,7 +2498,6 @@ fn scoped_character_snapshot_epoch_session_tamper_replay_and_legacy()
     assert_eq!(server_epoch, 71);
     assert_eq!(sequence == 0, applied_tick == 0);
     assert!(applied_tick <= character.scene.tick);
-
     // Wrong session / future epoch scoped requests are rejected by the server.
     assert!(
         CharacterReplicationSnapshot::request_scoped(
@@ -2545,6 +2568,23 @@ fn scoped_character_snapshot_epoch_session_tamper_replay_and_legacy()
     assert_eq!(legacy_sequence, sequence);
     assert_eq!(legacy_tick, applied_tick);
     assert_eq!(legacy_character.scene.tick, character.scene.tick);
+
+    // Durable client epoch helper for scoped character callers: persist the
+    // returned server epoch with an anchored companion and reject stale epochs.
+    let character_epoch_dir = root.path().join("character-client");
+    std::fs::create_dir_all(&character_epoch_dir)?;
+    let character_epoch_path = character_epoch_dir.join("auth.epoch");
+    assert_eq!(
+        persist_client_epoch(&character_epoch_path, None, server_epoch)?,
+        server_epoch
+    );
+    assert_eq!(
+        PersistentClientEpoch::load(&character_epoch_path, None)?.epoch(),
+        server_epoch
+    );
+    assert!(state_anchor_path(&character_epoch_path).exists());
+    let mut character_epoch = PersistentClientEpoch::load(&character_epoch_path, None)?;
+    assert!(character_epoch.accept(server_epoch - 1).is_err());
 
     // Keyed scoped character with session binding.
     let key_path = root.path().join("character-auth.key");
@@ -2857,6 +2897,7 @@ fn legacy_fallback_ignores_corrupt_or_foreign_epoch_while_scoped_fails_closed()
     let root = TempRoot::new("legacy-epoch")?;
     let package = prepare_package(root.path())?;
     let key_hex = "5a".repeat(32);
+    let key = ReplicationKey::from_bytes([0x5a; 32]);
     let other_key = ReplicationKey::from_bytes([0x5b; 32]);
     let server_dir = root.path().join("tls-server");
     write_server_identity(&server_dir, Some(&key_hex))?;
@@ -2966,9 +3007,17 @@ fn legacy_fallback_ignores_corrupt_or_foreign_epoch_while_scoped_fails_closed()
         watermark_after_corrupt_legacy
     );
 
-    // Foreign-tagged auth.epoch (valid keyed layout under another key): legacy
-    // fallback commands still work, while scoped paths fail closed.
+    // Foreign-key-tagged anchored auth.epoch (valid primary+anchor pair under
+    // another key): the foreign anchor tag is rejected, legacy fallback
+    // commands still work, and scoped paths fail closed.
     write_keyed_client_epoch(&epoch_path, 99, &other_key)?;
+    let foreign_error = PersistentClientEpoch::load(&epoch_path, Some(&key))
+        .expect_err("foreign-key epoch tag must be rejected")
+        .to_string();
+    assert!(
+        foreign_error.contains("authentication") || foreign_error.contains("anchor"),
+        "unexpected foreign-key epoch error: {foreign_error}"
+    );
     let foreign_epoch = std::fs::read(&epoch_path)?;
     let (status, stdout, stderr) = remote_with_env(
         &client_dir,
@@ -3064,5 +3113,306 @@ fn legacy_fallback_ignores_corrupt_or_foreign_epoch_while_scoped_fails_closed()
         std::fs::read(&watermark_path)?,
         watermark_after_foreign_legacy
     );
+    Ok(())
+}
+
+#[test]
+fn legacy_v1_is_rejected_by_default_and_requires_explicit_opt_in()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = TempRoot::new("legacy-default-deny")?;
+    let package = prepare_package(root.path())?;
+    let (_server, address) = start_server_strict(&package, &[])?;
+    let client = ReplicationClient::new();
+    let mut stream = connect(address)?;
+    client.request().write_request(&mut stream)?;
+    stream.flush()?;
+    let error = SnapshotUpdate::read_frame(&mut stream, MAX_BYTES).unwrap_err();
+    assert!(
+        matches!(error, SceneDeltaStreamError::Io(_)),
+        "legacy v1 request must be denied by default, got: {error}"
+    );
+    assert!(client.confirmed().is_none());
+
+    // Explicit opt-in restores legacy v1 compatibility.
+    let (_legacy_server, legacy_address) = start_server_strict(&package, &["--allow-legacy-v1"])?;
+    let mut legacy = ReplicationClient::new();
+    let mut stream = connect(legacy_address)?;
+    legacy.request().write_request(&mut stream)?;
+    stream.flush()?;
+    let reply = SnapshotUpdate::read_frame(&mut stream, MAX_BYTES)?;
+    assert!(matches!(&reply, SnapshotUpdate::Full(_)));
+    legacy.accept(reply)?;
+    assert!(legacy.confirmed().is_some());
+
+    // The environment switch enables the same explicit opt-in.
+    let (_env_server, env_address) =
+        start_server_strict_env(&package, &[], &[("VOXY_SERVER_ALLOW_LEGACY_V1", "1")])?;
+    let mut env_client = ReplicationClient::new();
+    let mut stream = connect(env_address)?;
+    env_client.request().write_request(&mut stream)?;
+    stream.flush()?;
+    let reply = SnapshotUpdate::read_frame(&mut stream, MAX_BYTES)?;
+    env_client.accept(reply)?;
+    assert!(env_client.confirmed().is_some());
+    Ok(())
+}
+
+#[test]
+fn unkeyed_tls_epoch_persists_across_restart_and_anchors_fail_closed()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = TempRoot::new("unkeyed-epoch")?;
+    let package = prepare_package(root.path())?;
+    let server_dir = root.path().join("tls-server");
+    write_server_identity(&server_dir, None)?;
+    let client_dir = root.path().join("tls-client");
+    write_client_identity(&client_dir, None)?;
+    let server_dir_text = server_dir.to_str().ok_or("non-UTF-8 server dir")?;
+    let server_epoch_path = server_dir.join("auth.epoch");
+    let server_epoch_anchor = state_anchor_path(&server_epoch_path);
+    let client_epoch_path = client_dir.join("auth.epoch");
+    let failure_args = ["127.0.0.1:0", "--tls", server_dir_text, "--allow-legacy-v1"];
+
+    let (server, address) = start_server(&package, &["--tls", server_dir_text])?;
+    let (status, stdout, stderr) = remote(&client_dir, address, &["watch", "1", "0"])?;
+    assert!(status.success(), "first unkeyed TLS watch failed: {stderr}");
+    let watch: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert!(watch["tick"].as_u64().is_some());
+    let first_epoch = PersistentClientEpoch::load(&server_epoch_path, None)?.epoch();
+    assert!(first_epoch > 0);
+    assert_eq!(
+        PersistentClientEpoch::load(&client_epoch_path, None)?.epoch(),
+        first_epoch
+    );
+    let first_primary = std::fs::read(&server_epoch_path)?;
+    drop(server);
+
+    let (server, address) = start_server(&package, &["--tls", server_dir_text])?;
+    let second_epoch = PersistentClientEpoch::load(&server_epoch_path, None)?.epoch();
+    assert!(
+        second_epoch > first_epoch,
+        "unkeyed TLS restart must advance the persisted epoch: {first_epoch} -> {second_epoch}"
+    );
+    let (status, stdout, stderr) = remote(&client_dir, address, &["watch", "1", "0"])?;
+    assert!(
+        status.success(),
+        "second unkeyed TLS watch failed: {stderr}"
+    );
+    let watch: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert!(watch["tick"].as_u64().is_some());
+    assert_eq!(
+        PersistentClientEpoch::load(&client_epoch_path, None)?.epoch(),
+        second_epoch
+    );
+    let second_primary = std::fs::read(&server_epoch_path)?;
+    let second_anchor = std::fs::read(&server_epoch_anchor)?;
+    drop(server);
+
+    // Rolling back the server epoch files fails startup before READY.
+    std::fs::write(&server_epoch_path, &first_primary)?;
+    let (status, output) = failing_startup(&package, &failure_args)?;
+    assert!(!status.success());
+    assert!(!output.contains(READY_PREFIX));
+    assert!(
+        output.contains("epoch"),
+        "unexpected rollback error: {output}"
+    );
+    std::fs::write(&server_epoch_path, &second_primary)?;
+
+    // Corrupting the primary or deleting only its anchor fails closed.
+    std::fs::write(&server_epoch_path, b"corrupt server epoch")?;
+    let (status, output) = failing_startup(&package, &failure_args)?;
+    assert!(!status.success());
+    assert!(!output.contains(READY_PREFIX));
+    assert!(
+        output.contains("epoch"),
+        "unexpected corrupt error: {output}"
+    );
+    std::fs::write(&server_epoch_path, &second_primary)?;
+    std::fs::remove_file(&server_epoch_anchor)?;
+    let (status, output) = failing_startup(&package, &failure_args)?;
+    assert!(!status.success());
+    assert!(!output.contains(READY_PREFIX));
+    assert!(
+        output.contains("anchor") || output.contains("epoch"),
+        "unexpected missing-anchor error: {output}"
+    );
+    std::fs::write(&server_epoch_anchor, &second_anchor)?;
+
+    // Deleting the whole trusted pair is the documented inherent reset limit:
+    // a fresh server starts with a new wall-clock epoch above the old one.
+    std::fs::remove_file(&server_epoch_path)?;
+    std::fs::remove_file(&server_epoch_anchor)?;
+    let (server, address) = start_server(&package, &["--tls", server_dir_text])?;
+    let fresh_epoch = PersistentClientEpoch::load(&server_epoch_path, None)?.epoch();
+    assert!(fresh_epoch > second_epoch);
+    let (status, _stdout, stderr) = remote(&client_dir, address, &["watch", "1", "0"])?;
+    assert!(
+        status.success(),
+        "fresh-pair unkeyed watch failed: {stderr}"
+    );
+    drop(server);
+    Ok(())
+}
+
+#[test]
+fn tls_default_identity_session_binding_and_opt_out() -> Result<(), Box<dyn std::error::Error>> {
+    let root = TempRoot::new("tls-identity-session")?;
+    let package = prepare_package(root.path())?;
+    let key_hex = "5a".repeat(32);
+    let key = ReplicationKey::from_bytes([0x5a; 32]);
+    let server_dir = root.path().join("tls-server");
+    write_server_identity(&server_dir, Some(&key_hex))?;
+    let client_dir = root.path().join("tls-client");
+    write_client_identity(&client_dir, Some(&key_hex))?;
+    let server_dir_text = server_dir.to_str().ok_or("non-UTF-8 server dir")?;
+    let epoch_path = client_dir.join("auth.epoch");
+    let watermark_path = client_dir.join("auth.watermark");
+
+    // Keyed TLS defaults to binding scoped sessions to the client certificate
+    // identity; the matching certificate-derived session is accepted.
+    let (server, address) = start_server(&package, &["--tls", server_dir_text, "--epoch", "41"])?;
+    let (status, stdout, stderr) = remote(&client_dir, address, &["watch", "1", "0"])?;
+    assert!(
+        status.success(),
+        "identity-bound default watch failed: {stderr}"
+    );
+    assert!(stdout.trim().len() > 1);
+    assert_eq!(read_client_epoch(&epoch_path, &key)?, 41);
+    let epoch_bytes = std::fs::read(&epoch_path)?;
+    let watermark_bytes = std::fs::read(&watermark_path)?;
+
+    // An explicit mismatched session token is rejected before state changes.
+    let (status, stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["watch", "1", "0"],
+        &[("VOXY_CLIENT_SESSION", "7")],
+    )?;
+    assert!(
+        !status.success(),
+        "mismatched session token unexpectedly succeeded: {stdout}"
+    );
+    assert!(stdout.trim().is_empty());
+    assert!(!stderr.is_empty());
+    assert_eq!(std::fs::read(&epoch_path)?, epoch_bytes);
+    assert_eq!(std::fs::read(&watermark_path)?, watermark_bytes);
+    drop(server);
+
+    // Explicit opt-out allows clients to choose arbitrary non-zero sessions.
+    let (server, address) = start_server(
+        &package,
+        &[
+            "--tls",
+            server_dir_text,
+            "--no-session-binding",
+            "--epoch",
+            "42",
+        ],
+    )?;
+    let (status, stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["watch", "1", "0"],
+        &[("VOXY_CLIENT_SESSION", "7")],
+    )?;
+    assert!(
+        status.success(),
+        "session-binding opt-out watch failed: {stderr}"
+    );
+    let watch: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert!(watch["tick"].as_u64().is_some());
+    assert_eq!(read_client_epoch(&epoch_path, &key)?, 42);
+    drop(server);
+
+    // The environment variable provides the same opt-out.
+    let (server, address) = start_server_env(
+        &package,
+        &["--tls", server_dir_text, "--epoch", "43"],
+        &[("VOXY_SERVER_NO_SESSION_BINDING", "1")],
+    )?;
+    let (status, stdout, stderr) = remote_with_env(
+        &client_dir,
+        address,
+        &["watch", "1", "0"],
+        &[("VOXY_CLIENT_SESSION", "8")],
+    )?;
+    assert!(
+        status.success(),
+        "session-binding env opt-out watch failed: {stderr}"
+    );
+    let watch: serde_json::Value = serde_json::from_str(stdout.trim())?;
+    assert!(watch["tick"].as_u64().is_some());
+    assert_eq!(read_client_epoch(&epoch_path, &key)?, 43);
+    drop(server);
+    Ok(())
+}
+
+#[test]
+fn scoped_watch_watermark_failure_prints_nothing_and_keeps_state()
+-> Result<(), Box<dyn std::error::Error>> {
+    let root = TempRoot::new("watch-watermark-fail")?;
+    let package = prepare_package(root.path())?;
+    let key_hex = "5a".repeat(32);
+    let key = ReplicationKey::from_bytes([0x5a; 32]);
+    let server_dir = root.path().join("tls-server");
+    write_server_identity(&server_dir, Some(&key_hex))?;
+    let client_dir = root.path().join("tls-client");
+    write_client_identity(&client_dir, Some(&key_hex))?;
+    let server_dir_text = server_dir.to_str().ok_or("non-UTF-8 server dir")?;
+    let epoch_path = client_dir.join("auth.epoch");
+    let watermark_path = client_dir.join("auth.watermark");
+
+    // Setup watch under epoch 51 persists client epoch 51 and a first watermark.
+    let (server, address) = start_server(&package, &["--tls", server_dir_text, "--epoch", "51"])?;
+    let (status, _stdout, stderr) = remote(&client_dir, address, &["watch", "1", "0"])?;
+    assert!(status.success(), "setup watch failed: {stderr}");
+    assert_eq!(read_client_epoch(&epoch_path, &key)?, 51);
+    drop(server);
+    let old_epoch_bytes = std::fs::read(&epoch_path)?;
+    let watermark_bytes = std::fs::read(&watermark_path)?;
+    let watermark_before = watermark_last(&watermark_path, &key)?;
+
+    // Restart under a higher epoch 52 and hold the watermark sibling lock. The
+    // reply arrives and stages; epoch 52 is persisted BEFORE watermark failure,
+    // but the watermark, receiver commit and printed output must not advance.
+    let (_server, address) = start_server(&package, &["--tls", server_dir_text, "--epoch", "52"])?;
+    let mut lock_name = watermark_path.as_os_str().to_os_string();
+    lock_name.push(".lock");
+    let lock_path = PathBuf::from(lock_name);
+    std::fs::create_dir(&lock_path)?;
+    let (status, stdout, stderr) = remote(&client_dir, address, &["watch", "1", "0"])?;
+    assert!(
+        !status.success(),
+        "watch with locked watermark unexpectedly succeeded: {stdout}"
+    );
+    assert!(
+        stdout.trim().is_empty(),
+        "state printed despite failed persistence"
+    );
+    assert!(
+        stderr.contains("lock") || stderr.contains("watermark"),
+        "unexpected watermark failure diagnostic: {stderr}"
+    );
+    // Meaningful epoch assertion: watch persists the advanced epoch 52 before
+    // the later watermark persistence step fails (and before printing/commit).
+    assert_eq!(
+        read_client_epoch(&epoch_path, &key)?,
+        52,
+        "watch must persist the advanced epoch before watermark persistence"
+    );
+    assert_ne!(std::fs::read(&epoch_path)?, old_epoch_bytes);
+    assert_eq!(std::fs::read(&watermark_path)?, watermark_bytes);
+    assert_eq!(watermark_last(&watermark_path, &key)?, watermark_before);
+    std::fs::remove_dir(&lock_path)?;
+
+    // Removing the interference lets the next scoped watch proceed normally.
+    let (status, stdout, stderr) = remote(&client_dir, address, &["watch", "1", "0"])?;
+    assert!(
+        status.success(),
+        "watch after lock release failed: {stderr}"
+    );
+    assert!(stdout.trim().len() > 1);
+    assert_eq!(read_client_epoch(&epoch_path, &key)?, 52);
+    assert!(watermark_last(&watermark_path, &key)? > watermark_before);
     Ok(())
 }

@@ -73,10 +73,10 @@ pub(super) fn root_basis(
         voxy_model::constant_parent_basis(model, settings, joint).map_err(error)?
     };
     Ok(Some(RootBasis {
-        source_axes,
         matrix,
         rotation,
         scale,
+        source_axes,
     }))
 }
 
@@ -506,6 +506,10 @@ fn character_paths<'a>(
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "character motion staging, path updates and fade admission share one ordered pass"
+)]
 pub(super) fn apply_character_motion(
     physics: &mut CharacterPhysics,
     scene: &mut SceneGraph,

@@ -12,7 +12,7 @@ use rustls::{
 use std::net::{SocketAddr, TcpStream};
 use std::path::Path;
 use std::sync::Arc;
-use voxy_scene::ReplicationKey;
+use voxy_scene::{ReplicationKey, derive_session_id};
 
 const PROTOCOL: &[u8] = b"voxy-game/1";
 const AUTH_KEY_FILE: &str = "auth.key";
@@ -119,7 +119,7 @@ impl Server {
     pub(super) fn accept(
         &self,
         mut socket: Socket,
-    ) -> Result<(StreamOwned<ServerConnection, Socket>, Role)> {
+    ) -> Result<(StreamOwned<ServerConnection, Socket>, Role, u64)> {
         let mut conn = ServerConnection::new(Arc::clone(&self.config))?;
         while conn.is_handshaking() {
             conn.complete_io(&mut socket)?;
@@ -138,7 +138,8 @@ impl Server {
         } else {
             return Err("unregistered client identity".into());
         };
-        Ok((StreamOwned::new(conn, socket), role))
+        let identity_session = derive_session_id(client.as_ref());
+        Ok((StreamOwned::new(conn, socket), role, identity_session))
     }
 }
 
@@ -146,6 +147,7 @@ pub(super) struct Client {
     config: Arc<ClientConfig>,
     server: ServerName<'static>,
     address: SocketAddr,
+    identity_session: u64,
 }
 
 impl Client {
@@ -160,11 +162,20 @@ impl Client {
             key(&dir.join("client.key"))?,
         )?;
         config.alpn_protocols = vec![PROTOCOL.to_vec()];
+        let leaf = certificates(&dir.join("client.pem"))?
+            .into_iter()
+            .next()
+            .ok_or("missing client certificate")?;
         Ok(Self {
             config: Arc::new(config),
             server: ServerName::try_from(server.to_owned())?,
             address,
+            identity_session: derive_session_id(leaf.as_ref()),
         })
+    }
+
+    pub(super) const fn identity_session_id(&self) -> u64 {
+        self.identity_session
     }
 
     pub(super) fn connect(&self) -> Result<StreamOwned<ClientConnection, Socket>> {

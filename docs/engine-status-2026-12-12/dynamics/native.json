@@ -26,10 +26,10 @@
     ],
     "previous_samples": 47,
     "previous_final_slot": "bb38c0c112842a7bb15d1c248a3b850a3a239f21f623bfd686a2d93e692fe753",
-    "interrupted_slot": "95113ec1af34a575a7a12cf3738714d0987781afc71e0ea844ad410f3c2f378c",
-    "final_slot": "6b9c358436d50cc922a3c88fab9279a78371d831b2a8da530fc37b84a9292a91",
+    "interrupted_slot": "d8b331b9ec8a196f9ea0c3e5e9619ed1a483140212d96e908ae0a9b64cccbca0",
+    "final_slot": "97444eb269e324353d78bc53e5cc877bb0ead0977c3c8cf9c64494613d73ed7b",
     "package": "b6525a8f0a8fec9be5c86813aa52c97c09051a0b7e649f50a0166addf3eca930",
-    "final_scene": "7af4f221bd5ef2526b2923a3c1db113264bcf6320f7fc991edc72a1d2693e3fb"
+    "final_scene": "88cba3b69358b83edb17b41ac661c52e3bffc88cf5c5d84311d28a39f613e344"
   },
   "switches": {
     "package": "652c2772216ca6438c1e55ff7ffa06bbca147022221beeff7bac5d81c1a29db7",

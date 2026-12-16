@@ -539,7 +539,7 @@ pub(crate) fn project_mesh_once(
     let mut corrected = false;
     for part_index in 0..world.parts.len() {
         let owner = world.parts[part_index].owner;
-        if owner == WORLD {
+        if owner == WORLD || (!world.joints.is_empty() && world.motions[owner].sleeping) {
             continue;
         }
         let shape = world.world_shape(part_index);
@@ -774,7 +774,13 @@ pub(crate) fn solve_contacts_once(
     constraints: &mut [ContactConstraint],
 ) -> bool {
     let mut changed = false;
+    let skip_sleeping = !world.joints.is_empty();
     for constraint in constraints.iter_mut() {
+        if skip_sleeping
+            && (world.motions[constraint.a].sleeping || world.motions[constraint.b].sleeping)
+        {
+            continue;
+        }
         changed |= solve_contact_constraint(&mut world.motions, constraint);
     }
     changed
@@ -802,6 +808,11 @@ pub(crate) fn project_contacts_once(world: &mut World) -> bool {
         }
         let owner_a = world.parts[a].owner;
         let owner_b = world.parts[b].owner;
+        if !world.joints.is_empty()
+            && (world.motions[owner_a].sleeping || world.motions[owner_b].sleeping)
+        {
+            continue;
+        }
         let inv_a = world.motions[owner_a].inv_mass;
         let inv_b = world.motions[owner_b].inv_mass;
         let total = inv_a + inv_b;

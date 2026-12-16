@@ -34,6 +34,15 @@
 //!
 //! Client commands may durably persist the highest accepted nonce in a bounded
 //! keyed `auth.watermark` file; see [`PersistentWatermark`].
+//! Each durable watermark and server-nonce file is paired with a sibling
+//! `.anchor` companion carrying a generation and keyed tag over the exact
+//! primary bytes (see [`crate::PersistentClientEpoch`] for client epochs and
+//! [`crate::state_anchor_path`]). Primary-only rollback, companion/primary
+//! deletion, tamper and torn writes fail closed; unlocked loads bounded-retry
+//! transient torn-pair gaps during concurrent updates. **Full-pair rollback**
+//! (restoring both files to an older authentic consistent pair) and removing
+//! every trusted state file are inherent limits without an external monotonic
+//! anchor and are not detected; regression tests document both.
 //!
 //! Durable watermark and server-nonce high-water updates are serialized with a
 //! sibling `.lock` file. A lock contains the `VXLK\x01` magic, a unique 16-byte
@@ -50,6 +59,10 @@ use crate::replication::{
     SiblingLock, SiblingLockError, create_sibling_lock, is_stale_sibling_lock,
     observe_sibling_lock, sibling_lock_path, try_reclaim_stale_sibling_lock,
 };
+use crate::replication_hardening::{
+    AnchorError, AnchorErrorKind, SERVER_NONCE_ANCHOR_DOMAIN, WATERMARK_ANCHOR_DOMAIN,
+    load_watermark_with_retry, read_nonce_block_with_retry, validate_pair, write_anchored_primary,
+};
 use crate::{
     AuthenticatedRecordKind, DocumentError, PredictionUpdate, ReplicationClient, ReplicationServer,
     SCOPED_RECORD_SCOPE_BYTES, SceneDeltaStreamError, SnapshotBaseline, SnapshotUpdate,
@@ -58,7 +71,7 @@ use crate::{
 use std::borrow::Cow;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::AtomicU64;
 use std::time::{Duration, SystemTime};
 
 const TAG_BYTES: usize = 32;
@@ -80,7 +93,6 @@ pub(crate) const SIBLING_LOCK_RECLAIM_ATTEMPTS: usize = 8;
 pub(crate) const SIBLING_LOCK_MAGIC: [u8; 5] = *b"VXLK\x01";
 pub(crate) const SIBLING_LOCK_TOKEN_BYTES: usize = 16;
 pub(crate) const SIBLING_LOCK_FILE_BYTES: usize = 5 + SIBLING_LOCK_TOKEN_BYTES + 4 + 8;
-static ATOMIC_TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 pub(crate) static SIBLING_LOCK_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Keyed-BLAKE3 tag domain for snapshot records.
@@ -248,13 +260,30 @@ pub enum WatermarkFileError {
     Locked { path: PathBuf },
 }
 
+impl From<AnchorError> for WatermarkFileError {
+    fn from(error: AnchorError) -> Self {
+        let AnchorError { path, kind } = error;
+        match kind {
+            AnchorErrorKind::Invalid(reason) => Self::Invalid { path, reason },
+            AnchorErrorKind::Read(source) => Self::Read { path, source },
+            AnchorErrorKind::Write(source) => Self::Write { path, source },
+        }
+    }
+}
+
 /// Durable client-side replay watermark bound to one [`ReplicationKey`].
 ///
 /// File format (45 bytes, `VXSW\x01`):
 /// `magic[5] | nonce u64 BE | keyed BLAKE3 tag[32]`, where the tag covers
 /// [`WATERMARK_TAG_DOMAIN`], the magic bytes and the nonce bytes. A missing
 /// file starts unwatermarked; a file with another length, magic or tag
-/// (including a modified/rolled-back nonce or a different key) is rejected.
+/// (including a modified nonce or a different key) is rejected. A sibling
+/// `.anchor` companion (generation + keyed tag over the primary bytes) makes
+/// primary-only rollback, companion/primary deletion, tamper and torn writes
+/// fail closed; unlocked loads bounded-retry transient torn-pair gaps. Full-pair
+/// rollback (restoring both files to an older consistent pair) and removing the
+/// whole trusted pair remain inherent limits without an external monotonic
+/// anchor: an older accepted nonce can then be replayed.
 ///
 /// Updates are written to a unique sibling temporary file, synced and
 /// atomically renamed while holding a sibling `.lock` file; the current file
@@ -272,16 +301,18 @@ pub struct PersistentWatermark {
 }
 
 impl PersistentWatermark {
-    /// Loads a watermark file; a missing file starts unwatermarked.
+    /// Loads an anchored watermark file; a missing pair starts unwatermarked.
+    /// Retries transient torn-pair observations from concurrent updates.
     /// # Errors
-    /// Rejects unreadable, malformed, truncated, oversized, tampered or
-    /// wrong-key files.
+    /// Rejects unreadable, malformed, truncated, oversized, tampered,
+    /// primary-only-rolled-back, unanchored or wrong-key files; an older
+    /// consistent full pair is accepted (documented full-pair rollback limit).
     pub fn load(
         path: impl Into<PathBuf>,
         key: &ReplicationKey,
     ) -> Result<Self, WatermarkFileError> {
         let path = path.into();
-        let last = read_watermark_file(&path, key)?;
+        let last = load_watermark_with_retry(&path, key)?;
         Ok(Self {
             path,
             key: key.clone(),
@@ -354,7 +385,7 @@ impl PersistentWatermark {
     }
 }
 
-fn acquire_sibling_lock(
+pub(crate) fn acquire_sibling_lock(
     target: &Path,
     default_name: &str,
 ) -> Result<SiblingLock, SiblingLockError> {
@@ -396,13 +427,16 @@ fn acquire_sibling_lock(
     Err(SiblingLockError::Busy(path))
 }
 
-fn read_watermark_file(
+pub(crate) fn read_watermark_file(
     path: &Path,
     key: &ReplicationKey,
 ) -> Result<Option<u64>, WatermarkFileError> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
-        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            validate_pair(path, Some(key), WATERMARK_ANCHOR_DOMAIN, None)?;
+            return Ok(None);
+        }
         Err(source) => {
             return Err(WatermarkFileError::Read {
                 path: path.to_path_buf(),
@@ -449,6 +483,7 @@ fn read_watermark_file(
             reason: "keyed tag mismatch (tampered file or wrong key)",
         });
     }
+    validate_pair(path, Some(key), WATERMARK_ANCHOR_DOMAIN, Some(&bytes))?;
     Ok(Some(nonce))
 }
 
@@ -461,62 +496,7 @@ fn write_watermark_file(
     bytes.extend_from_slice(&WATERMARK_MAGIC);
     bytes.extend_from_slice(&nonce.to_be_bytes());
     bytes.extend_from_slice(&key.watermark_tag(nonce));
-    write_atomic_sibling(path, &bytes).map_err(|source| WatermarkFileError::Write {
-        path: path.to_path_buf(),
-        source,
-    })
-}
-
-fn write_atomic_sibling(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent"))?;
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?;
-    let mut temp = None;
-    let mut handle = None;
-    for _ in 0..16 {
-        let counter = ATOMIC_TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let mut name = std::ffi::OsString::from(".");
-        name.push(file_name);
-        name.push(format!(".{}.{}.tmp", std::process::id(), counter));
-        let candidate = parent.join(name);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&candidate)
-        {
-            Ok(file) => {
-                temp = Some(candidate);
-                handle = Some(file);
-                break;
-            }
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(source) => return Err(source),
-        }
-    }
-    // Scope the file handle so it is closed before rename on every target
-    // (explicit `drop(file)` is a no-op on wasm where the stub handle has no
-    // destructor and is rejected by clippy::drop_non_drop).
-    let (temp, result) = {
-        let (Some(temp), Some(mut file)) = (temp, handle) else {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "could not create a unique temporary file",
-            ));
-        };
-        let result = file.write_all(bytes).and_then(|()| file.sync_all());
-        (temp, result)
-    };
-    if let Err(source) = result {
-        let _ = std::fs::remove_file(&temp);
-        return Err(source);
-    }
-    if let Err(source) = std::fs::rename(&temp, path) {
-        let _ = std::fs::remove_file(&temp);
-        return Err(source);
-    }
+    write_anchored_primary(path, Some(key), WATERMARK_ANCHOR_DOMAIN, &bytes)?;
     Ok(())
 }
 
@@ -574,6 +554,24 @@ pub struct ServerNonceBlock {
 /// [`PersistentWatermark`] (mtime age at least 30 seconds); fresh, corrupt or
 /// foreign locks are not stolen and a released lock is removed only by its
 /// token owner.
+///
+/// A sibling `.anchor` companion makes primary-only rollback, companion/primary
+/// deletion, tamper and torn writes fail closed; unlocked
+/// [`Self::read_reserved_block`] bounded-retries transient torn-pair gaps. Full-pair
+/// rollback and removal of the whole trusted pair are inherent limits without
+/// an external monotonic anchor: restoring both files to an older consistent
+/// block can reissue previously served nonces.
+impl From<AnchorError> for ServerNonceFileError {
+    fn from(error: AnchorError) -> Self {
+        let AnchorError { path, kind } = error;
+        match kind {
+            AnchorErrorKind::Invalid(reason) => Self::Invalid { path, reason },
+            AnchorErrorKind::Read(source) => Self::Read { path, source },
+            AnchorErrorKind::Write(source) => Self::Write { path, source },
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct ServerNonceCounter {
     path: PathBuf,
@@ -614,7 +612,7 @@ impl ServerNonceCounter {
         path: &Path,
         key: &ReplicationKey,
     ) -> Result<Option<ServerNonceBlock>, ServerNonceFileError> {
-        read_server_nonce_block(path, key)
+        read_nonce_block_with_retry(path, key)
     }
 
     /// Currently reserved block.
@@ -698,13 +696,16 @@ fn lock_server_nonce(path: &Path) -> Result<SiblingLock, ServerNonceFileError> {
     }
 }
 
-fn read_server_nonce_block(
+pub(crate) fn read_server_nonce_block(
     path: &Path,
     key: &ReplicationKey,
 ) -> Result<Option<ServerNonceBlock>, ServerNonceFileError> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
-        Err(source) if source.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(source) if source.kind() == io::ErrorKind::NotFound => {
+            validate_pair(path, Some(key), SERVER_NONCE_ANCHOR_DOMAIN, None)?;
+            return Ok(None);
+        }
         Err(source) => {
             return Err(ServerNonceFileError::Read {
                 path: path.to_path_buf(),
@@ -760,6 +761,7 @@ fn read_server_nonce_block(
             reason: "reserved nonce block range is empty or inverted",
         });
     }
+    validate_pair(path, Some(key), SERVER_NONCE_ANCHOR_DOMAIN, Some(&bytes))?;
     Ok(Some(ServerNonceBlock { base, end }))
 }
 
@@ -773,10 +775,8 @@ fn write_server_nonce_block(
     bytes.extend_from_slice(&block.base.to_be_bytes());
     bytes.extend_from_slice(&block.end.to_be_bytes());
     bytes.extend_from_slice(&key.server_nonce_tag(block.base, block.end));
-    write_atomic_sibling(path, &bytes).map_err(|source| ServerNonceFileError::Write {
-        path: path.to_path_buf(),
-        source,
-    })
+    write_anchored_primary(path, Some(key), SERVER_NONCE_ANCHOR_DOMAIN, &bytes)?;
+    Ok(())
 }
 
 /// Reads a big-endian `u64` field from an authenticated record prefix.

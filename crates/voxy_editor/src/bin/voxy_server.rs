@@ -1,26 +1,41 @@
 //! Headless project simulation with a loopback or mutually authenticated endpoint.
 //!
-//! Replication wire: legacy v1 frames (`VXSB\x01`, `VXSP\x02`, ...) remain
-//! accepted unchanged. Scoped v2 requests (`VXSB\x02` snapshot / `VXSP\x03`
+//! Replication wire: scoped v2 requests (`VXSB\x02` snapshot / `VXSP\x03`
 //! prediction) carry a client session id and the client's last accepted server
 //! epoch (`0` = unknown/first contact); replies echo both in `VXSA\x02`/
 //! `VXSP\x04` (unkeyed) or `VXSR\x08`/`VXSR\x09` (keyed). Unknown/older
 //! request epochs force a full snapshot, future client epochs and zero
-//! sessions are rejected, and
-//! `--session`/`VOXY_SERVER_SESSION` optionally binds scoped requests to one
-//! session id (legacy v1 frames carry no session/epoch and are never rejected
-//! for scope). Scoped command requests (`VXSC\x02` character, `VXSG\x02`
-//! checkpoint, `VXSI\x03` unsequenced input, `VXSI\x04` sequenced input,
-//! `VXSP\x05` applied input) accept epoch 0 or an older epoch and reply with
-//! the current server epoch, using scoped unkeyed frames or keyed `VXSR\x0a`..
-//! `VXSR\x0e` records covering session, epoch, family fields and canonical/
-//! exact payloads.
+//! sessions are rejected. Scoped command requests (`VXSC\x02` character,
+//! `VXSG\x02` checkpoint, `VXSI\x03` unsequenced input, `VXSI\x04` sequenced
+//! input, `VXSP\x05` applied input) accept epoch 0 or an older epoch and reply
+//! with the current server epoch, using scoped unkeyed frames or keyed
+//! `VXSR\x0a`..`VXSR\x0e` records covering session, epoch, family fields and
+//! canonical/exact payloads.
+//!
+//! Legacy v1 frames (`VXSB\x01`, `VXSP\x02`, ...) carry no session/epoch and
+//! are rejected by default; pass `--allow-legacy-v1` or set
+//! `VOXY_SERVER_ALLOW_LEGACY_V1=1` to opt into legacy v1 compatibility.
+//!
+//! Session binding: `--session`/`VOXY_SERVER_SESSION` explicitly binds scoped
+//! requests to one session id. Without it, TLS sessions default to the session
+//! token derived from the authenticated leaf client certificate; pass
+//! `--no-session-binding`/`VOXY_SERVER_NO_SESSION_BINDING=1` to opt out. For
+//! loopback transports there is no client certificate identity, so binding
+//! remains explicit `--session` only.
 //!
 //! Server epoch: `--epoch` overrides `VOXY_SERVER_EPOCH`; otherwise keyed
 //! servers use the base of the reserved durable nonce block (advances across
-//! restarts/clock rollback via `auth.nonce`) and unkeyed servers use wall-clock
-//! nanoseconds (not persisted; use `--epoch` for stable deployment or
-//! guaranteed monotonic epochs across restarts).
+//! restarts/clock rollback via `auth.nonce`), unkeyed TLS servers persist a
+//! monotonic default in `SERVER_DIRECTORY/auth.epoch`, and loopback unkeyed
+//! servers use wall-clock nanoseconds (not persisted; pass `--epoch` for stable
+//! deployment). Keyed nonce, client watermark and client/server epoch files
+//! carry a `.anchor` companion with a generation/keyed tag: primary-only
+//! rollback, companion/primary deletion, tamper and torn writes fail closed
+//! (unlocked loads boundedly retry transient torn-pair gaps). Restoring both
+//! files to an older consistent pair (full-pair rollback) and removing every
+//! trusted state file are inherent limits without an external monotonic anchor:
+//! older nonces/epochs can be replayed after a full-pair rollback, and full
+//! deletion is indistinguishable from fresh state.
 #[path = "voxy_server/checkpoint.rs"]
 mod checkpoint;
 #[cfg(feature = "remote-sessions")]
@@ -44,8 +59,8 @@ use voxy_editor::{
     CharacterReplicationSnapshot, GameHost, HeadlessGame, editor_component_registry,
 };
 use voxy_scene::{
-    AuthenticatedRecordKind, AuthenticatedReply, PredictionUpdate, ReplicationKey,
-    SCOPED_APPLIED_INPUT_REPLY_HEADER, SCOPED_APPLIED_INPUT_REQUEST_HEADER,
+    AuthenticatedRecordKind, AuthenticatedReply, PersistentClientEpoch, PredictionUpdate,
+    ReplicationKey, SCOPED_APPLIED_INPUT_REPLY_HEADER, SCOPED_APPLIED_INPUT_REQUEST_HEADER,
     SCOPED_CHARACTER_REQUEST_HEADER, SCOPED_CHECKPOINT_REQUEST_HEADER,
     SCOPED_PREDICTION_REQUEST_HEADER, SCOPED_SEQUENCED_INPUT_ACK_HEADER,
     SCOPED_SEQUENCED_INPUT_REQUEST_HEADER, SCOPED_SNAPSHOT_REQUEST_HEADER,
@@ -68,8 +83,12 @@ const INPUT_QUEUE_CAPACITY: usize = 32;
 const SERVER_EPOCH_ENV: &str = "VOXY_SERVER_EPOCH";
 const SERVER_SESSION_ENV: &str = "VOXY_SERVER_SESSION";
 #[cfg(feature = "remote-sessions")]
+const SERVER_LEGACY_V1_ENV: &str = "VOXY_SERVER_ALLOW_LEGACY_V1";
+#[cfg(feature = "remote-sessions")]
+const SERVER_NO_SESSION_BINDING_ENV: &str = "VOXY_SERVER_NO_SESSION_BINDING";
+#[cfg(feature = "remote-sessions")]
 const TLS_AUTH_NONCE_FILE: &str = "auth.nonce";
-const USAGE: &str = "usage: voxy_server PROJECT.vpak IP:PORT [--local-input] [--epoch EPOCH] [--session ID] [--auth-key KEY_FILE] | --tls SERVER_DIRECTORY (optional SERVER_DIRECTORY/auth.key); --epoch/VOXY_SERVER_EPOCH sets the instance epoch (default: persisted nonce block base when keyed, wall-clock otherwise); --session/VOXY_SERVER_SESSION optionally binds scoped requests to one session id; keyed sessions persist nonce high-water in SERVER_DIRECTORY/auth.nonce or <KEY_FILE>.nonce";
+const USAGE: &str = "usage: voxy_server PROJECT.vpak IP:PORT [--local-input] [--epoch EPOCH] [--session ID] [--auth-key KEY_FILE] [--allow-legacy-v1] [--no-session-binding] | --tls SERVER_DIRECTORY (optional SERVER_DIRECTORY/auth.key); --epoch/VOXY_SERVER_EPOCH sets the instance epoch (default: persisted nonce block base when keyed, persisted SERVER_DIRECTORY/auth.epoch when unkeyed TLS, wall-clock otherwise); --session/VOXY_SERVER_SESSION explicitly binds scoped requests to one session id, otherwise TLS sessions bind to the client certificate identity unless --no-session-binding/VOXY_SERVER_NO_SESSION_BINDING=1; legacy v1 frames are rejected unless --allow-legacy-v1/VOXY_SERVER_ALLOW_LEGACY_V1=1; keyed sessions persist nonce high-water in SERVER_DIRECTORY/auth.nonce or <KEY_FILE>.nonce with a sibling .anchor companion (as do auth.epoch and client auth.watermark)";
 
 struct LocalInput {
     commands: SyncSender<InputCommand>,
@@ -260,6 +279,8 @@ struct Endpoint {
     auth: Option<Auth>,
     epoch: u64,
     expected_session: Option<u64>,
+    allow_legacy_v1: bool,
+    no_session_binding: bool,
     #[cfg(feature = "remote-sessions")]
     checkpoints: SyncSender<checkpoint::Request>,
 }
@@ -276,13 +297,17 @@ impl Endpoint {
                 None,
                 self.epoch,
                 self.expected_session,
+                self.allow_legacy_v1,
             )?,
             #[cfg(feature = "remote-sessions")]
             Transport::Secure(server) => {
-                let (mut connection, role) = server.accept(socket)?;
+                let (mut connection, role, identity_session) = server.accept(socket)?;
                 let control = role == tls::Role::Controller;
                 let input = self.input.as_ref().filter(|_| control);
                 let checkpoints = control.then_some(&self.checkpoints);
+                let expected_session = self
+                    .expected_session
+                    .or_else(|| (!self.no_session_binding).then_some(identity_session));
                 dispatch(
                     &mut connection,
                     &self.state,
@@ -290,7 +315,8 @@ impl Endpoint {
                     self.auth.as_ref(),
                     checkpoints,
                     self.epoch,
-                    self.expected_session,
+                    expected_session,
+                    self.allow_legacy_v1,
                 )?;
                 connection.conn.send_close_notify();
                 connection.flush()?;
@@ -524,7 +550,8 @@ fn select_authoritative_update(
 
 #[expect(
     clippy::too_many_lines,
-    reason = "single request dispatch covers input, checkpoint and snapshot protocols"
+    clippy::too_many_arguments,
+    reason = "single request dispatch covers scoped/legacy input, checkpoint and snapshot protocols"
 )]
 fn dispatch(
     mut connection: impl Read + Write,
@@ -534,9 +561,26 @@ fn dispatch(
     checkpoints: Option<&SyncSender<checkpoint::Request>>,
     epoch: u64,
     expected_session: Option<u64>,
+    allow_legacy_v1: bool,
 ) -> Result<()> {
     let mut header = [0; 5];
     connection.read_exact(&mut header)?;
+    let scoped = [
+        SCOPED_CHECKPOINT_REQUEST_HEADER,
+        SCOPED_UNSEQUENCED_INPUT_REQUEST_HEADER,
+        SCOPED_SEQUENCED_INPUT_REQUEST_HEADER,
+        SCOPED_APPLIED_INPUT_REQUEST_HEADER,
+        SCOPED_CHARACTER_REQUEST_HEADER,
+        SCOPED_SNAPSHOT_REQUEST_HEADER,
+        SCOPED_PREDICTION_REQUEST_HEADER,
+    ]
+    .contains(&header);
+    if !scoped && !allow_legacy_v1 {
+        return Err(
+            "legacy v1 replication is disabled by default; use scoped epoch/session requests or enable --allow-legacy-v1"
+                .into(),
+        );
+    }
     if header == checkpoint::HEADER {
         return checkpoint::write_reply(
             &mut connection,
@@ -810,6 +854,10 @@ fn serve(listener: TcpListener, endpoint: Arc<Endpoint>) -> io::Result<()> {
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "CLI entry parses scoped/legacy/auth/session/epoch flags and starts the endpoint"
+)]
 fn main() -> Result<()> {
     let arguments: Vec<_> = std::env::args_os().skip(1).collect();
     #[cfg(feature = "remote-sessions")]
@@ -823,6 +871,8 @@ fn main() -> Result<()> {
     let mut auth_key_path: Option<&std::ffi::OsString> = None;
     let mut epoch_arg: Option<&std::ffi::OsString> = None;
     let mut session_arg: Option<&std::ffi::OsString> = None;
+    let mut allow_legacy_v1 = false;
+    let mut no_session_binding = false;
     #[cfg(feature = "remote-sessions")]
     let mut tls_directory: Option<&std::ffi::OsString> = None;
     let mut index = 0;
@@ -844,6 +894,14 @@ fn main() -> Result<()> {
                 session_arg = Some(rest.get(index + 1).ok_or(USAGE)?);
                 index += 2;
             }
+            Some("--allow-legacy-v1") if !allow_legacy_v1 => {
+                allow_legacy_v1 = true;
+                index += 1;
+            }
+            Some("--no-session-binding") if !no_session_binding => {
+                no_session_binding = true;
+                index += 1;
+            }
             #[cfg(feature = "remote-sessions")]
             Some("--tls") if tls_directory.is_none() => {
                 tls_directory = Some(rest.get(index + 1).ok_or(USAGE)?);
@@ -854,6 +912,11 @@ fn main() -> Result<()> {
     }
     let explicit_epoch = resolve_optional_id(epoch_arg, SERVER_EPOCH_ENV, "server epoch")?;
     let expected_session = resolve_optional_id(session_arg, SERVER_SESSION_ENV, "server session")?;
+    #[cfg(feature = "remote-sessions")]
+    {
+        allow_legacy_v1 |= env_flag(SERVER_LEGACY_V1_ENV);
+        no_session_binding |= env_flag(SERVER_NO_SESSION_BINDING_ENV);
+    }
     #[cfg(feature = "remote-sessions")]
     let (transport, local_input, auth_key, auth_nonce_path) = if let Some(directory) = tls_directory
     {
@@ -894,11 +957,19 @@ fn main() -> Result<()> {
         (None, _) => None,
         (Some(_), None) => return Err("keyed session is missing its nonce high-water path".into()),
     };
+    #[cfg(feature = "remote-sessions")]
+    let unkeyed_epoch_path = if auth.is_none() {
+        tls_directory.map(|directory| Path::new(directory).join("auth.epoch"))
+    } else {
+        None
+    };
+    #[cfg(not(feature = "remote-sessions"))]
+    let unkeyed_epoch_path: Option<PathBuf> = None;
     let epoch = match explicit_epoch {
-        Some(epoch) => epoch,
+        Some(epoch) => persist_unkeyed_epoch(unkeyed_epoch_path.as_deref(), Some(epoch))?,
         None => match &auth {
             Some(auth) => auth.epoch_seed()?,
-            None => initial_nonce(),
+            None => persist_unkeyed_epoch(unkeyed_epoch_path.as_deref(), None)?,
         },
     };
     run_package(
@@ -909,7 +980,42 @@ fn main() -> Result<()> {
         auth,
         epoch,
         expected_session,
+        allow_legacy_v1,
+        no_session_binding,
     )
+}
+
+#[cfg(feature = "remote-sessions")]
+fn env_flag(name: &str) -> bool {
+    std::env::var_os(name).is_some_and(|value| value == "1")
+}
+
+fn persist_unkeyed_epoch(path: Option<&Path>, explicit: Option<u64>) -> Result<u64> {
+    let Some(path) = path else {
+        return Ok(explicit.unwrap_or_else(initial_nonce));
+    };
+    let current = PersistentClientEpoch::load(path, None)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    let target = match explicit {
+        Some(epoch) => {
+            if epoch < current.epoch() {
+                return Err(format!(
+                    "server epoch {epoch} is below persisted unkeyed epoch {}",
+                    current.epoch()
+                )
+                .into());
+            }
+            epoch
+        }
+        None => initial_nonce().max(current.epoch().saturating_add(1)),
+    };
+    if target > current.epoch() {
+        let mut state = current;
+        state
+            .accept(target)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+    }
+    Ok(target)
 }
 
 fn parse_scoped_id(label: &str, value: &str) -> Result<u64> {
@@ -952,6 +1058,10 @@ fn load_auth_key(path: &Path) -> Result<ReplicationKey> {
     ReplicationKey::read_file(path).map_err(|error| format!("{}: {error}", path.display()).into())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "endpoint setup carries transport/auth/session/legacy hardening configuration"
+)]
 fn run_package(
     package: &Path,
     listener: TcpListener,
@@ -960,6 +1070,8 @@ fn run_package(
     auth: Option<Auth>,
     epoch: u64,
     expected_session: Option<u64>,
+    allow_legacy_v1: bool,
+    no_session_binding: bool,
 ) -> Result<()> {
     let local_address = listener.local_addr()?;
     let mut game = match transport {
@@ -994,6 +1106,8 @@ fn run_package(
         state: Arc::clone(&state),
         epoch,
         expected_session,
+        allow_legacy_v1,
+        no_session_binding,
         #[cfg(feature = "remote-sessions")]
         checkpoints,
     });

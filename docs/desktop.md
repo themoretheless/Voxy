@@ -235,12 +235,15 @@ voxy_player game.vpak --load session.slot
 prediction, character-снимок, checkpoint, а также input-ack/applied. Формат
 `VXSR` содержит семейство, prefix-поля (тики/последовательности), монотонный nonce,
 тег BLAKE3 и canonical payload; получатель проверяет домен, подпись, границы кадра
-и повторы nonce. Клиентские команды `watch`, `save`, `send` и `applied` проверяют
-подпись, если `auth.key` есть в каталоге клиента. `watch` всегда использует
-scoped-протокол epoch/session (`VXSB\x02`/`VXSP\x03` → `VXSA\x02`/`VXSP\x04` или
-keyed `VXSR\x08`/`\x09`); legacy v1 остаётся для старых клиентов и
-`VOXY_CLIENT_LEGACY=1`. Для loopback-сервера ключ включается параметром
-`--auth-key FILE`.
+и повторы nonce. Клиентские команды `watch`, `save`, `send` и `applied` проверяют подпись, если
+`auth.key` есть в каталоге клиента. `watch` всегда использует scoped-протокол
+epoch/session (`VXSB\x02`/`VXSP\x03` → `VXSA\x02`/`VXSP\x04` или keyed
+`VXSR\x08`/`\x09`), а `send`/`applied`/`save` по умолчанию используют scoped
+команды (`VXSI\x04`/`VXSP\x05`/`VXSG\x02`, keyed `VXSR\x0a..\x0e`).
+Legacy v1 по умолчанию **отклоняется**; для старых клиентов сервер должен явно
+включить `--allow-legacy-v1`/`VOXY_SERVER_ALLOW_LEGACY_V1=1`, а remote —
+`VOXY_CLIENT_LEGACY=1` (в этом режиме `auth.epoch` не читается). Для
+loopback-сервера ключ включается параметром `--auth-key FILE`.
 Сервер хранит high-water nonce блоками по 2^20 в `SERVER_DIRECTORY/auth.nonce`
 (для loopback `--auth-key FILE` — в `<FILE>.nonce`): при старте выбирается
 `max(текущее время, сохранённый конец блока)`, новый блок атомарно записывается
@@ -251,31 +254,51 @@ keyed `VXSR\x08`/`\x09`); legacy v1 остаётся для старых кли�
 до приёма ответа и атомарно обновляется только после успешной проверки подписи
 и полей; повтор кадра из прошлого запуска отклоняется, а повреждённый или
 недоступный для записи watermark останавливает команду до создания слота.
-Удаление или откат самого файла watermark/nonce не обнаруживается; устаревший
-lock-файл после аварийного завершения может временно блокировать работу;
-несколько одновременно работающих серверов на одном nonce-файле получают
-непересекающиеся блоки, но их nonce не упорядочены между собой для одного
-клиентского watermark. Без `auth.key` файлы nonce и watermark не используются.
-Keyed prediction-wire несовместим с предыдущей версией; TLS-роли и ограничение
-loopback сохранены.
+
+`auth.nonce`, `auth.watermark` и `auth.epoch` сопровождаются соседним
+`.anchor`-файлом (`VXAN\x01` + generation + keyed BLAKE3-тег поверх точных байт
+primary). Откат только primary (при более новом companion), удаление primary или
+companion, подмена/повреждение и частичная запись (torn pair) отклоняются
+fail-closed; незаблокированные чтения ограниченно повторяют кратковременный
+torn pair во время параллельной записи и всё равно отказывают при устойчивом
+несовпадении. **Восстановление обоих файлов к более старой внутренне
+согласованной подлинной паре (full-pair rollback) и полное удаление всего
+доверенного состояния (primary + companion + ключ для unkeyed) без внешнего
+монотонного якоря не обнаруживаются**: после full-pair rollback возможен повтор
+старых nonce/epoch, а полное удаление неотличимо от чистого старта. Прежние
+primary-only файлы без companion теперь отклоняются (нужна миграция/повторный
+anchor). Устаревший lock-файл после аварийного завершения может временно
+блокировать работу; несколько одновременно работающих серверов на одном
+nonce-файле получают непересекающиеся блоки, но их nonce не упорядочены между
+собой для одного клиентского watermark. Без `auth.key` файлы nonce и watermark не
+используются. Keyed prediction-wire несовместим с предыдущей версией; TLS-роли и
+ограничение loopback сохранены.
 
 Epoch/session защита от устаревших кадров: серверный инстанс имеет epoch
 (`--epoch EPOCH`/`VOXY_SERVER_EPOCH`, decimal или `0x`; по умолчанию для keyed —
-база зарезервированного блока nonce, для unkeyed — wall-clock), а каждый scoped-запрос
-несёт session id и ожидаемый epoch. Несовпадение epoch форсирует full-снимок,
-будущий/нулевой epoch и нулевой session отклоняются; `--session ID`/`VOXY_SERVER_SESSION`
-включает явную привязку session (без неё сервер stateless и эхо-возвращает session).
-`watch` хранит максимальный принятый epoch в `CLIENT_DIRECTORY/auth.epoch`
-(8 байт, с BLAKE3-тегом при `auth.key`; атомарная запись только вверх) и отклоняет
-ответы с меньшим epoch до обновления watermark; `VOXY_CLIENT_SESSION` задаёт session,
-а транспортные обрывы повторяются с новой session/epoch. Remote-команды `send`,
-`applied`, `save` и checkpoint по умолчанию используют scoped epoch/session
-(`VXSI\x04`/`VXSP\x05`/`VXSG\x02` и scoped-ответы; keyed — `VXSR\x0a..\x0e`),
-проверяют epoch/watermark до записи слота и при `VOXY_CLIENT_LEGACY=1` откатываются
-на legacy v1 (без чтения `auth.epoch`). Отдельной CLI-команды `character` и
-unsequenced input нет; scoped character реализован на уровне библиотеки/сервера.
-`auth.epoch` не блокируется межпроцессно; unkeyed scoped-кадры не аутентифицированы;
-legacy v1 обходит epoch-защиту.
+база зарезервированного блока nonce, для unkeyed TLS — персистентный монотонный
+`SERVER_DIRECTORY/auth.epoch`, для unkeyed loopback — wall-clock), а каждый
+scoped-запрос несёт session id и ожидаемый epoch. Несовпадение epoch форсирует
+full-снимок, будущий/нулевой epoch и нулевой session отклоняются. Для TLS scoped
+session по умолчанию выводится из leaf-сертификата клиента; `--session ID`/
+`VOXY_SERVER_SESSION` задаёт явный токен (он же переопределяет identity-сессию), а
+`--no-session-binding`/`VOXY_SERVER_NO_SESSION_BINDING=1` отключает привязку.
+Loopback без сертификата сохраняет только явный `--session`; без него сервер
+stateless и эхо-возвращает session. `watch` хранит максимальный принятый epoch в
+`CLIENT_DIRECTORY/auth.epoch` (anchored + interprocess lock; запись только вверх)
+и отклоняет ответы с меньшим epoch до обновления watermark. Full-pair rollback
+этого файла, как и для nonce/watermark, может вернуть старый epoch; полное
+удаление пары — неотличимо от fresh state. `VOXY_CLIENT_SESSION` переопределяет
+session на клиенте (должен совпадать с серверным `--session` или серверным
+opt-out, иначе запрос отклоняется), а транспортные обрывы `watch` повторяются с
+identity-derived (или явной) session и актуальным epoch. Remote-команды `send`,
+`applied`, `save` и checkpoint по умолчанию используют scoped epoch/session,
+проверяют epoch/watermark до записи слота и при `VOXY_CLIENT_LEGACY=1`
+откатываются на legacy v1 (только с серверным opt-in). Отдельной CLI-команды
+`character` и unsequenced input нет; scoped character реализован на уровне
+библиотеки/сервера, а его epoch персистится helper'ом `PersistentClientEpoch`/
+`persist_client_epoch` (у `AuthenticatedPredictionClient` epoch персистится
+автоматически). Unkeyed scoped-кадры не аутентифицированы.
 
 Номер команды начинается с единицы при запуске сервера. `accepted` подтверждает
 постановку в очередь. Дождитесь того же номера и тика применения в `applied`.

@@ -22,7 +22,10 @@ pub use import_config::{
     ModelImportConfig, NormalImportMode, is_valid_material_key, material_key,
 };
 mod project_gltf;
-pub use project_gltf::{ImportedGltf, ImportedNode, import_playback_gltf, import_project_gltf};
+pub use project_gltf::{
+    ImportedGltf, ImportedNode, StaticPart, StaticPartError, import_playback_gltf,
+    import_project_gltf, select_static_part,
+};
 pub mod animals;
 mod checkpoint;
 mod gltf_animation;

@@ -84,11 +84,17 @@ mod prefab;
 pub use prefab::{Prefab, PrefabError, PrefabNode};
 
 mod replication;
+mod replication_hardening;
 mod replication_session;
 mod replication_session_auth;
 pub use replication::{
     AuthenticatedPredictionClient, PredictionClient, PredictionUpdate, SceneDeltaStreamError,
     SceneSnapshotDelta, SnapshotBaseline, SnapshotRollbackBuffer, SnapshotUpdate, TickSnapshot,
+};
+pub use replication_hardening::{
+    CLIENT_EPOCH_MAGIC, CLIENT_EPOCH_TAG_DOMAIN, ClientEpochFileError, PersistentClientEpoch,
+    STATE_ANCHOR_BYTES, STATE_ANCHOR_MAGIC, STATE_ANCHOR_SUFFIX, STATE_ANCHOR_TAG_DOMAIN,
+    derive_session_id, persist_client_epoch, state_anchor_path,
 };
 pub use replication_session::{
     LEGACY_EPOCH, ReplicationClient, ReplicationServer, SCOPED_AUTHENTICATED_PREDICTION_HEADER,

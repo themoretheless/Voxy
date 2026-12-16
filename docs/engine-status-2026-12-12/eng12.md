@@ -88,3 +88,61 @@ Linux ARM64 передал одну команду, несмотря на час
 SHA-256 равна `9f656b14abd632cf3526c4d1a69ccfec9b10c1458a01d22d823c0d0c5afb8a5d`.
 Обе системы работали на одной физической машине.
 
+
+## Раунд 26 · ужесточение auth/session (task-161)
+
+Долговременные файлы `auth.nonce`, `auth.watermark` и `auth.epoch` теперь
+сопровождаются соседним `.anchor`-файлом с монотонной генерацией и keyed
+BLAKE3-тегом поверх точных байт основного файла. Откат только основного файла,
+удаление primary или companion, частичная запись (torn pair) и подмена
+генерации отклоняются fail-closed; форматы primary сохранены, но прежние
+primary-only файлы без companion требуют миграции (удалить/пересоздать
+состояние). Восстановление **обоих** файлов к более старой внутренне
+согласованной подлинной паре (**full-pair rollback**) проверки согласованности
+проходит: без внешнего монотонного якоря его нельзя отличить от актуального
+состояния, поэтому после него возможен повтор старых nonce/epoch. Вместе с
+полным удалением всего доверенного состояния (primary + companion + ключ для
+unkeyed, неотличимо от чистого старта) это принципиальный inherent limit;
+regression-тесты явно документируют такое поведение (epoch, watermark, nonce).
+Незаблокированные загрузки ограниченно повторяют кратковременный torn pair между
+двумя atomic rename при параллельной записи и всё равно отказывают fail-closed
+при устойчивом несовпадении.
+
+Обновления `auth.epoch` выполняются под тем же sibling-lock протоколом, что
+nonce/watermark: несколько процессов сходятся к максимальному принятому epoch,
+затем проверяется откат. Unkeyed TLS-сервер по умолчанию персистит epoch в
+`SERVER_DIRECTORY/auth.epoch` (и увеличивает его при рестарте); loopback без
+каталога использует wall-clock/`--epoch`.
+
+Legacy v1 теперь отклоняется по умолчанию; совместимость включается явно
+`--allow-legacy-v1`/`VOXY_SERVER_ALLOW_LEGACY_V1=1` (remote fallback
+`VOXY_CLIENT_LEGACY=1` требует этого на сервере). Для TLS scoped-сессий
+привязка включена по умолчанию: session id выводится из leaf-сертификата
+клиента; `--session`/`VOXY_SERVER_SESSION` задаёт явный токен, а
+`--no-session-binding`/`VOXY_SERVER_NO_SESSION_BINDING=1` отключает привязку.
+Loopback без сертификата сохраняет только явный `--session`.
+
+Keyed checkpoint scoped-путь декодирует слот один раз до сохранения
+epoch/watermark и записи файла. Watch в remote применяет ответ к staged-копии
+receiver, сохраняет epoch и replay-watermark и только затем коммитит/печатает
+состояние (ошибка записи/блокировки не печатает и не меняет состояние).
+`AuthenticatedPredictionClient` получил durable epoch (`with_persistent_epoch` /
+`with_persistent_session`) с сохранением до коммита staged-состояния; для
+scoped character клиентов экспортированы `PersistentClientEpoch` и
+`persist_client_epoch` (персистенция вызывается вызывающим кодом).
+
+Квалификация: `replication_auth_multiprocess` (8 тестов) дополнен
+multi-process epoch-lock, anchor rollback/deletion/torn, full-pair rollback
+регрессиями (watermark/nonce/epoch) и конкурентными читатель/писатель тестами
+для watermark/nonce; `replication_epoch_qualification` проверяет durable epoch
+prediction-клиента; `server_auth` — legacy deny/opt-in, unkeyed epoch
+persistence/rollback/anchor failure, TLS identity-session default/opt-out,
+watermark write-failure без печати/коммита (с проверкой, что новый epoch уже
+персистентен, а watermark — нет) и отклонение foreign-key anchored epoch.
+
+Остаются: per-client identity keys/roles и отзыв доступа сверх TLS-ролей
+controller/spectator и certificate-derived session не реализованы; scoped
+character epoch персистится через helper вызывающего кода (CLI character нет);
+loopback unkeyed epoch не персистится (используйте `--epoch`); full-pair
+rollback и полное удаление доверенного состояния не обнаруживаются без внешнего
+монотонного якоря; WAN/физическое железо не квалифицированы.

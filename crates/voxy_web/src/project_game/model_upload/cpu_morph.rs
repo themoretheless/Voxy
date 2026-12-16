@@ -32,6 +32,9 @@ pub(crate) fn prepare_cpu_morph(
     remaining_geometry: &mut u64,
 ) -> Result<(), JsValue> {
     for (slot, instance) in instances.iter_mut().enumerate() {
+        if instance.part.is_some() {
+            continue;
+        }
         let Some(model) = models.get(&instance.asset) else {
             continue;
         };

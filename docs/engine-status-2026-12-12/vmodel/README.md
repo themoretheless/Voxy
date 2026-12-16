@@ -13,10 +13,10 @@ byte-identical.
 Final `web/pkg` rebuilt from the current tree with
 `VOXY_WEB_PROFILE=dev VOXY_WASM_BINDGEN=/tmp/voxy-wasm-bindgen-0.2.127/bin/wasm-bindgen web/build.sh`:
 
-- `web/pkg/voxy_web_bg.wasm`: 44,051,354 B, SHA-256
-  `f78c77984b401b679bace76bd783e91e7ecab83bf1082e370644b6c558867d2a`
-- `web/pkg/voxy_web.js`: 171,945 B, SHA-256
-  `9a35cae5892a946642d6902a6ca13538ece8f17eac08d6a5a83454dfc2d64dfb`
+- `web/pkg/voxy_web_bg.wasm`: 44,349,439 B, SHA-256
+  `74ecaa82e2341e5fa2eff0ae89b8b29b73858b336bded97d6f27070f812e4db0`
+- `web/pkg/voxy_web.js`: 172,886 B, SHA-256
+  `0a3c3d86c6ab069a37a9e56a5530094a550165b58a082febbe2d8c24ee3d590c`
 - Browser: `Google Chrome Canary.app` (`Chrome/161.0.8219.4`) and
   `Microsoft Edge.app` (`Edg/159.0.4402.55`), headless. The qualification
   shell runs inside an outer process sandbox, so the test launcher adds
@@ -218,15 +218,17 @@ target/debug/voxy_editor --build-project \
     coarse square 6 indices, one constant `[0.12,0,0]` POSITION morph target,
     `bob` clip (root +0.3 Y, weight 0 → 1 over 1 s), morph node `Face`.
   - `proof.lod` (467 B, SHA-256 `9aa8e683…`) is a morph-aware archive
-    (`VOXYMCD1`) encoded through the public morph API:
-    `morph-lod/certify_proof.rs` is the reference program (copy it to a
-    temporary `voxy_model` example to rerun; it is not part of the crate);
-    `generate_subdivided_lod_witnesses(source, coarse_square, 0, 100)` +
-    `encode_skinned_morph_lod_archive(mesh, &morph, &names, &[0.5], variants,
-    MorphLodArchiveLimits { bytes:16 MiB, positions:65_536, levels:8,
-    indices:1_572_864, cells:262_144, morphs:256, morph_vectors:1_500_000 })`.
-    Certified level-1 error is 0.00800000038 model units and the recorded
-    weight bound is deliberately 0.5 while the clip reaches 1.0.
+    (`VOXYMCD1`) now reproducible with the authoring CLI:
+    `voxy_editor --certify-lod morph-lod/project/base.glb <coarse.indices>
+    proof.lod --weight-bound 0.5` (see “LOD authoring CLI” below).
+    `morph-lod/certify_proof.rs` remains the original reference program;
+    the encoder path is `generate_subdivided_lod_witnesses(source,
+    coarse_square, 0, 100)` + `encode_skinned_morph_lod_archive(mesh, &morph,
+    &names, &[0.5], variants, MorphLodArchiveLimits { bytes:16 MiB,
+    positions:65_536, levels:8, indices:1_572_864, cells:262_144, morphs:256,
+    morph_vectors:1_500_000 })`. Certified level-1 error is 0.00800000038
+    model units and the recorded weight bound is deliberately 0.5 while the
+    clip reaches 1.0.
   - Scene: near scale 4.0 at `[0.03,-2.0,-0.94]`, far scale 0.8 at
     `[-2.2,-0.4,-0.016]`, red lit material, sun directional shadow + opaque
     shadow casters, camera target `[0,0,0]`, distance 8, yaw 0.4, pitch 0.45.
@@ -259,6 +261,146 @@ target/debug/voxy_editor --build-project \
 - Observed Edge: first far 0.7932427888842108 px / near 6.289632232840634 px
   with the same selection/residency; posed fallback identical; captures
   `eae57fa4…` / `99952192…`, WebGPU and WebGL byte-identical.
+
+## Model parts (`editor.model-part.v1`)
+
+Static glTF/GLB and static `.vmodel` bases can select one imported node with
+`editor.model-part.v1: {"node": <index>}`. Semantics are identical in the
+browser player, editor preview/Play and native player:
+
+- **Whole model** (component absent): combined mesh / certified static LOD /
+  animated skinning + morph; unchanged from previous rounds.
+- **Concrete node**: index into the imported glTF node array (after
+  primitive expansion). A mesh-bearing node selects its base mesh, material,
+  texture/sampling and transform; an in-range non-mesh node (glTF root,
+  hierarchy/helper node produced by editor `expand_model`) draws nothing, so
+  expanded hierarchies and prefab documents remain valid. The scene object's
+  world transform replaces the glTF node's local/parent transform, matching
+  editor expanded hierarchies and the native `select_model_part` convention.
+  Selected parts deliberately use base geometry only (no per-part LOD),
+  matching native.
+- **Hierarchy container** `{"node": 4294967295}`: expanded-hierarchy container;
+  it draws nothing itself and its child objects carry concrete part indices.
+  Children use their own scene transforms (copied from the imported node local
+  transform by `expand_model`).
+- **Rejected**: out-of-range indices, concrete parts on animated/skinned/morph
+  models (`animated models require a whole-model owner`) and parts on OBJ
+  bases (`model part selection requires a glTF hierarchy`).
+  Editor package validation, editor model reload, native project load and web
+  project build use the same checks; `voxy_model::select_static_part` is the
+  shared node-index resolver: in-range mesh nodes render as parts, in-range
+  non-mesh nodes are valid no-ops, `u32::MAX` containers are valid and draw
+  nothing, and only out-of-range indices reject.
+
+### Part fixture and browser evidence
+
+- Generator: `parts/make_fixture.py` (builds `parts/project/base.glb`,
+  `coarse.indices`, scene/assets/recipe, then runs `voxy_editor --certify-lod`).
+- `base.glb` (1,804 B, SHA-256 `0378b21d…`): nodes `root` (0, no mesh),
+  `Left` (1, red quad + tiny extra triangle, translation -0.55), `Right`
+  (2, green quad + tiny extra triangle, translation +0.55); coarse indices
+  drop both tiny triangles (error 0.008 model units).
+- `proof.lod` (722 B, SHA-256 `8eaa04dc…`), `model.vmodel` recipe v1;
+  `coarse.indices` SHA-256 `306b954a…`.
+- `parts/browser-model-parts.vpak` (19,069 B, SHA-256 `c52827f0…`, sources=6:
+  `project.voxy`, `assets.json`, `main.scene.json`, `model.vmodel`,
+  `base.glb`, `proof.lod`).
+- Scene: `whole-near` (whole `.vmodel`, scale 4), `whole-far` (whole `.vmodel`,
+  scale 0.6), `part-direct` (`.vmodel` node 2 green), `part-raw` (raw GLB node 1
+  red), `hierarchy` container (`node=4294967295`) with `hier-left` (node 1 red)
+  and `hier-right` (node 2 green), and `container-empty` (`node=4294967295`, no
+  children).
+- Chrome Canary 161.0.8219.4 (`parts/evidence/report.json`), WebGPU and WebGL
+  captures byte-identical `c016c07e…` (4,342 B; red 116,065 px, green
+  116,048 px; 4 red + 4 green components): `whole-near`/`whole-far` show both
+  colors (near 91506 red + 91506 green; far 2070 + 2070); `part-direct`
+  red=0/green=11,236; `part-raw` red=11,253/green=0; `hier-left`
+  red=11,236/green=0; `hier-right` red=0/green=11,236; `container-empty`
+  red=0/green=0. LOD telemetry contains only `whole-far` (desired/selected 1,
+  coarse 0.4847 px) and `whole-near` (0/0, coarse 3.5394 px), shared residency
+  `[true,true]`.
+- Edge 159.0.4402.55 (`parts/evidence/edge/report.json`): WebGPU/WebGL
+  byte-identical `5a2edebf…` (4,403 B; red/green 120,200 each; coarse errors
+  3.6002 / 0.4930 px); all region and component assertions pass identically.
+- Command:
+
+```sh
+python3 tools/test_web_model_parts.py --browser "$CHROME" --pkg web/pkg \
+  --output docs/engine-status-2026-12-12/vmodel/parts/evidence
+python3 tools/test_web_model_parts.py --browser "$EDGE" --pkg web/pkg \
+  --output docs/engine-status-2026-12-12/vmodel/parts/evidence/edge
+
+# Native real-adapter pixel check for the same parts package (ignored by default):
+cargo test --locked -p voxy_native_player --lib offscreen_selected_model_parts -- --ignored
+```
+
+Editor/native coverage: `crates/voxy_editor/tests/model_parts.rs` exports a
+valid part project (whole + direct + raw + container + child), runs
+`HeadlessGame::play_project` and `open_package`, and rejects out-of-range,
+animated/skinned/morph and OBJ parts; in-range non-mesh helper nodes are valid
+no-ops and the `u32::MAX` container is valid.
+`crates/voxy_native_player/src/render.rs` validates the same static/animated/
+OBJ cases before upload and contains an ignored real-adapter pixel test,
+`render::lod_tests::offscreen_selected_model_parts_render_only_selected_nodes`,
+which loads `parts/browser-model-parts.vpak`, renders at 960×540 and asserts the
+same per-region color isolation (direct vmodel/raw parts, hierarchy children,
+empty container and whole certified-LOD instances). It passes locally on the
+Metal adapter with
+`cargo test --locked -p voxy_native_player --lib offscreen_selected_model_parts -- --ignored`.
+`crates/voxy_model/src/project_gltf.rs` unit-tests `select_static_part`.
+
+## LOD authoring CLI (`voxy_editor --certify-lod`)
+
+`voxy_editor --certify-lod BASE COARSE OUTPUT` certifies one coarse LOD level
+from a base OBJ/glTF/GLB and a coarse OBJ variant (static OBJ bases) or a
+whitespace-separated index-list file (all bases). It reuses the runtime witness
+generators, archive encoders and decoders (`generate_indexed_lod_witnesses`,
+`generate_subdivided_lod_witnesses`, `encode_lod_archive`,
+`encode_skinned_morph_lod_archive`, `decode_*`), re-verifies the encoded bytes
+and never writes on failure. The output is written atomically: a uniquely named
+temporary file in the output directory is completely written and synced before
+rename over the destination; write/sync/rename failures remove the temporary
+file and preserve any existing output.
+
+Options: `--kind static|skinned|morph` (auto-detected from the base),
+`--search indexed|subdivided` (auto: indexed for static/skinned, subdivided for
+morph), `--depth N` (default 0), `--triangle-budget N` (default 4,000,000),
+`--weight-bound F[,F...]` (morph; default authored `morph_weight_bounds()`),
+`--limits bytes=…,positions=…,levels=…,indices=…,cells=…,morphs=…,morph_vectors=…`
+(defaults match the editor/native archive limits). Errors are reported with
+the failing stage (`witness generation`, `archive encoding`/`re-verification`,
+`skeletal/morph LOD verification`, `morph LOD palette`).
+
+```sh
+cargo build --locked -p voxy_editor --bin voxy_editor
+
+# Static certified OBJ (coarse variant remapped to base vertices)
+target/debug/voxy_editor --certify-lod \
+  docs/engine-status-2026-12-12/vmodel/project/base.obj \
+  docs/engine-status-2026-12-12/vmodel/project/lod-1.obj \
+  docs/engine-status-2026-12-12/vmodel/project/proof.lod \
+  --kind static --search indexed --depth 1 --triangle-budget 1000000
+
+# Skinned GLB (coarse index list)
+target/debug/voxy_editor --certify-lod \
+  docs/engine-status-2026-12-12/vmodel/skinned/project/base.glb \
+  docs/engine-status-2026-12-12/vmodel/parts/project/coarse.indices /tmp/skinned.lod
+
+# Morph-aware GLB (explicit 0.5 weight bound; authored bounds are the default)
+target/debug/voxy_editor --certify-lod \
+  docs/engine-status-2026-12-12/vmodel/morph-lod/project/base.glb \
+  /tmp/morph.indices /tmp/morph.lod --weight-bound 0.5
+```
+
+`project/lod-1.obj` is the pinned meshopt probe output (`run_importer_probe.py`)
+used as the static coarse variant (SHA-256 `a5354d5c…`); it is not referenced
+by the package and does not change its closure. `project/proof.lod` (139,436 B,
+SHA-256 `03adaece…`), `skinned/project/proof.lod` (377 B, `cfea1d8d…`),
+`morph-lod/project/proof.lod` (467 B, `9aa8e683…`) and
+`parts/project/proof.lod` (722 B, `8eaa04dc…`) are reproduced byte-identically
+by the CLI. `tools/test_model_lod_authoring.py` checks all four fixtures,
+deterministic reruns, invalid indices, limit exhaustion and kind mismatch;
+evidence is in `authoring/report.json`.
 
 ## Existing regressions (final `web/pkg`, Chrome Canary)
 
@@ -362,6 +504,15 @@ VOXY_WEB_NO_SANDBOX=1 python3 tools/test_web_browser.py --browser "$EDGE" --pkg 
 # Existing static-vmodel regression reports:
 VOXY_WEB_NO_SANDBOX=1 python3 tools/test_web_browser.py --browser "$CHROME" --pkg web/pkg \
   --output "$VM/evidence/regression-animated-gltf" --case webgpu-animation-animated-gltf
+
+# Model-part selection fixture (Chrome and Edge, WebGPU + WebGL):
+python3 tools/test_web_model_parts.py --browser "$CHROME" --pkg web/pkg \
+  --output "$VM/parts/evidence"
+python3 tools/test_web_model_parts.py --browser "$EDGE" --pkg web/pkg \
+  --output "$VM/parts/evidence/edge"
+
+# Deterministic LOD authoring reproduction (static/skinned/morph/parts):
+python3 tools/test_model_lod_authoring.py --report "$VM/authoring/report.json"
 VOXY_WEB_NO_SANDBOX=1 python3 tools/test_web_browser.py --browser "$CHROME" --pkg web/pkg \
   --output "$VM/evidence/regression-webgl-dynamics" --case webgl-dynamics-assembly
 VOXY_WEB_NO_SANDBOX=1 python3 tools/test_web_browser.py --browser "$CHROME" --pkg web/pkg \
@@ -394,8 +545,28 @@ report carries the runtime hashes above.
 - WebGL has no device-loss recovery path in this runtime (existing limitation):
   WebGPU recovery tests remain, WebGL cases assert byte-identical same-tick
   replay instead. Web has no project checkpoint/restore API.
-- Whole-model LOD only; `editor.model-part.v1` selection remains unsupported.
+- `editor.model-part.v1` is now honored for static glTF/GLB and static `.vmodel`
+  bases in the browser player, editor preview/Play and native player, including
+  expanded-hierarchy containers. Selected parts intentionally render base node
+  geometry only (no per-part LOD), matching native; whole-model certified
+  static/skinned/morph LOD remains unchanged. Concrete parts on animated/
+  skinned/morph bases and on OBJ bases reject at validation. Browser E2E
+  covers valid part rendering/telemetry and the native real-adapter pixel test
+  above covers the same fixture; invalid-part rejection is covered by shared
+  `select_static_part` unit tests plus editor package/Play and native
+  project-load tests rather than a separate invalid browser package.
   Candidate selection uses the single browser primary camera.
+- Native selected-part pixel coverage is the `#[ignore]`d real-adapter test
+  `offscreen_selected_model_parts_render_only_selected_nodes` (passes locally on
+  Metal against the checked-in parts `.vpak`); GPU-less CI skips it, so browser
+  E2E remains the default pixel gate.
+- LOD authoring is exposed as the `voxy_editor --certify-lod` CLI (plus the
+  public `voxy_editor::model_lod_certify` library API); there is no interactive
+  GUI/MCP button for it, and producing a coarse variant/index list remains an
+  upstream simplification step (e.g. the pinned meshopt probe for the static
+  fixture). Existing `morph-lod/certify_proof.rs` and
+  `skinned/make_fixture.py` remain as historical/reference producers and are
+  reproduced byte-identically by the CLI.
 - WebGL CPU fallback re-evaluates/bakes morph geometry per accepted pose/tick
   (bounded by the 128 MiB geometry budget and atomic old-geometry refund); it is
   intended for compatibility, not large-mesh performance. GPU compute skinning

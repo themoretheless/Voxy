@@ -8,19 +8,20 @@ Single skinned morph primitive (5 vertices, one joint, "Face" node):
 - "bob" clip translates root +0.3 Y and drives the morph weight 0 -> 1 over 1 s.
 
 The checked-in `proof.lod` (morph archive magic VOXYMCD1, 467 bytes, SHA-256
-9aa8e683d879187b8041e78cc0e2d445dda51555d22522f9f39226f39e7c65b3) was encoded
-once through the public morph-LOD API:
-  generate_subdivided_lod_witnesses(source, coarse_square, 0, 100)
-  encode_skinned_morph_lod_archive(
-      mesh, &morph, &model.morph_target_names(0), &[0.5],
-      &[CertifiedLodSubdivisionVariant { indices: [0,1,2,0,2,3], ... }],
-      MorphLodArchiveLimits { bytes:16MiB, positions:65_536, levels:8,
-          indices:1_572_864, cells:262_144, morphs:256, morph_vectors:1_500_000 })
-The certified level-1 error is 0.00800000038 model units. The archive weight
-bound is deliberately 0.5 while the clip reaches 1.0, so later ticks exercise
-the required uncertified-weight fallback to exact base geometry (LOD0).
+9aa8e683d879187b8041e78cc0e2d445dda51555d22522f9f39226f39e7c65b3) is produced
+by the authoring CLI:
+  target/debug/voxy_editor --certify-lod project/base.glb project/coarse.indices
+    project/proof.lod --weight-bound 0.5
+Internally that runs generate_subdivided_lod_witnesses(source, coarse_square, 0)
++ encode_skinned_morph_lod_archive(mesh, &morph, &model.morph_target_names(0),
+&[0.5], variants, MorphLodArchiveLimits { bytes:16MiB, positions:65_536,
+levels:8, indices:1_572_864, cells:262_144, morphs:256, morph_vectors:1_500_000 })
+and re-verifies the encoded bytes. The certified level-1 error is
+0.00800000038 model units. The archive weight bound is deliberately 0.5 while
+the clip reaches 1.0, so later ticks exercise the required uncertified-weight
+fallback to exact base geometry (LOD0).
 
-Usage:
+Usage (build `voxy_editor` first so proof.lod is regenerated too):
   python3 docs/engine-status-2026-12-12/vmodel/morph-lod/make_fixture.py
 Then package with:
   target/debug/voxy_editor --build-project \
@@ -30,9 +31,11 @@ Then package with:
 import json
 from pathlib import Path
 import struct
+import subprocess
 
 ROOT = Path(__file__).resolve().parents[4]
 PROJECT = Path(__file__).resolve().parent / "project"
+COARSE_INDICES = [0, 1, 2, 0, 2, 3]
 
 
 def main():
@@ -125,6 +128,15 @@ def main():
     )
     PROJECT.mkdir(parents=True, exist_ok=True)
     (PROJECT / "base.glb").write_bytes(glb)
+    (PROJECT / "coarse.indices").write_text(
+        " ".join(map(str, COARSE_INDICES)) + "\n")
+    certifier = ROOT / "target/debug/voxy_editor"
+    if certifier.is_file():
+        subprocess.run([
+            str(certifier), "--certify-lod",
+            str(PROJECT / "base.glb"), str(PROJECT / "coarse.indices"),
+            str(PROJECT / "proof.lod"), "--weight-bound", "0.5",
+        ], check=True)
 
 
 if __name__ == "__main__":

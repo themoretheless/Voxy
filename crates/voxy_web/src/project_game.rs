@@ -56,6 +56,15 @@ pub(crate) struct Gpu<'a> {
     pub(crate) queue: &'a wgpu::Queue,
 }
 
+/// Mirror of `voxy_model_runtime::ModelPart` for the `editor.model-part.v1`
+/// component codec. `u32::MAX` marks an expanded-hierarchy container; concrete
+/// indices select one glTF node from a static model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct ModelPartComponent {
+    node: u32,
+}
+
 #[derive(Debug)]
 pub(crate) struct ProjectGame {
     data: Rc<ProjectData>,
@@ -139,6 +148,10 @@ pub(crate) struct ProjectGraphics {
     texture: SceneTexture,
     decal: decal::DecalGraphics,
     models: BTreeMap<AssetId, ProjectModel>,
+    /// Static `editor.model-part.v1` node selections keyed by `(asset, node)`.
+    /// Whole-model entries live in `models`; selected parts use base node
+    /// geometry only (no LOD, animation, skinning or morphing).
+    part_models: BTreeMap<(AssetId, u32), ProjectModel>,
     instances: Vec<ProjectInstance>,
     lod_histories: BTreeMap<NodeId, SceneLodHistory>,
     lod_observations: BTreeMap<NodeId, LodObservation>,
@@ -201,6 +214,8 @@ struct SkinnedLodInstance {
 struct ProjectInstance {
     owner: NodeId,
     asset: AssetId,
+    /// Concrete `editor.model-part.v1` node index, or None for whole models.
+    part: Option<u32>,
     transforms: Vec<SceneTransform>,
     playback: Option<ProjectPlayback>,
     cpu_geometry: Vec<Option<SceneGeometry>>,
@@ -438,6 +453,9 @@ fn project_registry() -> Result<ComponentRegistry, JsValue> {
         .register::<String>("editor.model.v1")
         .map_err(error)?;
     registry
+        .register::<ModelPartComponent>("editor.model-part.v1")
+        .map_err(document_error)?;
+    registry
         .register::<voxy_gameplay::AngularMotion>("game.angular-motion.v1")
         .map_err(document_error)?;
     registry
@@ -630,6 +648,13 @@ impl ProjectGame {
 
     pub(crate) fn take_audio(&mut self) -> Option<js_sys::Float32Array> {
         self.sound.take()
+    }
+
+    /// Observable host audio status (RMS/peak/samples, selected reverb zone,
+    /// listener position and per-source Doppler/occlusion/pinna/low-pass/ITD
+    /// state) for browser E2E and diagnostics.
+    pub(crate) fn audio_status(&self) -> Result<String, JsValue> {
+        self.sound.status(&self.loaded.graph)
     }
 
     pub(crate) fn observe(&self, tape: &[u8], step: u32) -> Result<String, JsValue> {
@@ -917,10 +942,12 @@ impl ProjectGame {
         // certified LOD scenes additionally expose their last selection pass
         // so browser qualification can assert candidate levels and errors.
         let has_lod = self.graphics.instances.iter().any(|instance| {
-            self.graphics
-                .models
-                .get(&instance.asset)
-                .is_some_and(|model| model.lod.is_some())
+            instance.part.is_none()
+                && self
+                    .graphics
+                    .models
+                    .get(&instance.asset)
+                    .is_some_and(|model| model.lod.is_some())
         });
         if !has_lod {
             return Ok(document);
@@ -929,6 +956,9 @@ impl ProjectGame {
         let (target_pixels, hysteresis) = ProjectLod::policy();
         let mut instances = Vec::new();
         for instance in &self.graphics.instances {
+            if instance.part.is_some() {
+                continue;
+            }
             let Some(model) = self.graphics.models.get(&instance.asset) else {
                 continue;
             };
@@ -1116,11 +1146,16 @@ impl ProjectGame {
             viewport,
             lod_histories: &mut self.graphics.lod_histories,
         };
+        let models = &self.graphics.models;
+        let part_models = &self.graphics.part_models;
         for (index, instance) in self.graphics.instances.iter_mut().enumerate() {
             let Some(world) = worlds[index] else {
                 continue;
             };
-            let model = &self.graphics.models[&instance.asset];
+            let model = match instance.part {
+                None => &models[&instance.asset],
+                Some(part) => &part_models[&(instance.asset.clone(), part)],
+            };
             frame.add(&mut batch, instance, model, world, queue, encoder)?;
         }
         let decal_eye = camera.map(|camera| camera.eye);
@@ -1239,26 +1274,54 @@ impl ProjectGraphics {
         let mut skinner = None;
         let mut remaining_draws = DRAW_LIMIT;
         let mut models = BTreeMap::new();
+        let mut part_models = BTreeMap::new();
         let mut instances = Vec::new();
         for (owner, _) in graph.components::<ModelAnimation>() {
             if graph.component::<String>(owner).map_err(error)?.is_none() {
                 return Err(error("model animation requires a model binding"));
+            }
+            if graph
+                .component::<ModelPartComponent>(owner)
+                .map_err(error)?
+                .is_some_and(|part| part.node != u32::MAX)
+            {
+                return Err(error("animated models require a whole-model owner"));
             }
         }
         for (owner, _) in graph.components::<ModelRetarget>() {
             if graph.component::<String>(owner).map_err(error)?.is_none() {
                 return Err(error("retarget profile requires a model binding"));
             }
+            if graph
+                .component::<ModelPartComponent>(owner)
+                .map_err(error)?
+                .is_some_and(|part| part.node != u32::MAX)
+            {
+                return Err(error("retarget profile requires a whole-model owner"));
+            }
         }
-        for (_, model) in graph.components::<String>() {
+        for (owner, model) in graph.components::<String>() {
             let asset = AssetId(model.clone());
-            if !models.contains_key(&asset) {
+            let part = graph
+                .component::<ModelPartComponent>(owner)
+                .map_err(error)?
+                .map(|part| part.node);
+            // Expanded-hierarchy containers (`u32::MAX`) draw nothing; children
+            // carry concrete part indices and render imported node meshes.
+            if part == Some(u32::MAX) {
+                continue;
+            }
+            if part.is_none() {
+                if models.contains_key(&asset) {
+                    continue;
+                }
                 let source = assets
                     .source(&asset)
                     .ok_or_else(|| error(format!("missing model {model}")))?;
                 let parts = load_model(
                     package,
                     source,
+                    None,
                     renderer,
                     device,
                     queue,
@@ -1266,6 +1329,25 @@ impl ProjectGraphics {
                     &mut skinner,
                 )?;
                 models.insert(asset.clone(), parts);
+            } else {
+                let node = part.unwrap_or_default();
+                if part_models.contains_key(&(asset.clone(), node)) {
+                    continue;
+                }
+                let source = assets
+                    .source(&asset)
+                    .ok_or_else(|| error(format!("missing model {model}")))?;
+                let parts = load_model(
+                    package,
+                    source,
+                    Some(node),
+                    renderer,
+                    device,
+                    queue,
+                    &mut budget,
+                    &mut skinner,
+                )?;
+                part_models.insert((asset, node), parts);
             }
         }
         let mut bindings = bindings::Bindings {
@@ -1281,7 +1363,17 @@ impl ProjectGraphics {
         };
         for (owner, model) in graph.components::<String>() {
             let asset = AssetId(model.clone());
-            let model = &models[&asset];
+            let part = graph
+                .component::<ModelPartComponent>(owner)
+                .map_err(error)?
+                .map(|part| part.node);
+            if part == Some(u32::MAX) {
+                continue;
+            }
+            let model = match part {
+                None => &models[&asset],
+                Some(node) => &part_models[&(asset.clone(), node)],
+            };
             let playback = bindings.attach(owner, model)?;
             let count = model.parts.len();
             remaining_draws = remaining_draws
@@ -1297,6 +1389,7 @@ impl ProjectGraphics {
             instances.push(ProjectInstance {
                 owner,
                 asset,
+                part,
                 transforms,
                 playback,
                 cpu_geometry: vec![None; count],
@@ -1322,6 +1415,7 @@ impl ProjectGraphics {
                 .map_err(error)?,
             decal,
             models,
+            part_models,
             instances,
             lod_histories: BTreeMap::new(),
             lod_observations: BTreeMap::new(),

@@ -18,7 +18,12 @@
 //! core's per-shape manifolds, tolerances and material-less mesh rules (each
 //! part's own friction and restitution). Mesh contacts participate in the
 //! support-graph/hull sleep test and mesh scenes use the triangle core's
-//! slope-sleep speed limit; jointed bodies still never sleep. The CCD variant
+//! slope-sleep speed limit. Jointed bodies sleep through the joint/contact
+//! island rule and a static-load probe (equilibrium under gravity, springs,
+//! contacts and joints), so chains, pendulums and limit-loaded bodies freeze
+//! only when they are actually supported and wake on commands, moving anchors,
+//! motors, limit violations, spring imbalance or contact with an awake body.
+//! The CCD variant
 //! shares the bounded adaptive movement limit (linear and rotational rim
 //! displacement, including joint anchor arms) with mesh contacts: crossing a
 //! thin triangle, wall or floor cannot skip from one side to the other without
@@ -115,8 +120,17 @@
 //! spheres), contacts in sorted part-pair order and joints in slice order. No
 //! warm starting is used, so a step is a pure function of its inputs.
 //!
-//! Jointed bodies never sleep; unjointed bodies sleep with the support-graph
-//! and contact-hull test shared with the composite core.
+//! Jointed bodies sleep with combined joint and dynamic-contact islands: an
+//! island may sleep when every member is below the sleep speed, every touching
+//! joint is settled (anchors, alignment, weld orientation, hinge limits, no
+//! moving target and no active motor target), the island is held by a fixed
+//! anchor or by supported and balanced contacts, soft springs are at
+//! equilibrium, and a static-load probe from rest under gravity, springs,
+//! contacts and joints does not induce motion. Unjointed bodies keep the
+//! support-graph and contact-hull test shared with the composite core. Sleeping
+//! is immediate (no timer), so continuation from a checkpoint is bit-exact;
+//! jointed bodies wake transitively on commands, moving world anchors, active
+//! motors, violated limits, spring imbalance and contact with an awake body.
 //!
 //! [`step_oriented_bodies_with_joints_3d_ccd`] adds bounded adaptive
 //! substepping. Before each substep the gravity and spring forces for that
@@ -147,6 +161,7 @@
 
 mod contacts;
 mod joints;
+mod sleep;
 mod solver;
 mod types;
 mod world;
@@ -156,6 +171,12 @@ mod mesh_tests;
 
 #[cfg(test)]
 mod moving_tests;
+
+#[cfg(test)]
+mod chain_tests;
+
+#[cfg(test)]
+mod sleep_tests;
 
 pub use solver::{
     step_oriented_bodies_with_joints_3d, step_oriented_bodies_with_joints_3d_ccd,
@@ -186,7 +207,9 @@ pub const MAX_ITERATIONS: usize = 64;
 /// Maximum adaptive substeps used by the continuous step, including the
 /// acceleration-inclusive full-tick displacement estimate.
 pub const MAX_SUBSTEPS_3D: usize = 256;
-/// Linear or rim speed below which a supported, unjointed body may sleep.
+/// Linear or rim speed below which a supported body may sleep. Jointed
+/// islands additionally require settled joints, spring equilibrium and a
+/// static-load probe within a tighter balance tolerance.
 pub const SLEEP_LINEAR_VELOCITY_3D: f64 = 0.05;
 /// Relative tolerance factor for contact bands and queries.
 pub const CONTACT_TOLERANCE_FACTOR: f64 = 64.0 * f64::EPSILON;

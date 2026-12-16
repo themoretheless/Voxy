@@ -323,6 +323,52 @@ pub fn head_shadow_cutoff_hz(strength: f32) -> f32 {
     HEAD_SHADOW_MAX_CUTOFF_HZ + (HEAD_SHADOW_MIN_CUTOFF_HZ - HEAD_SHADOW_MAX_CUTOFF_HZ) * strength
 }
 
+/// Pinna front/back + elevation cue: level front-hemisphere bypass cutoff.
+pub const PINNA_MAX_CUTOFF_HZ: f32 = 20_000.0;
+/// Pinna cutoff for a source directly behind the listener (`rear == 1`).
+pub const PINNA_REAR_CUTOFF_HZ: f32 = 5_000.0;
+/// Pinna cutoff for a source directly above the listener (`elevation == 1`).
+pub const PINNA_ELEVATION_ABOVE_CUTOFF_HZ: f32 = 11_000.0;
+/// Pinna cutoff for a source directly below the listener (`elevation == -1`).
+pub const PINNA_ELEVATION_BELOW_CUTOFF_HZ: f32 = 6_500.0;
+/// Minimum `rear`/`|elevation|` magnitude treated as a bypass.
+pub const PINNA_BYPASS_EPSILON: f32 = 1.0e-6;
+
+/// Maps listener-relative rear and signed elevation factors to a bounded pinna
+/// low-pass cutoff, or `None` for the level front-hemisphere/center bypass.
+///
+/// `rear = clamp(-dot(direction, forward), 0, 1)` is zero in the front
+/// hemisphere and lateral plane, one directly behind the listener; `elevation =
+/// clamp(dot(direction, up), -1, 1)` is one overhead and minus one underfoot.
+/// The model is a deterministic spherical-head/pinna approximation (not a
+/// measured HRTF dataset): rear sources sweep linearly from 20 kHz to 5 kHz and
+/// elevated/underfoot sources sweep to 11 kHz above / 6.5 kHz below; when both
+/// cues are active the lower cutoff wins (stronger attenuation). Exact level
+/// front-hemisphere geometry (`rear == 0`, `elevation == 0`, including the
+/// centered/front/side axes) returns `None` so legacy and center output stay
+/// bit-exact. Nonfinite inputs also return `None`.
+#[must_use]
+pub fn pinna_cutoff_hz(rear: f32, elevation: f32) -> Option<f32> {
+    if !rear.is_finite() || !elevation.is_finite() {
+        return None;
+    }
+    let rear = rear.clamp(0.0, 1.0);
+    let elevation = elevation.clamp(-1.0, 1.0);
+    if rear <= PINNA_BYPASS_EPSILON && elevation.abs() <= PINNA_BYPASS_EPSILON {
+        return None;
+    }
+    let rear_cutoff = PINNA_MAX_CUTOFF_HZ + (PINNA_REAR_CUTOFF_HZ - PINNA_MAX_CUTOFF_HZ) * rear;
+    let elevation_cutoff = if elevation >= 0.0 {
+        PINNA_MAX_CUTOFF_HZ + (PINNA_ELEVATION_ABOVE_CUTOFF_HZ - PINNA_MAX_CUTOFF_HZ) * elevation
+    } else {
+        PINNA_MAX_CUTOFF_HZ + (PINNA_ELEVATION_BELOW_CUTOFF_HZ - PINNA_MAX_CUTOFF_HZ) * (-elevation)
+    };
+    let cutoff = rear_cutoff
+        .min(elevation_cutoff)
+        .clamp(PINNA_REAR_CUTOFF_HZ, PINNA_MAX_CUTOFF_HZ);
+    Some(cutoff)
+}
+
 /// Computes the ISO 9613-1 atmospheric sound absorption coefficient $\alpha$ in $\text{dB/m}$
 /// from acoustic `frequency_hz`, ambient `temp_celsius`, `relative_humidity_pct`
 /// $\in [0, 100]$, and local atmospheric `pressure_kpa` (50..=110 kPa), with the
@@ -974,5 +1020,47 @@ mod tests {
         );
         assert_eq!(MAX_HEAD_SHADOW_STRENGTH, 1.0);
         assert_eq!((HEAD_SHADOW_FAR_LEFT, HEAD_SHADOW_FAR_RIGHT), (1, 2));
+    }
+
+    #[test]
+    fn pinna_cutoff_maps_rear_elevation_and_bypass() {
+        assert_eq!(pinna_cutoff_hz(0.0, 0.0), None);
+        assert_eq!(pinna_cutoff_hz(PINNA_BYPASS_EPSILON / 2.0, 0.0), None);
+        assert_eq!(pinna_cutoff_hz(0.0, -PINNA_BYPASS_EPSILON / 2.0), None);
+        assert_eq!(pinna_cutoff_hz(1.0, 0.0), Some(PINNA_REAR_CUTOFF_HZ));
+        assert_eq!(
+            pinna_cutoff_hz(0.0, 1.0),
+            Some(PINNA_ELEVATION_ABOVE_CUTOFF_HZ)
+        );
+        assert_eq!(
+            pinna_cutoff_hz(0.0, -1.0),
+            Some(PINNA_ELEVATION_BELOW_CUTOFF_HZ)
+        );
+        // Both cues active: the lower/stronger cutoff wins.
+        assert_eq!(pinna_cutoff_hz(1.0, 1.0), Some(PINNA_REAR_CUTOFF_HZ));
+        assert_eq!(
+            pinna_cutoff_hz(0.5, -1.0),
+            Some(PINNA_ELEVATION_BELOW_CUTOFF_HZ)
+        );
+        // Monotonic sweep from bypass to the rear endpoint.
+        let mut previous = PINNA_MAX_CUTOFF_HZ;
+        for step in 1..=10 {
+            let cutoff = pinna_cutoff_hz(step as f32 / 10.0, 0.0).unwrap();
+            assert!(cutoff < previous, "{cutoff} !< {previous}");
+            previous = cutoff;
+        }
+        // Out-of-range/nonfinite inputs clamp or bypass deterministically.
+        assert_eq!(pinna_cutoff_hz(2.0, 0.0), Some(PINNA_REAR_CUTOFF_HZ));
+        assert_eq!(pinna_cutoff_hz(-1.0, 0.0), None);
+        assert_eq!(
+            pinna_cutoff_hz(0.0, 5.0),
+            Some(PINNA_ELEVATION_ABOVE_CUTOFF_HZ)
+        );
+        assert_eq!(
+            pinna_cutoff_hz(0.0, -5.0),
+            Some(PINNA_ELEVATION_BELOW_CUTOFF_HZ)
+        );
+        assert_eq!(pinna_cutoff_hz(f32::NAN, 0.0), None);
+        assert_eq!(pinna_cutoff_hz(1.0, f32::INFINITY), None);
     }
 }

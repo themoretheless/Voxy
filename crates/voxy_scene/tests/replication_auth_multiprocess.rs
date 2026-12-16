@@ -13,18 +13,22 @@
 //! | [`server_nonce_blocks_are_disjoint_across_processes`] | 4 concurrent children | disjoint contiguous reserved blocks, per-process/global monotonic nonces, persisted high-water, parent follow-up reserve |
 //! | [`persistent_watermark_high_water_and_replay_across_processes`] | 4 concurrent + 4 sequential children | concurrent high-water convergence, cross-process replay rejection, monotonic persisted high-water |
 //! | [`authenticated_prediction_client_replay_and_reconnect_across_processes`] | 3 sequential children + parent | initial accept, cross-process replay rejection, reconnect with persistent watermark, fresh acceptance above high-water |
+//! | [`anchored_epoch_updates_converge_across_processes`] | 4 concurrent children + parent | epoch lock serialization, maximum convergence, anchor companion, stale lower-epoch rejection |
+//! | [`anchored_watermark_and_nonce_state_reject_rollback_deletion_and_torn_pairs`] | parent | primary-only rollback, companion/primary deletion, torn pair, whole-pair reset limit |
+//! | [`full_pair_rollback_replays_older_watermark_and_nonce_blocks`] | parent | documented full-pair rollback inherent limit: replay of older nonce/block |
+//! | [`unlocked_watermark_and_nonce_readers_retry_torn_pairs_and_fail_closed`] | writer + reader threads | bounded transient torn-pair retries, monotonic reads, persistent mismatch fail-closed |
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use voxy_scene::{
-    AuthenticatedPredictionClient, ComponentRegistry, PersistentWatermark, PredictionUpdate,
-    ReplicationKey, SceneDocument, ServerNonceBlock, ServerNonceCounter, SnapshotUpdate,
-    TickSnapshot, WatermarkFileError,
+    AuthenticatedPredictionClient, ComponentRegistry, PersistentClientEpoch, PersistentWatermark,
+    PredictionUpdate, ReplicationKey, SceneDocument, ServerNonceBlock, ServerNonceCounter,
+    SnapshotUpdate, TickSnapshot, WatermarkFileError, state_anchor_path,
 };
 
 const MAX_BYTES: usize = 256 * 1024;
@@ -33,6 +37,7 @@ const WORKER_TEST: &str = "auth_multiprocess_child_worker";
 const ENV_MODE: &str = "VOXY_AUTH_CHILD_MODE";
 const ENV_KEY_SEED: &str = "VOXY_AUTH_CHILD_KEY_SEED";
 const ENV_NONCE_PATH: &str = "VOXY_AUTH_CHILD_NONCE_PATH";
+const ENV_EPOCH_PATH: &str = "VOXY_AUTH_CHILD_EPOCH_PATH";
 const ENV_WATERMARK_PATH: &str = "VOXY_AUTH_CHILD_WATERMARK_PATH";
 const ENV_WALL_SEED: &str = "VOXY_AUTH_CHILD_WALL_SEED";
 const ENV_BLOCK_SIZE: &str = "VOXY_AUTH_CHILD_BLOCK_SIZE";
@@ -108,6 +113,19 @@ fn require_key_seed() -> u8 {
         .expect("valid child key seed")
 }
 
+fn child_epoch() {
+    let path = PathBuf::from(require_env(ENV_EPOCH_PATH));
+    let key = key_from_seed(require_key_seed());
+    let target = require_u64_env(ENV_TARGET);
+    let mut epoch = PersistentClientEpoch::load(&path, Some(&key)).expect("child load epoch");
+    let accepted = epoch.accept(target).is_ok();
+    child_print(&[
+        ("target", target.to_string()),
+        ("epoch", epoch.epoch().to_string()),
+        ("accepted", accepted.to_string()),
+    ]);
+}
+
 fn child_print(fields: &[(&str, String)]) {
     let rendered: Vec<String> = fields
         .iter()
@@ -132,6 +150,7 @@ fn auth_multiprocess_child_worker() {
         "watermark" => child_watermark(),
         "prediction_initial" => child_prediction_initial(),
         "prediction_replay" => child_prediction_replay(),
+        "epoch" => child_epoch(),
         other => panic!("unknown multiprocess child mode {other}"),
     }
 }
@@ -795,5 +814,408 @@ fn authenticated_prediction_client_replay_and_reconnect_across_processes() {
     );
     eprintln!(
         "multiprocess prediction: initial=100 reconnect=101,102 parent=103 elapsed={elapsed:?}"
+    );
+}
+
+#[test]
+fn anchored_epoch_updates_converge_across_processes() {
+    let started = Instant::now();
+    let dir = TempDir::new("epoch");
+    let path = dir.path().join("auth.epoch");
+    let key = key_from_seed(0x77);
+    let mut initial = PersistentClientEpoch::load(&path, Some(&key)).expect("initial epoch");
+    initial.accept(100).expect("initial epoch write");
+    drop(initial);
+
+    let targets = [200_u64, 201, 202, 203];
+    let requests: Vec<ChildRequest> = targets
+        .iter()
+        .map(|target| ChildRequest {
+            mode: "epoch",
+            envs: vec![
+                (ENV_EPOCH_PATH, path.to_string_lossy().into_owned()),
+                (ENV_KEY_SEED, "119".to_string()),
+                (ENV_TARGET, target.to_string()),
+            ],
+        })
+        .collect();
+    let results = run_concurrent(requests);
+    for (target, records) in targets.iter().zip(results) {
+        let record = &records[0];
+        assert_eq!(parse_u64(record, "target"), *target);
+        assert!(record.contains_key("accepted"), "missing accepted field");
+    }
+    let final_epoch = PersistentClientEpoch::load(&path, Some(&key))
+        .expect("load converged epoch")
+        .epoch();
+    assert_eq!(
+        final_epoch, 203,
+        "concurrent epoch updates must converge to the maximum"
+    );
+    assert!(
+        state_anchor_path(&path).exists(),
+        "epoch companion anchor must accompany primary state"
+    );
+    assert_no_lock_artifacts(dir.path());
+
+    // Parent continuation above the converged maximum succeeds; a stale lower
+    // epoch is rejected without changing the anchored pair.
+    let before = std::fs::read(&path).expect("read epoch before stale");
+    let mut next = PersistentClientEpoch::load(&path, Some(&key)).expect("load next epoch");
+    assert!(
+        next.accept(203).is_ok(),
+        "equal epoch is an idempotent no-op"
+    );
+    assert!(next.accept(202).is_err(), "stale lower epoch must fail");
+    assert_eq!(
+        std::fs::read(&path).expect("read epoch after stale"),
+        before
+    );
+    next.accept(204).expect("higher epoch accepted");
+    assert_eq!(
+        PersistentClientEpoch::load(&path, Some(&key))
+            .expect("reload epoch")
+            .epoch(),
+        204
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "multi-process epoch test exceeded bound: {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn anchored_watermark_and_nonce_state_reject_rollback_deletion_and_torn_pairs() {
+    let dir = TempDir::new("anchors");
+    let key = key_from_seed(0x7a);
+
+    // Watermark anchor: rollback, torn pair, companion deletion and primary
+    // deletion all fail closed; deleting the whole trusted pair is the
+    // documented inherent reset limit.
+    let watermark_path = dir.path().join("auth.watermark");
+    let watermark_anchor = state_anchor_path(&watermark_path);
+    let mut watermark = PersistentWatermark::load(&watermark_path, &key).expect("load watermark");
+    watermark.accept(10).expect("accept 10");
+    let primary10 = std::fs::read(&watermark_path).expect("read primary 10");
+    let anchor10 = std::fs::read(&watermark_anchor).expect("read anchor 10");
+    watermark.accept(20).expect("accept 20");
+    let primary20 = std::fs::read(&watermark_path).expect("read primary 20");
+    let anchor20 = std::fs::read(&watermark_anchor).expect("read anchor 20");
+
+    std::fs::write(&watermark_path, &primary10).expect("rollback primary");
+    assert!(
+        PersistentWatermark::load(&watermark_path, &key).is_err(),
+        "rolled-back watermark primary must fail closed"
+    );
+    std::fs::write(&watermark_path, &primary20).expect("restore primary");
+    assert!(
+        PersistentWatermark::load(&watermark_path, &key).is_ok(),
+        "current anchored pair loads"
+    );
+    std::fs::write(&watermark_anchor, &anchor10).expect("old anchor");
+    assert!(
+        PersistentWatermark::load(&watermark_path, &key).is_err(),
+        "torn watermark pair must fail closed"
+    );
+    std::fs::write(&watermark_anchor, &anchor20).expect("restore anchor");
+    std::fs::remove_file(&watermark_anchor).expect("delete anchor");
+    assert!(
+        PersistentWatermark::load(&watermark_path, &key).is_err(),
+        "deleted watermark companion must fail closed"
+    );
+    std::fs::write(&watermark_anchor, &anchor20).expect("restore anchor");
+    std::fs::remove_file(&watermark_path).expect("delete primary");
+    assert!(
+        PersistentWatermark::load(&watermark_path, &key).is_err(),
+        "deleted watermark primary must fail closed"
+    );
+    std::fs::remove_file(&watermark_anchor).expect("delete anchor");
+    assert_eq!(
+        PersistentWatermark::load(&watermark_path, &key)
+            .expect("whole trusted pair removed")
+            .last(),
+        None,
+        "removing the whole trusted watermark state is the inherent reset limit"
+    );
+
+    // Server nonce anchor: same rollback/deletion/torn checks around the
+    // durable reserved-block high-water.
+    let nonce_path = dir.path().join("auth.nonce");
+    let nonce_anchor = state_anchor_path(&nonce_path);
+    let counter =
+        ServerNonceCounter::load_or_reserve(&nonce_path, &key, 10, 5).expect("initial block");
+    assert_eq!(counter.reserved_block().base, 10);
+    let nonce_primary10 = std::fs::read(&nonce_path).expect("read nonce primary 10");
+    let nonce_anchor10 = std::fs::read(&nonce_anchor).expect("read nonce anchor 10");
+    drop(counter);
+    let counter =
+        ServerNonceCounter::load_or_reserve(&nonce_path, &key, 100, 5).expect("second block");
+    assert_eq!(counter.reserved_block().base, 100);
+    drop(counter);
+    let nonce_primary100 = std::fs::read(&nonce_path).expect("read nonce primary 100");
+    let nonce_anchor100 = std::fs::read(&nonce_anchor).expect("read nonce anchor 100");
+    assert!(
+        ServerNonceCounter::read_reserved_block(&nonce_path, &key)
+            .expect("current nonce block")
+            .is_some()
+    );
+
+    std::fs::write(&nonce_path, &nonce_primary10).expect("rollback nonce primary");
+    assert!(
+        ServerNonceCounter::read_reserved_block(&nonce_path, &key).is_err(),
+        "rolled-back nonce primary must fail closed"
+    );
+    std::fs::write(&nonce_path, &nonce_primary100).expect("restore nonce primary");
+    std::fs::write(&nonce_anchor, &nonce_anchor10).expect("old nonce anchor");
+    assert!(
+        ServerNonceCounter::read_reserved_block(&nonce_path, &key).is_err(),
+        "torn nonce pair must fail closed"
+    );
+    std::fs::write(&nonce_anchor, &nonce_anchor100).expect("restore nonce anchor");
+    std::fs::remove_file(&nonce_path).expect("delete nonce primary");
+    assert!(
+        ServerNonceCounter::load_or_reserve(&nonce_path, &key, 0, 5).is_err(),
+        "deleted nonce primary must fail closed"
+    );
+    std::fs::write(&nonce_path, &nonce_primary100).expect("restore nonce primary");
+    std::fs::remove_file(&nonce_anchor).expect("delete nonce anchor");
+    assert!(
+        ServerNonceCounter::load_or_reserve(&nonce_path, &key, 0, 5).is_err(),
+        "deleted nonce companion must fail closed"
+    );
+    std::fs::remove_file(&nonce_path).expect("delete nonce primary");
+    assert_eq!(
+        ServerNonceCounter::read_reserved_block(&nonce_path, &key)
+            .expect("whole trusted nonce pair removed"),
+        None,
+        "removing the whole trusted nonce state is the inherent reset limit"
+    );
+}
+
+#[test]
+fn full_pair_rollback_replays_older_watermark_and_nonce_blocks() {
+    let dir = TempDir::new("full-pair-rollback");
+    let key = key_from_seed(0x7b);
+
+    // Watermark: restoring BOTH current files to an older internally consistent
+    // authentic pair is not detectable without an external monotonic anchor.
+    // Primary-only rollback (one line above) fails closed, but full-pair rollback
+    // lets a nonce below the pre-rollback high-water (20) be accepted (15).
+    let watermark_path = dir.path().join("auth.watermark");
+    let watermark_anchor = state_anchor_path(&watermark_path);
+    let mut watermark = PersistentWatermark::load(&watermark_path, &key).expect("load watermark");
+    watermark.accept(10).expect("accept 10");
+    let primary10 = std::fs::read(&watermark_path).expect("read primary 10");
+    let anchor10 = std::fs::read(&watermark_anchor).expect("read anchor 10");
+    watermark.accept(20).expect("accept 20");
+    drop(watermark);
+    std::fs::write(&watermark_path, &primary10).expect("restore primary pair");
+    std::fs::write(&watermark_anchor, &anchor10).expect("restore anchor pair");
+    let mut rolled_back_watermark =
+        PersistentWatermark::load(&watermark_path, &key).expect("full pair is consistent");
+    assert_eq!(
+        rolled_back_watermark.last(),
+        Some(10),
+        "full-pair rollback restores the older time point"
+    );
+    rolled_back_watermark
+        .accept(15)
+        .expect("replayed nonce below pre-rollback high-water is accepted");
+    assert_eq!(rolled_back_watermark.last(), Some(15));
+
+    // Server nonce: same inherent limit lets an older reserved block be
+    // restored and previously issued nonce values be reserved again.
+    let nonce_path = dir.path().join("auth.nonce");
+    let nonce_anchor = state_anchor_path(&nonce_path);
+    let counter =
+        ServerNonceCounter::load_or_reserve(&nonce_path, &key, 10, 5).expect("initial block");
+    assert_eq!(counter.reserved_block().base, 10);
+    let nonce_primary10 = std::fs::read(&nonce_path).expect("read nonce primary 10");
+    let nonce_anchor10 = std::fs::read(&nonce_anchor).expect("read nonce anchor 10");
+    drop(counter);
+    let counter =
+        ServerNonceCounter::load_or_reserve(&nonce_path, &key, 100, 5).expect("second block");
+    assert_eq!(counter.reserved_block().base, 100);
+    drop(counter);
+    std::fs::write(&nonce_path, &nonce_primary10).expect("restore nonce primary pair");
+    std::fs::write(&nonce_anchor, &nonce_anchor10).expect("restore nonce anchor pair");
+    assert_eq!(
+        ServerNonceCounter::read_reserved_block(&nonce_path, &key)
+            .expect("full nonce pair is consistent"),
+        Some(ServerNonceBlock { base: 10, end: 15 })
+    );
+    let reissued = ServerNonceCounter::load_or_reserve(&nonce_path, &key, 0, 5)
+        .expect("reserve after rollback");
+    assert_eq!(
+        reissued.reserved_block(),
+        ServerNonceBlock { base: 15, end: 20 },
+        "full-pair rollback permits reissuing nonces from 15..20"
+    );
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one concurrency regression covers unlocked readers for watermark and nonce plus persistent mismatch fail-closed"
+)]
+fn unlocked_watermark_and_nonce_readers_retry_torn_pairs_and_fail_closed() {
+    let dir = TempDir::new("reader-writer");
+    let key = key_from_seed(0x7c);
+
+    // Watermark: a writer performs many companion+primary update pairs while
+    // an unlocked reader repeatedly loads; transient torn pairs are retried,
+    // never surfaced as spurious failures, and observed values stay monotonic.
+    let watermark_path = dir.path().join("auth.watermark");
+    let watermark_anchor = state_anchor_path(&watermark_path);
+    {
+        let mut watermark = PersistentWatermark::load(&watermark_path, &key).unwrap();
+        watermark.accept(100).unwrap();
+    }
+    let watermark_primary100 = std::fs::read(&watermark_path).unwrap();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let done = std::sync::Arc::new(AtomicBool::new(false));
+    let writer_path = watermark_path.clone();
+    let writer_key = key.clone();
+    let writer_barrier = std::sync::Arc::clone(&barrier);
+    let writer_done = std::sync::Arc::clone(&done);
+    let writer = std::thread::spawn(move || {
+        let mut watermark = PersistentWatermark::load(&writer_path, &writer_key).unwrap();
+        writer_barrier.wait();
+        for step in 1..=30_u64 {
+            watermark.accept(100 + step).unwrap();
+        }
+        writer_done.store(true, Ordering::Release);
+    });
+    let reader_barrier = std::sync::Arc::clone(&barrier);
+    let reader_done = std::sync::Arc::clone(&done);
+    let reader_path = watermark_path.clone();
+    let reader_key = key.clone();
+    let reader = std::thread::spawn(move || {
+        reader_barrier.wait();
+        let mut last = 100_u64;
+        let mut reads = 0_usize;
+        while !reader_done.load(Ordering::Acquire) || reads < 25 {
+            let loaded = PersistentWatermark::load(&reader_path, &reader_key)
+                .expect("unlocked watermark reader must retry transient torn pairs");
+            let value = loaded.last().expect("watermark present after first write");
+            assert!(
+                value >= last && value <= 130,
+                "non-monotonic watermark {value} after {last}"
+            );
+            last = value;
+            reads += 1;
+        }
+        (last, reads)
+    });
+    writer.join().unwrap();
+    let (last_watermark, reads) = reader.join().unwrap();
+    assert!(reads >= 25);
+    assert!(last_watermark <= 130);
+    assert_eq!(
+        PersistentWatermark::load(&watermark_path, &key)
+            .unwrap()
+            .last(),
+        Some(130)
+    );
+
+    // A genuine persistent mismatch still fails closed after bounded retries.
+    let watermark_final = std::fs::read(&watermark_path).unwrap();
+    std::fs::write(&watermark_path, &watermark_primary100).unwrap();
+    let started = Instant::now();
+    let error = PersistentWatermark::load(&watermark_path, &key).unwrap_err();
+    assert!(
+        error.to_string().contains("anchor") || error.to_string().contains("watermark"),
+        "unexpected watermark mismatch error: {error}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "watermark retry bound exceeded: {:?}",
+        started.elapsed()
+    );
+    assert!(watermark_anchor.exists());
+    std::fs::write(&watermark_path, &watermark_final).unwrap();
+    assert_eq!(
+        PersistentWatermark::load(&watermark_path, &key)
+            .unwrap()
+            .last(),
+        Some(130)
+    );
+
+    // Server nonce: same concurrent reader/writer check for reserved blocks.
+    let nonce_path = dir.path().join("auth.nonce");
+    let nonce_anchor = state_anchor_path(&nonce_path);
+    let initial_block = ServerNonceCounter::load_or_reserve(&nonce_path, &key, 10, 1)
+        .unwrap()
+        .reserved_block();
+    assert_eq!(initial_block.base, 10);
+    let nonce_primary10 = std::fs::read(&nonce_path).unwrap();
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let done = std::sync::Arc::new(AtomicBool::new(false));
+    let writer_path = nonce_path.clone();
+    let writer_key = key.clone();
+    let writer_barrier = std::sync::Arc::clone(&barrier);
+    let writer_done = std::sync::Arc::clone(&done);
+    let writer = std::thread::spawn(move || {
+        let mut counter =
+            ServerNonceCounter::load_or_reserve(&writer_path, &writer_key, 10, 1).unwrap();
+        writer_barrier.wait();
+        for _ in 0..20 {
+            counter.next_nonce().unwrap();
+        }
+        writer_done.store(true, Ordering::Release);
+    });
+    let reader_barrier = std::sync::Arc::clone(&barrier);
+    let reader_done = std::sync::Arc::clone(&done);
+    let reader_path = nonce_path.clone();
+    let reader_key = key.clone();
+    let reader = std::thread::spawn(move || {
+        reader_barrier.wait();
+        let mut last_base = initial_block.base;
+        let mut reads = 0_usize;
+        while !reader_done.load(Ordering::Acquire) || reads < 20 {
+            let block = ServerNonceCounter::read_reserved_block(&reader_path, &reader_key)
+                .expect("unlocked nonce reader must retry transient torn pairs")
+                .expect("nonce block present after initial reserve");
+            assert!(
+                block.base >= last_base && block.base < initial_block.base + 64,
+                "non-monotonic nonce block {}:{} after {last_base}",
+                block.base,
+                block.end
+            );
+            last_base = block.base;
+            reads += 1;
+        }
+        (last_base, reads)
+    });
+    writer.join().unwrap();
+    let (last_base, reads) = reader.join().unwrap();
+    assert!(reads >= 20);
+    let final_block = ServerNonceCounter::read_reserved_block(&nonce_path, &key)
+        .unwrap()
+        .expect("final nonce block");
+    assert!(final_block.base > initial_block.base);
+    assert!(last_base <= final_block.base);
+
+    let nonce_final = std::fs::read(&nonce_path).unwrap();
+    std::fs::write(&nonce_path, &nonce_primary10).unwrap();
+    let started = Instant::now();
+    let error = ServerNonceCounter::read_reserved_block(&nonce_path, &key).unwrap_err();
+    assert!(
+        error.to_string().contains("anchor") || error.to_string().contains("nonce"),
+        "unexpected nonce mismatch error: {error}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "nonce retry bound exceeded: {:?}",
+        started.elapsed()
+    );
+    assert!(nonce_anchor.exists());
+    std::fs::write(&nonce_path, &nonce_final).unwrap();
+    assert_eq!(
+        ServerNonceCounter::read_reserved_block(&nonce_path, &key)
+            .unwrap()
+            .map(|block| block.base),
+        Some(final_block.base)
     );
 }

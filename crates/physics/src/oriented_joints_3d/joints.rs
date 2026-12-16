@@ -71,7 +71,7 @@ fn normalize_or(vector: [f64; 3], fallback: [f64; 3]) -> [f64; 3] {
 
 /// World anchor, world reference frame and COM arm of a resolved endpoint at
 /// the current motions.
-fn endpoint_state(
+pub(super) fn endpoint_state(
     motions: &[Motion3],
     binding: &EndpointBinding,
 ) -> ([f64; 3], [f64; 4], [f64; 3]) {
@@ -120,7 +120,7 @@ fn add_offset_velocity(base: [f64; 3], offset: [f64; 3]) -> [f64; 3] {
 }
 
 /// World hinge axis and its canonical perpendicular in an endpoint frame.
-fn hinge_frame_axes(frame: [f64; 4], local_axis: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+pub(super) fn hinge_frame_axes(frame: [f64; 4], local_axis: [f64; 3]) -> ([f64; 3], [f64; 3]) {
     let axis = normalize_or(quat_rotate(frame, local_axis), [0.0, 1.0, 0.0]);
     let perpendicular_local = World::canonical_perpendicular(local_axis);
     let perpendicular = normalize_or(
@@ -131,7 +131,7 @@ fn hinge_frame_axes(frame: [f64; 4], local_axis: [f64; 3]) -> ([f64; 3], [f64; 3
 }
 
 /// World hinge axis shared by both endpoints.
-fn shared_hinge_axis(axis_a: [f64; 3], axis_b: [f64; 3]) -> [f64; 3] {
+pub(super) fn shared_hinge_axis(axis_a: [f64; 3], axis_b: [f64; 3]) -> [f64; 3] {
     let sum = add(axis_a, axis_b);
     if norm(sum) > 1e-9 {
         normalize_or(sum, axis_a)
@@ -142,7 +142,7 @@ fn shared_hinge_axis(axis_a: [f64; 3], axis_b: [f64; 3]) -> [f64; 3] {
 
 /// Raw signed hinge angle from `a`'s perpendicular to `b`'s about `axis`,
 /// wrapped to `(-pi, pi]`.
-fn raw_hinge_angle(perp_a: [f64; 3], perp_b: [f64; 3], axis: [f64; 3]) -> f64 {
+pub(super) fn raw_hinge_angle(perp_a: [f64; 3], perp_b: [f64; 3], axis: [f64; 3]) -> f64 {
     wrap_angle(dot(cross(perp_a, perp_b), axis).atan2(dot(perp_a, perp_b)))
 }
 
@@ -283,6 +283,9 @@ impl PointBlock {
     }
 
     fn solve(&self, motions: &mut [Motion3]) -> bool {
+        if motions[self.a].sleeping || motions[self.b].sleeping {
+            return false;
+        }
         let velocity_a =
             add_offset_velocity(motions[self.a].point_velocity(self.arm_a), self.offset_a);
         let velocity_b =
@@ -379,6 +382,9 @@ impl WeldBlock {
     }
 
     fn solve(&self, motions: &mut [Motion3]) -> bool {
+        if motions[self.a].sleeping || motions[self.b].sleeping {
+            return false;
+        }
         let velocity_a =
             add_offset_velocity(motions[self.a].point_velocity(self.arm_a), self.offset_a);
         let velocity_b =
@@ -624,10 +630,18 @@ fn distance_direction(
 // ---------------------------------------------------------------------------
 
 /// Applies Hookean spring-damper impulses for soft distance joints at the
-/// start-of-step pose. Rigid distance joints are handled by the velocity and
-/// projection passes.
+/// start-of-step pose and velocities. Rigid distance joints are handled by the
+/// velocity and projection passes.
+///
+/// All spring forces are evaluated against the same start-of-step velocities
+/// before any impulse is applied (two-pass): applying spring impulses
+/// sequentially would let an earlier spring's impulse enter a later spring's
+/// damping term, creating order-dependent spurious equilibria in spring chains
+/// and two-bob systems.
 pub(super) fn apply_spring_forces(world: &mut World, dt: f64) -> Result<(), OrientedJoints3dError> {
     let joint_count = world.joints.len();
+    let mut impulses: Vec<(usize, usize, [f64; 3], [f64; 3], [f64; 3])> =
+        Vec::with_capacity(joint_count);
     for index in 0..joint_count {
         let joint = world.joints[index];
         let ResolvedKind::Distance {
@@ -642,10 +656,13 @@ pub(super) fn apply_spring_forces(world: &mut World, dt: f64) -> Result<(), Orie
         if stiffness == 0.0 || max_force == Some(0.0) {
             continue;
         }
-        let (anchor_a, _, arm_a) = endpoint_state(&world.motions, &joint.a);
-        let (anchor_b, _, arm_b) = endpoint_state(&world.motions, &joint.b);
         let a = joint.a.motion;
         let b = joint.b.motion;
+        if (a != WORLD && world.motions[a].sleeping) || (b != WORLD && world.motions[b].sleeping) {
+            continue;
+        }
+        let (anchor_a, _, arm_a) = endpoint_state(&world.motions, &joint.a);
+        let (anchor_b, _, arm_b) = endpoint_state(&world.motions, &joint.b);
         let offset_a = endpoint_offset_velocity(&joint.a);
         let offset_b = endpoint_offset_velocity(&joint.b);
         let delta = sub(anchor_a, anchor_b);
@@ -682,9 +699,12 @@ pub(super) fn apply_spring_forces(world: &mut World, dt: f64) -> Result<(), Orie
             return Err(OrientedJoints3dError::InvalidBody);
         }
         if impulse != [0.0, 0.0, 0.0] {
-            apply_velocity_impulse_at(&mut world.motions, a, arm_a, impulse);
-            apply_velocity_impulse_at(&mut world.motions, b, arm_b, neg(impulse));
+            impulses.push((a, b, arm_a, arm_b, impulse));
         }
+    }
+    for (a, b, arm_a, arm_b, impulse) in impulses {
+        apply_velocity_impulse_at(&mut world.motions, a, arm_a, impulse);
+        apply_velocity_impulse_at(&mut world.motions, b, arm_b, neg(impulse));
     }
     Ok(())
 }
@@ -902,6 +922,9 @@ fn solve_distance(motions: &mut [Motion3], state: &mut JointVelocityState) -> bo
     else {
         return false;
     };
+    if motions[*a].sleeping || motions[*b].sleeping {
+        return false;
+    }
     let velocity_a = add_offset_velocity(motions[*a].point_velocity(*arm_a), *offset_a);
     let velocity_b = add_offset_velocity(motions[*b].point_velocity(*arm_b), *offset_b);
     let radial = dot(sub(velocity_a, velocity_b), *normal);
@@ -946,6 +969,9 @@ fn solve_hinge(motions: &mut [Motion3], state: &mut JointVelocityState) -> bool 
     let k_axis = *k_axis;
     let angular_offset_a = *angular_offset_a;
     let angular_offset_b = *angular_offset_b;
+    if motions[a].sleeping || motions[b].sleeping {
+        return false;
+    }
     let mut changed = false;
     if let Some(point) = point.as_ref() {
         changed |= point.solve(motions);
@@ -1044,6 +1070,11 @@ pub(super) fn project_joints_once(world: &mut World) -> Result<bool, OrientedJoi
     let mut corrected = false;
     for index in 0..joint_count {
         let joint: ResolvedJoint = world.joints[index];
+        let a = joint.a.motion;
+        let b = joint.b.motion;
+        if (a != WORLD && world.motions[a].sleeping) || (b != WORLD && world.motions[b].sleeping) {
+            continue;
+        }
         match joint.kind {
             ResolvedKind::Distance {
                 rest_length,

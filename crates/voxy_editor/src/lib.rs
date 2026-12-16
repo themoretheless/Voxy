@@ -1,4 +1,5 @@
 //! Native authoring viewport; IO/decoding is asynchronous, publication/upload is owner-only.
+pub mod model_lod_certify;
 pub mod project;
 #[cfg(test)]
 mod project_prefab_tests;

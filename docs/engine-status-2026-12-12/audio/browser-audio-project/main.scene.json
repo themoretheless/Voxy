@@ -1,0 +1,173 @@
+{
+  "version": 1,
+  "objects": [
+    {
+      "id": "listener",
+      "parent": null,
+      "name": "Listener",
+      "active": true,
+      "translation": [
+        0.0,
+        1.0,
+        6.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.character.v1": {
+          "half_extents": [
+            0.3,
+            0.5,
+            0.3
+          ],
+          "speed": 4.0,
+          "gravity": 0.0,
+          "jump_speed": 0.0
+        },
+        "game.audio-listener.v1": {}
+      }
+    },
+    {
+      "id": "front-source",
+      "parent": null,
+      "name": "Front Source",
+      "active": true,
+      "translation": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.audio-source.v1": {
+          "asset": "tone",
+          "bus": 0,
+          "gain": 0.8,
+          "looping": true,
+          "spatial": true,
+          "near": 1.0,
+          "far": 30.0
+        }
+      }
+    },
+    {
+      "id": "rear-source",
+      "parent": null,
+      "name": "Rear Source",
+      "active": true,
+      "translation": [
+        0.0,
+        1.0,
+        12.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.audio-source.v1": {
+          "asset": "tone",
+          "bus": 0,
+          "gain": 0.2,
+          "looping": true,
+          "spatial": true,
+          "near": 1.0,
+          "far": 40.0
+        }
+      }
+    },
+    {
+      "id": "wall",
+      "parent": null,
+      "name": "Occluding Wall",
+      "active": true,
+      "translation": [
+        0.0,
+        1.0,
+        3.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.box.v1": {
+          "half_extents": [
+            0.5,
+            2.0,
+            0.2
+          ]
+        }
+      }
+    },
+    {
+      "id": "zone",
+      "parent": null,
+      "name": "Start Zone",
+      "active": true,
+      "translation": [
+        0.0,
+        1.0,
+        6.0
+      ],
+      "rotation": [
+        0.0,
+        0.0,
+        0.0,
+        1.0
+      ],
+      "scale": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "components": {
+        "game.audio-reverb.v1": {
+          "room_size": [
+            4.0,
+            6.0,
+            3.0
+          ],
+          "absorption": 0.3,
+          "wet": 0.6,
+          "damping": 0.2,
+          "pre_delay": 0.01,
+          "falloff": 0.0
+        }
+      }
+    }
+  ]
+}

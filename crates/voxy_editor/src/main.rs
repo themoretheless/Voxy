@@ -105,6 +105,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                    --validate-project PROJECT\n\
                    --rename-project PROJECT NAME\n\
                    --build-project PROJECT OUTPUT\n\
+                   --certify-lod BASE COARSE OUTPUT [--kind static|skinned|morph] [--search indexed|subdivided] [--depth N] [--triangle-budget N] [--weight-bound F[,F...]] [--limits key=value,...]\n\
                    --bundle-package GAME.vpak NEW_DIRECTORY (NEW_GAME.app on macOS)\n\
                    --project PROJECT --replay FILE.json [--load SLOT] [--save NEW_SLOT] [--frame-report REPORT.json [--msaa4] [--frame-png NEW.png]]\n\
                    --package PACKAGE --replay FILE.json [--load SLOT] [--save NEW_SLOT] [--frame-report REPORT.json [--msaa4] [--frame-png NEW.png]]\n\
@@ -159,6 +160,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 std::path::Path::new(path),
                 std::path::Path::new(output),
             );
+        }
+        [command, options @ ..] if command == "--certify-lod" => {
+            voxy_editor::model_lod_certify::run_cli(options).map_err(std::io::Error::other)?;
+            return Ok(());
         }
         [command, path] if command == "--game-package" => {
             return voxy_editor::run_packaged_game(std::path::Path::new(path), ViewportMode::Game);
@@ -267,7 +272,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         [flag, path] if flag == "--model" => ModelSource::File(path.into()),
         [path] if !path.starts_with("--") => ModelSource::File(path.into()),
-        _ => return Err("usage: voxy_editor --create-project NEW_DIRECTORY NAME | --build-project project.voxy game.vpak | --package game.vpak --game|--game-check | --validate-project project.voxy | --project project.voxy [--game | --game-check | --game-native-smoke] | [--model] model.obj|model.gltf|model.glb | --manifest|--model-manifest assets.json logical-id [--scene scene.json] [--export-game game.vpak] [--game | --game-check | --smoke | --game-smoke | --scene3d-smoke | --prefab-smoke | --lod-smoke | --animation-smoke]".into()),
+        _ => return Err("usage: voxy_editor --create-project NEW_DIRECTORY NAME | --build-project project.voxy game.vpak | --certify-lod BASE COARSE OUTPUT | --package game.vpak --game|--game-check | --validate-project project.voxy | --project project.voxy [--game | --game-check | --game-native-smoke] | [--model] model.obj|model.gltf|model.glb | --manifest|--model-manifest assets.json logical-id [--scene scene.json] [--export-game game.vpak] [--game | --game-check | --smoke | --game-smoke | --scene3d-smoke | --prefab-smoke | --lod-smoke | --animation-smoke]".into()),
     };
     if let Some(output) = export_game {
         return voxy_editor::export_game_package(

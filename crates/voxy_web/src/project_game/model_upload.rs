@@ -196,6 +196,61 @@ fn node_texture(node: &voxy_model::ImportedNode) -> Option<ModelTexture> {
     })
 }
 
+/// Resolves an `editor.model-part.v1` node index against imported glTF nodes.
+/// A part must name a mesh-bearing node; non-mesh hierarchy nodes and
+/// out-of-range indices reject with the same wording as the native player.
+pub(super) fn select_static_node(
+    nodes: &[voxy_model::ImportedNode],
+    part: u32,
+) -> Result<voxy_model::StaticPart<'_>, JsValue> {
+    voxy_model::select_static_part(nodes, part).map_err(|failure| error(failure.message(part)))
+}
+
+/// A hierarchy/container part selection draws nothing in the browser player;
+/// its children carry concrete mesh-part indices.
+pub(super) fn empty_part_model() -> ProjectModel {
+    ProjectModel {
+        parts: Vec::new(),
+        animation: None,
+        lod: None,
+    }
+}
+
+/// Uploads one selected static glTF/vmodel node as a single base-geometry part.
+/// The scene object's own world transform replaces the glTF node's local
+/// transform, matching expanded hierarchies in the editor and the native
+/// player; selected parts intentionally use base node geometry without LOD.
+pub(super) fn upload_static_node_part(
+    node: &voxy_model::ImportedNode,
+    sidecar: Option<&ModelImportConfig>,
+    images: &[voxy_render::ImageAsset],
+    renderer: &SceneRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    remaining_geometry: &mut UploadBudget,
+) -> Result<ProjectModel, JsValue> {
+    let raw_mesh = node
+        .mesh
+        .as_ref()
+        .ok_or_else(|| error("missing model part mesh"))?;
+    let mesh = match sidecar {
+        Some(cfg) => cfg.static_mesh(raw_mesh).map_err(error)?,
+        None => raw_mesh.clone(),
+    };
+    let geometry = upload_geometry(renderer, device, &mesh, remaining_geometry)?;
+    let mut textures = ProjectTextures::new(renderer, device, queue, images, sidecar.copied());
+    let texture = textures.binding(&node.material, node_texture(node))?;
+    Ok(ProjectModel {
+        parts: vec![ModelPart {
+            matrix: Mat4::IDENTITY,
+            geometry: PartGeometry::Static(geometry),
+            texture,
+        }],
+        animation: None,
+        lod: None,
+    })
+}
+
 fn read_sidecar(
     package: &ResourcePackage,
     source: &SourcePath,
@@ -213,9 +268,14 @@ fn read_sidecar(
     clippy::too_many_lines,
     reason = "static, animated and certified LOD model loading share one bounded entry point"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "package, source path, part selection, renderer/device/queue, budget and skinner are all required"
+)]
 pub(super) fn load_model(
     package: &ResourcePackage,
     source: &SourcePath,
+    part: Option<u32>,
     renderer: &SceneRenderer,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -231,6 +291,7 @@ pub(super) fn load_model(
         return lod::load_vmodel(
             package,
             source,
+            part,
             renderer,
             device,
             queue,
@@ -261,6 +322,9 @@ pub(super) fn load_model(
             })
         };
     if extension == "obj" {
+        if part.is_some() {
+            return Err(error("model part selection requires a glTF hierarchy"));
+        }
         let limits = ObjLimits::default();
         let bytes = package
             .read(&source.observation_id(), limits.source_bytes)
@@ -279,9 +343,34 @@ pub(super) fn load_model(
     let (nodes, images) = match imported {
         ImportedGltf::Static {
             mesh,
-            nodes,
+            mut nodes,
             images,
         } => {
+            if let Some(part) = part {
+                // Apply the base sidecar to node meshes/transforms exactly as a
+                // whole static import would before selecting one part.
+                if let Some(cfg) = sidecar {
+                    for node in &mut nodes {
+                        node.local.translation = cfg.translation(node.local.translation);
+                        if let Some(mesh) = &node.mesh {
+                            node.mesh = Some(cfg.static_mesh(mesh).map_err(error)?);
+                        }
+                    }
+                    cfg.apply_to_nodes(&mut nodes);
+                }
+                return match select_static_node(&nodes, part)? {
+                    voxy_model::StaticPart::Empty => Ok(empty_part_model()),
+                    voxy_model::StaticPart::Mesh(node) => upload_static_node_part(
+                        node,
+                        None,
+                        &images,
+                        renderer,
+                        device,
+                        queue,
+                        remaining_geometry,
+                    ),
+                };
+            }
             // Play and standalone transform the combined mesh for whole,
             // untextured static models (including inverse-transpose normals).
             if nodes.iter().all(|node| node.image.is_none()) {
@@ -290,6 +379,9 @@ pub(super) fn load_model(
             (nodes, images)
         }
         ImportedGltf::Animated { buffers, images } => {
+            if part.is_some() {
+                return Err(error("animated models require a whole-model owner"));
+            }
             let model = parse_animated(&bytes, &buffers)?;
             let mut textures = ProjectTextures::new(renderer, device, queue, &images, sidecar);
             return upload_animated(model, &mut textures, remaining_geometry, skinner);

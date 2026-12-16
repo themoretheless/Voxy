@@ -187,10 +187,17 @@ impl App {
             })
             .map(|(_, part)| part.node)
             .collect();
-        let invalid = parts.iter().any(|part| {
-            *part != u32::MAX
-                && usize::try_from(*part).map_or(true, |index| index >= candidate.nodes.len())
-        });
+        if candidate.animated.is_some() && parts.iter().any(|part| *part != u32::MAX) {
+            return Err("imported model part selection requires a static model".into());
+        }
+        for part in &parts {
+            if *part == u32::MAX {
+                continue;
+            }
+            if voxy_model::select_static_part(&candidate.nodes, *part).is_err() {
+                return Err(format!("invalid imported model part {part}").into());
+            }
+        }
         let changed = !parts.is_empty()
             && self.catalog.snapshot(output).is_some_and(|previous| {
                 previous.value().nodes.len() != candidate.nodes.len()
@@ -201,7 +208,7 @@ impl App {
                         .zip(&candidate.nodes)
                         .any(|(a, b)| a.parent != b.parent || a.name != b.name)
             });
-        if invalid || changed {
+        if changed {
             return Err(
                 "imported hierarchy changed; preserve last good model and reimport explicitly"
                     .into(),

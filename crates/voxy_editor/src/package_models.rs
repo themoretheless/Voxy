@@ -207,9 +207,25 @@ pub(super) fn declared_sources(
                 let part: ModelPart = serde_json::from_value(value.clone())?;
                 if part.node != u32::MAX {
                     let model_id = AssetId(model.into());
-                    let nodes = decode_model(app, &provider, &model_id, |asset| asset.nodes.len())?;
-                    if usize::try_from(part.node)? >= *nodes.value() {
-                        return Err(format!("declared prefab {}: object {} has invalid imported model part {} for {model:?}", asset.0, object.id.0, part.node).into());
+                    let nodes = decode_model(app, &provider, &model_id, |asset| {
+                        (asset.animated.is_some(), asset.nodes.clone())
+                    })?;
+                    let (animated, model_nodes) = nodes.value();
+                    if *animated {
+                        return Err(format!(
+                            "declared prefab {}: object {} imported model part {} requires a static model for {model:?}",
+                            asset.0, object.id.0, part.node
+                        )
+                        .into());
+                    }
+                    if let Err(error) = voxy_model::select_static_part(model_nodes, part.node) {
+                        return Err(format!(
+                            "declared prefab {}: object {} has {} for {model:?}",
+                            asset.0,
+                            object.id.0,
+                            error.message(part.node)
+                        )
+                        .into());
                     }
                     captured.retain(nodes.inputs())?;
                 }

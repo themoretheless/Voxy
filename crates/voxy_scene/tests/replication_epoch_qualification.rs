@@ -18,13 +18,13 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use voxy_scene::{
-    AuthenticatedPredictionClient, ComponentRegistry, LEGACY_EPOCH, PersistentWatermark,
-    PredictionClient, ReplicationClient, ReplicationKey, ReplicationServer,
+    AuthenticatedPredictionClient, ComponentRegistry, LEGACY_EPOCH, PersistentClientEpoch,
+    PersistentWatermark, PredictionClient, ReplicationClient, ReplicationKey, ReplicationServer,
     SCOPED_AUTHENTICATED_PREDICTION_HEADER, SCOPED_AUTHENTICATED_SNAPSHOT_HEADER,
     SCOPED_PREDICTION_REQUEST_HEADER, SCOPED_SNAPSHOT_REPLY_HEADER, SCOPED_SNAPSHOT_REQUEST_HEADER,
     SceneDocument, SceneObject, ScopedAuthenticatedPredictionReply,
     ScopedAuthenticatedSnapshotReply, ScopedPredictionReply, ScopedRequest, ScopedRequestKind,
-    ScopedSnapshotReply, SnapshotBaseline, SnapshotUpdate, TickSnapshot,
+    ScopedSnapshotReply, SnapshotBaseline, SnapshotUpdate, TickSnapshot, state_anchor_path,
 };
 
 const MAX_BYTES: usize = 256 * 1024;
@@ -1108,6 +1108,127 @@ fn keyed_scoped_snapshot_and_prediction_epoch_contract() {
     assert_eq!(reconnected.applied_input(), (3, 4));
     assert_eq!(reconnected.last_nonce(), Some(210));
     assert_eq!(reconnected.persistent_last(), Some(210));
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "one scenario covers durable epoch loading, stale rejection, higher-epoch persistence and anchor-loss fail-closed behavior"
+)]
+fn authenticated_prediction_client_persists_anchored_epoch_and_fails_closed() {
+    let key = key_from_seed(0x83);
+    let registry = ComponentRegistry::default();
+    let dir = TempDir::new("prediction-epoch");
+    let watermark_path = dir.path().join("auth.watermark");
+    let epoch_path = dir.path().join("auth.epoch");
+    let mut predictor = AuthenticatedPredictionClient::with_persistent_session(
+        key.clone(),
+        &watermark_path,
+        &epoch_path,
+    )
+    .unwrap();
+    assert_eq!(predictor.epoch(), LEGACY_EPOCH);
+
+    let mut server = ReplicationServer::with_epoch(4, MAX_BYTES, 3);
+    server.publish(snapshot(2)).unwrap();
+    let bytes =
+        keyed_prediction_reply_bytes(&server, &predictor.request_scoped(), (1, 2), 300, &key);
+    let reply =
+        ScopedAuthenticatedPredictionReply::read_frame(&mut bytes.as_slice(), MAX_BYTES).unwrap();
+    predictor
+        .accept_scoped_prediction(reply, &registry, 8)
+        .unwrap();
+    assert_eq!(predictor.epoch(), 3);
+    assert_eq!(
+        PersistentClientEpoch::load(&epoch_path, Some(&key))
+            .unwrap()
+            .epoch(),
+        3
+    );
+    assert!(state_anchor_path(&epoch_path).exists());
+
+    // A reloaded client seeds its epoch baseline from durable state and
+    // rejects a correctly signed lower-epoch frame without consuming nonce or
+    // changing state.
+    let mut reloaded = AuthenticatedPredictionClient::with_persistent_session(
+        key.clone(),
+        &watermark_path,
+        &epoch_path,
+    )
+    .unwrap();
+    assert_eq!(reloaded.epoch(), 3);
+    let mut stale_server = ReplicationServer::with_epoch(4, MAX_BYTES, 2);
+    stale_server.publish(snapshot(50)).unwrap();
+    let mut stale_request = reloaded.request_scoped();
+    stale_request.epoch = 2;
+    let stale = keyed_prediction_reply_bytes(&stale_server, &stale_request, (1, 1), 301, &key);
+    let reply =
+        ScopedAuthenticatedPredictionReply::read_frame(&mut stale.as_slice(), MAX_BYTES).unwrap();
+    let error = reloaded
+        .accept_scoped_prediction(reply, &registry, 8)
+        .unwrap_err();
+    assert!(error.to_string().contains("stale server epoch"), "{error}");
+    assert_eq!(reloaded.epoch(), 3);
+    assert_eq!(reloaded.last_nonce(), Some(300));
+    assert_eq!(reloaded.persistent_last(), Some(300));
+    assert_eq!(reloaded.confirmed_state(), None);
+
+    // A higher epoch is accepted and persisted with its anchor companion.
+    let mut higher_server = ReplicationServer::with_epoch(4, MAX_BYTES, 4);
+    higher_server.publish(snapshot(1)).unwrap();
+    let higher = keyed_prediction_reply_bytes(
+        &higher_server,
+        &reloaded.request_scoped(),
+        (1, 1),
+        302,
+        &key,
+    );
+    let reply =
+        ScopedAuthenticatedPredictionReply::read_frame(&mut higher.as_slice(), MAX_BYTES).unwrap();
+    reloaded
+        .accept_scoped_prediction(reply, &registry, 8)
+        .unwrap();
+    assert_eq!(reloaded.epoch(), 4);
+    assert_eq!(
+        PersistentClientEpoch::load(&epoch_path, Some(&key))
+            .unwrap()
+            .epoch(),
+        4
+    );
+    let anchor = std::fs::read(state_anchor_path(&epoch_path)).unwrap();
+    let watermark_bytes = std::fs::read(&watermark_path).unwrap();
+
+    // Losing the epoch companion after a valid state fails closed before the
+    // staged client, nonce watermark or replay watermark are committed.
+    std::fs::remove_file(state_anchor_path(&epoch_path)).unwrap();
+    let mut next_server = ReplicationServer::with_epoch(4, MAX_BYTES, 5);
+    next_server.publish(snapshot(1)).unwrap();
+    let next =
+        keyed_prediction_reply_bytes(&next_server, &reloaded.request_scoped(), (2, 1), 303, &key);
+    let reply =
+        ScopedAuthenticatedPredictionReply::read_frame(&mut next.as_slice(), MAX_BYTES).unwrap();
+    let error = reloaded
+        .accept_scoped_prediction(reply, &registry, 8)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("anchor") || error.to_string().contains("epoch"),
+        "{error}"
+    );
+    assert_eq!(reloaded.epoch(), 4);
+    assert_eq!(reloaded.last_nonce(), Some(302));
+    assert_eq!(
+        reloaded.confirmed_state(),
+        Some((1, snapshot(1).state_crc32c))
+    );
+    assert_eq!(std::fs::read(&watermark_path).unwrap(), watermark_bytes);
+    // Restore the exact anchored pair for clean inspection/cleanup.
+    std::fs::write(state_anchor_path(&epoch_path), anchor).unwrap();
+    assert_eq!(
+        PersistentClientEpoch::load(&epoch_path, Some(&key))
+            .unwrap()
+            .epoch(),
+        4
+    );
 }
 
 // ---------------------------------------------------------------------------

@@ -4,6 +4,7 @@
 //! A delta carries whole changed objects plus removed IDs. Its versioned byte
 //! representation can be passed to a transport without coupling it to scene loading.
 
+use crate::replication_hardening::PersistentClientEpoch;
 use crate::replication_session_auth::{
     AuthenticatedPredictionReply, NonceWatermark, PersistentWatermark, ReplicationKey,
     SIBLING_LOCK_COUNTER, SIBLING_LOCK_FILE_BYTES, SIBLING_LOCK_MAGIC, SIBLING_LOCK_STALE_AGE,
@@ -1060,6 +1061,7 @@ pub struct AuthenticatedPredictionClient {
     pub(crate) key: ReplicationKey,
     pub(crate) watermark: NonceWatermark,
     pub(crate) persistent: Option<PersistentWatermark>,
+    pub(crate) persistent_epoch: Option<PersistentClientEpoch>,
 }
 
 impl AuthenticatedPredictionClient {
@@ -1071,6 +1073,7 @@ impl AuthenticatedPredictionClient {
             key,
             watermark: NonceWatermark::new(),
             persistent: None,
+            persistent_epoch: None,
         }
     }
 
@@ -1091,6 +1094,7 @@ impl AuthenticatedPredictionClient {
             key,
             watermark,
             persistent: Some(persistent),
+            persistent_epoch: None,
         })
     }
 

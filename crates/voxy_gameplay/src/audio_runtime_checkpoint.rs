@@ -23,7 +23,10 @@
 //! the Doppler-multiplied effective speed. The minimal Doppler motion baseline
 //! is serialized as optional fields: each source carries its previous world
 //! position, derived velocity and Doppler multiplier, and the checkpoint carries
-//! the previous listener snapshot (position, right axis) plus listener velocity.
+//! the previous listener snapshot (position, right/forward/up axes) plus listener
+//! velocity. Listener `forward`/`up` are optional for legacy wires; when both are
+//! absent, a world-up basis (`forward = up × right`, `up = right × forward`) is
+//! reconstructed from `right` so pre-pinna checkpoints keep restoring.
 //! Restored voices resume at the saved effective speed and the first
 //! post-restore elapsed-time sync derives the same velocities/Doppler as
 //! uninterrupted playback. Older wires without these optional fields restore a
@@ -84,6 +87,18 @@
 //! drain counter is ITD-only, a one-shot voice that releases at the end of its
 //! ITD drain drops residual far-ear IIR state even though it is serialized while
 //! the voice is alive.
+//! Per-voice pinna front/back + elevation state travels as optional
+//! `pinna_cutoff_hz` (bits, `(0, 20 kHz]`) and per-ear `pinna_state` memory
+//! (`f64` bits, left then right), present together or both absent for the exact
+//! level-front/center/legacy bypass. Legacy wires missing both restore the
+//! bypass bit-exactly. The runtime validates a saved nonzero cutoff against the
+//! saved listener/source baseline geometry (`source_pinna_cutoff_hz`, tolerance
+//! `1e-2 Hz`), rejecting non-spatial, geometry-bypass, inconsistent and
+//! source-baseline-without-listener cases while keeping both-baselines-absent
+//! partial-wire acceptance; the next sync re-derives the cue from scene geometry.
+//! Like the far-ear head-shadow one-pole, pinna memory is processed during the
+//! bounded ITD drain tail and truncated at release; it survives seek resets and
+//! is retained indefinitely for looping voices.
 use super::*;
 use serde::{Deserialize, Serialize};
 use voxy_audio::{
@@ -136,6 +151,13 @@ struct Source {
 struct ListenerMotion {
     position: [f32; 3],
     right: [f32; 3],
+    /// Normalized listener forward (`-Z`) axis; legacy wires omit forward/up
+    /// and reconstruct a world-up basis from `right`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    forward: Option<[f32; 3]>,
+    /// Normalized listener up (`+Y`) axis; present iff `forward` is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    up: Option<[f32; 3]>,
     velocity: [f32; 3],
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -228,6 +250,54 @@ fn valid_listener_right(right: [f32; 3]) -> bool {
             > 1e-12
 }
 
+fn valid_listener_axis(axis: [f32; 3]) -> bool {
+    if !valid_motion_position(axis) {
+        return false;
+    }
+    let length_squared = axis
+        .iter()
+        .map(|value| f64::from(*value).powi(2))
+        .sum::<f64>();
+    length_squared.is_finite() && (length_squared - 1.0).abs() <= 1e-3
+}
+
+fn normalize_listener_axis(axis: [f32; 3]) -> Option<[f32; 3]> {
+    if !valid_motion_position(axis) {
+        return None;
+    }
+    let length_squared = axis
+        .iter()
+        .map(|value| f64::from(*value).powi(2))
+        .sum::<f64>();
+    if !length_squared.is_finite() || length_squared <= 1e-12 {
+        return None;
+    }
+    let inverse = length_squared.sqrt().recip();
+    Some(axis.map(|value| (f64::from(value) * inverse) as f32))
+}
+
+/// Reconstructs a listener basis for legacy motion baselines that predate
+/// `forward`/`up`: assumes world up (`+Y`) and derives `forward = up × right`,
+/// `up = right × forward`, normalized. New wires always serialize the true
+/// listener basis.
+fn fallback_listener_basis(right: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let right = glam::Vec3::from_array(right).normalize_or_zero();
+    let world_up = glam::Vec3::Y;
+    let forward = world_up.cross(right);
+    let forward = if forward.length_squared() > 1e-12 {
+        forward.normalize()
+    } else {
+        glam::Vec3::NEG_Z
+    };
+    let up = right.cross(forward).normalize_or_zero();
+    let up = if up.length_squared() > 1e-12 {
+        up
+    } else {
+        world_up
+    };
+    (forward.to_array(), up.to_array())
+}
+
 fn valid_doppler_pitch(value: f32) -> bool {
     value.is_finite() && (0.25..=4.0).contains(&value)
 }
@@ -291,6 +361,30 @@ fn valid_source_head_shadow(
     let expected = crate::source_head_shadow_strength(listener.position, listener.right, position);
     (strength - expected).abs() <= 1e-5
 }
+/// Validates a saved nonzero pinna cutoff against the listener/source geometry.
+/// `None` is the legacy/level-front/center bypass and is always accepted.
+/// Non-spatial sources and geometry that would bypass the cue reject a saved
+/// cutoff; a source baseline without a listener baseline rejects it, while
+/// both-baselines-absent partial wires retain acceptance mirroring ITD/head
+/// shadow.
+fn valid_source_pinna(
+    descriptor: &AudioSource,
+    source_position: Option<[f32; 3]>,
+    listener: Option<AudioListenerSnapshot>,
+    cutoff: Option<f32>,
+) -> bool {
+    let Some(cutoff) = cutoff else {
+        return true;
+    };
+    if !descriptor.spatial {
+        return false;
+    }
+    let (Some(position), Some(listener)) = (source_position, listener) else {
+        return source_position.is_none();
+    };
+    crate::source_pinna_cutoff_hz(listener.position, listener.forward, listener.up, position)
+        .is_some_and(|expected| (cutoff - expected).abs() <= 1e-2)
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -340,6 +434,14 @@ struct VoiceWire {
         alias = "head_shadow_memory"
     )]
     head_shadow_state: Option<u64>,
+    /// Pinna low-pass cutoff bits; absent for the level-front/center/legacy
+    /// bypass and on legacy wires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pinna_cutoff_hz: Option<u32>,
+    /// Per-ear pinna one-pole memory (`f64` bits); present iff
+    /// `pinna_cutoff_hz` is present.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pinna_state: Option<[u64; 2]>,
     bus: usize,
     gain: GainWire,
     channels: [GainWire; 2],
@@ -363,6 +465,8 @@ impl From<VoiceCheckpoint> for VoiceWire {
             head_shadow: v.head_shadow,
             head_shadow_side: v.head_shadow_side,
             head_shadow_state: v.head_shadow_state,
+            pinna_cutoff_hz: v.pinna_cutoff_hz,
+            pinna_state: v.pinna_state,
             bus: v.bus,
             gain: v.gain.into(),
             channels: v.channels.map(Into::into),
@@ -387,6 +491,8 @@ impl From<VoiceWire> for VoiceCheckpoint {
             head_shadow: v.head_shadow,
             head_shadow_side: v.head_shadow_side,
             head_shadow_state: v.head_shadow_state,
+            pinna_cutoff_hz: v.pinna_cutoff_hz,
+            pinna_state: v.pinna_state,
             bus: v.bus,
             gain: v.gain.into(),
             channels: v.channels.map(Into::into),
@@ -469,6 +575,10 @@ impl From<MixerWire> for MixerCheckpoint {
 impl SceneAudioRuntime {
     /// # Errors
     /// Rejects unidentified/duplicate owners, clip revision keys and byte overflow.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one pass serializes listener/source motion, position, head-shadow and pinna state with the mixer wire"
+    )]
     pub fn checkpoint(
         &self,
         identify: impl Fn(NodeId) -> Option<ObjectId>,
@@ -498,9 +608,17 @@ impl SceneAudioRuntime {
                 {
                     return Err("invalid audio listener motion baseline".into());
                 }
+                let Some(forward) = normalize_listener_axis(listener.forward) else {
+                    return Err("invalid audio listener motion baseline".into());
+                };
+                let Some(up) = normalize_listener_axis(listener.up) else {
+                    return Err("invalid audio listener motion baseline".into());
+                };
                 Some(ListenerMotion {
                     position: listener.position,
                     right: listener.right,
+                    forward: Some(forward),
+                    up: Some(up),
                     velocity: self.listener_velocity,
                 })
             }
@@ -626,10 +744,21 @@ impl SceneAudioCheckpoint {
                 {
                     return Err("invalid audio listener motion baseline".into());
                 }
+                let (forward, up) = match (motion.forward, motion.up) {
+                    (Some(forward), Some(up))
+                        if valid_listener_axis(forward) && valid_listener_axis(up) =>
+                    {
+                        (forward, up)
+                    }
+                    (None, None) => fallback_listener_basis(motion.right),
+                    _ => return Err("invalid audio listener motion baseline".into()),
+                };
                 Some((
                     AudioListenerSnapshot {
                         position: motion.position,
                         right: motion.right,
+                        forward,
+                        up,
                         // Atmosphere is scene-owned and not serialized; a restored
                         // motion baseline uses the legacy defaults until the next sync.
                         temperature_c: voxy_audio::AIR_ABSORPTION_REFERENCE_TEMP_C,
@@ -697,6 +826,16 @@ impl SceneAudioCheckpoint {
                     )
                 {
                     return Err("inconsistent audio head shadow".into());
+                }
+                if let Some(v) = wire.voices.iter().flatten().find(|v| v.serial == serial)
+                    && !valid_source_pinna(
+                        &saved.descriptor,
+                        saved.previous_position,
+                        listener_baseline.map(|(listener, _)| listener),
+                        v.pinna_cutoff_hz.map(f32::from_bits),
+                    )
+                {
+                    return Err("inconsistent audio pinna cue".into());
                 }
                 Some(mixer.restore_voice_reference(serial)?)
             } else {
@@ -786,6 +925,7 @@ impl SceneAudioCheckpoint {
                     forward: None,
                     cone: None,
                     cone_gain: 1.0,
+                    pinna_cutoff: None,
                     base_pitch,
                     doppler_pitch,
                     velocity: source_velocity,
@@ -4011,9 +4151,13 @@ mod archive_integration_tests {
             .checkpoint(identify, |_| Some("pcm-v7".into()), 65536)
             .unwrap();
         let json = saved.to_json(65536).unwrap();
-        // Cone and forward stay scene-owned: no new wire fields appear.
-        assert!(!json.contains("\"cone\""), "{json}");
-        assert!(!json.contains("\"forward\""), "{json}");
+        // Cone and source forward stay scene-owned; listener orientation is
+        // part of the motion baseline used to validate/re-derive the pinna cue.
+        let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(wire["sources"][0].get("cone").is_none(), "{json}");
+        assert!(wire["sources"][0].get("forward").is_none(), "{json}");
+        assert!(wire["listener_motion"]["forward"].is_array());
+        assert!(wire["listener_motion"]["up"].is_array());
         let saved = SceneAudioCheckpoint::from_json(&json, 65536).unwrap();
         let (target, fresh_owner) = build(true);
         let limits = SceneAudioCheckpointLimits {
@@ -4262,5 +4406,250 @@ mod archive_integration_tests {
             original.source_lowpass(owner)
         );
         assert_eq!(original.source_cone_gain(owner), Some(1.0));
+    }
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers pinna wire state, continuation, front retune and geometry/tamper validation in one fixture"
+    )]
+    fn pinna_checkpoint_persists_state_rederives_and_rejects_geometry_tamper() {
+        let build = |source_position: Vec3| {
+            let mut scene = SceneGraph::new(2);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(listener, crate::AudioListener::default())
+                .unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: source_position,
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 0.8,
+                        looping: true,
+                        spatial: true,
+                        near: 1.0,
+                        far: 10.0,
+                        reverb_send: 1.0,
+                    },
+                )
+                .unwrap();
+            (scene, listener, owner)
+        };
+        let clip = Clip::new(
+            48_000,
+            (0..480)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 2_400.0 / 48_000.0).sin() * 0.6;
+                    [x, -x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let (mut scene, _listener, owner) = build(Vec3::new(0.0, 0.0, 5.0));
+        let mut original = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 2).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        assert_eq!(
+            original.source_pinna_cutoff(owner),
+            Some(voxy_audio::PINNA_REAR_CUTOFF_HZ)
+        );
+        original.render(&mut [[0.0; 2]; 53]);
+        let identify = |node| (node == owner).then(|| ObjectId("source".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+            .unwrap();
+        let json = saved.to_json(65_536).unwrap();
+        let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            wire["mixer"]["voices"][0]["pinna_cutoff_hz"],
+            voxy_audio::PINNA_REAR_CUTOFF_HZ.to_bits()
+        );
+        assert_eq!(
+            wire["mixer"]["voices"][0]["pinna_state"]
+                .as_array()
+                .map(Vec::len),
+            Some(2)
+        );
+        assert!(wire["listener_motion"]["forward"].is_array());
+        assert!(wire["listener_motion"]["up"].is_array());
+        let saved = SceneAudioCheckpoint::from_json(&json, 65_536).unwrap();
+        let (mut target, _target_listener, fresh_owner) = build(Vec3::new(0.0, 0.0, 5.0));
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 2,
+            max_buses: 1,
+            max_bytes: 65_536,
+        };
+        let mut restored = saved
+            .prepare(
+                &target,
+                |id| (id.0 == "source").then_some(fresh_owner),
+                |_| Some(clip.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(
+            restored.source_pinna_cutoff(fresh_owner),
+            Some(voxy_audio::PINNA_REAR_CUTOFF_HZ)
+        );
+        for block in 0..50 {
+            original
+                .synchronize_published(
+                    &crate::extract_scene_audio(&scene, 2).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("unchanged pinna publication must not restart"),
+                )
+                .unwrap();
+            restored
+                .synchronize_published(
+                    &crate::extract_scene_audio(&target, 2).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("restored pinna publication must not restart"),
+                )
+                .unwrap();
+            let mut a = vec![[0.0; 2]; [1, 7, 0, 11][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                original
+                    .checkpoint(identify, |_| Some("pcm-v7".into()), 65_536)
+                    .unwrap()
+                    .to_json(65_536)
+                    .unwrap(),
+                restored
+                    .checkpoint(
+                        |node| (node == fresh_owner).then(|| ObjectId("source".into())),
+                        |_| Some("pcm-v7".into()),
+                        65_536,
+                    )
+                    .unwrap()
+                    .to_json(65_536)
+                    .unwrap()
+            );
+        }
+        // Moving the source to the front drops the pinna cue to bypass without
+        // restarting or moving the cursor; continuation/checkpoints stay equal.
+        let front = Transform {
+            translation: Vec3::new(0.0, 0.0, -5.0),
+            ..Transform::default()
+        };
+        scene.set_local(owner, front).unwrap();
+        target.set_local(fresh_owner, front).unwrap();
+        let time = original.source_time(owner).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 2).unwrap(),
+                |_| Ok(7),
+                |_| panic!("pinna front move must not restart"),
+            )
+            .unwrap();
+        restored
+            .synchronize_published(
+                &crate::extract_scene_audio(&target, 2).unwrap(),
+                |_| Ok(7),
+                |_| panic!("restored pinna front move must not restart"),
+            )
+            .unwrap();
+        assert_eq!(original.source_pinna_cutoff(owner), None);
+        assert_eq!(restored.source_pinna_cutoff(fresh_owner), None);
+        assert_eq!(original.source_time(owner), Some(time));
+        assert_eq!(restored.source_time(fresh_owner), Some(time));
+        for block in 0..20 {
+            let mut a = vec![[0.0; 2]; [1, 7, 0, 11][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+        }
+        // Geometry/presence tamper validation.
+        let can_prepare = |value: &serde_json::Value| -> bool {
+            SceneAudioCheckpoint::from_json(&value.to_string(), 65_536)
+                .and_then(|saved| {
+                    let (target, _, fresh_owner) = build(Vec3::new(0.0, 0.0, 5.0));
+                    saved.prepare(
+                        &target,
+                        |id| (id.0 == "source").then_some(fresh_owner),
+                        |_| Some(clip.clone()),
+                        limits,
+                    )
+                })
+                .is_ok()
+        };
+        assert!(can_prepare(&wire));
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]["pinna_cutoff_hz"] = serde_json::json!(6_000.0_f32.to_bits());
+        assert!(
+            !can_prepare(&bad),
+            "pinna cutoff inconsistent with geometry"
+        );
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]["pinna_cutoff_hz"] = serde_json::json!(f32::NAN.to_bits());
+        assert!(!can_prepare(&bad), "nonfinite pinna cutoff");
+        let mut bad = wire.clone();
+        bad["mixer"]["voices"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("pinna_state");
+        assert!(!can_prepare(&bad), "pinna cutoff without memory");
+        let mut bad = wire.clone();
+        bad["sources"][0]["previous_position"] = serde_json::json!([0.0, 0.0, -5.0]);
+        assert!(!can_prepare(&bad), "pinna cutoff mismatch with geometry");
+        let mut bad = wire.clone();
+        bad["listener_motion"]["forward"] = serde_json::json!([0.0, 0.0, 0.0]);
+        assert!(!can_prepare(&bad), "degenerate listener forward");
+        let mut bad = wire.clone();
+        bad["listener_motion"]["up"] = serde_json::json!([0.0, 2.0, 0.0]);
+        assert!(!can_prepare(&bad), "non-unit listener up");
+        let mut bad = wire.clone();
+        bad.as_object_mut().unwrap().remove("listener_motion");
+        assert!(
+            !can_prepare(&bad),
+            "pinna with source baseline but no listener baseline"
+        );
+        // Legacy strip: pre-pinna wires bypass the cue and remain restorable.
+        let mut legacy = wire.clone();
+        {
+            let voice = legacy["mixer"]["voices"][0].as_object_mut().unwrap();
+            voice.remove("pinna_cutoff_hz");
+            voice.remove("pinna_state");
+        }
+        assert!(can_prepare(&legacy));
+        let legacy_restored = SceneAudioCheckpoint::from_json(&legacy.to_string(), 65_536).unwrap();
+        let (legacy_target, _, legacy_owner) = build(Vec3::new(0.0, 0.0, 5.0));
+        let mut legacy_restored = legacy_restored
+            .prepare(
+                &legacy_target,
+                |id| (id.0 == "source").then_some(legacy_owner),
+                |_| Some(clip.clone()),
+                limits,
+            )
+            .unwrap();
+        assert_eq!(legacy_restored.source_pinna_cutoff(legacy_owner), None);
+        let mut legacy_out = [[0.0; 2]; 16];
+        legacy_restored.render(&mut legacy_out);
     }
 }

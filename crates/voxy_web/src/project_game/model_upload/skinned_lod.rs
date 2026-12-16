@@ -113,6 +113,9 @@ pub(crate) fn prepare_skinned_lod(
     viewport: [u32; 2],
 ) -> Result<(), JsValue> {
     for (slot, instance) in instances.iter_mut().enumerate() {
+        if instance.part.is_some() {
+            continue;
+        }
         let Some(model) = models.get(&instance.asset) else {
             continue;
         };

@@ -443,7 +443,14 @@ mod tests {
             runtime.source_occlusion(source)
         );
         let cutoff = runtime.source_lowpass(source).unwrap();
+        let cache_before = voxy_gameplay::voxel_snapshot_cache_stats();
         game.advance(1.0 / 60.0)?;
+        let cache_after = voxy_gameplay::voxel_snapshot_cache_stats();
+        assert_eq!(
+            cache_after.builds, cache_before.builds,
+            "unchanged voxel cells must reuse the cross-tick snapshot"
+        );
+        assert!(cache_after.reuses > cache_before.reuses);
         let checkpoint = game.portable_checkpoint()?;
         game.advance(1.0 / 60.0)?;
         let mut restored = HeadlessGame::portable_project(&project, Some(&checkpoint))?;

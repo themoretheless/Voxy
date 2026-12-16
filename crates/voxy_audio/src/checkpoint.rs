@@ -3,13 +3,14 @@
 //! reverb settings plus delay-buffer/damping-filter history travel with the mixer,
 //! per-voice signed ITD bits and canonical base64 per-ear delay-line history
 //! (fractional taps interpolate over the same rings; shape/validation unchanged),
-//! optional head-shadow strength/far-ear side/filter memory and an optional bounded
-//! drain-tail counter travel with the voice, so restored audio continues
-//! bit-identically until the next scene synchronize.
+//! optional head-shadow strength/far-ear side/filter memory, optional pinna
+//! cutoff/per-ear memory (legacy missing both restores the exact bypass) and an
+//! optional bounded drain-tail counter travel with the voice, so restored audio
+//! continues bit-identically until the next scene synchronize.
 //! The bounded drain counter covers ITD delay taps only (`ceil(d)`, extended to
 //! `max(remaining, ceil(new d))` by retunes during drain); far-ear head-shadow
-//! IIR residue is processed during those frames and truncated at release, so
-//! checkpoints preserve it only while the voice remains alive.
+//! and pinna IIR residue are processed during those frames and truncated at
+//! release, so checkpoints preserve them only while the voice remains alive.
 use super::*;
 use std::collections::{HashMap, HashSet};
 
@@ -154,6 +155,13 @@ pub struct VoiceCheckpoint {
     /// `None` when no filter is active and on legacy wires. `prepare` rejects
     /// nonfinite values and magnitudes above `1e6`.
     pub head_shadow_state: Option<u64>,
+    /// Front/back + elevation pinna low-pass cutoff bits; `None` is the exact
+    /// level-front/center/legacy bypass. `prepare` accepts only finite cutoffs
+    /// in `(0, 20 kHz]` paired with per-ear memory.
+    pub pinna_cutoff_hz: Option<u32>,
+    /// Per-ear pinna one-pole memory (`y[n-1]`, left then right) encoded with
+    /// `f64::to_bits`; `Some` iff `pinna_cutoff_hz` is `Some`, bounded by `1e6`.
+    pub pinna_state: Option<[u64; 2]>,
     pub bus: usize,
     pub gain: GainCheckpoint,
     pub channels: [GainCheckpoint; 2],
@@ -255,6 +263,33 @@ fn prepare_voice_head_shadow(
         Some(HeadShadowFilter::new(rate, strength, expected, memory)),
     ))
 }
+/// Validates and rebuilds the optional pinna low-pass. Legacy wires missing
+/// both fields restore the exact bypass; cutoff and memory must be present
+/// together, finite/bounded, and within the public cutoff range.
+fn prepare_voice_pinna(
+    rate: u32,
+    saved: &VoiceCheckpoint,
+) -> Result<Option<PinnaFilter>, AudioError> {
+    match (saved.pinna_cutoff_hz, saved.pinna_state) {
+        (None, None) => Ok(None),
+        (Some(bits), Some(state)) => {
+            let cutoff_hz = f32::from_bits(bits);
+            if !cutoff_hz.is_finite() || cutoff_hz <= 0.0 || cutoff_hz > PINNA_MAX_CUTOFF_HZ {
+                return Err(AudioError::InvalidFormat);
+            }
+            let mut memory = [0.0_f64; 2];
+            for (value, bits) in memory.iter_mut().zip(state) {
+                let saved = f64::from_bits(bits);
+                if !saved.is_finite() || saved.abs() > PINNA_STATE_LIMIT {
+                    return Err(AudioError::InvalidFormat);
+                }
+                *value = saved;
+            }
+            Ok(Some(PinnaFilter::new(rate, cutoff_hz, memory)))
+        }
+        _ => Err(AudioError::InvalidFormat),
+    }
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MixerCheckpoint {
     pub version: u32,
@@ -313,6 +348,11 @@ impl Mixer {
                         .head_shadow_filter
                         .as_ref()
                         .map(|filter| filter.memory.to_bits()),
+                    pinna_cutoff_hz: v.pinna.as_ref().map(|filter| filter.cutoff_hz.to_bits()),
+                    pinna_state: v
+                        .pinna
+                        .as_ref()
+                        .map(|filter| filter.memory.map(f64::to_bits)),
                     bus: v.bus,
                     gain: v.gain.checkpoint(),
                     channels: v.channels.map(Gain::checkpoint),
@@ -450,6 +490,7 @@ impl MixerCheckpoint {
                     prepare_voice_itd(self.rate, v.cursor, clip.frames.len(), v.looping, v)?;
                 let (head_shadow, head_shadow_filter) =
                     prepare_voice_head_shadow(self.rate, itd, v)?;
+                let pinna = prepare_voice_pinna(self.rate, v)?;
                 let lowpass = v
                     .lowpass
                     .as_ref()
@@ -469,6 +510,7 @@ impl MixerCheckpoint {
                     itd_delay,
                     head_shadow,
                     head_shadow_filter,
+                    pinna,
                     tail_remaining,
                     bus: v.bus,
                     gain: v.gain.prepare()?,

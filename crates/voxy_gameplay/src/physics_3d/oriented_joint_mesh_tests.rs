@@ -1964,3 +1964,97 @@ fn mesh_moving_platform_oriented_capsule_hinge_inherits_velocity_and_tracks_pivo
     assert_eq!(checkpoint_version(&physics.checkpoint(identify)?), 9);
     Ok(())
 }
+
+#[test]
+fn mesh_joint_body_sleeps_roundtrips_v9_checkpoint_and_wakes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dt = 1.0 / 60.0;
+    let mut scene = SceneGraph::new(6);
+    let _floor = flat_mesh(&mut scene, [0.0; 3], Quat::IDENTITY, 10.0);
+    let pivot = plain_target(&mut scene, [0.0, 1.0, 0.0], Quat::IDENTITY);
+    let owner = box_at(
+        &mut scene,
+        [0.0, 0.5, 0.0],
+        [1.0; 3],
+        Quat::IDENTITY,
+        1.0,
+        0.7,
+    );
+    scene.insert_component(
+        owner,
+        hinge(
+            ObjectId("pivot".into()),
+            [0.0; 3],
+            [0.0, 0.5, 0.0],
+            [0.0, 0.0, 1.0],
+            -0.5,
+            0.5,
+            0.0,
+            0.0,
+        ),
+    )?;
+    let resolve = |id: &ObjectId| match id.0.as_str() {
+        "pivot" => Some(pivot),
+        "owner" => Some(owner),
+        _ => None,
+    };
+    let identify = |node: NodeId| (node == owner).then_some(ObjectId("owner".into()));
+    let mut physics = Scene3dPhysics::build_with_joints(&scene, 6, resolve)?;
+    assert!(physics.use_oriented_step());
+    for _ in 0..60 {
+        physics.step(&mut scene, [0.0, -9.81, 0.0], dt, 12)?;
+    }
+    physics.validate_scene_positions(&scene)?;
+    assert_eq!(
+        physics.is_sleeping(owner),
+        Some(true),
+        "hinged box resting on the mesh floor should sleep"
+    );
+    let saved = physics.checkpoint(identify)?;
+    assert_eq!(checkpoint_version(&saved), 9);
+    let wire = serde_json::to_value(&saved)?;
+    let record = wire["bodies"]
+        .as_array()
+        .expect("bodies")
+        .iter()
+        .find(|record| record["owner"] == "owner")
+        .expect("owner checkpoint record");
+    assert!(
+        record["parts"]
+            .as_array()
+            .expect("parts")
+            .iter()
+            .all(|part| part["sleeping"] == true),
+        "v9 mesh joint checkpoint must carry sleeping=true: {record}"
+    );
+    let mut restored = Scene3dPhysics::build_with_joints(&scene, 8, resolve)?;
+    restored.restore(&saved, resolve)?;
+    assert_eq!(restored.is_sleeping(owner), Some(true));
+    assert_eq!(
+        restored.body_state(owner).unwrap(),
+        physics.body_state(owner).unwrap()
+    );
+    for _ in 0..20 {
+        physics.step(&mut scene, [0.0, -9.81, 0.0], dt, 12)?;
+        restored.step(&mut scene, [0.0, -9.81, 0.0], dt, 12)?;
+        assert_eq!(
+            physics.checkpoint(identify)?,
+            restored.checkpoint(identify)?
+        );
+    }
+    // An impulse wakes the mesh-supported jointed body; it responds (moves or
+    // stays awake) instead of remaining frozen at the saved pose. The floor
+    // hinge may absorb the swing and put it back to sleep at a new rest pose.
+    restored.restore(&saved, resolve)?;
+    let resting = restored.body_state(owner).unwrap();
+    restored.apply_impulse_at_point(owner, [2.0, 0.0, 0.0], [0.0, 0.0, 0.0])?;
+    assert_eq!(restored.is_sleeping(owner), Some(false));
+    restored.step(&mut scene, [0.0, -9.81, 0.0], dt, 12)?;
+    let after = restored.body_state(owner).unwrap();
+    assert!(
+        after != resting || restored.is_sleeping(owner) == Some(false),
+        "impulse-woken mesh jointed body must respond: before={resting:?} after={after:?}"
+    );
+    restored.validate_scene_positions(&scene)?;
+    Ok(())
+}

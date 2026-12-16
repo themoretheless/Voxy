@@ -1,25 +1,30 @@
 //! A small client for the same session protocol consumed by automation and QA.
 //!
-//! `watch` uses the scoped v2 snapshot protocol: a fresh client session id per
-//! invocation/reconnect (or `VOXY_CLIENT_SESSION` as an explicit non-zero
-//! token), the persisted accepted epoch from `CLIENT_DIRECTORY/auth.epoch`
-//! (keyed-BLAKE3 tagged when `auth.key` is present), and scoped unkeyed/keyed
-//! replies. Old-epoch/higher-tick replies are rejected before printing or
-//! advancing a watermark; transport failures reconnect with a new session
-//! bounded to [`WATCH_ATTEMPTS`]. `send`, `applied` and `save` use scoped
+//! `watch` uses the scoped v2 snapshot protocol: by default the client session
+//! is derived from the authenticated TLS client certificate identity (so TLS
+//! servers bind sessions by default), with `VOXY_CLIENT_SESSION` as an explicit
+//! non-zero override (matching a server `--session`/opt-out). The accepted
+//! epoch is read from anchored `CLIENT_DIRECTORY/auth.epoch` (keyed-BLAKE3
+//! tagged when `auth.key` is present), and replies are scoped unkeyed/keyed
+//! records. Reply parsing stages a clone of the receiver; epoch and replay
+//! watermark are persisted before the staged state is committed or printed, so
+//! a failed/locked/corrupt persistence write leaves state and output
+//! untouched. Old-epoch/higher-tick replies are rejected before printing or
+//! advancing any watermark; transport failures reconnect bounded to
+//! [`WATCH_ATTEMPTS`]. `send`, `applied` and `save` use scoped
 //! input/ack/applied/checkpoint request and record families by default with
 //! the same persisted epoch/session handling; `VOXY_CLIENT_LEGACY=1` keeps
-//! legacy v1 requests for older servers and does not read or validate
-//! `auth.epoch` (scoped paths load it only after selecting the scoped flow and
-//! fail closed on corrupt or foreign-key epoch files).
+//! legacy v1 requests for older servers (which must opt in with
+//! `--allow-legacy-v1`) and does not read or validate `auth.epoch` (scoped
+//! paths load it only after selecting the scoped flow and fail closed on
+//! corrupt, unanchored or foreign-key epoch files).
 use super::{
     APPLIED_INPUT_HEADER, MAX_SNAPSHOT_BYTES, Result, SEQUENCED_INPUT_HEADER, checkpoint,
     parse_scoped_id, tls,
 };
 use std::ffi::OsString;
 use std::io::{Read, Write};
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::path::Path;
 use std::time::Duration;
 use voxy_scene::{
     AuthenticatedRecordKind, AuthenticatedReply, NonceWatermark, PersistentWatermark,
@@ -28,21 +33,22 @@ use voxy_scene::{
     SCOPED_SEQUENCED_INPUT_ACK_HEADER, SCOPED_SEQUENCED_INPUT_REQUEST_HEADER,
     SceneDeltaStreamError, ScopedAuthenticatedSnapshotReply, ScopedCommandRequest,
     ScopedSnapshotReply, SnapshotUpdate, authenticated_prefix_u64, read_authenticated_record,
-    read_scoped_record, scoped_record_scope, scoped_record_tag, verify_scoped_record_tag,
+    read_scoped_record, scoped_record_scope,
 };
 
-const USAGE: &str = "usage: voxy_server --connect IP:PORT SERVER_NAME CLIENT_DIRECTORY {watch COUNT INTERVAL_MS | send SEQUENCE left|right|jump | applied | save NEW.slot}; keyed commands verify replies with CLIENT_DIRECTORY/auth.key and persist replay state in CLIENT_DIRECTORY/auth.watermark; scoped watch/send/applied/save persist the accepted epoch in CLIENT_DIRECTORY/auth.epoch and use VOXY_CLIENT_SESSION (optional non-zero session token) or a fresh session per invocation/reconnect; set VOXY_CLIENT_LEGACY=1 to use legacy v1 requests against older servers (ignores auth.epoch)";
+const USAGE: &str = "usage: voxy_server --connect IP:PORT SERVER_NAME CLIENT_DIRECTORY {watch COUNT INTERVAL_MS | send SEQUENCE left|right|jump | applied | save NEW.slot}; keyed commands verify replies with CLIENT_DIRECTORY/auth.key and persist replay state in CLIENT_DIRECTORY/auth.watermark; scoped watch/send/applied/save persist the accepted epoch in CLIENT_DIRECTORY/auth.epoch (anchored + locked) and use VOXY_CLIENT_SESSION (optional non-zero override) or the TLS client certificate identity session; set VOXY_CLIENT_LEGACY=1 to use legacy v1 requests against older servers that enable --allow-legacy-v1 (ignores auth.epoch)";
 const WATERMARK_FILE: &str = "auth.watermark";
 const EPOCH_FILE: &str = "auth.epoch";
 // `auth.epoch`: magic + epoch u64 BE; with `auth.key`, a keyed-BLAKE3 tag
 // (`EPOCH_TAG_DOMAIN`, nonce 0, empty prefix, epoch bytes) follows.
+#[cfg(test)]
 const EPOCH_MAGIC: &[u8] = b"VOXYEPOCH\x01";
+#[cfg(test)]
 const EPOCH_TAG_DOMAIN: &[u8] = b"voxy.replication.client-epoch.v1";
 const CLIENT_SESSION_ENV: &str = "VOXY_CLIENT_SESSION";
 const CLIENT_LEGACY_ENV: &str = "VOXY_CLIENT_LEGACY";
 const WATCH_ATTEMPTS: usize = 3;
 const WATCH_RETRY_DELAY: Duration = Duration::from_millis(25);
-static NEXT_EPOCH_TEMP: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug)]
 struct WatchReply {
@@ -70,19 +76,20 @@ fn client_session_override() -> Result<Option<u64>> {
     parse_scoped_id("client session", value).map(Some)
 }
 
-fn new_scoped_client() -> Result<ReplicationClient> {
-    match client_session_override()? {
-        Some(session_id) => Ok(ReplicationClient::with_session(session_id)?),
-        None => Ok(ReplicationClient::new()),
-    }
+fn new_scoped_client(client: &tls::Client) -> Result<ReplicationClient> {
+    let session_id = match client_session_override()? {
+        Some(session_id) => session_id,
+        None => client.identity_session_id(),
+    };
+    Ok(ReplicationClient::with_session(session_id)?)
 }
 
 fn legacy_mode() -> bool {
     std::env::var_os(CLIENT_LEGACY_ENV).is_some_and(|value| value == "1")
 }
 
-fn new_scoped_session_id() -> Result<u64> {
-    Ok(new_scoped_client()?.session_id())
+fn new_scoped_session_id(client: &tls::Client) -> Result<u64> {
+    Ok(new_scoped_client(client)?.session_id())
 }
 
 fn write_scoped_request(
@@ -102,148 +109,34 @@ fn write_scoped_request(
 /// Durable last accepted server epoch for one client directory. Loaded only
 /// for scoped watch/send/applied/save paths; legacy fallback ignores it.
 ///
-/// Keyed clients store a keyed-BLAKE3 tag over the epoch so rollback toward an
-/// older epoch is rejected before any frame is accepted; unkeyed clients use
-/// the same strict bounded layout without a tag (unkeyed frames carry no
-/// authentication either). Missing files start at epoch `0`.
+/// Backed by [`voxy_scene::PersistentClientEpoch`]: the primary file keeps the
+/// keyed/unkeyed `VOXYEPOCH\x01` layout, a sibling `.anchor` companion detects
+/// primary-only rollback, companion/primary deletion, tamper and torn writes
+/// (loads bounded-retry transient torn-pair gaps), and a sibling lock makes
+/// multi-process epoch updates converge on the maximum. Restoring both files to
+/// an older consistent pair (full-pair rollback) remains an inherent limit and
+/// can replay an older epoch.
 pub(super) struct ClientEpoch {
-    path: PathBuf,
-    key: Option<ReplicationKey>,
-    epoch: u64,
+    inner: voxy_scene::PersistentClientEpoch,
 }
 
 impl ClientEpoch {
     pub(super) fn load(directory: &Path, key: Option<&ReplicationKey>) -> Result<Self> {
         let path = directory.join(EPOCH_FILE);
-        let epoch = match std::fs::read(&path) {
-            Ok(bytes) => parse_epoch_file(&bytes, key)
-                .map_err(|error| format!("{}: {error}", path.display()))?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => 0,
-            Err(error) => return Err(format!("{}: {error}", path.display()).into()),
-        };
-        Ok(Self {
-            path,
-            key: key.cloned(),
-            epoch,
-        })
+        let inner = voxy_scene::PersistentClientEpoch::load(&path, key)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        Ok(Self { inner })
     }
 
     pub(super) fn epoch(&self) -> u64 {
-        self.epoch
+        self.inner.epoch()
     }
 
     pub(super) fn accept(&mut self, epoch: u64) -> Result<()> {
-        if epoch < self.epoch {
-            return Err(format!(
-                "stale server epoch {epoch}; persisted client epoch is {}",
-                self.epoch
-            )
-            .into());
-        }
-        if epoch == self.epoch {
-            return Ok(());
-        }
-        write_epoch_file(&self.path, epoch, self.key.as_ref())
-            .map_err(|error| format!("{}: {error}", self.path.display()))?;
-        self.epoch = epoch;
-        Ok(())
+        self.inner
+            .accept(epoch)
+            .map_err(|error| error.to_string().into())
     }
-}
-
-fn parse_epoch_file(
-    bytes: &[u8],
-    key: Option<&ReplicationKey>,
-) -> std::result::Result<u64, String> {
-    let Some(body) = bytes.strip_prefix(EPOCH_MAGIC) else {
-        return Err("invalid client epoch file magic".into());
-    };
-    let expected_len = if key.is_some() { 8 + 32 } else { 8 };
-    if body.len() != expected_len {
-        return Err("invalid client epoch file length".into());
-    }
-    let epoch_bytes: [u8; 8] = body[..8]
-        .try_into()
-        .map_err(|_| "invalid client epoch value".to_string())?;
-    if let Some(key) = key {
-        let tag: [u8; 32] = body[8..]
-            .try_into()
-            .map_err(|_| "invalid client epoch tag".to_string())?;
-        if !verify_scoped_record_tag(key, EPOCH_TAG_DOMAIN, 0, &[], &epoch_bytes, &tag) {
-            return Err("client epoch authentication failed".into());
-        }
-    }
-    let epoch = u64::from_be_bytes(epoch_bytes);
-    if epoch == 0 {
-        return Err("client epoch must be non-zero".into());
-    }
-    Ok(epoch)
-}
-
-fn write_epoch_file(
-    path: &Path,
-    epoch: u64,
-    key: Option<&ReplicationKey>,
-) -> std::result::Result<(), String> {
-    let mut bytes = Vec::with_capacity(EPOCH_MAGIC.len() + 8 + 32);
-    bytes.extend_from_slice(EPOCH_MAGIC);
-    let epoch_bytes = epoch.to_be_bytes();
-    bytes.extend_from_slice(&epoch_bytes);
-    if let Some(key) = key {
-        bytes.extend_from_slice(&scoped_record_tag(
-            key,
-            EPOCH_TAG_DOMAIN,
-            0,
-            &[],
-            &epoch_bytes,
-        ));
-    }
-    let parent = path.parent().ok_or("client epoch path has no parent")?;
-    let file_name = path
-        .file_name()
-        .ok_or("client epoch path has no file name")?;
-    let mut last_error = None;
-    for _ in 0..8 {
-        let counter = NEXT_EPOCH_TEMP.fetch_add(1, Ordering::Relaxed);
-        let mut name = OsString::from(".");
-        name.push(file_name);
-        name.push(format!(".{}.{}.tmp", std::process::id(), counter));
-        let temporary = parent.join(name);
-        match std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&temporary)
-        {
-            Ok(mut file) => {
-                let written = file
-                    .write_all(&bytes)
-                    .and_then(|()| file.sync_all())
-                    .map_err(|error| error.to_string());
-                drop(file);
-                if let Err(error) = written {
-                    let _ = std::fs::remove_file(&temporary);
-                    last_error = Some(error);
-                    continue;
-                }
-                if let Err(error) = std::fs::rename(&temporary, path) {
-                    let _ = std::fs::remove_file(&temporary);
-                    last_error = Some(error.to_string());
-                    continue;
-                }
-                return Ok(());
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                last_error = Some(error.to_string());
-            }
-            Err(error) => {
-                last_error = Some(error.to_string());
-                break;
-            }
-        }
-    }
-    Err(format!(
-        "cannot write client epoch: {}",
-        last_error.unwrap_or_else(|| "unknown error".into())
-    ))
 }
 
 fn read_scoped_watch_reply(
@@ -285,10 +178,10 @@ enum WatchAttemptError {
 
 fn scoped_watch_attempt(
     client: &tls::Client,
-    receiver: &mut ReplicationClient,
+    receiver: &ReplicationClient,
     auth: Option<&ReplicationKey>,
     epoch_hint: u64,
-) -> std::result::Result<(WatchReply, Option<u64>), WatchAttemptError> {
+) -> std::result::Result<(WatchReply, Option<u64>, ReplicationClient), WatchAttemptError> {
     let mut stream = client.connect().map_err(WatchAttemptError::Retryable)?;
     let mut request = receiver.request_scoped();
     request.epoch = epoch_hint;
@@ -298,16 +191,21 @@ fn scoped_watch_attempt(
     stream
         .flush()
         .map_err(|error| WatchAttemptError::Retryable(error.into()))?;
-    read_scoped_watch_reply(&mut stream, receiver, auth).map_err(|error| {
-        let retryable = error
-            .downcast_ref::<SceneDeltaStreamError>()
-            .is_some_and(|error| matches!(error, SceneDeltaStreamError::Io(_)));
-        if retryable {
-            WatchAttemptError::Retryable(error)
-        } else {
-            WatchAttemptError::Fatal(error)
-        }
-    })
+    // Stage the reply on a clone: epoch and replay-watermark persistence happen
+    // in the caller before the staged receiver is committed or printed.
+    let mut staged = receiver.clone();
+    let (reply, nonce) =
+        read_scoped_watch_reply(&mut stream, &mut staged, auth).map_err(|error| {
+            let retryable = error
+                .downcast_ref::<SceneDeltaStreamError>()
+                .is_some_and(|error| matches!(error, SceneDeltaStreamError::Io(_)));
+            if retryable {
+                WatchAttemptError::Retryable(error)
+            } else {
+                WatchAttemptError::Fatal(error)
+            }
+        })?;
+    Ok((reply, nonce, staged))
 }
 
 fn read_watch_reply(
@@ -322,8 +220,12 @@ fn read_watch_reply(
             let reply = AuthenticatedReply::read_frame(stream, MAX_SNAPSHOT_BYTES)?;
             let kind = update_kind(&reply.update);
             let nonce = reply.nonce;
-            receiver.accept_authenticated(reply, key)?;
+            // Apply to a staged receiver and persist the replay watermark first;
+            // a watermark write/lock failure must not expose or commit the reply.
+            let mut staged = receiver.clone();
+            staged.accept_authenticated(reply, key)?;
             watermark.accept(nonce)?;
+            *receiver = staged;
             kind
         }
         None => {
@@ -357,15 +259,15 @@ fn watch(
     if !(1..=36000).contains(&count) || interval_ms > 60_000 {
         return Err("invalid watch count or interval".into());
     }
-    let mut receiver = new_scoped_client()?;
+    let mut receiver = new_scoped_client(client)?;
     for i in 0..count {
         if i != 0 {
             std::thread::sleep(Duration::from_millis(interval_ms));
         }
         let mut attempts = 0;
-        let (reply, nonce) = loop {
+        let (reply, nonce, staged) = loop {
             attempts += 1;
-            match scoped_watch_attempt(client, &mut receiver, auth, epoch_state.epoch()) {
+            match scoped_watch_attempt(client, &receiver, auth, epoch_state.epoch()) {
                 Ok(value) => break value,
                 Err(WatchAttemptError::Fatal(error)) => return Err(error),
                 Err(WatchAttemptError::Retryable(error)) if attempts >= WATCH_ATTEMPTS => {
@@ -375,14 +277,14 @@ fn watch(
                 }
                 Err(WatchAttemptError::Retryable(_)) => {
                     std::thread::sleep(WATCH_RETRY_DELAY);
-                    // Reconnect with a fresh session (or the explicit session
-                    // token) and re-request a full baseline; persisted epoch
+                    // Reconnect with the identity-derived (or explicit)
+                    // session and re-request a full baseline; persisted epoch
                     // remains the ordering authority.
-                    receiver = new_scoped_client()?;
+                    receiver = new_scoped_client(client)?;
                 }
             }
         };
-        let server_epoch = receiver.epoch();
+        let server_epoch = staged.epoch();
         if server_epoch < epoch_state.epoch() {
             return Err(format!(
                 "stale server epoch {server_epoch}; persisted client epoch is {}",
@@ -394,6 +296,7 @@ fn watch(
         if let (Some(nonce), Some(watermark)) = (nonce, watermark.as_deref_mut()) {
             watermark.accept(nonce)?;
         }
+        receiver = staged;
         println!(
             "{}",
             serde_json::json!({"tick":reply.tick,"crc32c":reply.crc32c,
@@ -693,7 +596,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             } else {
                 let mut epoch_state = ClientEpoch::load(Path::new(directory), auth.as_ref())?;
                 let mut stream = client.connect()?;
-                let session_id = new_scoped_session_id()?;
+                let session_id = new_scoped_session_id(&client)?;
                 write_scoped_request(
                     &mut stream,
                     SCOPED_CHECKPOINT_REQUEST_HEADER,
@@ -730,7 +633,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             } else {
                 let mut epoch_state = ClientEpoch::load(Path::new(directory), auth.as_ref())?;
                 let mut stream = client.connect()?;
-                let session_id = new_scoped_session_id()?;
+                let session_id = new_scoped_session_id(&client)?;
                 let mut body = [0u8; 9];
                 body[..8].copy_from_slice(&sequence.to_be_bytes());
                 body[8] = key_byte;
@@ -764,7 +667,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
             } else {
                 let mut epoch_state = ClientEpoch::load(Path::new(directory), auth.as_ref())?;
                 let mut stream = client.connect()?;
-                let session_id = new_scoped_session_id()?;
+                let session_id = new_scoped_session_id(&client)?;
                 write_scoped_request(
                     &mut stream,
                     SCOPED_APPLIED_INPUT_REQUEST_HEADER,
@@ -793,6 +696,7 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+    use voxy_scene::verify_scoped_record_tag;
     use voxy_scene::{
         AUTHENTICATED_APPLIED_INPUT_HEADER, AUTHENTICATED_HEADER, AUTHENTICATED_INPUT_ACK_HEADER,
         ReplicationServer, SceneDocument, ScopedRecord, ScopedRequest, ScopedSnapshotReply,
@@ -950,6 +854,39 @@ mod tests {
         assert_eq!(reply.kind, "unchanged");
         assert_eq!(reply.tick, 2);
         assert_eq!(receiver.last_nonce(), None);
+    }
+
+    #[test]
+    fn legacy_watch_watermark_failure_does_not_commit_receiver_state() {
+        let key = key();
+        let server = server();
+        let path = temp_watermark_path("watch-write-fail");
+        let mut receiver = ReplicationClient::new();
+        let mut watermark = PersistentWatermark::load(&path, &key).unwrap();
+        let reply = server
+            .reply_authenticated(receiver.request(), 60, &key)
+            .unwrap();
+        let mut lock = path.as_os_str().to_os_string();
+        lock.push(".lock");
+        std::fs::create_dir(&lock).unwrap();
+        let error = read_watch_reply(
+            &mut Cursor::new(authenticated_frame(&reply)),
+            &mut receiver,
+            Some(&key),
+            Some(&mut watermark),
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("lock"),
+            "unexpected error: {error}"
+        );
+        // Persistence failed before the staged receiver was committed.
+        assert_eq!(receiver.confirmed(), None);
+        assert_eq!(receiver.last_nonce(), None);
+        assert_eq!(watermark.last(), None);
+        assert!(!path.exists());
+        std::fs::remove_dir(&lock).unwrap();
+        cleanup_watermark(&path);
     }
 
     #[test]

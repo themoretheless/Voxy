@@ -4,7 +4,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-use voxy_assets::{AssetId, AssetSourceProvider, SourcePath};
+use voxy_assets::{AssetId, AssetLocations, AssetSourceProvider, SourcePath};
 use voxy_model::{
     ImportedGltf, ModelAnimationGraph as Graph, ModelAsset, ModelGraphBatch, ModelLimits,
     ModelRetarget, import_project_gltf,
@@ -80,6 +80,71 @@ fn asset_id(scene: &SceneGraph, owner: NodeId) -> Result<&str, String> {
         .map_err(|e| e.to_string())?
         .map(String::as_str)
         .ok_or_else(|| "Missing graph model.".into())
+}
+
+/// Validates `editor.model-part.v1` selections before GPU upload. Expanded
+/// hierarchy containers (`u32::MAX`) draw nothing and are skipped. Concrete
+/// parts may name any in-range node of a static glTF/GLB or static `.vmodel`
+/// base: mesh-bearing nodes render as base parts, while in-range non-mesh nodes
+/// (hierarchy/helper nodes from editor `expand_model`) are valid no-ops that
+/// draw nothing. Animated/skinned/morph bases and OBJ sources reject concrete
+/// parts.
+fn validate_model_parts(
+    provider: &AssetSourceProvider,
+    assets: &AssetLocations,
+    graph: &SceneGraph,
+    models: &ModelResources,
+) -> Result<(), String> {
+    for (owner, part) in graph.components::<StandaloneModelPart>() {
+        if part.node == u32::MAX {
+            continue;
+        }
+        let model = graph
+            .component::<String>(owner)
+            .map_err(|error| error.to_string())?
+            .ok_or("Missing graph model.")?;
+        let asset = AssetId(model.to_owned());
+        let source = assets
+            .source(&asset)
+            .ok_or_else(|| format!("Unknown model asset {model}."))?;
+        if models.revisions.contains_key(&asset) {
+            return Err("animated models require a whole-model owner".into());
+        }
+        let extension = std::path::Path::new(source.as_str())
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let nodes = if extension == "vmodel" {
+            let Some(static_lod) = models.static_lods.get(&asset) else {
+                return Err(format!(
+                    "model {model}: missing certified static LOD source"
+                ));
+            };
+            if !static_lod.from_gltf {
+                return Err("model part selection requires a glTF hierarchy".into());
+            }
+            static_lod.nodes.clone()
+        } else if extension == "obj" {
+            return Err("model part selection requires a glTF hierarchy".into());
+        } else if matches!(extension.as_str(), "gltf" | "glb") {
+            let (_, imported) = read_gltf(provider, source)?;
+            match imported {
+                ImportedGltf::Static { nodes, .. } => nodes,
+                ImportedGltf::Animated { .. } => {
+                    return Err("animated models require a whole-model owner".into());
+                }
+            }
+        } else {
+            return Err(format!(
+                "model part selection requires OBJ, glTF or GLB base for {model}"
+            ));
+        };
+        if voxy_model::select_static_part(&nodes, part.node).is_err() {
+            return Err(format!("missing model part {}", part.node));
+        }
+    }
+    Ok(())
 }
 
 impl ModelResources {
@@ -188,6 +253,7 @@ impl ModelResources {
                 );
             }
         }
+        validate_model_parts(&project.provider, &project.assets, graph, &models)?;
         // The durable string stays identical to Play. Checkpointing projects
         // the typed runtime mirror back out of the portable document.
         for (node, asset) in bindings {

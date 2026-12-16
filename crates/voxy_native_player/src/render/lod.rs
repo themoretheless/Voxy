@@ -423,9 +423,10 @@ pub(super) fn upload_static_lod(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
 ) -> Result<UploadedModel, String> {
-    if asset.from_gltf
-        && let Some(index) = selected
-    {
+    if let Some(index) = selected {
+        if !asset.from_gltf {
+            return Err("model part selection requires a glTF hierarchy".into());
+        }
         let mut nodes = asset.nodes.clone();
         let mut node = select_model_part(&mut nodes, index)?.clone();
         if let Some((_, sampling, use_mips)) =

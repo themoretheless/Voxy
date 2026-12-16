@@ -5,8 +5,8 @@ use super::super::{
     LodObservation, ModelPart, PartGeometry, ProjectInstance, ProjectModel, SOURCE_BYTES,
 };
 use super::{
-    ProjectTextures, UploadBudget, decode_gltf, error, parse_animated, read_sidecar,
-    upload_animated,
+    ProjectTextures, UploadBudget, decode_gltf, empty_part_model, error, parse_animated,
+    read_sidecar, select_static_node, upload_animated, upload_static_node_part,
 };
 use crate::{LodAdmissionCandidate, plan_lod_admission};
 use glam::{Mat4, Vec3};
@@ -175,9 +175,14 @@ fn static_mesh_from_sidecar(
     clippy::too_many_lines,
     reason = "static, skinned and morph-LOD recipe loading share recipe, base, certificate and sidecars"
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "package, base path, part selection, renderer/device/queue, budget and skinner are all required"
+)]
 pub(super) fn load_vmodel(
     package: &ResourcePackage,
     source: &SourcePath,
+    part: Option<u32>,
     renderer: &SceneRenderer,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
@@ -199,6 +204,9 @@ pub(super) fn load_vmodel(
     let base_sidecar = read_sidecar(package, &base_source)?;
     match base_extension.as_str() {
         "obj" => {
+            if part.is_some() {
+                return Err(error("model part selection requires a glTF hierarchy"));
+            }
             let bytes = package
                 .read(&base_source.observation_id(), SOURCE_BYTES)
                 .map_err(error)?;
@@ -213,7 +221,37 @@ pub(super) fn load_vmodel(
         "gltf" | "glb" => {
             let (raw, imported) = decode_gltf(package, &base_source)?;
             match imported {
-                ImportedGltf::Static { mesh, .. } => {
+                ImportedGltf::Static {
+                    mesh,
+                    mut nodes,
+                    images,
+                } => {
+                    if let Some(part) = part {
+                        // The base sidecar belongs to the certified base asset;
+                        // apply it to node meshes/sampling before selecting one
+                        // part so node geometry matches the native player.
+                        if let Some(cfg) = base_sidecar {
+                            for node in &mut nodes {
+                                node.local.translation = cfg.translation(node.local.translation);
+                                if let Some(mesh) = &node.mesh {
+                                    node.mesh = Some(cfg.static_mesh(mesh).map_err(error)?);
+                                }
+                            }
+                            cfg.apply_to_nodes(&mut nodes);
+                        }
+                        return match select_static_node(&nodes, part)? {
+                            voxy_model::StaticPart::Empty => Ok(empty_part_model()),
+                            voxy_model::StaticPart::Mesh(node) => upload_static_node_part(
+                                node,
+                                None,
+                                &images,
+                                renderer,
+                                device,
+                                queue,
+                                remaining_geometry,
+                            ),
+                        };
+                    }
                     let mesh = static_mesh_from_sidecar(mesh, base_sidecar)?;
                     let certificate = package
                         .read(&certificate_source.observation_id(), SOURCE_BYTES)
@@ -221,6 +259,9 @@ pub(super) fn load_vmodel(
                     upload_static_lod(mesh, &certificate, renderer, device, remaining_geometry)
                 }
                 ImportedGltf::Animated { buffers, images } => {
+                    if part.is_some() {
+                        return Err(error("animated models require a whole-model owner"));
+                    }
                     let mut model = parse_animated(&raw, &buffers)?;
                     if let Some(cfg) = base_sidecar {
                         cfg.apply_to_primitives(&mut model.primitives);
@@ -364,6 +405,10 @@ pub(crate) fn select_lod(
     }
     let mut requested = BTreeMap::<AssetId, BTreeSet<usize>>::new();
     for (instance, world) in instances.iter().zip(worlds) {
+        if instance.part.is_some() {
+            // Selected node parts use base geometry and never request LOD levels.
+            continue;
+        }
         let Some(world) = *world else { continue };
         let Some(model) = models.get(&instance.asset) else {
             continue;

@@ -273,13 +273,18 @@ pub(crate) struct World {
     /// semantics), so a hinge or weld never fights contact penetration at its
     /// own anchor.
     pub(crate) connected_pairs: Vec<(usize, usize)>,
-    /// Per dynamic motion: largest anchor point speed (m/s) among its joints
-    /// whose other endpoint is a moving world anchor. Adaptive CCD adds this
-    /// as a constant velocity term so a body following a fast platform substeps
-    /// before it can be projected across a thin obstacle.
+    /// Per dynamic motion: CCD anchor-speed hint (m/s) propagated transitively
+    /// through the dynamic joint graph. For every moving world anchor reachable
+    /// from the motion through a chain of joints, this bounds
+    /// `|anchor velocity| + |anchor angular velocity| * distance(body COM,
+    /// anchor)`; the motion's own sliding/rotational motion is added by the
+    /// adaptive motion bound. A directly jointed body therefore gets the anchor
+    /// point speed, and a downstream chain member gets its tangential lever-arm
+    /// speed as well, so the whole chain substeps for a fast moving/yawing
+    /// platform before it can be projected across a thin obstacle.
     pub(crate) anchor_linear_speed: Vec<f64>,
-    /// Per dynamic motion: largest target-frame angular speed (rad/s) among its
-    /// joints whose other endpoint is a moving world anchor.
+    /// Per dynamic motion: target-frame angular speed (rad/s) propagated
+    /// transitively through the dynamic joint graph from moving world anchors.
     pub(crate) anchor_angular_speed: Vec<f64>,
     pub(crate) tolerance_margin: f64,
     /// Smallest part feature over the whole scene, used by adaptive CCD.
@@ -846,13 +851,17 @@ impl World {
                 &sphere_motions,
                 &static_poses,
             )?;
+            // A world/static anchor counts as two constraints so the welded
+            // projection moves the free side of a chain rather than pulling a
+            // world-anchored body off its anchor (for example a body welded to a
+            // moving platform with a second body welded to it).
             if a.motion != WORLD {
                 jointed[a.motion] = true;
-                joint_degrees[a.motion] += 1;
+                joint_degrees[a.motion] += if b.motion == WORLD { 2 } else { 1 };
             }
             if b.motion != WORLD {
                 jointed[b.motion] = true;
-                joint_degrees[b.motion] += 1;
+                joint_degrees[b.motion] += if a.motion == WORLD { 2 } else { 1 };
             }
             if a.motion != WORLD && b.motion != WORLD {
                 connected_pairs.push(if a.motion < b.motion {
@@ -891,16 +900,79 @@ impl World {
             resolved.push(ResolvedJoint { a, b, kind });
         }
 
+        // Anchor-speed CCD hints propagate transitively over the dynamic joint
+        // graph: a moving platform target seeds its directly jointed body, and
+        // every body connected through dynamic-dynamic joints inherits the
+        // anchor point speed plus the frame angular speed times its lever arm
+        // from the anchor. For rotational motion this is a conservative upper
+        // bound on the body's inherited tangential speed; translation chains
+        // inherit the anchor point speed directly. Contact-mediated velocity
+        // transfer (awake body pushing a sleeping body) is not part of this
+        // graph and relies on the contact solve waking and integrating the body.
+        let mut joint_adjacency = vec![Vec::new(); motions.len()];
+        let mut anchor_seeds: Vec<Vec<([f64; 3], [f64; 3], [f64; 3])>> =
+            vec![Vec::new(); motions.len()];
+        for joint in &resolved {
+            let (a, b) = (joint.a.motion, joint.b.motion);
+            if a != WORLD && b != WORLD {
+                joint_adjacency[a].push(b);
+                joint_adjacency[b].push(a);
+            }
+            for (dynamic, target) in [(&joint.a, &joint.b), (&joint.b, &joint.a)] {
+                if dynamic.motion != WORLD
+                    && target.motion == WORLD
+                    && (target.fixed_velocity != [0.0; 3]
+                        || target.fixed_angular_velocity != [0.0; 3])
+                {
+                    anchor_seeds[dynamic.motion].push((
+                        target.fixed_anchor,
+                        target.fixed_velocity,
+                        target.fixed_angular_velocity,
+                    ));
+                }
+            }
+        }
         let mut anchor_linear_speed = vec![0.0_f64; motions.len()];
         let mut anchor_angular_speed = vec![0.0_f64; motions.len()];
-        for joint in &resolved {
-            for (dynamic, target) in [(&joint.a, &joint.b), (&joint.b, &joint.a)] {
-                if dynamic.motion != WORLD && target.motion == WORLD {
-                    anchor_linear_speed[dynamic.motion] =
-                        anchor_linear_speed[dynamic.motion].max(norm(target.fixed_velocity));
-                    anchor_angular_speed[dynamic.motion] = anchor_angular_speed[dynamic.motion]
-                        .max(norm(target.fixed_angular_velocity));
+        let mut visited = vec![false; motions.len()];
+        for start in 1..motions.len() {
+            if visited[start] || anchor_seeds[start].is_empty() && joint_adjacency[start].is_empty()
+            {
+                continue;
+            }
+            let mut component = Vec::new();
+            let mut queue = vec![start];
+            visited[start] = true;
+            let mut cursor = 0usize;
+            while cursor < queue.len() {
+                let current = queue[cursor];
+                cursor += 1;
+                component.push(current);
+                for &next in &joint_adjacency[current] {
+                    if next != WORLD && !visited[next] {
+                        visited[next] = true;
+                        queue.push(next);
+                    }
                 }
+            }
+            let mut seeds = Vec::new();
+            for &member in &component {
+                seeds.extend_from_slice(&anchor_seeds[member]);
+            }
+            if seeds.is_empty() {
+                continue;
+            }
+            for &member in &component {
+                let com = motions[member].com;
+                let mut linear = 0.0_f64;
+                let mut angular = 0.0_f64;
+                for &(anchor, velocity, omega) in &seeds {
+                    let lever = norm(sub(com, anchor));
+                    linear = linear.max(norm(velocity) + norm(omega) * lever);
+                    angular = angular.max(norm(omega));
+                }
+                anchor_linear_speed[member] = linear;
+                anchor_angular_speed[member] = angular;
             }
         }
         connected_pairs.sort_unstable();

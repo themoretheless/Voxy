@@ -78,7 +78,7 @@ fn character_prediction_matches_dedicated_server_after_lost_ack()
 
     let child = Command::new(env!("CARGO_BIN_EXE_voxy_server"))
         .arg(&package)
-        .args(["127.0.0.1:0", "--local-input"])
+        .args(["127.0.0.1:0", "--local-input", "--allow-legacy-v1"])
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;

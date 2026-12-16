@@ -32,6 +32,50 @@ pub enum ImportedGltf {
     },
 }
 
+/// Rejection reason for [`select_static_part`].
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StaticPartError {
+    OutOfRange,
+}
+
+impl StaticPartError {
+    /// Human-readable message including the requested node index.
+    #[must_use]
+    pub fn message(self, part: u32) -> String {
+        match self {
+            Self::OutOfRange => format!("invalid imported model part {part}"),
+        }
+    }
+}
+
+/// Resolved `editor.model-part.v1` selection.
+#[derive(Clone, Copy, Debug)]
+pub enum StaticPart<'a> {
+    /// A mesh-bearing imported node rendered as one base-geometry part.
+    Mesh(&'a ImportedNode),
+    /// An in-range non-mesh node (hierarchy container or helper node): it
+    /// draws nothing, matching editor expanded hierarchies.
+    Empty,
+}
+
+/// Resolves an `editor.model-part.v1` node index against imported static glTF
+/// nodes. Mesh-bearing nodes select one base-geometry part; any other in-range
+/// node draws nothing. Out-of-range indices reject.
+/// # Errors
+/// Returns [`StaticPartError::OutOfRange`].
+pub fn select_static_part(
+    nodes: &[ImportedNode],
+    part: u32,
+) -> Result<StaticPart<'_>, StaticPartError> {
+    let node = nodes
+        .get(part as usize)
+        .ok_or(StaticPartError::OutOfRange)?;
+    if node.mesh.is_some() {
+        return Ok(StaticPart::Mesh(node));
+    }
+    Ok(StaticPart::Empty)
+}
+
 /// Decodes a project model with a caller-owned, bounded external URI reader.
 ///
 /// # Errors
@@ -534,5 +578,42 @@ mod tests {
         assert_eq!(nodes[1].geometry_key, Some((0, 0)));
         assert_eq!(nodes[2].geometry_key, Some((1, 0)));
         assert_eq!(nodes[3].geometry_key, Some((2, 0)));
+    }
+
+    #[test]
+    fn static_part_selection_requires_in_range_mesh_node() {
+        let (json, bytes) = static_multi_material_fixture();
+        let imported = import_project_gltf::<Box<dyn std::error::Error>>(&json, |uri| {
+            if uri == "static.bin" {
+                Ok(bytes.clone())
+            } else {
+                Err(format!("unexpected uri {uri}").into())
+            }
+        })
+        .unwrap();
+        let ImportedGltf::Static { nodes, .. } = imported else {
+            panic!("static fixture required");
+        };
+        // Node 0 is the hierarchy root: an in-range non-mesh node draws nothing.
+        assert!(matches!(
+            select_static_part(&nodes, 0).unwrap(),
+            StaticPart::Empty
+        ));
+        assert_eq!(
+            select_static_part(&nodes, 4).unwrap_err(),
+            StaticPartError::OutOfRange
+        );
+        let StaticPart::Mesh(bark) = select_static_part(&nodes, 1).unwrap() else {
+            panic!("node 1 must be a mesh part");
+        };
+        assert_eq!(bark.name, "bark");
+        let StaticPart::Mesh(unnamed) = select_static_part(&nodes, 2).unwrap() else {
+            panic!("node 2 must be a mesh part");
+        };
+        assert_eq!(unnamed.name, "unnamed");
+        assert_eq!(
+            StaticPartError::OutOfRange.message(9),
+            "invalid imported model part 9"
+        );
     }
 }

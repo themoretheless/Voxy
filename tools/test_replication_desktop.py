@@ -65,7 +65,7 @@ def identities(work):
 @contextmanager
 def serving(server, package, work, log):
     with log.open("xb") as handle, subprocess.Popen(
-            [server, package, "127.0.0.1:0", "--tls", work / "server"], cwd=work,
+            [server, package, "127.0.0.1:0", "--tls", work / "server", "--allow-legacy-v1"], cwd=work,
             stdout=subprocess.PIPE, stderr=handle) as process:
         try:
             ready = queue.Queue(maxsize=1)

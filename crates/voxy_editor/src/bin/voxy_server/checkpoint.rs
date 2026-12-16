@@ -296,16 +296,13 @@ fn finish_checkpoint(
     tick: u64,
     sequence: u64,
     applied: u64,
+    scene_path: String,
 ) -> Result<serde_json::Value> {
-    let slot = voxy_player::desktop::save::Slot::<voxy_editor::EditorCamera>::decode(bytes)?;
-    if slot.ticks != tick || applied > tick || (sequence == 0) != (applied == 0) {
-        return Err("checkpoint tick and input acknowledgement disagree".into());
-    }
     let size = bytes.len();
     voxy_assets::save_atomic_new_file(path, bytes, MAX_SNAPSHOT_BYTES)?;
     Ok(
         serde_json::json!({"tick":tick,"sequence":sequence,"applied":applied,
-        "blake3":blake3::hash(bytes).to_string(),"bytes":size,"scene":slot.scene_path}),
+        "blake3":blake3::hash(bytes).to_string(),"bytes":size,"scene":scene_path}),
     )
 }
 
@@ -357,7 +354,14 @@ pub(super) fn receive_scoped(
             }
             epoch_state.accept(server_epoch)?;
             watermark.accept(local.last().ok_or("missing authenticated nonce")?)?;
-            finish_checkpoint(path, &record.payload, tick, sequence, applied)
+            finish_checkpoint(
+                path,
+                &record.payload,
+                tick,
+                sequence,
+                applied,
+                slot.scene_path,
+            )
         }
         None => {
             let mut header = [0; 5];
@@ -402,7 +406,7 @@ pub(super) fn receive_scoped(
                 return Err("checkpoint tick and input acknowledgement disagree".into());
             }
             epoch_state.accept(server_epoch)?;
-            finish_checkpoint(path, &bytes, tick, sequence, applied)
+            finish_checkpoint(path, &bytes, tick, sequence, applied, slot.scene_path)
         }
     }
 }

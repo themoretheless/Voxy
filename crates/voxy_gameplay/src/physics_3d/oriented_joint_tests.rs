@@ -4038,3 +4038,872 @@ fn moving_platform_oriented_joint_scene_is_deterministic() -> Result<(), Box<dyn
     );
     Ok(())
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn oriented_joint_chain_sleeps_wakes_via_commands_and_checkpoints_sleep_bits()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dt = 1.0 / 60.0;
+    let mut scene = SceneGraph::new(8);
+    let _floor = static_box_at(
+        &mut scene,
+        [0.0, -0.5, 0.0],
+        [20.0, 1.0, 20.0],
+        Quat::IDENTITY,
+    );
+    let anchor = plain_target(&mut scene, [0.0, 2.25, 0.0], Quat::IDENTITY);
+    // A tilted dynamic bystander forces the oriented joint tick from the start
+    // and rests on the floor.
+    let bystander = box_at(
+        &mut scene,
+        [4.0, 1.5, 0.0],
+        [1.0; 3],
+        axis_angle([0.0, 0.0, 1.0], 0.5),
+        1.0,
+        0.6,
+    );
+    let chain_a = box_at(
+        &mut scene,
+        [0.0, 2.0, 0.0],
+        [0.5; 3],
+        Quat::IDENTITY,
+        0.5,
+        0.6,
+    );
+    let chain_b = box_at(
+        &mut scene,
+        [0.0, 1.5, 0.0],
+        [0.5; 3],
+        Quat::IDENTITY,
+        0.5,
+        0.6,
+    );
+    let chain_c = box_at(
+        &mut scene,
+        [0.0, 1.0, 0.0],
+        [0.5; 3],
+        Quat::IDENTITY,
+        0.5,
+        0.6,
+    );
+    // A hinged head with two welded bodies below: the head may swing about
+    // the fixed pivot while B and C follow its frame.
+    scene.insert_component(
+        chain_a,
+        hinge(
+            ObjectId("anchor".into()),
+            [0.0; 3],
+            [0.0, 0.25, 0.0],
+            [0.0, 0.0, 1.0],
+            -3.0,
+            3.0,
+            0.0,
+            0.0,
+        ),
+    )?;
+    scene.insert_component(
+        chain_b,
+        weld(
+            ObjectId("chain_a".into()),
+            [0.0, -0.25, 0.0],
+            [0.0, 0.25, 0.0],
+            Quat::IDENTITY,
+        ),
+    )?;
+    scene.insert_component(
+        chain_c,
+        weld(
+            ObjectId("chain_b".into()),
+            [0.0, -0.25, 0.0],
+            [0.0, 0.25, 0.0],
+            Quat::IDENTITY,
+        ),
+    )?;
+    let resolve = |id: &ObjectId| match id.0.as_str() {
+        "anchor" => Some(anchor),
+        "chain_a" => Some(chain_a),
+        "chain_b" => Some(chain_b),
+        "chain_c" => Some(chain_c),
+        "bystander" => Some(bystander),
+        _ => None,
+    };
+    let identify = |node: NodeId| match node {
+        n if n == chain_a => Some(ObjectId("chain_a".into())),
+        n if n == chain_b => Some(ObjectId("chain_b".into())),
+        n if n == chain_c => Some(ObjectId("chain_c".into())),
+        n if n == bystander => Some(ObjectId("bystander".into())),
+        _ => None,
+    };
+    let mut physics = Scene3dPhysics::build_with_joints(&scene, 6, resolve)?;
+    assert!(physics.use_oriented_step());
+    // The bystander falls onto the floor and sleeps; the hanging chain sleeps
+    // immediately and does not drift while the bystander settles.
+    for _ in 0..300 {
+        physics.step(&mut scene, [0.0, -9.81, 0.0], dt, 12)?;
+    }
+    physics.validate_scene_positions(&scene)?;
+    assert_eq!(physics.is_sleeping(bystander), Some(true));
+    for owner in [chain_a, chain_b, chain_c] {
+        assert_eq!(
+            physics.is_sleeping(owner),
+            Some(true),
+            "hanging jointed chain body must sleep at rest"
+        );
+    }
+    let states = [chain_a, chain_b, chain_c].map(|owner| {
+        (
+            physics.body_state(owner).unwrap(),
+            physics.angular_state(owner).unwrap(),
+        )
+    });
+    let saved = physics.checkpoint(identify)?;
+    let wire = serde_json::to_value(&saved)?;
+    assert_eq!(wire["version"], 8);
+    for name in ["chain_a", "chain_b", "chain_c"] {
+        let record = wire["bodies"]
+            .as_array()
+            .expect("bodies")
+            .iter()
+            .find(|record| record["owner"] == name)
+            .unwrap_or_else(|| panic!("checkpoint record for {name}"));
+        let parts = record["parts"].as_array().expect("parts");
+        assert!(
+            !parts.is_empty() && parts.iter().all(|part| part["sleeping"] == true),
+            "{name} checkpoint must carry sleeping=true in every part: {record}"
+        );
+        assert!(
+            parts.iter().all(
+                |part| part["angular_velocity"]
+                    .as_array()
+                    .is_some_and(|values| values
+                        .iter()
+                        .all(|value| value.as_f64().is_some_and(|v| v == 0.0)))
+            ),
+            "{name} sleeping checkpoint must have zero angular velocity"
+        );
+    }
+    // Sleeping bodies do not drift or jitter.
+    for _ in 0..20 {
+        physics.step(&mut scene, [0.0, -9.81, 0.0], dt, 12)?;
+    }
+    assert_eq!(physics.checkpoint(identify)?, saved);
+    // Restore preserves the sleeping bits and continues bit-exactly.
+    let mut restored = Scene3dPhysics::build_with_joints(&scene, 10, resolve)?;
+    restored.restore(&saved, resolve)?;
+    for owner in [chain_a, chain_b, chain_c] {
+        assert_eq!(restored.is_sleeping(owner), Some(true));
+    }
+    for (owner, (body, angular)) in [chain_a, chain_b, chain_c].into_iter().zip(states) {
+        assert_eq!(restored.body_state(owner).unwrap(), body);
+        assert_eq!(restored.angular_state(owner).unwrap(), angular);
+    }
+    for _ in 0..20 {
+        physics.step(&mut scene, [0.0, -9.81, 0.0], dt, 12)?;
+        restored.step(&mut scene, [0.0, -9.81, 0.0], dt, 12)?;
+        assert_eq!(
+            physics.checkpoint(identify)?,
+            restored.checkpoint(identify)?
+        );
+    }
+    let assert_all_awake = |physics: &Scene3dPhysics, label: &str| {
+        for (index, owner) in [chain_a, chain_b, chain_c].into_iter().enumerate() {
+            assert_eq!(
+                physics.is_sleeping(owner),
+                Some(false),
+                "{label}: body {index} must wake through the joint island; state={:?}",
+                physics.body_state(owner)
+            );
+        }
+    };
+    // 1. Impulse on the tail swings the hinged chain.
+    restored.restore(&saved, resolve)?;
+    restored.apply_impulse(chain_c, [0.4, 0.0, 0.0])?;
+    restored.step(&mut scene, [0.0, -9.81, 0.0], dt, 12)?;
+    assert_all_awake(&restored, "apply_impulse on tail");
+    let tail_after = restored.body_state(chain_c).unwrap();
+    assert!(
+        tail_after.0 != states[2].0.0,
+        "impulse-woken tail must move: before={:?} after={:?}",
+        states[2].0,
+        tail_after
+    );
+    // 2. Linear velocity on the middle body wakes and swings the island.
+    restored.restore(&saved, resolve)?;
+    restored.set_linear_velocity(chain_b, [0.4, 0.0, 0.0])?;
+    restored.step(&mut scene, [0.0, -9.81, 0.0], dt, 12)?;
+    assert_all_awake(&restored, "set_linear_velocity on middle");
+    // 3. Re-orienting the hinged head tilts the chain away from equilibrium.
+    restored.restore(&saved, resolve)?;
+    let tilted = axis_angle([0.0, 0.0, 1.0], 0.2).to_array().map(f64::from);
+    restored.set_orientation(chain_a, tilted)?;
+    assert_eq!(restored.is_sleeping(chain_a), Some(false));
+    restored.step(&mut scene, [0.0, -9.81, 0.0], dt, 12)?;
+    assert_all_awake(&restored, "set_orientation on head");
+    let (_, tilted_orientation) = restored.angular_state(chain_a).unwrap();
+    assert!(
+        physics::oriented_3d::quat_angle_between(
+            tilted_orientation,
+            unit_from_rotation(Quat::IDENTITY)
+        ) > 0.04,
+        "orientation command should persist through the hinge: {tilted_orientation:?}"
+    );
+
+    // 4. set_angular_velocity on a body hinged at its centre of mass spins it
+    // freely about the hinge axis; the body sleeps at rest and stays awake
+    // while its spin keeps the hinge unsettled.
+    let mut spin_scene = SceneGraph::new(8);
+    let _spin_floor = static_box_at(
+        &mut spin_scene,
+        [0.0, -0.5, 0.0],
+        [20.0, 1.0, 20.0],
+        Quat::IDENTITY,
+    );
+    let spin_anchor = plain_target(&mut spin_scene, [0.0, 2.0, 0.0], Quat::IDENTITY);
+    let _spin_bystander = box_at(
+        &mut spin_scene,
+        [4.0, 1.5, 0.0],
+        [1.0; 3],
+        axis_angle([0.0, 0.0, 1.0], 0.5),
+        1.0,
+        0.6,
+    );
+    let spin_body = box_at(
+        &mut spin_scene,
+        [0.0, 2.0, 0.0],
+        [0.5; 3],
+        Quat::IDENTITY,
+        0.5,
+        0.6,
+    );
+    spin_scene.insert_component(
+        spin_body,
+        hinge(
+            ObjectId("spin_anchor".into()),
+            [0.0; 3],
+            [0.0; 3],
+            [0.0, 0.0, 1.0],
+            -4.0,
+            4.0,
+            0.0,
+            0.0,
+        ),
+    )?;
+    let spin_resolve = |id: &ObjectId| match id.0.as_str() {
+        "spin_anchor" => Some(spin_anchor),
+        "spin_body" => Some(spin_body),
+        _ => None,
+    };
+    let mut spin_physics = Scene3dPhysics::build_with_joints(&spin_scene, 6, spin_resolve)?;
+    assert!(spin_physics.use_oriented_step());
+    for _ in 0..300 {
+        spin_physics.step(&mut spin_scene, [0.0, -9.81, 0.0], dt, 12)?;
+    }
+    assert_eq!(spin_physics.is_sleeping(spin_body), Some(true));
+    spin_physics.set_angular_velocity(spin_body, [0.0, 0.0, 0.6])?;
+    assert_eq!(spin_physics.is_sleeping(spin_body), Some(false));
+    for _ in 0..3 {
+        spin_physics.step(&mut spin_scene, [0.0, -9.81, 0.0], dt, 12)?;
+    }
+    assert_eq!(
+        spin_physics.is_sleeping(spin_body),
+        Some(false),
+        "freely spinning hinge body must stay awake"
+    );
+    let (spin_angular, _) = spin_physics.angular_state(spin_body).unwrap();
+    assert!(
+        (spin_angular[2] - 0.6).abs() < 0.15,
+        "angular velocity command should persist about the free hinge axis: {spin_angular:?}"
+    );
+    spin_physics.validate_scene_positions(&spin_scene)?;
+
+    // 5. set_translation on a spring bob stretches the spring; the body is
+    // woken by the command and the static-load probe keeps it awake while the
+    // spring is out of equilibrium.
+    let mut spring_scene = SceneGraph::new(8);
+    let _spring_floor = static_box_at(
+        &mut spring_scene,
+        [0.0, -0.5, 0.0],
+        [20.0, 1.0, 20.0],
+        Quat::IDENTITY,
+    );
+    let spring_anchor = plain_target(&mut spring_scene, [0.0, 3.0, 0.0], Quat::IDENTITY);
+    let _spring_bystander = box_at(
+        &mut spring_scene,
+        [4.0, 1.5, 0.0],
+        [1.0; 3],
+        axis_angle([0.0, 0.0, 1.0], 0.5),
+        1.0,
+        0.6,
+    );
+    let equilibrium_y = 3.0_f32 - 1.0 - 9.81 / 100.0;
+    let bob = box_at(
+        &mut spring_scene,
+        [0.0, equilibrium_y, 0.0],
+        [0.5; 3],
+        Quat::IDENTITY,
+        1.0,
+        0.6,
+    );
+    spring_scene.insert_component(
+        bob,
+        PhysicsJoint {
+            target: ObjectId("spring_anchor".into()),
+            target_anchor: [0.0; 3],
+            local_anchor: [0.0; 3],
+            kind: PhysicsJointKind::DistanceSpring {
+                rest_length: 1.0,
+                stiffness: 100.0,
+                damping: 25.0,
+            },
+        },
+    )?;
+    let spring_resolve = |id: &ObjectId| match id.0.as_str() {
+        "spring_anchor" => Some(spring_anchor),
+        "bob" => Some(bob),
+        _ => None,
+    };
+    let mut spring_physics = Scene3dPhysics::build_with_joints(&spring_scene, 6, spring_resolve)?;
+    assert!(spring_physics.use_oriented_step());
+    for _ in 0..300 {
+        spring_physics.step(&mut spring_scene, [0.0, -9.81, 0.0], dt, 12)?;
+    }
+    assert_eq!(spring_physics.is_sleeping(bob), Some(true));
+    let resting = spring_physics.body_state(bob).unwrap().0;
+    spring_physics.set_translation(bob, [0.3, 1.8, 0.0])?;
+    assert_eq!(spring_physics.is_sleeping(bob), Some(false));
+    for _ in 0..3 {
+        spring_physics.step(&mut spring_scene, [0.0, -9.81, 0.0], dt, 12)?;
+    }
+    assert_eq!(
+        spring_physics.is_sleeping(bob),
+        Some(false),
+        "stretched spring bob must stay awake until near equilibrium"
+    );
+    assert!(
+        spring_physics.body_state(bob).unwrap().0 != resting,
+        "translated spring bob must move under the spring force"
+    );
+    spring_physics.validate_scene_positions(&spring_scene)?;
+    Ok(())
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn oriented_joint_chain_inherits_moving_and_yawing_platform_motion()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dt = 1.0 / 60.0;
+    // 1. Translating platform with a hanging three-body weld chain.
+    {
+        let speed = 0.6;
+        let mut scene = SceneGraph::new(10);
+        let _floor = static_box_at(
+            &mut scene,
+            [0.0, -0.5, 0.0],
+            [40.0, 1.0, 40.0],
+            Quat::IDENTITY,
+        );
+        let platform = kinematic_platform(
+            &mut scene,
+            [0.0, 4.0, 0.0],
+            Quat::IDENTITY,
+            [speed, 0.0, 0.0],
+        );
+        // A tilted bystander forces the oriented joint tick from the start.
+        let _bystander = box_at(
+            &mut scene,
+            [8.0, 1.5, 0.0],
+            [1.0; 3],
+            axis_angle([0.0, 0.0, 1.0], 0.5),
+            1.0,
+            0.6,
+        );
+        let chain_a = box_at(
+            &mut scene,
+            [0.0, 3.0, 0.0],
+            [0.5; 3],
+            Quat::IDENTITY,
+            0.8,
+            0.6,
+        );
+        let chain_b = box_at(
+            &mut scene,
+            [0.0, 2.0, 0.0],
+            [0.5; 3],
+            Quat::IDENTITY,
+            0.8,
+            0.6,
+        );
+        let chain_c = box_at(
+            &mut scene,
+            [0.0, 1.0, 0.0],
+            [0.5; 3],
+            Quat::IDENTITY,
+            0.8,
+            0.6,
+        );
+        scene.insert_component(
+            chain_a,
+            weld(
+                ObjectId("platform".into()),
+                [0.0, -0.5, 0.0],
+                [0.0, 0.5, 0.0],
+                Quat::IDENTITY,
+            ),
+        )?;
+        scene.insert_component(
+            chain_b,
+            weld(
+                ObjectId("chain_a".into()),
+                [0.0, -0.5, 0.0],
+                [0.0, 0.5, 0.0],
+                Quat::IDENTITY,
+            ),
+        )?;
+        scene.insert_component(
+            chain_c,
+            weld(
+                ObjectId("chain_b".into()),
+                [0.0, -0.5, 0.0],
+                [0.0, 0.5, 0.0],
+                Quat::IDENTITY,
+            ),
+        )?;
+        let resolve = |id: &ObjectId| match id.0.as_str() {
+            "platform" => Some(platform),
+            "chain_a" => Some(chain_a),
+            "chain_b" => Some(chain_b),
+            "chain_c" => Some(chain_c),
+            _ => None,
+        };
+        let mut physics = Scene3dPhysics::build_with_joints(&scene, 8, resolve)?;
+        assert!(physics.use_oriented_step());
+        assert!(!physics.legacy_safe_for_moving_support(&scene)?);
+        for _ in 0..60 {
+            let motion = crate::step_kinematic_bodies(&mut scene, None, dt)?;
+            assert!(physics.has_moving_support(&scene, Some(&motion))?);
+            physics.step_with_platform(&mut scene, [0.0, -9.81, 0.0], dt, 8, Some(&motion))?;
+        }
+        physics.validate_scene_positions(&scene)?;
+        let platform_x = f64::from(scene.local(platform)?.translation.x);
+        assert!(
+            (platform_x - speed).abs() < 0.1,
+            "platform should travel at the scripted speed: {platform_x}"
+        );
+        for (owner, expected_y) in [(chain_a, 3.0), (chain_b, 2.0), (chain_c, 1.0)] {
+            let (center, velocity, _) = physics.body_state(owner).unwrap();
+            assert_vec_close(
+                center,
+                [platform_x, expected_y, 0.0],
+                0.12,
+                "hanging chain body follows moving platform",
+            );
+            assert_vec_close(
+                velocity,
+                [speed, 0.0, 0.0],
+                0.2,
+                "hanging chain body inherits platform velocity",
+            );
+            assert_eq!(
+                physics.is_sleeping(owner),
+                Some(false),
+                "chain following a moving platform must stay awake"
+            );
+        }
+    }
+    // 2. Yawing platform: the marker frame rotates about the platform root and
+    // carries a radial three-body weld chain; all bodies inherit the angular
+    // velocity and tangential speed through two dynamic welds.
+    {
+        let omega = 1.2_f32;
+        let mut scene = SceneGraph::new(10);
+        let _floor = static_box_at(
+            &mut scene,
+            [0.0, -0.5, 0.0],
+            [40.0, 1.0, 40.0],
+            Quat::IDENTITY,
+        );
+        let platform = kinematic_platform(&mut scene, [0.0, 1.0, 0.0], Quat::IDENTITY, [0.0; 3]);
+        scene.insert_component(
+            platform,
+            crate::KinematicRotation {
+                angular_velocity_y_rad_s: f64::from(omega),
+            },
+        )?;
+        let marker = scene
+            .spawn(Some(platform), body_transform_3d([1.0, 0.0, 0.0]))
+            .unwrap();
+        let _bystander = box_at(
+            &mut scene,
+            [8.0, 1.5, 0.0],
+            [1.0; 3],
+            axis_angle([0.0, 0.0, 1.0], 0.5),
+            1.0,
+            0.6,
+        );
+        let chain_a = box_at(
+            &mut scene,
+            [1.5, 1.0, 0.0],
+            [0.5; 3],
+            Quat::IDENTITY,
+            0.8,
+            0.6,
+        );
+        let chain_b = box_at(
+            &mut scene,
+            [2.5, 1.0, 0.0],
+            [0.5; 3],
+            Quat::IDENTITY,
+            0.8,
+            0.6,
+        );
+        let chain_c = box_at(
+            &mut scene,
+            [3.5, 1.0, 0.0],
+            [0.5; 3],
+            Quat::IDENTITY,
+            0.8,
+            0.6,
+        );
+        scene.insert_component(
+            chain_a,
+            weld(
+                ObjectId("marker".into()),
+                [0.0; 3],
+                [-0.5, 0.0, 0.0],
+                Quat::IDENTITY,
+            ),
+        )?;
+        scene.insert_component(
+            chain_b,
+            weld(
+                ObjectId("chain_a".into()),
+                [0.5, 0.0, 0.0],
+                [-0.5, 0.0, 0.0],
+                Quat::IDENTITY,
+            ),
+        )?;
+        scene.insert_component(
+            chain_c,
+            weld(
+                ObjectId("chain_b".into()),
+                [0.5, 0.0, 0.0],
+                [-0.5, 0.0, 0.0],
+                Quat::IDENTITY,
+            ),
+        )?;
+        let resolve = |id: &ObjectId| match id.0.as_str() {
+            "marker" => Some(marker),
+            "chain_a" => Some(chain_a),
+            "chain_b" => Some(chain_b),
+            "chain_c" => Some(chain_c),
+            _ => None,
+        };
+        let mut physics = Scene3dPhysics::build_with_joints(&scene, 8, resolve)?;
+        for _ in 0..90 {
+            let motion = crate::step_kinematic_bodies(&mut scene, None, dt)?;
+            assert!(physics.has_moving_support(&scene, Some(&motion))?);
+            assert!(
+                !physics.legacy_safe_for_moving_support(&scene)?,
+                "a rotating target frame must keep the oriented joint tick"
+            );
+            physics.step_with_platform(&mut scene, [0.0, 0.0, 0.0], dt, 12, Some(&motion))?;
+        }
+        physics.validate_scene_positions(&scene)?;
+        let omega_f64 = f64::from(omega);
+        let theta = omega_f64 * 90.0 * dt;
+        let expected_frame = unit_from_rotation(Quat::from_rotation_y(theta as f32));
+        for (owner, radius) in [(chain_a, 1.5), (chain_b, 2.5), (chain_c, 3.5)] {
+            let (center, velocity, _) = physics.body_state(owner).unwrap();
+            let (angular, orientation) = physics.angular_state(owner).unwrap();
+            let expected_center = [radius * theta.cos(), 1.0, -radius * theta.sin()];
+            assert_vec_close(
+                center,
+                expected_center,
+                0.16,
+                "yaw chain body orbits the platform root",
+            );
+            assert!(
+                (angular[1] - omega_f64).abs() < 0.16,
+                "yaw chain body inherits angular velocity: {angular:?}"
+            );
+            let expected_velocity = [
+                -radius * omega_f64 * theta.sin(),
+                0.0,
+                -radius * omega_f64 * theta.cos(),
+            ];
+            assert_vec_close(
+                velocity,
+                expected_velocity,
+                0.35,
+                "yaw chain body inherits tangential velocity",
+            );
+            assert!(
+                quat_angle_between(orientation, expected_frame) < 0.12,
+                "yaw chain body follows the rotating target frame: {orientation:?} vs {expected_frame:?}"
+            );
+            assert_eq!(
+                physics.is_sleeping(owner),
+                Some(false),
+                "yaw chain body must stay awake"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn oriented_joint_mixed_rigid_spring_islands_sleep_and_checkpoint_bits()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dt = 1.0 / 60.0;
+    // 1. Fixed anchor + welded anchor body + equilibrium spring bob.
+    {
+        let mut scene = SceneGraph::new(8);
+        let _floor = static_box_at(
+            &mut scene,
+            [0.0, -0.5, 0.0],
+            [20.0, 1.0, 20.0],
+            Quat::IDENTITY,
+        );
+        let anchor = plain_target(&mut scene, [0.0, 3.0, 0.0], Quat::IDENTITY);
+        let bystander = box_at(
+            &mut scene,
+            [6.0, 1.5, 0.0],
+            [1.0; 3],
+            axis_angle([0.0, 0.0, 1.0], 0.5),
+            1.0,
+            0.6,
+        );
+        let anchor_body = box_at(
+            &mut scene,
+            [0.0, 2.5, 0.0],
+            [0.5; 3],
+            Quat::IDENTITY,
+            0.5,
+            0.6,
+        );
+        let bob_y = 2.5_f32 - 1.0 - 9.81 / 100.0;
+        let bob = box_at(
+            &mut scene,
+            [0.0, bob_y, 0.0],
+            [0.5; 3],
+            Quat::IDENTITY,
+            1.0,
+            0.6,
+        );
+        scene.insert_component(
+            anchor_body,
+            weld(
+                ObjectId("mixed_anchor".into()),
+                [0.0; 3],
+                [0.0, 0.5, 0.0],
+                Quat::IDENTITY,
+            ),
+        )?;
+        scene.insert_component(
+            bob,
+            PhysicsJoint {
+                target: ObjectId("mixed_anchor_body".into()),
+                target_anchor: [0.0; 3],
+                local_anchor: [0.0; 3],
+                kind: PhysicsJointKind::DistanceSpring {
+                    rest_length: 1.0,
+                    stiffness: 100.0,
+                    damping: 25.0,
+                },
+            },
+        )?;
+        let resolve = |id: &ObjectId| match id.0.as_str() {
+            "mixed_anchor" => Some(anchor),
+            "mixed_anchor_body" => Some(anchor_body),
+            "mixed_bob" => Some(bob),
+            "mixed_bystander" => Some(bystander),
+            _ => None,
+        };
+        let identify = |node: NodeId| match node {
+            n if n == anchor_body => Some(ObjectId("mixed_anchor_body".into())),
+            n if n == bob => Some(ObjectId("mixed_bob".into())),
+            n if n == bystander => Some(ObjectId("mixed_bystander".into())),
+            _ => None,
+        };
+        let mut physics = Scene3dPhysics::build_with_joints(&scene, 8, resolve)?;
+        assert!(physics.use_oriented_step());
+        for _ in 0..300 {
+            physics.step(&mut scene, [0.0, -9.81, 0.0], dt, 12)?;
+        }
+        physics.validate_scene_positions(&scene)?;
+        for owner in [anchor_body, bob] {
+            assert_eq!(
+                physics.is_sleeping(owner),
+                Some(true),
+                "mixed fixed-anchor + spring island must sleep"
+            );
+        }
+        let saved = physics.checkpoint(identify)?;
+        assert_eq!(checkpoint_version(&saved), 8);
+        let wire = serde_json::to_value(&saved)?;
+        for name in ["mixed_anchor_body", "mixed_bob"] {
+            let record = wire["bodies"]
+                .as_array()
+                .expect("bodies")
+                .iter()
+                .find(|record| record["owner"] == name)
+                .unwrap_or_else(|| panic!("checkpoint record for {name}"));
+            assert!(
+                record["parts"]
+                    .as_array()
+                    .expect("parts")
+                    .iter()
+                    .all(|part| part["sleeping"] == true),
+                "{name} v8 checkpoint must carry sleeping=true: {record}"
+            );
+        }
+        let resting = [
+            physics.body_state(anchor_body).unwrap(),
+            physics.body_state(bob).unwrap(),
+        ];
+        for _ in 0..20 {
+            physics.step(&mut scene, [0.0, -9.81, 0.0], dt, 12)?;
+        }
+        assert_eq!(
+            [
+                physics.body_state(anchor_body).unwrap(),
+                physics.body_state(bob).unwrap()
+            ],
+            resting,
+            "sleeping mixed anchor+spring island must not drift"
+        );
+        assert_eq!(physics.checkpoint(identify)?, saved);
+        let mut restored = Scene3dPhysics::build_with_joints(&scene, 10, resolve)?;
+        restored.restore(&saved, resolve)?;
+        for owner in [anchor_body, bob] {
+            assert_eq!(restored.is_sleeping(owner), Some(true));
+        }
+        for _ in 0..20 {
+            restored.step(&mut scene, [0.0, -9.81, 0.0], dt, 12)?;
+            assert_eq!(
+                physics.checkpoint(identify)?,
+                restored.checkpoint(identify)?
+            );
+        }
+    }
+    // 2. Floor wide box + welded side box above the floor + zero-force spring.
+    {
+        let mut scene = SceneGraph::new(8);
+        let _floor = static_box_at(
+            &mut scene,
+            [0.0, -0.5, 0.0],
+            [20.0, 1.0, 20.0],
+            Quat::IDENTITY,
+        );
+        let spring_point = plain_target(&mut scene, [2.3, 2.0, 0.0], Quat::IDENTITY);
+        let bystander = box_at(
+            &mut scene,
+            [8.0, 1.5, 0.0],
+            [1.0; 3],
+            axis_angle([0.0, 0.0, 1.0], 0.5),
+            1.0,
+            0.6,
+        );
+        let wide = box_at(
+            &mut scene,
+            [0.0, 0.5, 0.0],
+            [4.0, 1.0, 1.0],
+            Quat::IDENTITY,
+            4.0,
+            0.6,
+        );
+        let side = box_at(
+            &mut scene,
+            [2.3, 0.8, 0.0],
+            [0.6; 3],
+            Quat::IDENTITY,
+            0.5,
+            0.6,
+        );
+        scene.insert_component(
+            side,
+            weld(
+                ObjectId("mixed_wide".into()),
+                [2.0, 0.3, 0.0],
+                [-0.3, 0.0, 0.0],
+                Quat::IDENTITY,
+            ),
+        )?;
+        // Zero-force spring: rest length equals the initial distance 1.2.
+        scene.insert_component(
+            side,
+            PhysicsJoint {
+                target: ObjectId("mixed_spring_point".into()),
+                target_anchor: [0.0; 3],
+                local_anchor: [0.0; 3],
+                kind: PhysicsJointKind::DistanceSpring {
+                    rest_length: 1.2,
+                    stiffness: 100.0,
+                    damping: 5.0,
+                },
+            },
+        )?;
+        let resolve = |id: &ObjectId| match id.0.as_str() {
+            "mixed_wide" => Some(wide),
+            "mixed_side" => Some(side),
+            "mixed_spring_point" => Some(spring_point),
+            "mixed_bystander_floor" => Some(bystander),
+            _ => None,
+        };
+        let identify = |node: NodeId| match node {
+            n if n == wide => Some(ObjectId("mixed_wide".into())),
+            n if n == side => Some(ObjectId("mixed_side".into())),
+            n if n == bystander => Some(ObjectId("mixed_bystander_floor".into())),
+            _ => None,
+        };
+        let mut physics = Scene3dPhysics::build_with_joints(&scene, 8, resolve)?;
+        assert!(physics.use_oriented_step());
+        for _ in 0..300 {
+            physics.step(&mut scene, [0.0, -9.81, 0.0], dt, 12)?;
+        }
+        physics.validate_scene_positions(&scene)?;
+        for owner in [wide, side] {
+            assert_eq!(
+                physics.is_sleeping(owner),
+                Some(true),
+                "floor/weld/zero-force-spring mixed island must sleep"
+            );
+        }
+        let saved = physics.checkpoint(identify)?;
+        let wire = serde_json::to_value(&saved)?;
+        for name in ["mixed_wide", "mixed_side"] {
+            let record = wire["bodies"]
+                .as_array()
+                .expect("bodies")
+                .iter()
+                .find(|record| record["owner"] == name)
+                .unwrap_or_else(|| panic!("checkpoint record for {name}"));
+            assert!(
+                record["parts"]
+                    .as_array()
+                    .expect("parts")
+                    .iter()
+                    .all(|part| part["sleeping"] == true),
+                "{name} v8 checkpoint must carry sleeping=true: {record}"
+            );
+        }
+        let resting = [
+            physics.body_state(wide).unwrap(),
+            physics.body_state(side).unwrap(),
+        ];
+        for _ in 0..20 {
+            physics.step(&mut scene, [0.0, -9.81, 0.0], dt, 12)?;
+        }
+        assert_eq!(
+            [
+                physics.body_state(wide).unwrap(),
+                physics.body_state(side).unwrap()
+            ],
+            resting,
+            "sleeping floor/weld/spring island must not drift"
+        );
+        assert_eq!(physics.checkpoint(identify)?, saved);
+    }
+    Ok(())
+}
