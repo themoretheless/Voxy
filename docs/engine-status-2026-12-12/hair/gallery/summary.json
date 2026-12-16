@@ -1,0 +1,5262 @@
+{
+  "schema": 1,
+  "presets": [
+    {
+      "id": "beach-waves",
+      "title": "Пляжные волны",
+      "style": "beach-waves",
+      "length_m": 0.56,
+      "eumelanin": 0.42,
+      "pheomelanin": 0.55,
+      "gray": 0.0,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.105571,
+          "luminance": {
+            "mean": 0.13278,
+            "p10": 0.05122,
+            "p50": 0.12183,
+            "p90": 0.22852,
+            "p99": 0.30995,
+            "max": 0.43138
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              738,
+              154,
+              1177,
+              891
+            ],
+            "bbox_normalized": [
+              0.3846,
+              0.1427,
+              0.6133,
+              0.8258
+            ],
+            "width_px": 440,
+            "height_px": 738,
+            "centroid_normalized": [
+              0.501,
+              0.4874
+            ],
+            "density": 0.6742,
+            "frame_margin_px": 154,
+            "touches_frame": false
+          },
+          "file": "sheets/beach-waves.png",
+          "blake3": "90ea73a5e72ac6c8e2e7c289854f6e15d244d2ecf525bfb05f7931d8666b27db"
+        },
+        "close-up": {
+          "coverage": 0.332709,
+          "luminance": {
+            "mean": 0.13819,
+            "p10": 0.04454,
+            "p50": 0.09809,
+            "p90": 0.31616,
+            "p99": 0.42519,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 7.2e-05,
+            "fraction_over_0_8": 7e-06,
+            "clipped_fraction": 6e-06
+          },
+          "silhouette": {
+            "bbox_px": [
+              525,
+              104,
+              1397,
+              1079
+            ],
+            "bbox_normalized": [
+              0.2736,
+              0.0964,
+              0.728,
+              1.0
+            ],
+            "width_px": 873,
+            "height_px": 976,
+            "centroid_normalized": [
+              0.4909,
+              0.5896
+            ],
+            "density": 0.8097,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/beach-waves.png",
+          "blake3": "90ea73a5e72ac6c8e2e7c289854f6e15d244d2ecf525bfb05f7931d8666b27db"
+        },
+        "front": {
+          "coverage": 0.11223,
+          "luminance": {
+            "mean": 0.16515,
+            "p10": 0.0525,
+            "p50": 0.13064,
+            "p90": 0.36786,
+            "p99": 0.42123,
+            "max": 0.52977
+          },
+          "highlights": {
+            "fraction_over_0_5": 9e-06,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              740,
+              142,
+              1183,
+              883
+            ],
+            "bbox_normalized": [
+              0.3856,
+              0.1316,
+              0.6165,
+              0.8184
+            ],
+            "width_px": 444,
+            "height_px": 742,
+            "centroid_normalized": [
+              0.4995,
+              0.468
+            ],
+            "density": 0.7064,
+            "frame_margin_px": 142,
+            "touches_frame": false
+          },
+          "file": "sheets/beach-waves.png",
+          "blake3": "90ea73a5e72ac6c8e2e7c289854f6e15d244d2ecf525bfb05f7931d8666b27db"
+        },
+        "side": {
+          "coverage": 0.095934,
+          "luminance": {
+            "mean": 0.12599,
+            "p10": 0.05229,
+            "p50": 0.11249,
+            "p90": 0.21987,
+            "p99": 0.31643,
+            "max": 0.4619
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              737,
+              144,
+              1167,
+              875
+            ],
+            "bbox_normalized": [
+              0.3841,
+              0.1335,
+              0.6081,
+              0.8109
+            ],
+            "width_px": 431,
+            "height_px": 732,
+            "centroid_normalized": [
+              0.4932,
+              0.4348
+            ],
+            "density": 0.6305,
+            "frame_margin_px": 144,
+            "touches_frame": false
+          },
+          "file": "sheets/beach-waves.png",
+          "blake3": "90ea73a5e72ac6c8e2e7c289854f6e15d244d2ecf525bfb05f7931d8666b27db"
+        }
+      }
+    },
+    {
+      "id": "bob",
+      "title": "Каре",
+      "style": "bob",
+      "length_m": 0.21,
+      "eumelanin": 0.78,
+      "pheomelanin": 0.22,
+      "gray": 0.0,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.051802,
+          "luminance": {
+            "mean": 0.0612,
+            "p10": 0.02801,
+            "p50": 0.03614,
+            "p90": 0.13058,
+            "p99": 0.22981,
+            "max": 0.4036
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              789,
+              170,
+              1142,
+              585
+            ],
+            "bbox_normalized": [
+              0.4112,
+              0.1576,
+              0.5951,
+              0.5422
+            ],
+            "width_px": 354,
+            "height_px": 416,
+            "centroid_normalized": [
+              0.4997,
+              0.3633
+            ],
+            "density": 0.7294,
+            "frame_margin_px": 170,
+            "touches_frame": false
+          },
+          "file": "sheets/bob.png",
+          "blake3": "4369ed058047e3583fedb910c780a4136a1698b19fdb436f9ad0de9be710d760"
+        },
+        "close-up": {
+          "coverage": 0.24818,
+          "luminance": {
+            "mean": 0.13966,
+            "p10": 0.02417,
+            "p50": 0.07244,
+            "p90": 0.34787,
+            "p99": 0.41127,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001168,
+            "fraction_over_0_8": 3.7e-05,
+            "clipped_fraction": 2.7e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              564,
+              122,
+              1330,
+              1079
+            ],
+            "bbox_normalized": [
+              0.2939,
+              0.1131,
+              0.6931,
+              1.0
+            ],
+            "width_px": 767,
+            "height_px": 958,
+            "centroid_normalized": [
+              0.4966,
+              0.5518
+            ],
+            "density": 0.7004,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/bob.png",
+          "blake3": "4369ed058047e3583fedb910c780a4136a1698b19fdb436f9ad0de9be710d760"
+        },
+        "front": {
+          "coverage": 0.057459,
+          "luminance": {
+            "mean": 0.15872,
+            "p10": 0.03024,
+            "p50": 0.11269,
+            "p90": 0.34364,
+            "p99": 0.41341,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001049,
+            "fraction_over_0_8": 2.5e-05,
+            "clipped_fraction": 2.5e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              149,
+              1138,
+              589
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1381,
+              0.593,
+              0.5459
+            ],
+            "width_px": 356,
+            "height_px": 441,
+            "centroid_normalized": [
+              0.4999,
+              0.3529
+            ],
+            "density": 0.7589,
+            "frame_margin_px": 149,
+            "touches_frame": false
+          },
+          "file": "sheets/bob.png",
+          "blake3": "4369ed058047e3583fedb910c780a4136a1698b19fdb436f9ad0de9be710d760"
+        },
+        "side": {
+          "coverage": 0.053745,
+          "luminance": {
+            "mean": 0.07023,
+            "p10": 0.02792,
+            "p50": 0.04067,
+            "p90": 0.16705,
+            "p99": 0.24807,
+            "max": 0.38322
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              757,
+              166,
+              1132,
+              591
+            ],
+            "bbox_normalized": [
+              0.3945,
+              0.1538,
+              0.5899,
+              0.5477
+            ],
+            "width_px": 376,
+            "height_px": 426,
+            "centroid_normalized": [
+              0.5052,
+              0.3489
+            ],
+            "density": 0.6958,
+            "frame_margin_px": 166,
+            "touches_frame": false
+          },
+          "file": "sheets/bob.png",
+          "blake3": "4369ed058047e3583fedb910c780a4136a1698b19fdb436f9ad0de9be710d760"
+        }
+      }
+    },
+    {
+      "id": "braid",
+      "title": "Коса",
+      "style": "braid",
+      "length_m": 0.55,
+      "eumelanin": 0.68,
+      "pheomelanin": 0.32,
+      "gray": 0.0,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.039267,
+          "luminance": {
+            "mean": 0.13407,
+            "p10": 0.0485,
+            "p50": 0.1344,
+            "p90": 0.21388,
+            "p99": 0.27868,
+            "max": 0.40075
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              793,
+              166,
+              1122,
+              809
+            ],
+            "bbox_normalized": [
+              0.4132,
+              0.1538,
+              0.5847,
+              0.7498
+            ],
+            "width_px": 330,
+            "height_px": 644,
+            "centroid_normalized": [
+              0.4998,
+              0.371
+            ],
+            "density": 0.3831,
+            "frame_margin_px": 166,
+            "touches_frame": false
+          },
+          "file": "sheets/braid.png",
+          "blake3": "b609781d6d86a2b08a4954ed7ee303aab9543ed37906c7f88985af79cbabe724"
+        },
+        "close-up": {
+          "coverage": 0.151391,
+          "luminance": {
+            "mean": 0.18349,
+            "p10": 0.0235,
+            "p50": 0.18598,
+            "p90": 0.38367,
+            "p99": 0.44185,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001163,
+            "fraction_over_0_8": 3.2e-05,
+            "clipped_fraction": 1.9e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              593,
+              119,
+              1336,
+              1079
+            ],
+            "bbox_normalized": [
+              0.309,
+              0.1103,
+              0.6962,
+              1.0
+            ],
+            "width_px": 744,
+            "height_px": 961,
+            "centroid_normalized": [
+              0.5091,
+              0.4507
+            ],
+            "density": 0.4391,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/braid.png",
+          "blake3": "b609781d6d86a2b08a4954ed7ee303aab9543ed37906c7f88985af79cbabe724"
+        },
+        "front": {
+          "coverage": 0.040455,
+          "luminance": {
+            "mean": 0.22495,
+            "p10": 0.02611,
+            "p50": 0.25551,
+            "p90": 0.39734,
+            "p99": 0.43604,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.00149,
+            "fraction_over_0_8": 3.6e-05,
+            "clipped_fraction": 3.6e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              791,
+              145,
+              1133,
+              764
+            ],
+            "bbox_normalized": [
+              0.4122,
+              0.1344,
+              0.5904,
+              0.7081
+            ],
+            "width_px": 343,
+            "height_px": 620,
+            "centroid_normalized": [
+              0.5002,
+              0.3342
+            ],
+            "density": 0.3945,
+            "frame_margin_px": 145,
+            "touches_frame": false
+          },
+          "file": "sheets/braid.png",
+          "blake3": "b609781d6d86a2b08a4954ed7ee303aab9543ed37906c7f88985af79cbabe724"
+        },
+        "side": {
+          "coverage": 0.037039,
+          "luminance": {
+            "mean": 0.07055,
+            "p10": 0.02675,
+            "p50": 0.04735,
+            "p90": 0.14937,
+            "p99": 0.24694,
+            "max": 0.41121
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              786,
+              161,
+              1187,
+              785
+            ],
+            "bbox_normalized": [
+              0.4096,
+              0.1492,
+              0.6186,
+              0.7275
+            ],
+            "width_px": 402,
+            "height_px": 625,
+            "centroid_normalized": [
+              0.539,
+              0.3486
+            ],
+            "density": 0.3057,
+            "frame_margin_px": 161,
+            "touches_frame": false
+          },
+          "file": "sheets/braid.png",
+          "blake3": "b609781d6d86a2b08a4954ed7ee303aab9543ed37906c7f88985af79cbabe724"
+        }
+      }
+    },
+    {
+      "id": "braided-crown",
+      "title": "Коса-венец",
+      "style": "braided-crown",
+      "length_m": 0.42,
+      "eumelanin": 0.7,
+      "pheomelanin": 0.3,
+      "gray": 0.0,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.016496,
+          "luminance": {
+            "mean": 0.10728,
+            "p10": 0.04423,
+            "p50": 0.10311,
+            "p90": 0.17048,
+            "p99": 0.2431,
+            "max": 0.39554
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              796,
+              168,
+              1109,
+              349
+            ],
+            "bbox_normalized": [
+              0.4148,
+              0.1557,
+              0.5779,
+              0.3234
+            ],
+            "width_px": 314,
+            "height_px": 182,
+            "centroid_normalized": [
+              0.4976,
+              0.2388
+            ],
+            "density": 0.5986,
+            "frame_margin_px": 168,
+            "touches_frame": false
+          },
+          "file": "sheets/braided-crown.png",
+          "blake3": "5350c47271d561c34d3a6fd766222e8bd143fffa6dc07a92c9aea00ff78250cf"
+        },
+        "close-up": {
+          "coverage": 0.091621,
+          "luminance": {
+            "mean": 0.10953,
+            "p10": 0.02641,
+            "p50": 0.05825,
+            "p90": 0.3146,
+            "p99": 0.43462,
+            "max": 0.46454
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              566,
+              113,
+              1335,
+              524
+            ],
+            "bbox_normalized": [
+              0.2949,
+              0.1047,
+              0.6957,
+              0.4856
+            ],
+            "width_px": 770,
+            "height_px": 412,
+            "centroid_normalized": [
+              0.4941,
+              0.2956
+            ],
+            "density": 0.5989,
+            "frame_margin_px": 113,
+            "touches_frame": false
+          },
+          "file": "sheets/braided-crown.png",
+          "blake3": "5350c47271d561c34d3a6fd766222e8bd143fffa6dc07a92c9aea00ff78250cf"
+        },
+        "front": {
+          "coverage": 0.021126,
+          "luminance": {
+            "mean": 0.13828,
+            "p10": 0.02955,
+            "p50": 0.08526,
+            "p90": 0.34687,
+            "p99": 0.42692,
+            "max": 0.52102
+          },
+          "highlights": {
+            "fraction_over_0_5": 4.6e-05,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              794,
+              145,
+              1133,
+              339
+            ],
+            "bbox_normalized": [
+              0.4138,
+              0.1344,
+              0.5904,
+              0.3142
+            ],
+            "width_px": 340,
+            "height_px": 195,
+            "centroid_normalized": [
+              0.5014,
+              0.2269
+            ],
+            "density": 0.6607,
+            "frame_margin_px": 145,
+            "touches_frame": false
+          },
+          "file": "sheets/braided-crown.png",
+          "blake3": "5350c47271d561c34d3a6fd766222e8bd143fffa6dc07a92c9aea00ff78250cf"
+        },
+        "side": {
+          "coverage": 0.021179,
+          "luminance": {
+            "mean": 0.12774,
+            "p10": 0.05844,
+            "p50": 0.12251,
+            "p90": 0.19722,
+            "p99": 0.30411,
+            "max": 0.42013
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              751,
+              155,
+              1120,
+              351
+            ],
+            "bbox_normalized": [
+              0.3913,
+              0.1437,
+              0.5836,
+              0.3253
+            ],
+            "width_px": 370,
+            "height_px": 197,
+            "centroid_normalized": [
+              0.4908,
+              0.2337
+            ],
+            "density": 0.6025,
+            "frame_margin_px": 155,
+            "touches_frame": false
+          },
+          "file": "sheets/braided-crown.png",
+          "blake3": "5350c47271d561c34d3a6fd766222e8bd143fffa6dc07a92c9aea00ff78250cf"
+        }
+      }
+    },
+    {
+      "id": "coily-afro",
+      "title": "Мелкие кудри",
+      "style": "afro",
+      "length_m": 0.2,
+      "eumelanin": 0.9,
+      "pheomelanin": 0.12,
+      "gray": 0.0,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.052583,
+          "luminance": {
+            "mean": 0.07072,
+            "p10": 0.02132,
+            "p50": 0.06084,
+            "p90": 0.13799,
+            "p99": 0.20465,
+            "max": 0.35683
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              728,
+              122,
+              1180,
+              467
+            ],
+            "bbox_normalized": [
+              0.3794,
+              0.1131,
+              0.6149,
+              0.4328
+            ],
+            "width_px": 453,
+            "height_px": 346,
+            "centroid_normalized": [
+              0.4985,
+              0.2824
+            ],
+            "density": 0.6957,
+            "frame_margin_px": 122,
+            "touches_frame": false
+          },
+          "file": "sheets/coily-afro.png",
+          "blake3": "9f40ebd568429544b0f856ea9a302b4631202d4cf30cb8cb5d80bbd8fc54338c"
+        },
+        "close-up": {
+          "coverage": 0.278768,
+          "luminance": {
+            "mean": 0.07156,
+            "p10": 0.01828,
+            "p50": 0.04357,
+            "p90": 0.16046,
+            "p99": 0.38159,
+            "max": 0.73684
+          },
+          "highlights": {
+            "fraction_over_0_5": 2.4e-05,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              417,
+              8,
+              1494,
+              847
+            ],
+            "bbox_normalized": [
+              0.2173,
+              0.0074,
+              0.7785,
+              0.785
+            ],
+            "width_px": 1078,
+            "height_px": 840,
+            "centroid_normalized": [
+              0.4948,
+              0.3834
+            ],
+            "density": 0.6384,
+            "frame_margin_px": 8,
+            "touches_frame": false
+          },
+          "file": "sheets/coily-afro.png",
+          "blake3": "9f40ebd568429544b0f856ea9a302b4631202d4cf30cb8cb5d80bbd8fc54338c"
+        },
+        "front": {
+          "coverage": 0.06284,
+          "luminance": {
+            "mean": 0.09909,
+            "p10": 0.02052,
+            "p50": 0.06571,
+            "p90": 0.26552,
+            "p99": 0.40153,
+            "max": 0.48341
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              716,
+              96,
+              1204,
+              469
+            ],
+            "bbox_normalized": [
+              0.3731,
+              0.089,
+              0.6274,
+              0.4347
+            ],
+            "width_px": 489,
+            "height_px": 374,
+            "centroid_normalized": [
+              0.5007,
+              0.2724
+            ],
+            "density": 0.7125,
+            "frame_margin_px": 96,
+            "touches_frame": false
+          },
+          "file": "sheets/coily-afro.png",
+          "blake3": "9f40ebd568429544b0f856ea9a302b4631202d4cf30cb8cb5d80bbd8fc54338c"
+        },
+        "side": {
+          "coverage": 0.061302,
+          "luminance": {
+            "mean": 0.11696,
+            "p10": 0.05497,
+            "p50": 0.11673,
+            "p90": 0.17717,
+            "p99": 0.22608,
+            "max": 0.47969
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              693,
+              118,
+              1202,
+              468
+            ],
+            "bbox_normalized": [
+              0.3611,
+              0.1094,
+              0.6264,
+              0.4337
+            ],
+            "width_px": 510,
+            "height_px": 351,
+            "centroid_normalized": [
+              0.4958,
+              0.274
+            ],
+            "density": 0.7101,
+            "frame_margin_px": 118,
+            "touches_frame": false
+          },
+          "file": "sheets/coily-afro.png",
+          "blake3": "9f40ebd568429544b0f856ea9a302b4631202d4cf30cb8cb5d80bbd8fc54338c"
+        }
+      }
+    },
+    {
+      "id": "copper-red",
+      "title": "Медно-рыжие",
+      "style": "short-layered",
+      "length_m": 0.3,
+      "eumelanin": 0.28,
+      "pheomelanin": 0.85,
+      "gray": 0.0,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.065501,
+          "luminance": {
+            "mean": 0.08567,
+            "p10": 0.05364,
+            "p50": 0.0641,
+            "p90": 0.16069,
+            "p99": 0.27892,
+            "max": 0.43561
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              742,
+              196,
+              1151,
+              744
+            ],
+            "bbox_normalized": [
+              0.3867,
+              0.1816,
+              0.5998,
+              0.6895
+            ],
+            "width_px": 410,
+            "height_px": 549,
+            "centroid_normalized": [
+              0.5003,
+              0.4256
+            ],
+            "density": 0.6034,
+            "frame_margin_px": 196,
+            "touches_frame": false
+          },
+          "file": "sheets/copper-red.png",
+          "blake3": "705583650c4f176455f8a77cdd9695ff1fe1c7f07be4fa73ef1b993d0244811f"
+        },
+        "close-up": {
+          "coverage": 0.250672,
+          "luminance": {
+            "mean": 0.21153,
+            "p10": 0.04904,
+            "p50": 0.22042,
+            "p90": 0.37729,
+            "p99": 0.43653,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001156,
+            "fraction_over_0_8": 3.7e-05,
+            "clipped_fraction": 2.7e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              597,
+              160,
+              1336,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3111,
+              0.1483,
+              0.6962,
+              1.0
+            ],
+            "width_px": 740,
+            "height_px": 920,
+            "centroid_normalized": [
+              0.5042,
+              0.5852
+            ],
+            "density": 0.7635,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/copper-red.png",
+          "blake3": "705583650c4f176455f8a77cdd9695ff1fe1c7f07be4fa73ef1b993d0244811f"
+        },
+        "front": {
+          "coverage": 0.067555,
+          "luminance": {
+            "mean": 0.23044,
+            "p10": 0.05708,
+            "p50": 0.25106,
+            "p90": 0.38961,
+            "p99": 0.42692,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000892,
+            "fraction_over_0_8": 2.1e-05,
+            "clipped_fraction": 2.1e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              166,
+              1189,
+              758
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1538,
+              0.6196,
+              0.7025
+            ],
+            "width_px": 407,
+            "height_px": 593,
+            "centroid_normalized": [
+              0.5006,
+              0.3983
+            ],
+            "density": 0.5804,
+            "frame_margin_px": 166,
+            "touches_frame": false
+          },
+          "file": "sheets/copper-red.png",
+          "blake3": "705583650c4f176455f8a77cdd9695ff1fe1c7f07be4fa73ef1b993d0244811f"
+        },
+        "side": {
+          "coverage": 0.034706,
+          "luminance": {
+            "mean": 0.10436,
+            "p10": 0.05429,
+            "p50": 0.07749,
+            "p90": 0.18972,
+            "p99": 0.38068,
+            "max": 0.45332
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              183,
+              1159,
+              787
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1696,
+              0.604,
+              0.7294
+            ],
+            "width_px": 377,
+            "height_px": 605,
+            "centroid_normalized": [
+              0.5179,
+              0.3636
+            ],
+            "density": 0.3155,
+            "frame_margin_px": 183,
+            "touches_frame": false
+          },
+          "file": "sheets/copper-red.png",
+          "blake3": "705583650c4f176455f8a77cdd9695ff1fe1c7f07be4fa73ef1b993d0244811f"
+        }
+      }
+    },
+    {
+      "id": "curly",
+      "title": "Кудри",
+      "style": "curly",
+      "length_m": 0.34,
+      "eumelanin": 0.58,
+      "pheomelanin": 0.48,
+      "gray": 0.0,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.063725,
+          "luminance": {
+            "mean": 0.08166,
+            "p10": 0.033,
+            "p50": 0.06795,
+            "p90": 0.15546,
+            "p99": 0.23738,
+            "max": 0.39794
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              772,
+              149,
+              1156,
+              626
+            ],
+            "bbox_normalized": [
+              0.4023,
+              0.1381,
+              0.6024,
+              0.5802
+            ],
+            "width_px": 385,
+            "height_px": 478,
+            "centroid_normalized": [
+              0.4995,
+              0.3592
+            ],
+            "density": 0.718,
+            "frame_margin_px": 149,
+            "touches_frame": false
+          },
+          "file": "sheets/curly.png",
+          "blake3": "0132f1ea174a46ec0da59ecc014fe857c38e226473ab0c730fd35436835e0d2a"
+        },
+        "close-up": {
+          "coverage": 0.325053,
+          "luminance": {
+            "mean": 0.10669,
+            "p10": 0.03035,
+            "p50": 0.07139,
+            "p90": 0.25203,
+            "p99": 0.40181,
+            "max": 0.59392
+          },
+          "highlights": {
+            "fraction_over_0_5": 1.8e-05,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              493,
+              81,
+              1395,
+              1079
+            ],
+            "bbox_normalized": [
+              0.2569,
+              0.0751,
+              0.7269,
+              1.0
+            ],
+            "width_px": 903,
+            "height_px": 999,
+            "centroid_normalized": [
+              0.4929,
+              0.5483
+            ],
+            "density": 0.7472,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/curly.png",
+          "blake3": "0132f1ea174a46ec0da59ecc014fe857c38e226473ab0c730fd35436835e0d2a"
+        },
+        "front": {
+          "coverage": 0.072306,
+          "luminance": {
+            "mean": 0.11941,
+            "p10": 0.033,
+            "p50": 0.08451,
+            "p90": 0.28641,
+            "p99": 0.39119,
+            "max": 0.48341
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              760,
+              133,
+              1166,
+              612
+            ],
+            "bbox_normalized": [
+              0.396,
+              0.1233,
+              0.6076,
+              0.5672
+            ],
+            "width_px": 407,
+            "height_px": 480,
+            "centroid_normalized": [
+              0.5,
+              0.3465
+            ],
+            "density": 0.7675,
+            "frame_margin_px": 133,
+            "touches_frame": false
+          },
+          "file": "sheets/curly.png",
+          "blake3": "0132f1ea174a46ec0da59ecc014fe857c38e226473ab0c730fd35436835e0d2a"
+        },
+        "side": {
+          "coverage": 0.072962,
+          "luminance": {
+            "mean": 0.14469,
+            "p10": 0.06718,
+            "p50": 0.14328,
+            "p90": 0.22288,
+            "p99": 0.28686,
+            "max": 0.40157
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              734,
+              143,
+              1162,
+              628
+            ],
+            "bbox_normalized": [
+              0.3825,
+              0.1325,
+              0.6055,
+              0.582
+            ],
+            "width_px": 429,
+            "height_px": 486,
+            "centroid_normalized": [
+              0.4953,
+              0.3486
+            ],
+            "density": 0.7257,
+            "frame_margin_px": 143,
+            "touches_frame": false
+          },
+          "file": "sheets/curly.png",
+          "blake3": "0132f1ea174a46ec0da59ecc014fe857c38e226473ab0c730fd35436835e0d2a"
+        }
+      }
+    },
+    {
+      "id": "half-up",
+      "title": "Полусобранные",
+      "style": "half-up",
+      "length_m": 0.55,
+      "eumelanin": 0.7,
+      "pheomelanin": 0.28,
+      "gray": 0.0,
+      "flags": [
+        "length_at_frame_bottom:back"
+      ],
+      "views": {
+        "back": {
+          "coverage": 0.12288,
+          "luminance": {
+            "mean": 0.0489,
+            "p10": 0.02893,
+            "p50": 0.03464,
+            "p90": 0.09071,
+            "p99": 0.17653,
+            "max": 0.38078
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              758,
+              145,
+              1144,
+              1079
+            ],
+            "bbox_normalized": [
+              0.395,
+              0.1344,
+              0.5961,
+              1.0
+            ],
+            "width_px": 387,
+            "height_px": 935,
+            "centroid_normalized": [
+              0.4993,
+              0.5706
+            ],
+            "density": 0.7042,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/half-up.png",
+          "blake3": "f6e70ccfda5568be92efabf98786758a15b100dbffef6f864a3c71d3de7810a7"
+        },
+        "close-up": {
+          "coverage": 0.28552,
+          "luminance": {
+            "mean": 0.12246,
+            "p10": 0.02645,
+            "p50": 0.03768,
+            "p90": 0.35651,
+            "p99": 0.43123,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000412,
+            "fraction_over_0_8": 8e-06,
+            "clipped_fraction": 8e-06
+          },
+          "silhouette": {
+            "bbox_px": [
+              580,
+              86,
+              1358,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3022,
+              0.0797,
+              0.7077,
+              1.0
+            ],
+            "width_px": 779,
+            "height_px": 994,
+            "centroid_normalized": [
+              0.4934,
+              0.5955
+            ],
+            "density": 0.7646,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/half-up.png",
+          "blake3": "f6e70ccfda5568be92efabf98786758a15b100dbffef6f864a3c71d3de7810a7"
+        },
+        "front": {
+          "coverage": 0.133609,
+          "luminance": {
+            "mean": 0.14641,
+            "p10": 0.02784,
+            "p50": 0.07889,
+            "p90": 0.3769,
+            "p99": 0.42123,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000155,
+            "fraction_over_0_8": 4e-06,
+            "clipped_fraction": 4e-06
+          },
+          "silhouette": {
+            "bbox_px": [
+              748,
+              131,
+              1176,
+              1055
+            ],
+            "bbox_normalized": [
+              0.3898,
+              0.1214,
+              0.6128,
+              0.9778
+            ],
+            "width_px": 429,
+            "height_px": 925,
+            "centroid_normalized": [
+              0.5005,
+              0.5708
+            ],
+            "density": 0.6982,
+            "frame_margin_px": 24,
+            "touches_frame": false
+          },
+          "file": "sheets/half-up.png",
+          "blake3": "f6e70ccfda5568be92efabf98786758a15b100dbffef6f864a3c71d3de7810a7"
+        },
+        "side": {
+          "coverage": 0.10354,
+          "luminance": {
+            "mean": 0.0839,
+            "p10": 0.02975,
+            "p50": 0.05345,
+            "p90": 0.17504,
+            "p99": 0.27707,
+            "max": 0.43805
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              739,
+              153,
+              1159,
+              1066
+            ],
+            "bbox_normalized": [
+              0.3851,
+              0.1418,
+              0.604,
+              0.988
+            ],
+            "width_px": 421,
+            "height_px": 914,
+            "centroid_normalized": [
+              0.4964,
+              0.5015
+            ],
+            "density": 0.558,
+            "frame_margin_px": 13,
+            "touches_frame": false
+          },
+          "file": "sheets/half-up.png",
+          "blake3": "f6e70ccfda5568be92efabf98786758a15b100dbffef6f864a3c71d3de7810a7"
+        }
+      }
+    },
+    {
+      "id": "high-ponytail",
+      "title": "Высокий хвост",
+      "style": "high-ponytail",
+      "length_m": 0.55,
+      "eumelanin": 0.8,
+      "pheomelanin": 0.2,
+      "gray": 0.0,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.042743,
+          "luminance": {
+            "mean": 0.06078,
+            "p10": 0.02612,
+            "p50": 0.04525,
+            "p90": 0.12367,
+            "p99": 0.19059,
+            "max": 0.3085
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              809,
+              140,
+              1112,
+              884
+            ],
+            "bbox_normalized": [
+              0.4216,
+              0.1297,
+              0.5795,
+              0.8193
+            ],
+            "width_px": 304,
+            "height_px": 745,
+            "centroid_normalized": [
+              0.4998,
+              0.3994
+            ],
+            "density": 0.3913,
+            "frame_margin_px": 140,
+            "touches_frame": false
+          },
+          "file": "sheets/high-ponytail.png",
+          "blake3": "edac9c673f277fe5fb340b65b12b941cd14742900cd279e2e684a9ed35f78f2d"
+        },
+        "close-up": {
+          "coverage": 0.138776,
+          "luminance": {
+            "mean": 0.1894,
+            "p10": 0.02649,
+            "p50": 0.19002,
+            "p90": 0.38233,
+            "p99": 0.44217,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.00106,
+            "fraction_over_0_8": 3.5e-05,
+            "clipped_fraction": 2.1e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              605,
+              89,
+              1302,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3153,
+              0.0825,
+              0.6785,
+              1.0
+            ],
+            "width_px": 698,
+            "height_px": 991,
+            "centroid_normalized": [
+              0.5082,
+              0.4517
+            ],
+            "density": 0.416,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/high-ponytail.png",
+          "blake3": "edac9c673f277fe5fb340b65b12b941cd14742900cd279e2e684a9ed35f78f2d"
+        },
+        "front": {
+          "coverage": 0.040426,
+          "luminance": {
+            "mean": 0.24908,
+            "p10": 0.03174,
+            "p50": 0.28416,
+            "p90": 0.40125,
+            "p99": 0.44047,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000883,
+            "fraction_over_0_8": 1.2e-05,
+            "clipped_fraction": 1.2e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              797,
+              135,
+              1123,
+              842
+            ],
+            "bbox_normalized": [
+              0.4153,
+              0.1251,
+              0.5852,
+              0.7804
+            ],
+            "width_px": 327,
+            "height_px": 708,
+            "centroid_normalized": [
+              0.5003,
+              0.3714
+            ],
+            "density": 0.3621,
+            "frame_margin_px": 135,
+            "touches_frame": false
+          },
+          "file": "sheets/high-ponytail.png",
+          "blake3": "edac9c673f277fe5fb340b65b12b941cd14742900cd279e2e684a9ed35f78f2d"
+        },
+        "side": {
+          "coverage": 0.038257,
+          "luminance": {
+            "mean": 0.08734,
+            "p10": 0.02906,
+            "p50": 0.07715,
+            "p90": 0.16299,
+            "p99": 0.24232,
+            "max": 0.4255
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              793,
+              146,
+              1141,
+              860
+            ],
+            "bbox_normalized": [
+              0.4132,
+              0.1353,
+              0.5946,
+              0.797
+            ],
+            "width_px": 349,
+            "height_px": 715,
+            "centroid_normalized": [
+              0.5333,
+              0.3434
+            ],
+            "density": 0.3179,
+            "frame_margin_px": 146,
+            "touches_frame": false
+          },
+          "file": "sheets/high-ponytail.png",
+          "blake3": "edac9c673f277fe5fb340b65b12b941cd14742900cd279e2e684a9ed35f78f2d"
+        }
+      }
+    },
+    {
+      "id": "jet-black",
+      "title": "Иссиня-чёрные",
+      "style": "short-layered",
+      "length_m": 0.3,
+      "eumelanin": 0.97,
+      "pheomelanin": 0.05,
+      "gray": 0.0,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.065466,
+          "luminance": {
+            "mean": 0.04532,
+            "p10": 0.01972,
+            "p50": 0.02555,
+            "p90": 0.10535,
+            "p99": 0.20236,
+            "max": 0.38835
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              742,
+              196,
+              1151,
+              744
+            ],
+            "bbox_normalized": [
+              0.3867,
+              0.1816,
+              0.5998,
+              0.6895
+            ],
+            "width_px": 410,
+            "height_px": 549,
+            "centroid_normalized": [
+              0.5003,
+              0.4256
+            ],
+            "density": 0.6031,
+            "frame_margin_px": 196,
+            "touches_frame": false
+          },
+          "file": "sheets/jet-black.png",
+          "blake3": "9f5122383b78c3454cad326a96fea95b84a18d614898ed8f6ae1db99fb41f114"
+        },
+        "close-up": {
+          "coverage": 0.250635,
+          "luminance": {
+            "mean": 0.19638,
+            "p10": 0.01699,
+            "p50": 0.21125,
+            "p90": 0.37729,
+            "p99": 0.43653,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001156,
+            "fraction_over_0_8": 3.7e-05,
+            "clipped_fraction": 2.7e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              597,
+              160,
+              1336,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3111,
+              0.1483,
+              0.6962,
+              1.0
+            ],
+            "width_px": 740,
+            "height_px": 920,
+            "centroid_normalized": [
+              0.5042,
+              0.5852
+            ],
+            "density": 0.7634,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/jet-black.png",
+          "blake3": "9f5122383b78c3454cad326a96fea95b84a18d614898ed8f6ae1db99fb41f114"
+        },
+        "front": {
+          "coverage": 0.067528,
+          "luminance": {
+            "mean": 0.21602,
+            "p10": 0.02205,
+            "p50": 0.24717,
+            "p90": 0.38961,
+            "p99": 0.42692,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000893,
+            "fraction_over_0_8": 2.1e-05,
+            "clipped_fraction": 2.1e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              166,
+              1189,
+              758
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1538,
+              0.6196,
+              0.7025
+            ],
+            "width_px": 407,
+            "height_px": 593,
+            "centroid_normalized": [
+              0.5006,
+              0.3983
+            ],
+            "density": 0.5802,
+            "frame_margin_px": 166,
+            "touches_frame": false
+          },
+          "file": "sheets/jet-black.png",
+          "blake3": "9f5122383b78c3454cad326a96fea95b84a18d614898ed8f6ae1db99fb41f114"
+        },
+        "side": {
+          "coverage": 0.034696,
+          "luminance": {
+            "mean": 0.06676,
+            "p10": 0.02036,
+            "p50": 0.03524,
+            "p90": 0.16388,
+            "p99": 0.37944,
+            "max": 0.45332
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              183,
+              1159,
+              787
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1696,
+              0.604,
+              0.7294
+            ],
+            "width_px": 377,
+            "height_px": 605,
+            "centroid_normalized": [
+              0.5179,
+              0.3636
+            ],
+            "density": 0.3154,
+            "frame_margin_px": 183,
+            "touches_frame": false
+          },
+          "file": "sheets/jet-black.png",
+          "blake3": "9f5122383b78c3454cad326a96fea95b84a18d614898ed8f6ae1db99fb41f114"
+        }
+      }
+    },
+    {
+      "id": "lob",
+      "title": "Лоб",
+      "style": "lob",
+      "length_m": 0.33,
+      "eumelanin": 0.65,
+      "pheomelanin": 0.32,
+      "gray": 0.0,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.074902,
+          "luminance": {
+            "mean": 0.07252,
+            "p10": 0.03114,
+            "p50": 0.05915,
+            "p90": 0.13685,
+            "p99": 0.22046,
+            "max": 0.39588
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              763,
+              163,
+              1168,
+              751
+            ],
+            "bbox_normalized": [
+              0.3976,
+              0.1511,
+              0.6087,
+              0.696
+            ],
+            "width_px": 406,
+            "height_px": 589,
+            "centroid_normalized": [
+              0.5005,
+              0.4341
+            ],
+            "density": 0.6495,
+            "frame_margin_px": 163,
+            "touches_frame": false
+          },
+          "file": "sheets/lob.png",
+          "blake3": "0f5403da85a64fb4bde6b5c30c70a4cf746a7368763138478d5d6fd6748e3aee"
+        },
+        "close-up": {
+          "coverage": 0.294773,
+          "luminance": {
+            "mean": 0.13022,
+            "p10": 0.02928,
+            "p50": 0.06646,
+            "p90": 0.34814,
+            "p99": 0.43202,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000522,
+            "fraction_over_0_8": 1.5e-05,
+            "clipped_fraction": 1.3e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              547,
+              117,
+              1367,
+              1079
+            ],
+            "bbox_normalized": [
+              0.285,
+              0.1084,
+              0.7124,
+              1.0
+            ],
+            "width_px": 821,
+            "height_px": 963,
+            "centroid_normalized": [
+              0.4913,
+              0.6001
+            ],
+            "density": 0.7731,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/lob.png",
+          "blake3": "0f5403da85a64fb4bde6b5c30c70a4cf746a7368763138478d5d6fd6748e3aee"
+        },
+        "front": {
+          "coverage": 0.080514,
+          "luminance": {
+            "mean": 0.15238,
+            "p10": 0.03366,
+            "p50": 0.10647,
+            "p90": 0.37258,
+            "p99": 0.42123,
+            "max": 0.99872
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000323,
+            "fraction_over_0_8": 6e-06,
+            "clipped_fraction": 6e-06
+          },
+          "silhouette": {
+            "bbox_px": [
+              771,
+              146,
+              1147,
+              754
+            ],
+            "bbox_normalized": [
+              0.4018,
+              0.1353,
+              0.5977,
+              0.6988
+            ],
+            "width_px": 377,
+            "height_px": 609,
+            "centroid_normalized": [
+              0.5003,
+              0.4155
+            ],
+            "density": 0.7272,
+            "frame_margin_px": 146,
+            "touches_frame": false
+          },
+          "file": "sheets/lob.png",
+          "blake3": "0f5403da85a64fb4bde6b5c30c70a4cf746a7368763138478d5d6fd6748e3aee"
+        },
+        "side": {
+          "coverage": 0.073855,
+          "luminance": {
+            "mean": 0.08001,
+            "p10": 0.03192,
+            "p50": 0.05843,
+            "p90": 0.16669,
+            "p99": 0.25935,
+            "max": 0.39864
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              773,
+              154,
+              1151,
+              745
+            ],
+            "bbox_normalized": [
+              0.4028,
+              0.1427,
+              0.5998,
+              0.6905
+            ],
+            "width_px": 379,
+            "height_px": 592,
+            "centroid_normalized": [
+              0.4935,
+              0.3964
+            ],
+            "density": 0.6826,
+            "frame_margin_px": 154,
+            "touches_frame": false
+          },
+          "file": "sheets/lob.png",
+          "blake3": "0f5403da85a64fb4bde6b5c30c70a4cf746a7368763138478d5d6fd6748e3aee"
+        }
+      }
+    },
+    {
+      "id": "low-bun",
+      "title": "Низкий пучок",
+      "style": "low-bun",
+      "length_m": 0.42,
+      "eumelanin": 0.76,
+      "pheomelanin": 0.24,
+      "gray": 0.0,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.028595,
+          "luminance": {
+            "mean": 0.12036,
+            "p10": 0.03853,
+            "p50": 0.11774,
+            "p90": 0.19901,
+            "p99": 0.28398,
+            "max": 0.39871
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              802,
+              162,
+              1136,
+              474
+            ],
+            "bbox_normalized": [
+              0.4179,
+              0.1501,
+              0.592,
+              0.4393
+            ],
+            "width_px": 335,
+            "height_px": 313,
+            "centroid_normalized": [
+              0.5019,
+              0.2867
+            ],
+            "density": 0.5655,
+            "frame_margin_px": 162,
+            "touches_frame": false
+          },
+          "file": "sheets/low-bun.png",
+          "blake3": "426dd33d7697ce166de84e121bc86d50a3a0c31bb29cca6c9ac87cd77d6531cf"
+        },
+        "close-up": {
+          "coverage": 0.127396,
+          "luminance": {
+            "mean": 0.17287,
+            "p10": 0.01975,
+            "p50": 0.1369,
+            "p90": 0.39049,
+            "p99": 0.44482,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.00142,
+            "fraction_over_0_8": 5.3e-05,
+            "clipped_fraction": 3.8e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              591,
+              108,
+              1315,
+              744
+            ],
+            "bbox_normalized": [
+              0.308,
+              0.1001,
+              0.6853,
+              0.6895
+            ],
+            "width_px": 725,
+            "height_px": 637,
+            "centroid_normalized": [
+              0.5046,
+              0.3765
+            ],
+            "density": 0.572,
+            "frame_margin_px": 108,
+            "touches_frame": false
+          },
+          "file": "sheets/low-bun.png",
+          "blake3": "426dd33d7697ce166de84e121bc86d50a3a0c31bb29cca6c9ac87cd77d6531cf"
+        },
+        "front": {
+          "coverage": 0.03257,
+          "luminance": {
+            "mean": 0.20118,
+            "p10": 0.02198,
+            "p50": 0.20992,
+            "p90": 0.39314,
+            "p99": 0.43748,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001851,
+            "fraction_over_0_8": 4.4e-05,
+            "clipped_fraction": 4.4e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              791,
+              140,
+              1125,
+              476
+            ],
+            "bbox_normalized": [
+              0.4122,
+              0.1297,
+              0.5862,
+              0.4411
+            ],
+            "width_px": 335,
+            "height_px": 337,
+            "centroid_normalized": [
+              0.4991,
+              0.2749
+            ],
+            "density": 0.5982,
+            "frame_margin_px": 140,
+            "touches_frame": false
+          },
+          "file": "sheets/low-bun.png",
+          "blake3": "426dd33d7697ce166de84e121bc86d50a3a0c31bb29cca6c9ac87cd77d6531cf"
+        },
+        "side": {
+          "coverage": 0.028711,
+          "luminance": {
+            "mean": 0.07219,
+            "p10": 0.02346,
+            "p50": 0.04466,
+            "p90": 0.16149,
+            "p99": 0.25129,
+            "max": 0.41121
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              784,
+              161,
+              1202,
+              475
+            ],
+            "bbox_normalized": [
+              0.4085,
+              0.1492,
+              0.6264,
+              0.4402
+            ],
+            "width_px": 419,
+            "height_px": 315,
+            "centroid_normalized": [
+              0.5236,
+              0.2726
+            ],
+            "density": 0.4511,
+            "frame_margin_px": 161,
+            "touches_frame": false
+          },
+          "file": "sheets/low-bun.png",
+          "blake3": "426dd33d7697ce166de84e121bc86d50a3a0c31bb29cca6c9ac87cd77d6531cf"
+        }
+      }
+    },
+    {
+      "id": "pixie",
+      "title": "Пикси",
+      "style": "pixie",
+      "length_m": 0.11,
+      "eumelanin": 0.55,
+      "pheomelanin": 0.42,
+      "gray": 0.0,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.03565,
+          "luminance": {
+            "mean": 0.09295,
+            "p10": 0.04507,
+            "p50": 0.07603,
+            "p90": 0.17091,
+            "p99": 0.25505,
+            "max": 0.42829
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              758,
+              138,
+              1162,
+              438
+            ],
+            "bbox_normalized": [
+              0.395,
+              0.1279,
+              0.6055,
+              0.4059
+            ],
+            "width_px": 405,
+            "height_px": 301,
+            "centroid_normalized": [
+              0.4984,
+              0.2768
+            ],
+            "density": 0.6064,
+            "frame_margin_px": 138,
+            "touches_frame": false
+          },
+          "file": "sheets/pixie.png",
+          "blake3": "717f1a5221d9ff5bb4ed44902ff8e1a93ddfe21f0466da739dd18d04a3802b17"
+        },
+        "close-up": {
+          "coverage": 0.172991,
+          "luminance": {
+            "mean": 0.13084,
+            "p10": 0.03952,
+            "p50": 0.06795,
+            "p90": 0.34086,
+            "p99": 0.42949,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001341,
+            "fraction_over_0_8": 2.5e-05,
+            "clipped_fraction": 2.2e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              492,
+              84,
+              1420,
+              734
+            ],
+            "bbox_normalized": [
+              0.2564,
+              0.0778,
+              0.74,
+              0.6803
+            ],
+            "width_px": 929,
+            "height_px": 651,
+            "centroid_normalized": [
+              0.4989,
+              0.3862
+            ],
+            "density": 0.5931,
+            "frame_margin_px": 84,
+            "touches_frame": false
+          },
+          "file": "sheets/pixie.png",
+          "blake3": "717f1a5221d9ff5bb4ed44902ff8e1a93ddfe21f0466da739dd18d04a3802b17"
+        },
+        "front": {
+          "coverage": 0.041356,
+          "luminance": {
+            "mean": 0.16162,
+            "p10": 0.04635,
+            "p50": 0.10228,
+            "p90": 0.36398,
+            "p99": 0.42409,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001458,
+            "fraction_over_0_8": 3.5e-05,
+            "clipped_fraction": 3.5e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              748,
+              131,
+              1173,
+              435
+            ],
+            "bbox_normalized": [
+              0.3898,
+              0.1214,
+              0.6113,
+              0.4032
+            ],
+            "width_px": 426,
+            "height_px": 305,
+            "centroid_normalized": [
+              0.501,
+              0.2747
+            ],
+            "density": 0.66,
+            "frame_margin_px": 131,
+            "touches_frame": false
+          },
+          "file": "sheets/pixie.png",
+          "blake3": "717f1a5221d9ff5bb4ed44902ff8e1a93ddfe21f0466da739dd18d04a3802b17"
+        },
+        "side": {
+          "coverage": 0.038397,
+          "luminance": {
+            "mean": 0.10834,
+            "p10": 0.04744,
+            "p50": 0.07912,
+            "p90": 0.22399,
+            "p99": 0.29929,
+            "max": 0.40952
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              758,
+              142,
+              1164,
+              443
+            ],
+            "bbox_normalized": [
+              0.395,
+              0.1316,
+              0.6066,
+              0.4106
+            ],
+            "width_px": 407,
+            "height_px": 302,
+            "centroid_normalized": [
+              0.5086,
+              0.2689
+            ],
+            "density": 0.6478,
+            "frame_margin_px": 142,
+            "touches_frame": false
+          },
+          "file": "sheets/pixie.png",
+          "blake3": "717f1a5221d9ff5bb4ed44902ff8e1a93ddfe21f0466da739dd18d04a3802b17"
+        }
+      }
+    },
+    {
+      "id": "platinum-blonde",
+      "title": "Платиновая блондинка",
+      "style": "short-layered",
+      "length_m": 0.3,
+      "eumelanin": 0.1,
+      "pheomelanin": 0.18,
+      "gray": 0.0,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.065493,
+          "luminance": {
+            "mean": 0.23655,
+            "p10": 0.18535,
+            "p50": 0.21771,
+            "p90": 0.32913,
+            "p99": 0.5043,
+            "max": 0.69299
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.01106,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              742,
+              196,
+              1151,
+              744
+            ],
+            "bbox_normalized": [
+              0.3867,
+              0.1816,
+              0.5998,
+              0.6895
+            ],
+            "width_px": 410,
+            "height_px": 549,
+            "centroid_normalized": [
+              0.5003,
+              0.4256
+            ],
+            "density": 0.6033,
+            "frame_margin_px": 196,
+            "touches_frame": false
+          },
+          "file": "sheets/platinum-blonde.png",
+          "blake3": "52eecb68891820f4bd27ace42189c322687e2823bbba328d140ace2715a46e7e"
+        },
+        "close-up": {
+          "coverage": 0.250584,
+          "luminance": {
+            "mean": 0.27213,
+            "p10": 0.17532,
+            "p50": 0.26515,
+            "p90": 0.38741,
+            "p99": 0.45149,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001917,
+            "fraction_over_0_8": 3.7e-05,
+            "clipped_fraction": 2.7e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              597,
+              160,
+              1336,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3111,
+              0.1483,
+              0.6962,
+              1.0
+            ],
+            "width_px": 740,
+            "height_px": 920,
+            "centroid_normalized": [
+              0.5042,
+              0.5851
+            ],
+            "density": 0.7632,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/platinum-blonde.png",
+          "blake3": "52eecb68891820f4bd27ace42189c322687e2823bbba328d140ace2715a46e7e"
+        },
+        "front": {
+          "coverage": 0.067475,
+          "luminance": {
+            "mean": 0.2877,
+            "p10": 0.18581,
+            "p50": 0.28592,
+            "p90": 0.39346,
+            "p99": 0.44329,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001429,
+            "fraction_over_0_8": 2.1e-05,
+            "clipped_fraction": 2.1e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              166,
+              1189,
+              758
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1538,
+              0.6196,
+              0.7025
+            ],
+            "width_px": 407,
+            "height_px": 593,
+            "centroid_normalized": [
+              0.5005,
+              0.3981
+            ],
+            "density": 0.5797,
+            "frame_margin_px": 166,
+            "touches_frame": false
+          },
+          "file": "sheets/platinum-blonde.png",
+          "blake3": "52eecb68891820f4bd27ace42189c322687e2823bbba328d140ace2715a46e7e"
+        },
+        "side": {
+          "coverage": 0.034684,
+          "luminance": {
+            "mean": 0.24264,
+            "p10": 0.1725,
+            "p50": 0.22903,
+            "p90": 0.33671,
+            "p99": 0.50957,
+            "max": 0.6541
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.01104,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              183,
+              1159,
+              786
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1696,
+              0.604,
+              0.7285
+            ],
+            "width_px": 377,
+            "height_px": 604,
+            "centroid_normalized": [
+              0.5179,
+              0.3634
+            ],
+            "density": 0.3158,
+            "frame_margin_px": 183,
+            "touches_frame": false
+          },
+          "file": "sheets/platinum-blonde.png",
+          "blake3": "52eecb68891820f4bd27ace42189c322687e2823bbba328d140ace2715a46e7e"
+        }
+      }
+    },
+    {
+      "id": "side-swept-bangs",
+      "title": "Косые пряди",
+      "style": "side-swept-bangs",
+      "length_m": 0.42,
+      "eumelanin": 0.72,
+      "pheomelanin": 0.25,
+      "gray": 0.0,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.093428,
+          "luminance": {
+            "mean": 0.05234,
+            "p10": 0.02893,
+            "p50": 0.03547,
+            "p90": 0.10162,
+            "p99": 0.19826,
+            "max": 0.35694
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              770,
+              173,
+              1143,
+              915
+            ],
+            "bbox_normalized": [
+              0.4013,
+              0.1603,
+              0.5956,
+              0.848
+            ],
+            "width_px": 374,
+            "height_px": 743,
+            "centroid_normalized": [
+              0.5005,
+              0.5107
+            ],
+            "density": 0.6972,
+            "frame_margin_px": 164,
+            "touches_frame": false
+          },
+          "file": "sheets/side-swept-bangs.png",
+          "blake3": "109fd6bd66ab21333c4b55c5109abc9c79daefad543fb2e8af81a817e7767070"
+        },
+        "close-up": {
+          "coverage": 0.254555,
+          "luminance": {
+            "mean": 0.17454,
+            "p10": 0.02682,
+            "p50": 0.1698,
+            "p90": 0.36167,
+            "p99": 0.4106,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001068,
+            "fraction_over_0_8": 3.6e-05,
+            "clipped_fraction": 2.7e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              586,
+              121,
+              1354,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3054,
+              0.1121,
+              0.7056,
+              1.0
+            ],
+            "width_px": 769,
+            "height_px": 959,
+            "centroid_normalized": [
+              0.4997,
+              0.5968
+            ],
+            "density": 0.7158,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/side-swept-bangs.png",
+          "blake3": "109fd6bd66ab21333c4b55c5109abc9c79daefad543fb2e8af81a817e7767070"
+        },
+        "front": {
+          "coverage": 0.092346,
+          "luminance": {
+            "mean": 0.24059,
+            "p10": 0.03531,
+            "p50": 0.28018,
+            "p90": 0.39476,
+            "p99": 0.42245,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000433,
+            "fraction_over_0_8": 1.6e-05,
+            "clipped_fraction": 1.6e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              764,
+              149,
+              1156,
+              896
+            ],
+            "bbox_normalized": [
+              0.3981,
+              0.1381,
+              0.6024,
+              0.8304
+            ],
+            "width_px": 393,
+            "height_px": 748,
+            "centroid_normalized": [
+              0.4996,
+              0.4836
+            ],
+            "density": 0.6514,
+            "frame_margin_px": 149,
+            "touches_frame": false
+          },
+          "file": "sheets/side-swept-bangs.png",
+          "blake3": "109fd6bd66ab21333c4b55c5109abc9c79daefad543fb2e8af81a817e7767070"
+        },
+        "side": {
+          "coverage": 0.059743,
+          "luminance": {
+            "mean": 0.09334,
+            "p10": 0.02789,
+            "p50": 0.06487,
+            "p90": 0.20826,
+            "p99": 0.31763,
+            "max": 0.99747
+          },
+          "highlights": {
+            "fraction_over_0_5": 8e-06,
+            "fraction_over_0_8": 8e-06,
+            "clipped_fraction": 8e-06
+          },
+          "silhouette": {
+            "bbox_px": [
+              765,
+              165,
+              1162,
+              896
+            ],
+            "bbox_normalized": [
+              0.3986,
+              0.1529,
+              0.6055,
+              0.8304
+            ],
+            "width_px": 398,
+            "height_px": 732,
+            "centroid_normalized": [
+              0.5129,
+              0.414
+            ],
+            "density": 0.4252,
+            "frame_margin_px": 165,
+            "touches_frame": false
+          },
+          "file": "sheets/side-swept-bangs.png",
+          "blake3": "109fd6bd66ab21333c4b55c5109abc9c79daefad543fb2e8af81a817e7767070"
+        }
+      }
+    },
+    {
+      "id": "silver-gray",
+      "title": "Серебристая седина",
+      "style": "short-layered",
+      "length_m": 0.3,
+      "eumelanin": 0.5,
+      "pheomelanin": 0.15,
+      "gray": 0.85,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.061944,
+          "luminance": {
+            "mean": 0.16458,
+            "p10": 0.12651,
+            "p50": 0.14374,
+            "p90": 0.24738,
+            "p99": 0.38839,
+            "max": 0.5583
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000148,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              743,
+              196,
+              1150,
+              743
+            ],
+            "bbox_normalized": [
+              0.3872,
+              0.1816,
+              0.5993,
+              0.6886
+            ],
+            "width_px": 408,
+            "height_px": 548,
+            "centroid_normalized": [
+              0.5001,
+              0.419
+            ],
+            "density": 0.5745,
+            "frame_margin_px": 196,
+            "touches_frame": false
+          },
+          "file": "sheets/silver-gray.png",
+          "blake3": "a68270aed0e5ce3e82f7e06300786b41727e1a41a6474ded7dc87e34d95031e2"
+        },
+        "close-up": {
+          "coverage": 0.218953,
+          "luminance": {
+            "mean": 0.24205,
+            "p10": 0.11682,
+            "p50": 0.23882,
+            "p90": 0.37891,
+            "p99": 0.43779,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001183,
+            "fraction_over_0_8": 4.2e-05,
+            "clipped_fraction": 3.1e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              598,
+              160,
+              1336,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3116,
+              0.1483,
+              0.6962,
+              1.0
+            ],
+            "width_px": 739,
+            "height_px": 920,
+            "centroid_normalized": [
+              0.5028,
+              0.5717
+            ],
+            "density": 0.6678,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/silver-gray.png",
+          "blake3": "a68270aed0e5ce3e82f7e06300786b41727e1a41a6474ded7dc87e34d95031e2"
+        },
+        "front": {
+          "coverage": 0.061122,
+          "luminance": {
+            "mean": 0.25472,
+            "p10": 0.1319,
+            "p50": 0.2555,
+            "p90": 0.38706,
+            "p99": 0.42682,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000797,
+            "fraction_over_0_8": 1.6e-05,
+            "clipped_fraction": 1.6e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              166,
+              1189,
+              758
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1538,
+              0.6196,
+              0.7025
+            ],
+            "width_px": 407,
+            "height_px": 593,
+            "centroid_normalized": [
+              0.5004,
+              0.3891
+            ],
+            "density": 0.5251,
+            "frame_margin_px": 166,
+            "touches_frame": false
+          },
+          "file": "sheets/silver-gray.png",
+          "blake3": "a68270aed0e5ce3e82f7e06300786b41727e1a41a6474ded7dc87e34d95031e2"
+        },
+        "side": {
+          "coverage": 0.033151,
+          "luminance": {
+            "mean": 0.1758,
+            "p10": 0.12241,
+            "p50": 0.15623,
+            "p90": 0.258,
+            "p99": 0.40952,
+            "max": 0.53984
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000291,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              183,
+              1158,
+              786
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1696,
+              0.6034,
+              0.7285
+            ],
+            "width_px": 376,
+            "height_px": 604,
+            "centroid_normalized": [
+              0.5172,
+              0.3575
+            ],
+            "density": 0.3027,
+            "frame_margin_px": 183,
+            "touches_frame": false
+          },
+          "file": "sheets/silver-gray.png",
+          "blake3": "a68270aed0e5ce3e82f7e06300786b41727e1a41a6474ded7dc87e34d95031e2"
+        }
+      }
+    },
+    {
+      "id": "sleek-long",
+      "title": "Гладкие длинные",
+      "style": "sleek-long",
+      "length_m": 0.62,
+      "eumelanin": 0.82,
+      "pheomelanin": 0.18,
+      "gray": 0.0,
+      "flags": [
+        "length_at_frame_bottom:back",
+        "length_at_frame_bottom:front",
+        "length_at_frame_bottom:side"
+      ],
+      "views": {
+        "back": {
+          "coverage": 0.122213,
+          "luminance": {
+            "mean": 0.03997,
+            "p10": 0.02293,
+            "p50": 0.02717,
+            "p90": 0.08037,
+            "p99": 0.16705,
+            "max": 0.34037
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              780,
+              174,
+              1139,
+              1079
+            ],
+            "bbox_normalized": [
+              0.4065,
+              0.1613,
+              0.5935,
+              1.0
+            ],
+            "width_px": 360,
+            "height_px": 906,
+            "centroid_normalized": [
+              0.5007,
+              0.6089
+            ],
+            "density": 0.777,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/sleek-long.png",
+          "blake3": "5fd3a1cf47e11d4cab93fdc4e4f2b91daea09e7129dcaef5612134d9a5f6f72e"
+        },
+        "close-up": {
+          "coverage": 0.262288,
+          "luminance": {
+            "mean": 0.13495,
+            "p10": 0.02112,
+            "p50": 0.04877,
+            "p90": 0.36529,
+            "p99": 0.43493,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000809,
+            "fraction_over_0_8": 1.7e-05,
+            "clipped_fraction": 1.5e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              583,
+              156,
+              1330,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3038,
+              0.1446,
+              0.6931,
+              1.0
+            ],
+            "width_px": 748,
+            "height_px": 924,
+            "centroid_normalized": [
+              0.4897,
+              0.6099
+            ],
+            "density": 0.7869,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/sleek-long.png",
+          "blake3": "5fd3a1cf47e11d4cab93fdc4e4f2b91daea09e7129dcaef5612134d9a5f6f72e"
+        },
+        "front": {
+          "coverage": 0.136279,
+          "luminance": {
+            "mean": 0.15085,
+            "p10": 0.02173,
+            "p50": 0.07837,
+            "p90": 0.37816,
+            "p99": 0.42378,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.00023,
+            "fraction_over_0_8": 1.1e-05,
+            "clipped_fraction": 1.1e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              753,
+              165,
+              1165,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3924,
+              0.1529,
+              0.6071,
+              1.0
+            ],
+            "width_px": 413,
+            "height_px": 915,
+            "centroid_normalized": [
+              0.4993,
+              0.608
+            ],
+            "density": 0.7478,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/sleek-long.png",
+          "blake3": "5fd3a1cf47e11d4cab93fdc4e4f2b91daea09e7129dcaef5612134d9a5f6f72e"
+        },
+        "side": {
+          "coverage": 0.096779,
+          "luminance": {
+            "mean": 0.08291,
+            "p10": 0.02386,
+            "p50": 0.04662,
+            "p90": 0.1834,
+            "p99": 0.29138,
+            "max": 0.44773
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              741,
+              180,
+              1155,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3861,
+              0.1668,
+              0.6019,
+              1.0
+            ],
+            "width_px": 415,
+            "height_px": 900,
+            "centroid_normalized": [
+              0.4919,
+              0.5376
+            ],
+            "density": 0.5373,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/sleek-long.png",
+          "blake3": "5fd3a1cf47e11d4cab93fdc4e4f2b91daea09e7129dcaef5612134d9a5f6f72e"
+        }
+      }
+    },
+    {
+      "id": "soft-waves",
+      "title": "Мягкие волны",
+      "style": "soft-waves",
+      "length_m": 0.5,
+      "eumelanin": 0.64,
+      "pheomelanin": 0.38,
+      "gray": 0.0,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.093995,
+          "luminance": {
+            "mean": 0.09027,
+            "p10": 0.03075,
+            "p50": 0.07998,
+            "p90": 0.16638,
+            "p99": 0.23788,
+            "max": 0.36927
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              754,
+              168,
+              1156,
+              876
+            ],
+            "bbox_normalized": [
+              0.3929,
+              0.1557,
+              0.6024,
+              0.8119
+            ],
+            "width_px": 403,
+            "height_px": 709,
+            "centroid_normalized": [
+              0.5012,
+              0.4894
+            ],
+            "density": 0.6822,
+            "frame_margin_px": 168,
+            "touches_frame": false
+          },
+          "file": "sheets/soft-waves.png",
+          "blake3": "b5aed6fe4a1ac4f95051a5820cb0409eb2c647918224afe892960995209321c6"
+        },
+        "close-up": {
+          "coverage": 0.294337,
+          "luminance": {
+            "mean": 0.1179,
+            "p10": 0.02817,
+            "p50": 0.07482,
+            "p90": 0.29226,
+            "p99": 0.39389,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000485,
+            "fraction_over_0_8": 1.6e-05,
+            "clipped_fraction": 1e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              552,
+              129,
+              1372,
+              1079
+            ],
+            "bbox_normalized": [
+              0.2876,
+              0.1196,
+              0.715,
+              1.0
+            ],
+            "width_px": 821,
+            "height_px": 951,
+            "centroid_normalized": [
+              0.4898,
+              0.599
+            ],
+            "density": 0.7817,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/soft-waves.png",
+          "blake3": "b5aed6fe4a1ac4f95051a5820cb0409eb2c647918224afe892960995209321c6"
+        },
+        "front": {
+          "coverage": 0.100985,
+          "luminance": {
+            "mean": 0.138,
+            "p10": 0.03273,
+            "p50": 0.10022,
+            "p90": 0.33615,
+            "p99": 0.4078,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000267,
+            "fraction_over_0_8": 5e-06,
+            "clipped_fraction": 5e-06
+          },
+          "silhouette": {
+            "bbox_px": [
+              755,
+              152,
+              1180,
+              894
+            ],
+            "bbox_normalized": [
+              0.3934,
+              0.1409,
+              0.6149,
+              0.8285
+            ],
+            "width_px": 426,
+            "height_px": 743,
+            "centroid_normalized": [
+              0.4994,
+              0.4739
+            ],
+            "density": 0.6616,
+            "frame_margin_px": 152,
+            "touches_frame": false
+          },
+          "file": "sheets/soft-waves.png",
+          "blake3": "b5aed6fe4a1ac4f95051a5820cb0409eb2c647918224afe892960995209321c6"
+        },
+        "side": {
+          "coverage": 0.085127,
+          "luminance": {
+            "mean": 0.10135,
+            "p10": 0.03258,
+            "p50": 0.08729,
+            "p90": 0.18981,
+            "p99": 0.32572,
+            "max": 0.50319
+          },
+          "highlights": {
+            "fraction_over_0_5": 1.1e-05,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              755,
+              167,
+              1157,
+              867
+            ],
+            "bbox_normalized": [
+              0.3934,
+              0.1548,
+              0.6029,
+              0.8035
+            ],
+            "width_px": 403,
+            "height_px": 701,
+            "centroid_normalized": [
+              0.4915,
+              0.4318
+            ],
+            "density": 0.6248,
+            "frame_margin_px": 167,
+            "touches_frame": false
+          },
+          "file": "sheets/soft-waves.png",
+          "blake3": "b5aed6fe4a1ac4f95051a5820cb0409eb2c647918224afe892960995209321c6"
+        }
+      }
+    },
+    {
+      "id": "twin-tails",
+      "title": "Два хвоста",
+      "style": "twin-tails",
+      "length_m": 0.45,
+      "eumelanin": 0.62,
+      "pheomelanin": 0.35,
+      "gray": 0.0,
+      "flags": [],
+      "views": {
+        "back": {
+          "coverage": 0.059646,
+          "luminance": {
+            "mean": 0.08365,
+            "p10": 0.0362,
+            "p50": 0.06561,
+            "p90": 0.16959,
+            "p99": 0.23544,
+            "max": 0.34383
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              740,
+              168,
+              1185,
+              880
+            ],
+            "bbox_normalized": [
+              0.3856,
+              0.1557,
+              0.6175,
+              0.8156
+            ],
+            "width_px": 446,
+            "height_px": 713,
+            "centroid_normalized": [
+              0.5024,
+              0.4264
+            ],
+            "density": 0.3889,
+            "frame_margin_px": 168,
+            "touches_frame": false
+          },
+          "file": "sheets/twin-tails.png",
+          "blake3": "22cc39f7b45120b2ecbfac07962db7952ad1ec60fe9e4faea7ad54f0847100cf"
+        },
+        "close-up": {
+          "coverage": 0.192962,
+          "luminance": {
+            "mean": 0.12043,
+            "p10": 0.02442,
+            "p50": 0.0362,
+            "p90": 0.37532,
+            "p99": 0.43668,
+            "max": 0.62689
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000365,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              574,
+              110,
+              1426,
+              1079
+            ],
+            "bbox_normalized": [
+              0.2991,
+              0.1019,
+              0.7431,
+              1.0
+            ],
+            "width_px": 853,
+            "height_px": 970,
+            "centroid_normalized": [
+              0.5162,
+              0.4985
+            ],
+            "density": 0.4836,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          },
+          "file": "sheets/twin-tails.png",
+          "blake3": "22cc39f7b45120b2ecbfac07962db7952ad1ec60fe9e4faea7ad54f0847100cf"
+        },
+        "front": {
+          "coverage": 0.059057,
+          "luminance": {
+            "mean": 0.16599,
+            "p10": 0.02712,
+            "p50": 0.07558,
+            "p90": 0.37944,
+            "p99": 0.42661,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000539,
+            "fraction_over_0_8": 1.6e-05,
+            "clipped_fraction": 1.6e-05
+          },
+          "silhouette": {
+            "bbox_px": [
+              743,
+              141,
+              1166,
+              838
+            ],
+            "bbox_normalized": [
+              0.3872,
+              0.1307,
+              0.6076,
+              0.7766
+            ],
+            "width_px": 424,
+            "height_px": 698,
+            "centroid_normalized": [
+              0.4986,
+              0.3914
+            ],
+            "density": 0.4138,
+            "frame_margin_px": 141,
+            "touches_frame": false
+          },
+          "file": "sheets/twin-tails.png",
+          "blake3": "22cc39f7b45120b2ecbfac07962db7952ad1ec60fe9e4faea7ad54f0847100cf"
+        },
+        "side": {
+          "coverage": 0.044294,
+          "luminance": {
+            "mean": 0.08736,
+            "p10": 0.03146,
+            "p50": 0.07513,
+            "p90": 0.16564,
+            "p99": 0.26075,
+            "max": 0.42378
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              781,
+              156,
+              1165,
+              898
+            ],
+            "bbox_normalized": [
+              0.407,
+              0.1446,
+              0.6071,
+              0.8323
+            ],
+            "width_px": 385,
+            "height_px": 743,
+            "centroid_normalized": [
+              0.5315,
+              0.3984
+            ],
+            "density": 0.3211,
+            "frame_margin_px": 156,
+            "touches_frame": false
+          },
+          "file": "sheets/twin-tails.png",
+          "blake3": "22cc39f7b45120b2ecbfac07962db7952ad1ec60fe9e4faea7ad54f0847100cf"
+        }
+      }
+    }
+  ],
+  "flags": {
+    "beach-waves": [],
+    "bob": [],
+    "braid": [],
+    "braided-crown": [],
+    "coily-afro": [],
+    "copper-red": [],
+    "curly": [],
+    "half-up": [
+      "length_at_frame_bottom:back"
+    ],
+    "high-ponytail": [],
+    "jet-black": [],
+    "lob": [],
+    "low-bun": [],
+    "pixie": [],
+    "platinum-blonde": [],
+    "side-swept-bangs": [],
+    "silver-gray": [],
+    "sleek-long": [
+      "length_at_frame_bottom:back",
+      "length_at_frame_bottom:front",
+      "length_at_frame_bottom:side"
+    ],
+    "soft-waves": [],
+    "twin-tails": []
+  },
+  "distinctness": {
+    "unique_style_count": 16,
+    "unique_styles": [
+      "afro",
+      "beach-waves",
+      "bob",
+      "braid",
+      "braided-crown",
+      "curly",
+      "half-up",
+      "high-ponytail",
+      "lob",
+      "low-bun",
+      "pixie",
+      "short-layered",
+      "side-swept-bangs",
+      "sleek-long",
+      "soft-waves",
+      "twin-tails"
+    ],
+    "pair_count": 171,
+    "style_pair_count": 165,
+    "variant_pair_count": 6,
+    "min_all_pair": {
+      "a": "braid",
+      "b": "low-bun",
+      "same_style": false,
+      "a_style": "braid",
+      "b_style": "low-bun",
+      "mean_abs_diff": 0.4142,
+      "max_abs_diff": 50.0
+    },
+    "min_style_pair": {
+      "a": "braid",
+      "b": "low-bun",
+      "same_style": false,
+      "a_style": "braid",
+      "b_style": "low-bun",
+      "mean_abs_diff": 0.4142,
+      "max_abs_diff": 50.0
+    },
+    "min_variant_pair": {
+      "a": "platinum-blonde",
+      "b": "silver-gray",
+      "same_style": true,
+      "a_style": "short-layered",
+      "b_style": "short-layered",
+      "mean_abs_diff": 1.0227,
+      "max_abs_diff": 36.0
+    },
+    "closest_pairs": [
+      {
+        "a": "braid",
+        "b": "low-bun",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "low-bun",
+        "mean_abs_diff": 0.4142,
+        "max_abs_diff": 50.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "low-bun",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "low-bun",
+        "mean_abs_diff": 0.9533,
+        "max_abs_diff": 79.0
+      },
+      {
+        "a": "platinum-blonde",
+        "b": "silver-gray",
+        "same_style": true,
+        "a_style": "short-layered",
+        "b_style": "short-layered",
+        "mean_abs_diff": 1.0227,
+        "max_abs_diff": 36.0
+      },
+      {
+        "a": "braid",
+        "b": "braided-crown",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "braided-crown",
+        "mean_abs_diff": 1.0593,
+        "max_abs_diff": 91.0
+      },
+      {
+        "a": "high-ponytail",
+        "b": "low-bun",
+        "same_style": false,
+        "a_style": "high-ponytail",
+        "b_style": "low-bun",
+        "mean_abs_diff": 1.0942,
+        "max_abs_diff": 71.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "high-ponytail",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "high-ponytail",
+        "mean_abs_diff": 1.0975,
+        "max_abs_diff": 57.0
+      },
+      {
+        "a": "braid",
+        "b": "high-ponytail",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "high-ponytail",
+        "mean_abs_diff": 1.1262,
+        "max_abs_diff": 68.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "pixie",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "pixie",
+        "mean_abs_diff": 1.2036,
+        "max_abs_diff": 73.0
+      }
+    ],
+    "pairs": [
+      {
+        "a": "braid",
+        "b": "low-bun",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "low-bun",
+        "mean_abs_diff": 0.4142,
+        "max_abs_diff": 50.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "low-bun",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "low-bun",
+        "mean_abs_diff": 0.9533,
+        "max_abs_diff": 79.0
+      },
+      {
+        "a": "platinum-blonde",
+        "b": "silver-gray",
+        "same_style": true,
+        "a_style": "short-layered",
+        "b_style": "short-layered",
+        "mean_abs_diff": 1.0227,
+        "max_abs_diff": 36.0
+      },
+      {
+        "a": "braid",
+        "b": "braided-crown",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "braided-crown",
+        "mean_abs_diff": 1.0593,
+        "max_abs_diff": 91.0
+      },
+      {
+        "a": "high-ponytail",
+        "b": "low-bun",
+        "same_style": false,
+        "a_style": "high-ponytail",
+        "b_style": "low-bun",
+        "mean_abs_diff": 1.0942,
+        "max_abs_diff": 71.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "high-ponytail",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "high-ponytail",
+        "mean_abs_diff": 1.0975,
+        "max_abs_diff": 57.0
+      },
+      {
+        "a": "braid",
+        "b": "high-ponytail",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "high-ponytail",
+        "mean_abs_diff": 1.1262,
+        "max_abs_diff": 68.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "pixie",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "pixie",
+        "mean_abs_diff": 1.2036,
+        "max_abs_diff": 73.0
+      },
+      {
+        "a": "copper-red",
+        "b": "jet-black",
+        "same_style": true,
+        "a_style": "short-layered",
+        "b_style": "short-layered",
+        "mean_abs_diff": 1.2334,
+        "max_abs_diff": 57.0
+      },
+      {
+        "a": "low-bun",
+        "b": "pixie",
+        "same_style": false,
+        "a_style": "low-bun",
+        "b_style": "pixie",
+        "mean_abs_diff": 1.3076,
+        "max_abs_diff": 73.0
+      },
+      {
+        "a": "braid",
+        "b": "pixie",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "pixie",
+        "mean_abs_diff": 1.4382,
+        "max_abs_diff": 73.0
+      },
+      {
+        "a": "high-ponytail",
+        "b": "pixie",
+        "same_style": false,
+        "a_style": "high-ponytail",
+        "b_style": "pixie",
+        "mean_abs_diff": 1.5835,
+        "max_abs_diff": 73.0
+      },
+      {
+        "a": "half-up",
+        "b": "sleek-long",
+        "same_style": false,
+        "a_style": "half-up",
+        "b_style": "sleek-long",
+        "mean_abs_diff": 1.7639,
+        "max_abs_diff": 118.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "silver-gray",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "short-layered",
+        "mean_abs_diff": 1.7849,
+        "max_abs_diff": 87.0
+      },
+      {
+        "a": "copper-red",
+        "b": "high-ponytail",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "high-ponytail",
+        "mean_abs_diff": 1.9329,
+        "max_abs_diff": 80.0
+      },
+      {
+        "a": "high-ponytail",
+        "b": "silver-gray",
+        "same_style": false,
+        "a_style": "high-ponytail",
+        "b_style": "short-layered",
+        "mean_abs_diff": 1.9634,
+        "max_abs_diff": 87.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "copper-red",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "short-layered",
+        "mean_abs_diff": 1.9919,
+        "max_abs_diff": 80.0
+      },
+      {
+        "a": "low-bun",
+        "b": "silver-gray",
+        "same_style": false,
+        "a_style": "low-bun",
+        "b_style": "short-layered",
+        "mean_abs_diff": 2.0067,
+        "max_abs_diff": 100.0
+      },
+      {
+        "a": "copper-red",
+        "b": "silver-gray",
+        "same_style": true,
+        "a_style": "short-layered",
+        "b_style": "short-layered",
+        "mean_abs_diff": 2.0216,
+        "max_abs_diff": 75.0
+      },
+      {
+        "a": "bob",
+        "b": "jet-black",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "short-layered",
+        "mean_abs_diff": 2.0299,
+        "max_abs_diff": 99.0
+      },
+      {
+        "a": "copper-red",
+        "b": "low-bun",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "low-bun",
+        "mean_abs_diff": 2.0661,
+        "max_abs_diff": 82.0
+      },
+      {
+        "a": "braid",
+        "b": "silver-gray",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "short-layered",
+        "mean_abs_diff": 2.0684,
+        "max_abs_diff": 102.0
+      },
+      {
+        "a": "bob",
+        "b": "side-swept-bangs",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "side-swept-bangs",
+        "mean_abs_diff": 2.0874,
+        "max_abs_diff": 90.0
+      },
+      {
+        "a": "braid",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 2.123,
+        "max_abs_diff": 81.0
+      },
+      {
+        "a": "braid",
+        "b": "copper-red",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "short-layered",
+        "mean_abs_diff": 2.1296,
+        "max_abs_diff": 80.0
+      },
+      {
+        "a": "low-bun",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "low-bun",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 2.1466,
+        "max_abs_diff": 81.0
+      },
+      {
+        "a": "copper-red",
+        "b": "pixie",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "pixie",
+        "mean_abs_diff": 2.2004,
+        "max_abs_diff": 80.0
+      },
+      {
+        "a": "high-ponytail",
+        "b": "jet-black",
+        "same_style": false,
+        "a_style": "high-ponytail",
+        "b_style": "short-layered",
+        "mean_abs_diff": 2.2128,
+        "max_abs_diff": 82.0
+      },
+      {
+        "a": "pixie",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "pixie",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 2.2418,
+        "max_abs_diff": 79.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 2.3067,
+        "max_abs_diff": 88.0
+      },
+      {
+        "a": "jet-black",
+        "b": "low-bun",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "low-bun",
+        "mean_abs_diff": 2.329,
+        "max_abs_diff": 89.0
+      },
+      {
+        "a": "braid",
+        "b": "jet-black",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "short-layered",
+        "mean_abs_diff": 2.4073,
+        "max_abs_diff": 95.0
+      },
+      {
+        "a": "jet-black",
+        "b": "side-swept-bangs",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "side-swept-bangs",
+        "mean_abs_diff": 2.4402,
+        "max_abs_diff": 128.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "jet-black",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "short-layered",
+        "mean_abs_diff": 2.4472,
+        "max_abs_diff": 82.0
+      },
+      {
+        "a": "pixie",
+        "b": "silver-gray",
+        "same_style": false,
+        "a_style": "pixie",
+        "b_style": "short-layered",
+        "mean_abs_diff": 2.4476,
+        "max_abs_diff": 98.0
+      },
+      {
+        "a": "bob",
+        "b": "copper-red",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "short-layered",
+        "mean_abs_diff": 2.4664,
+        "max_abs_diff": 100.0
+      },
+      {
+        "a": "high-ponytail",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "high-ponytail",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 2.4795,
+        "max_abs_diff": 81.0
+      },
+      {
+        "a": "jet-black",
+        "b": "pixie",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "pixie",
+        "mean_abs_diff": 2.6337,
+        "max_abs_diff": 82.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "platinum-blonde",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "short-layered",
+        "mean_abs_diff": 2.6458,
+        "max_abs_diff": 95.0
+      },
+      {
+        "a": "half-up",
+        "b": "lob",
+        "same_style": false,
+        "a_style": "half-up",
+        "b_style": "lob",
+        "mean_abs_diff": 2.6703,
+        "max_abs_diff": 100.0
+      },
+      {
+        "a": "copper-red",
+        "b": "side-swept-bangs",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "side-swept-bangs",
+        "mean_abs_diff": 2.7295,
+        "max_abs_diff": 128.0
+      },
+      {
+        "a": "copper-red",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 2.7312,
+        "max_abs_diff": 80.0
+      },
+      {
+        "a": "bob",
+        "b": "pixie",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "pixie",
+        "mean_abs_diff": 2.7817,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "lob",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "lob",
+        "mean_abs_diff": 2.7915,
+        "max_abs_diff": 72.0
+      },
+      {
+        "a": "jet-black",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 2.8303,
+        "max_abs_diff": 84.0
+      },
+      {
+        "a": "low-bun",
+        "b": "platinum-blonde",
+        "same_style": false,
+        "a_style": "low-bun",
+        "b_style": "short-layered",
+        "mean_abs_diff": 2.8378,
+        "max_abs_diff": 115.0
+      },
+      {
+        "a": "high-ponytail",
+        "b": "platinum-blonde",
+        "same_style": false,
+        "a_style": "high-ponytail",
+        "b_style": "short-layered",
+        "mean_abs_diff": 2.8403,
+        "max_abs_diff": 99.0
+      },
+      {
+        "a": "braid",
+        "b": "platinum-blonde",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "short-layered",
+        "mean_abs_diff": 2.8411,
+        "max_abs_diff": 115.0
+      },
+      {
+        "a": "copper-red",
+        "b": "platinum-blonde",
+        "same_style": true,
+        "a_style": "short-layered",
+        "b_style": "short-layered",
+        "mean_abs_diff": 2.9138,
+        "max_abs_diff": 72.0
+      },
+      {
+        "a": "bob",
+        "b": "low-bun",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "low-bun",
+        "mean_abs_diff": 2.9646,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "bob",
+        "b": "braided-crown",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "braided-crown",
+        "mean_abs_diff": 2.9777,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "high-ponytail",
+        "b": "side-swept-bangs",
+        "same_style": false,
+        "a_style": "high-ponytail",
+        "b_style": "side-swept-bangs",
+        "mean_abs_diff": 2.9893,
+        "max_abs_diff": 124.0
+      },
+      {
+        "a": "lob",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "lob",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 3.0395,
+        "max_abs_diff": 102.0
+      },
+      {
+        "a": "bob",
+        "b": "high-ponytail",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "high-ponytail",
+        "mean_abs_diff": 3.0894,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "bob",
+        "b": "braid",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "braid",
+        "mean_abs_diff": 3.1062,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "side-swept-bangs",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "side-swept-bangs",
+        "mean_abs_diff": 3.1288,
+        "max_abs_diff": 109.0
+      },
+      {
+        "a": "low-bun",
+        "b": "side-swept-bangs",
+        "same_style": false,
+        "a_style": "low-bun",
+        "b_style": "side-swept-bangs",
+        "mean_abs_diff": 3.1503,
+        "max_abs_diff": 118.0
+      },
+      {
+        "a": "coily-afro",
+        "b": "pixie",
+        "same_style": false,
+        "a_style": "afro",
+        "b_style": "pixie",
+        "mean_abs_diff": 3.1911,
+        "max_abs_diff": 125.0
+      },
+      {
+        "a": "jet-black",
+        "b": "silver-gray",
+        "same_style": true,
+        "a_style": "short-layered",
+        "b_style": "short-layered",
+        "mean_abs_diff": 3.2005,
+        "max_abs_diff": 76.0
+      },
+      {
+        "a": "braid",
+        "b": "side-swept-bangs",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "side-swept-bangs",
+        "mean_abs_diff": 3.2318,
+        "max_abs_diff": 123.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "curly",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "curly",
+        "mean_abs_diff": 3.2418,
+        "max_abs_diff": 87.0
+      },
+      {
+        "a": "pixie",
+        "b": "platinum-blonde",
+        "same_style": false,
+        "a_style": "pixie",
+        "b_style": "short-layered",
+        "mean_abs_diff": 3.282,
+        "max_abs_diff": 103.0
+      },
+      {
+        "a": "pixie",
+        "b": "side-swept-bangs",
+        "same_style": false,
+        "a_style": "pixie",
+        "b_style": "side-swept-bangs",
+        "mean_abs_diff": 3.2843,
+        "max_abs_diff": 109.0
+      },
+      {
+        "a": "lob",
+        "b": "sleek-long",
+        "same_style": false,
+        "a_style": "lob",
+        "b_style": "sleek-long",
+        "mean_abs_diff": 3.3173,
+        "max_abs_diff": 121.0
+      },
+      {
+        "a": "lob",
+        "b": "side-swept-bangs",
+        "same_style": false,
+        "a_style": "lob",
+        "b_style": "side-swept-bangs",
+        "mean_abs_diff": 3.3362,
+        "max_abs_diff": 106.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 3.3377,
+        "max_abs_diff": 98.0
+      },
+      {
+        "a": "bob",
+        "b": "lob",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "lob",
+        "mean_abs_diff": 3.3391,
+        "max_abs_diff": 108.0
+      },
+      {
+        "a": "silver-gray",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 3.3497,
+        "max_abs_diff": 86.0
+      },
+      {
+        "a": "bob",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 3.3811,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "curly",
+        "b": "lob",
+        "same_style": false,
+        "a_style": "curly",
+        "b_style": "lob",
+        "mean_abs_diff": 3.4401,
+        "max_abs_diff": 113.0
+      },
+      {
+        "a": "bob",
+        "b": "curly",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "curly",
+        "mean_abs_diff": 3.4459,
+        "max_abs_diff": 105.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "coily-afro",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "afro",
+        "mean_abs_diff": 3.5611,
+        "max_abs_diff": 125.0
+      },
+      {
+        "a": "curly",
+        "b": "pixie",
+        "same_style": false,
+        "a_style": "curly",
+        "b_style": "pixie",
+        "mean_abs_diff": 3.6437,
+        "max_abs_diff": 105.0
+      },
+      {
+        "a": "coily-afro",
+        "b": "curly",
+        "same_style": false,
+        "a_style": "afro",
+        "b_style": "curly",
+        "mean_abs_diff": 3.8082,
+        "max_abs_diff": 98.0
+      },
+      {
+        "a": "copper-red",
+        "b": "curly",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "curly",
+        "mean_abs_diff": 3.8139,
+        "max_abs_diff": 111.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "curly",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "curly",
+        "mean_abs_diff": 3.8229,
+        "max_abs_diff": 105.0
+      },
+      {
+        "a": "side-swept-bangs",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "side-swept-bangs",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 3.8733,
+        "max_abs_diff": 110.0
+      },
+      {
+        "a": "coily-afro",
+        "b": "low-bun",
+        "same_style": false,
+        "a_style": "afro",
+        "b_style": "low-bun",
+        "mean_abs_diff": 3.894,
+        "max_abs_diff": 126.0
+      },
+      {
+        "a": "curly",
+        "b": "side-swept-bangs",
+        "same_style": false,
+        "a_style": "curly",
+        "b_style": "side-swept-bangs",
+        "mean_abs_diff": 3.9624,
+        "max_abs_diff": 105.0
+      },
+      {
+        "a": "side-swept-bangs",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "side-swept-bangs",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 4.0224,
+        "max_abs_diff": 113.0
+      },
+      {
+        "a": "bob",
+        "b": "silver-gray",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "short-layered",
+        "mean_abs_diff": 4.0233,
+        "max_abs_diff": 100.0
+      },
+      {
+        "a": "braid",
+        "b": "coily-afro",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "afro",
+        "mean_abs_diff": 4.0382,
+        "max_abs_diff": 128.0
+      },
+      {
+        "a": "coily-afro",
+        "b": "high-ponytail",
+        "same_style": false,
+        "a_style": "afro",
+        "b_style": "high-ponytail",
+        "mean_abs_diff": 4.0573,
+        "max_abs_diff": 129.0
+      },
+      {
+        "a": "copper-red",
+        "b": "lob",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "lob",
+        "mean_abs_diff": 4.0573,
+        "max_abs_diff": 108.0
+      },
+      {
+        "a": "side-swept-bangs",
+        "b": "silver-gray",
+        "same_style": false,
+        "a_style": "side-swept-bangs",
+        "b_style": "short-layered",
+        "mean_abs_diff": 4.0664,
+        "max_abs_diff": 128.0
+      },
+      {
+        "a": "jet-black",
+        "b": "lob",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "lob",
+        "mean_abs_diff": 4.1037,
+        "max_abs_diff": 108.0
+      },
+      {
+        "a": "jet-black",
+        "b": "platinum-blonde",
+        "same_style": true,
+        "a_style": "short-layered",
+        "b_style": "short-layered",
+        "mean_abs_diff": 4.1471,
+        "max_abs_diff": 90.0
+      },
+      {
+        "a": "curly",
+        "b": "jet-black",
+        "same_style": false,
+        "a_style": "curly",
+        "b_style": "short-layered",
+        "mean_abs_diff": 4.1723,
+        "max_abs_diff": 111.0
+      },
+      {
+        "a": "platinum-blonde",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 4.191,
+        "max_abs_diff": 98.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "copper-red",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "short-layered",
+        "mean_abs_diff": 4.2036,
+        "max_abs_diff": 92.0
+      },
+      {
+        "a": "half-up",
+        "b": "side-swept-bangs",
+        "same_style": false,
+        "a_style": "half-up",
+        "b_style": "side-swept-bangs",
+        "mean_abs_diff": 4.2195,
+        "max_abs_diff": 119.0
+      },
+      {
+        "a": "bob",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 4.2614,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "curly",
+        "b": "high-ponytail",
+        "same_style": false,
+        "a_style": "curly",
+        "b_style": "high-ponytail",
+        "mean_abs_diff": 4.2798,
+        "max_abs_diff": 107.0
+      },
+      {
+        "a": "curly",
+        "b": "low-bun",
+        "same_style": false,
+        "a_style": "curly",
+        "b_style": "low-bun",
+        "mean_abs_diff": 4.2918,
+        "max_abs_diff": 110.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "side-swept-bangs",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "side-swept-bangs",
+        "mean_abs_diff": 4.2959,
+        "max_abs_diff": 92.0
+      },
+      {
+        "a": "coily-afro",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "afro",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 4.3032,
+        "max_abs_diff": 127.0
+      },
+      {
+        "a": "half-up",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "half-up",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 4.3197,
+        "max_abs_diff": 103.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "half-up",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "half-up",
+        "mean_abs_diff": 4.3339,
+        "max_abs_diff": 100.0
+      },
+      {
+        "a": "curly",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "curly",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 4.3397,
+        "max_abs_diff": 105.0
+      },
+      {
+        "a": "curly",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "curly",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 4.3416,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "braid",
+        "b": "curly",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "curly",
+        "mean_abs_diff": 4.3889,
+        "max_abs_diff": 107.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "pixie",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "pixie",
+        "mean_abs_diff": 4.4103,
+        "max_abs_diff": 98.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "bob",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "bob",
+        "mean_abs_diff": 4.4434,
+        "max_abs_diff": 87.0
+      },
+      {
+        "a": "bob",
+        "b": "coily-afro",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "afro",
+        "mean_abs_diff": 4.478,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "braided-crown",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "braided-crown",
+        "mean_abs_diff": 4.5155,
+        "max_abs_diff": 98.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "braid",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "braid",
+        "mean_abs_diff": 4.6425,
+        "max_abs_diff": 98.0
+      },
+      {
+        "a": "copper-red",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 4.6541,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "side-swept-bangs",
+        "b": "sleek-long",
+        "same_style": false,
+        "a_style": "side-swept-bangs",
+        "b_style": "sleek-long",
+        "mean_abs_diff": 4.6544,
+        "max_abs_diff": 128.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "low-bun",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "low-bun",
+        "mean_abs_diff": 4.6887,
+        "max_abs_diff": 98.0
+      },
+      {
+        "a": "lob",
+        "b": "pixie",
+        "same_style": false,
+        "a_style": "lob",
+        "b_style": "pixie",
+        "mean_abs_diff": 4.7287,
+        "max_abs_diff": 118.0
+      },
+      {
+        "a": "coily-afro",
+        "b": "side-swept-bangs",
+        "same_style": false,
+        "a_style": "afro",
+        "b_style": "side-swept-bangs",
+        "mean_abs_diff": 4.7694,
+        "max_abs_diff": 103.0
+      },
+      {
+        "a": "high-ponytail",
+        "b": "lob",
+        "same_style": false,
+        "a_style": "high-ponytail",
+        "b_style": "lob",
+        "mean_abs_diff": 4.8006,
+        "max_abs_diff": 118.0
+      },
+      {
+        "a": "coily-afro",
+        "b": "copper-red",
+        "same_style": false,
+        "a_style": "afro",
+        "b_style": "short-layered",
+        "mean_abs_diff": 4.8226,
+        "max_abs_diff": 129.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "lob",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "lob",
+        "mean_abs_diff": 4.8252,
+        "max_abs_diff": 118.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "high-ponytail",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "high-ponytail",
+        "mean_abs_diff": 4.854,
+        "max_abs_diff": 98.0
+      },
+      {
+        "a": "lob",
+        "b": "low-bun",
+        "same_style": false,
+        "a_style": "lob",
+        "b_style": "low-bun",
+        "mean_abs_diff": 4.861,
+        "max_abs_diff": 118.0
+      },
+      {
+        "a": "braid",
+        "b": "lob",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "lob",
+        "mean_abs_diff": 4.9175,
+        "max_abs_diff": 118.0
+      },
+      {
+        "a": "jet-black",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 4.934,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "bob",
+        "b": "platinum-blonde",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "short-layered",
+        "mean_abs_diff": 4.9352,
+        "max_abs_diff": 108.0
+      },
+      {
+        "a": "coily-afro",
+        "b": "jet-black",
+        "same_style": false,
+        "a_style": "afro",
+        "b_style": "short-layered",
+        "mean_abs_diff": 4.9492,
+        "max_abs_diff": 129.0
+      },
+      {
+        "a": "sleek-long",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "sleek-long",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 4.958,
+        "max_abs_diff": 121.0
+      },
+      {
+        "a": "platinum-blonde",
+        "b": "side-swept-bangs",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "side-swept-bangs",
+        "mean_abs_diff": 4.9618,
+        "max_abs_diff": 128.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "jet-black",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "short-layered",
+        "mean_abs_diff": 4.9818,
+        "max_abs_diff": 105.0
+      },
+      {
+        "a": "bob",
+        "b": "half-up",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "half-up",
+        "mean_abs_diff": 5.0048,
+        "max_abs_diff": 121.0
+      },
+      {
+        "a": "curly",
+        "b": "silver-gray",
+        "same_style": false,
+        "a_style": "curly",
+        "b_style": "short-layered",
+        "mean_abs_diff": 5.014,
+        "max_abs_diff": 111.0
+      },
+      {
+        "a": "pixie",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "pixie",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 5.0425,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "silver-gray",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "short-layered",
+        "mean_abs_diff": 5.0512,
+        "max_abs_diff": 99.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 5.0731,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 5.0867,
+        "max_abs_diff": 98.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "sleek-long",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "sleek-long",
+        "mean_abs_diff": 5.1429,
+        "max_abs_diff": 121.0
+      },
+      {
+        "a": "coily-afro",
+        "b": "silver-gray",
+        "same_style": false,
+        "a_style": "afro",
+        "b_style": "short-layered",
+        "mean_abs_diff": 5.1955,
+        "max_abs_diff": 129.0
+      },
+      {
+        "a": "high-ponytail",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "high-ponytail",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 5.2174,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "lob",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "lob",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 5.2364,
+        "max_abs_diff": 118.0
+      },
+      {
+        "a": "low-bun",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "low-bun",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 5.2755,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "curly",
+        "b": "half-up",
+        "same_style": false,
+        "a_style": "curly",
+        "b_style": "half-up",
+        "mean_abs_diff": 5.3268,
+        "max_abs_diff": 121.0
+      },
+      {
+        "a": "braid",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 5.3306,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "lob",
+        "b": "silver-gray",
+        "same_style": false,
+        "a_style": "lob",
+        "b_style": "short-layered",
+        "mean_abs_diff": 5.3508,
+        "max_abs_diff": 111.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "platinum-blonde",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "short-layered",
+        "mean_abs_diff": 5.5652,
+        "max_abs_diff": 99.0
+      },
+      {
+        "a": "bob",
+        "b": "sleek-long",
+        "same_style": false,
+        "a_style": "bob",
+        "b_style": "sleek-long",
+        "mean_abs_diff": 5.6717,
+        "max_abs_diff": 130.0
+      },
+      {
+        "a": "soft-waves",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "soft-waves",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 5.6874,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "half-up",
+        "b": "jet-black",
+        "same_style": false,
+        "a_style": "half-up",
+        "b_style": "short-layered",
+        "mean_abs_diff": 5.7196,
+        "max_abs_diff": 121.0
+      },
+      {
+        "a": "beach-waves",
+        "b": "coily-afro",
+        "same_style": false,
+        "a_style": "beach-waves",
+        "b_style": "afro",
+        "mean_abs_diff": 5.7218,
+        "max_abs_diff": 120.0
+      },
+      {
+        "a": "silver-gray",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 5.7818,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "curly",
+        "b": "platinum-blonde",
+        "same_style": false,
+        "a_style": "curly",
+        "b_style": "short-layered",
+        "mean_abs_diff": 5.8096,
+        "max_abs_diff": 111.0
+      },
+      {
+        "a": "coily-afro",
+        "b": "lob",
+        "same_style": false,
+        "a_style": "afro",
+        "b_style": "lob",
+        "mean_abs_diff": 6.0153,
+        "max_abs_diff": 126.0
+      },
+      {
+        "a": "coily-afro",
+        "b": "platinum-blonde",
+        "same_style": false,
+        "a_style": "afro",
+        "b_style": "short-layered",
+        "mean_abs_diff": 6.0448,
+        "max_abs_diff": 129.0
+      },
+      {
+        "a": "jet-black",
+        "b": "sleek-long",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "sleek-long",
+        "mean_abs_diff": 6.0463,
+        "max_abs_diff": 130.0
+      },
+      {
+        "a": "copper-red",
+        "b": "half-up",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "half-up",
+        "mean_abs_diff": 6.0514,
+        "max_abs_diff": 121.0
+      },
+      {
+        "a": "coily-afro",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "afro",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 6.1118,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "curly",
+        "b": "sleek-long",
+        "same_style": false,
+        "a_style": "curly",
+        "b_style": "sleek-long",
+        "mean_abs_diff": 6.2383,
+        "max_abs_diff": 130.0
+      },
+      {
+        "a": "lob",
+        "b": "platinum-blonde",
+        "same_style": false,
+        "a_style": "lob",
+        "b_style": "short-layered",
+        "mean_abs_diff": 6.2384,
+        "max_abs_diff": 115.0
+      },
+      {
+        "a": "half-up",
+        "b": "high-ponytail",
+        "same_style": false,
+        "a_style": "half-up",
+        "b_style": "high-ponytail",
+        "mean_abs_diff": 6.2886,
+        "max_abs_diff": 122.0
+      },
+      {
+        "a": "copper-red",
+        "b": "sleek-long",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "sleek-long",
+        "mean_abs_diff": 6.4411,
+        "max_abs_diff": 130.0
+      },
+      {
+        "a": "half-up",
+        "b": "pixie",
+        "same_style": false,
+        "a_style": "half-up",
+        "b_style": "pixie",
+        "mean_abs_diff": 6.5851,
+        "max_abs_diff": 122.0
+      },
+      {
+        "a": "half-up",
+        "b": "low-bun",
+        "same_style": false,
+        "a_style": "half-up",
+        "b_style": "low-bun",
+        "mean_abs_diff": 6.6644,
+        "max_abs_diff": 122.0
+      },
+      {
+        "a": "platinum-blonde",
+        "b": "soft-waves",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "soft-waves",
+        "mean_abs_diff": 6.6766,
+        "max_abs_diff": 114.0
+      },
+      {
+        "a": "braid",
+        "b": "half-up",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "half-up",
+        "mean_abs_diff": 6.6917,
+        "max_abs_diff": 122.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "half-up",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "half-up",
+        "mean_abs_diff": 6.7452,
+        "max_abs_diff": 122.0
+      },
+      {
+        "a": "half-up",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "half-up",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 6.9379,
+        "max_abs_diff": 122.0
+      },
+      {
+        "a": "high-ponytail",
+        "b": "sleek-long",
+        "same_style": false,
+        "a_style": "high-ponytail",
+        "b_style": "sleek-long",
+        "mean_abs_diff": 6.9452,
+        "max_abs_diff": 130.0
+      },
+      {
+        "a": "low-bun",
+        "b": "sleek-long",
+        "same_style": false,
+        "a_style": "low-bun",
+        "b_style": "sleek-long",
+        "mean_abs_diff": 7.138,
+        "max_abs_diff": 130.0
+      },
+      {
+        "a": "braided-crown",
+        "b": "sleek-long",
+        "same_style": false,
+        "a_style": "braided-crown",
+        "b_style": "sleek-long",
+        "mean_abs_diff": 7.1503,
+        "max_abs_diff": 130.0
+      },
+      {
+        "a": "braid",
+        "b": "sleek-long",
+        "same_style": false,
+        "a_style": "braid",
+        "b_style": "sleek-long",
+        "mean_abs_diff": 7.1856,
+        "max_abs_diff": 130.0
+      },
+      {
+        "a": "pixie",
+        "b": "sleek-long",
+        "same_style": false,
+        "a_style": "pixie",
+        "b_style": "sleek-long",
+        "mean_abs_diff": 7.1962,
+        "max_abs_diff": 130.0
+      },
+      {
+        "a": "half-up",
+        "b": "silver-gray",
+        "same_style": false,
+        "a_style": "half-up",
+        "b_style": "short-layered",
+        "mean_abs_diff": 7.5043,
+        "max_abs_diff": 121.0
+      },
+      {
+        "a": "coily-afro",
+        "b": "half-up",
+        "same_style": false,
+        "a_style": "afro",
+        "b_style": "half-up",
+        "mean_abs_diff": 7.5415,
+        "max_abs_diff": 123.0
+      },
+      {
+        "a": "silver-gray",
+        "b": "sleek-long",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "sleek-long",
+        "mean_abs_diff": 7.5506,
+        "max_abs_diff": 130.0
+      },
+      {
+        "a": "sleek-long",
+        "b": "twin-tails",
+        "same_style": false,
+        "a_style": "sleek-long",
+        "b_style": "twin-tails",
+        "mean_abs_diff": 7.5806,
+        "max_abs_diff": 130.0
+      },
+      {
+        "a": "coily-afro",
+        "b": "sleek-long",
+        "same_style": false,
+        "a_style": "afro",
+        "b_style": "sleek-long",
+        "mean_abs_diff": 8.3057,
+        "max_abs_diff": 130.0
+      },
+      {
+        "a": "half-up",
+        "b": "platinum-blonde",
+        "same_style": false,
+        "a_style": "half-up",
+        "b_style": "short-layered",
+        "mean_abs_diff": 8.3995,
+        "max_abs_diff": 121.0
+      },
+      {
+        "a": "platinum-blonde",
+        "b": "sleek-long",
+        "same_style": false,
+        "a_style": "short-layered",
+        "b_style": "sleek-long",
+        "mean_abs_diff": 8.4278,
+        "max_abs_diff": 130.0
+      }
+    ]
+  },
+  "parameter_audit": {
+    "checked": 19,
+    "missing_keys": [],
+    "out_of_range": [],
+    "duplicate_parameter_sets": [],
+    "styles": {
+      "beach-waves": "beach-waves",
+      "bob": "bob",
+      "braid": "braid",
+      "braided-crown": "braided-crown",
+      "coily-afro": "afro",
+      "copper-red": "short-layered",
+      "curly": "curly",
+      "half-up": "half-up",
+      "high-ponytail": "high-ponytail",
+      "jet-black": "short-layered",
+      "lob": "lob",
+      "low-bun": "low-bun",
+      "pixie": "pixie",
+      "platinum-blonde": "short-layered",
+      "side-swept-bangs": "side-swept-bangs",
+      "silver-gray": "short-layered",
+      "sleek-long": "sleek-long",
+      "soft-waves": "soft-waves",
+      "twin-tails": "twin-tails"
+    },
+    "unique_style_count": 16
+  },
+  "thresholds": {
+    "min_all_pair_diff": 0.35,
+    "min_style_pair_diff": 0.35,
+    "min_variant_pair_diff": 0.8,
+    "max_clipped_fraction": 0.05,
+    "min_mean_luminance": 0.006,
+    "min_hair_coverage": 0.004
+  },
+  "validation": {
+    "passed": true,
+    "failures": []
+  },
+  "determinism": {
+    "verified": true,
+    "files_compared": 22,
+    "byte_identical": 13,
+    "within_gpu_pixel_tolerance": 8,
+    "json_tolerated": 1,
+    "pixels_compared": 25447680,
+    "differing_pixels": 73,
+    "max_channel_delta": 7,
+    "metrics_identical": true,
+    "metrics_within_tolerance": true,
+    "metrics_numeric_diffs": 0,
+    "metrics_max_numeric_delta": 0.0,
+    "thumbnails_identical": true,
+    "thumbnails_within_tolerance": true,
+    "tolerance": {
+      "max_channel_delta": 40,
+      "max_differing_fraction": 0.001,
+      "metrics": {
+        "hair_pixels": 500.0,
+        "coverage": 0.0003,
+        "density": 0.02,
+        "width_px": 6.0,
+        "height_px": 6.0,
+        "frame_margin_px": 6.0,
+        "luminance.mean": 0.004,
+        "luminance.p10": 0.008,
+        "luminance.p50": 0.008,
+        "luminance.p90": 0.008,
+        "luminance.p99": 0.008,
+        "luminance.max": 0.01,
+        "highlights.fraction_over_0_5": 0.003,
+        "highlights.fraction_over_0_8": 0.003,
+        "highlights.clipped_fraction": 0.003
+      },
+      "thumbnails_max_delta": 2
+    },
+    "details": [
+      {
+        "file": "contact-sheet.png",
+        "within_tolerance": true,
+        "pixels_compared": 10932480,
+        "differing_pixels": 26,
+        "max_channel_delta": 2,
+        "allowed_differing_pixels": 10932,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "metrics.json",
+        "within_tolerance": true,
+        "numeric_identical": true,
+        "numeric_diffs": 0,
+        "max_numeric_delta": 0.0,
+        "details": [],
+        "kind": "metrics"
+      },
+      {
+        "file": "sheets/beach-waves.png",
+        "within_tolerance": true,
+        "pixels_compared": 2073600,
+        "differing_pixels": 12,
+        "max_channel_delta": 7,
+        "allowed_differing_pixels": 2073,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "sheets/bob.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/braid.png",
+        "within_tolerance": true,
+        "pixels_compared": 2073600,
+        "differing_pixels": 1,
+        "max_channel_delta": 2,
+        "allowed_differing_pixels": 2073,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "sheets/braided-crown.png",
+        "within_tolerance": true,
+        "pixels_compared": 2073600,
+        "differing_pixels": 4,
+        "max_channel_delta": 7,
+        "allowed_differing_pixels": 2073,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "sheets/coily-afro.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/copper-red.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/curly.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/half-up.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/high-ponytail.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/jet-black.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/lob.png",
+        "within_tolerance": true,
+        "pixels_compared": 2073600,
+        "differing_pixels": 4,
+        "max_channel_delta": 2,
+        "allowed_differing_pixels": 2073,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "sheets/low-bun.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/pixie.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/platinum-blonde.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/side-swept-bangs.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/silver-gray.png",
+        "within_tolerance": true,
+        "pixels_compared": 2073600,
+        "differing_pixels": 15,
+        "max_channel_delta": 7,
+        "allowed_differing_pixels": 2073,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "sheets/sleek-long.png",
+        "status": "byte_identical"
+      },
+      {
+        "file": "sheets/soft-waves.png",
+        "within_tolerance": true,
+        "pixels_compared": 2073600,
+        "differing_pixels": 10,
+        "max_channel_delta": 6,
+        "allowed_differing_pixels": 2073,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "sheets/twin-tails.png",
+        "within_tolerance": true,
+        "pixels_compared": 2073600,
+        "differing_pixels": 1,
+        "max_channel_delta": 1,
+        "allowed_differing_pixels": 2073,
+        "status": "within_gpu_pixel_tolerance"
+      },
+      {
+        "file": "thumbnails.json",
+        "status": "byte_identical"
+      }
+    ],
+    "mismatches": []
+  }
+}

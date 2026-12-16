@@ -1,0 +1,1054 @@
+//! Procedural hairstyle generator, parameter, preset and admission tests.
+//!
+//! Heavy full-preset sweeps and `FemaleDemo` rebuilds are behind the
+//! `slow-tests` feature, matching the existing groom/face reload tests. A
+//! fast representative subset runs in the default test profile.
+use super::*;
+use crate::hair_generator::render_follower_offsets;
+use crate::hair_parameters::{
+    FOLLOWERS_PER_GUIDE, HairParameters, Hairstyle, MAX_GUIDE_COUNT, MIN_GUIDE_COUNT,
+};
+use glam::Mat4;
+use std::path::PathBuf;
+
+fn body() -> voxy_render::ObjAsset {
+    voxy_render::ObjAsset::parse(
+        include_str!("../../../assets/characters/blender-female/body.obj"),
+        voxy_render::ObjLimits::default(),
+    )
+    .unwrap()
+}
+
+fn prepared_body() -> voxy_render::ObjAsset {
+    voxy_render::ObjAsset::parse(
+        include_str!(
+            "../../../assets/characters/blender-female/prepared/body-forehead-refined.obj"
+        ),
+        voxy_render::ObjLimits::default(),
+    )
+    .unwrap()
+}
+
+fn preset_dir() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/characters/hair-presets")
+}
+
+fn preset_files() -> Vec<PathBuf> {
+    let mut files: Vec<_> = std::fs::read_dir(preset_dir())
+        .expect("hair presets directory")
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|extension| extension == "json")
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+fn custom(patch: serde_json::Value) -> HairParameters {
+    HairParameters::default().patched(&patch).unwrap()
+}
+
+fn build(body: &voxy_render::ObjAsset, parameters: &HairParameters) -> FemaleHair {
+    FemaleHair::new_parameterized_with_groom_and_hair_parameters(
+        body.mesh.vertices(),
+        body.mesh.indices(),
+        Default::default(),
+        false,
+        parameters.clone(),
+    )
+    .unwrap_or_else(|error| panic!("groom build failed: {error}"))
+}
+
+fn free_patch(style: &str, length: f32) -> serde_json::Value {
+    serde_json::json!({
+        "style": style,
+        "length_m": length,
+        "density": 0.38,
+        "fringe_length_m": 0.0,
+        "layering": 0.0,
+        "volume_lift": 0.0,
+        "wave_amplitude_m": 0.0,
+        "wave_frequency": 0.0,
+        "curl_tightness": 0.0,
+        "tie_style": "none",
+        "frizz": 0.0,
+        "flyaways": 0.0,
+        "clump_strength": 0.0,
+    })
+}
+
+fn guide_arc(rod: &HairRod) -> f64 {
+    rod.rest_positions()
+        .windows(2)
+        .map(|pair| {
+            let d: [f64; 3] = std::array::from_fn(|a| pair[1][a] - pair[0][a]);
+            (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+        })
+        .sum()
+}
+
+/// Mean turning per metre between consecutive rest segments: a local curvature
+/// signature that is insensitive to the overall head-route shape.
+fn turning_per_metre(rod: &HairRod) -> f64 {
+    let points = rod.rest_positions();
+    let directions: Vec<[f64; 3]> = points
+        .windows(2)
+        .map(|pair| {
+            let d: [f64; 3] = std::array::from_fn(|a| pair[1][a] - pair[0][a]);
+            let length = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-12);
+            d.map(|x| x / length)
+        })
+        .collect();
+    let turning: f64 = directions
+        .windows(2)
+        .map(|pair| {
+            let dot: f64 = (0..3).map(|a| pair[0][a] * pair[1][a]).sum();
+            dot.clamp(-1.0, 1.0).acos()
+        })
+        .sum();
+    turning / guide_arc(rod).max(1e-9)
+}
+
+fn mean_turning(hair: &FemaleHair) -> f64 {
+    let sum: f64 = hair.system.rods().iter().map(turning_per_metre).sum();
+    sum / hair.system.rods().len() as f64
+}
+
+fn mean_arc(hair: &FemaleHair) -> f64 {
+    let sum: f64 = hair.system.rods().iter().map(guide_arc).sum();
+    sum / hair.system.rods().len() as f64
+}
+
+fn arc_std(hair: &FemaleHair) -> f64 {
+    let mean = mean_arc(hair);
+    let variance: f64 = hair
+        .system
+        .rods()
+        .iter()
+        .map(|rod| (guide_arc(rod) - mean).powi(2))
+        .sum::<f64>()
+        / hair.system.rods().len() as f64;
+    variance.sqrt()
+}
+
+fn offset_rms(offsets: &[Vec<Vec3>]) -> f64 {
+    let mut sum = 0.0f64;
+    let mut count = 0usize;
+    for guide in offsets {
+        for offset in guide {
+            sum += f64::from(offset.length_squared());
+            count += 1;
+        }
+    }
+    (sum / count as f64).sqrt()
+}
+
+fn offset_max(offsets: &[Vec<Vec3>]) -> f64 {
+    offsets
+        .iter()
+        .flatten()
+        .map(|offset| f64::from(offset.length()))
+        .fold(0.0, f64::max)
+}
+
+/// Mean nearest-neighbour distance among the 60 followers of one node. Lower
+/// values mean tighter clumping; sampled every few nodes for speed.
+fn follower_nearest_neighbour_mean(offsets: &[Vec<Vec3>]) -> f64 {
+    let mut total = 0.0f64;
+    let mut samples = 0usize;
+    for guide in offsets.iter().step_by(3) {
+        let points = &guide[..];
+        for node in (0..points.len() / FOLLOWERS_PER_GUIDE).step_by(5) {
+            let slice = &points[node * FOLLOWERS_PER_GUIDE..(node + 1) * FOLLOWERS_PER_GUIDE];
+            for (fibre, a) in slice.iter().enumerate() {
+                let nearest = slice
+                    .iter()
+                    .enumerate()
+                    .filter(|(other, _)| *other != fibre)
+                    .map(|(_, b)| f64::from(a.distance(*b)))
+                    .fold(f64::INFINITY, f64::min);
+                if nearest.is_finite() {
+                    total += nearest * nearest;
+                    samples += 1;
+                }
+            }
+        }
+    }
+    (total / samples.max(1) as f64).sqrt()
+}
+
+fn assert_groom_invariants(hair: &FemaleHair, parameters: &HairParameters, label: &str) {
+    let rods = hair.system.rods();
+    assert!(
+        (MIN_GUIDE_COUNT..=MAX_GUIDE_COUNT).contains(&rods.len()),
+        "{label}: guide count {} outside bounds",
+        rods.len()
+    );
+    assert_eq!(hair.roots.len(), rods.len(), "{label}: root count");
+    assert_eq!(hair.targets.len(), rods.len(), "{label}: target count");
+    assert_eq!(
+        hair.root_bindings.len(),
+        rods.len(),
+        "{label}: binding count"
+    );
+    assert_eq!(
+        hair.render_offsets.len(),
+        rods.len(),
+        "{label}: offset count"
+    );
+    for (guide, rod) in rods.iter().enumerate() {
+        assert_eq!(rod.positions().len(), 21, "{label}: guide node count");
+        assert_eq!(
+            hair.render_offsets[guide].len(),
+            21 * FOLLOWERS_PER_GUIDE,
+            "{label}: follower count"
+        );
+        assert!(
+            rod.positions()
+                .iter()
+                .flatten()
+                .all(|value| value.is_finite()),
+            "{label}: nonfinite guide position"
+        );
+        assert!(
+            rod.rest_positions()
+                .iter()
+                .flatten()
+                .all(|value| value.is_finite()),
+            "{label}: nonfinite rest position"
+        );
+        let root = Vec3::from_array(rod.positions()[0].map(|x| x as f32));
+        assert!(
+            root.distance(hair.targets[guide]) < 1e-5,
+            "{label}: guide {guide} root left its scalp target"
+        );
+        let stretch = rod.max_relative_stretch();
+        assert!(stretch < 0.05, "{label}: guide {guide} strain {stretch:.4}");
+        // Authored rest curves and their segments must clear the closed body.
+        for (index, point) in rod.rest_positions().iter().enumerate().skip(1) {
+            let (signed, _) = hair.collider.signed_distance_closed(*point).unwrap();
+            assert!(
+                signed >= 0.001 - 1e-6,
+                "{label}: guide {guide} node {index} rest clearance {signed:.6}"
+            );
+        }
+        for (segment, pair) in rod.rest_positions().windows(2).enumerate() {
+            let start = if segment == 0 {
+                std::array::from_fn(|k| 0.85 * pair[0][k] + 0.15 * pair[1][k])
+            } else {
+                pair[0]
+            };
+            assert!(
+                hair.collider
+                    .first_segment_hit(start, pair[1])
+                    .unwrap()
+                    .is_none(),
+                "{label}: guide {guide} rest segment {segment} traverses the body"
+            );
+        }
+        for offset in &hair.render_offsets[guide] {
+            assert!(offset.is_finite(), "{label}: nonfinite follower offset");
+        }
+    }
+    hair.verify(Mat4::IDENTITY)
+        .unwrap_or_else(|error| panic!("{label}: verify failed: {error}"));
+    assert_eq!(hair.hair_parameters(), parameters);
+}
+
+/// Back-view coverage over the torso band (`y 0.30..0.64`, behind the back
+/// `z < -0.018`): fraction of 16 x-bins occupied and count of guides reaching
+/// the centre strip (`|x| < 0.015`). A centre-back gap shows up as low coverage
+/// and zero centre guides.
+fn back_band_coverage(hair: &FemaleHair) -> (f64, usize, usize) {
+    const BINS: usize = 16;
+    const X_MIN: f32 = -0.085;
+    const X_MAX: f32 = 0.085;
+    let mut bins = [0usize; BINS];
+    let mut centre_guides = 0usize;
+    for rod in hair.system.rods() {
+        let mut reaches_centre = false;
+        for point in rod.rest_positions() {
+            let p = Vec3::from_array(point.map(|x| x as f32));
+            if !(0.30..=0.64).contains(&p.y) || p.z >= -0.018 {
+                continue;
+            }
+            if p.x.abs() < 0.015 {
+                reaches_centre = true;
+            }
+            if (X_MIN..=X_MAX).contains(&p.x) {
+                let bin = (((p.x - X_MIN) / (X_MAX - X_MIN)) * BINS as f32).floor() as usize;
+                bins[bin.min(BINS - 1)] += 1;
+            }
+        }
+        if reaches_centre {
+            centre_guides += 1;
+        }
+    }
+    let occupied = bins.iter().filter(|count| **count > 0).count();
+    let centre_bins = bins[6..10].iter().filter(|count| **count > 0).count();
+    (occupied as f64 / BINS as f64, centre_guides, centre_bins)
+}
+
+#[test]
+fn preset_assets_are_complete_validated_and_distinct() {
+    let schema = HairParameters::schema();
+    let keys: Vec<String> = schema
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["key"].as_str().unwrap().to_owned())
+        .collect();
+    for entry in schema.as_array().unwrap() {
+        assert!(entry["group"].is_string(), "missing group: {entry}");
+        assert!(entry["label"].is_string(), "missing label: {entry}");
+        assert!(!entry["default"].is_null(), "missing default: {entry}");
+        if entry["kind"] == "enum" {
+            assert!(entry["options"].as_array().is_some_and(|o| !o.is_empty()));
+        } else {
+            assert!(entry["min"].is_number() && entry["max"].is_number());
+            assert!(entry["step"].is_number());
+            assert!(entry["unit"].is_string());
+        }
+    }
+    let files = preset_files();
+    assert!(
+        files.len() >= 10,
+        "expected at least 10 presets, got {}",
+        files.len()
+    );
+    let mut styles: std::collections::BTreeSet<&'static str> = std::collections::BTreeSet::new();
+    let mut pigment_variants = 0usize;
+    for path in &files {
+        let text = std::fs::read_to_string(path).unwrap();
+        let raw: serde_json::Value = serde_json::from_str(&text).unwrap();
+        let object = raw.as_object().expect("preset must be a JSON object");
+        assert_eq!(
+            object
+                .keys()
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>(),
+            keys.iter()
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>(),
+            "{}: preset must contain every schema key exactly once",
+            path.display()
+        );
+        let parameters = HairParameters::from_json(&text)
+            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        parameters.validate().unwrap();
+        assert_eq!(
+            parameters.to_json(),
+            raw,
+            "{}: to_json must round-trip cleanly",
+            path.display()
+        );
+        if parameters.geometry_is_default() {
+            pigment_variants += 1;
+            assert!(
+                !parameters.pigment_is_default(),
+                "{} is a no-op preset",
+                path.display()
+            );
+        } else {
+            styles.insert(parameters.style.as_str());
+        }
+    }
+    for style in [
+        Hairstyle::SleekLong,
+        Hairstyle::SoftWaves,
+        Hairstyle::BeachWaves,
+        Hairstyle::Bob,
+        Hairstyle::Lob,
+        Hairstyle::Pixie,
+        Hairstyle::Curly,
+        Hairstyle::Afro,
+        Hairstyle::SideSweptBangs,
+        Hairstyle::HighPonytail,
+        Hairstyle::LowBun,
+        Hairstyle::HalfUp,
+        Hairstyle::TwinTails,
+        Hairstyle::Braid,
+        Hairstyle::BraidedCrown,
+    ] {
+        assert!(
+            styles.contains(style.as_str()),
+            "missing preset style {}",
+            style.as_str()
+        );
+    }
+    assert!(pigment_variants >= 3, "expected pigment variants");
+    assert!(files.len() > styles.len());
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn default_parameters_are_bit_identical_to_canonical_groom() {
+    let body = body();
+    let canonical = FemaleHair::new(body.mesh.vertices(), body.mesh.indices()).unwrap();
+    let default = HairParameters::default();
+    let parameterized = build(&body, &default);
+    assert!(default.geometry_is_default());
+    assert_eq!(
+        canonical.system.rods().len(),
+        462,
+        "plain body.obj canonical scalp cell count changed"
+    );
+    assert_eq!(
+        serde_json::to_vec(&canonical.checkpoint()).unwrap(),
+        serde_json::to_vec(&parameterized.checkpoint()).unwrap(),
+        "default parameters changed the canonical guide/solver state"
+    );
+    assert_eq!(canonical.targets, parameterized.targets);
+    assert_eq!(canonical.root_bindings, parameterized.root_bindings);
+    assert_eq!(
+        format!("{:?}", canonical.render_offsets),
+        format!("{:?}", parameterized.render_offsets)
+    );
+    assert_eq!(canonical.render_indices, parameterized.render_indices);
+    let (mut cv, mut ci) = (Vec::new(), Vec::new());
+    canonical.append(&mut cv, &mut ci);
+    let (mut pv, mut pi) = (Vec::new(), Vec::new());
+    parameterized.append(&mut pv, &mut pi);
+    assert_eq!(ci, pi, "default render topology changed");
+    assert_eq!(cv.len(), pv.len());
+    for (a, b) in cv.iter().zip(&pv) {
+        assert_eq!(a.position, b.position, "default hair vertex moved");
+        assert_eq!(a.uv, b.uv, "default hair uv changed");
+        assert_eq!(a.color, b.color, "default hair colour changed");
+        assert_eq!(a.uv, [-7.0, a.uv[1]]);
+        assert_eq!(a.color[3], 1.0, "default alpha must be 1.0");
+    }
+    // Empty JSON patch and a full default map both equal the default model.
+    assert_eq!(HairParameters::from_json("{}").unwrap(), default);
+    assert_eq!(
+        HairParameters::from_json(&default.to_json().to_string()).unwrap(),
+        default
+    );
+    // Pigment-only changes keep canonical guides and topology, change colour.
+    let copper = HairParameters::from_file(preset_dir().join("copper-red.json")).unwrap();
+    assert!(copper.geometry_is_default());
+    assert!(!copper.pigment_is_default());
+    let copper_hair = build(&body, &copper);
+    assert_eq!(
+        serde_json::to_vec(&canonical.checkpoint()).unwrap(),
+        serde_json::to_vec(&copper_hair.checkpoint()).unwrap(),
+        "pigment-only preset changed the canonical guides"
+    );
+    assert_eq!(canonical.render_indices, copper_hair.render_indices);
+    let (mut xv, mut xi) = (Vec::new(), Vec::new());
+    copper_hair.append(&mut xv, &mut xi);
+    assert_eq!(xi, ci);
+    let mut changed = 0usize;
+    for (a, b) in cv.iter().zip(&xv) {
+        assert_eq!(a.position, b.position, "pigment-only preset moved hair");
+        assert_eq!(a.uv, b.uv);
+        if a.color != b.color {
+            changed += 1;
+        }
+        assert_eq!(b.uv[0], -7.0);
+        assert_eq!(b.color[3], 1.0);
+        assert!(
+            b.color
+                .iter()
+                .all(|value| value.is_finite() && *value >= 0.0)
+        );
+    }
+    assert!(
+        changed > cv.len() / 2,
+        "pigment preset did not recolour the hair"
+    );
+
+    // Semantically inert tie controls on the default (untied) style must stay
+    // on the canonical fast path bit-for-bit.
+    let noop_tie = custom(serde_json::json!({
+        "tie_style": "none",
+        "tie_height": 0.8,
+        "tie_tightness": 0.2,
+        "tie_hold": 0.5,
+    }));
+    assert!(noop_tie.geometry_is_default());
+    assert_eq!(
+        noop_tie.resolved_tie(),
+        crate::hair_parameters::TieStyle::None
+    );
+    let noop_hair = build(&body, &noop_tie);
+    assert_eq!(
+        serde_json::to_vec(&canonical.checkpoint()).unwrap(),
+        serde_json::to_vec(&noop_hair.checkpoint()).unwrap(),
+        "no-op tie controls abandoned the canonical groom"
+    );
+    let (mut nv, mut ni) = (Vec::new(), Vec::new());
+    noop_hair.append(&mut nv, &mut ni);
+    assert_eq!(ni, ci);
+    assert!(
+        cv.iter()
+            .zip(&nv)
+            .all(|(a, b)| a.position == b.position && a.color == b.color && a.uv == b.uv),
+        "no-op tie controls changed canonical hair vertices"
+    );
+
+    // Material-only `strand_thickness_mm` keeps canonical rest curves, roots and
+    // topology while scaling physical radius/mass/contact and render radius.
+    let thick_params = custom(serde_json::json!({"strand_thickness_mm": 0.16}));
+    assert!(thick_params.geometry_is_default());
+    let thick_hair = build(&body, &thick_params);
+    assert_eq!(
+        thick_hair.system.rods().len(),
+        canonical.system.rods().len()
+    );
+    assert_eq!(thick_hair.targets, canonical.targets);
+    assert_eq!(thick_hair.root_bindings, canonical.root_bindings);
+    assert_eq!(thick_hair.render_indices, canonical.render_indices);
+    for (base, thick) in canonical.system.rods().iter().zip(thick_hair.system.rods()) {
+        assert_eq!(
+            base.rest_positions(),
+            thick.rest_positions(),
+            "thickness-only change altered canonical rest geometry"
+        );
+        let ratio = thick.mass() / base.mass();
+        assert!(
+            (ratio - 4.0).abs() < 1e-6,
+            "thickness 2x must scale rod mass 4x: {ratio}"
+        );
+    }
+    assert!(
+        (thick_hair.system.contact_radius - 80e-6).abs() < 1e-9,
+        "contact radius not scaled: {}",
+        thick_hair.system.contact_radius
+    );
+    assert!(
+        ((thick_hair.system.contact_radius / canonical.system.contact_radius) - 2.0).abs() < 1e-6
+    );
+    assert!(
+        (thick_hair.hair_surface_material().strand_radius_m - 80e-6).abs() < 1e-9,
+        "render radius not scaled: {}",
+        thick_hair.hair_surface_material().strand_radius_m
+    );
+    assert!((crate::hair_parameters::render_fibre_radius(&thick_params) - 0.00060).abs() < 1e-9);
+    assert_groom_invariants(&thick_hair, &thick_params, "thick-canonical");
+}
+
+#[test]
+fn back_centre_is_covered_without_gap() {
+    let body = body();
+    let long = build(
+        &body,
+        &custom(serde_json::json!({
+            "style": "straight", "length_m": 0.55, "density": 0.55,
+            "fringe_length_m": 0.0, "layering": 0.2,
+        })),
+    );
+    let (coverage, centre_guides, centre_bins) = back_band_coverage(&long);
+    eprintln!(
+        "BACK COVERAGE straight-long: coverage={coverage:.3} centre_guides={centre_guides} centre_bins={centre_bins}"
+    );
+    assert!(
+        coverage >= 0.85,
+        "back-centre gap: only {coverage:.2} of back x-bins occupied"
+    );
+    assert!(
+        centre_guides >= 8,
+        "centre-back strip has {centre_guides} guides"
+    );
+    assert_eq!(centre_bins, 4, "centre back bins not all occupied");
+
+    for name in ["bob", "curly"] {
+        let parameters =
+            HairParameters::from_file(preset_dir().join(format!("{name}.json"))).unwrap();
+        let hair = build(&body, &parameters);
+        let (coverage, centre_guides, centre_bins) = back_band_coverage(&hair);
+        eprintln!(
+            "BACK COVERAGE {name}: coverage={coverage:.3} centre_guides={centre_guides} centre_bins={centre_bins}"
+        );
+        assert!(coverage >= 0.85, "{name}: back-centre gap ({coverage:.2})");
+        assert!(
+            centre_guides >= 4,
+            "{name}: only {centre_guides} centre-back guides"
+        );
+        assert_eq!(centre_bins, 4, "{name}: centre back bins not all occupied");
+    }
+}
+
+#[test]
+fn representative_presets_build_admit_and_stay_bounded() {
+    let body = body();
+    for name in ["bob", "high-ponytail", "braided-crown"] {
+        let parameters =
+            HairParameters::from_file(preset_dir().join(format!("{name}.json"))).unwrap();
+        let hair = build(&body, &parameters);
+        assert_groom_invariants(&hair, &parameters, name);
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        hair.append(&mut vertices, &mut indices);
+        assert_eq!(
+            vertices.len(),
+            hair.system.rods().len() * 21 * FOLLOWERS_PER_GUIDE * 4
+        );
+        assert_eq!(
+            indices.len(),
+            hair.system.rods().len() * 20 * FOLLOWERS_PER_GUIDE * 4 * 6
+        );
+        assert!(vertices.iter().all(|v| {
+            v.position.iter().all(|x| x.is_finite())
+                && v.color.iter().all(|x| x.is_finite())
+                && v.uv[0] == -7.0
+                && (0.0..=1.0).contains(&v.uv[1])
+                && v.color[3] == 1.0
+        }));
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn style_signatures_are_measurable() {
+    let body = body();
+    let straight_short = build(&body, &custom(free_patch("straight", 0.20)));
+    let straight_long = build(&body, &custom(free_patch("straight", 0.55)));
+    assert_groom_invariants(
+        &straight_short,
+        &custom(free_patch("straight", 0.20)),
+        "short",
+    );
+    let short_arc = mean_arc(&straight_short);
+    let long_arc = mean_arc(&straight_long);
+    assert!(
+        long_arc > short_arc * 2.0 && long_arc > 0.45 && short_arc < 0.25,
+        "length signature: short={short_arc:.3} long={long_arc:.3}"
+    );
+
+    // Layering: zero layering gives uniform arc lengths; full layering varies them.
+    let blunt = build(
+        &body,
+        &custom(serde_json::json!({
+            "style": "straight", "length_m": 0.40, "density": 0.38,
+            "fringe_length_m": 0.0, "layering": 0.0, "volume_lift": 0.0,
+        })),
+    );
+    let layered = build(
+        &body,
+        &custom(serde_json::json!({
+            "style": "straight", "length_m": 0.40, "density": 0.38,
+            "fringe_length_m": 0.0, "layering": 1.0, "volume_lift": 0.0,
+        })),
+    );
+    assert!(
+        arc_std(&blunt) < 0.006,
+        "blunt cut should have near-uniform lengths: {}",
+        arc_std(&blunt)
+    );
+    assert!(
+        arc_std(&layered) > 0.02 && arc_std(&layered) > arc_std(&blunt) * 5.0,
+        "layering signature: blunt={:.5} layered={:.5}",
+        arc_std(&blunt),
+        arc_std(&layered)
+    );
+
+    // Wave and curl add local turning at similar overall length.
+    let straight_base = mean_turning(&straight_long);
+    let wavy = build(
+        &body,
+        &custom(serde_json::json!({
+            "style": "straight", "length_m": 0.45, "density": 0.38,
+            "fringe_length_m": 0.0, "layering": 0.0, "volume_lift": 0.0,
+            "wave_amplitude_m": 0.015, "wave_frequency": 18.0,
+        })),
+    );
+    let wavy_turn = mean_turning(&wavy);
+    assert!(
+        wavy_turn > straight_base * 1.4,
+        "wave signature: straight={straight_base:.2} wavy={wavy_turn:.2} rad/m"
+    );
+    let curly = build(
+        &body,
+        &custom(serde_json::json!({
+            "style": "curly", "length_m": 0.34, "density": 0.38,
+            "fringe_length_m": 0.0, "layering": 0.0, "volume_lift": 0.0,
+        })),
+    );
+    let curly_turn = mean_turning(&curly);
+    assert!(
+        curly_turn > straight_base * 2.0,
+        "curl signature: straight={straight_base:.2} curly={curly_turn:.2} rad/m"
+    );
+    let coily = build(
+        &body,
+        &custom(serde_json::json!({
+            "style": "coily", "length_m": 0.22, "density": 0.38,
+            "fringe_length_m": 0.0, "layering": 0.0, "volume_lift": 0.0,
+            "curl_radius_m": 0.008,
+        })),
+    );
+    let coily_turn = mean_turning(&coily);
+    assert!(
+        coily_turn > curly_turn * 1.05,
+        "coil signature: curly={curly_turn:.2} coily={coily_turn:.2} rad/m"
+    );
+
+    // Fringe: roots in the front zone get short bangs; disabling the fringe makes
+    // every guide follow the full requested length.
+    let with_fringe = build(
+        &body,
+        &custom(serde_json::json!({
+            "style": "straight", "length_m": 0.45, "density": 0.38,
+            "fringe_length_m": 0.09, "fringe_width_m": 0.08,
+            "layering": 0.0, "volume_lift": 0.0,
+        })),
+    );
+    let short_bangs = with_fringe
+        .system
+        .rods()
+        .iter()
+        .enumerate()
+        .filter(|(_, rod)| guide_arc(rod) < 0.12)
+        .count();
+    let plain_short = straight_long
+        .system
+        .rods()
+        .iter()
+        .filter(|rod| guide_arc(rod) < 0.12)
+        .count();
+    assert!(
+        short_bangs > 10,
+        "fringe signature: {short_bangs} short bangs"
+    );
+    assert_eq!(plain_short, 0);
+    for (guide, rod) in with_fringe.system.rods().iter().enumerate() {
+        if guide_arc(rod) < 0.12 {
+            let root = with_fringe.roots[guide];
+            assert!(
+                root.z > 0.02 && root.x.abs() < 0.09,
+                "bang root outside fringe zone"
+            );
+        }
+    }
+
+    // Density changes the bounded guide count.
+    let dense = build(
+        &body,
+        &custom(serde_json::json!({
+            "style": "straight", "length_m": 0.25, "density": 1.0, "fringe_length_m": 0.0,
+        })),
+    );
+    assert!(
+        dense.system.rods().len() > straight_long.system.rods().len() * 2,
+        "density signature: {} vs {}",
+        dense.system.rods().len(),
+        straight_long.system.rods().len()
+    );
+
+    // Follower signatures: clumping lowers nearest-neighbour distance, frizz
+    // raises RMS spread and flyaways raise the maximum outlier offset.
+    let base_params = custom(free_patch("straight", 0.55));
+    let base_offsets = render_follower_offsets(
+        straight_long.system.rods(),
+        &straight_long.collider,
+        &base_params,
+    )
+    .unwrap();
+    let clumped_params = custom(serde_json::json!({
+        "style": "straight", "length_m": 0.55, "density": 0.38,
+        "fringe_length_m": 0.0, "layering": 0.0, "volume_lift": 0.0,
+        "clump_strength": 1.0, "clump_size": 0.2,
+    }));
+    let clumped_offsets = render_follower_offsets(
+        straight_long.system.rods(),
+        &straight_long.collider,
+        &clumped_params,
+    )
+    .unwrap();
+    let base_nn = follower_nearest_neighbour_mean(&base_offsets);
+    let clumped_nn = follower_nearest_neighbour_mean(&clumped_offsets);
+    assert!(
+        clumped_nn < base_nn * 0.85,
+        "clump signature: base_nn={base_nn:.5} clumped_nn={clumped_nn:.5}"
+    );
+    let frizz_params = custom(serde_json::json!({
+        "style": "straight", "length_m": 0.55, "density": 0.38,
+        "fringe_length_m": 0.0, "layering": 0.0, "volume_lift": 0.0,
+        "frizz": 1.0,
+    }));
+    let frizz_offsets = render_follower_offsets(
+        straight_long.system.rods(),
+        &straight_long.collider,
+        &frizz_params,
+    )
+    .unwrap();
+    assert!(
+        offset_rms(&frizz_offsets) > offset_rms(&base_offsets) * 1.15,
+        "frizz signature: base={:.5} frizz={:.5}",
+        offset_rms(&base_offsets),
+        offset_rms(&frizz_offsets)
+    );
+    let flyaway_params = custom(serde_json::json!({
+        "style": "straight", "length_m": 0.55, "density": 0.38,
+        "fringe_length_m": 0.0, "layering": 0.0, "volume_lift": 0.0,
+        "flyaways": 1.0,
+    }));
+    let flyaway_offsets = render_follower_offsets(
+        straight_long.system.rods(),
+        &straight_long.collider,
+        &flyaway_params,
+    )
+    .unwrap();
+    assert!(
+        offset_max(&flyaway_offsets) > offset_max(&base_offsets) * 1.5,
+        "flyaway signature: base={:.5} flyaway={:.5}",
+        offset_max(&base_offsets),
+        offset_max(&flyaway_offsets)
+    );
+    for (label, offsets) in [
+        ("base", &base_offsets),
+        ("clumped", &clumped_offsets),
+        ("frizz", &frizz_offsets),
+        ("flyaway", &flyaway_offsets),
+    ] {
+        assert!(
+            offsets.iter().flatten().all(|offset| offset.is_finite()),
+            "{label}: nonfinite follower"
+        );
+    }
+}
+
+#[test]
+fn generation_is_deterministic() {
+    let body = body();
+    let parameters = custom(serde_json::json!({
+        "style": "curly", "length_m": 0.34, "density": 0.5,
+        "fringe_length_m": 0.0, "frizz": 0.35, "flyaways": 0.3,
+        "clump_strength": 0.6, "clump_size": 0.3,
+    }));
+    let first = build(&body, &parameters);
+    let second = build(&body, &parameters);
+    assert_eq!(
+        serde_json::to_vec(&first.checkpoint()).unwrap(),
+        serde_json::to_vec(&second.checkpoint()).unwrap(),
+        "same parameters produced different solver state"
+    );
+    assert_eq!(first.targets, second.targets);
+    assert_eq!(first.root_bindings, second.root_bindings);
+    assert_eq!(
+        format!("{:?}", first.render_offsets),
+        format!("{:?}", second.render_offsets)
+    );
+    assert_eq!(first.render_indices, second.render_indices);
+    let (mut av, mut ai) = (Vec::new(), Vec::new());
+    first.append(&mut av, &mut ai);
+    let (mut bv, mut bi) = (Vec::new(), Vec::new());
+    second.append(&mut bv, &mut bi);
+    assert_eq!(ai, bi);
+    for (a, b) in av.iter().zip(&bv) {
+        assert_eq!(a.position, b.position);
+        assert_eq!(a.color, b.color);
+    }
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn free_and_tied_styles_settle_without_instability() {
+    let body = body();
+    let vertices = body.mesh.vertices();
+    // Free wavy style: tips move under gravity/air but stay admitted.
+    let wave_params = custom(serde_json::json!({
+        "style": "soft-waves", "length_m": 0.42, "density": 0.42,
+        "fringe_length_m": 0.0, "frizz": 0.1, "flyaways": 0.1,
+    }));
+    let mut wave = build(&body, &wave_params);
+    let rest: Vec<Vec<[f64; 3]>> = wave
+        .system
+        .rods()
+        .iter()
+        .map(|rod| rod.rest_positions().to_vec())
+        .collect();
+    for tick in 1..=3 {
+        wave.advance(
+            1.0 / 120.0,
+            f64::from(tick) / 120.0,
+            Mat4::IDENTITY,
+            vertices,
+        )
+        .unwrap_or_else(|error| panic!("free style tick {tick} rejected: {error}"));
+        wave.verify(Mat4::IDENTITY).unwrap();
+        for rod in wave.system.rods() {
+            assert!(rod.max_relative_stretch() < 0.05);
+        }
+    }
+    let movement = wave
+        .system
+        .rods()
+        .iter()
+        .zip(&rest)
+        .flat_map(|(rod, rest)| {
+            rod.positions()
+                .iter()
+                .zip(rest)
+                .map(|(now, rest)| {
+                    let d: [f64; 3] = std::array::from_fn(|a| now[a] - rest[a]);
+                    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+                })
+                .collect::<Vec<_>>()
+        })
+        .fold(0.0f64, f64::max);
+    assert!(
+        movement > 0.001 && movement < 0.30,
+        "free style movement out of range: {movement:.4} m"
+    );
+
+    // Tied high ponytail: held-groom material keeps the gathered shape bounded.
+    let tie_params = custom(serde_json::json!({
+        "style": "high-ponytail", "length_m": 0.45, "density": 0.45,
+        "fringe_length_m": 0.0, "tie_hold": 0.95,
+    }));
+    assert!(tie_params.uses_hold());
+    let material = crate::hair_generator::guide_material(&tie_params);
+    assert!(material.young_modulus > 5.0 * HairMaterial::default().young_modulus);
+    let mut tied = build(&body, &tie_params);
+    assert_groom_invariants(&tied, &tie_params, "tied-settle");
+    let tied_rest: Vec<Vec<[f64; 3]>> = tied
+        .system
+        .rods()
+        .iter()
+        .map(|rod| rod.rest_positions().to_vec())
+        .collect();
+    for tick in 1..=3 {
+        tied.advance(
+            1.0 / 120.0,
+            f64::from(tick) / 120.0,
+            Mat4::IDENTITY,
+            vertices,
+        )
+        .unwrap_or_else(|error| panic!("tied style tick {tick} rejected: {error}"));
+        tied.verify(Mat4::IDENTITY).unwrap();
+        for rod in tied.system.rods() {
+            assert!(rod.max_relative_stretch() < 0.05);
+        }
+    }
+    let tied_move = tied
+        .system
+        .rods()
+        .iter()
+        .zip(&tied_rest)
+        .flat_map(|(rod, rest)| {
+            rod.positions()
+                .iter()
+                .zip(rest)
+                .map(|(now, rest)| {
+                    let d: [f64; 3] = std::array::from_fn(|a| now[a] - rest[a]);
+                    (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+                })
+                .collect::<Vec<_>>()
+        })
+        .fold(0.0f64, f64::max);
+    assert!(
+        tied_move < 0.25,
+        "held groom lost its authored shape: {tied_move:.4} m"
+    );
+}
+
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
+fn every_preset_admits_without_penetration_and_stays_bounded() {
+    let body = body();
+    let mut count = 0usize;
+    for path in preset_files() {
+        let name = path.file_stem().unwrap().to_string_lossy().to_string();
+        let parameters = HairParameters::from_file(&path).unwrap();
+        let hair = build(&body, &parameters);
+        assert_groom_invariants(&hair, &parameters, &name);
+        let free_long = parameters.resolved_tie() == crate::hair_parameters::TieStyle::None
+            && matches!(
+                parameters.style,
+                Hairstyle::SleekLong
+                    | Hairstyle::SoftWaves
+                    | Hairstyle::BeachWaves
+                    | Hairstyle::Bob
+                    | Hairstyle::Lob
+                    | Hairstyle::SideSweptBangs
+                    | Hairstyle::HalfUp
+                    | Hairstyle::Curly
+            );
+        if free_long {
+            let (coverage, centre_guides, centre_bins) = back_band_coverage(&hair);
+            assert!(
+                coverage >= 0.85,
+                "{name}: back-centre gap, coverage {coverage:.2}"
+            );
+            assert!(
+                centre_guides >= 4 && centre_bins == 4,
+                "{name}: centre-back not covered (guides={centre_guides}, bins={centre_bins})"
+            );
+        }
+        let expected = parameters.bounded_guide_count();
+        assert!(
+            hair.system.rods().len() <= expected,
+            "{name}: {} guides exceed density target {expected}",
+            hair.system.rods().len()
+        );
+        let mut vertices = Vec::new();
+        let mut indices = Vec::new();
+        hair.append(&mut vertices, &mut indices);
+        assert_eq!(
+            vertices.len(),
+            hair.system.rods().len() * 21 * FOLLOWERS_PER_GUIDE * 4,
+            "{name}: full render topology"
+        );
+        for (index, vertex) in vertices.iter().enumerate() {
+            assert!(
+                vertex.position.iter().all(|x| x.is_finite()),
+                "{name}: nonfinite vertex {index}"
+            );
+            assert_eq!(vertex.uv[0], -7.0, "{name}: hair uv marker");
+            assert!((0.0..=1.0).contains(&vertex.uv[1]), "{name}: uv.y");
+            assert_eq!(vertex.color[3], 1.0, "{name}: alpha contract");
+            assert!(
+                vertex.color[..3].iter().all(|x| x.is_finite() && *x >= 0.0),
+                "{name}: colour"
+            );
+        }
+        count += 1;
+    }
+    assert!(count >= 10);
+    // Prepared-body canonical count is 469; default on the plain asset is the
+    // same canonical cell selection, keeping both assets on the same path.
+    let prepared = prepared_body();
+    let prepared_default =
+        FemaleHair::new(prepared.mesh.vertices(), prepared.mesh.indices()).unwrap();
+    assert_eq!(prepared_default.system.rods().len(), 469);
+    let prepared_parameterized = build(&prepared, &HairParameters::default());
+    assert_eq!(
+        serde_json::to_vec(&prepared_default.checkpoint()).unwrap(),
+        serde_json::to_vec(&prepared_parameterized.checkpoint()).unwrap()
+    );
+}
+
+/// Full preset settle sweep (every preset, 3 ticks) for release/slow verification.
+#[test]
+#[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
+fn every_preset_settles_for_a_few_ticks() {
+    let body = body();
+    let vertices = body.mesh.vertices();
+    for path in preset_files() {
+        let name = path.file_stem().unwrap().to_string_lossy().to_string();
+        let parameters = HairParameters::from_file(&path).unwrap();
+        let mut hair = build(&body, &parameters);
+        for tick in 1..=3 {
+            hair.advance(
+                1.0 / 120.0,
+                f64::from(tick) / 120.0,
+                Mat4::IDENTITY,
+                vertices,
+            )
+            .unwrap_or_else(|error| panic!("{name}: tick {tick} rejected: {error}"));
+            hair.verify(Mat4::IDENTITY)
+                .unwrap_or_else(|error| panic!("{name}: {error}"));
+            for rod in hair.system.rods() {
+                assert!(
+                    rod.max_relative_stretch() < 0.05,
+                    "{name}: strain {} at tick {tick}",
+                    rod.max_relative_stretch()
+                );
+            }
+        }
+    }
+}

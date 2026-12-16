@@ -82,6 +82,9 @@ pub mod film_settings;
 pub mod full_model_worker;
 pub mod gpu_hair_solver;
 pub mod gravity_demo;
+pub mod hair_bsdf;
+pub mod hair_generator;
+pub mod hair_parameters;
 pub mod jump_motion;
 pub mod liquid_demo;
 pub mod medium_optics;
@@ -99,8 +102,20 @@ pub mod wet_fem_preview;
 pub mod xray_demo;
 pub use face_preview::FacePreview;
 
-/// WGSL for the hair material drawn by the shell and the hair examples.
-pub const FEMALE_HAIR_MATERIAL_SHADER: &str = include_str!("female_hair_material.wgsl");
+/// Shared physically based hair-fibre BSDF prepended to both hair materials.
+pub const HAIR_BSDF_SHADER: &str = include_str!("hair_bsdf.wgsl");
+/// WGSL for the geometric-tangent hair material drawn by the shell and examples.
+pub const FEMALE_HAIR_MATERIAL_SHADER: &str = concat!(
+    include_str!("hair_bsdf.wgsl"),
+    "\n",
+    include_str!("female_hair_material.wgsl")
+);
+/// WGSL for the explicit solved-director hair material used with tangent streams.
+pub const FEMALE_HAIR_MATERIAL_TANGENT_SHADER: &str = concat!(
+    include_str!("hair_bsdf.wgsl"),
+    "\n",
+    include_str!("female_hair_material_tangent.wgsl")
+);
 /// WGSL for the tissue surface material used by the tissue snapshots.
 pub const TISSUE_SURFACE_MATERIAL_SHADER: &str = include_str!("tissue_surface_material.wgsl");
 

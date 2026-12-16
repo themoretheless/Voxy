@@ -1,0 +1,17 @@
+    Blocking waiting for file lock on build directory
+   Compiling voxy_demos v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_demos)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 21.69s
+     Running unittests src/lib.rs (target/debug/deps/voxy_demos-8eaf842f7ca89936)
+
+running 7 tests
+test hair_bsdf::tests::melanin_absorption_matches_reference_and_spectral_order ... ok
+test hair_bsdf::tests::glint_dual_scattering_and_fresnel_match_references ... ok
+test hair_bsdf::tests::component_profiles_and_shoulder_are_bounded ... ok
+test hair_bsdf::tests::pigment_inversion_recovers_published_presets ... ok
+test hair_bsdf::tests::longitudinal_and_azimuthal_lobes_match_cpu_references ... ok
+test hair_bsdf::tests::assembled_shading_orders_pigment_geometry_and_exposure ... ok
+hair BSDF WGSL/CPU consistency: 162 outputs, worst relative error 7.12e-4 (hair_shade(vec3<f32>(1,0.2,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),1, 0.42000002) expected 0.4436417 got 0.44435355)
+test hair_bsdf::tests::wgsl_bsdf_matches_cpu_reference_on_gpu ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 426 filtered out; finished in 0.46s
+

@@ -9,8 +9,28 @@ use voxy_render::{GraphicsOptions, SceneCamera, SceneDraw, SceneProjection, Scen
     reason = "predates the function-size ratchet (docs/PLAN.md R1)"
 )]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let arguments: Vec<_> = std::env::args().collect();
+    let option_path = |name: &str| -> Result<Option<&str>, Box<dyn std::error::Error>> {
+        arguments
+            .iter()
+            .position(|a| a == name)
+            .map(|i| {
+                arguments
+                    .get(i + 1)
+                    .map(String::as_str)
+                    .ok_or_else(|| format!("{name} requires a path").into())
+            })
+            .transpose()
+    };
     let mut model = female_demo::FemaleDemo::new()?;
     model.animation_only = true;
+    if let Some(path) = option_path("--hair-preset")? {
+        let parameters = voxy_demos::hair_parameters::HairParameters::from_json(
+            &std::fs::read_to_string(path)?,
+        )?;
+        model.set_hair_parameters(parameters)?;
+    }
+    let output = option_path("--output")?.unwrap_or("/tmp/voxy-cosserat-hair.png");
     let instance = GraphicsOptions::default().create_instance();
     let adapter =
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))?;
@@ -124,14 +144,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             pixels.extend_from_slice(&frame[y * 2304..(y + 1) * 2304]);
         }
     }
-    image::save_buffer(
-        "/tmp/voxy-cosserat-hair.png",
-        &pixels,
-        1152,
-        768,
-        image::ColorType::Rgba8,
-    )?;
-    println!("HAIR RENDER PASS: /tmp/voxy-cosserat-hair.png (rest / simulated one second)");
+    image::save_buffer(output, &pixels, 1152, 768, image::ColorType::Rgba8)?;
+    println!("HAIR RENDER PASS: {output} (rest / simulated one second)");
     Ok(())
 }
 fn target(

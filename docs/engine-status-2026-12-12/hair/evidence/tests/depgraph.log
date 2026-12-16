@@ -1,0 +1,62 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.14s
+     Running unittests src/lib.rs (target/debug/deps/voxy_depgraph-ef2f35ed1e19b88c)
+
+running 6 tests
+test source::tests::included_rust_sources_are_listed ... ok
+test source::tests::functions_report_length_parameters_and_test_scope ... ok
+test source::tests::literals_and_comments_are_blanked_without_moving_offsets ... ok
+test source::tests::declarations_carry_inline_parents_path_and_cfg_test ... ok
+test source::tests::paths_normalize_lexically ... ok
+test source::tests::production_lines_exclude_test_items ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running unittests src/bin/refactor_metrics.rs (target/debug/deps/refactor_metrics-34342cc763b8d757)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+     Running tests/depgraph.rs (target/debug/deps/depgraph-24767660c2ed7f70)
+
+running 4 tests
+test known_violations_still_exist_until_their_plan_step_lands ... ok
+test world_storage_mesher_and_simulation_crates_stay_platform_free ... ok
+test dev_dependency_cycles_are_only_the_known_ones ... ok
+test every_workspace_edge_is_documented_or_a_known_violation ... ok
+
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+
+     Running tests/physics_modules.rs (target/debug/deps/physics_modules-9099bb5bd20a5faa)
+
+running 3 tests
+test every_top_level_module_has_a_layer ... ok
+test known_physics_layer_violations_still_exist ... ok
+test physics_modules_import_only_from_lower_layers ... ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+
+     Running tests/sources.rs (target/debug/deps/sources-133be649c1a2ad56)
+
+running 5 tests
+test oversized_ceilings_only_shrink ... ok
+test every_source_file_belongs_to_a_module_tree ... ok
+test known_orphans_are_still_orphans ... ok
+test production_files_stay_within_their_line_budget ... ok
+test vendored_wgpu_patches_preserve_core_device_identity_and_metal_surface_autorelease ... FAILED
+
+failures:
+
+---- vendored_wgpu_patches_preserve_core_device_identity_and_metal_surface_autorelease stdout ----
+
+thread 'vendored_wgpu_patches_preserve_core_device_identity_and_metal_surface_autorelease' (6575002) panicked at crates/voxy_depgraph/tests/sources.rs:138:10:
+read vendor/wgpu/src/backend/wgpu_core.rs: Os { code: 2, kind: NotFound, message: "No such file or directory" }
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    vendored_wgpu_patches_preserve_core_device_identity_and_metal_surface_autorelease
+
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass `-p voxy_depgraph --test sources`

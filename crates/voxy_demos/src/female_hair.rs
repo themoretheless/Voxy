@@ -1,9 +1,11 @@
 //! Cosserat guide rods with contacts against the animated anatomical surface.
+use crate::hair_generator;
+use crate::hair_parameters::FOLLOWERS_PER_GUIDE as FOLLOWERS;
+use crate::hair_parameters::{HairParameters, hair_fibre_color, render_fibre_radius};
 use glam::{Mat4, Quat, Vec3};
 use physics::hair::{HairMaterial, HairRod, HairSystem, RootPose, TriangleMesh};
 use std::collections::BTreeMap;
 use voxy_render::SceneVertex;
-const FOLLOWERS: usize = 60;
 
 #[derive(Debug)]
 pub struct FemaleHair {
@@ -17,6 +19,7 @@ pub struct FemaleHair {
     collider: TriangleMesh,
     render_offsets: Vec<Vec<Vec3>>,
     render_indices: Vec<u32>,
+    parameters: HairParameters,
 }
 // Only mutable simulation state travels through preparation. Groom/render data
 // remains owned by FemaleHair and is never copied for a coupled transaction.
@@ -324,7 +327,218 @@ impl FemaleHair {
             root_bindings,
             collider,
             render_offsets,
+            parameters: HairParameters::default(),
         })
+    }
+    /// Canonical groom plus parameterized hairstyle generation.
+    ///
+    /// All-default [`HairParameters`] (including pigment-only or follower-only
+    /// patches) keep the canonical guide curves, roots, bindings and solver state
+    /// bit-for-bit; follower-only patches replace the render offsets and pigment
+    /// patches only change the appended vertex colour. Any style/geometry control
+    /// regenerates the guides through [`crate::hair_generator`].
+    ///
+    /// `preserve_follicle_coordinates` is a canonical-groom authoring diagnostic
+    /// and is ignored for generated styles.
+    ///
+    /// # Errors
+    /// Rejects invalid body or hair parameters, invalid collider geometry,
+    /// non-convergent authoring fit, initial contact/admission failures and
+    /// malformed generated curves.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "parameterized entry point keeps the geometry-default fast path and generated path together"
+    )]
+    pub fn new_parameterized_with_groom_and_hair_parameters(
+        body: &[SceneVertex],
+        indices: &[u32],
+        parameters: crate::body_parameters::BodyParameters,
+        preserve_follicle_coordinates: bool,
+        hair_parameters: HairParameters,
+    ) -> Result<Self, &'static str> {
+        parameters.validate()?;
+        hair_parameters.validate()?;
+        if hair_parameters.geometry_is_default() {
+            let mut hair = Self::new_parameterized_with_groom(
+                body,
+                indices,
+                parameters,
+                preserve_follicle_coordinates,
+            )?;
+            hair.parameters = hair_parameters;
+            let thickness_changed = hair.parameters.strand_thickness_mm
+                != crate::hair_parameters::DEFAULT_STRAND_THICKNESS_MM;
+            if thickness_changed {
+                // Material-only change: keep the canonical rest curves exactly
+                // but rebuild the physical rods/solver with the scaled radius,
+                // mass and contact radius (and re-project followers).
+                let active = hair.parameters.clone();
+                Self::rebuild_canonical_physics(&mut hair, &active)?;
+            } else if !hair.parameters.followers_are_default() {
+                hair.system.contact_radius =
+                    crate::hair_parameters::physical_strand_radius(&hair.parameters);
+                hair.render_offsets = hair_generator::render_follower_offsets(
+                    hair.system.rods(),
+                    &hair.collider,
+                    &hair.parameters,
+                )?;
+            }
+            return Ok(hair);
+        }
+        let morph = |p: [f64; 3]| {
+            if parameters == Default::default() {
+                p
+            } else {
+                parameters.transform(p.map(|x| x as f32)).map(f64::from)
+            }
+        };
+        let positions: Vec<_> = body
+            .iter()
+            .map(|v| morph(v.position.map(f64::from)))
+            .collect();
+        let triangles: Vec<_> = indices
+            .chunks_exact(3)
+            .map(|t| [t[0] as usize, t[1] as usize, t[2] as usize])
+            .collect();
+        let mut collider = TriangleMesh::new(&positions, &triangles)?;
+        collider.enable_closed_feature_normals()?;
+        let generated = hair_generator::generate_guides(
+            body,
+            indices,
+            parameters,
+            &hair_parameters,
+            &collider,
+        )?;
+        let roots = generated.roots;
+        let root_bindings = generated.root_bindings;
+        let rods = generated.rods;
+        let mut system = HairSystem::new(rods)?;
+        system.profiling = std::env::var_os("VOXY_HAIR_PROFILE").is_some();
+        system.iterations = 6;
+        system.substeps = 2;
+        // The four authoring/admission steps run serially so every generated
+        // groom is bit-reproducible across runs; runtime stepping resumes the
+        // parallel worker count below. The canonical groom keeps its historical
+        // two steps and configuration.
+        system.workers = 1;
+        system.contact_radius = crate::hair_parameters::physical_strand_radius(&hair_parameters);
+        let rest_roots: Vec<_> = roots
+            .iter()
+            .map(|p| RootPose {
+                position: p.to_array().map(f64::from),
+                rotation: [0.0, 0.0, 0.0, 1.0],
+            })
+            .collect();
+        for _ in 0..4 {
+            system.step(
+                1.0 / 120.0,
+                &rest_roots,
+                [0.0; 3],
+                [0.0; 3],
+                std::slice::from_ref(&collider),
+            )?;
+        }
+        system.sample_collider_motion = true;
+        system.workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        let render_offsets =
+            hair_generator::render_follower_offsets(system.rods(), &collider, &hair_parameters)?;
+        println!(
+            "HAIR: {} Cosserat guides (style {}), 20 segments each; {} followers/guide; authored held={}",
+            roots.len(),
+            hair_parameters.style.as_str(),
+            FOLLOWERS,
+            hair_parameters.uses_hold()
+        );
+        let mut render_indices = Vec::new();
+        let mut base = 0;
+        let stride = FOLLOWERS as u32 * 4;
+        for strand in system.rods() {
+            for fibre in 0..FOLLOWERS as u32 {
+                for j in 0..strand.positions().len() as u32 - 1 {
+                    for side in 0..4 {
+                        let a = base + j * stride + fibre * 4 + side;
+                        let b = base + j * stride + fibre * 4 + (side + 1) % 4;
+                        render_indices.extend([a, b, b + stride, a, b + stride, a + stride]);
+                    }
+                }
+            }
+            base += strand.positions().len() as u32 * stride;
+        }
+        Ok(Self {
+            #[cfg(test)]
+            skip_mesh_contacts: false,
+            render_indices,
+            system,
+            targets: roots.clone(),
+            #[cfg(test)]
+            roots,
+            root_bindings,
+            collider,
+            render_offsets,
+            parameters: hair_parameters,
+        })
+    }
+    /// Active hairstyle parameters used for generation, followers and vertex colour.
+    pub fn hair_parameters(&self) -> &HairParameters {
+        &self.parameters
+    }
+    /// Rebuilds a canonical-geometry groom with the material implied by
+    /// `parameters` (used when only `strand_thickness_mm` differs). Rest curves,
+    /// roots, bindings and topology stay identical; physical radius, mass,
+    /// contact radius and follower projection follow the new strand thickness.
+    /// The four initial steps run serially for bit-reproducible output.
+    fn rebuild_canonical_physics(
+        hair: &mut Self,
+        parameters: &HairParameters,
+    ) -> Result<(), &'static str> {
+        let material = hair_generator::guide_material(parameters);
+        let curves: Vec<Vec<[f64; 3]>> = hair
+            .system
+            .rods()
+            .iter()
+            .map(|rod| rod.rest_positions().to_vec())
+            .collect();
+        let rods = curves
+            .into_iter()
+            .map(|curve| HairRod::new(curve, material))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut system = HairSystem::new(rods)?;
+        system.profiling = std::env::var_os("VOXY_HAIR_PROFILE").is_some();
+        system.iterations = 6;
+        system.substeps = 2;
+        system.workers = 1;
+        system.contact_radius = crate::hair_parameters::physical_strand_radius(parameters);
+        let rest_roots: Vec<_> = hair
+            .targets
+            .iter()
+            .map(|p| RootPose {
+                position: p.to_array().map(f64::from),
+                rotation: [0.0, 0.0, 0.0, 1.0],
+            })
+            .collect();
+        for _ in 0..4 {
+            system.step(
+                1.0 / 120.0,
+                &rest_roots,
+                [0.0; 3],
+                [0.0; 3],
+                std::slice::from_ref(&hair.collider),
+            )?;
+        }
+        system.sample_collider_motion = true;
+        system.workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        hair.render_offsets =
+            hair_generator::render_follower_offsets(system.rods(), &hair.collider, parameters)?;
+        hair.system = system;
+        Ok(())
+    }
+    /// Shader-facing material profile derived from the active parameters.
+    pub fn hair_surface_material(&self) -> crate::hair_parameters::HairSurfaceMaterial {
+        self.parameters.surface_material()
+    }
+    #[cfg(test)]
+    pub(crate) fn state_debug(&self) -> String {
+        format!("{:?}", self.system)
     }
     #[cfg(test)]
     pub fn qualification_systems(
@@ -718,13 +932,12 @@ impl FemaleHair {
                 let t = j as f32 / (points.len() - 1) as f32;
                 // Render fibres represent small bundles, so distant views retain
                 // continuous coverage instead of isolated subpixel fragments.
-                let radius = 0.00030 * (1.0 - 0.6 * t);
+                let radius = render_fibre_radius(&self.parameters) * (1.0 - 0.6 * t);
                 let radial_normals = [u, v, -u, -v];
                 let section = radial_normals.map(|normal| normal * radius);
                 for fibre in 0..FOLLOWERS {
                     let center = p + basis * self.render_offsets[i][j * FOLLOWERS + fibre];
-                    let shade = 0.8 + ((i + fibre) % 7) as f32 * 0.04;
-                    let color = [0.055 * shade, 0.022 * shade, 0.009 * shade, 1.0];
+                    let color = hair_fibre_color(&self.parameters, i, fibre);
                     for (offset, normal) in section.into_iter().zip(radial_normals) {
                         if let Some(normals) = &mut normals {
                             normals.push(normal.to_array());
@@ -798,6 +1011,9 @@ impl FemaleHair {
         Ok(())
     }
 }
+#[cfg(test)]
+#[path = "hair_generator_tests.rs"]
+mod generator_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

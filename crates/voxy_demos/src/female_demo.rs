@@ -4,6 +4,7 @@ pub mod resident_body;
 use crate::DemoError;
 use glam::Vec3;
 use physics_bio::secondary_motion::{Config as SecondaryConfig, ContactPlane, SecondaryMotion};
+mod hair_controls;
 #[path = "skin_light_diffusion.rs"]
 mod skin_light_diffusion;
 #[path = "surface_normals.rs"]
@@ -95,6 +96,9 @@ pub struct FemaleDemo {
     pub face_parameters: crate::face_parameters::FaceParameters,
     pub face_parameter_file: Option<std::path::PathBuf>,
     face_parameter_revision: Option<std::time::SystemTime>,
+    pub hair_parameters: crate::hair_parameters::HairParameters,
+    pub hair_parameter_file: Option<std::path::PathBuf>,
+    hair_parameter_revision: Option<std::time::SystemTime>,
     pub body_parameters: crate::body_parameters::BodyParameters,
     cold_response: Option<crate::body_parameters::ColdResponse>,
     pub secondary_only: bool,
@@ -647,6 +651,9 @@ impl FemaleDemo {
             face_parameters: Default::default(),
             face_parameter_file: None,
             face_parameter_revision: None,
+            hair_parameters: Default::default(),
+            hair_parameter_file: None,
+            hair_parameter_revision: None,
             secondary_only: false,
             gpu_secondary_fast: false,
             last_pelvic_vertex_range: std::cell::Cell::new([0, 0]),
@@ -759,6 +766,13 @@ impl FemaleDemo {
                 .clone_from(&self.face_parameter_file);
             replacement.face_parameter_revision = self.face_parameter_revision;
             replacement.face_parameters = self.face_parameters.clone();
+            replacement
+                .hair_parameter_file
+                .clone_from(&self.hair_parameter_file);
+            replacement.hair_parameter_revision = self.hair_parameter_revision;
+            replacement
+                .rebuild_hair(self.hair_parameters.clone())
+                .map_err(|_| "cannot rebuild requested hairstyle on replacement model")?;
             replacement.show_skin = self.show_skin;
             replacement.show_strain = self.show_strain;
             replacement.show_complexion = self.show_complexion;
@@ -788,11 +802,14 @@ impl FemaleDemo {
         }
         let body_indices = &self.body_collision_indices;
         parameters.surface_quality(&self.vertices[..self.body_vertices], body_indices)?;
-        let hair = crate::female_hair::FemaleHair::new_parameterized(
-            &self.vertices[..self.body_vertices],
-            body_indices,
-            parameters,
-        )?;
+        let hair =
+            crate::female_hair::FemaleHair::new_parameterized_with_groom_and_hair_parameters(
+                &self.vertices[..self.body_vertices],
+                body_indices,
+                parameters,
+                false,
+                self.hair_parameters.clone(),
+            )?;
         let regions = crate::volume_regions::Region::build_parameterized(
             &self.vertices[..self.body_vertices],
             parameters,
@@ -875,67 +892,6 @@ impl FemaleDemo {
             volume_m3,
         )?);
         Ok(())
-    }
-    fn advance_hair(&mut self, h: f64, time: f64, head: glam::Mat4) -> Result<(), &'static str> {
-        if !self.simulate_hair {
-            return Ok(());
-        }
-        let posed = self.hair_collider_pose(time);
-        self.hair
-            .advance(h, time, head, &posed[..self.body_vertices])
-    }
-    fn hair_collider_pose(&self, time: f64) -> Vec<SceneVertex> {
-        let mut posed = self.vertices.clone();
-        if self.secondary_only {
-            if !self.animation_only {
-                self.rig.deform_jump(&mut posed, time);
-            }
-        } else {
-            self.rig.deform(&mut posed, time as f32);
-        }
-        let bob = self.root_bob(time);
-        for v in &mut posed {
-            v.position[1] += bob as f32;
-        }
-        self.body_parameters.apply(&mut posed);
-        posed
-    }
-    fn hair_head_matrix(&self, time: f64) -> glam::Mat4 {
-        if let Some(stance) = &self.physical_stance {
-            return glam::Mat4::from_translation(stance.offset.as_vec3()) * stance.palette[3];
-        }
-        let bob = self.root_bob(time) as f32;
-        let head = if self.secondary_only {
-            if self.animation_only {
-                glam::Mat4::IDENTITY
-            } else {
-                self.rig.jump_head_matrix(time)
-            }
-        } else {
-            self.rig.head_matrix(time as f32)
-        };
-        glam::Mat4::from_translation(Vec3::new(0.0, bob, 0.0)) * head
-    }
-    // Conjugate the canonical head pose into the edited head's local affine
-    // frame. Collider/root positions still come from the full nonlinear morph.
-    fn hair_physics_head_matrix(&self, time: f64) -> glam::Mat4 {
-        if self.body_parameters == Default::default() {
-            return self.hair_head_matrix(time);
-        }
-        let center = Vec3::new(0., 0.72, 0.06);
-        let morph = |p: Vec3| Vec3::from_array(self.body_parameters.transform(p.to_array()));
-        let mapped = morph(center);
-        let x = (morph(center + Vec3::X * 0.01) - mapped) / 0.01;
-        let y = (morph(center + Vec3::Y * 0.01) - mapped) / 0.01;
-        let z = (morph(center + Vec3::Z * 0.01) - mapped) / 0.01;
-        let translation = mapped - x * center.x - y * center.y - z * center.z;
-        let frame = glam::Mat4::from_cols(
-            x.extend(0.),
-            y.extend(0.),
-            z.extend(0.),
-            translation.extend(1.),
-        );
-        frame * self.hair_head_matrix(time) * frame.inverse()
     }
     // One trajectory drives the rendered root, hair attachments and tissue excitation.
     // The returned acceleration is the analytic second derivative of the position.
@@ -1048,8 +1004,10 @@ impl FemaleDemo {
         }
         let uninitialized_watch = (self.face_parameter_file.is_some()
             && self.face_parameter_revision.is_none())
+            || (self.hair_parameter_file.is_some() && self.hair_parameter_revision.is_none())
             || (self.parameter_file.is_some() && self.parameter_revision.is_none());
         let should_poll_hot_reload = (self.face_parameter_file.is_some()
+            || self.hair_parameter_file.is_some()
             || self.parameter_file.is_some())
             && (uninitialized_watch
                 || self
@@ -1073,6 +1031,7 @@ impl FemaleDemo {
                 }
                 self.face_parameter_revision = Some(revision);
             }
+            self.poll_hair_parameter_file();
             if let Some(path) = &self.parameter_file
                 && let Ok(revision) = std::fs::metadata(path).and_then(|m| m.modified())
                 && self.parameter_revision != Some(revision)
@@ -2600,6 +2559,115 @@ mod morphology_tests {
         demo.face_parameter_revision = None;
         demo.advance(0.).unwrap();
         assert_eq!(demo.face_parameters, good);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
+    fn hair_live_reload_rebuilds_only_on_change_and_keeps_last_valid_preset() {
+        use crate::hair_parameters::{HairParameters, Hairstyle};
+
+        let mut demo = super::FemaleDemo::new().unwrap();
+        demo.animation_only = true;
+        let path =
+            std::env::temp_dir().join(format!("voxy-hair-reload-{}.json", std::process::id()));
+        let write = |text: &str| std::fs::write(&path, text).unwrap();
+        write(r#"{"style":"bob","length_m":0.2,"density":0.5}"#);
+        demo = demo.with_hair_parameter_file(path.clone()).unwrap();
+        assert_eq!(demo.hair_parameters.style, Hairstyle::Bob);
+        assert_eq!(demo.hair_parameters.value("length_m"), Some(0.2));
+        let bob_guides = demo.hair.gpu_surface_frames().len() / 21;
+        assert!(
+            bob_guides < 469,
+            "bob should use fewer guides: {bob_guides}"
+        );
+        let bob_state = demo.hair.state_debug();
+        let bob_mesh = demo.mesh().unwrap();
+        let bob_hair_vertices = bob_mesh
+            .vertices()
+            .iter()
+            .filter(|vertex| vertex.uv[0] == -7.0)
+            .count();
+        assert_eq!(
+            bob_hair_vertices,
+            bob_guides * 21 * crate::hair_parameters::FOLLOWERS_PER_GUIDE * 4
+        );
+
+        // Unchanged content: touching/rewriting the same JSON must not rebuild
+        // the live solver state (the hair keeps its simulated positions).
+        write(r#"{"style":"bob","length_m":0.2,"density":0.5}"#);
+        demo.hair_parameter_revision = None;
+        demo.advance(0.).unwrap();
+        assert_eq!(
+            demo.hair.state_debug(),
+            bob_state,
+            "unchanged preset rebuilt hair"
+        );
+        assert_eq!(demo.hair_parameters.style, Hairstyle::Bob);
+
+        // Invalid JSON and out-of-range controls keep the last valid groom.
+        write("{not json");
+        demo.hair_parameter_revision = None;
+        demo.advance(0.02).unwrap();
+        assert_eq!(demo.hair_parameters.style, Hairstyle::Bob);
+        assert_eq!(demo.hair_parameters.value("length_m"), Some(0.2));
+        write(r#"{"style":"mohawk"}"#);
+        demo.hair_parameter_revision = None;
+        demo.advance(0.04).unwrap();
+        assert_eq!(demo.hair_parameters.style, Hairstyle::Bob);
+        write(r#"{"style":"bob","length_m":0.2,"density":0.5,"eumelanin":0.2}"#);
+        demo.hair_parameter_revision = None;
+        demo.advance(0.06).unwrap();
+        assert_eq!(demo.hair_parameters.style, Hairstyle::Bob);
+        assert_eq!(demo.hair_parameters.eumelanin, 0.2);
+        // Pigment-only changes rebuild the canonical groom with identical guide
+        // state and change the appended fibre colour.
+        assert_eq!(
+            demo.hair.state_debug(),
+            bob_state,
+            "pigment-only preset changed guide state"
+        );
+        assert_eq!(demo.hair.gpu_surface_frames().len() / 21, bob_guides);
+        let pigment_mesh = demo.mesh().unwrap();
+        let recoloured = bob_mesh
+            .vertices()
+            .iter()
+            .zip(pigment_mesh.vertices())
+            .filter(|(a, b)| a.uv[0] == -7.0 && a.color != b.color)
+            .count();
+        assert!(
+            recoloured > 0,
+            "pigment-only preset did not recolour the hair"
+        );
+        // A geometry change rebuilds and changes the solver state.
+        write(r#"{"style":"bob","length_m":0.23,"density":0.5,"eumelanin":0.2}"#);
+        demo.hair_parameter_revision = None;
+        demo.advance(0.08).unwrap();
+        assert_eq!(demo.hair_parameters.value("length_m"), Some(0.23));
+        assert_ne!(
+            demo.hair.state_debug(),
+            bob_state,
+            "geometry preset did not rebuild"
+        );
+
+        // `set_hair_parameters` accepts a parsed preset and is a no-op when equal.
+        let same = demo.hair_parameters.clone();
+        let before = demo.hair.state_debug();
+        demo.set_hair_parameters(same).unwrap();
+        assert_eq!(
+            demo.hair.state_debug(),
+            before,
+            "equal parameters rebuilt hair"
+        );
+        let invalid = HairParameters::default().patched(&serde_json::json!({"length_m": 9.0}));
+        assert!(invalid.is_err());
+        let invalid_direct = HairParameters {
+            length_m: 99.0,
+            ..HairParameters::default()
+        };
+        assert!(demo.set_hair_parameters(invalid_direct).is_err());
+        assert_eq!(demo.hair_parameters.style, Hairstyle::Bob);
+
         std::fs::remove_file(path).unwrap();
     }
 

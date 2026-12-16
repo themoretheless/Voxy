@@ -169,7 +169,7 @@ fn resident_hair_geometry(
     pollster::block_on(gpu.scene.set_geometry_opaque_shader(
         gpu.device,
         &mut hair,
-        include_str!("../female_hair_material_tangent.wgsl"),
+        crate::FEMALE_HAIR_MATERIAL_TANGENT_SHADER,
     ))?;
     let input = female.gpu_hair_surface_input()?;
     let base = mesh

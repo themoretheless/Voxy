@@ -167,6 +167,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         model.face_parameters =
             face_parameters::FaceParameters::from_json(&std::fs::read_to_string(path)?)?;
     }
+    if let Some(index) = arguments.iter().position(|a| a == "--hair-preset") {
+        let path = arguments
+            .get(index + 1)
+            .ok_or("--hair-preset requires a JSON path")?;
+        let parameters = voxy_demos::hair_parameters::HairParameters::from_json(
+            &std::fs::read_to_string(path)?,
+        )?;
+        model.set_hair_parameters(parameters)?;
+    }
     if let Some(index) = arguments.iter().position(|a| a == "--strain-fixture") {
         let stretch = arguments
             .get(index + 1)

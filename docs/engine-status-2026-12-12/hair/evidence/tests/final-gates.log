@@ -1,0 +1,31 @@
+=== hair_bsdf tests
+hair BSDF WGSL/CPU consistency: 162 outputs, worst relative error 7.12e-4 (hair_shade(vec3<f32>(1,0.2,0),vec3<f32>(0,0,1),vec3<f32>(-0.4,0.7,0.6),vec3<f32>(0,0,1),vec3<f32>(0.186668,0.035130,0.008544),1, 0.42000002) expected 0.4436417 got 0.44435355)
+test hair_bsdf::tests::wgsl_bsdf_matches_cpu_reference_on_gpu ... ok
+
+test result: ok. 7 passed; 0 failed; 0 ignored; 0 measured; 426 filtered out; finished in 0.46s
+
+=== naga
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+=== groom parity
+GROOM PIXELS tick=1 vertices=2363760 occupied=59970 maximum_u8_error=5 differing_channels=34 bounds=Vec3(-0.13087325, 0.41061288, -0.13314833)..Vec3(0.1675583, 0.8334808, 0.16198109)
+GROOM PIXELS tick=31 vertices=2363760 occupied=59195 maximum_u8_error=1 differing_channels=3 bounds=Vec3(-0.13087325, 0.3831366, -0.13314833)..Vec3(0.1675583, 0.80600446, 0.16198109)
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 432 filtered out; finished in 38.58s
+=== full lib
+test result: ok. 263 passed; 0 failed; 170 ignored; 0 measured; 0 filtered out; finished in 26.19s
+test result: ok. 418 passed; 0 failed; 76 ignored; 0 measured; 0 filtered out; finished in 5.43s
+=== clippy workspace
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.33s
+=== boundary
+Engine boundaries passed: 11 owners, 47 packages; production transitive dependencies checked.
+=== fmt
+0
+=== depgraph
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 4 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.03s
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.04s
+test vendored_wgpu_patches_preserve_core_device_identity_and_metal_surface_autorelease ... FAILED
+test result: FAILED. 4 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+DONE

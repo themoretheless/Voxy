@@ -1,0 +1,335 @@
+[
+  {
+    "key": "style",
+    "group": "Причёска",
+    "label": "Тип причёски",
+    "default": "short-layered",
+    "options": [
+      "short-layered",
+      "straight",
+      "sleek-long",
+      "soft-waves",
+      "beach-waves",
+      "bob",
+      "lob",
+      "pixie",
+      "curly",
+      "coily",
+      "afro",
+      "side-swept-bangs",
+      "long-layered",
+      "high-ponytail",
+      "low-ponytail",
+      "bun",
+      "low-bun",
+      "half-up",
+      "twin-tails",
+      "braid",
+      "braided-crown"
+    ],
+    "kind": "enum"
+  },
+  {
+    "key": "length_m",
+    "group": "Причёска",
+    "label": "Длина",
+    "default": 0.3,
+    "min": 0.06,
+    "max": 0.85,
+    "step": 0.005,
+    "unit": "m"
+  },
+  {
+    "key": "density",
+    "group": "Причёска",
+    "label": "Плотность (число направляющих)",
+    "default": 1.0,
+    "min": 0.35,
+    "max": 1.7,
+    "step": 0.05,
+    "unit": "×"
+  },
+  {
+    "key": "volume_lift",
+    "group": "Причёска",
+    "label": "Объём у корней",
+    "default": 0.0,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "layering",
+    "group": "Причёска",
+    "label": "Каскадность",
+    "default": 0.3,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "parting",
+    "group": "Линия роста и пробор",
+    "label": "Пробор",
+    "default": "none",
+    "options": [
+      "none",
+      "center",
+      "left",
+      "right"
+    ],
+    "kind": "enum"
+  },
+  {
+    "key": "parting_depth",
+    "group": "Линия роста и пробор",
+    "label": "Глубина пробора",
+    "default": 0.5,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "hairline_height",
+    "group": "Линия роста и пробор",
+    "label": "Высота линии роста",
+    "default": 0.5,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "temple_recession",
+    "group": "Линия роста и пробор",
+    "label": "Залысины у висков",
+    "default": 0.5,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "fringe_length_m",
+    "group": "Чёлка",
+    "label": "Длина чёлки (0 — без чёлки)",
+    "default": 0.05,
+    "min": 0.0,
+    "max": 0.3,
+    "step": 0.005,
+    "unit": "m"
+  },
+  {
+    "key": "fringe_width_m",
+    "group": "Чёлка",
+    "label": "Полуширина чёлки",
+    "default": 0.08,
+    "min": 0.01,
+    "max": 0.2,
+    "step": 0.005,
+    "unit": "m"
+  },
+  {
+    "key": "fringe_side_sweep",
+    "group": "Чёлка",
+    "label": "Зачёс чёлки в сторону",
+    "default": 0.0,
+    "min": -1.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "wave_amplitude_m",
+    "group": "Текстура",
+    "label": "Амплитуда волны (доп.)",
+    "default": 0.0,
+    "min": 0.0,
+    "max": 0.03,
+    "step": 0.001,
+    "unit": "m"
+  },
+  {
+    "key": "wave_frequency",
+    "group": "Текстура",
+    "label": "Частота волны (доп.)",
+    "default": 0.0,
+    "min": 0.0,
+    "max": 40.0,
+    "step": 1.0,
+    "unit": "cycles/m"
+  },
+  {
+    "key": "curl_radius_m",
+    "group": "Текстура",
+    "label": "Радиус завитка",
+    "default": 0.01,
+    "min": 0.003,
+    "max": 0.04,
+    "step": 0.001,
+    "unit": "m"
+  },
+  {
+    "key": "curl_tightness",
+    "group": "Текстура",
+    "label": "Тугость завитка (доп.)",
+    "default": 0.0,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "frizz",
+    "group": "Текстура",
+    "label": "Пушение (frizz)",
+    "default": 0.0,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "flyaways",
+    "group": "Текстура",
+    "label": "Выбившиеся волоски",
+    "default": 0.0,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "clump_strength",
+    "group": "Текстура",
+    "label": "Сила склейки прядей",
+    "default": 0.0,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "clump_size",
+    "group": "Текстура",
+    "label": "Размер пряди",
+    "default": 0.5,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "tie_style",
+    "group": "Причёски с завязкой",
+    "label": "Тип завязки",
+    "default": "auto",
+    "options": [
+      "auto",
+      "none",
+      "ponytail",
+      "high-ponytail",
+      "low-ponytail",
+      "bun",
+      "low-bun",
+      "half-up",
+      "twin-tails",
+      "braid",
+      "braided-crown"
+    ],
+    "kind": "enum"
+  },
+  {
+    "key": "tie_height",
+    "group": "Причёски с завязкой",
+    "label": "Высота завязки",
+    "default": 0.75,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "tie_tightness",
+    "group": "Причёски с завязкой",
+    "label": "Тугость завязки",
+    "default": 0.7,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "tie_hold",
+    "group": "Причёски с завязкой",
+    "label": "Фиксация укладки",
+    "default": 0.9,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  },
+  {
+    "key": "strand_thickness_mm",
+    "group": "Волос",
+    "label": "Толщина волоса",
+    "default": 0.08,
+    "min": 0.03,
+    "max": 0.2,
+    "step": 0.005,
+    "unit": "mm"
+  },
+  {
+    "key": "eumelanin",
+    "group": "Волос",
+    "label": "Эумеланин (темнота)",
+    "default": 0.8,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.02,
+    "unit": ""
+  },
+  {
+    "key": "pheomelanin",
+    "group": "Волос",
+    "label": "Феомеланин (рыжина)",
+    "default": 0.2,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.02,
+    "unit": ""
+  },
+  {
+    "key": "gray",
+    "group": "Волос",
+    "label": "Седина",
+    "default": 0.0,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.02,
+    "unit": ""
+  },
+  {
+    "key": "roughness",
+    "group": "Волос",
+    "label": "Шероховатость",
+    "default": 0.35,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.02,
+    "unit": ""
+  },
+  {
+    "key": "cuticle",
+    "group": "Волос",
+    "label": "Кутикула",
+    "default": 0.5,
+    "min": 0.0,
+    "max": 1.0,
+    "step": 0.05,
+    "unit": ""
+  }
+]

@@ -1,0 +1,3500 @@
+{
+  "schema": 1,
+  "tool": "hair_gallery",
+  "width": 1920,
+  "height": 1080,
+  "layout": "sheet",
+  "background_srgb": [
+    93,
+    97,
+    105
+  ],
+  "mask_threshold": 8,
+  "adapter": "Apple M4 Max",
+  "backend": "Metal",
+  "views": [
+    "front",
+    "side",
+    "back",
+    "close-up"
+  ],
+  "presets": [
+    {
+      "id": "beach-waves",
+      "title": "Пляжные волны",
+      "description": "Текстурные волны с лёгкой растрёпанностью, прядями у лица и матовой поверхностью.",
+      "style": "beach-waves",
+      "length_m": 0.56,
+      "eumelanin": 0.42,
+      "pheomelanin": 0.55,
+      "gray": 0.0,
+      "preset_file_blake3": "94ae5b3a14b760b6c3e94d6d7561f01e7c7bcf628e16c8e427b61a922248a2d0",
+      "parameters_blake3": "7173a4e819114e5310d6527678139beee8522527535b0ba9c56ac9d5bf281a0c",
+      "mesh_blake3": "da6d4a53a7e73489935acdd8722127ddffba3e1337ac70d5fa4dfe603578052e",
+      "views": {
+        "back": {
+          "file": "sheets/beach-waves.png",
+          "blake3": "90ea73a5e72ac6c8e2e7c289854f6e15d244d2ecf525bfb05f7931d8666b27db",
+          "coverage": 0.105571,
+          "hair_pixels": 218912,
+          "luminance": {
+            "mean": 0.13278,
+            "p10": 0.05122,
+            "p50": 0.12183,
+            "p90": 0.22852,
+            "p99": 0.30995,
+            "max": 0.43138
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              738,
+              154,
+              1177,
+              891
+            ],
+            "bbox_normalized": [
+              0.3846,
+              0.1427,
+              0.6133,
+              0.8258
+            ],
+            "width_px": 440,
+            "height_px": 738,
+            "centroid_normalized": [
+              0.501,
+              0.4874
+            ],
+            "density": 0.6742,
+            "frame_margin_px": 154,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/beach-waves.png",
+          "blake3": "90ea73a5e72ac6c8e2e7c289854f6e15d244d2ecf525bfb05f7931d8666b27db",
+          "coverage": 0.332709,
+          "hair_pixels": 689905,
+          "luminance": {
+            "mean": 0.13819,
+            "p10": 0.04454,
+            "p50": 0.09809,
+            "p90": 0.31616,
+            "p99": 0.42519,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000072,
+            "fraction_over_0_8": 7e-6,
+            "clipped_fraction": 6e-6
+          },
+          "silhouette": {
+            "bbox_px": [
+              525,
+              104,
+              1397,
+              1079
+            ],
+            "bbox_normalized": [
+              0.2736,
+              0.0964,
+              0.728,
+              1.0
+            ],
+            "width_px": 873,
+            "height_px": 976,
+            "centroid_normalized": [
+              0.4909,
+              0.5896
+            ],
+            "density": 0.8097,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "front": {
+          "file": "sheets/beach-waves.png",
+          "blake3": "90ea73a5e72ac6c8e2e7c289854f6e15d244d2ecf525bfb05f7931d8666b27db",
+          "coverage": 0.11223,
+          "hair_pixels": 232721,
+          "luminance": {
+            "mean": 0.16515,
+            "p10": 0.0525,
+            "p50": 0.13064,
+            "p90": 0.36786,
+            "p99": 0.42123,
+            "max": 0.52977
+          },
+          "highlights": {
+            "fraction_over_0_5": 9e-6,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              740,
+              142,
+              1183,
+              883
+            ],
+            "bbox_normalized": [
+              0.3856,
+              0.1316,
+              0.6165,
+              0.8184
+            ],
+            "width_px": 444,
+            "height_px": 742,
+            "centroid_normalized": [
+              0.4995,
+              0.468
+            ],
+            "density": 0.7064,
+            "frame_margin_px": 142,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/beach-waves.png",
+          "blake3": "90ea73a5e72ac6c8e2e7c289854f6e15d244d2ecf525bfb05f7931d8666b27db",
+          "coverage": 0.095934,
+          "hair_pixels": 198928,
+          "luminance": {
+            "mean": 0.12599,
+            "p10": 0.05229,
+            "p50": 0.11249,
+            "p90": 0.21987,
+            "p99": 0.31643,
+            "max": 0.4619
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              737,
+              144,
+              1167,
+              875
+            ],
+            "bbox_normalized": [
+              0.3841,
+              0.1335,
+              0.6081,
+              0.8109
+            ],
+            "width_px": 431,
+            "height_px": 732,
+            "centroid_normalized": [
+              0.4932,
+              0.4348
+            ],
+            "density": 0.6305,
+            "frame_margin_px": 144,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "bob",
+      "title": "Каре",
+      "description": "Короткое каре до подбородка с мягким объёмом и аккуратной линией среза.",
+      "style": "bob",
+      "length_m": 0.21,
+      "eumelanin": 0.78,
+      "pheomelanin": 0.22,
+      "gray": 0.0,
+      "preset_file_blake3": "3dc126a54318ac21c32a5a537dd3f1411e855b40a8f6686aed3c8e8ca0974322",
+      "parameters_blake3": "d29ce2071e99420a9d51f77539a12723d525e30db7bdbe15a129b50b0347320e",
+      "mesh_blake3": "50b3f1b284c2dc2a6405431e9f4141ab4347e9c9975d3bb426a3c33e74ac2927",
+      "views": {
+        "back": {
+          "file": "sheets/bob.png",
+          "blake3": "4369ed058047e3583fedb910c780a4136a1698b19fdb436f9ad0de9be710d760",
+          "coverage": 0.051802,
+          "hair_pixels": 107417,
+          "luminance": {
+            "mean": 0.0612,
+            "p10": 0.02801,
+            "p50": 0.03614,
+            "p90": 0.13058,
+            "p99": 0.22981,
+            "max": 0.4036
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              789,
+              170,
+              1142,
+              585
+            ],
+            "bbox_normalized": [
+              0.4112,
+              0.1576,
+              0.5951,
+              0.5422
+            ],
+            "width_px": 354,
+            "height_px": 416,
+            "centroid_normalized": [
+              0.4997,
+              0.3633
+            ],
+            "density": 0.7294,
+            "frame_margin_px": 170,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/bob.png",
+          "blake3": "4369ed058047e3583fedb910c780a4136a1698b19fdb436f9ad0de9be710d760",
+          "coverage": 0.24818,
+          "hair_pixels": 514627,
+          "luminance": {
+            "mean": 0.13966,
+            "p10": 0.02417,
+            "p50": 0.07244,
+            "p90": 0.34787,
+            "p99": 0.41127,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001168,
+            "fraction_over_0_8": 0.000037,
+            "clipped_fraction": 0.000027
+          },
+          "silhouette": {
+            "bbox_px": [
+              564,
+              122,
+              1330,
+              1079
+            ],
+            "bbox_normalized": [
+              0.2939,
+              0.1131,
+              0.6931,
+              1.0
+            ],
+            "width_px": 767,
+            "height_px": 958,
+            "centroid_normalized": [
+              0.4966,
+              0.5518
+            ],
+            "density": 0.7004,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "front": {
+          "file": "sheets/bob.png",
+          "blake3": "4369ed058047e3583fedb910c780a4136a1698b19fdb436f9ad0de9be710d760",
+          "coverage": 0.057459,
+          "hair_pixels": 119147,
+          "luminance": {
+            "mean": 0.15872,
+            "p10": 0.03024,
+            "p50": 0.11269,
+            "p90": 0.34364,
+            "p99": 0.41341,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001049,
+            "fraction_over_0_8": 0.000025,
+            "clipped_fraction": 0.000025
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              149,
+              1138,
+              589
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1381,
+              0.593,
+              0.5459
+            ],
+            "width_px": 356,
+            "height_px": 441,
+            "centroid_normalized": [
+              0.4999,
+              0.3529
+            ],
+            "density": 0.7589,
+            "frame_margin_px": 149,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/bob.png",
+          "blake3": "4369ed058047e3583fedb910c780a4136a1698b19fdb436f9ad0de9be710d760",
+          "coverage": 0.053745,
+          "hair_pixels": 111445,
+          "luminance": {
+            "mean": 0.07023,
+            "p10": 0.02792,
+            "p50": 0.04067,
+            "p90": 0.16705,
+            "p99": 0.24807,
+            "max": 0.38322
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              757,
+              166,
+              1132,
+              591
+            ],
+            "bbox_normalized": [
+              0.3945,
+              0.1538,
+              0.5899,
+              0.5477
+            ],
+            "width_px": 376,
+            "height_px": 426,
+            "centroid_normalized": [
+              0.5052,
+              0.3489
+            ],
+            "density": 0.6958,
+            "frame_margin_px": 166,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "braid",
+      "title": "Коса",
+      "description": "Собранная коса через плечо с гладкими прядями у лица и мягким объёмом у корней.",
+      "style": "braid",
+      "length_m": 0.55,
+      "eumelanin": 0.68,
+      "pheomelanin": 0.32,
+      "gray": 0.0,
+      "preset_file_blake3": "55555e44bac6050bb6d4c2a4439ac3ad360c55ac18cfc52a9999b6f40ff4110d",
+      "parameters_blake3": "d551a90a8149d4c9533e752c0c505948177e153d605a29292c79562986ef5725",
+      "mesh_blake3": "2e91426334ffe52a95832a96c8e2c70cd1d124dde6708002258b474d0c03e745",
+      "views": {
+        "back": {
+          "file": "sheets/braid.png",
+          "blake3": "b609781d6d86a2b08a4954ed7ee303aab9543ed37906c7f88985af79cbabe724",
+          "coverage": 0.039267,
+          "hair_pixels": 81424,
+          "luminance": {
+            "mean": 0.13407,
+            "p10": 0.0485,
+            "p50": 0.1344,
+            "p90": 0.21388,
+            "p99": 0.27868,
+            "max": 0.40075
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              793,
+              166,
+              1122,
+              809
+            ],
+            "bbox_normalized": [
+              0.4132,
+              0.1538,
+              0.5847,
+              0.7498
+            ],
+            "width_px": 330,
+            "height_px": 644,
+            "centroid_normalized": [
+              0.4998,
+              0.371
+            ],
+            "density": 0.3831,
+            "frame_margin_px": 166,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/braid.png",
+          "blake3": "b609781d6d86a2b08a4954ed7ee303aab9543ed37906c7f88985af79cbabe724",
+          "coverage": 0.151391,
+          "hair_pixels": 313925,
+          "luminance": {
+            "mean": 0.18349,
+            "p10": 0.0235,
+            "p50": 0.18598,
+            "p90": 0.38367,
+            "p99": 0.44185,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001163,
+            "fraction_over_0_8": 0.000032,
+            "clipped_fraction": 0.000019
+          },
+          "silhouette": {
+            "bbox_px": [
+              593,
+              119,
+              1336,
+              1079
+            ],
+            "bbox_normalized": [
+              0.309,
+              0.1103,
+              0.6962,
+              1.0
+            ],
+            "width_px": 744,
+            "height_px": 961,
+            "centroid_normalized": [
+              0.5091,
+              0.4507
+            ],
+            "density": 0.4391,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "front": {
+          "file": "sheets/braid.png",
+          "blake3": "b609781d6d86a2b08a4954ed7ee303aab9543ed37906c7f88985af79cbabe724",
+          "coverage": 0.040455,
+          "hair_pixels": 83887,
+          "luminance": {
+            "mean": 0.22495,
+            "p10": 0.02611,
+            "p50": 0.25551,
+            "p90": 0.39734,
+            "p99": 0.43604,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.00149,
+            "fraction_over_0_8": 0.000036,
+            "clipped_fraction": 0.000036
+          },
+          "silhouette": {
+            "bbox_px": [
+              791,
+              145,
+              1133,
+              764
+            ],
+            "bbox_normalized": [
+              0.4122,
+              0.1344,
+              0.5904,
+              0.7081
+            ],
+            "width_px": 343,
+            "height_px": 620,
+            "centroid_normalized": [
+              0.5002,
+              0.3342
+            ],
+            "density": 0.3945,
+            "frame_margin_px": 145,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/braid.png",
+          "blake3": "b609781d6d86a2b08a4954ed7ee303aab9543ed37906c7f88985af79cbabe724",
+          "coverage": 0.037039,
+          "hair_pixels": 76805,
+          "luminance": {
+            "mean": 0.07055,
+            "p10": 0.02675,
+            "p50": 0.04735,
+            "p90": 0.14937,
+            "p99": 0.24694,
+            "max": 0.41121
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              786,
+              161,
+              1187,
+              785
+            ],
+            "bbox_normalized": [
+              0.4096,
+              0.1492,
+              0.6186,
+              0.7275
+            ],
+            "width_px": 402,
+            "height_px": 625,
+            "centroid_normalized": [
+              0.539,
+              0.3486
+            ],
+            "density": 0.3057,
+            "frame_margin_px": 161,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "braided-crown",
+      "title": "Коса-венец",
+      "description": "Плетение вокруг головы с собранными концами и мягким объёмом у пробора.",
+      "style": "braided-crown",
+      "length_m": 0.42,
+      "eumelanin": 0.7,
+      "pheomelanin": 0.3,
+      "gray": 0.0,
+      "preset_file_blake3": "d308c39885bb6b5925a35d31f6769ebf9afeba91b58bb243e63cf0a68cc4645d",
+      "parameters_blake3": "e9cd0d81db8694b121704d0545a2662e0127ed11aa06825be34915a380d2dbed",
+      "mesh_blake3": "e698900d5cfed102cdb5bce8f8fba6fd29e1bb6e2fee5e0f4f3a04d19238886a",
+      "views": {
+        "back": {
+          "file": "sheets/braided-crown.png",
+          "blake3": "5350c47271d561c34d3a6fd766222e8bd143fffa6dc07a92c9aea00ff78250cf",
+          "coverage": 0.016496,
+          "hair_pixels": 34206,
+          "luminance": {
+            "mean": 0.10728,
+            "p10": 0.04423,
+            "p50": 0.10311,
+            "p90": 0.17048,
+            "p99": 0.2431,
+            "max": 0.39554
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              796,
+              168,
+              1109,
+              349
+            ],
+            "bbox_normalized": [
+              0.4148,
+              0.1557,
+              0.5779,
+              0.3234
+            ],
+            "width_px": 314,
+            "height_px": 182,
+            "centroid_normalized": [
+              0.4976,
+              0.2388
+            ],
+            "density": 0.5986,
+            "frame_margin_px": 168,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/braided-crown.png",
+          "blake3": "5350c47271d561c34d3a6fd766222e8bd143fffa6dc07a92c9aea00ff78250cf",
+          "coverage": 0.091621,
+          "hair_pixels": 189986,
+          "luminance": {
+            "mean": 0.10953,
+            "p10": 0.02641,
+            "p50": 0.05825,
+            "p90": 0.3146,
+            "p99": 0.43462,
+            "max": 0.46454
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              566,
+              113,
+              1335,
+              524
+            ],
+            "bbox_normalized": [
+              0.2949,
+              0.1047,
+              0.6957,
+              0.4856
+            ],
+            "width_px": 770,
+            "height_px": 412,
+            "centroid_normalized": [
+              0.4941,
+              0.2956
+            ],
+            "density": 0.5989,
+            "frame_margin_px": 113,
+            "touches_frame": false
+          }
+        },
+        "front": {
+          "file": "sheets/braided-crown.png",
+          "blake3": "5350c47271d561c34d3a6fd766222e8bd143fffa6dc07a92c9aea00ff78250cf",
+          "coverage": 0.021126,
+          "hair_pixels": 43806,
+          "luminance": {
+            "mean": 0.13828,
+            "p10": 0.02955,
+            "p50": 0.08526,
+            "p90": 0.34687,
+            "p99": 0.42692,
+            "max": 0.52102
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000046,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              794,
+              145,
+              1133,
+              339
+            ],
+            "bbox_normalized": [
+              0.4138,
+              0.1344,
+              0.5904,
+              0.3142
+            ],
+            "width_px": 340,
+            "height_px": 195,
+            "centroid_normalized": [
+              0.5014,
+              0.2269
+            ],
+            "density": 0.6607,
+            "frame_margin_px": 145,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/braided-crown.png",
+          "blake3": "5350c47271d561c34d3a6fd766222e8bd143fffa6dc07a92c9aea00ff78250cf",
+          "coverage": 0.021179,
+          "hair_pixels": 43917,
+          "luminance": {
+            "mean": 0.12774,
+            "p10": 0.05844,
+            "p50": 0.12251,
+            "p90": 0.19722,
+            "p99": 0.30411,
+            "max": 0.42013
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              751,
+              155,
+              1120,
+              351
+            ],
+            "bbox_normalized": [
+              0.3913,
+              0.1437,
+              0.5836,
+              0.3253
+            ],
+            "width_px": 370,
+            "height_px": 197,
+            "centroid_normalized": [
+              0.4908,
+              0.2337
+            ],
+            "density": 0.6025,
+            "frame_margin_px": 155,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "coily-afro",
+      "title": "Мелкие кудри",
+      "description": "Плотные мелкие кудри с высоким объёмом вокруг головы и мягким контуром.",
+      "style": "afro",
+      "length_m": 0.2,
+      "eumelanin": 0.9,
+      "pheomelanin": 0.12,
+      "gray": 0.0,
+      "preset_file_blake3": "1902995c7d7292cbf4c66257dda415a9dde402ed9e3353944e6bda524c8d609d",
+      "parameters_blake3": "9c20d3ca16e48816cf5cb1eb7303dc7a3dd790102a0438415f9d216ff5078a16",
+      "mesh_blake3": "e0251fc06a969b5ee16586e80fa9edd059ba9189dff994acf766922814c4ee29",
+      "views": {
+        "back": {
+          "file": "sheets/coily-afro.png",
+          "blake3": "9f40ebd568429544b0f856ea9a302b4631202d4cf30cb8cb5d80bbd8fc54338c",
+          "coverage": 0.052583,
+          "hair_pixels": 109036,
+          "luminance": {
+            "mean": 0.07072,
+            "p10": 0.02132,
+            "p50": 0.06084,
+            "p90": 0.13799,
+            "p99": 0.20465,
+            "max": 0.35683
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              728,
+              122,
+              1180,
+              467
+            ],
+            "bbox_normalized": [
+              0.3794,
+              0.1131,
+              0.6149,
+              0.4328
+            ],
+            "width_px": 453,
+            "height_px": 346,
+            "centroid_normalized": [
+              0.4985,
+              0.2824
+            ],
+            "density": 0.6957,
+            "frame_margin_px": 122,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/coily-afro.png",
+          "blake3": "9f40ebd568429544b0f856ea9a302b4631202d4cf30cb8cb5d80bbd8fc54338c",
+          "coverage": 0.278768,
+          "hair_pixels": 578054,
+          "luminance": {
+            "mean": 0.07156,
+            "p10": 0.01828,
+            "p50": 0.04357,
+            "p90": 0.16046,
+            "p99": 0.38159,
+            "max": 0.73684
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000024,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              417,
+              8,
+              1494,
+              847
+            ],
+            "bbox_normalized": [
+              0.2173,
+              0.0074,
+              0.7785,
+              0.785
+            ],
+            "width_px": 1078,
+            "height_px": 840,
+            "centroid_normalized": [
+              0.4948,
+              0.3834
+            ],
+            "density": 0.6384,
+            "frame_margin_px": 8,
+            "touches_frame": false
+          }
+        },
+        "front": {
+          "file": "sheets/coily-afro.png",
+          "blake3": "9f40ebd568429544b0f856ea9a302b4631202d4cf30cb8cb5d80bbd8fc54338c",
+          "coverage": 0.06284,
+          "hair_pixels": 130304,
+          "luminance": {
+            "mean": 0.09909,
+            "p10": 0.02052,
+            "p50": 0.06571,
+            "p90": 0.26552,
+            "p99": 0.40153,
+            "max": 0.48341
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              716,
+              96,
+              1204,
+              469
+            ],
+            "bbox_normalized": [
+              0.3731,
+              0.089,
+              0.6274,
+              0.4347
+            ],
+            "width_px": 489,
+            "height_px": 374,
+            "centroid_normalized": [
+              0.5007,
+              0.2724
+            ],
+            "density": 0.7125,
+            "frame_margin_px": 96,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/coily-afro.png",
+          "blake3": "9f40ebd568429544b0f856ea9a302b4631202d4cf30cb8cb5d80bbd8fc54338c",
+          "coverage": 0.061302,
+          "hair_pixels": 127116,
+          "luminance": {
+            "mean": 0.11696,
+            "p10": 0.05497,
+            "p50": 0.11673,
+            "p90": 0.17717,
+            "p99": 0.22608,
+            "max": 0.47969
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              693,
+              118,
+              1202,
+              468
+            ],
+            "bbox_normalized": [
+              0.3611,
+              0.1094,
+              0.6264,
+              0.4337
+            ],
+            "width_px": 510,
+            "height_px": 351,
+            "centroid_normalized": [
+              0.4958,
+              0.274
+            ],
+            "density": 0.7101,
+            "frame_margin_px": 118,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "copper-red",
+      "title": "Медно-рыжие",
+      "description": "Насыщенный медный пигмент с тёплым отблеском на канонической короткой слоистой стрижке.",
+      "style": "short-layered",
+      "length_m": 0.3,
+      "eumelanin": 0.28,
+      "pheomelanin": 0.85,
+      "gray": 0.0,
+      "preset_file_blake3": "d346bdf2d9034a177c48fec5b6804226aeff038980f4285276d0a37cb10dbf5c",
+      "parameters_blake3": "8b79d7e0b72fff3dd99a578fbcb2a39ff5ddcacaae3a2b7d6d2dd6bf9245b048",
+      "mesh_blake3": "7b9b6ff52d5a10c8f9cb8f53c8da7fee7706219bf58ccb13a045a6f561fd8472",
+      "views": {
+        "back": {
+          "file": "sheets/copper-red.png",
+          "blake3": "705583650c4f176455f8a77cdd9695ff1fe1c7f07be4fa73ef1b993d0244811f",
+          "coverage": 0.065501,
+          "hair_pixels": 135822,
+          "luminance": {
+            "mean": 0.08567,
+            "p10": 0.05364,
+            "p50": 0.0641,
+            "p90": 0.16069,
+            "p99": 0.27892,
+            "max": 0.43561
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              742,
+              196,
+              1151,
+              744
+            ],
+            "bbox_normalized": [
+              0.3867,
+              0.1816,
+              0.5998,
+              0.6895
+            ],
+            "width_px": 410,
+            "height_px": 549,
+            "centroid_normalized": [
+              0.5003,
+              0.4256
+            ],
+            "density": 0.6034,
+            "frame_margin_px": 196,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/copper-red.png",
+          "blake3": "705583650c4f176455f8a77cdd9695ff1fe1c7f07be4fa73ef1b993d0244811f",
+          "coverage": 0.250672,
+          "hair_pixels": 519794,
+          "luminance": {
+            "mean": 0.21153,
+            "p10": 0.04904,
+            "p50": 0.22042,
+            "p90": 0.37729,
+            "p99": 0.43653,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001156,
+            "fraction_over_0_8": 0.000037,
+            "clipped_fraction": 0.000027
+          },
+          "silhouette": {
+            "bbox_px": [
+              597,
+              160,
+              1336,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3111,
+              0.1483,
+              0.6962,
+              1.0
+            ],
+            "width_px": 740,
+            "height_px": 920,
+            "centroid_normalized": [
+              0.5042,
+              0.5852
+            ],
+            "density": 0.7635,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "front": {
+          "file": "sheets/copper-red.png",
+          "blake3": "705583650c4f176455f8a77cdd9695ff1fe1c7f07be4fa73ef1b993d0244811f",
+          "coverage": 0.067555,
+          "hair_pixels": 140082,
+          "luminance": {
+            "mean": 0.23044,
+            "p10": 0.05708,
+            "p50": 0.25106,
+            "p90": 0.38961,
+            "p99": 0.42692,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000892,
+            "fraction_over_0_8": 0.000021,
+            "clipped_fraction": 0.000021
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              166,
+              1189,
+              758
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1538,
+              0.6196,
+              0.7025
+            ],
+            "width_px": 407,
+            "height_px": 593,
+            "centroid_normalized": [
+              0.5006,
+              0.3983
+            ],
+            "density": 0.5804,
+            "frame_margin_px": 166,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/copper-red.png",
+          "blake3": "705583650c4f176455f8a77cdd9695ff1fe1c7f07be4fa73ef1b993d0244811f",
+          "coverage": 0.034706,
+          "hair_pixels": 71967,
+          "luminance": {
+            "mean": 0.10436,
+            "p10": 0.05429,
+            "p50": 0.07749,
+            "p90": 0.18972,
+            "p99": 0.38068,
+            "max": 0.45332
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              183,
+              1159,
+              787
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1696,
+              0.604,
+              0.7294
+            ],
+            "width_px": 377,
+            "height_px": 605,
+            "centroid_normalized": [
+              0.5179,
+              0.3636
+            ],
+            "density": 0.3155,
+            "frame_margin_px": 183,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "curly",
+      "title": "Кудри",
+      "description": "Упругие спиральные кудри средней длины с выраженной текстурой завитка.",
+      "style": "curly",
+      "length_m": 0.34,
+      "eumelanin": 0.58,
+      "pheomelanin": 0.48,
+      "gray": 0.0,
+      "preset_file_blake3": "ed9a6396c262b579ddd2931020aecb277e1b3adac0964d86f798b219354b2bbf",
+      "parameters_blake3": "5608173fa30ae15c45af207c41dc07daaaa0e0cee63db6e59bb37405afd023a3",
+      "mesh_blake3": "aa9dea89d640f2a110f372d2098bcb1c98d8d82872e7d4c7df964edd81b006a8",
+      "views": {
+        "back": {
+          "file": "sheets/curly.png",
+          "blake3": "0132f1ea174a46ec0da59ecc014fe857c38e226473ab0c730fd35436835e0d2a",
+          "coverage": 0.063725,
+          "hair_pixels": 132141,
+          "luminance": {
+            "mean": 0.08166,
+            "p10": 0.033,
+            "p50": 0.06795,
+            "p90": 0.15546,
+            "p99": 0.23738,
+            "max": 0.39794
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              772,
+              149,
+              1156,
+              626
+            ],
+            "bbox_normalized": [
+              0.4023,
+              0.1381,
+              0.6024,
+              0.5802
+            ],
+            "width_px": 385,
+            "height_px": 478,
+            "centroid_normalized": [
+              0.4995,
+              0.3592
+            ],
+            "density": 0.718,
+            "frame_margin_px": 149,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/curly.png",
+          "blake3": "0132f1ea174a46ec0da59ecc014fe857c38e226473ab0c730fd35436835e0d2a",
+          "coverage": 0.325053,
+          "hair_pixels": 674030,
+          "luminance": {
+            "mean": 0.10669,
+            "p10": 0.03035,
+            "p50": 0.07139,
+            "p90": 0.25203,
+            "p99": 0.40181,
+            "max": 0.59392
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000018,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              493,
+              81,
+              1395,
+              1079
+            ],
+            "bbox_normalized": [
+              0.2569,
+              0.0751,
+              0.7269,
+              1.0
+            ],
+            "width_px": 903,
+            "height_px": 999,
+            "centroid_normalized": [
+              0.4929,
+              0.5483
+            ],
+            "density": 0.7472,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "front": {
+          "file": "sheets/curly.png",
+          "blake3": "0132f1ea174a46ec0da59ecc014fe857c38e226473ab0c730fd35436835e0d2a",
+          "coverage": 0.072306,
+          "hair_pixels": 149934,
+          "luminance": {
+            "mean": 0.11941,
+            "p10": 0.033,
+            "p50": 0.08451,
+            "p90": 0.28641,
+            "p99": 0.39119,
+            "max": 0.48341
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              760,
+              133,
+              1166,
+              612
+            ],
+            "bbox_normalized": [
+              0.396,
+              0.1233,
+              0.6076,
+              0.5672
+            ],
+            "width_px": 407,
+            "height_px": 480,
+            "centroid_normalized": [
+              0.5,
+              0.3465
+            ],
+            "density": 0.7675,
+            "frame_margin_px": 133,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/curly.png",
+          "blake3": "0132f1ea174a46ec0da59ecc014fe857c38e226473ab0c730fd35436835e0d2a",
+          "coverage": 0.072962,
+          "hair_pixels": 151295,
+          "luminance": {
+            "mean": 0.14469,
+            "p10": 0.06718,
+            "p50": 0.14328,
+            "p90": 0.22288,
+            "p99": 0.28686,
+            "max": 0.40157
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              734,
+              143,
+              1162,
+              628
+            ],
+            "bbox_normalized": [
+              0.3825,
+              0.1325,
+              0.6055,
+              0.582
+            ],
+            "width_px": 429,
+            "height_px": 486,
+            "centroid_normalized": [
+              0.4953,
+              0.3486
+            ],
+            "density": 0.7257,
+            "frame_margin_px": 143,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "half-up",
+      "title": "Полусобранные",
+      "description": "Верхние пряди собраны сзади, нижние распущены мягкой волной.",
+      "style": "half-up",
+      "length_m": 0.55,
+      "eumelanin": 0.7,
+      "pheomelanin": 0.28,
+      "gray": 0.0,
+      "preset_file_blake3": "6bf0d5fdbc833be252c7c8d473c3d8f35a63174af5c7f7abff31a1d55f4c9e6e",
+      "parameters_blake3": "9818823fe6b66fc6a5fd916fae3785725d902e1d7ba5fbfc9bdc46182c380c11",
+      "mesh_blake3": "db045374025a57b531db3e0684c893d9976777b322d082c439f7984a451635dd",
+      "views": {
+        "back": {
+          "file": "sheets/half-up.png",
+          "blake3": "f6e70ccfda5568be92efabf98786758a15b100dbffef6f864a3c71d3de7810a7",
+          "coverage": 0.12288,
+          "hair_pixels": 254803,
+          "luminance": {
+            "mean": 0.0489,
+            "p10": 0.02893,
+            "p50": 0.03464,
+            "p90": 0.09071,
+            "p99": 0.17653,
+            "max": 0.38078
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              758,
+              145,
+              1144,
+              1079
+            ],
+            "bbox_normalized": [
+              0.395,
+              0.1344,
+              0.5961,
+              1.0
+            ],
+            "width_px": 387,
+            "height_px": 935,
+            "centroid_normalized": [
+              0.4993,
+              0.5706
+            ],
+            "density": 0.7042,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "close-up": {
+          "file": "sheets/half-up.png",
+          "blake3": "f6e70ccfda5568be92efabf98786758a15b100dbffef6f864a3c71d3de7810a7",
+          "coverage": 0.28552,
+          "hair_pixels": 592054,
+          "luminance": {
+            "mean": 0.12246,
+            "p10": 0.02645,
+            "p50": 0.03768,
+            "p90": 0.35651,
+            "p99": 0.43123,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000412,
+            "fraction_over_0_8": 8e-6,
+            "clipped_fraction": 8e-6
+          },
+          "silhouette": {
+            "bbox_px": [
+              580,
+              86,
+              1358,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3022,
+              0.0797,
+              0.7077,
+              1.0
+            ],
+            "width_px": 779,
+            "height_px": 994,
+            "centroid_normalized": [
+              0.4934,
+              0.5955
+            ],
+            "density": 0.7646,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "front": {
+          "file": "sheets/half-up.png",
+          "blake3": "f6e70ccfda5568be92efabf98786758a15b100dbffef6f864a3c71d3de7810a7",
+          "coverage": 0.133609,
+          "hair_pixels": 277051,
+          "luminance": {
+            "mean": 0.14641,
+            "p10": 0.02784,
+            "p50": 0.07889,
+            "p90": 0.3769,
+            "p99": 0.42123,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000155,
+            "fraction_over_0_8": 4e-6,
+            "clipped_fraction": 4e-6
+          },
+          "silhouette": {
+            "bbox_px": [
+              748,
+              131,
+              1176,
+              1055
+            ],
+            "bbox_normalized": [
+              0.3898,
+              0.1214,
+              0.6128,
+              0.9778
+            ],
+            "width_px": 429,
+            "height_px": 925,
+            "centroid_normalized": [
+              0.5005,
+              0.5708
+            ],
+            "density": 0.6982,
+            "frame_margin_px": 24,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/half-up.png",
+          "blake3": "f6e70ccfda5568be92efabf98786758a15b100dbffef6f864a3c71d3de7810a7",
+          "coverage": 0.10354,
+          "hair_pixels": 214701,
+          "luminance": {
+            "mean": 0.0839,
+            "p10": 0.02975,
+            "p50": 0.05345,
+            "p90": 0.17504,
+            "p99": 0.27707,
+            "max": 0.43805
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              739,
+              153,
+              1159,
+              1066
+            ],
+            "bbox_normalized": [
+              0.3851,
+              0.1418,
+              0.604,
+              0.988
+            ],
+            "width_px": 421,
+            "height_px": 914,
+            "centroid_normalized": [
+              0.4964,
+              0.5015
+            ],
+            "density": 0.558,
+            "frame_margin_px": 13,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "high-ponytail",
+      "title": "Высокий хвост",
+      "description": "Собранные в высокий хвост волосы с гладкими прядями у лица и упругой фиксацией.",
+      "style": "high-ponytail",
+      "length_m": 0.55,
+      "eumelanin": 0.8,
+      "pheomelanin": 0.2,
+      "gray": 0.0,
+      "preset_file_blake3": "18f34c7a9ee15e67159e206cfc8e255b53948b02538d5d93785dd7552ff93f64",
+      "parameters_blake3": "9a417d5ccb0e0f3c47432c9d7b04c99b265cef2ddbd55f6078356b3ac3be9efc",
+      "mesh_blake3": "7c9cae6814dced962abe64cf048f6677b6bcc1997dbd1c393f0c23493a0d65ac",
+      "views": {
+        "back": {
+          "file": "sheets/high-ponytail.png",
+          "blake3": "edac9c673f277fe5fb340b65b12b941cd14742900cd279e2e684a9ed35f78f2d",
+          "coverage": 0.042743,
+          "hair_pixels": 88631,
+          "luminance": {
+            "mean": 0.06078,
+            "p10": 0.02612,
+            "p50": 0.04525,
+            "p90": 0.12367,
+            "p99": 0.19059,
+            "max": 0.3085
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              809,
+              140,
+              1112,
+              884
+            ],
+            "bbox_normalized": [
+              0.4216,
+              0.1297,
+              0.5795,
+              0.8193
+            ],
+            "width_px": 304,
+            "height_px": 745,
+            "centroid_normalized": [
+              0.4998,
+              0.3994
+            ],
+            "density": 0.3913,
+            "frame_margin_px": 140,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/high-ponytail.png",
+          "blake3": "edac9c673f277fe5fb340b65b12b941cd14742900cd279e2e684a9ed35f78f2d",
+          "coverage": 0.138776,
+          "hair_pixels": 287765,
+          "luminance": {
+            "mean": 0.1894,
+            "p10": 0.02649,
+            "p50": 0.19002,
+            "p90": 0.38233,
+            "p99": 0.44217,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.00106,
+            "fraction_over_0_8": 0.000035,
+            "clipped_fraction": 0.000021
+          },
+          "silhouette": {
+            "bbox_px": [
+              605,
+              89,
+              1302,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3153,
+              0.0825,
+              0.6785,
+              1.0
+            ],
+            "width_px": 698,
+            "height_px": 991,
+            "centroid_normalized": [
+              0.5082,
+              0.4517
+            ],
+            "density": 0.416,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "front": {
+          "file": "sheets/high-ponytail.png",
+          "blake3": "edac9c673f277fe5fb340b65b12b941cd14742900cd279e2e684a9ed35f78f2d",
+          "coverage": 0.040426,
+          "hair_pixels": 83828,
+          "luminance": {
+            "mean": 0.24908,
+            "p10": 0.03174,
+            "p50": 0.28416,
+            "p90": 0.40125,
+            "p99": 0.44047,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000883,
+            "fraction_over_0_8": 0.000012,
+            "clipped_fraction": 0.000012
+          },
+          "silhouette": {
+            "bbox_px": [
+              797,
+              135,
+              1123,
+              842
+            ],
+            "bbox_normalized": [
+              0.4153,
+              0.1251,
+              0.5852,
+              0.7804
+            ],
+            "width_px": 327,
+            "height_px": 708,
+            "centroid_normalized": [
+              0.5003,
+              0.3714
+            ],
+            "density": 0.3621,
+            "frame_margin_px": 135,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/high-ponytail.png",
+          "blake3": "edac9c673f277fe5fb340b65b12b941cd14742900cd279e2e684a9ed35f78f2d",
+          "coverage": 0.038257,
+          "hair_pixels": 79329,
+          "luminance": {
+            "mean": 0.08734,
+            "p10": 0.02906,
+            "p50": 0.07715,
+            "p90": 0.16299,
+            "p99": 0.24232,
+            "max": 0.4255
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              793,
+              146,
+              1141,
+              860
+            ],
+            "bbox_normalized": [
+              0.4132,
+              0.1353,
+              0.5946,
+              0.797
+            ],
+            "width_px": 349,
+            "height_px": 715,
+            "centroid_normalized": [
+              0.5333,
+              0.3434
+            ],
+            "density": 0.3179,
+            "frame_margin_px": 146,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "jet-black",
+      "title": "Иссиня-чёрные",
+      "description": "Глубокий тёмный пигмент с холодным глянцевым бликом на канонической стрижке.",
+      "style": "short-layered",
+      "length_m": 0.3,
+      "eumelanin": 0.97,
+      "pheomelanin": 0.05,
+      "gray": 0.0,
+      "preset_file_blake3": "23f3eea51264cfd5e1afc8ccdc95f459f319af6ccd9334483eaf0dd6b755253c",
+      "parameters_blake3": "6ce1424726c5947afd259c4c9c1101e38efc22ac0c2edf041fa938401e881407",
+      "mesh_blake3": "f64bcf80ddd9d8e41fe080e003204bb72574443901c90a64075d5f825c560ffb",
+      "views": {
+        "back": {
+          "file": "sheets/jet-black.png",
+          "blake3": "9f5122383b78c3454cad326a96fea95b84a18d614898ed8f6ae1db99fb41f114",
+          "coverage": 0.065466,
+          "hair_pixels": 135750,
+          "luminance": {
+            "mean": 0.04532,
+            "p10": 0.01972,
+            "p50": 0.02555,
+            "p90": 0.10535,
+            "p99": 0.20236,
+            "max": 0.38835
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              742,
+              196,
+              1151,
+              744
+            ],
+            "bbox_normalized": [
+              0.3867,
+              0.1816,
+              0.5998,
+              0.6895
+            ],
+            "width_px": 410,
+            "height_px": 549,
+            "centroid_normalized": [
+              0.5003,
+              0.4256
+            ],
+            "density": 0.6031,
+            "frame_margin_px": 196,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/jet-black.png",
+          "blake3": "9f5122383b78c3454cad326a96fea95b84a18d614898ed8f6ae1db99fb41f114",
+          "coverage": 0.250635,
+          "hair_pixels": 519716,
+          "luminance": {
+            "mean": 0.19638,
+            "p10": 0.01699,
+            "p50": 0.21125,
+            "p90": 0.37729,
+            "p99": 0.43653,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001156,
+            "fraction_over_0_8": 0.000037,
+            "clipped_fraction": 0.000027
+          },
+          "silhouette": {
+            "bbox_px": [
+              597,
+              160,
+              1336,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3111,
+              0.1483,
+              0.6962,
+              1.0
+            ],
+            "width_px": 740,
+            "height_px": 920,
+            "centroid_normalized": [
+              0.5042,
+              0.5852
+            ],
+            "density": 0.7634,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "front": {
+          "file": "sheets/jet-black.png",
+          "blake3": "9f5122383b78c3454cad326a96fea95b84a18d614898ed8f6ae1db99fb41f114",
+          "coverage": 0.067528,
+          "hair_pixels": 140026,
+          "luminance": {
+            "mean": 0.21602,
+            "p10": 0.02205,
+            "p50": 0.24717,
+            "p90": 0.38961,
+            "p99": 0.42692,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000893,
+            "fraction_over_0_8": 0.000021,
+            "clipped_fraction": 0.000021
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              166,
+              1189,
+              758
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1538,
+              0.6196,
+              0.7025
+            ],
+            "width_px": 407,
+            "height_px": 593,
+            "centroid_normalized": [
+              0.5006,
+              0.3983
+            ],
+            "density": 0.5802,
+            "frame_margin_px": 166,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/jet-black.png",
+          "blake3": "9f5122383b78c3454cad326a96fea95b84a18d614898ed8f6ae1db99fb41f114",
+          "coverage": 0.034696,
+          "hair_pixels": 71946,
+          "luminance": {
+            "mean": 0.06676,
+            "p10": 0.02036,
+            "p50": 0.03524,
+            "p90": 0.16388,
+            "p99": 0.37944,
+            "max": 0.45332
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              183,
+              1159,
+              787
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1696,
+              0.604,
+              0.7294
+            ],
+            "width_px": 377,
+            "height_px": 605,
+            "centroid_normalized": [
+              0.5179,
+              0.3636
+            ],
+            "density": 0.3154,
+            "frame_margin_px": 183,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "lob",
+      "title": "Лоб",
+      "description": "Удлинённое каре до плеч с лёгкой волной и естественной слоистостью.",
+      "style": "lob",
+      "length_m": 0.33,
+      "eumelanin": 0.65,
+      "pheomelanin": 0.32,
+      "gray": 0.0,
+      "preset_file_blake3": "4d59dc550e6d9bbe4a5e24c791442704bf4b111a51d0fdc2fc86e62e518279fa",
+      "parameters_blake3": "eaabed6bb01d3ed8e6de2c32cb57ab9c63d3e85c5e8d18405716aa7477c9a4ca",
+      "mesh_blake3": "12aba938e32ea357273a4fa11f338d896087f6fecffd3d958892466949f65c4d",
+      "views": {
+        "back": {
+          "file": "sheets/lob.png",
+          "blake3": "0f5403da85a64fb4bde6b5c30c70a4cf746a7368763138478d5d6fd6748e3aee",
+          "coverage": 0.074902,
+          "hair_pixels": 155317,
+          "luminance": {
+            "mean": 0.07252,
+            "p10": 0.03114,
+            "p50": 0.05915,
+            "p90": 0.13685,
+            "p99": 0.22046,
+            "max": 0.39588
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              763,
+              163,
+              1168,
+              751
+            ],
+            "bbox_normalized": [
+              0.3976,
+              0.1511,
+              0.6087,
+              0.696
+            ],
+            "width_px": 406,
+            "height_px": 589,
+            "centroid_normalized": [
+              0.5005,
+              0.4341
+            ],
+            "density": 0.6495,
+            "frame_margin_px": 163,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/lob.png",
+          "blake3": "0f5403da85a64fb4bde6b5c30c70a4cf746a7368763138478d5d6fd6748e3aee",
+          "coverage": 0.294773,
+          "hair_pixels": 611242,
+          "luminance": {
+            "mean": 0.13022,
+            "p10": 0.02928,
+            "p50": 0.06646,
+            "p90": 0.34814,
+            "p99": 0.43202,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000522,
+            "fraction_over_0_8": 0.000015,
+            "clipped_fraction": 0.000013
+          },
+          "silhouette": {
+            "bbox_px": [
+              547,
+              117,
+              1367,
+              1079
+            ],
+            "bbox_normalized": [
+              0.285,
+              0.1084,
+              0.7124,
+              1.0
+            ],
+            "width_px": 821,
+            "height_px": 963,
+            "centroid_normalized": [
+              0.4913,
+              0.6001
+            ],
+            "density": 0.7731,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "front": {
+          "file": "sheets/lob.png",
+          "blake3": "0f5403da85a64fb4bde6b5c30c70a4cf746a7368763138478d5d6fd6748e3aee",
+          "coverage": 0.080514,
+          "hair_pixels": 166954,
+          "luminance": {
+            "mean": 0.15238,
+            "p10": 0.03366,
+            "p50": 0.10647,
+            "p90": 0.37258,
+            "p99": 0.42123,
+            "max": 0.99872
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000323,
+            "fraction_over_0_8": 6e-6,
+            "clipped_fraction": 6e-6
+          },
+          "silhouette": {
+            "bbox_px": [
+              771,
+              146,
+              1147,
+              754
+            ],
+            "bbox_normalized": [
+              0.4018,
+              0.1353,
+              0.5977,
+              0.6988
+            ],
+            "width_px": 377,
+            "height_px": 609,
+            "centroid_normalized": [
+              0.5003,
+              0.4155
+            ],
+            "density": 0.7272,
+            "frame_margin_px": 146,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/lob.png",
+          "blake3": "0f5403da85a64fb4bde6b5c30c70a4cf746a7368763138478d5d6fd6748e3aee",
+          "coverage": 0.073855,
+          "hair_pixels": 153146,
+          "luminance": {
+            "mean": 0.08001,
+            "p10": 0.03192,
+            "p50": 0.05843,
+            "p90": 0.16669,
+            "p99": 0.25935,
+            "max": 0.39864
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              773,
+              154,
+              1151,
+              745
+            ],
+            "bbox_normalized": [
+              0.4028,
+              0.1427,
+              0.5998,
+              0.6905
+            ],
+            "width_px": 379,
+            "height_px": 592,
+            "centroid_normalized": [
+              0.4935,
+              0.3964
+            ],
+            "density": 0.6826,
+            "frame_margin_px": 154,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "low-bun",
+      "title": "Низкий пучок",
+      "description": "Аккуратный пучок на затылке с гладкой укладкой и мягкими прядями у лица.",
+      "style": "low-bun",
+      "length_m": 0.42,
+      "eumelanin": 0.76,
+      "pheomelanin": 0.24,
+      "gray": 0.0,
+      "preset_file_blake3": "5018683c7bab38862f4b07e7234ea270bbfbca84fbc129e125bf0429189c0a93",
+      "parameters_blake3": "61339bf407c6b6875f31747aa1cf48dce192d75782218db50316445d496c259e",
+      "mesh_blake3": "d15d5abb80207ef0198c0fa93bd09404d990e07d8d653eccf5ab379e38efc1c1",
+      "views": {
+        "back": {
+          "file": "sheets/low-bun.png",
+          "blake3": "426dd33d7697ce166de84e121bc86d50a3a0c31bb29cca6c9ac87cd77d6531cf",
+          "coverage": 0.028595,
+          "hair_pixels": 59294,
+          "luminance": {
+            "mean": 0.12036,
+            "p10": 0.03853,
+            "p50": 0.11774,
+            "p90": 0.19901,
+            "p99": 0.28398,
+            "max": 0.39871
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              802,
+              162,
+              1136,
+              474
+            ],
+            "bbox_normalized": [
+              0.4179,
+              0.1501,
+              0.592,
+              0.4393
+            ],
+            "width_px": 335,
+            "height_px": 313,
+            "centroid_normalized": [
+              0.5019,
+              0.2867
+            ],
+            "density": 0.5655,
+            "frame_margin_px": 162,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/low-bun.png",
+          "blake3": "426dd33d7697ce166de84e121bc86d50a3a0c31bb29cca6c9ac87cd77d6531cf",
+          "coverage": 0.127396,
+          "hair_pixels": 264168,
+          "luminance": {
+            "mean": 0.17287,
+            "p10": 0.01975,
+            "p50": 0.1369,
+            "p90": 0.39049,
+            "p99": 0.44482,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.00142,
+            "fraction_over_0_8": 0.000053,
+            "clipped_fraction": 0.000038
+          },
+          "silhouette": {
+            "bbox_px": [
+              591,
+              108,
+              1315,
+              744
+            ],
+            "bbox_normalized": [
+              0.308,
+              0.1001,
+              0.6853,
+              0.6895
+            ],
+            "width_px": 725,
+            "height_px": 637,
+            "centroid_normalized": [
+              0.5046,
+              0.3765
+            ],
+            "density": 0.572,
+            "frame_margin_px": 108,
+            "touches_frame": false
+          }
+        },
+        "front": {
+          "file": "sheets/low-bun.png",
+          "blake3": "426dd33d7697ce166de84e121bc86d50a3a0c31bb29cca6c9ac87cd77d6531cf",
+          "coverage": 0.03257,
+          "hair_pixels": 67537,
+          "luminance": {
+            "mean": 0.20118,
+            "p10": 0.02198,
+            "p50": 0.20992,
+            "p90": 0.39314,
+            "p99": 0.43748,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001851,
+            "fraction_over_0_8": 0.000044,
+            "clipped_fraction": 0.000044
+          },
+          "silhouette": {
+            "bbox_px": [
+              791,
+              140,
+              1125,
+              476
+            ],
+            "bbox_normalized": [
+              0.4122,
+              0.1297,
+              0.5862,
+              0.4411
+            ],
+            "width_px": 335,
+            "height_px": 337,
+            "centroid_normalized": [
+              0.4991,
+              0.2749
+            ],
+            "density": 0.5982,
+            "frame_margin_px": 140,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/low-bun.png",
+          "blake3": "426dd33d7697ce166de84e121bc86d50a3a0c31bb29cca6c9ac87cd77d6531cf",
+          "coverage": 0.028711,
+          "hair_pixels": 59535,
+          "luminance": {
+            "mean": 0.07219,
+            "p10": 0.02346,
+            "p50": 0.04466,
+            "p90": 0.16149,
+            "p99": 0.25129,
+            "max": 0.41121
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              784,
+              161,
+              1202,
+              475
+            ],
+            "bbox_normalized": [
+              0.4085,
+              0.1492,
+              0.6264,
+              0.4402
+            ],
+            "width_px": 419,
+            "height_px": 315,
+            "centroid_normalized": [
+              0.5236,
+              0.2726
+            ],
+            "density": 0.4511,
+            "frame_margin_px": 161,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "pixie",
+      "title": "Пикси",
+      "description": "Короткая стрижка с рваной чёлкой, объёмом у макушки и открытыми висками.",
+      "style": "pixie",
+      "length_m": 0.11,
+      "eumelanin": 0.55,
+      "pheomelanin": 0.42,
+      "gray": 0.0,
+      "preset_file_blake3": "bd0d5e9b86ed30d1e6f71ddbe69a49a25b539d32f0e09146aafd71afc4dfc8e4",
+      "parameters_blake3": "2fcb4a0278216283f67ca0f445f1fa04211c9aefe5df644cad3de56e9a195687",
+      "mesh_blake3": "07145d53711adcb8f35484bba02a91519a4d9d472c435e34d4a3b4074f269c77",
+      "views": {
+        "back": {
+          "file": "sheets/pixie.png",
+          "blake3": "717f1a5221d9ff5bb4ed44902ff8e1a93ddfe21f0466da739dd18d04a3802b17",
+          "coverage": 0.03565,
+          "hair_pixels": 73924,
+          "luminance": {
+            "mean": 0.09295,
+            "p10": 0.04507,
+            "p50": 0.07603,
+            "p90": 0.17091,
+            "p99": 0.25505,
+            "max": 0.42829
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              758,
+              138,
+              1162,
+              438
+            ],
+            "bbox_normalized": [
+              0.395,
+              0.1279,
+              0.6055,
+              0.4059
+            ],
+            "width_px": 405,
+            "height_px": 301,
+            "centroid_normalized": [
+              0.4984,
+              0.2768
+            ],
+            "density": 0.6064,
+            "frame_margin_px": 138,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/pixie.png",
+          "blake3": "717f1a5221d9ff5bb4ed44902ff8e1a93ddfe21f0466da739dd18d04a3802b17",
+          "coverage": 0.172991,
+          "hair_pixels": 358715,
+          "luminance": {
+            "mean": 0.13084,
+            "p10": 0.03952,
+            "p50": 0.06795,
+            "p90": 0.34086,
+            "p99": 0.42949,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001341,
+            "fraction_over_0_8": 0.000025,
+            "clipped_fraction": 0.000022
+          },
+          "silhouette": {
+            "bbox_px": [
+              492,
+              84,
+              1420,
+              734
+            ],
+            "bbox_normalized": [
+              0.2564,
+              0.0778,
+              0.74,
+              0.6803
+            ],
+            "width_px": 929,
+            "height_px": 651,
+            "centroid_normalized": [
+              0.4989,
+              0.3862
+            ],
+            "density": 0.5931,
+            "frame_margin_px": 84,
+            "touches_frame": false
+          }
+        },
+        "front": {
+          "file": "sheets/pixie.png",
+          "blake3": "717f1a5221d9ff5bb4ed44902ff8e1a93ddfe21f0466da739dd18d04a3802b17",
+          "coverage": 0.041356,
+          "hair_pixels": 85755,
+          "luminance": {
+            "mean": 0.16162,
+            "p10": 0.04635,
+            "p50": 0.10228,
+            "p90": 0.36398,
+            "p99": 0.42409,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001458,
+            "fraction_over_0_8": 0.000035,
+            "clipped_fraction": 0.000035
+          },
+          "silhouette": {
+            "bbox_px": [
+              748,
+              131,
+              1173,
+              435
+            ],
+            "bbox_normalized": [
+              0.3898,
+              0.1214,
+              0.6113,
+              0.4032
+            ],
+            "width_px": 426,
+            "height_px": 305,
+            "centroid_normalized": [
+              0.501,
+              0.2747
+            ],
+            "density": 0.66,
+            "frame_margin_px": 131,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/pixie.png",
+          "blake3": "717f1a5221d9ff5bb4ed44902ff8e1a93ddfe21f0466da739dd18d04a3802b17",
+          "coverage": 0.038397,
+          "hair_pixels": 79621,
+          "luminance": {
+            "mean": 0.10834,
+            "p10": 0.04744,
+            "p50": 0.07912,
+            "p90": 0.22399,
+            "p99": 0.29929,
+            "max": 0.40952
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              758,
+              142,
+              1164,
+              443
+            ],
+            "bbox_normalized": [
+              0.395,
+              0.1316,
+              0.6066,
+              0.4106
+            ],
+            "width_px": 407,
+            "height_px": 302,
+            "centroid_normalized": [
+              0.5086,
+              0.2689
+            ],
+            "density": 0.6478,
+            "frame_margin_px": 142,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "platinum-blonde",
+      "title": "Платиновая блондинка",
+      "description": "Холодный светлый пигмент на канонической короткой слоистой стрижке с выраженным блеском.",
+      "style": "short-layered",
+      "length_m": 0.3,
+      "eumelanin": 0.1,
+      "pheomelanin": 0.18,
+      "gray": 0.0,
+      "preset_file_blake3": "5574ef78ffcaaed7bc2aef76bc1ef658f3e1373c3e31bc2381c269d15e9459e8",
+      "parameters_blake3": "57e7ba907fce26548b35c80b5dd8fa19a6c7d103d691297d3a22d2e73d9f5833",
+      "mesh_blake3": "4e3d4537835df4a30d060e10821c144ff9f4748d798dd977cdccc917e0528922",
+      "views": {
+        "back": {
+          "file": "sheets/platinum-blonde.png",
+          "blake3": "52eecb68891820f4bd27ace42189c322687e2823bbba328d140ace2715a46e7e",
+          "coverage": 0.065493,
+          "hair_pixels": 135807,
+          "luminance": {
+            "mean": 0.23655,
+            "p10": 0.18535,
+            "p50": 0.21771,
+            "p90": 0.32913,
+            "p99": 0.5043,
+            "max": 0.69299
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.01106,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              742,
+              196,
+              1151,
+              744
+            ],
+            "bbox_normalized": [
+              0.3867,
+              0.1816,
+              0.5998,
+              0.6895
+            ],
+            "width_px": 410,
+            "height_px": 549,
+            "centroid_normalized": [
+              0.5003,
+              0.4256
+            ],
+            "density": 0.6033,
+            "frame_margin_px": 196,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/platinum-blonde.png",
+          "blake3": "52eecb68891820f4bd27ace42189c322687e2823bbba328d140ace2715a46e7e",
+          "coverage": 0.250584,
+          "hair_pixels": 519612,
+          "luminance": {
+            "mean": 0.27213,
+            "p10": 0.17532,
+            "p50": 0.26515,
+            "p90": 0.38741,
+            "p99": 0.45149,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001917,
+            "fraction_over_0_8": 0.000037,
+            "clipped_fraction": 0.000027
+          },
+          "silhouette": {
+            "bbox_px": [
+              597,
+              160,
+              1336,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3111,
+              0.1483,
+              0.6962,
+              1.0
+            ],
+            "width_px": 740,
+            "height_px": 920,
+            "centroid_normalized": [
+              0.5042,
+              0.5851
+            ],
+            "density": 0.7632,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "front": {
+          "file": "sheets/platinum-blonde.png",
+          "blake3": "52eecb68891820f4bd27ace42189c322687e2823bbba328d140ace2715a46e7e",
+          "coverage": 0.067475,
+          "hair_pixels": 139917,
+          "luminance": {
+            "mean": 0.2877,
+            "p10": 0.18581,
+            "p50": 0.28592,
+            "p90": 0.39346,
+            "p99": 0.44329,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001429,
+            "fraction_over_0_8": 0.000021,
+            "clipped_fraction": 0.000021
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              166,
+              1189,
+              758
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1538,
+              0.6196,
+              0.7025
+            ],
+            "width_px": 407,
+            "height_px": 593,
+            "centroid_normalized": [
+              0.5005,
+              0.3981
+            ],
+            "density": 0.5797,
+            "frame_margin_px": 166,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/platinum-blonde.png",
+          "blake3": "52eecb68891820f4bd27ace42189c322687e2823bbba328d140ace2715a46e7e",
+          "coverage": 0.034684,
+          "hair_pixels": 71920,
+          "luminance": {
+            "mean": 0.24264,
+            "p10": 0.1725,
+            "p50": 0.22903,
+            "p90": 0.33671,
+            "p99": 0.50957,
+            "max": 0.6541
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.01104,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              183,
+              1159,
+              786
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1696,
+              0.604,
+              0.7285
+            ],
+            "width_px": 377,
+            "height_px": 604,
+            "centroid_normalized": [
+              0.5179,
+              0.3634
+            ],
+            "density": 0.3158,
+            "frame_margin_px": 183,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "side-swept-bangs",
+      "title": "Косые пряди",
+      "description": "Удлинённая чёлка набок, гладкая длина до плеч и лёгкий боковой объём.",
+      "style": "side-swept-bangs",
+      "length_m": 0.42,
+      "eumelanin": 0.72,
+      "pheomelanin": 0.25,
+      "gray": 0.0,
+      "preset_file_blake3": "da1a4de6f4bf38ea28061b54f60af5d4cd2dd9ecc777122680642d701b8e3374",
+      "parameters_blake3": "ea4466f05f684f10654fef50e1c66afed6705c9031d6a4a8251fb4a03dd50584",
+      "mesh_blake3": "3d6b156965cb16e7cfd679471a636613e8b1f0887086dc90d607dd7dbad6bd47",
+      "views": {
+        "back": {
+          "file": "sheets/side-swept-bangs.png",
+          "blake3": "109fd6bd66ab21333c4b55c5109abc9c79daefad543fb2e8af81a817e7767070",
+          "coverage": 0.093428,
+          "hair_pixels": 193732,
+          "luminance": {
+            "mean": 0.05234,
+            "p10": 0.02893,
+            "p50": 0.03547,
+            "p90": 0.10162,
+            "p99": 0.19826,
+            "max": 0.35694
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              770,
+              173,
+              1143,
+              915
+            ],
+            "bbox_normalized": [
+              0.4013,
+              0.1603,
+              0.5956,
+              0.848
+            ],
+            "width_px": 374,
+            "height_px": 743,
+            "centroid_normalized": [
+              0.5005,
+              0.5107
+            ],
+            "density": 0.6972,
+            "frame_margin_px": 164,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/side-swept-bangs.png",
+          "blake3": "109fd6bd66ab21333c4b55c5109abc9c79daefad543fb2e8af81a817e7767070",
+          "coverage": 0.254555,
+          "hair_pixels": 527845,
+          "luminance": {
+            "mean": 0.17454,
+            "p10": 0.02682,
+            "p50": 0.1698,
+            "p90": 0.36167,
+            "p99": 0.4106,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001068,
+            "fraction_over_0_8": 0.000036,
+            "clipped_fraction": 0.000027
+          },
+          "silhouette": {
+            "bbox_px": [
+              586,
+              121,
+              1354,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3054,
+              0.1121,
+              0.7056,
+              1.0
+            ],
+            "width_px": 769,
+            "height_px": 959,
+            "centroid_normalized": [
+              0.4997,
+              0.5968
+            ],
+            "density": 0.7158,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "front": {
+          "file": "sheets/side-swept-bangs.png",
+          "blake3": "109fd6bd66ab21333c4b55c5109abc9c79daefad543fb2e8af81a817e7767070",
+          "coverage": 0.092346,
+          "hair_pixels": 191488,
+          "luminance": {
+            "mean": 0.24059,
+            "p10": 0.03531,
+            "p50": 0.28018,
+            "p90": 0.39476,
+            "p99": 0.42245,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000433,
+            "fraction_over_0_8": 0.000016,
+            "clipped_fraction": 0.000016
+          },
+          "silhouette": {
+            "bbox_px": [
+              764,
+              149,
+              1156,
+              896
+            ],
+            "bbox_normalized": [
+              0.3981,
+              0.1381,
+              0.6024,
+              0.8304
+            ],
+            "width_px": 393,
+            "height_px": 748,
+            "centroid_normalized": [
+              0.4996,
+              0.4836
+            ],
+            "density": 0.6514,
+            "frame_margin_px": 149,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/side-swept-bangs.png",
+          "blake3": "109fd6bd66ab21333c4b55c5109abc9c79daefad543fb2e8af81a817e7767070",
+          "coverage": 0.059743,
+          "hair_pixels": 123883,
+          "luminance": {
+            "mean": 0.09334,
+            "p10": 0.02789,
+            "p50": 0.06487,
+            "p90": 0.20826,
+            "p99": 0.31763,
+            "max": 0.99747
+          },
+          "highlights": {
+            "fraction_over_0_5": 8e-6,
+            "fraction_over_0_8": 8e-6,
+            "clipped_fraction": 8e-6
+          },
+          "silhouette": {
+            "bbox_px": [
+              765,
+              165,
+              1162,
+              896
+            ],
+            "bbox_normalized": [
+              0.3986,
+              0.1529,
+              0.6055,
+              0.8304
+            ],
+            "width_px": 398,
+            "height_px": 732,
+            "centroid_normalized": [
+              0.5129,
+              0.414
+            ],
+            "density": 0.4252,
+            "frame_margin_px": 165,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "silver-gray",
+      "title": "Серебристая седина",
+      "description": "Светлая седина с естественным переходом тона на канонической короткой слоистой стрижке.",
+      "style": "short-layered",
+      "length_m": 0.3,
+      "eumelanin": 0.5,
+      "pheomelanin": 0.15,
+      "gray": 0.85,
+      "preset_file_blake3": "9ed45de3ad8347d53256ba4a7679647c403ae87c3dfc2f36cd76015bad2c3e6f",
+      "parameters_blake3": "7b987b484f6d78fb690641fb96061cf1c95fadd4f5a2a8dac5ff971c44958092",
+      "mesh_blake3": "86f96e68618af99c053ed3550d3b5143b740a89d76824a4cbd6e4d79580717b4",
+      "views": {
+        "back": {
+          "file": "sheets/silver-gray.png",
+          "blake3": "a68270aed0e5ce3e82f7e06300786b41727e1a41a6474ded7dc87e34d95031e2",
+          "coverage": 0.061944,
+          "hair_pixels": 128448,
+          "luminance": {
+            "mean": 0.16458,
+            "p10": 0.12651,
+            "p50": 0.14374,
+            "p90": 0.24738,
+            "p99": 0.38839,
+            "max": 0.5583
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000148,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              743,
+              196,
+              1150,
+              743
+            ],
+            "bbox_normalized": [
+              0.3872,
+              0.1816,
+              0.5993,
+              0.6886
+            ],
+            "width_px": 408,
+            "height_px": 548,
+            "centroid_normalized": [
+              0.5001,
+              0.419
+            ],
+            "density": 0.5745,
+            "frame_margin_px": 196,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/silver-gray.png",
+          "blake3": "a68270aed0e5ce3e82f7e06300786b41727e1a41a6474ded7dc87e34d95031e2",
+          "coverage": 0.218953,
+          "hair_pixels": 454021,
+          "luminance": {
+            "mean": 0.24205,
+            "p10": 0.11682,
+            "p50": 0.23882,
+            "p90": 0.37891,
+            "p99": 0.43779,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.001183,
+            "fraction_over_0_8": 0.000042,
+            "clipped_fraction": 0.000031
+          },
+          "silhouette": {
+            "bbox_px": [
+              598,
+              160,
+              1336,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3116,
+              0.1483,
+              0.6962,
+              1.0
+            ],
+            "width_px": 739,
+            "height_px": 920,
+            "centroid_normalized": [
+              0.5028,
+              0.5717
+            ],
+            "density": 0.6678,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "front": {
+          "file": "sheets/silver-gray.png",
+          "blake3": "a68270aed0e5ce3e82f7e06300786b41727e1a41a6474ded7dc87e34d95031e2",
+          "coverage": 0.061122,
+          "hair_pixels": 126742,
+          "luminance": {
+            "mean": 0.25472,
+            "p10": 0.1319,
+            "p50": 0.2555,
+            "p90": 0.38706,
+            "p99": 0.42682,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000797,
+            "fraction_over_0_8": 0.000016,
+            "clipped_fraction": 0.000016
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              166,
+              1189,
+              758
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1538,
+              0.6196,
+              0.7025
+            ],
+            "width_px": 407,
+            "height_px": 593,
+            "centroid_normalized": [
+              0.5004,
+              0.3891
+            ],
+            "density": 0.5251,
+            "frame_margin_px": 166,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/silver-gray.png",
+          "blake3": "a68270aed0e5ce3e82f7e06300786b41727e1a41a6474ded7dc87e34d95031e2",
+          "coverage": 0.033151,
+          "hair_pixels": 68742,
+          "luminance": {
+            "mean": 0.1758,
+            "p10": 0.12241,
+            "p50": 0.15623,
+            "p90": 0.258,
+            "p99": 0.40952,
+            "max": 0.53984
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000291,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              783,
+              183,
+              1158,
+              786
+            ],
+            "bbox_normalized": [
+              0.408,
+              0.1696,
+              0.6034,
+              0.7285
+            ],
+            "width_px": 376,
+            "height_px": 604,
+            "centroid_normalized": [
+              0.5172,
+              0.3575
+            ],
+            "density": 0.3027,
+            "frame_margin_px": 183,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "sleek-long",
+      "title": "Гладкие длинные",
+      "description": "Прямые блестящие волосы до лопаток с боковым пробором и лёгким объёмом у корней.",
+      "style": "sleek-long",
+      "length_m": 0.62,
+      "eumelanin": 0.82,
+      "pheomelanin": 0.18,
+      "gray": 0.0,
+      "preset_file_blake3": "8455a1dc5a3c49302c2cc5a87880edc34775d883728669f551e35f8dec888fd2",
+      "parameters_blake3": "4dd42a540a9d93c4b850629564d3f139e1f211d0f5f1f630e9da5e3443d5b076",
+      "mesh_blake3": "0efeeae7f3cb9822d9368e3389e8dcfa87a05bad5f9cba29fdeadcd584744246",
+      "views": {
+        "back": {
+          "file": "sheets/sleek-long.png",
+          "blake3": "5fd3a1cf47e11d4cab93fdc4e4f2b91daea09e7129dcaef5612134d9a5f6f72e",
+          "coverage": 0.122213,
+          "hair_pixels": 253420,
+          "luminance": {
+            "mean": 0.03997,
+            "p10": 0.02293,
+            "p50": 0.02717,
+            "p90": 0.08037,
+            "p99": 0.16705,
+            "max": 0.34037
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              780,
+              174,
+              1139,
+              1079
+            ],
+            "bbox_normalized": [
+              0.4065,
+              0.1613,
+              0.5935,
+              1.0
+            ],
+            "width_px": 360,
+            "height_px": 906,
+            "centroid_normalized": [
+              0.5007,
+              0.6089
+            ],
+            "density": 0.777,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "close-up": {
+          "file": "sheets/sleek-long.png",
+          "blake3": "5fd3a1cf47e11d4cab93fdc4e4f2b91daea09e7129dcaef5612134d9a5f6f72e",
+          "coverage": 0.262288,
+          "hair_pixels": 543881,
+          "luminance": {
+            "mean": 0.13495,
+            "p10": 0.02112,
+            "p50": 0.04877,
+            "p90": 0.36529,
+            "p99": 0.43493,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000809,
+            "fraction_over_0_8": 0.000017,
+            "clipped_fraction": 0.000015
+          },
+          "silhouette": {
+            "bbox_px": [
+              583,
+              156,
+              1330,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3038,
+              0.1446,
+              0.6931,
+              1.0
+            ],
+            "width_px": 748,
+            "height_px": 924,
+            "centroid_normalized": [
+              0.4897,
+              0.6099
+            ],
+            "density": 0.7869,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "front": {
+          "file": "sheets/sleek-long.png",
+          "blake3": "5fd3a1cf47e11d4cab93fdc4e4f2b91daea09e7129dcaef5612134d9a5f6f72e",
+          "coverage": 0.136279,
+          "hair_pixels": 282589,
+          "luminance": {
+            "mean": 0.15085,
+            "p10": 0.02173,
+            "p50": 0.07837,
+            "p90": 0.37816,
+            "p99": 0.42378,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.00023,
+            "fraction_over_0_8": 0.000011,
+            "clipped_fraction": 0.000011
+          },
+          "silhouette": {
+            "bbox_px": [
+              753,
+              165,
+              1165,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3924,
+              0.1529,
+              0.6071,
+              1.0
+            ],
+            "width_px": 413,
+            "height_px": 915,
+            "centroid_normalized": [
+              0.4993,
+              0.608
+            ],
+            "density": 0.7478,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "side": {
+          "file": "sheets/sleek-long.png",
+          "blake3": "5fd3a1cf47e11d4cab93fdc4e4f2b91daea09e7129dcaef5612134d9a5f6f72e",
+          "coverage": 0.096779,
+          "hair_pixels": 200681,
+          "luminance": {
+            "mean": 0.08291,
+            "p10": 0.02386,
+            "p50": 0.04662,
+            "p90": 0.1834,
+            "p99": 0.29138,
+            "max": 0.44773
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              741,
+              180,
+              1155,
+              1079
+            ],
+            "bbox_normalized": [
+              0.3861,
+              0.1668,
+              0.6019,
+              1.0
+            ],
+            "width_px": 415,
+            "height_px": 900,
+            "centroid_normalized": [
+              0.4919,
+              0.5376
+            ],
+            "density": 0.5373,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        }
+      }
+    },
+    {
+      "id": "soft-waves",
+      "title": "Мягкие волны",
+      "description": "Крупная мягкая волна средней длины с естественным объёмом и живым контуром.",
+      "style": "soft-waves",
+      "length_m": 0.5,
+      "eumelanin": 0.64,
+      "pheomelanin": 0.38,
+      "gray": 0.0,
+      "preset_file_blake3": "840c0078329993bfdfac41fe5393ddcc7d9ceab6d3ab48da4f3d545153bce99f",
+      "parameters_blake3": "569228ddc0a8d7a43c81f6aa85af1728bd93714e6222ff0a772cc12a8e595f7e",
+      "mesh_blake3": "b95cde87c05571dd567b39960de9258ac34c1c885fb900eeed5c947971b24f4f",
+      "views": {
+        "back": {
+          "file": "sheets/soft-waves.png",
+          "blake3": "b5aed6fe4a1ac4f95051a5820cb0409eb2c647918224afe892960995209321c6",
+          "coverage": 0.093995,
+          "hair_pixels": 194909,
+          "luminance": {
+            "mean": 0.09027,
+            "p10": 0.03075,
+            "p50": 0.07998,
+            "p90": 0.16638,
+            "p99": 0.23788,
+            "max": 0.36927
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              754,
+              168,
+              1156,
+              876
+            ],
+            "bbox_normalized": [
+              0.3929,
+              0.1557,
+              0.6024,
+              0.8119
+            ],
+            "width_px": 403,
+            "height_px": 709,
+            "centroid_normalized": [
+              0.5012,
+              0.4894
+            ],
+            "density": 0.6822,
+            "frame_margin_px": 168,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/soft-waves.png",
+          "blake3": "b5aed6fe4a1ac4f95051a5820cb0409eb2c647918224afe892960995209321c6",
+          "coverage": 0.294337,
+          "hair_pixels": 610338,
+          "luminance": {
+            "mean": 0.1179,
+            "p10": 0.02817,
+            "p50": 0.07482,
+            "p90": 0.29226,
+            "p99": 0.39389,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000485,
+            "fraction_over_0_8": 0.000016,
+            "clipped_fraction": 0.00001
+          },
+          "silhouette": {
+            "bbox_px": [
+              552,
+              129,
+              1372,
+              1079
+            ],
+            "bbox_normalized": [
+              0.2876,
+              0.1196,
+              0.715,
+              1.0
+            ],
+            "width_px": 821,
+            "height_px": 951,
+            "centroid_normalized": [
+              0.4898,
+              0.599
+            ],
+            "density": 0.7817,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "front": {
+          "file": "sheets/soft-waves.png",
+          "blake3": "b5aed6fe4a1ac4f95051a5820cb0409eb2c647918224afe892960995209321c6",
+          "coverage": 0.100985,
+          "hair_pixels": 209402,
+          "luminance": {
+            "mean": 0.138,
+            "p10": 0.03273,
+            "p50": 0.10022,
+            "p90": 0.33615,
+            "p99": 0.4078,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000267,
+            "fraction_over_0_8": 5e-6,
+            "clipped_fraction": 5e-6
+          },
+          "silhouette": {
+            "bbox_px": [
+              755,
+              152,
+              1180,
+              894
+            ],
+            "bbox_normalized": [
+              0.3934,
+              0.1409,
+              0.6149,
+              0.8285
+            ],
+            "width_px": 426,
+            "height_px": 743,
+            "centroid_normalized": [
+              0.4994,
+              0.4739
+            ],
+            "density": 0.6616,
+            "frame_margin_px": 152,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/soft-waves.png",
+          "blake3": "b5aed6fe4a1ac4f95051a5820cb0409eb2c647918224afe892960995209321c6",
+          "coverage": 0.085127,
+          "hair_pixels": 176519,
+          "luminance": {
+            "mean": 0.10135,
+            "p10": 0.03258,
+            "p50": 0.08729,
+            "p90": 0.18981,
+            "p99": 0.32572,
+            "max": 0.50319
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000011,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              755,
+              167,
+              1157,
+              867
+            ],
+            "bbox_normalized": [
+              0.3934,
+              0.1548,
+              0.6029,
+              0.8035
+            ],
+            "width_px": 403,
+            "height_px": 701,
+            "centroid_normalized": [
+              0.4915,
+              0.4318
+            ],
+            "density": 0.6248,
+            "frame_margin_px": 167,
+            "touches_frame": false
+          }
+        }
+      }
+    },
+    {
+      "id": "twin-tails",
+      "title": "Два хвоста",
+      "description": "Два симметричных хвоста по бокам с объёмом у крепления и живыми концами.",
+      "style": "twin-tails",
+      "length_m": 0.45,
+      "eumelanin": 0.62,
+      "pheomelanin": 0.35,
+      "gray": 0.0,
+      "preset_file_blake3": "7aa9e7b4a65e9f21791970e57245b3020419d1d9550b6a45516c180c17832aa2",
+      "parameters_blake3": "79429423f83523a311e2ef3b09e2d2e684ef05a7636e95c61f65a963b30426b5",
+      "mesh_blake3": "78d328f1cb5bd3cfe15d02f849d5d4c228d44ef5b1019f586285500cc75492d2",
+      "views": {
+        "back": {
+          "file": "sheets/twin-tails.png",
+          "blake3": "22cc39f7b45120b2ecbfac07962db7952ad1ec60fe9e4faea7ad54f0847100cf",
+          "coverage": 0.059646,
+          "hair_pixels": 123681,
+          "luminance": {
+            "mean": 0.08365,
+            "p10": 0.0362,
+            "p50": 0.06561,
+            "p90": 0.16959,
+            "p99": 0.23544,
+            "max": 0.34383
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              740,
+              168,
+              1185,
+              880
+            ],
+            "bbox_normalized": [
+              0.3856,
+              0.1557,
+              0.6175,
+              0.8156
+            ],
+            "width_px": 446,
+            "height_px": 713,
+            "centroid_normalized": [
+              0.5024,
+              0.4264
+            ],
+            "density": 0.3889,
+            "frame_margin_px": 168,
+            "touches_frame": false
+          }
+        },
+        "close-up": {
+          "file": "sheets/twin-tails.png",
+          "blake3": "22cc39f7b45120b2ecbfac07962db7952ad1ec60fe9e4faea7ad54f0847100cf",
+          "coverage": 0.192962,
+          "hair_pixels": 400126,
+          "luminance": {
+            "mean": 0.12043,
+            "p10": 0.02442,
+            "p50": 0.0362,
+            "p90": 0.37532,
+            "p99": 0.43668,
+            "max": 0.62689
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000365,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              574,
+              110,
+              1426,
+              1079
+            ],
+            "bbox_normalized": [
+              0.2991,
+              0.1019,
+              0.7431,
+              1.0
+            ],
+            "width_px": 853,
+            "height_px": 970,
+            "centroid_normalized": [
+              0.5162,
+              0.4985
+            ],
+            "density": 0.4836,
+            "frame_margin_px": 0,
+            "touches_frame": true
+          }
+        },
+        "front": {
+          "file": "sheets/twin-tails.png",
+          "blake3": "22cc39f7b45120b2ecbfac07962db7952ad1ec60fe9e4faea7ad54f0847100cf",
+          "coverage": 0.059057,
+          "hair_pixels": 122460,
+          "luminance": {
+            "mean": 0.16599,
+            "p10": 0.02712,
+            "p50": 0.07558,
+            "p90": 0.37944,
+            "p99": 0.42661,
+            "max": 1.0
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.000539,
+            "fraction_over_0_8": 0.000016,
+            "clipped_fraction": 0.000016
+          },
+          "silhouette": {
+            "bbox_px": [
+              743,
+              141,
+              1166,
+              838
+            ],
+            "bbox_normalized": [
+              0.3872,
+              0.1307,
+              0.6076,
+              0.7766
+            ],
+            "width_px": 424,
+            "height_px": 698,
+            "centroid_normalized": [
+              0.4986,
+              0.3914
+            ],
+            "density": 0.4138,
+            "frame_margin_px": 141,
+            "touches_frame": false
+          }
+        },
+        "side": {
+          "file": "sheets/twin-tails.png",
+          "blake3": "22cc39f7b45120b2ecbfac07962db7952ad1ec60fe9e4faea7ad54f0847100cf",
+          "coverage": 0.044294,
+          "hair_pixels": 91848,
+          "luminance": {
+            "mean": 0.08736,
+            "p10": 0.03146,
+            "p50": 0.07513,
+            "p90": 0.16564,
+            "p99": 0.26075,
+            "max": 0.42378
+          },
+          "highlights": {
+            "fraction_over_0_5": 0.0,
+            "fraction_over_0_8": 0.0,
+            "clipped_fraction": 0.0
+          },
+          "silhouette": {
+            "bbox_px": [
+              781,
+              156,
+              1165,
+              898
+            ],
+            "bbox_normalized": [
+              0.407,
+              0.1446,
+              0.6071,
+              0.8323
+            ],
+            "width_px": 385,
+            "height_px": 743,
+            "centroid_normalized": [
+              0.5315,
+              0.3984
+            ],
+            "density": 0.3211,
+            "frame_margin_px": 156,
+            "touches_frame": false
+          }
+        }
+      }
+    }
+  ]
+}

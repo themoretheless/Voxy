@@ -151,6 +151,37 @@ impl FemaleScene {
         female.distance = 0.5;
         Ok(self)
     }
+    /// Watches a hairstyle preset JSON, live-reloading it like the face preset.
+    /// Unchanged content does not rebuild the groom; invalid JSON or out-of-range
+    /// controls keep the previous valid groom. Frames the head and shoulders.
+    pub fn with_hair_parameter_file(
+        mut self,
+        path: impl Into<std::path::PathBuf>,
+    ) -> DemoResult<Self> {
+        let path = path.into();
+        let parameters =
+            crate::hair_parameters::HairParameters::from_json(&std::fs::read_to_string(&path)?)?;
+        self.female.set_hair_parameters(parameters)?;
+        self.female.hair_parameter_file = Some(path);
+        self.female.yaw = 0.30;
+        self.female.pitch = 0.02;
+        self.female.distance = 1.05;
+        Ok(self)
+    }
+    /// Applies a hairstyle parameter set directly.
+    ///
+    /// # Errors
+    /// Rejects invalid parameters or an unbuildable groom.
+    pub fn with_hair_parameters(
+        mut self,
+        parameters: crate::hair_parameters::HairParameters,
+    ) -> DemoResult<Self> {
+        self.female.set_hair_parameters(parameters)?;
+        self.female.yaw = 0.30;
+        self.female.pitch = 0.02;
+        self.female.distance = 1.05;
+        Ok(self)
+    }
     /// Deposits a neutral fluid patch on the body's reference surface (SI units).
     pub fn with_surface_film(
         mut self,
@@ -427,5 +458,35 @@ impl SceneDemo for FemaleScene {
             self.female.steps
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[cfg_attr(not(feature = "slow-tests"), ignore = "slow: --features slow-tests")]
+    fn hair_preset_file_applies_and_frames_the_head() {
+        let path =
+            std::env::temp_dir().join(format!("voxy-hair-scene-{}.json", std::process::id()));
+        std::fs::write(&path, r#"{"style":"lob","length_m":0.3,"density":0.5}"#).unwrap();
+        let scene = FemaleScene::new()
+            .unwrap()
+            .with_hair_parameter_file(path.clone())
+            .unwrap();
+        assert_eq!(
+            scene.female.hair_parameters.style,
+            crate::hair_parameters::Hairstyle::Lob
+        );
+        assert_eq!(
+            scene.female.hair_parameter_file.as_deref(),
+            Some(path.as_path())
+        );
+        assert!((scene.female.yaw - 0.30).abs() < 1e-6);
+        assert!((scene.female.distance - 1.05).abs() < 1e-6);
+        let guides = scene.female.hair_guide_count();
+        assert!(guides < 469, "lob preset should use fewer guides: {guides}");
+        std::fs::remove_file(path).unwrap();
     }
 }

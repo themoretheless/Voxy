@@ -314,6 +314,63 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
    Для больших воксельных миров действует отдельный критерий `ENG-09`. Физический стенд, подпись,
    нотариализация и целевой p99 остаются обязательными условиями выпуска.
 
+## 4.1 Фотореалистичная генерация волос и причесок (цель с раунда 28)
+
+Цель: параметрическая генерация фотореалистичных волос и причесок для анатомического
+персонажа — от валидируемых параметров и пресетов до физически мотивированного
+рендера, конструктора и доказательной галереи. Реализовано в раунде 28 (2026-12-16):
+
+- **Параметры и пресеты.** `HairParameters` (30 контролов: 27 числовых + 3 enum:
+  21 архетип причёски, пробор, tie/updo), `schema()`/`from_json`/`to_json`/`patched`/
+  `validate`; строгий отказ на неизвестные ключи/диапазоны/non-finite; дефолт
+  воспроизводит канонический groom (469/462 направляющих, 20 сегментов, 60
+  follower'ов) бит-в-бит. 19 пресетов в `assets/characters/hair-presets/` (15
+  геометрических стилей: sleek-long, soft-waves, beach-waves, bob, lob, pixie, curly,
+  coily-afro, side-swept-bangs, high-ponytail, low-bun, half-up, twin-tails, braid,
+  braided-crown + 4 пигментных варианта), схема `assets/characters/hair-controls.json`.
+- **Генератор.** Детерминированный отбор фолликулов по скальпу/hairline/пробору,
+  кривые для свободных, волнистых, кудрявых, coily/afro, bob/lob/pixie/long/layered/
+  fringe/side-swept стилей; волны/завитки на переносимом фрейме; clump/frizz/flyaways
+  для follower'ов; tied-стили через усиленную жёсткость (held-groom: ponytail/bun/
+  half-up/twin-tails/braid/braided-crown); сериализованные init-шаги (workers=1) для
+  кросс-процессной детерминированности; back-centre gap исправлен (непрерывный
+  back-fan, покрытие ≥0.85). `strand_thickness_mm` масштабирует физические rods и в
+  каноническом пути; tie-контролы при `tie_style=none` не ломают канонический путь.
+  Интеграция: `FemaleHair::new_parameterized_with_groom_and_hair_parameters`,
+  `FemaleDemo::{set_hair_parameters,with_hair_parameters,with_hair_parameter_file}`,
+  live reload по mtime (~250 мс), `--hair-preset` в `hair_render`/`female_render`;
+  контракт вершин: rgb — линейный цвет пигмента, a — exposure/AO (1.0), uv.x=-7,
+  uv.y=t.
+- **Фотореалистичный рендер.** Общий `hair_bsdf.wgsl` + CPU-зеркало: продольные
+  R/TT/TRT-лобулы (cuticle tilt α=-0.052, β=0.105), азимутальные d'Eon/Marschner
+  N (βn=0.20), Schlick Fresnel (F0=0.0456), меланиновая абсорбция (eumelanin/
+  pheomelanin через `hair_melanin_absorption_sigma_a`, инверсия пигментного
+  контракта), эллиптический glint (`max(cos 2φ,0)²`), Zinke dual-scattering,
+  Kajiya-K diffuse + небесное заполнение, per-fibre tilt/roughness variation, AO
+  через `color.a`, мягкий shoulder (≤0.98, без клиппинга). Подключён в base/tangent
+  материалы (геометрический tangent threshold 1e-20); `skin_hair.wgsl`/voxel-путь
+  не тронуты (baked short-coat/far-LOD, документировано). GPU-vs-CPU 162 выходов,
+  worst rel err 7.12e-4; naga-валидация. Metal 1920×1080 old-vs-new: 6 конфигураций
+  × 3 вида, 38 PNG (+provenance), zero clipped, пигментный порядок luma jet-black
+  0.217 < brown 0.237 ≈ bob 0.235 < curly 0.289 < copper-red 0.297 < platinum 0.521;
+  new/old base 0.98–1.51×; peak 0.63–0.85; PSNR base 22.5–38.0 / tangent 21.7–38.6.
+- **Конструктор и галерея.** `tools/hair-constructor/` (loopback-only, Host/Origin/
+  port guard, atomic JSON, bounded payload, strict schema/ID, 414/400/403, stdlib) +
+  `hair_constructor` live preview; `hair_gallery` + `tools/render_hair_gallery.py`
+  (19 пресетов × 4 вида, 1920×1080, contact sheet 1920×5694, metrics/summary/
+  provenance, determinism tolerance: 13 byte-identical + 8 PNG ≤73 px Δ≤7/255 +
+  metrics identical); 70 Python-тестов; `docs/hair-constructor.md`,
+  `assets/characters/hair-presets/README.md`, `docs/hair.md`, `rendering.md`.
+- **Проверка.** Независимый верификатор нашёл F1–F6 и docs drift; исправлено:
+  stale bob/curly evidence перегенерированы с provenance; back-gap; thickness
+  canonical path; tie no-op; HDR anatomy-ассеты исключены; docs/PLAN; constructor
+  hardening; gallery refresh. Остаются: tied-стили — authored held-groom (не
+  отдельный constraint solver), braided-crown читается как band/cap, roughness/
+  cuticle и AO-канал пока wiring-only (шейдер использует фиксированные константы/
+  alpha=1.0), нет измеренной BCSDF-калибровки/strand ray shadows, subpixel hatching,
+  live-окно конструктора не запускалось (display offline), галерея — rest pose без
+  динамики, back-gap в high-ponytail/braided-crown by design; M27P6 160 Гц offline.
+
 ## 5. Рефакторинг
 
 - **R1. Длинные функции.** Линты `too_many_lines` (100 строк) и `too_many_arguments` (7) удерживаются как ratchet:
@@ -1527,6 +1584,27 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   checkpoint-поля с legacy-совместимостью, runtime spatial/Doppler/pause).
   MCP-каталог расширен до 80 схем; подробности и ограничения —
   [stride-parity-2026-12-16.md](stride-parity-2026-12-16.md).
+- Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
+  волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
+  исправления; код/доки раунда 28 закоммичены отдельно от параллельного
+  Stride-коммита `15265620`; незакоммиченный photoreal-anatomy WIP и его HDR-ассеты
+  `hotel_room_1k`/`lythwood_room_1k` в коммит не входят): (1) `HairParameters`
+  (30 контролов, schema/JSON/patch/validate, default bit-identical), 19 пресетов,
+  детерминированный генератор причёсок (21 стиль, волны/кудри/coily/afro, clump/
+  frizz/flyaways, tied held-groom, back-fan ≥0.85, thickness физических rods,
+  tie-no-op canonical), интеграция FemaleHair/FemaleDemo/FemaleScene + live reload +
+  `--hair-preset`; (2) фотореалистичный `hair_bsdf.wgsl` (Marschner/d'Eon R/TT/TRT,
+  меланин, dual scattering, glint, Fresnel, shoulder) + CPU mirror, GPU parity
+  7.12e-4, Metal old-vs-new 38 PNG 1920×1080 + provenance; (3) `hair-constructor`
+  (loopback/atomic/validated UI), `hair_gallery` 19×4 вида / contact sheet / metrics /
+  provenance / determinism tolerance, 70 Python-тестов; (4) исправления верификатора:
+  stale bob/curly evidence, back-gap, thickness/tie semantics, docs drift, server
+  hardening, HDR-ассеты исключены. `cargo test --locked --workspace --lib --bins
+  --tests --no-fail-fast` — 6823 прошли, 0 упали, 432 `ignore`, 120 бинарей
+  (depgraph line budget: `female_demo.rs` разгружен в `female_demo/hair_controls.rs`
+  до <1500); clippy `-D warnings`, fmt, diff, boundaries, depgraph (кроме известного
+  env-теста vendored wgpu), Python hair 70/70 (плюс hair contact/recovery 16+3),
+  spec/reference. Остатки — см. раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во
