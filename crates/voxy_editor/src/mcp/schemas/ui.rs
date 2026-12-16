@@ -9,10 +9,6 @@ use voxy_gameplay::{
     UiTooltip, VideoPlayerElement,
 };
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "one built-in catalog function lists UI, localization and video schemas"
-)]
 pub(super) fn entries() -> Vec<SchemaEntry> {
     let mut out = vec![
         entry(
