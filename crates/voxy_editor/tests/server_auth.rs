@@ -3632,11 +3632,11 @@ fn identity_loopback_policy_matrix_spoof_revocation_and_hot_reload()
     ];
     let mut session = 1000_u64;
     for (name, _, key) in &keys {
-        let permitted = allowed
-            .iter()
-            .find(|(identity, _)| identity == name)
-            .map(|(_, commands)| *commands)
-            .unwrap_or(&[]);
+        let permitted: &[IdentityCommand] =
+            match allowed.iter().find(|(identity, _)| identity == name) {
+                Some((_, commands)) => commands,
+                None => &[],
+            };
         for command in all {
             session += 1;
             let body = match command {

@@ -945,18 +945,22 @@ impl ProjectGame {
         // Preserve the exact state bytes for all non-LOD projects. Static
         // certified LOD scenes additionally expose their last selection pass
         // so browser qualification can assert candidate levels and errors.
-        let has_lod = self.graphics.instances.iter().any(|instance| match instance.part {
-            None => self
-                .graphics
-                .models
-                .get(&instance.asset)
-                .is_some_and(|model| model.lod.is_some()),
-            Some(node) => self
-                .graphics
-                .part_models
-                .get(&(instance.asset.clone(), node))
-                .is_some_and(|model| model.part_lods.contains_key(&node)),
-        });
+        let has_lod = self
+            .graphics
+            .instances
+            .iter()
+            .any(|instance| match instance.part {
+                None => self
+                    .graphics
+                    .models
+                    .get(&instance.asset)
+                    .is_some_and(|model| model.lod.is_some()),
+                Some(node) => self
+                    .graphics
+                    .part_models
+                    .get(&(instance.asset.clone(), node))
+                    .is_some_and(|model| model.part_lods.contains_key(&node)),
+            });
         if !has_lod {
             return Ok(document);
         }

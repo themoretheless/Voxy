@@ -2296,24 +2296,23 @@ mod lod_tests {
             vec![Some(0), Some(0), Some(1), Some(1)],
             "textured LOD selections"
         );
-        for (name, center, half_red, half_green, minimum) in [
+        for (name, _center, half_red, half_green, minimum) in [
             ("gltf-near", [-3.6, 0.5], [-4.6, 0.5], [-2.6, 0.5], 300),
             ("obj-near", [3.6, 0.5], [2.6, 0.5], [4.6, 0.5], 300),
             ("gltf-far", [-5.0, -3.6], [-5.125, -3.6], [-4.875, -3.6], 20),
             ("obj-far", [5.0, -3.6], [4.875, -3.6], [5.125, -3.6], 20),
         ] {
-            let half = if minimum > 100 {
+            let (half_width, half_height) = if minimum > 100 {
                 (0.8, 1.8)
             } else {
                 (0.1, 0.18)
             };
-            let (red, green) = count(&image, half_red, half[0], half[1]);
+            let (red, green) = count(&image, half_red, half_width, half_height);
             assert!(red >= minimum, "{name} left red: {red}");
             assert_eq!(green, 0, "{name} left leaked green: {green}");
-            let (red, green) = count(&image, half_green, half[0], half[1]);
+            let (red, green) = count(&image, half_green, half_width, half_height);
             assert!(green >= minimum, "{name} right green: {green}");
             assert_eq!(red, 0, "{name} right leaked red: {red}");
-            let _ = center;
         }
         // Per-part static LOD: near part keeps LOD0 (coarse evicted, separate
         // bundle), far part streams LOD1; raw-GLB part stays base geometry.

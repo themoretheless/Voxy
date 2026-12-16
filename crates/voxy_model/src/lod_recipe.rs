@@ -1,7 +1,7 @@
 //! Explicit versioned `.vmodel` recipe: base model, whole certificate, optional
 //! whole-model texture binding and optional per-part static certificates.
-use serde::{Deserialize, Serialize};
 use crate::{DEFAULT_MATERIAL_KEY, ImportedNode, ModelImportConfig, ModelTexture};
+use serde::{Deserialize, Serialize};
 
 /// Maximum accepted `.vmodel` recipe bytes.
 pub const MAX_LOD_RECIPE_BYTES: usize = 4096;
@@ -153,10 +153,7 @@ pub fn static_texture_binding(nodes: &[ImportedNode]) -> StaticTextureBinding {
 /// Resolves a recipe/part texture override at `image` with optional sidecar
 /// sampling settings (model-wide defaults at `DEFAULT_MATERIAL_KEY`).
 #[must_use]
-pub fn recipe_texture_binding(
-    sidecar: Option<&ModelImportConfig>,
-    image: usize,
-) -> ModelTexture {
+pub fn recipe_texture_binding(sidecar: Option<&ModelImportConfig>, image: usize) -> ModelTexture {
     let default = ModelTexture {
         image,
         sampling: voxy_render::TextureSampling::default(),

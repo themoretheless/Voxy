@@ -87,5 +87,6 @@ representative sample, not a captured runtime window; runtime distribution is be
   ray-march.
 - Offscreen GPU delta is small/noisy on a one-quad pass; large-scene GPU cost unmeasured.
 - Workspace gates were blocked by concurrent external WIP at the final snapshot
-  (`voxy_audio`, `voxy_scene`, `voxy_model`, editor/web fmt/ceilings); round-27 files were
-  rustfmt-clean and clippy-checked before those WIP edits broke the workspace build.
+  (`voxy_audio`, `voxy_scene`, `voxy_model`, editor/web fmt/ceilings); round-27 files are
+  rustfmt-clean, `cargo clippy --no-deps -p voxy_runtime -p voxy_render -p voxy_shell -p
+  voxy_app --lib --tests -- -D warnings` is clean, and depgraph lists only external files.

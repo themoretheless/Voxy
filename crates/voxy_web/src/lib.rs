@@ -234,7 +234,10 @@ mod tests {
                 ("z".into(), None, 1),
             ]
         );
-        assert_eq!(plan.pending, vec![("e".into(), None, 1), ("a".into(), None, 2)]);
+        assert_eq!(
+            plan.pending,
+            vec![("e".into(), None, 1), ("a".into(), None, 2)]
+        );
     }
 
     #[test]

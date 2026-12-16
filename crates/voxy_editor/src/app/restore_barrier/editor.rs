@@ -667,8 +667,8 @@ impl App {
         graphics.animated_models = models.animated;
         graphics.residency_errors.clear();
         graphics.transforms.clear();
-                graphics.lod_history.clear();
-                graphics.whole_part_transforms.clear();
+        graphics.lod_history.clear();
+        graphics.whole_part_transforms.clear();
         graphics.lod_pending.clear();
         graphics.optical_liquids.clear();
         graphics.liquid_revision = None;

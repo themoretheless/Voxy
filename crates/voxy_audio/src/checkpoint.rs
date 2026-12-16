@@ -479,6 +479,10 @@ impl MixerCheckpoint {
     /// The resolver must return the exact saved immutable PCM revision.
     /// # Errors
     /// Rejects resource/format mismatch, invalid state and caller capacity limits.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one checkpoint constructor validates and restores every voice field in order"
+    )]
     pub fn prepare(
         &self,
         mut resolve: impl FnMut(&str) -> Option<Clip>,

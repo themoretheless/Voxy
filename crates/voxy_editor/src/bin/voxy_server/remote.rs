@@ -616,9 +616,10 @@ pub(super) fn run(args: &[OsString]) -> Result<()> {
     if let Some(identity) = identity_name {
         validate_identity_name(&identity, 64)
             .map_err(|reason| format!("invalid client identity '{identity}': {reason}"))?;
-        let key_path = identity_key_path
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| Path::new(directory).join(format!("{identity}.key")));
+        let key_path = identity_key_path.map_or_else(
+            || Path::new(directory).join(format!("{identity}.key")),
+            std::path::PathBuf::from,
+        );
         let key = ReplicationKey::read_file(&key_path)
             .map_err(|error| format!("{}: {error}", key_path.display()))?;
         return run_identity(

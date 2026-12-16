@@ -262,9 +262,9 @@ fn load_recipe_context(
         .transpose()?;
     let mut parts = Vec::with_capacity(recipe.parts.len());
     for part in &recipe.parts {
-        let certificate_source = source.sibling(&part.certificate).map_err(|error| {
-            format!("model recipe part {} certificate: {error}", part.node)
-        })?;
+        let certificate_source = source
+            .sibling(&part.certificate)
+            .map_err(|error| format!("model recipe part {} certificate: {error}", part.node))?;
         let texture_source = part
             .texture
             .as_deref()
@@ -294,7 +294,9 @@ fn read_recipe_texture(
     source: &SourcePath,
     sidecar: Option<&ModelImportConfig>,
 ) -> Result<LoadedLodTexture, String> {
-    let bytes = provider.read(&source.observation_id(), SOURCE_BYTES)?;
+    let bytes = provider
+        .read(&source.observation_id(), SOURCE_BYTES)
+        .map_err(|error| format!("model texture {}: {error}", source.as_str()))?;
     let image = ImageAsset::decode(&bytes, ImageLimits::default())
         .map_err(|error| format!("model texture {}: {error}", source.as_str()))?;
     let binding = recipe_texture_binding(sidecar, 0);
@@ -327,15 +329,11 @@ fn finish_static_asset(
         let Some(mesh) = &node.mesh else {
             return Err(format!("model recipe part {} has no mesh", part.node));
         };
-        let certificate =
-            provider.read(&part.certificate_source.observation_id(), SOURCE_BYTES)?;
+        let certificate = provider.read(&part.certificate_source.observation_id(), SOURCE_BYTES)?;
         let artifact = voxy_render::decode_lod_archive(&certificate, LOD_ARCHIVE_LIMITS)
-            .map_err(|error| {
-                format!("model recipe part {} certificate: {error:?}", part.node)
-            })?;
-        SceneRenderer::certified_lod_mesh_allocation_bytes(mesh, &artifact).map_err(|error| {
-            format!("model recipe part {} base identity: {error:?}", part.node)
-        })?;
+            .map_err(|error| format!("model recipe part {} certificate: {error:?}", part.node))?;
+        SceneRenderer::certified_lod_mesh_allocation_bytes(mesh, &artifact)
+            .map_err(|error| format!("model recipe part {} base identity: {error:?}", part.node))?;
         part_lods.insert(part.node, Arc::new(artifact));
         if let Some(texture_source) = &part.texture_source {
             part_textures.insert(
@@ -356,11 +354,10 @@ fn finish_static_asset(
     } else if base.from_gltf {
         match static_texture_binding(&base.nodes) {
             StaticTextureBinding::Single(binding) => {
-                let image = base
-                    .images
-                    .get(binding.image)
-                    .cloned()
-                    .ok_or_else(|| format!("model texture image {} is missing", binding.image))?;
+                let image =
+                    base.images.get(binding.image).cloned().ok_or_else(|| {
+                        format!("model texture image {} is missing", binding.image)
+                    })?;
                 (
                     Some(LoadedLodTexture {
                         image,
@@ -1851,6 +1848,11 @@ mod tests {
         .unwrap();
         write_recipe(&dir.0, "base.gltf", "proof.lod");
         let asset = load(&dir.0).unwrap();
+        assert!(
+            asset.multi_material,
+            "two base materials use grouped fallback"
+        );
+        assert!(asset.texture.is_none());
         let node = |name: &str| asset.nodes.iter().find(|node| node.name == name).unwrap();
         assert_eq!(node("bark").material, "Bark");
         assert_eq!(node("bark").sampling, base_cfg.material_sampling("Bark"));
@@ -1877,6 +1879,7 @@ mod tests {
         )
         .unwrap();
         let asset = load(&dir.0).unwrap();
+        assert!(asset.multi_material);
         assert_eq!(asset.sidecar.as_deref(), Some(&recipe_cfg));
         assert_eq!(
             asset
@@ -1887,6 +1890,62 @@ mod tests {
                 .texture_wrap,
             voxy_render::TextureWrap::Repeat
         );
+    }
+
+    #[test]
+    fn round27_textured_and_part_lod_fixtures_bind_expected_textures() {
+        let docs = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../docs/engine-status-2026-12-12/vmodel");
+        let load_from = |project: &str, source: &str| {
+            load_static_lod_model(
+                &provider(&docs.join(project)),
+                &SourcePath::new(source).unwrap(),
+            )
+        };
+        let gltf = load_from("textured/project", "model.vmodel").unwrap();
+        assert!(gltf.texture.is_some(), "GLB embedded texture auto-bound");
+        assert!(!gltf.multi_material);
+        assert_eq!(gltf.images.len(), 1);
+        let obj = load_from("textured/project", "obj.vmodel").unwrap();
+        assert!(obj.texture.is_some(), "OBJ recipe texture bound");
+        assert!(!obj.multi_material);
+        assert_eq!(obj.images.len(), 1);
+        let parts = load_from("parts-lod/project", "model.vmodel").unwrap();
+        assert!(parts.texture.is_none());
+        assert!(!parts.multi_material);
+        assert_eq!(parts.part_lods.len(), 2);
+        assert!(parts.part_lods.contains_key(&1));
+        assert!(parts.part_lods.contains_key(&2));
+        assert!(parts.part_textures.is_empty());
+
+        // Missing or invalid explicit recipe textures reject during validation.
+        let dir = TempDir::new("missing-texture");
+        std::fs::copy(
+            docs.join("textured/project/base.obj"),
+            dir.0.join("base.obj"),
+        )
+        .unwrap();
+        std::fs::copy(
+            docs.join("textured/project/obj.lod"),
+            dir.0.join("proof.lod"),
+        )
+        .unwrap();
+        for (name, texture) in [("missing", "missing.png"), ("invalid", "bad.png")] {
+            if name == "invalid" {
+                std::fs::write(dir.0.join(texture), b"not a png").unwrap();
+            }
+            std::fs::write(
+                dir.0.join("mesh.vmodel"),
+                serde_json::json!({
+                    "version": 1, "base": "base.obj", "certificate": "proof.lod",
+                    "texture": texture,
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let error = load(&dir.0).unwrap_err();
+            assert!(error.contains("texture"), "{name}: {error}");
+        }
     }
 
     fn fox_multi_material_gltf() -> (serde_json::Value, Vec<u8>, Vec<u8>) {

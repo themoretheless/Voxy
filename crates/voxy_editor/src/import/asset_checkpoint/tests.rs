@@ -245,6 +245,66 @@ fn entire_file_preserves_asset_model_lod_source_mesh_and_independent_equal_owner
         }
     }
 }
+
+#[test]
+fn checkpoint_roundtrips_texture_bindings_and_per_part_certificates() {
+    let docs = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../docs/engine-status-2026-12-12/vmodel");
+    let load = |project: &str, source: &str| -> Arc<EditorAsset> {
+        let root = docs.join(project);
+        let provider = voxy_assets::FileInputs::new(&root).unwrap();
+        let mut inputs = voxy_assets::ImportInputs::new(
+            crate::import::MODEL_INPUTS,
+            crate::import::MODEL_INPUT_BYTES,
+        );
+        let asset = crate::import::load(
+            &voxy_assets::SourcePath::new(source).unwrap(),
+            &provider,
+            &mut inputs,
+        )
+        .unwrap();
+        Arc::new(
+            inputs
+                .finish(asset, |id, limit| provider.read(id, limit))
+                .unwrap()
+                .value()
+                .clone(),
+        )
+    };
+    let assets = vec![
+        load("textured/project", "model.vmodel"),
+        load("textured/project", "obj.vmodel"),
+        load("parts-lod/project", "model.vmodel"),
+    ];
+    assert!(assets[0].texture.is_some(), "GLB auto texture binding");
+    assert!(
+        assets[1].texture.is_some(),
+        "OBJ explicit recipe texture binding"
+    );
+    assert!(assets[2].texture.is_none(), "untextured whole binding");
+    assert_eq!(assets[2].part_lods.len(), 2, "per-part certificates");
+    assert_eq!(assets[0].images.len(), 1, "embedded GLB image");
+    assert_eq!(assets[1].images.len(), 1, "explicit recipe image");
+    let limits = EditorAssetCheckpointLimits::default();
+    let record = EditorAssetCheckpoint::capture(&assets, limits).unwrap();
+    let bytes = record.to_bytes(limits).unwrap();
+    let loaded = EditorAssetCheckpoint::from_bytes(&bytes, limits)
+        .unwrap()
+        .prepare(limits)
+        .unwrap();
+    assert_eq!(loaded.len(), 3);
+    assert!(loaded[0].texture.is_some());
+    assert!(loaded[1].texture.is_some());
+    assert_eq!(loaded[2].part_lods.len(), 2);
+    assert_eq!(
+        loaded[2].part_lods.keys().copied().collect::<Vec<_>>(),
+        vec![1, 2]
+    );
+    assert_eq!(
+        EditorAssetCheckpoint::capture(&loaded, limits).unwrap(),
+        record
+    );
+}
 #[test]
 fn metadata_integrity_late_native_failures_limits_and_unreachable_owners_reject_atomically() {
     let limits = EditorAssetCheckpointLimits::default();

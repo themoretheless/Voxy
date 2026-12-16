@@ -307,3 +307,63 @@ fn animated_vmodel_and_obj_parts_are_rejected() -> Result<(), Box<dyn std::error
     std::fs::remove_dir_all(&obj).ok();
     Ok(())
 }
+
+#[test]
+fn textured_and_per_part_lod_fixtures_export_and_play() -> Result<(), Box<dyn std::error::Error>> {
+    let docs =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/engine-status-2026-12-12/vmodel");
+    for (label, project, required) in [
+        (
+            "textured",
+            "textured/project",
+            vec![
+                "base.glb",
+                "base.obj",
+                "tex.png",
+                "model.vmodel",
+                "obj.vmodel",
+                "proof.lod",
+                "obj.lod",
+                "main.scene.json",
+            ],
+        ),
+        (
+            "parts-lod",
+            "parts-lod/project",
+            vec![
+                "base.glb",
+                "model.vmodel",
+                "proof.lod",
+                "left.lod",
+                "right.lod",
+                "main.scene.json",
+            ],
+        ),
+    ] {
+        let root = docs.join(project);
+        let output = temp_dir(label).join("fixture.vpak");
+        export_project_package(&root, &output)?;
+        let bytes = std::fs::read(&output)?;
+        let package =
+            voxy_assets::ResourcePackage::from_bytes(&bytes, voxy_assets::PROJECT_PACKAGE_LIMITS)?;
+        let paths: std::collections::BTreeSet<_> = package.paths().collect();
+        for path in required {
+            assert!(
+                paths.contains(path),
+                "{label}: package missing {path}: {paths:?}"
+            );
+        }
+        // Editor Play opens the exported package and advances.
+        let mut play = HeadlessGame::play_project(&root, host())?;
+        for _ in 0..4 {
+            play.advance(1. / 60.)?;
+        }
+        assert!(play.fixed_ticks() >= 4);
+        play.stop()?;
+        let mut packaged = HeadlessGame::open_package(&output, host())?;
+        packaged.advance(1. / 60.)?;
+        assert!(packaged.fixed_ticks() >= 1);
+        packaged.stop()?;
+    }
+    Ok(())
+}

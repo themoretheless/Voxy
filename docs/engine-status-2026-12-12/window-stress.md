@@ -823,9 +823,10 @@ evidence; no round-25 160 Hz intervals or transition latencies were measured. Ba
   25.44 MB); final-binary confirmation = 1,519,451 bytes (1.45 MiB / 1.52 MB);
   `bodycam-quality/` = **4,749,690 bytes (4.53 MiB / 4.75 MB)**, of which valid `runs/` =
   1,249,939 bytes (12 files) and `rejected-120hz-fallback/` = 3,396,977 bytes (40 files,
-  9 runs + audit metadata); `bodycam-quality-tiers/` = **21,796 bytes (0.02 MiB / 0.02 MB)**,
-  4 offscreen-evidence files; whole `window-stress/` (all 14 dirs, 386 files) =
-  **39,728,488 bytes (37.89 MiB / 39.73 MB)**. Use these exact byte counts; block-rounded
+  9 runs + audit metadata); `bodycam-quality-tiers/` = 21,796 bytes (0.02 MiB / 0.02 MB,
+  4 files); `far-photoreal-blocklight/` = **19,178 bytes (0.02 MiB / 0.02 MB)**, 5
+  offscreen-evidence files; whole `window-stress/` (all 15 dirs, 391 files) =
+  **39,747,749 bytes (37.91 MiB / 39.75 MB)**. Use these exact byte counts; block-rounded
   `du` output also includes the four older 120 Hz evidence dirs.
 - Rust gates for the current tree (task-172): `voxy_app` **68** tests (3 ignored; prepack
   test now also measures far coarse-light build/pack), `voxy_shell` **33**, world **39**,
@@ -838,10 +839,11 @@ evidence; no round-25 160 Hz intervals or transition latencies were measured. Ba
   clippy/build errors, `voxy_editor`/`voxy_model`/`voxy_web` rustfmt diffs, and depgraph
   over-ceiling external files (`voxy_audio/src/lib.rs` 1550, `voxy_editor/src/app/viewport.rs`
   1600, `voxy_gameplay/src/audio_scene.rs` 1700); round-27 clippy findings in our files were
-  fixed and round-27 files are rustfmt-clean (no round-27 file listed by depgraph;
-  `far_lod/macro_light.rs` is new and small, `far_lod.rs` stays within its recorded
-  ceiling). Earlier task-153/159 notes about terrain field order/editor/physics/audio were
-  historical or external.
+  fixed and `cargo clippy --no-deps -p voxy_runtime -p voxy_render -p voxy_shell -p
+  voxy_app --lib --tests -- -D warnings` is clean; round-27 files are rustfmt-clean (no
+  round-27 file listed by depgraph; `far_lod/macro_light.rs` is new and small,
+  `far_lod.rs` stays within its recorded ceiling). Earlier task-153/159 notes about
+  terrain field order/editor/physics/audio were historical or external.
 
 ## Exact residual gaps
 
@@ -911,10 +913,12 @@ evidence; no round-25 160 Hz intervals or transition latencies were measured. Ba
   same `cancel_pending_far_refresh` call as request/publish but uses teleport-driven
   window replacements; continuous edits keep `completed/uploads=0` there, so there is no
   race run showing a post-cancel upload (covered separately by far-edit async runs).
-- **Far photoreal fidelity gaps remain** by design: no per-voxel light field (sky exposure
-  approximated from coarse AO), no ray-marched sun shadow / puddle wall occlusion, no
-  warm block light, no skin/hair/eye coats; far terrain matches near's FBM/wet/puddle/
-  reflection/flashlight/dust model up to those omissions.
+- **Far photoreal gaps after round 27:** coarse per-quad sky/block transport + bounded
+  16-step macro horizon/occupancy sun shadow are in place; still omitted: per-voxel
+  trilinear/bent-normal light field, ray-marched voxel/puddle-wall sun shadow, sub-cell
+  shadowing, and skin/hair/eye coats; far terrain matches near's FBM/wet/puddle/reflection/
+  flashlight/dust model up to those omissions. No 160 Hz windowed round-27 evidence
+  (M27P6 offline).
 - GPU timestamps cover the primary resident voxel pass only (delayed samples; vegetation
   stages separate; external post-processing excluded); presented intervals end at
   application present and are not display scanout timestamps.

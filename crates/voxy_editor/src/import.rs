@@ -87,7 +87,8 @@ pub(crate) struct EditorAsset {
     /// Whole-model certified-LOD texture binding (base and all coarse levels).
     pub texture: Option<voxy_model::ModelTexture>,
     /// Per-node static certificates selected by `editor.model-part.v1`.
-    pub part_lods: std::collections::BTreeMap<u32, std::sync::Arc<voxy_render::CertifiedLodIndexSet>>,
+    pub part_lods:
+        std::collections::BTreeMap<u32, std::sync::Arc<voxy_render::CertifiedLodIndexSet>>,
     /// Optional per-part texture overrides; otherwise the node's base binding.
     pub part_textures: std::collections::BTreeMap<u32, voxy_model::ModelTexture>,
 }
@@ -452,8 +453,7 @@ fn load_lod_model(
         let Some(mesh) = &node.mesh else {
             return Err(format!("model recipe part {} has no mesh", part.node).into());
         };
-        let part_certificate =
-            observe(read, inputs, external(source, &part.certificate)?)?;
+        let part_certificate = observe(read, inputs, external(source, &part.certificate)?)?;
         let archive = voxy_render::decode_lod_archive(&part_certificate, limits)
             .map_err(|e| format!("model recipe part {} certificate: {e:?}", part.node))?;
         voxy_render::SceneRenderer::certified_lod_mesh_allocation_bytes(mesh, &archive)

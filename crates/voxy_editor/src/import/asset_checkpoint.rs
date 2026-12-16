@@ -94,7 +94,7 @@ impl TextureBinding {
 #[serde(deny_unknown_fields)]
 struct PartLod {
     node: u32,
-    lod: usize,
+    chunk: usize,
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -357,6 +357,7 @@ impl EditorAssetCheckpoint {
             bytes: 16,
         };
         let mut static_ids = HashMap::new();
+        let mut part_lod_ids = HashMap::new();
         let mut allocation_ids = HashMap::new();
         let mut mesh_ids = HashMap::new();
         let mut source_values: Vec<&SkinnedLodMesh> = Vec::new();
@@ -393,23 +394,23 @@ impl EditorAssetCheckpoint {
             let (lod, part_lods) = {
                 let mut push_lod =
                     |lod: &Arc<voxy_render::CertifiedLodIndexSet>| -> Result<usize, EditorError> {
-                    let ptr = Arc::as_ptr(lod) as usize;
-                    if let Some(id) = static_ids.get(&ptr) {
-                        return Ok(*id);
-                    }
-                    let id = manifest.lods.len();
-                    let chunk = chunks.push(
-                        lod.checkpoint(limits.lod)
-                            .map_err(native)?
-                            .to_json(limits.lod.bytes)
-                            .map_err(native)?
-                            .into_bytes(),
-                        limits,
-                    )?;
-                    manifest.lods.push(chunk);
-                    static_ids.insert(ptr, id);
-                    Ok(id)
-                };
+                        let ptr = Arc::as_ptr(lod) as usize;
+                        if let Some(id) = static_ids.get(&ptr) {
+                            return Ok(*id);
+                        }
+                        let id = manifest.lods.len();
+                        let chunk = chunks.push(
+                            lod.checkpoint(limits.lod)
+                                .map_err(native)?
+                                .to_json(limits.lod.bytes)
+                                .map_err(native)?
+                                .into_bytes(),
+                            limits,
+                        )?;
+                        manifest.lods.push(chunk);
+                        static_ids.insert(ptr, id);
+                        Ok(id)
+                    };
                 let lod = lod.as_ref().map(&mut push_lod).transpose()?;
                 let mut captured = Vec::with_capacity(part_lods.len());
                 for (&node, archive) in part_lods {
@@ -421,10 +422,23 @@ impl EditorAssetCheckpoint {
                     };
                     voxy_render::SceneRenderer::certified_lod_mesh_allocation_bytes(mesh, archive)
                         .map_err(native)?;
-                    captured.push(PartLod {
-                        node,
-                        lod: push_lod(archive)?,
-                    });
+                    let ptr = Arc::as_ptr(archive) as usize;
+                    let chunk = if let Some(chunk) = part_lod_ids.get(&ptr) {
+                        *chunk
+                    } else {
+                        let chunk = chunks.push(
+                            archive
+                                .checkpoint(limits.lod)
+                                .map_err(native)?
+                                .to_json(limits.lod.bytes)
+                                .map_err(native)?
+                                .into_bytes(),
+                            limits,
+                        )?;
+                        part_lod_ids.insert(ptr, chunk);
+                        chunk
+                    };
+                    captured.push(PartLod { node, chunk });
                 }
                 (lod, captured)
             };
@@ -557,7 +571,8 @@ impl EditorAssetCheckpoint {
             own(a.nodes)?;
             let mut part_nodes = std::collections::BTreeSet::new();
             for part in &a.part_lods {
-                if part.lod >= m.lods.len() || !part_nodes.insert(part.node) {
+                own(part.chunk)?;
+                if !part_nodes.insert(part.node) {
                     return Err(bad());
                 }
             }
@@ -828,7 +843,15 @@ impl EditorAssetCheckpoint {
             }
             let mut part_lod_map = std::collections::BTreeMap::new();
             for part in &a.part_lods {
-                let archive = lods.get(part.lod).cloned().ok_or_else(bad)?;
+                let archive = Arc::new(
+                    CertifiedLodCheckpoint::from_json(
+                        std::str::from_utf8(&self.chunks[part.chunk]).map_err(native)?,
+                        limits.lod.bytes,
+                    )
+                    .map_err(native)?
+                    .prepare(limits.lod)
+                    .map_err(native)?,
+                );
                 let node = nodes.nodes.get(part.node as usize).ok_or_else(bad)?;
                 let mesh = node.mesh.as_ref().ok_or_else(bad)?;
                 voxy_render::SceneRenderer::certified_lod_mesh_allocation_bytes(mesh, &archive)

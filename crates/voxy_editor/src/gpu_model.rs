@@ -696,13 +696,13 @@ impl ModelGraphics {
                 geometry_cache.insert(key, (Arc::clone(&geometry), outline.clone()));
                 (geometry, outline)
             };
-            let binding = asset.part_textures.get(
-                &u32::try_from(index).map_err(|_| SceneError::GeometryCapacityExceeded)?,
-            );
-            let (image, sampling, use_mips) = binding.map_or(
-                (node.image, node.sampling, node.use_mips),
-                |binding| (Some(binding.image), binding.sampling, binding.use_mips),
-            );
+            let binding = asset
+                .part_textures
+                .get(&u32::try_from(index).map_err(|_| SceneError::GeometryCapacityExceeded)?);
+            let (image, sampling, use_mips) = binding
+                .map_or((node.image, node.sampling, node.use_mips), |binding| {
+                    (Some(binding.image), binding.sampling, binding.use_mips)
+                });
             let texture = model_texture(
                 renderer,
                 device,
@@ -733,9 +733,15 @@ impl ModelGraphics {
         // base draws; single/whole texture bindings keep the LOD path.
         if (asset.lod.is_none()
             || (asset.texture.is_none()
-                && asset.nodes.iter().any(|node| node.mesh.is_some() && node.image.is_some())))
+                && asset
+                    .nodes
+                    .iter()
+                    .any(|node| node.mesh.is_some() && node.image.is_some())))
             && asset.animated.is_none()
-            && asset.nodes.iter().any(|node| node.mesh.is_some() && node.image.is_some())
+            && asset
+                .nodes
+                .iter()
+                .any(|node| node.mesh.is_some() && node.image.is_some())
         {
             let mut worlds = Vec::with_capacity(asset.nodes.len());
             for (index, node) in asset.nodes.iter().enumerate() {
@@ -744,11 +750,7 @@ impl ModelGraphics {
                     .matrix()
                     .map_err(|_| SceneError::InvalidGeometry)?;
                 let world = node.parent.map_or(local, |parent| {
-                    worlds
-                        .get(parent)
-                        .copied()
-                        .unwrap_or(glam::Mat4::IDENTITY)
-                        * local
+                    worlds.get(parent).copied().unwrap_or(glam::Mat4::IDENTITY) * local
                 });
                 worlds.push(world);
                 if node.mesh.is_some() {
@@ -784,10 +786,7 @@ impl ModelGraphics {
                 .ok_or(SceneError::InvalidGeometry)?;
             let bundle = renderer.upload_certified_lod_mesh(device, mesh, archive)?;
             let (min, max) = mesh_bounds(mesh);
-            part_lods.insert(
-                node_index,
-                PartLodGraphics { bundle, min, max },
-            );
+            part_lods.insert(node_index, PartLodGraphics { bundle, min, max });
         }
         let mut animated_textures = Vec::new();
         if let Some(model) = &asset.animated {

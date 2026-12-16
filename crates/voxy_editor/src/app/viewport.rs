@@ -5,8 +5,12 @@
 
 use crate::*;
 
+#[path = "viewport/animation_requests.rs"]
+mod animation_requests;
 #[path = "viewport/panels.rs"]
 mod panel_frame;
+#[path = "viewport/view_helpers.rs"]
+mod view_helpers;
 
 impl App {
     pub(crate) fn draw(&mut self) -> Result<(), Box<dyn std::error::Error>> {
@@ -561,26 +565,21 @@ impl App {
                         &graphics.queue,
                         material.light_color(styles.light),
                     )?;
-                    if let Some(model) =
-                        graphics.models.get(&instance.component.asset)
-                    {
+                    if let Some(model) = graphics.models.get(&instance.component.asset) {
                         for part in &model.whole_parts {
                             let world = instance.world * part.local;
                             let key = (view, instance.owner, part.node);
-                            let part_transform =
-                                match graphics.whole_part_transforms.entry(key) {
-                                    std::collections::hash_map::Entry::Occupied(entry) => {
-                                        entry.into_mut()
-                                    }
-                                    std::collections::hash_map::Entry::Vacant(entry) => {
-                                        entry.insert(graphics.renderer.create_transform(
-                                            &graphics.device,
-                                            world,
-                                        )?)
-                                    }
-                                };
-                            part_transform
-                                .update(&graphics.queue, view_projection * world)?;
+                            let part_transform = match graphics.whole_part_transforms.entry(key) {
+                                std::collections::hash_map::Entry::Occupied(entry) => {
+                                    entry.into_mut()
+                                }
+                                std::collections::hash_map::Entry::Vacant(entry) => entry.insert(
+                                    graphics
+                                        .renderer
+                                        .create_transform(&graphics.device, world)?,
+                                ),
+                            };
+                            part_transform.update(&graphics.queue, view_projection * world)?;
                             part_transform.update_scene_material(
                                 &graphics.queue,
                                 world,
@@ -789,10 +788,11 @@ impl App {
                                 let Some(part_graphics) = model.parts.get(&part.node) else {
                                     continue;
                                 };
-                                let Some(transform) = graphics
-                                    .whole_part_transforms
-                                    .get(&(view, instance.owner, part.node))
-                                else {
+                                let Some(transform) = graphics.whole_part_transforms.get(&(
+                                    view,
+                                    instance.owner,
+                                    part.node,
+                                )) else {
                                     continue;
                                 };
                                 let geometry = part_graphics.geometry.as_ref();
@@ -1431,141 +1431,5 @@ impl App {
         }
         self.finish_screenshot();
         Ok(())
-    }
-
-    pub(crate) fn split_views(&self) -> bool {
-        self.secondary_camera.is_some() && self.play.playing.is_none() && !self.standalone
-    }
-
-    pub(crate) fn activate_view(&mut self, view: u8) -> Result<(), Box<dyn std::error::Error>> {
-        if view != self.active_view && self.split_views() {
-            self.finish_drag(false)?;
-            self.camera_drag = None;
-            if let Some(other) = &mut self.secondary_camera {
-                std::mem::swap(&mut self.camera, other);
-            }
-            self.active_view = view;
-            self.update_edit_title();
-        }
-        Ok(())
-    }
-
-    pub(crate) fn view_pointer(
-        &mut self,
-        cursor: Vec2,
-        size: Vec2,
-    ) -> Result<Option<(Vec2, Vec2, Vec2)>, Box<dyn std::error::Error>> {
-        if !self.split_views() || size.x < 2. {
-            return Ok(Some((cursor, size, Vec2::ZERO)));
-        }
-        let regions = view_layout::regions([size.x as u32, size.y as u32], true);
-        let Some((view, local, view_size)) = view_layout::hit(&regions, cursor) else {
-            return Ok(None);
-        };
-        self.activate_view(view)?;
-        Ok(Some((local, view_size, cursor - local)))
-    }
-
-    pub(crate) fn active_camera_size(&self, size: Vec2) -> Vec2 {
-        if self.split_views() && size.x >= 2. {
-            let left = (size.x * 0.5).floor();
-            Vec2::new(
-                if self.active_view == 0 {
-                    left
-                } else {
-                    size.x - left
-                },
-                size.y,
-            )
-        } else {
-            size
-        }
-    }
-
-    pub(crate) fn cursor_in_viewport(&self, cursor: Vec2) -> bool {
-        let Some(window) = &self.window else {
-            return false;
-        };
-        let scale = window.scale_factor() as f32;
-        let size = window.inner_size();
-        let size = Vec2::new(size.width as f32, size.height as f32) / scale;
-        let cursor = cursor / scale;
-        let (left, right) = if self.editor_panels_visible() {
-            panels::side_widths(size)
-        } else {
-            (0., 0.)
-        };
-        let top = if self.editor_panels_visible() {
-            self.editor_toolbar_height(size)
-        } else {
-            0.
-        };
-        cursor.x >= left && cursor.x < size.x - right && cursor.y >= top && cursor.y < size.y
-    }
-
-    fn collect_animation_requests(
-        &self,
-        styles: &frame_styles::FrameStyles,
-    ) -> Vec<animated_models::Request> {
-        self.extraction
-            .instances()
-            .iter()
-            .filter_map(|instance| {
-                if styles.parts.contains_key(&instance.owner) {
-                    return None;
-                }
-                let published = self
-                    .graphics
-                    .as_ref()?
-                    .models
-                    .get(&instance.component.asset)?;
-                let model = published.animated_model.as_ref()?.clone();
-                let settings = self
-                    .scene
-                    .component::<ModelAnimation>(instance.owner)
-                    .ok()
-                    .flatten()
-                    .cloned()
-                    .unwrap_or(ModelAnimation {
-                        clip: (!model.animations.is_empty()).then_some(0),
-                        speed: 1.0,
-                        ..ModelAnimation::default()
-                    });
-                let frame = if self.play.playing.is_some() || self.standalone {
-                    self.playing_frame(instance.owner, &model)
-                } else if let Some(preview) =
-                    self.preview_animation_frame(instance.owner, &model, &settings)
-                {
-                    Some(preview)
-                } else if !settings.morph_weights.is_empty() {
-                    match self.graphics.as_ref()?.animated_models.authoring_frame(
-                        instance.owner,
-                        &model,
-                        &settings,
-                    ) {
-                        Ok(frame) => Some(frame),
-                        Err(error) => {
-                            eprintln!(
-                                "MODEL AUTHORING retained previous frame for {:?}: {error}",
-                                instance.owner
-                            );
-                            None
-                        }
-                    }
-                } else {
-                    return None;
-                };
-                Some(animated_models::Request {
-                    publication: published.publication.clone(),
-                    owner: instance.owner,
-                    frame,
-                    model,
-                    settings,
-                    lod: published.animated_lod.clone(),
-                    textures: published.animated_textures.clone(),
-                    texture_storage: published._images.clone(),
-                })
-            })
-            .collect()
     }
 }

@@ -215,8 +215,10 @@ Measured output (2026-12-16):
   `voxy_editor`/`voxy_model`/`voxy_web` rustfmt diffs, and depgraph over-budget external
   files (`voxy_audio/src/lib.rs` 1550, `voxy_editor/src/app/viewport.rs` 1600,
   `voxy_gameplay/src/audio_scene.rs` 1700). Round-27 clippy findings in our files were
-  fixed; `cargo fmt --all -- --check` is blocked only by those external files; our touched
-  files are rustfmt-clean and `git diff --check` is 0.
+  fixed and `cargo clippy --no-deps -p voxy_runtime -p voxy_render -p voxy_shell -p
+  voxy_app --lib --tests -- -D warnings` is clean; `cargo fmt --all -- --check` is blocked
+  only by those external files; our touched files are rustfmt-clean and `git diff --check`
+  is 0.
 - `cargo test --locked -p voxy_depgraph --offline` → module-tree tests pass; the line-budget
   test fails only on the three external files above; no round-27 file is listed (new
   `far_lod/macro_light.rs` is small; `far_lod.rs` stays within its recorded ceiling).

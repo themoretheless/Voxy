@@ -289,7 +289,10 @@ pub(super) fn load_vmodel(
             .as_deref()
             .map(|path| {
                 source.sibling(path).map_err(|failure| {
-                    error(format!("model recipe part {} texture: {failure}", part.node))
+                    error(format!(
+                        "model recipe part {} texture: {failure}",
+                        part.node
+                    ))
                 })
             })
             .transpose()?;
@@ -373,19 +376,14 @@ pub(super) fn load_vmodel(
                                         texture_override = Some(binding);
                                     }
                                     let certificate = package
-                                        .read(
-                                            &part_certificate.observation_id(),
-                                            SOURCE_BYTES,
-                                        )
+                                        .read(&part_certificate.observation_id(), SOURCE_BYTES)
                                         .map_err(error)?;
                                     let artifact = voxy_render::decode_lod_archive(
                                         &certificate,
                                         LOD_ARCHIVE_LIMITS,
                                     )
                                     .map_err(|failure| {
-                                        error(format!(
-                                            "model part {part} certificate: {failure:?}"
-                                        ))
+                                        error(format!("model part {part} certificate: {failure:?}"))
                                     })?;
                                     upload_static_part_lod(
                                         part,
@@ -443,8 +441,7 @@ pub(super) fn load_vmodel(
                             StaticTextureBinding::None => None,
                         }
                     };
-                    let mut textures =
-                        ProjectTextures::new(renderer, device, queue, &images, None);
+                    let mut textures = ProjectTextures::new(renderer, device, queue, &images, None);
                     let texture = textures.binding(DEFAULT_MATERIAL_KEY, texture_binding)?;
                     let mesh = static_mesh_from_sidecar(mesh, base_sidecar)?;
                     let certificate = package
@@ -730,8 +727,7 @@ pub(crate) fn select_lod(
     let base_headroom = remaining_geometry.saturating_add(resident_optional);
     let mut candidates = Vec::new();
     for ((asset, part), levels) in &requested {
-        let Some(ProjectLod::Static { bundle, .. }) =
-            static_lod(models, part_models, asset, *part)
+        let Some(ProjectLod::Static { bundle, .. }) = static_lod(models, part_models, asset, *part)
         else {
             continue;
         };

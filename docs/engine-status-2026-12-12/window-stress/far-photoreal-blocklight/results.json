@@ -131,7 +131,7 @@
     "fmt": "our touched files rustfmt-clean; cargo fmt --all -- --check blocked by external editor/model/web WIP files",
     "diff_check": "clean",
     "depgraph": "blocked by external files over ceiling: voxy_audio/src/lib.rs 1550, voxy_editor/src/app/viewport.rs 1600, voxy_gameplay/src/audio_scene.rs 1700; no round-27 file over budget",
-    "clippy": "round-27 crates checked clean via clippy before external WIP broke workspace; workspace clippy blocked by external voxy_audio/voxy_scene/voxy_model WIP at final snapshot"
+    "clippy": "cargo clippy --no-deps -p voxy_runtime -p voxy_render -p voxy_shell -p voxy_app --lib --tests -- -D warnings clean; workspace clippy blocked by external voxy_audio WIP (checkpoint/pinna) at final snapshot"
   },
   "residuals": [
     "No windowed 160Hz measurement (M27P6 offline; no main-screen runs): far build/upload/GPU timings are offscreen/CPU only.",
