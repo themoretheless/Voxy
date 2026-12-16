@@ -1,7 +1,10 @@
 //! Cosserat guide rods with contacts against the animated anatomical surface.
 use crate::hair_generator;
 use crate::hair_parameters::FOLLOWERS_PER_GUIDE as FOLLOWERS;
-use crate::hair_parameters::{HairParameters, hair_fibre_encoding, render_fibre_radius};
+use crate::hair_parameters::{
+    HairParameters, hair_fibre_base_color, hair_fibre_encoding, hair_fibre_exposure,
+    render_fibre_radius,
+};
 use glam::{Mat4, Quat, Vec3};
 use physics::hair::{HairMaterial, HairRod, HairSystem, RootPose, TriangleMesh};
 use std::collections::BTreeMap;
@@ -19,6 +22,8 @@ pub struct FemaleHair {
     collider: TriangleMesh,
     render_offsets: Vec<Vec<Vec3>>,
     render_indices: Vec<u32>,
+    /// Per-guide wrap/tie-band flag (empty for the canonical groom).
+    wrap_guides: Vec<bool>,
     parameters: HairParameters,
 }
 // Only mutable simulation state travels through preparation. Groom/render data
@@ -327,6 +332,7 @@ impl FemaleHair {
             root_bindings,
             collider,
             render_offsets,
+            wrap_guides: Vec::new(),
             parameters: HairParameters::default(),
         })
     }
@@ -412,10 +418,21 @@ impl FemaleHair {
         let roots = generated.roots;
         let root_bindings = generated.root_bindings;
         let rods = generated.rods;
+        let wrap_guides = generated.wrap_guides;
         let mut system = HairSystem::new(rods)?;
         system.profiling = std::env::var_os("VOXY_HAIR_PROFILE").is_some();
         system.iterations = 6;
-        system.substeps = 2;
+        // Scalp-hugging French/Dutch braids carry long gather paths and contact
+        // chains; start them at 4 substeps (still refined dynamically if needed).
+        system.substeps = if matches!(
+            hair_parameters.style,
+            crate::hair_parameters::Hairstyle::FrenchBraid
+                | crate::hair_parameters::Hairstyle::DutchBraid
+        ) {
+            4
+        } else {
+            2
+        };
         // The four authoring/admission steps run serially so every generated
         // groom is bit-reproducible across runs; runtime stepping resumes the
         // parallel worker count below. The canonical groom keeps its historical
@@ -475,6 +492,7 @@ impl FemaleHair {
             root_bindings,
             collider,
             render_offsets,
+            wrap_guides,
             parameters: hair_parameters,
         })
     }
@@ -846,9 +864,22 @@ impl FemaleHair {
             vertices.len() - start
         );
     }
+    /// Per-guide wrap/tie-band colour multiplier (`1.0` for regular guides).
+    fn wrap_color_mul(&self, guide: usize) -> f32 {
+        if self.wrap_guides.get(guide).copied().unwrap_or(false) {
+            1.0 - 0.35 * self.parameters.wrap_band_darkness.clamp(0.0, 1.0)
+        } else {
+            1.0
+        }
+    }
+    /// Full-density GPU scatter frames. The tangent-basis `w` components carry
+    /// the per-node guide base linear colour (`hair_fibre_base_color` × wrap
+    /// darkening), covering root→tip gradients and guide-level highlight/
+    /// lowlight ribbons; the per-fibre shade multiplier travels in `offsets.w`.
     pub fn gpu_surface_frames(&self) -> Vec<voxy_render::FiberSurfaceFrame> {
         let mut frames = Vec::new();
-        for rod in self.system.rods() {
+        for (i, rod) in self.system.rods().iter().enumerate() {
+            let wrap_mul = self.wrap_color_mul(i);
             for (j, point) in rod.positions().iter().enumerate() {
                 let q = Quat::from_array(
                     rod.orientations()[j.min(rod.orientations().len() - 1)].map(|v| v as f32),
@@ -856,35 +887,54 @@ impl FemaleHair {
                 let u = q * Vec3::X;
                 let v = q * Vec3::Y;
                 let w = q * Vec3::Z;
+                let arc = j as f32 / (rod.positions().len() - 1) as f32;
+                let base = hair_fibre_base_color(&self.parameters, i, arc);
                 frames.push(voxy_render::FiberSurfaceFrame {
-                    position_arc: [
-                        point[0] as f32,
-                        point[1] as f32,
-                        point[2] as f32,
-                        j as f32 / (rod.positions().len() - 1) as f32,
-                    ],
-                    u_red: [u.x, u.y, u.z, 0.055],
-                    v_green: [v.x, v.y, v.z, 0.022],
-                    w_blue: [w.x, w.y, w.z, 0.009],
+                    position_arc: [point[0] as f32, point[1] as f32, point[2] as f32, arc],
+                    u_red: [u.x, u.y, u.z, base[0] * wrap_mul],
+                    v_green: [v.x, v.y, v.z, base[1] * wrap_mul],
+                    w_blue: [w.x, w.y, w.z, base[2] * wrap_mul],
                 });
             }
         }
         frames
     }
+    /// Full-density GPU scatter input: `offsets.w` is the canonical per-fibre
+    /// guide shade; the new exposure buffer carries per-fibre AO (`color.a`),
+    /// computed with the same `hair_fibre_exposure` as the CPU stream.
     pub fn gpu_surface_input(
         &self,
     ) -> Result<voxy_render::FiberSurfaceInput, voxy_render::SceneError> {
         let frames = self.gpu_surface_frames();
         let mut offsets = Vec::new();
+        let mut exposure = Vec::new();
         for (i, rod) in self.system.rods().iter().enumerate() {
-            for j in 0..rod.positions().len() {
+            let root = rod.positions()[0].map(|x| x as f32);
+            let nodes = rod.positions().len();
+            for j in 0..nodes {
+                let t = j as f32 / (nodes - 1) as f32;
                 for fibre in 0..FOLLOWERS {
                     let o = self.render_offsets[i][j * FOLLOWERS + fibre];
                     offsets.push([o.x, o.y, o.z, 0.8 + ((i + fibre) % 7) as f32 * 0.04]);
+                    exposure.push(hair_fibre_exposure(
+                        &self.parameters,
+                        i,
+                        fibre,
+                        t,
+                        o.length(),
+                        root,
+                    ));
                 }
             }
         }
-        voxy_render::FiberSurfaceInput::new(&frames, FOLLOWERS as u32, &offsets, 0.00030, 0.6)
+        voxy_render::FiberSurfaceInput::new_with_exposure(
+            &frames,
+            FOLLOWERS as u32,
+            &offsets,
+            0.00030,
+            0.6,
+            &exposure,
+        )
     }
     pub fn append(&self, vertices: &mut Vec<SceneVertex>, indices: &mut Vec<u32>) {
         self.append_surface(vertices, indices, None);
@@ -918,6 +968,7 @@ impl FemaleHair {
         for (i, strand) in self.system.rods().iter().enumerate() {
             let points = strand.positions();
             let root = points[0].map(|x| x as f32);
+            let wrap_mul = self.wrap_color_mul(i);
             for (j, p) in points.iter().enumerate() {
                 let p = Vec3::from_array(p.map(|x| x as f32));
                 let frame = strand.orientations()[j.min(strand.orientations().len() - 1)];
@@ -939,8 +990,13 @@ impl FemaleHair {
                 for fibre in 0..FOLLOWERS {
                     let offset = self.render_offsets[i][j * FOLLOWERS + fibre];
                     let center = p + basis * offset;
-                    let color =
+                    let mut color =
                         hair_fibre_encoding(&self.parameters, i, fibre, t, offset.length(), root);
+                    if wrap_mul != 1.0 {
+                        for channel in &mut color[..3] {
+                            *channel *= wrap_mul;
+                        }
+                    }
                     for (offset, normal) in section.into_iter().zip(radial_normals) {
                         if let Some(normals) = &mut normals {
                             normals.push(normal.to_array());

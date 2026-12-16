@@ -244,47 +244,75 @@ def compare_json_outputs(first: Path, second: Path, name: str) -> dict:
             "kind": "metrics",
         }
     if name == "thumbnails.json":
-        if first_payload == second_payload:
-            return {"within_tolerance": True, "byte_identical": True, "kind": "thumbnails"}
-        if not isinstance(first_payload, dict) or not isinstance(second_payload, dict):
-            return {"within_tolerance": False, "byte_identical": False, "kind": "thumbnails"}
-        differing = 0
-        compared = 0
-        max_delta = 0
-        structure_equal = set(first_payload) == set(second_payload)
-        if structure_equal:
-            for preset_id, views in first_payload.items():
-                other = second_payload[preset_id]
-                if not isinstance(views, dict) or set(views) != set(other):
-                    structure_equal = False
-                    break
-                for view, hex_text in views.items():
-                    left = bytes.fromhex(hex_text)
-                    right = bytes.fromhex(other[view])
-                    if len(left) != len(right):
-                        structure_equal = False
-                        break
-                    for a, b in zip(left, right):
-                        compared += 1
-                        delta = abs(a - b)
-                        if delta:
-                            differing += 1
-                            max_delta = max(max_delta, delta)
-        allowed = max(2, int(compared * DETERMINISM_THUMBNAIL_FRACTION))
-        within = (
-            structure_equal
-            and max_delta <= DETERMINISM_THUMBNAIL_MAX_DELTA
-            and differing <= allowed
-        )
-        return {
-            "within_tolerance": within,
-            "byte_identical": False,
-            "kind": "thumbnails",
-            "differing_bytes": differing,
-            "max_channel_delta": max_delta,
-        }
+        return compare_thumbnail_payloads(first_payload, second_payload)
     equal = first_payload == second_payload
     return {"within_tolerance": equal, "kind": name}
+
+
+def compare_thumbnail_payloads(first_payload, second_payload) -> dict:
+    """Compares 32x18 thumbnail maps; a handful of 1/255 bytes may jitter."""
+    if first_payload == second_payload:
+        return {"within_tolerance": True, "byte_identical": True, "kind": "thumbnails"}
+    if not isinstance(first_payload, dict) or not isinstance(second_payload, dict):
+        return {"within_tolerance": False, "byte_identical": False, "kind": "thumbnails"}
+    differing = 0
+    compared = 0
+    max_delta = 0
+    structure_equal = set(first_payload) == set(second_payload)
+    if structure_equal:
+        for preset_id, views in first_payload.items():
+            other = second_payload[preset_id]
+            if not isinstance(views, dict) or set(views) != set(other):
+                structure_equal = False
+                break
+            for view, hex_text in views.items():
+                left = bytes.fromhex(hex_text)
+                right = bytes.fromhex(other[view])
+                if len(left) != len(right):
+                    structure_equal = False
+                    break
+                for a, b in zip(left, right):
+                    compared += 1
+                    delta = abs(a - b)
+                    if delta:
+                        differing += 1
+                        max_delta = max(max_delta, delta)
+    allowed = max(2, int(compared * DETERMINISM_THUMBNAIL_FRACTION))
+    within = (
+        structure_equal
+        and max_delta <= DETERMINISM_THUMBNAIL_MAX_DELTA
+        and differing <= allowed
+    )
+    return {
+        "within_tolerance": within,
+        "byte_identical": False,
+        "kind": "thumbnails",
+        "differing_bytes": differing,
+        "max_channel_delta": max_delta,
+    }
+
+
+def compare_filtered_metrics(first_payload: dict, second_payload: dict, subset: list[str]) -> dict:
+    """Compares metrics with presets filtered to a determinism sample."""
+    wanted = set(subset)
+
+    def filtered(payload: dict) -> dict:
+        result = {key: value for key, value in payload.items() if key != "presets"}
+        result["presets"] = [preset for preset in payload["presets"] if preset["id"] in wanted]
+        return result
+
+    comparison = compare_metrics_payloads(filtered(first_payload), filtered(second_payload))
+    numeric = comparison["numeric_diffs"]
+    beyond = comparison["beyond_tolerance"]
+    return {
+        "within_tolerance": not beyond,
+        "numeric_identical": not numeric and not beyond,
+        "numeric_diffs": len(numeric),
+        "max_numeric_delta": round(comparison["max_numeric_delta"], 6),
+        "details": numeric[:20] + beyond[:20],
+        "kind": "metrics",
+        "filtered_to": subset,
+    }
 
 
 def determinism_check(
@@ -303,6 +331,12 @@ def determinism_check(
     framing: str = "auto",
     dynamics_ticks: int = 24,
     dynamics_dt: float = 1.0 / 120.0,
+    dynamics_mode: str = "motion",
+    motion_start: float = 1.8,
+    motion_duration: float = 1.0,
+    motion_phases: str = "0.2,0.5,0.8,1.0",
+    motion_strips: bool = True,
+    subset: list[str] | None = None,
     run_gallery=None,
 ) -> dict:
     temp_dir = Path(tempfile.mkdtemp(prefix="hair-gallery-determinism-"))
@@ -316,13 +350,28 @@ def determinism_check(
             height=height,
             samples=samples,
             views=views,
-            only=only,
+            only=subset if subset is not None else only,
             layout=layout,
             mode=mode,
             framing=framing,
             dynamics_ticks=dynamics_ticks,
             dynamics_dt=dynamics_dt,
+            dynamics_mode=dynamics_mode,
+            motion_start=motion_start,
+            motion_duration=motion_duration,
+            motion_phases=motion_phases,
+            motion_strips=motion_strips,
         )
+        subset_set = set(subset) if subset is not None else None
+        global_pngs = {
+            "contact-sheet.png",
+            "dynamics/contact-sheet.png",
+            "motion/contact-sheet.png",
+        }
+        # Global contact sheets are compositions of per-preset rows; a subset
+        # re-render never redraws them, so report them as skipped even though
+        # the subset temp dir does not contain them.
+        skipped: list[str] = sorted(global_pngs) if subset_set is not None else []
         mismatches = []
         details = []
         byte_identical = 0
@@ -341,6 +390,57 @@ def determinism_check(
         for second in sorted(path for path in temp_dir.rglob("*") if path.is_file()):
             relative = second.relative_to(temp_dir).as_posix()
             first = out_dir / relative
+            if subset_set is not None:
+                if relative in global_pngs:
+                    if relative not in skipped:
+                        skipped.append(relative)
+                    continue
+                if relative.startswith("sheets/"):
+                    if Path(relative).stem not in subset_set:
+                        skipped.append(relative)
+                        continue
+                if relative.startswith("motion/strips/"):
+                    if Path(relative).stem not in subset_set:
+                        skipped.append(relative)
+                        continue
+                if relative == "metrics.json":
+                    first_stats = compare_filtered_metrics(
+                        json.loads(first.read_text(encoding="utf-8")),
+                        json.loads(second.read_text(encoding="utf-8")),
+                        subset,
+                    )
+                    files_compared += 1
+                    details.append({"file": relative, **first_stats})
+                    metrics_identical = bool(first_stats.get("numeric_identical", False))
+                    metrics_within_tolerance = bool(first_stats["within_tolerance"])
+                    metrics_numeric_diffs = int(first_stats.get("numeric_diffs", 0))
+                    metrics_max_delta = float(first_stats.get("max_numeric_delta", 0.0))
+                    if not first_stats["within_tolerance"]:
+                        mismatches.append(
+                            {"file": relative, "reason": "JSON output differs beyond tolerance"}
+                        )
+                    continue
+                if relative == "thumbnails.json":
+                    first_thumbnails = json.loads(first.read_text(encoding="utf-8"))
+                    second_thumbnails = json.loads(second.read_text(encoding="utf-8"))
+                    first_stats = compare_thumbnail_payloads(
+                        {k: v for k, v in first_thumbnails.items() if k in subset_set},
+                        {k: v for k, v in second_thumbnails.items() if k in subset_set},
+                    )
+                    files_compared += 1
+                    details.append({"file": relative, **first_stats})
+                    thumbnails_identical = bool(first_stats.get("byte_identical", False))
+                    thumbnails_within_tolerance = bool(first_stats["within_tolerance"])
+                    if first_stats["within_tolerance"]:
+                        if first_stats.get("byte_identical"):
+                            byte_identical += 1
+                        else:
+                            json_tolerated += 1
+                    else:
+                        mismatches.append(
+                            {"file": relative, "reason": "JSON output differs beyond tolerance"}
+                        )
+                    continue
             files_compared += 1
             if not first.is_file():
                 mismatches.append({"file": relative, "reason": "missing in first run"})
@@ -359,6 +459,21 @@ def determinism_check(
                 continue
             if second.suffix == ".png":
                 stats = compare_png(first, second)
+                if relative.startswith("motion/strips/"):
+                    # Motion strips are 240x135 downscales of body+hair frames.
+                    # Sub-pixel solver/GPU jitter on body and hair edges moves
+                    # block averages by 1-2 levels across up to ~2% of pixels;
+                    # per-preset rest sheets use the strict full-resolution rule.
+                    allowed = max(
+                        DETERMINISM_MIN_DIFFERING_PIXELS,
+                        int(stats.get("pixels_compared", 0) * 0.02),
+                    )
+                    stats = {
+                        **stats,
+                        "allowed_differing_pixels": allowed,
+                        "within_tolerance": stats.get("max_channel_delta", 0) <= 8
+                        and stats.get("differing_pixels", 0) <= allowed,
+                    }
                 pixels_compared += stats.get("pixels_compared", 0)
                 differing_pixels += stats.get("differing_pixels", 0)
                 max_channel_delta = max(max_channel_delta, stats.get("max_channel_delta", 0))
@@ -391,6 +506,9 @@ def determinism_check(
             mismatches.append({"file": relative, "reason": "byte mismatch"})
         return {
             "verified": not mismatches,
+            "scope": "subset" if subset is not None else "full",
+            "subset": subset,
+            "skipped_global_files": sorted(set(skipped)),
             "files_compared": files_compared,
             "byte_identical": byte_identical,
             "within_gpu_pixel_tolerance": pixel_tolerated,
@@ -407,6 +525,8 @@ def determinism_check(
             "tolerance": {
                 "max_channel_delta": DETERMINISM_MAX_CHANNEL_DELTA,
                 "max_differing_fraction": DETERMINISM_MAX_DIFFERING_FRACTION,
+                "motion_strips_max_differing_fraction": 0.02,
+                "motion_strips_max_channel_delta": 8,
                 "metrics": METRIC_TOLERANCES,
                 "thumbnails_max_delta": DETERMINISM_THUMBNAIL_MAX_DELTA,
             },

@@ -50,10 +50,15 @@ impl FemaleGpu {
                 .hair_frames
                 .as_ref()
                 .ok_or("missing solved GPU hair frames")?;
+            // Frame data starts after the versioned FiberSurfaceInput header
+            // (task-187 added the exposure pointer word); derive the byte
+            // offset instead of hardcoding 32.
+            let input_base = gpu.input.bytes().as_ptr() as usize;
             let bytes = gpu.input.replace_frames(frames)?;
+            let frames_offset = (bytes.as_ptr() as usize - input_base) as u64;
             let uploaded = bytes.len();
             self.cube.update(queue, &frame.mesh)?;
-            queue.write_buffer(gpu.job.buffer(), 32, bytes);
+            queue.write_buffer(gpu.job.buffer(), frames_offset, bytes);
             let offset = gpu.input.transform_byte_offset();
             let pose = gpu.input.replace_transform(frame.hair_transform)?;
             queue.write_buffer(gpu.job.buffer(), offset, pose);
@@ -102,8 +107,10 @@ impl FemaleGpu {
             return Ok(None);
         };
         let frames = female.gpu_hair_surface_frames();
+        let input_base = gpu.input.bytes().as_ptr() as usize;
         let bytes = gpu.input.replace_frames(&frames)?;
-        queue.write_buffer(gpu.job.buffer(), 32, bytes);
+        let frames_offset = (bytes.as_ptr() as usize - input_base) as u64;
+        queue.write_buffer(gpu.job.buffer(), frames_offset, bytes);
         let offset = gpu.input.transform_byte_offset();
         let pose = gpu
             .input

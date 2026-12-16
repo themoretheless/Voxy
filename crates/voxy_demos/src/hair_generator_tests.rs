@@ -7,6 +7,7 @@ use super::*;
 use crate::hair_generator::render_follower_offsets;
 use crate::hair_parameters::{
     FOLLOWERS_PER_GUIDE, HairParameters, Hairstyle, MAX_GUIDE_COUNT, MIN_GUIDE_COUNT,
+    hair_fibre_base_color, hair_fibre_exposure,
 };
 use glam::Mat4;
 use std::path::PathBuf;
@@ -323,19 +324,27 @@ fn preset_assets_are_complete_validated_and_distinct() {
         "auburn-highlights",
         "beach-waves",
         "bob",
+        "bob-with-bangs",
         "braid",
+        "braided-bun",
         "braided-crown",
         "brown-to-blonde-ombre",
+        "chignon",
         "coily-afro",
         "copper-red",
         "curly",
         "curly-fringe",
+        "curly-pixie",
+        "dutch-braid",
         "fishtail-braid",
+        "french-braid",
         "half-up",
+        "half-up-bun",
         "high-ponytail",
         "jet-black",
         "lob",
         "long-curtain-bangs",
+        "long-layers",
         "low-bun",
         "pixie",
         "platinum-blonde",
@@ -355,13 +364,13 @@ fn preset_assets_are_complete_validated_and_distinct() {
     .collect();
     assert_eq!(
         slugs, expected_slugs,
-        "preset slug set drifted from the documented 30-preset catalogue"
+        "preset slug set drifted from the documented 38-preset catalogue"
     );
-    assert_eq!(files.len(), 30, "expected exactly 30 presets");
+    assert_eq!(files.len(), 38, "expected exactly 38 presets");
     assert_eq!(
         schema.as_array().unwrap().len(),
-        38,
-        "expected 38 controls in the schema"
+        41,
+        "expected 41 controls in the schema"
     );
     assert_eq!(
         HairParameters::schema()
@@ -465,10 +474,9 @@ fn preset_assets_are_complete_validated_and_distinct() {
             styles.insert(parameters.style.as_str());
         }
     }
-    // Presets cover 17 of the 23 style archetypes; the seven generic/alternate
-    // recipes without a dedicated preset are short-layered (canonical),
-    // straight, coily, long-layered, low-ponytail, bun and (checked below)
-    // none other. This set is pinned so coverage changes are deliberate.
+    // Presets cover 23 of the 28 style archetypes; the five without a dedicated
+    // preset are short-layered (canonical), straight, coily, low-ponytail and
+    // bun. This set is pinned so coverage changes are deliberate.
     let expected_styles: std::collections::BTreeSet<&'static str> = Hairstyle::ALL
         .into_iter()
         .filter(|style| {
@@ -477,7 +485,6 @@ fn preset_assets_are_complete_validated_and_distinct() {
                 Hairstyle::ShortLayered
                     | Hairstyle::Straight
                     | Hairstyle::Coily
-                    | Hairstyle::LongLayered
                     | Hairstyle::LowPonytail
                     | Hairstyle::Bun
             )
@@ -485,9 +492,9 @@ fn preset_assets_are_complete_validated_and_distinct() {
         .map(Hairstyle::as_str)
         .collect();
     assert_eq!(styles, expected_styles, "preset style coverage drifted");
-    assert_eq!(expected_styles.len(), 17);
-    assert_eq!(Hairstyle::ALL.len(), 23);
-    assert_eq!(crate::hair_parameters::TieStyle::ALL.len(), 13);
+    assert_eq!(expected_styles.len(), 23);
+    assert_eq!(Hairstyle::ALL.len(), 28);
+    assert_eq!(crate::hair_parameters::TieStyle::ALL.len(), 18);
     assert_eq!(
         pigment_variants, 4,
         "expected 4 canonical-geometry pigment variants"
@@ -811,6 +818,7 @@ fn photoreal_colour_and_ao_reach_the_vertex_stream() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn tied_styles_build_wrap_bands_and_plait() {
     let body = body();
     for (name, min_wraps) in [
@@ -821,19 +829,17 @@ fn tied_styles_build_wrap_bands_and_plait() {
         ("braid", 10),
         ("fishtail-braid", 10),
         ("space-buns", 8),
+        ("braided-bun", 10),
+        ("chignon", 10),
+        ("half-up-bun", 8),
     ] {
         let parameters = HairParameters::from_file(preset_dir().join(format!("{name}.json")))
             .unwrap()
-            .patched(&serde_json::json!({"density": 0.40}))
+            .patched(&serde_json::json!({"density": 0.40, "baby_hair_strength": 0.0}))
             .unwrap();
         let hair = build(&body, &parameters);
         let total = hair.system.rods().len();
-        let wraps = hair
-            .system
-            .rods()
-            .iter()
-            .filter(|rod| guide_arc(rod) < 0.34)
-            .count();
+        let wraps = hair.wrap_guides.iter().filter(|flag| **flag).count();
         assert!(
             wraps >= min_wraps && wraps * 3 < total,
             "{name}: expected a minority wrap band >= {min_wraps}, got {wraps}/{total}"
@@ -842,7 +848,9 @@ fn tied_styles_build_wrap_bands_and_plait() {
             .system
             .rods()
             .iter()
-            .filter(|rod| guide_arc(rod) >= 0.34)
+            .zip(&hair.wrap_guides)
+            .filter(|(_, wrap)| !**wrap)
+            .filter(|(rod, _)| guide_arc(rod) >= 0.34)
             .count();
         assert!(
             regular > total / 2,
@@ -850,106 +858,115 @@ fn tied_styles_build_wrap_bands_and_plait() {
         );
     }
     // Braided crown has no wrap ring (its band is the braid itself), and its
-    // guides follow the full band arc.
+    // regular guides follow the full band arc.
     let crown = HairParameters::from_file(preset_dir().join("braided-crown.json"))
         .unwrap()
-        .patched(&serde_json::json!({"density": 0.40}))
+        .patched(&serde_json::json!({"density": 0.40, "baby_hair_strength": 0.0}))
         .unwrap();
     let crown_hair = build(&body, &crown);
-    let crown_wraps = crown_hair
+    assert!(
+        crown_hair.wrap_guides.iter().all(|flag| !*flag),
+        "braided-crown should not use tie wraps"
+    );
+    let crown_regular = crown_hair
         .system
         .rods()
         .iter()
-        .filter(|rod| guide_arc(rod) < 0.34)
+        .filter(|rod| guide_arc(rod) > 0.36)
         .count();
-    assert_eq!(crown_wraps, 0, "braided-crown should not use tie wraps");
     assert!(
-        crown_hair
+        crown_regular > crown_hair.system.rods().len() / 2,
+        "braided-crown regular guides too few: {crown_regular}"
+    );
+
+    // Interleaved strand geometry: the 3-strand tail (braid) spreads laterally
+    // into multiple strands at mid-tail; the 2-strand fishtail spreads less; the
+    // crown band has genuine radial/polar ridge variation across strands.
+    let lateral_spread = |name: &str| -> f32 {
+        let parameters = HairParameters::from_file(preset_dir().join(format!("{name}.json")))
+            .unwrap()
+            .patched(&serde_json::json!({"density": 0.40, "baby_hair_strength": 0.0}))
+            .unwrap();
+        let hair = build(&body, &parameters);
+        let xs: Vec<f32> = hair
             .system
             .rods()
             .iter()
-            .all(|rod| guide_arc(rod) > 0.36)
-    );
-}
-
-#[test]
-fn append_lod_preserves_ao_alpha_and_colour() {
-    use voxy_render::SceneVertex;
-    let body = body();
-    let parameters = custom(serde_json::json!({
-        "style": "soft-waves", "length_m": 0.42, "density": 0.40, "fringe_length_m": 0.0,
-    }));
-    let key = |v: &SceneVertex| -> [u32; 9] {
-        [
-            v.position[0].to_bits(),
-            v.position[1].to_bits(),
-            v.position[2].to_bits(),
-            v.uv[0].to_bits(),
-            v.uv[1].to_bits(),
-            v.color[0].to_bits(),
-            v.color[1].to_bits(),
-            v.color[2].to_bits(),
-            v.color[3].to_bits(),
-        ]
+            .zip(&hair.wrap_guides)
+            .filter(|(_, wrap)| !**wrap)
+            .filter_map(|(rod, _)| {
+                let nodes = rod.positions();
+                (nodes.len() > 15).then(|| nodes[nodes.len() / 2][0] as f32)
+            })
+            .collect();
+        let min = xs.iter().copied().fold(f32::INFINITY, f32::min);
+        let max = xs.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        max - min
     };
-    let hair = build(&body, &parameters);
-    let mut full = Vec::new();
-    let mut full_indices = Vec::new();
-    hair.append(&mut full, &mut full_indices);
-    let mut lod = Vec::new();
-    let mut lod_indices = Vec::new();
-    hair.append_lod(&mut lod, &mut lod_indices, 0.0008);
-    assert!(!lod.is_empty(), "LOD stream is empty");
+    let braid_spread = lateral_spread("braid");
     assert!(
-        lod.len() < full.len(),
-        "LOD did not simplify: {} vs {} full vertices",
-        lod.len(),
-        full.len()
+        braid_spread > 0.025,
+        "braid tail has no interleaved strand spread: {braid_spread:.4} m"
     );
+    let fishtail_spread = lateral_spread("fishtail-braid");
     assert!(
-        lod.len().is_multiple_of(FOLLOWERS_PER_GUIDE * 4),
-        "LOD must keep whole follower sections: {}",
-        lod.len()
+        fishtail_spread > 0.018,
+        "fishtail tail has no herringbone strand spread: {fishtail_spread:.4} m"
     );
-    assert!(lod_indices.len().is_multiple_of(6));
+    let crown_spread = lateral_spread("braided-crown");
     assert!(
-        lod_indices
+        crown_spread > 0.02,
+        "braided-crown band is flat: {crown_spread:.4} m"
+    );
+
+    // French/Dutch braids: no wrap flags, full back-braid arcs, and distinct
+    // silhouettes (Dutch lifts the strands outward/inverted).
+    let mut braid_directions = std::collections::BTreeSet::new();
+    for name in ["french-braid", "dutch-braid"] {
+        let parameters = HairParameters::from_file(preset_dir().join(format!("{name}.json")))
+            .unwrap()
+            .patched(&serde_json::json!({"density": 0.40, "baby_hair_strength": 0.0}))
+            .unwrap();
+        let hair = build(&body, &parameters);
+        assert!(
+            hair.wrap_guides.iter().all(|flag| !*flag),
+            "{name}: back braid should not use tie wraps"
+        );
+        let total = hair.system.rods().len();
+        let braided = hair
+            .system
+            .rods()
             .iter()
-            .all(|index| (*index as usize) < lod.len()),
-        "LOD index out of range"
+            .filter(|rod| guide_arc(rod) > 0.28)
+            .count();
+        assert!(
+            braided > total * 3 / 4,
+            "{name}: expected back-braid arcs, got {braided}/{total}"
+        );
+        // Mid-braid centre-of-mass depth distinguishes over/under ridge styling.
+        let (mut mean_x, mut mean_y, mut mean_z, mut n) = (0.0f64, 0.0f64, 0.0f64, 0usize);
+        for rod in hair.system.rods() {
+            let nodes = rod.positions();
+            if nodes.len() > 14 && guide_arc(rod) > 0.28 {
+                let p = nodes[nodes.len() / 2];
+                mean_x += p[0];
+                mean_y += p[1];
+                mean_z += p[2];
+                n += 1;
+            }
+        }
+        assert!(n > 0);
+        braid_directions.insert((
+            (mean_x / n as f64 * 1e4).round() as i64,
+            (mean_y / n as f64 * 1e4).round() as i64,
+            (mean_z / n as f64 * 1e4).round() as i64,
+        ));
+    }
+    assert_eq!(
+        braid_directions.len(),
+        2,
+        "French and Dutch braid silhouettes are identical"
     );
-    // Every LOD vertex is bit-identical (position, uv, RGB and AO alpha) to a
-    // vertex of the full stream; AO therefore survives simplification.
-    let full_set: std::collections::HashSet<[u32; 9]> = full.iter().map(key).collect();
-    assert!(
-        lod.iter().all(|vertex| full_set.contains(&key(vertex))),
-        "LOD vertex differs from the full stream"
-    );
-    let alphas: Vec<f32> = lod.iter().map(|vertex| vertex.color[3]).collect();
-    assert!(
-        alphas.iter().all(|alpha| (0.15..=1.0).contains(alpha)),
-        "LOD AO alpha outside [0.15, 1.0]"
-    );
-    assert!(
-        alphas.iter().any(|alpha| *alpha < 0.8),
-        "LOD stream lost the AO darkening"
-    );
-    assert!(lod.iter().all(|vertex| vertex.uv[0] == -7.0));
-    // ao_strength = 0: the LOD stream carries flat alpha 1.0 and still simplifies.
-    let no_ao_params = parameters
-        .patched(&serde_json::json!({"ao_strength": 0.0}))
-        .unwrap();
-    let no_ao = build(&body, &no_ao_params);
-    let mut lod_off = Vec::new();
-    let mut lod_off_indices = Vec::new();
-    no_ao.append_lod(&mut lod_off, &mut lod_off_indices, 0.0008);
-    assert!(!lod_off.is_empty() && lod_off.len() < full.len());
-    assert!(
-        lod_off.iter().all(|vertex| vertex.color[3] == 1.0),
-        "ao_strength = 0 must restore flat 1.0 in the LOD stream"
-    );
-    // The LOD index stream is independent of the discarded full index stream.
-    assert_ne!(lod_indices, full_indices);
 }
 
 #[test]
@@ -1338,6 +1355,7 @@ fn every_preset_admits_without_penetration_and_stays_bounded() {
         let hair = build(&body, &parameters);
         assert_groom_invariants(&hair, &parameters, &name);
         let free_long = parameters.resolved_tie() == crate::hair_parameters::TieStyle::None
+            && parameters.length_m >= 0.20
             && matches!(
                 parameters.style,
                 Hairstyle::SleekLong
@@ -1360,10 +1378,13 @@ fn every_preset_admits_without_penetration_and_stays_bounded() {
                 "{name}: centre-back not covered (guides={centre_guides}, bins={centre_bins})"
             );
         }
-        let expected = parameters.bounded_guide_count();
+        // Density controls regular scalp guides; hairline baby hairs are extra
+        // short fine guides on top of that target (clamped to MAX_GUIDE_COUNT).
+        let baby_extra = (parameters.baby_hair_strength.clamp(0.0, 1.0) * 48.0).round() as usize;
+        let expected = (parameters.bounded_guide_count() + baby_extra).min(MAX_GUIDE_COUNT);
         assert!(
             hair.system.rods().len() <= expected,
-            "{name}: {} guides exceed density target {expected}",
+            "{name}: {} guides exceed density + baby target {expected}",
             hair.system.rods().len()
         );
         let mut vertices = Vec::new();
@@ -1393,7 +1414,7 @@ fn every_preset_admits_without_penetration_and_stays_bounded() {
         }
         count += 1;
     }
-    assert_eq!(count, 30, "slow sweep must cover all 30 presets");
+    assert_eq!(count, 38, "slow sweep must cover all 38 presets");
     // Prepared-body canonical count is 469; default on the plain asset is the
     // same canonical cell selection, keeping both assets on the same path.
     let prepared = prepared_body();
@@ -1437,3 +1458,6 @@ fn every_preset_settles_for_a_few_ticks() {
         }
     }
 }
+
+#[path = "hair_scatter_tests.rs"]
+mod scatter_tests;

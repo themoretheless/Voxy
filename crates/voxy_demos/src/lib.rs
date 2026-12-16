@@ -103,8 +103,9 @@ pub mod xray_demo;
 pub use face_preview::FacePreview;
 
 pub use hair_bsdf::{
-    HairMaterial, hair_bsdf_shader_with_material, hair_bsdf_shader_with_params,
-    hair_material_shader, hair_material_shader_with_params, hair_material_tangent_shader,
+    HairMaterial, female_prelit_shader, female_prelit_shader_with_params,
+    hair_bsdf_shader_with_material, hair_bsdf_shader_with_params, hair_material_shader,
+    hair_material_shader_with_params, hair_material_tangent_shader,
     hair_material_tangent_shader_with_params,
 };
 

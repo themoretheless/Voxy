@@ -570,6 +570,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         },
         "configs": [],
         "material_ab": null,
+        "prelit_ab": null,
     });
     let mut report = String::new();
     report.push_str("# Hair BSDF old-vs-new Metal evidence\n\n");
@@ -583,7 +584,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     report.push_str("Each row compares the legacy pre-BSDF material against the shared physically based hair BSDF (`hair_bsdf.wgsl`) on the same mesh, camera, body shader and key light. `base` uses the geometric arc tangent; `tangent` uses the explicit solved material director. The legacy baseline shaders hardcode output alpha `1.0` (opaque), so they ignore vertex `color.a` AO and the opaque pipeline\'s alpha blending never changes old RGB; the round-29 pre-fix run\'s old PNGs were alpha-blended by AO and were regenerated. For non-default materials the BSDF constants are injected by `hair_material_shader` / `hair_material_tangent_shader` from the active `HairSurfaceMaterial` (see `docs/hair.md`).\n\n");
     report.push_str("Luminance is Rec.709 on sRGB-encoded pixels (0..1), measured on visible hair pixels: pixels where the full render differs from a body-only pass with the same body shader, camera and clear colour, so hair hidden behind the head is excluded. `PSNR` is computed over all RGB pixels of the frame. `changed` is the fraction of visible-hair pixels whose max channel differs by more than 8/255.\n\n");
-    report.push_str("Saved images: `old_base`/`new_base` for every view and config, plus both tangent variants for the canonical front view. Tangent metrics are computed for every view and config regardless of which images are saved; `--save-all` writes every pass. Material-control A/B images are saved as `<material-label>/<view>_new_base.png`.\n\n");
+    report.push_str("Saved images (trimmed to bound evidence size): `front_old_base`/`front_new_base` for every config; `side_new_base`/`back_new_base` for canonical and the key style set (`bob-with-bangs`, `soft-waves`, `braid`, `braided-crown`, `french-braid`, `dutch-braid`, `braided-bun`, `chignon`); both tangent variants for canonical front; material-A/B `new_base` front states; prelit front states. Metrics are computed for every view/config/state regardless of which images are saved; `--save-all` writes every pass.\n\n");
     report.push_str("Provenance (git base + dirty hash, binary/source/input SHA-256, command, output manifest) is written to `provenance.json` next to this report.\n\n");
 
     let mut provenance_configs = Vec::new();
@@ -606,6 +607,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     for config in &configs {
         let label = &config.label;
         let is_ab = matches!(config.kind, ConfigKind::MaterialAb { .. });
+        // Trimmed image policy (lead round-30 request): save old+new base for the
+        // front view of every config; save side/back new-base images for the
+        // canonical and key style set; tangent only canonical front; A/B front
+        // new states; prelit all front states. Metrics still cover every
+        // view/config/state; --save-all writes every pass.
+        let save_full_views = matches!(
+            label.as_str(),
+            "canonical"
+                | "bob-with-bangs"
+                | "soft-waves"
+                | "braid"
+                | "braided-crown"
+                | "french-braid"
+                | "dutch-braid"
+                | "braided-bun"
+                | "chignon"
+        );
         let model = &config.demo;
         let mesh = model.mesh_with_full_hair()?;
         let hair_vertices: Vec<_> = mesh
@@ -784,8 +802,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     &config.tangent_shader,
                 ))?;
                 let new_tangent = render_variant(&hair_tangent)?;
-                save("old_base", &old_base)?;
-                save("new_base", &new_base)?;
+                if save_all || view == "front" || save_full_views {
+                    save("old_base", &old_base)?;
+                    save("new_base", &new_base)?;
+                }
                 if save_all || (label == "canonical" && view == "front") {
                     save("old_tangent", &old_tangent)?;
                     save("new_tangent", &new_tangent)?;
@@ -793,7 +813,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 compare(&old_tangent, &new_tangent, &mask)
             };
             if is_ab {
-                save("new_base", &new_base)?;
+                if save_all || view == "front" {
+                    save("new_base", &new_base)?;
+                }
                 let ConfigKind::MaterialAb { pair, state } = config.kind else {
                     unreachable!()
                 };
@@ -981,10 +1003,203 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         report.push_str("Each pair renders the same canonical-groom geometry with the composed hair material; only roughness, cuticle or AO strength changes. `old` is the legacy shader, which hardcodes opaque alpha `1.0` and ignores both `HairSurfaceMaterial` and vertex AO, so old low-vs-high (or on-vs-off) frames match in mean (mean abs diff `0.0000`, 0% of pixels changed by >8/255, PSNR >= 92 dB) apart from at most a few pixels of legacy run-to-run nondeterminism (up to ~13/255; the legacy tangent comes from screen-space derivatives; see Scope and limits; old-state PSNR >= 88 dB). `new` uses `hair_material_shader_with_params` / `hair_material_shader` with the material constants injected into `hair_bsdf.wgsl`. `roughness` scales longitudinal/azimuthal lobe widths and dual-scattering density/depth/forward scatter with per-lobe width compensation (R gain × `clamp(0.105/long, 0.08, 2.2)`, TT/TRT gain × `clamp(0.105*0.20/(long*az), 0.08, 6.8)`) plus an extra softening attenuation `(r/0.35)^-0.55` for `r > default`, so pixel-mean luminance stays bounded while highlights sharpen at low r and broaden at high r; `cuticle` scales tilt, R/TRT gains, glint strength and cuticle absorption path; `ao` compares `HAIR_AO_STRENGTH = 1` (vertex `color.a` exposure) with `0`. Luminance/PSNR definitions match the main table.\n\n");
         report.push_str("| pair | view | old state PSNR | new state low mean | new state high mean | delta mean luma | new state PSNR | mean abs diff | changed | low vs old PSNR | high vs old PSNR |\n|---|---|---|---|---|---|---|---|---|---|---|\n");
         report.push_str(&ab_table);
-        report.push_str("\nSaved images: `material-*/<view>_new_base.png` for each A/B state; old-baseline A/B frames are computed in memory (identical across states) and not saved to keep the evidence size down.\n\n");
+        report.push_str("\nSaved images: `material-*/front_new_base.png` for each A/B state (side-view metrics are computed but images not saved); old-baseline A/B frames are computed in memory and not saved to keep the evidence size down.\n\n");
         document["material_ab"] = serde_json::json!({
             "pairs": ab_pairs,
             "configs": ab_configs_json,
+        });
+    }
+    // --- Prelit host material A/B (task-188) --------------------------------
+    // Combined-mesh prelit path used by hair_constructor/FemaleScene::animation
+    // and default female_render/--film: `female_material.wgsl` composed with the
+    // hair material constants (opaque AO + analytic roughness/cuticle sheen).
+    let mut prelit_pairs: Vec<serde_json::Value> = Vec::new();
+    let mut prelit_configs: Vec<serde_json::Value> = Vec::new();
+    let mut prelit_table = String::new();
+    {
+        let mut model = FemaleDemo::new()?;
+        model.animation_only = true;
+        model.simulate_hair = false;
+        let mesh = model.mesh_with_full_hair()?;
+        let hair_vertices: Vec<_> = mesh
+            .vertices()
+            .iter()
+            .filter(|v| v.uv[0] == -7.0)
+            .map(|v| v.position)
+            .collect();
+        let min = hair_vertices
+            .iter()
+            .fold(Vec3::splat(f32::INFINITY), |a, v| a.min(Vec3::from(*v)));
+        let max = hair_vertices
+            .iter()
+            .fold(Vec3::splat(f32::NEG_INFINITY), |a, v| a.max(Vec3::from(*v)));
+        let vertical = ((max.y - min.y) * 1.10 + 0.05).clamp(0.34, 0.62);
+        let distance = (vertical / (2.0 * (17f32.to_radians()).tan())).clamp(0.52, 0.95);
+        let camera = camera("front", width as f32 / height as f32, min, max)?;
+        let transform = renderer.create_transform(&device, camera.view_projection()?)?;
+        transform.update_view_position(&queue, camera.eye)?;
+        let mut combined = renderer.upload_mesh(&device, &mesh)?;
+        let prelit_dir = out_dir.join("prelit");
+        std::fs::create_dir_all(&prelit_dir)?;
+        let pairs: [(&str, [(&str, f32, f32, f32); 2]); 3] = [
+            (
+                "prelit-roughness",
+                [("low", 0.12, 0.50, 1.0), ("high", 0.80, 0.50, 1.0)],
+            ),
+            (
+                "prelit-cuticle",
+                [("low", 0.35, 0.10, 1.0), ("high", 0.35, 0.90, 1.0)],
+            ),
+            (
+                "prelit-ao",
+                [("on", 0.35, 0.50, 1.0), ("off", 0.35, 0.50, 0.0)],
+            ),
+        ];
+        for (pair, states) in pairs {
+            let mut saved: Vec<(
+                String,
+                Vec<u8>,
+                serde_json::Value,
+                voxy_demos::HairMaterial,
+                f32,
+                f32,
+                f32,
+            )> = Vec::new();
+            for (state, roughness, cuticle, ao_strength) in states {
+                let parameters = voxy_demos::hair_parameters::HairParameters {
+                    roughness,
+                    cuticle,
+                    ..Default::default()
+                };
+                model.set_hair_parameters(parameters)?;
+                let parameters_json = serde_json::to_string(
+                    &voxy_demos::hair_parameters::HairParameters::default().to_json(),
+                )?;
+                let mut material =
+                    voxy_demos::HairMaterial::from_surface_material(&model.hair_surface_material());
+                material.ao_strength = ao_strength;
+                let shader = voxy_demos::female_prelit_shader_with_params(&material);
+                pollster::block_on(renderer.set_geometry_opaque_shader(
+                    &device,
+                    &mut combined,
+                    &shader,
+                ))?;
+                let draw = [SceneDraw {
+                    geometry: &combined,
+                    texture: &texture,
+                    transform: &transform,
+                    overlay: false,
+                }];
+                let pixels = target.render(&device, &queue, &renderer, msaa, CLEAR_FULL, &draw);
+                image::save_buffer(
+                    prelit_dir.join(format!("{pair}_{state}.png")),
+                    &pixels,
+                    width,
+                    height,
+                    image::ColorType::Rgba8,
+                )?;
+                let material_meta = serde_json::json!({
+                    "label": format!("{pair}-{state}"),
+                    "kind": "prelit_ab",
+                    "pair": pair,
+                    "state": state,
+                    "preset_path": null,
+                    "parameters_sha256": provenance::sha256_hex(parameters_json.as_bytes()),
+                    "hair_vertices": hair_vertices.len(),
+                    "mesh_vertices": mesh.vertices().len(),
+                    "camera_distance_m": distance,
+                    "roughness": roughness,
+                    "cuticle": cuticle,
+                    "material": material_json(&material, roughness, cuticle),
+                });
+                prelit_configs.push(material_meta.clone());
+                saved.push((
+                    state.to_owned(),
+                    pixels,
+                    material_meta,
+                    material,
+                    roughness,
+                    cuticle,
+                    ao_strength,
+                ));
+            }
+            let (low_state, low_px, _, low_material, low_r, low_c, low_ao) = &saved[0];
+            let (high_state, high_px, _, high_material, high_r, high_c, high_ao) = &saved[1];
+            let pixels = width as usize * height as usize;
+            let mut mask = vec![false; pixels];
+            for (i, slot) in mask.iter_mut().enumerate() {
+                let base = i * 4;
+                *slot = (0..3).any(|c| low_px[base + c] != high_px[base + c]);
+            }
+            let affected = mask.iter().filter(|m| **m).count();
+            let metrics = compare(low_px, high_px, &mask);
+            let low_mean = metrics["old"]["mean_luma"].as_f64().unwrap_or(0.0);
+            let high_mean = metrics["new"]["mean_luma"].as_f64().unwrap_or(0.0);
+            let delta = high_mean - low_mean;
+            let delta_pct = if low_mean.abs() > 1e-9 {
+                100.0 * delta / low_mean
+            } else {
+                0.0
+            };
+            let _ = writeln!(
+                prelit_table,
+                "| {pair} | {low_state} → {high_state} | {:.3} | {:.3} | {:+.3} ({:+.1}%) | {:.2} | {:.4} | {:.1}% | {} | {:.1}% / {:.1}% |",
+                low_mean,
+                high_mean,
+                delta,
+                delta_pct,
+                metrics["psnr_db"].as_f64().unwrap_or(0.0),
+                metrics["mean_abs_diff"].as_f64().unwrap_or(0.0),
+                100.0 * metrics["changed_fraction"].as_f64().unwrap_or(0.0),
+                metrics["max_channel_diff_u8"],
+                100.0 * metrics["old"]["clipped_fraction"].as_f64().unwrap_or(0.0),
+                100.0 * metrics["new"]["clipped_fraction"].as_f64().unwrap_or(0.0),
+            );
+            prelit_pairs.push(serde_json::json!({
+                "pair": pair,
+                "view": "front",
+                "affected_pixels": affected,
+                "states": [
+                    {
+                        "state": low_state,
+                        "roughness": low_r,
+                        "cuticle": low_c,
+                        "ao_strength": low_ao,
+                        "mean_luma": low_mean,
+                        "peak_luma": metrics["old"]["peak_luma"],
+                        "material": material_json(low_material, *low_r, *low_c),
+                    },
+                    {
+                        "state": high_state,
+                        "roughness": high_r,
+                        "cuticle": high_c,
+                        "ao_strength": high_ao,
+                        "mean_luma": high_mean,
+                        "peak_luma": metrics["new"]["peak_luma"],
+                        "material": material_json(high_material, *high_r, *high_c),
+                    },
+                ],
+                "delta_mean_luma": delta,
+                "delta_pct": delta_pct,
+                "psnr_db": metrics["psnr_db"],
+                "mean_abs_diff": metrics["mean_abs_diff"],
+                "changed_fraction": metrics["changed_fraction"],
+                "max_channel_diff_u8": metrics["max_channel_diff_u8"],
+                "clipped_old": metrics["old"]["clipped_fraction"],
+                "clipped_new": metrics["new"]["clipped_fraction"],
+            }));
+        }
+    }
+    provenance_configs.extend(prelit_configs.iter().cloned());
+    if !prelit_pairs.is_empty() {
+        report.push_str("## Prelit host material A/B (task-188)\n\n");
+        report.push_str("Combined-mesh prelit path (`female_material.wgsl`, also used by `hair_constructor`/`FemaleScene::animation` and default `female_render`/`--film`): opaque AO darkening plus a cheap normal-based analytic sheen/gloss driven by roughness/cuticle and a cuticle colour shift. Default material (r=0.35, c=0.50, ao=1) returns the pre-task-188 expression byte-for-byte. Metrics are over pixels that differ between the two states (all hair; body is unchanged), Rec.709 sRGB luminance, clipped = channel >= 250/255.\n\n");
+        report.push_str("| pair | states | mean luma A | mean luma B | Δ luma | PSNR dB | mean abs diff | changed | max diff | clipped A / B |\n|---|---|---|---|---|---|---|---|---|---|\n");
+        report.push_str(&prelit_table);
+        report.push_str("\nSaved images: `prelit/<pair>_<state>.png` (front view, combined mesh). `female_render` default and `--film` snapshots with the same presets are in `evidence/prelit-hosts/`.\n\n");
+        document["prelit_ab"] = serde_json::json!({
+            "pairs": prelit_pairs,
+            "configs": prelit_configs,
         });
     }
     if let Some(error) = pollster::block_on(scope.pop()) {
@@ -998,9 +1213,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     report.push_str("- The render is a real Metal offscreen draw of the actual full-density groom (60 render followers per guide) at 1920x1080; it is not a strand ray tracer.\n");
     report.push_str("- The BSDF is a Marschner/d'Eon/Zinke-inspired single-scattering plus dual-scattering approximation. Roughness/cuticle mapping, cuticle tilt, eccentricity and per-fibre pigment variation are stylised parameters, not measured BCSDF calibration.\n");
     report.push_str("- `roughness` maps to longitudinal/azimuthal lobe widths and dual-scattering density/depth/forward scatter with per-lobe width compensation: R gain × `clamp(0.105/long, 0.08, 2.2)` (its azimuthal `|c|` shape is roughness-independent), TT/TRT gains × `clamp(0.105*0.20/(long*az), 0.08, 6.8)`; for `r > default` both are multiplied by `(r/0.35)^-0.55`, a deliberate softening attenuation because a broad unit-peak sheen covers more pixels (without it r=0.80 rendered ~40% brighter in mean pixel luminance). Integrated view-sphere energy is ~1.0x default at r=0.12..0.35 and ~0.69x at r=0.80 / ~0.65x at r=1.0; rendered pixel-mean luminance stays bounded (hair close-up: r=0.12 -11.4%, r=0.80 -7.2%, low-vs-high +4.8%), so high roughness does not act as an exposure boost. `cuticle` maps to tilt, R/TRT gains, glint strength and cuticle absorption path; default controls (0.35/0.50) reproduce round-28 constants. The A/B table shows the per-control response.\n");
-    report.push_str("- Self-shadowing is approximated by vertex exposure/AO (`color.a`, emitted by the CPU append stream in `[0.15, 1.0]`) and dual-scattering optical depth; the resident GPU scatter path (`VOXY_RESIDENT_HAIR`/`--gpu-hair-render`) still emits `color.a = 1.0`, so AO is not applied there. There is no per-strand ray-traced shadow or deep multiple-scattering transport.\n");
+    report.push_str("- Self-shadowing is approximated by vertex exposure/AO (`color.a`, `[0.15, 1.0]`) and dual-scattering optical depth. Since task-187 the GPU-resident scatter path (`VOXY_RESIDENT_HAIR`/`--gpu-hair-render`) carries the same per-fibre AO exposure stream and guide-level gradient/highlight colour as the CPU append stream; see `evidence/gpu-resident/` for host-path parity and `docs/hair.md` for the per-fibre hue reduction on non-default colour presets. There is no per-strand ray-traced shadow or deep multiple-scattering transport.\n");
     report.push_str("- Legacy baseline = the pre-BSDF two-lobe Karis-style shader kept in `hair_bsdf_evidence/legacy_*.wgsl`; it emits opaque alpha `1.0` (ignoring vertex AO) and the same mesh, camera, body shader, clear colour and key light are used for both. The round-28 old PNGs are the reference opaque baseline; round-29 pre-fix old PNGs (alpha-blended by AO) were discarded and regenerated.\n");
     report.push_str("- Legacy-baseline determinism: the legacy shader derives its tangent from screen-space derivatives (`dpdx`/`dpdy`) of position and arc, which is run-to-run nondeterministic at a few edge/overlap pixels on Metal; two identical canonical runs at 256x256 differed in 9 pixels (max 6/255), and old-vs-old A/B states differ only on a few pixels (mean abs diff 0.0000, 0% >8/255; PSNR >= 88 dB, max channel difference up to ~13/255 in this run). The new BSDF renders are byte-identical across runs (256x256 repeated run). Old-vs-round-28 old PNGs differ in 13,961 pixels / 30,986 channels (max 49/255), concentrated where AO<1 / strands overlap, while mean luminance matches round-28 to five decimals (0.21838); the pre-fix alpha-blended old PNGs differed in 100,561 pixels / 245,295 channels (max 100/255).\n");
+    report.push_str("- Prelit hosts (`hair_constructor`/`FemaleScene::animation`, default `female_render`, `--film`) use `female_material.wgsl` with the same composer constants: opaque AO + cheap normal-based analytic roughness/cuticle sheen/gloss and cuticle tint (default material early-returns byte-identically). That is not the full BSDF; see the prelit section above and `evidence/prelit-hosts/` for `female_render`/`--film`/`--face` snapshots.\n");
     report.push_str("- Metrics are display-referred (sRGB RGBA8) on the fixed evidence scene; they establish the change and boundedness, not perceptual parity with a photograph.\n");
     std::fs::write(out_dir.join("report.md"), report)?;
     let provenance = provenance::build_provenance(

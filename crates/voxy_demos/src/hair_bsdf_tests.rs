@@ -996,6 +996,80 @@ fn hair_material_recompile_key_uses_only_shader_constants() {
     assert_ne!(base_key, ao_off, "AO strength override changes the key");
 }
 
+/// Prelit host composer (task-188): default material is byte-identical to
+/// `female_material.wgsl`; geometry/colour-only changes do not alter the
+/// shader; roughness/cuticle/AO overrides inject constants into the prelit
+/// block only and keep the early-return default path intact.
+#[test]
+fn prelit_shader_default_is_byte_identical_and_injects_constants() {
+    use crate::hair_parameters::{HairParameters, HairSurfaceMaterial};
+    let default_material = HairParameters::default().surface_material();
+    assert_eq!(
+        female_prelit_shader(&default_material),
+        crate::female_eyes::MATERIAL_SHADER,
+        "default prelit shader must be byte-identical to female_material.wgsl"
+    );
+    let default_template = crate::female_eyes::MATERIAL_SHADER;
+    assert!(default_template.contains("// >>> MATERIAL CONSTANTS"));
+    assert!(default_template.contains("// <<< MATERIAL CONSTANTS"));
+    assert!(default_template.contains("if sheen_weight <= 0.0"));
+    for name in [
+        "HAIR_CUTICLE_TILT",
+        "HAIR_LONG_ROUGHNESS",
+        "HAIR_AO_STRENGTH",
+        "HAIR_R_GAIN",
+        "HAIR_GLINT_STRENGTH",
+    ] {
+        assert_eq!(
+            default_template.matches(&format!("const {name}:")).count(),
+            1,
+            "{name} must be declared once in female_material.wgsl"
+        );
+    }
+    // Geometry/colour-only differences do not change the prelit material.
+    let mut geometry_only = default_material;
+    geometry_only.strand_radius_m *= 1.5;
+    geometry_only.fibre_color_linear = [0.11, 0.22, 0.33];
+    assert_eq!(
+        female_prelit_shader(&geometry_only),
+        female_prelit_shader(&default_material)
+    );
+    // Non-default roughness/cuticle inject the derived constants.
+    let custom = HairSurfaceMaterial {
+        roughness: 0.80,
+        cuticle: 0.90,
+        strand_radius_m: default_material.strand_radius_m,
+        fibre_color_linear: default_material.fibre_color_linear,
+    };
+    let shader = female_prelit_shader(&custom);
+    assert_ne!(shader, default_template);
+    assert!(
+        shader.contains("const HAIR_LONG_ROUGHNESS: f32 = 0.240000;"),
+        "{shader}"
+    );
+    assert!(shader.contains("const HAIR_CUTICLE_TILT: f32 = -0.072800;"));
+    assert!(shader.contains("const HAIR_AO_STRENGTH: f32 = 1.000000;"));
+    // The default-material early return and the analytic sheen branch remain.
+    assert!(shader.contains("if sheen_weight <= 0.0"));
+    assert!(shader.contains("min(color, vec3<f32>(0.94))"));
+    // Smooth/high-cuticle composition changes the opposite way.
+    let smooth = HairSurfaceMaterial {
+        roughness: 0.10,
+        cuticle: 0.10,
+        ..custom
+    };
+    let smooth_shader = female_prelit_shader(&smooth);
+    assert!(smooth_shader.contains("const HAIR_LONG_ROUGHNESS: f32 = 0.050000;"));
+    assert!(smooth_shader.contains("const HAIR_CUTICLE_TILT: f32 = -0.031200;"));
+    assert_ne!(smooth_shader, shader);
+    // AO strength is injectable through the HairMaterial override.
+    let mut ao_off = HairMaterial::from_surface_material(&default_material);
+    ao_off.ao_strength = 0.0;
+    let ao_off_shader = female_prelit_shader_with_params(&ao_off);
+    assert!(ao_off_shader.contains("const HAIR_AO_STRENGTH: f32 = 0.000000;"));
+    assert_ne!(ao_off_shader, default_template);
+}
+
 /// Runs the real WGSL composer output for the default material and two
 /// non-default materials through Metal and compares `hair_shade` /
 /// `hair_bsdf_eval` against the Rust mirror, including AO values below 1.

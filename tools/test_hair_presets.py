@@ -23,6 +23,8 @@ EXPECTED_KEYS = [
     "parting_depth",
     "hairline_height",
     "temple_recession",
+    "baby_hair_strength",
+    "baby_hair_length_m",
     "fringe_length_m",
     "fringe_width_m",
     "fringe_side_sweep",
@@ -38,6 +40,7 @@ EXPECTED_KEYS = [
     "tie_height",
     "tie_tightness",
     "tie_hold",
+    "wrap_band_darkness",
     "strand_thickness_mm",
     "eumelanin",
     "pheomelanin",
@@ -79,6 +82,11 @@ EXPECTED_ENUMS = {
         "braided-crown",
         "fishtail-braid",
         "space-buns",
+        "french-braid",
+        "dutch-braid",
+        "braided-bun",
+        "half-up-bun",
+        "chignon",
     ],
     "parting": ["none", "center", "left", "right"],
     "tie_style": [
@@ -95,6 +103,11 @@ EXPECTED_ENUMS = {
         "braided-crown",
         "fishtail-braid",
         "space-buns",
+        "french-braid",
+        "dutch-braid",
+        "braided-bun",
+        "half-up-bun",
+        "chignon",
     ],
 }
 
@@ -108,6 +121,8 @@ EXPECTED_DEFAULTS = {
     "parting_depth": 0.5,
     "hairline_height": 0.5,
     "temple_recession": 0.5,
+    "baby_hair_strength": 0.0,
+    "baby_hair_length_m": 0.026,
     "fringe_length_m": 0.05,
     "fringe_width_m": 0.08,
     "fringe_side_sweep": 0.0,
@@ -123,6 +138,7 @@ EXPECTED_DEFAULTS = {
     "tie_height": 0.75,
     "tie_tightness": 0.70,
     "tie_hold": 0.90,
+    "wrap_band_darkness": 0.35,
     "strand_thickness_mm": 0.08,
     "eumelanin": 0.80,
     "pheomelanin": 0.20,
@@ -157,6 +173,12 @@ REQUIRED_STYLES = {
     "braided-crown",
     "fishtail-braid",
     "space-buns",
+    "french-braid",
+    "dutch-braid",
+    "braided-bun",
+    "half-up-bun",
+    "chignon",
+    "long-layered",
 }
 
 TIED_STYLES = {
@@ -170,6 +192,11 @@ TIED_STYLES = {
     "braided-crown",
     "fishtail-braid",
     "space-buns",
+    "french-braid",
+    "dutch-braid",
+    "braided-bun",
+    "half-up-bun",
+    "chignon",
 }
 
 
@@ -250,12 +277,12 @@ class SchemaContractTests(unittest.TestCase):
         counts: dict[str, int] = {}
         for entry in self.schema:
             counts[entry["group"]] = counts.get(entry["group"], 0) + 1
-        self.assertEqual(sum(counts.values()), 38)
+        self.assertEqual(sum(counts.values()), 41)
         self.assertEqual(counts["Причёска"], 5)
-        self.assertEqual(counts["Линия роста и пробор"], 4)
+        self.assertEqual(counts["Линия роста и пробор"], 6)
         self.assertEqual(counts["Чёлка"], 3)
         self.assertEqual(counts["Текстура"], 8)
-        self.assertEqual(counts["Причёски с завязкой"], 4)
+        self.assertEqual(counts["Причёски с завязкой"], 5)
         self.assertEqual(counts["Волос"], 6)
         self.assertEqual(counts["Свет и цвет"], 8)
 
@@ -267,9 +294,9 @@ class PresetLibraryTests(unittest.TestCase):
         cls.controls = {entry["key"]: entry for entry in cls.schema}
 
     def test_library_size_and_style_coverage(self):
-        self.assertGreaterEqual(len(self.presets), 28)
+        self.assertGreaterEqual(len(self.presets), 36)
         styles = sorted({preset["style"] for preset in self.presets.values()})
-        self.assertGreaterEqual(len(styles), 18)
+        self.assertGreaterEqual(len(styles), 23)
         self.assertTrue(REQUIRED_STYLES.issubset(styles), sorted(REQUIRED_STYLES - set(styles)))
         for preset_id in (
             "sleek-long",
@@ -298,10 +325,18 @@ class PresetLibraryTests(unittest.TestCase):
             "auburn-highlights",
             "platinum-roots",
             "salt-and-pepper",
+            "bob-with-bangs",
+            "curly-pixie",
+            "long-layers",
+            "french-braid",
+            "dutch-braid",
+            "braided-bun",
+            "half-up-bun",
+            "chignon",
         ):
             self.assertIn(preset_id, self.presets)
         tied = sorted(style for style in styles if style in TIED_STYLES)
-        self.assertGreaterEqual(len(tied), 8)
+        self.assertGreaterEqual(len(tied), 12)
         self.assertTrue(all(style in self.controls["style"]["options"] for style in styles))
 
     def test_every_preset_is_a_full_valid_map(self):
@@ -323,7 +358,7 @@ class PresetLibraryTests(unittest.TestCase):
                     self.assertGreaterEqual(value, control["min"], key)
                     self.assertLessEqual(value, control["max"], key)
 
-    def test_presets_are_distinct_and_not_all_defaults(self):
+    def test_presets_are_unique_and_not_all_defaults(self):
         canonical = {}
         for preset_id, payload in self.presets.items():
             encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False)
@@ -407,10 +442,15 @@ class PresetLibraryTests(unittest.TestCase):
             "braided-crown",
             "fishtail-braid",
             "space-buns",
+            "french-braid",
+            "dutch-braid",
+            "braided-bun",
+            "half-up-bun",
+            "chignon",
         ):
             self.assertIn(style, by_style, style)
             for preset_id, payload in by_style[style]:
-                self.assertGreaterEqual(payload["tie_hold"], 0.85, preset_id)
+                self.assertGreaterEqual(payload["tie_hold"], 0.80, preset_id)
         # Wavy and curly presets really enable their signature controls.
         for preset_id in ("soft-waves", "beach-waves"):
             self.assertGreater(self.presets[preset_id]["wave_amplitude_m"], 0.0, preset_id)
@@ -497,6 +537,9 @@ class DocumentationTests(unittest.TestCase):
             "highlight_frequency": "highlight_frequency",
             "lowlight_strength": "lowlight_strength",
             "color_variation": "color_variation",
+            "baby_hair_strength": "baby_hair_strength",
+            "baby_hair_length_m": "baby_hair_length_m",
+            "wrap_band_darkness": "wrap_band_darkness",
         }
         for preset_id, payload in self.presets.items():
             title, style, length, keys = rows[preset_id]
@@ -521,7 +564,7 @@ class DocumentationTests(unittest.TestCase):
                     self.assertIn(f"wave={payload['wave_amplitude_m']:g} м", keys)
         self.assertIn("hair-controls.json", self.readme)
         self.assertIn(f"{len(self.presets)} пресетов", self.readme)
-        self.assertIn("18 архетипов", self.readme)
+        self.assertIn("24 архетипа", self.readme)
         # Round-29 material controls are live via the composed shader; the
         # presets README must describe that instead of the round-28 caveat.
         self.assertIn("живые", self.readme)

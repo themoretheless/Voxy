@@ -12,10 +12,18 @@ use super::metrics::ViewMetrics;
 use glam::Vec3;
 use serde::Serialize;
 use std::collections::BTreeMap;
-use voxy_render::FiberSurfaceFrame;
+use std::time::Instant;
+use voxy_demos::female_demo::FemaleDemo;
+use voxy_demos::hair_parameters::{HairParameters, HairSurfaceMaterial};
+use voxy_render::{FiberSurfaceFrame, SceneMesh};
 
 pub(super) const DEFAULT_TICKS: usize = 24;
 pub(super) const DEFAULT_DT: f64 = 1.0 / 120.0;
+/// Multi-phase motion starts near the relaxed clip's maximum head yaw and arm
+/// raise so the 1 s sequence shows a real head turn plus shoulder/arm gesture.
+pub(super) const DEFAULT_MOTION_START_SECONDS: f64 = 1.8;
+pub(super) const DEFAULT_MOTION_DURATION_SECONDS: f64 = 1.0;
+pub(super) const DEFAULT_MOTION_PHASES: [f64; 4] = [0.2, 0.5, 0.8, 1.0];
 /// Relaxed-clip time at which the settle starts. `head` yaw is
 /// `0.05 * sin(2*pi*t/6)`; at t = 1.25 s it is ~+0.048 rad (~2.8 deg), so the
 /// short settle includes a clearly visible head turn relative to the rest groom
@@ -103,8 +111,13 @@ pub(super) struct StabilityMetrics {
     pub notes: &'static str,
 }
 
-pub(super) fn guide_positions(frames: &[FiberSurfaceFrame], guides: usize) -> Vec<Vec3> {
-    let positions: Vec<Vec3> = frames
+/// Extracts guide-node world positions from GPU-surface frames.
+///
+/// Topology (nodes per guide) is validated where it is consumed: `guide_metrics`
+/// checks `rest.len() == settled.len()` and `is_multiple_of(nodes_per_guide)` and
+/// reports `invalid_guide_topology`; this helper is a pure projection.
+pub(super) fn guide_positions(frames: &[FiberSurfaceFrame]) -> Vec<Vec3> {
+    frames
         .iter()
         .map(|frame| {
             Vec3::from_array([
@@ -113,11 +126,7 @@ pub(super) fn guide_positions(frames: &[FiberSurfaceFrame], guides: usize) -> Ve
                 frame.position_arc[2],
             ])
         })
-        .collect();
-    if guides == 0 || positions.len() < guides * 2 || !positions.len().is_multiple_of(guides) {
-        return positions;
-    }
-    positions
+        .collect()
 }
 
 fn dispersion(displacements: &[f64]) -> Dispersion {
@@ -277,6 +286,445 @@ pub(super) fn guide_metrics(
 
 const STABILITY_NOTES: &str = "Heuristic bounds around the solver's own contact/self-contact admission (root drift, node displacement, guide stretch, distance/height bounds, finiteness); not a body-surface intersection query. Visual review of the dynamics contact sheet complements it.";
 
+pub(super) struct SettledDynamics {
+    pub material: HairSurfaceMaterial,
+    pub settled_guides: Vec<Vec3>,
+    pub stability: StabilityMetrics,
+    pub admitted: bool,
+    pub error: Option<String>,
+}
+
+/// Short 0.2 s settle (legacy `--dynamics-mode settle`): one capture after the
+/// groom is released under gravity/air from clip time 1.25 s.
+pub(super) fn settle_dynamics(
+    demo: &mut FemaleDemo,
+    entry_id: &str,
+    entry_text: &str,
+    ticks: usize,
+    dt: f64,
+) -> Result<SettledDynamics, Box<dyn std::error::Error>> {
+    let parameters = HairParameters::from_json(entry_text)
+        .map_err(|error| format!("preset {entry_id}: {error}"))?;
+    demo.preview_pose(START_TIME_SECONDS);
+    demo.set_hair_parameters(parameters)
+        .map_err(|error| format!("preset {entry_id}: {error}"))?;
+    let material = demo.hair_surface_material();
+    let rest_frames = demo.gpu_hair_surface_frames();
+    let guides = demo.hair_guide_count();
+    let nodes_per_guide = if guides > 0 && rest_frames.len().is_multiple_of(guides) {
+        rest_frames.len() / guides
+    } else {
+        0
+    };
+    let rest_guides = guide_positions(&rest_frames);
+    let started = Instant::now();
+    let mut admitted = true;
+    let mut error = None;
+    for _ in 0..ticks {
+        if let Err(failure) = demo.advance(dt) {
+            admitted = false;
+            error = Some(failure.to_owned());
+            break;
+        }
+    }
+    let settle_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let simulated_seconds = ticks as f64 * dt;
+    let avg_step_ms = settle_ms / ticks.max(1) as f64;
+    let start_s = START_TIME_SECONDS;
+    println!(
+        "DYNAMICS id={entry_id} ticks={ticks} start_s={start_s:.3} simulated_s={simulated_seconds:.3} settle_ms={settle_ms:.1} avg_step_ms={avg_step_ms:.2} admitted={admitted}"
+    );
+    let settled_frames = demo.gpu_hair_surface_frames();
+    let settled_guides = guide_positions(&settled_frames);
+    let stability = guide_metrics(
+        &rest_guides,
+        &settled_guides,
+        nodes_per_guide,
+        admitted,
+        error.clone(),
+    );
+    Ok(SettledDynamics {
+        material,
+        settled_guides,
+        stability,
+        admitted,
+        error,
+    })
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(super) struct MotionPhaseSpec {
+    pub label: String,
+    pub offset_seconds: f64,
+    pub time_seconds: f64,
+    pub ticks: usize,
+}
+
+#[derive(Clone, Debug)]
+pub(super) struct MotionSpec {
+    pub start_time_seconds: f64,
+    pub duration_seconds: f64,
+    pub dt_seconds: f64,
+    pub ticks: usize,
+    pub phases: Vec<MotionPhaseSpec>,
+}
+
+impl MotionSpec {
+    pub(super) fn new(
+        start_time: f64,
+        duration: f64,
+        dt: f64,
+        offsets: &[f64],
+    ) -> Result<Self, String> {
+        if !start_time.is_finite() || !(0.0..=6.0).contains(&start_time) {
+            return Err("--motion-start must be in 0..=6 seconds".to_owned());
+        }
+        if !duration.is_finite() || !(0.2..=3.0).contains(&duration) {
+            return Err("--motion-duration must be in 0.2..=3.0 seconds".to_owned());
+        }
+        if !dt.is_finite() || !(1.0 / 1000.0..=1.0 / 30.0).contains(&dt) {
+            return Err("--dynamics-dt must be in 0.001..=0.0333 seconds".to_owned());
+        }
+        if offsets.is_empty() || offsets.len() > 6 {
+            return Err("--motion-phases must list 1..=6 offsets in seconds".to_owned());
+        }
+        let ticks = (duration / dt).round() as usize;
+        if ticks < 2 {
+            return Err("--motion-duration is shorter than two ticks".to_owned());
+        }
+        let mut phases = Vec::with_capacity(offsets.len());
+        let mut previous_ticks = 0usize;
+        for &offset in offsets {
+            if !offset.is_finite() || offset <= 0.0 || offset > duration + 1e-9 {
+                return Err(format!(
+                    "--motion-phases offset {offset} must be positive and <= duration"
+                ));
+            }
+            let phase_ticks = ((offset / dt).round() as usize).clamp(1, ticks);
+            if phase_ticks <= previous_ticks {
+                return Err("--motion-phases must be strictly increasing".to_owned());
+            }
+            previous_ticks = phase_ticks;
+            phases.push(MotionPhaseSpec {
+                label: format!("+{offset:.1}s"),
+                offset_seconds: offset,
+                time_seconds: start_time + offset,
+                ticks: phase_ticks,
+            });
+        }
+        Ok(Self {
+            start_time_seconds: start_time,
+            duration_seconds: duration,
+            dt_seconds: dt,
+            ticks,
+            phases,
+        })
+    }
+
+    pub(super) fn labels(&self) -> Vec<String> {
+        self.phases
+            .iter()
+            .map(|phase| phase.label.clone())
+            .collect()
+    }
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(super) struct MotionConfig {
+    pub start_time_seconds: f64,
+    pub duration_seconds: f64,
+    pub dt_seconds: f64,
+    pub ticks: usize,
+    pub phases: Vec<MotionPhaseSpec>,
+    pub gravity_m_s2: f64,
+    pub air: &'static str,
+    pub motion: &'static str,
+    pub solver: &'static str,
+}
+
+impl MotionConfig {
+    pub(super) fn new(spec: &MotionSpec) -> Self {
+        Self {
+            start_time_seconds: spec.start_time_seconds,
+            duration_seconds: spec.duration_seconds,
+            dt_seconds: spec.dt_seconds,
+            ticks: spec.ticks,
+            phases: spec.phases.clone(),
+            gravity_m_s2: 9.81,
+            air: "built-in sinusoidal air drag [0.05*sin(1.7t), 0, 0.02*sin(2.3t)] m/s (gentle; no separate gust API)",
+            motion: "relaxed rig idle clip over 1.8..2.8 s: head yaw turns from ~+0.0476 rad (~+2.7 deg) to ~+0.0104 rad (~+0.6 deg) (a ~2.1 deg turn toward centre), right arm raises to its hold, spine/chest sway and shoulder/upper-arm gesture; rest groom is canonical t=0 (head yaw 0)",
+            solver: "FemaleDemo::advance: Cosserat hair (CPU) + elastic skin solver, contacts/self-contact enabled",
+        }
+    }
+}
+
+pub(super) struct SimulatedPhase {
+    pub spec: MotionPhaseSpec,
+    pub guides: Vec<Vec3>,
+    pub mesh: SceneMesh,
+    pub admitted: bool,
+    pub error: Option<String>,
+}
+
+pub(super) struct MotionSimulation {
+    pub phases: Vec<SimulatedPhase>,
+    pub admitted: bool,
+    pub error: Option<String>,
+    pub nodes_per_guide: usize,
+}
+
+/// Advances the real `FemaleDemo` through a deterministic multi-phase motion
+/// sequence, capturing guide positions and a scene mesh at each phase.
+///
+/// The sequence is a single continuous `advance(dt)` run: gravity, the built-in
+/// air oscillation and the relaxed rig clip's head/arm/spine motion all act on
+/// the solver. Mesh snapshots are kept in memory until the shared union camera
+/// plan is known, so one simulation pass is enough for both framing and capture.
+pub(super) fn simulate_motion(
+    demo: &mut FemaleDemo,
+    entry_id: &str,
+    entry_text: &str,
+    spec: &MotionSpec,
+) -> Result<MotionSimulation, Box<dyn std::error::Error>> {
+    let parameters = HairParameters::from_json(entry_text)
+        .map_err(|error| format!("preset {entry_id}: {error}"))?;
+    demo.preview_pose(spec.start_time_seconds);
+    demo.set_hair_parameters(parameters)
+        .map_err(|error| format!("preset {entry_id}: {error}"))?;
+    let rest_frames = demo.gpu_hair_surface_frames();
+    let guides = demo.hair_guide_count();
+    let nodes_per_guide = if guides > 0 && rest_frames.len().is_multiple_of(guides) {
+        rest_frames.len() / guides
+    } else {
+        0
+    };
+    let started = Instant::now();
+    let mut admitted = true;
+    let mut error: Option<String> = None;
+    let mut advancing = true;
+    let mut next_phase = 0usize;
+    let mut phases: Vec<SimulatedPhase> = Vec::with_capacity(spec.phases.len());
+    for tick in 1..=spec.ticks {
+        if advancing && let Err(failure) = demo.advance(spec.dt_seconds) {
+            admitted = false;
+            error = Some(failure.to_owned());
+            advancing = false;
+        }
+        while let Some(phase_spec) = spec.phases.get(next_phase)
+            && phase_spec.ticks == tick
+        {
+            let frames = demo.gpu_hair_surface_frames();
+            let mesh = demo.mesh()?;
+            phases.push(SimulatedPhase {
+                spec: phase_spec.clone(),
+                guides: guide_positions(&frames),
+                mesh,
+                admitted,
+                error: error.clone(),
+            });
+            next_phase += 1;
+        }
+    }
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let avg_step_ms = elapsed_ms / spec.ticks.max(1) as f64;
+    println!(
+        "MOTION id={entry_id} ticks={} start_s={:.3} simulated_s={:.3} settle_ms={elapsed_ms:.1} avg_step_ms={avg_step_ms:.2} admitted={admitted} phases={}",
+        spec.ticks,
+        spec.start_time_seconds,
+        spec.duration_seconds,
+        phases.len()
+    );
+    Ok(MotionSimulation {
+        phases,
+        admitted,
+        error,
+        nodes_per_guide,
+    })
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct MotionPhaseMetrics {
+    pub label: String,
+    pub offset_seconds: f64,
+    pub time_seconds: f64,
+    pub ticks: usize,
+    /// Stability versus the canonical rest groom (t=0).
+    pub stability: StabilityMetrics,
+    /// Full-resolution per-view image metrics for this phase; images live in
+    /// the motion contact sheet / motion strips, so `file` is `None`.
+    pub views: BTreeMap<String, ViewMetrics>,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct MotionContinuity {
+    /// Node displacement between consecutive captured phases.
+    pub inter_phase_node_displacement_m: Vec<Dispersion>,
+    pub first_interval_mean_m: f64,
+    pub last_interval_mean_m: f64,
+    pub decay_ratio: f64,
+    pub state: &'static str,
+    pub notes: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct MotionSummary {
+    pub phase_count: usize,
+    pub all_finite: bool,
+    pub exploded: bool,
+    pub flags: Vec<String>,
+    pub max_node_displacement_m: f64,
+    pub max_tip_displacement_m: f64,
+    pub max_root_displacement_m: f64,
+    pub max_radius_from_head_m: f64,
+    pub min_y_m: f64,
+    pub guide_length_ratio_min: f64,
+    pub guide_length_ratio_max: f64,
+    pub notes: &'static str,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct MotionPresetMetrics {
+    pub admitted: bool,
+    pub error: Option<String>,
+    pub start_time_seconds: f64,
+    pub duration_seconds: f64,
+    /// Hash of the last phase's **hair** vertices (uv.x == -7): positions, uv and
+    /// colour. Body/skin vertices are excluded because long concurrent skin+hair
+    /// runs can jitter in thread reduction order, while the hair groom state is
+    /// deterministic; motion frames still compare within the documented GPU
+    /// pixel tolerance.
+    pub hair_mesh_blake3: String,
+    /// Cameras fitted to the union of rest and all motion-phase guide bounds;
+    /// the rest render and every phase reuse this exact plan.
+    pub cameras: BTreeMap<String, CameraInfo>,
+    pub phases: Vec<MotionPhaseMetrics>,
+    pub continuity: MotionContinuity,
+    pub summary: MotionSummary,
+}
+
+const STAGNATION_LAST_INTERVAL_MEAN_M: f64 = 0.0005;
+const MOTION_NOTES: &str = "Multi-phase motion is one continuous real FemaleDemo::advance run (gravity, built-in sinusoidal air, relaxed-clip head turn + arm/shoulder gesture); per-phase stability is measured against the canonical rest groom. Continuity compares consecutive phases: state is `settling` when the last interval's mean node displacement <= 1.05x the first interval's, `stagnant` below 0.5 mm, `active_motion` otherwise, `unstable` if any stability flag is fatal. These are heuristics around the solver's own contact admission, not a body-surface intersection query, and 1 s is not a long walk/wind-tunnel test.";
+
+/// Builds per-phase stability, continuity and aggregate motion metrics.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass over phase stability/continuity; splitting would hide the shared summary fields"
+)]
+pub(super) fn motion_metrics(
+    rest_guides: &[Vec3],
+    phases: &[(&[Vec3], bool, Option<String>)],
+    nodes_per_guide: usize,
+) -> (Vec<StabilityMetrics>, MotionContinuity, MotionSummary) {
+    let stability: Vec<StabilityMetrics> = phases
+        .iter()
+        .map(|(guides, admitted, error)| {
+            guide_metrics(
+                rest_guides,
+                guides,
+                nodes_per_guide,
+                *admitted,
+                error.clone(),
+            )
+        })
+        .collect();
+    let mut inter_phase = Vec::new();
+    for pair in phases.windows(2) {
+        // Slice pattern avoids indexing (and its panic location) here.
+        let [left_phase, right_phase] = pair else {
+            continue;
+        };
+        let left = left_phase.0;
+        let right = right_phase.0;
+        let displacements: Vec<f64> = left
+            .iter()
+            .zip(right)
+            .map(|(a, b)| (*b - *a).length() as f64)
+            .collect();
+        inter_phase.push(dispersion(&displacements));
+    }
+    let first_interval_mean_m = inter_phase.first().map_or(0.0, |value| value.mean_m);
+    let last_interval_mean_m = inter_phase.last().map_or(0.0, |value| value.mean_m);
+    let decay_ratio = if first_interval_mean_m > 1e-9 {
+        round(last_interval_mean_m / first_interval_mean_m)
+    } else {
+        1.0
+    };
+    let mut flags: Vec<String> = Vec::new();
+    for phase in &stability {
+        for flag in &phase.flags {
+            if !flags.contains(flag) {
+                flags.push(flag.clone());
+            }
+        }
+    }
+    let all_finite = stability.iter().all(|phase| phase.finite);
+    let exploded = stability.iter().any(|phase| phase.exploded);
+    let max_node = stability
+        .iter()
+        .map(|phase| phase.node_displacement_m.max_m)
+        .fold(0.0_f64, f64::max);
+    let max_tip = stability
+        .iter()
+        .map(|phase| phase.tip_displacement_m.max_m)
+        .fold(0.0_f64, f64::max);
+    let max_root = stability
+        .iter()
+        .map(|phase| phase.root_displacement_m.max_m)
+        .fold(0.0_f64, f64::max);
+    let max_radius = stability
+        .iter()
+        .map(|phase| phase.max_radius_from_head_m)
+        .fold(0.0_f64, f64::max);
+    let min_y = stability
+        .iter()
+        .map(|phase| phase.min_y_m)
+        .fold(f64::INFINITY, f64::min);
+    let ratio_min = stability
+        .iter()
+        .map(|phase| phase.guide_length_ratio_min)
+        .fold(f64::INFINITY, f64::min);
+    let ratio_max = stability
+        .iter()
+        .map(|phase| phase.guide_length_ratio_max)
+        .fold(0.0_f64, f64::max);
+    let state = if exploded {
+        "unstable"
+    } else if last_interval_mean_m < STAGNATION_LAST_INTERVAL_MEAN_M {
+        "stagnant"
+    } else if last_interval_mean_m <= first_interval_mean_m * 1.05 {
+        "settling"
+    } else {
+        "active_motion"
+    };
+    let continuity = MotionContinuity {
+        inter_phase_node_displacement_m: inter_phase,
+        first_interval_mean_m: round(first_interval_mean_m),
+        last_interval_mean_m: round(last_interval_mean_m),
+        decay_ratio,
+        state,
+        notes: MOTION_NOTES,
+    };
+    let summary = MotionSummary {
+        phase_count: stability.len(),
+        all_finite,
+        exploded,
+        flags,
+        max_node_displacement_m: round(max_node),
+        max_tip_displacement_m: round(max_tip),
+        max_root_displacement_m: round(max_root),
+        max_radius_from_head_m: round(max_radius),
+        min_y_m: if min_y.is_finite() { round(min_y) } else { 0.0 },
+        guide_length_ratio_min: if ratio_min.is_finite() {
+            round(ratio_min)
+        } else {
+            0.0
+        },
+        guide_length_ratio_max: round(ratio_max),
+        notes: MOTION_NOTES,
+    };
+    (stability, continuity, summary)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -351,6 +799,123 @@ mod tests {
         let (_, low) = straight_guides(10, 1.4, Vec3::ZERO, 1.0);
         let metrics = guide_metrics(&rest, &low, NODES, true, None);
         assert!(metrics.flags.contains(&"below_body".to_owned()));
+    }
+
+    #[test]
+    fn guide_positions_projects_frame_positions_without_a_noop_guard() {
+        let frames = [
+            FiberSurfaceFrame {
+                position_arc: [0.1, 0.2, 0.3, 0.0],
+                u_red: [1.0, 0.0, 0.0, 0.0],
+                v_green: [0.0, 1.0, 0.0, 0.0],
+                w_blue: [0.0, 0.0, 1.0, 0.0],
+            },
+            FiberSurfaceFrame {
+                position_arc: [0.4, 0.5, 0.6, 0.5],
+                u_red: [1.0, 0.0, 0.0, 0.0],
+                v_green: [0.0, 1.0, 0.0, 0.0],
+                w_blue: [0.0, 0.0, 1.0, 0.0],
+            },
+        ];
+        let positions = guide_positions(&frames);
+        assert_eq!(
+            positions,
+            vec![Vec3::new(0.1, 0.2, 0.3), Vec3::new(0.4, 0.5, 0.6)]
+        );
+    }
+
+    #[test]
+    fn motion_spec_validates_offsets_and_builds_labels_and_ticks() {
+        let spec = MotionSpec::new(1.8, 1.0, 1.0 / 120.0, &[0.2, 0.5, 0.8, 1.0]).expect("spec");
+        assert_eq!(spec.ticks, 120);
+        assert_eq!(spec.labels(), vec!["+0.2s", "+0.5s", "+0.8s", "+1.0s"]);
+        let ticks: Vec<usize> = spec.phases.iter().map(|phase| phase.ticks).collect();
+        assert_eq!(ticks, vec![24, 60, 96, 120]);
+        assert!((spec.phases[3].time_seconds - 2.8).abs() < 1e-9);
+        for (bad_start, bad_duration, bad_offsets) in [
+            (f64::NAN, 1.0, vec![0.2]),
+            (1.8, 0.1, vec![0.05]),
+            (1.8, 1.0, vec![]),
+            (1.8, 1.0, vec![0.5, 0.5]),
+            (1.8, 1.0, vec![1.2]),
+            (1.8, 1.0, vec![-0.1]),
+            (1.8, 1.0, vec![0.2, 0.1]),
+        ] {
+            assert!(
+                MotionSpec::new(bad_start, bad_duration, 1.0 / 120.0, &bad_offsets).is_err(),
+                "expected rejection for start={bad_start} duration={bad_duration} offsets={bad_offsets:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn motion_metrics_track_per_phase_stability_and_continuity() {
+        let (rest, _) = straight_guides(10, 0.4, Vec3::ZERO, 1.0);
+        let phase1: Vec<Vec3> = rest
+            .iter()
+            .map(|p| *p + Vec3::new(0.0, -0.03, 0.0))
+            .collect();
+        let phase2: Vec<Vec3> = rest
+            .iter()
+            .map(|p| *p + Vec3::new(0.0, -0.05, 0.0))
+            .collect();
+        let phase3: Vec<Vec3> = rest
+            .iter()
+            .map(|p| *p + Vec3::new(0.0, -0.06, 0.0))
+            .collect();
+        let phases = [
+            (phase1.as_slice(), true, None),
+            (phase2.as_slice(), true, None),
+            (phase3.as_slice(), true, None),
+        ];
+        let (stability, continuity, summary) = motion_metrics(&rest, &phases, NODES);
+        assert_eq!(stability.len(), 3);
+        assert_eq!(summary.phase_count, 3);
+        assert!(summary.all_finite);
+        assert!(!summary.exploded);
+        assert!(summary.flags.is_empty());
+        assert!((summary.max_node_displacement_m - 0.06).abs() < 1e-4);
+        assert_eq!(continuity.inter_phase_node_displacement_m.len(), 2);
+        assert!(continuity.last_interval_mean_m < continuity.first_interval_mean_m);
+        assert_eq!(continuity.state, "settling");
+    }
+
+    #[test]
+    fn motion_metrics_flag_explosion_stagnation_and_active_motion() {
+        let (rest, _) = straight_guides(10, 0.4, Vec3::ZERO, 1.0);
+        let far: Vec<Vec3> = rest.iter().map(|p| *p + Vec3::new(0.0, 0.0, 1.2)).collect();
+        let phases = [(rest.as_slice(), true, None), (far.as_slice(), true, None)];
+        let (_, continuity, summary) = motion_metrics(&rest, &phases, NODES);
+        assert!(summary.exploded);
+        assert!(summary.flags.contains(&"far_from_head".to_owned()));
+        assert_eq!(continuity.state, "unstable");
+        // Identical phases -> stagnant.
+        let phases = [(rest.as_slice(), true, None), (rest.as_slice(), true, None)];
+        let (_, continuity, summary) = motion_metrics(&rest, &phases, NODES);
+        assert!(!summary.exploded);
+        assert_eq!(continuity.state, "stagnant");
+        // Growing step sizes -> active motion.
+        let first: Vec<Vec3> = rest
+            .iter()
+            .map(|p| *p + Vec3::new(0.0, -0.01, 0.0))
+            .collect();
+        let second: Vec<Vec3> = rest
+            .iter()
+            .map(|p| *p + Vec3::new(0.0, -0.04, 0.0))
+            .collect();
+        let phases = [
+            (rest.as_slice(), true, None),
+            (first.as_slice(), true, None),
+            (second.as_slice(), true, None),
+        ];
+        let (_, continuity, _) = motion_metrics(&rest, &phases, NODES);
+        assert!(continuity.last_interval_mean_m > continuity.first_interval_mean_m);
+        assert_eq!(continuity.state, "active_motion");
+        // Admission failure propagates as a fatal flag.
+        let phases = [(rest.as_slice(), false, Some("solver rejected".to_owned()))];
+        let (_, _, summary) = motion_metrics(&rest, &phases, NODES);
+        assert!(summary.exploded);
+        assert!(summary.flags.contains(&"not_admitted".to_owned()));
     }
 
     #[test]

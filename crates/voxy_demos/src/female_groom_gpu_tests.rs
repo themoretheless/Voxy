@@ -39,14 +39,13 @@ fn resident_groom_draw_matches_cpu_on_two_poses() {
         let material_override = std::env::var("VOXY_GROOM_MATERIAL_OVERRIDE")
             .ok()
             .map(|path| std::fs::read_to_string(path).expect("explicit diagnostic material path"));
-        // The resident GPU scatter stream still emits `color.a = 1.0` while the
-        // CPU append stream carries per-fibre AO; neutralize AO strength so this
-        // pixel-parity test compares geometry/scatter/tangent/material constants
-        // rather than the documented CPU-only AO channel.
+        // Since task-187 the resident GPU scatter stream carries the same
+        // per-fibre AO (`color.a`), guide-level arc gradient colour and canonical
+        // per-fibre shade as the CPU append stream, so full pixel parity runs
+        // with AO enabled (`HAIR_AO_STRENGTH = 1.0`); default canonical groom
+        // RGB/AO match the CPU stream exactly.
         let parity_material = {
-            let mut params =
-                crate::HairMaterial::from_surface_material(&demo.hair_surface_material());
-            params.ao_strength = 0.0;
+            let params = crate::HairMaterial::from_surface_material(&demo.hair_surface_material());
             crate::hair_material_tangent_shader_with_params(&params)
         };
         let material = material_override
@@ -165,8 +164,15 @@ fn resident_groom_draw_matches_cpu_on_two_poses() {
                 .set_geometry_opaque_shader(&device, &mut cpu, material)
                 .await
                 .unwrap();
+            // Frame data no longer starts at a fixed 32-byte offset: the
+            // FiberSurfaceInput header grew to 9 words in task-187 (word 8 is
+            // the exposure-buffer pointer). Derive the upload offset from the
+            // slice returned by replace_frames, as the host paths do.
+            let input_base = input.bytes().as_ptr() as usize;
             let frames = demo.gpu_hair_surface_frames();
-            queue.write_buffer(job.buffer(), 32, input.replace_frames(&frames).unwrap());
+            let frames_bytes = input.replace_frames(&frames).unwrap();
+            let frames_offset = (frames_bytes.as_ptr() as usize - input_base) as u64;
+            queue.write_buffer(job.buffer(), frames_offset, frames_bytes);
             let offset = input.transform_byte_offset();
             queue.write_buffer(
                 job.buffer(),
@@ -355,13 +361,11 @@ fn resident_groom_extraction_gpu_timestamp_cost() {
             while demo.steps < tick {
                 demo.advance(crate::female_physical_stance::STEP).unwrap();
             }
-            queue.write_buffer(
-                job.buffer(),
-                32,
-                input
-                    .replace_frames(&demo.gpu_hair_surface_frames())
-                    .unwrap(),
-            );
+            let input_base = input.bytes().as_ptr() as usize;
+            let frames = demo.gpu_hair_surface_frames();
+            let frames_bytes = input.replace_frames(&frames).unwrap();
+            let frames_offset = (frames_bytes.as_ptr() as usize - input_base) as u64;
+            queue.write_buffer(job.buffer(), frames_offset, frames_bytes);
             let offset = input.transform_byte_offset();
             queue.write_buffer(
                 job.buffer(),

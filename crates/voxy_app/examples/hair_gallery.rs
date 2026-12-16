@@ -1,23 +1,14 @@
-//! Deterministic photoreal hairstyle gallery: rest pose + dynamics mode.
+//! Deterministic photoreal hairstyle gallery: rest pose + motion/settle dynamics.
 //!
-//! Renders every preset from `assets/characters/hair-presets/*.json` at
-//! 1920x1080 on the native Metal/wgpu renderer using the photoreal hair BSDF
-//! (`FEMALE_HAIR_MATERIAL_SHADER`, or the palette-composed material shader) in
-//! four views: front, side, back and close-up. Rest mode captures the initial
-//! groom; dynamics mode settles the real `FemaleDemo` (gravity + built-in air
-//! drag + relaxed rig idle incl. small head yaw) for a fixed number of ticks and
-//! then captures the settled groom with stability metrics. Cameras are fitted
-//! per style/view (`--framing auto`) so long styles are not clipped and short
-//! styles fill the frame. Per-view metrics cover coverage, linear luminance,
-//! highlights, silhouette/bbox/density and guide-level motion/stretch bounds.
-//! A deterministic contact sheet, per-preset 2x2 rest sheets, compact 32x18
-//! thumbnails and metrics/provenance are written for review and validation.
-//!
-//! Usage:
-//!   cargo run --release -p voxy_app --example hair_gallery -- \
-//!     --out-dir docs/engine-status-2026-12-12/hair/gallery
-//!
-//! Rendering is offscreen, so no window or display is required.
+//! Renders every preset from `assets/characters/hair-presets/*.json` at 1920x1080
+//! on the native Metal/wgpu renderer with the composed photoreal hair BSDF in four
+//! views (front, side, back, close-up). Rest captures the canonical groom; motion
+//! advances the real `FemaleDemo` (gravity + built-in air + relaxed rig idle) for
+//! 1.0 s and captures four phases with stability/continuity metrics. Cameras fit
+//! per style/view (`--framing auto`, union over rest and all phases). Evidence:
+//! contact sheets, compact rest sheets, motion strips, 32x18 thumbnails,
+//! metrics/provenance. Rendering is offscreen (no window/display); usage:
+//!   cargo run --release -p voxy_app --example hair_gallery -- --out-dir DIR
 
 use glam::Vec3;
 use std::collections::BTreeMap;
@@ -39,13 +30,18 @@ mod dynamics;
 mod framing;
 #[path = "hair_gallery/metrics.rs"]
 mod metrics;
+#[path = "hair_gallery/motion.rs"]
+mod motion;
 #[path = "hair_gallery/sheet.rs"]
 mod sheet;
+#[path = "hair_gallery/util.rs"]
+mod util;
 use metrics::{
     MASK_THRESHOLD, MetricsFile, PresetMetrics, ViewMetrics, background_srgb, compute_view_metrics,
     downscale_box, hex, round_to, save_png, save_png_rgb, thumbnail_rgb,
 };
 use sheet::ContactRow;
+use util::{contact_label, mesh_digest, relative_to_out};
 
 const STUDIO_CLEAR: wgpu::Color = wgpu::Color {
     r: 0.11,
@@ -84,6 +80,31 @@ impl Mode {
             Self::Rest => "rest",
             Self::Both => "both",
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DynamicsMode {
+    Settle,
+    Motion,
+    Both,
+}
+
+impl DynamicsMode {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Settle => "settle",
+            Self::Motion => "motion",
+            Self::Both => "both",
+        }
+    }
+
+    fn includes_settle(self) -> bool {
+        matches!(self, Self::Settle | Self::Both)
+    }
+
+    fn includes_motion(self) -> bool {
+        matches!(self, Self::Motion | Self::Both)
     }
 }
 
@@ -131,11 +152,19 @@ struct Options {
     thumbnails: PathBuf,
     save_views: bool,
     layout: Layout,
+    rest_sheet_width: u32,
     mode: Mode,
     framing: framing::FramingMode,
     dynamics_ticks: usize,
     dynamics_dt: f64,
     dynamics_contact_sheet: PathBuf,
+    dynamics_mode: DynamicsMode,
+    motion_start: f64,
+    motion_duration: f64,
+    motion_phases: Vec<f64>,
+    motion_contact_sheet: PathBuf,
+    motion_strips_dir: PathBuf,
+    motion_strips: bool,
 }
 
 impl Options {
@@ -158,11 +187,19 @@ impl Options {
             thumbnails: PathBuf::new(),
             save_views: true,
             layout: Layout::Split,
+            rest_sheet_width: 1280,
             mode: Mode::Both,
             framing: framing::FramingMode::Auto,
             dynamics_ticks: dynamics::DEFAULT_TICKS,
             dynamics_dt: dynamics::DEFAULT_DT,
             dynamics_contact_sheet: PathBuf::new(),
+            dynamics_mode: DynamicsMode::Motion,
+            motion_start: dynamics::DEFAULT_MOTION_START_SECONDS,
+            motion_duration: dynamics::DEFAULT_MOTION_DURATION_SECONDS,
+            motion_phases: dynamics::DEFAULT_MOTION_PHASES.to_vec(),
+            motion_contact_sheet: PathBuf::new(),
+            motion_strips_dir: PathBuf::new(),
+            motion_strips: true,
         };
         let mut arguments = std::env::args().skip(1);
         while let Some(argument) = arguments.next() {
@@ -209,6 +246,13 @@ impl Options {
                         }
                     };
                 }
+                "--rest-sheet-width" => {
+                    let width = parse_dimension(&value()?, "--rest-sheet-width")?;
+                    if width % 2 != 0 || !(640..=4096).contains(&width) {
+                        return Err("--rest-sheet-width must be even and in 640..=4096".to_owned());
+                    }
+                    options.rest_sheet_width = width;
+                }
                 "--mode" => {
                     options.mode = match value()?.as_str() {
                         "rest" => Mode::Rest,
@@ -225,6 +269,55 @@ impl Options {
                         }
                     };
                 }
+                "--dynamics-mode" => {
+                    options.dynamics_mode = match value()?.as_str() {
+                        "settle" => DynamicsMode::Settle,
+                        "motion" => DynamicsMode::Motion,
+                        "both" => DynamicsMode::Both,
+                        other => {
+                            return Err(format!(
+                                "--dynamics-mode expects settle|motion|both, got {other:?}"
+                            ));
+                        }
+                    };
+                }
+                "--motion-start" => {
+                    let start = value()?
+                        .parse::<f64>()
+                        .map_err(|_| "--motion-start expects seconds".to_owned())?;
+                    if !start.is_finite() || !(0.0..=6.0).contains(&start) {
+                        return Err("--motion-start must be in 0..=6 seconds".to_owned());
+                    }
+                    options.motion_start = start;
+                }
+                "--motion-duration" => {
+                    let duration = value()?
+                        .parse::<f64>()
+                        .map_err(|_| "--motion-duration expects seconds".to_owned())?;
+                    if !duration.is_finite() || !(0.2..=3.0).contains(&duration) {
+                        return Err("--motion-duration must be in 0.2..=3.0 seconds".to_owned());
+                    }
+                    options.motion_duration = duration;
+                }
+                "--motion-phases" => {
+                    let phases = value()?
+                        .split(',')
+                        .filter(|item| !item.trim().is_empty())
+                        .map(|item| {
+                            item.trim().parse::<f64>().map_err(|_| {
+                                "--motion-phases expects comma-separated seconds".to_owned()
+                            })
+                        })
+                        .collect::<Result<Vec<_>, _>>()?;
+                    options.motion_phases = phases;
+                }
+                "--motion-contact-sheet" => {
+                    options.motion_contact_sheet = PathBuf::from(value()?);
+                }
+                "--motion-strips-dir" => {
+                    options.motion_strips_dir = PathBuf::from(value()?);
+                }
+                "--no-motion-strips" => options.motion_strips = false,
                 "--dynamics-ticks" => {
                     let ticks = value()?
                         .parse::<usize>()
@@ -254,6 +347,10 @@ impl Options {
         if !(64..=4096).contains(&options.width) || !(64..=4096).contains(&options.height) {
             return Err("--width and --height must be in 64..=4096".to_owned());
         }
+        options.rest_sheet_width = options.rest_sheet_width.min(options.width);
+        if !options.rest_sheet_width.is_multiple_of(2) {
+            options.rest_sheet_width -= 1;
+        }
         if options.width.saturating_mul(options.height) > 8_294_400 {
             return Err("render target must not exceed 4096x2025 pixels".to_owned());
         }
@@ -269,6 +366,20 @@ impl Options {
         if options.dynamics_contact_sheet.as_os_str().is_empty() {
             options.dynamics_contact_sheet = options.out_dir.join("dynamics/contact-sheet.png");
         }
+        if options.motion_contact_sheet.as_os_str().is_empty() {
+            options.motion_contact_sheet = options.out_dir.join("motion/contact-sheet.png");
+        }
+        if options.motion_strips_dir.as_os_str().is_empty() {
+            options.motion_strips_dir = options.out_dir.join("motion/strips");
+        }
+        if options.mode == Mode::Both && options.dynamics_mode.includes_motion() {
+            dynamics::MotionSpec::new(
+                options.motion_start,
+                options.motion_duration,
+                options.dynamics_dt,
+                &options.motion_phases,
+            )?;
+        }
         Ok(options)
     }
 }
@@ -276,9 +387,11 @@ impl Options {
 fn help_text() -> &'static str {
     "hair_gallery [--presets-dir DIR] [--labels FILE|none] [--out-dir DIR] \
      [--width N] [--height N] [--samples 1|4] [--views front,side,back,close-up] \
-     [--only a,b] [--layout split|sheet] [--mode rest|both] [--framing auto|fixed] \
-     [--dynamics-ticks N] [--dynamics-dt SECONDS] [--dynamics-contact-sheet FILE] \
-     [--contact-sheet FILE] [--metrics FILE] [--thumbnails FILE] [--no-views]"
+     [--only a,b] [--layout split|sheet] [--rest-sheet-width N] [--mode rest|both] [--framing auto|fixed] \
+     [--dynamics-mode settle|motion|both] [--dynamics-ticks N] [--dynamics-dt SECONDS] \
+     [--motion-start SECONDS] [--motion-duration SECONDS] [--motion-phases 0.2,0.5,0.8,1.0] \
+     [--dynamics-contact-sheet FILE] [--motion-contact-sheet FILE] [--motion-strips-dir DIR] \
+     [--no-motion-strips] [--contact-sheet FILE] [--metrics FILE] [--thumbnails FILE] [--no-views]"
 }
 
 fn parse_dimension(text: &str, name: &str) -> Result<u32, String> {
@@ -700,32 +813,6 @@ fn upload_preset_geometry(
     Ok((body, hair))
 }
 
-fn contact_label(entry: &PresetEntry) -> String {
-    let style = entry
-        .raw
-        .get("style")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("?");
-    let length = entry
-        .raw
-        .get("length_m")
-        .and_then(serde_json::Value::as_f64)
-        .unwrap_or(0.0);
-    format!(
-        "{}  STYLE={}  LENGTH={:.2}M",
-        entry.id.to_uppercase(),
-        style.to_uppercase(),
-        length
-    )
-}
-
-fn mesh_digest(mesh: &voxy_render::SceneMesh) -> String {
-    let mut hasher = blake3::Hasher::new();
-    hasher.update(bytemuck::cast_slice(mesh.vertices()));
-    hasher.update(bytemuck::cast_slice(mesh.indices()));
-    hasher.finalize().to_hex().to_string()
-}
-
 fn preset_metrics(
     entry: &PresetEntry,
     parameters_blake3: String,
@@ -766,6 +853,7 @@ fn preset_metrics(
         cameras,
         views,
         dynamics,
+        motion: None,
     }
 }
 
@@ -773,6 +861,7 @@ fn preset_metrics(
 enum CaptureKind {
     Rest,
     Dynamics,
+    Motion,
 }
 
 struct CaptureContext<'a> {
@@ -837,7 +926,12 @@ fn capture_views(
         .iter()
         .map(|view| view.name().to_owned())
         .collect();
-    let cell_width = options.width / options.views.len() as u32;
+    let cell_divisor = if matches!(kind, CaptureKind::Motion) {
+        2 * options.views.len().max(1)
+    } else {
+        options.views.len().max(1)
+    };
+    let cell_width = options.width / cell_divisor as u32;
     let cell_height = (cell_width * options.height / options.width).max(1);
     let mut views = BTreeMap::new();
     let mut camera_infos = BTreeMap::new();
@@ -854,7 +948,7 @@ fn capture_views(
                 Layout::Split => format!("views/{}-{}.png", ctx.entry.id, view.name()),
                 Layout::Sheet => format!("sheets/{}.png", ctx.entry.id),
             }),
-            CaptureKind::Dynamics => None,
+            CaptureKind::Dynamics | CaptureKind::Motion => None,
         };
         let digest = if let Some(relative) = &relative
             && matches!(kind, CaptureKind::Rest)
@@ -892,12 +986,15 @@ fn capture_views(
                     hex(&thumbnail_rgb(&normal, options.width, options.height)),
                 );
                 if options.layout == Layout::Sheet {
+                    let sheet_cell_width = options.rest_sheet_width / 2;
+                    let sheet_cell_height =
+                        (sheet_cell_width * options.height / options.width).max(1);
                     cells.push(downscale_box(
                         &normal,
                         options.width,
                         options.height,
-                        options.width / 2,
-                        options.height / 2,
+                        sheet_cell_width,
+                        sheet_cell_height,
                     ));
                 }
             }
@@ -916,11 +1013,13 @@ fn capture_views(
         } else {
             2
         };
+        let sheet_cell_width = options.rest_sheet_width / 2;
+        let sheet_cell_height = (sheet_cell_width * options.height / options.width).max(1);
         let (sheet, sheet_width, sheet_height) = sheet::compose_preset_sheet(
             &cells,
             &view_names,
-            options.width / 2,
-            options.height / 2,
+            sheet_cell_width,
+            sheet_cell_height,
             columns,
         );
         let path = options.out_dir.join(format!("sheets/{}.png", ctx.entry.id));
@@ -944,14 +1043,18 @@ struct PresetRender {
     contact_row: ContactRow,
 }
 
-fn render_preset(
-    gpu: &Gpu,
+struct RestPrepared {
+    parameters_blake3: String,
+    material: HairSurfaceMaterial,
+    mesh: voxy_render::SceneMesh,
+    mesh_blake3: String,
+    rest_guides: Vec<Vec3>,
+}
+
+fn prepare_rest(
     demo: &mut FemaleDemo,
     entry: &PresetEntry,
-    options: &Options,
-    background: [u8; 3],
-    settled_guides: Option<&[Vec3]>,
-) -> Result<PresetRender, Box<dyn std::error::Error>> {
+) -> Result<RestPrepared, Box<dyn std::error::Error>> {
     let parameters = HairParameters::from_json(&entry.text)
         .map_err(|error| format!("preset {}: {error}", entry.id))?;
     let canonical = serde_json::to_string(&parameters.to_json())
@@ -963,31 +1066,37 @@ fn render_preset(
     let mesh = demo.mesh()?;
     let mesh_blake3 = mesh_digest(&mesh);
     let frames = demo.gpu_hair_surface_frames();
-    let rest_guides = dynamics::guide_positions(&frames, demo.hair_guide_count());
-    let mut guide_sets: Vec<&[Vec3]> = vec![&rest_guides];
-    if let Some(settled) = settled_guides {
-        guide_sets.push(settled);
-    }
-    let cameras = fit_cameras(
-        &options.views,
-        options.width,
-        options.height,
-        options.framing,
-        &guide_sets,
-    );
+    let rest_guides = dynamics::guide_positions(&frames);
+    Ok(RestPrepared {
+        parameters_blake3,
+        material,
+        mesh,
+        mesh_blake3,
+        rest_guides,
+    })
+}
+
+fn render_rest(
+    gpu: &Gpu,
+    entry: &PresetEntry,
+    options: &Options,
+    background: [u8; 3],
+    prepared: &RestPrepared,
+    cameras: &CameraPlan,
+) -> Result<PresetRender, Box<dyn std::error::Error>> {
     let ctx = CaptureContext {
         gpu,
         options,
         background,
         entry,
-        material: &material,
+        material: &prepared.material,
     };
-    let captured = capture_views(&ctx, &mesh, &cameras, CaptureKind::Rest)?;
+    let captured = capture_views(&ctx, &prepared.mesh, cameras, CaptureKind::Rest)?;
     Ok(PresetRender {
         metrics: preset_metrics(
             entry,
-            parameters_blake3,
-            mesh_blake3,
+            prepared.parameters_blake3.clone(),
+            prepared.mesh_blake3.clone(),
             captured.cameras,
             captured.views,
             None,
@@ -1005,89 +1114,17 @@ struct DynamicsRender {
     contact_row: ContactRow,
 }
 
-struct SettledDynamics {
-    material: HairSurfaceMaterial,
-    rest_guides: Vec<Vec3>,
-    settled_guides: Vec<Vec3>,
-    stability: dynamics::StabilityMetrics,
-    admitted: bool,
-    error: Option<String>,
-}
-
-fn settle_dynamics(
-    demo: &mut FemaleDemo,
-    entry: &PresetEntry,
-    options: &Options,
-) -> Result<SettledDynamics, Box<dyn std::error::Error>> {
-    let parameters = HairParameters::from_json(&entry.text)
-        .map_err(|error| format!("preset {}: {error}", entry.id))?;
-    demo.preview_pose(dynamics::START_TIME_SECONDS);
-    demo.set_hair_parameters(parameters)
-        .map_err(|error| format!("preset {}: {error}", entry.id))?;
-    let material = demo.hair_surface_material();
-    let rest_frames = demo.gpu_hair_surface_frames();
-    let guides = demo.hair_guide_count();
-    let nodes_per_guide = if guides > 0 && rest_frames.len().is_multiple_of(guides) {
-        rest_frames.len() / guides
-    } else {
-        0
-    };
-    let rest_guides = dynamics::guide_positions(&rest_frames, guides);
-    let started = Instant::now();
-    let mut admitted = true;
-    let mut error = None;
-    for _ in 0..options.dynamics_ticks {
-        if let Err(failure) = demo.advance(options.dynamics_dt) {
-            admitted = false;
-            error = Some(failure.to_owned());
-            break;
-        }
-    }
-    let settle_ms = started.elapsed().as_secs_f64() * 1000.0;
-    let simulated_seconds = options.dynamics_ticks as f64 * options.dynamics_dt;
-    let avg_step_ms = settle_ms / options.dynamics_ticks.max(1) as f64;
-    println!(
-        "DYNAMICS id={} ticks={} start_s={:.3} simulated_s={simulated_seconds:.3} settle_ms={settle_ms:.1} avg_step_ms={avg_step_ms:.2} admitted={admitted}",
-        entry.id,
-        options.dynamics_ticks,
-        dynamics::START_TIME_SECONDS
-    );
-    let settled_frames = demo.gpu_hair_surface_frames();
-    let settled_guides = dynamics::guide_positions(&settled_frames, guides);
-    let stability = dynamics::guide_metrics(
-        &rest_guides,
-        &settled_guides,
-        nodes_per_guide,
-        admitted,
-        error.clone(),
-    );
-    Ok(SettledDynamics {
-        material,
-        rest_guides,
-        settled_guides,
-        stability,
-        admitted,
-        error,
-    })
-}
-
 fn render_dynamics(
     gpu: &Gpu,
     demo: &mut FemaleDemo,
     entry: &PresetEntry,
     options: &Options,
     background: [u8; 3],
-    settled: SettledDynamics,
+    settled: dynamics::SettledDynamics,
+    cameras: &CameraPlan,
 ) -> Result<DynamicsRender, Box<dyn std::error::Error>> {
     let mesh = demo.mesh()?;
     let mesh_blake3 = mesh_digest(&mesh);
-    let cameras = fit_cameras(
-        &options.views,
-        options.width,
-        options.height,
-        options.framing,
-        &[&settled.rest_guides, &settled.settled_guides],
-    );
     let ctx = CaptureContext {
         gpu,
         options,
@@ -1095,7 +1132,7 @@ fn render_dynamics(
         entry,
         material: &settled.material,
     };
-    let captured = capture_views(&ctx, &mesh, &cameras, CaptureKind::Dynamics)?;
+    let captured = capture_views(&ctx, &mesh, cameras, CaptureKind::Dynamics)?;
     Ok(DynamicsRender {
         metrics: dynamics::DynamicsPresetMetrics {
             admitted: settled.admitted,
@@ -1170,9 +1207,36 @@ fn write_dynamics_contact(
     Ok(())
 }
 
+fn write_motion_contact(
+    options: &Options,
+    rows: &[ContactRow],
+    spec: &dynamics::MotionSpec,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let labels = spec.labels();
+    let (sheet, sheet_width, sheet_height) =
+        sheet::compose_motion_contact_sheet(rows, &labels, options.width, options.height);
+    save_png_rgb(
+        &options.motion_contact_sheet,
+        &sheet,
+        sheet_width,
+        sheet_height,
+    )?;
+    let sheet_hash = blake3::hash(&std::fs::read(&options.motion_contact_sheet)?)
+        .to_hex()
+        .to_string();
+    println!(
+        "MOTION_CONTACT_SHEET file={} size={}x{} blake3={}",
+        options.motion_contact_sheet.display(),
+        sheet_width,
+        sheet_height,
+        sheet_hash
+    );
+    Ok(())
+}
+
 #[expect(
     clippy::too_many_lines,
-    reason = "orchestration keeps the rest/dynamics passes, contact sheets and metrics payload in one sequential flow"
+    reason = "single preset orchestration loop; framing/capture/render helpers are separate"
 )]
 fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     let labels = load_labels(options.labels.as_deref())?;
@@ -1186,8 +1250,16 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         )
         .into());
     }
+    let spec = dynamics::MotionSpec::new(
+        options.motion_start,
+        options.motion_duration,
+        options.dynamics_dt,
+        &options.motion_phases,
+    )?;
+    let settle_enabled = options.mode == Mode::Both && options.dynamics_mode.includes_settle();
+    let motion_enabled = options.mode == Mode::Both && options.dynamics_mode.includes_motion();
     println!(
-        "HAIR GALLERY: adapter={} backend={} target={}x{} samples={} layout={} mode={} framing={} presets={} views={}",
+        "HAIR GALLERY: adapter={} backend={} target={}x{} samples={} layout={} mode={} dynamics_mode={} framing={} presets={} views={}",
         gpu.adapter,
         gpu.backend,
         options.width,
@@ -1195,6 +1267,11 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         options.samples,
         options.layout.name(),
         options.mode.name(),
+        if options.mode == Mode::Rest {
+            "none"
+        } else {
+            options.dynamics_mode.name()
+        },
         options.framing.name(),
         presets.len(),
         options
@@ -1208,40 +1285,79 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
     demo.animation_only = true;
     demo.simulate_hair = false;
     demo.show_hair = true;
-    let mut dynamics_demo = if options.mode == Mode::Both {
+    let new_dynamics_demo = || -> Result<FemaleDemo, Box<dyn std::error::Error>> {
         let mut demo = FemaleDemo::new()?;
         demo.animation_only = false;
         demo.simulate_hair = true;
         demo.show_hair = true;
         demo.secondary_only = false;
-        Some(demo)
+        Ok(demo)
+    };
+    let mut dynamics_demo = if settle_enabled {
+        Some(new_dynamics_demo()?)
+    } else {
+        None
+    };
+    let mut motion_demo = if motion_enabled {
+        Some(new_dynamics_demo()?)
     } else {
         None
     };
     std::fs::create_dir_all(&options.out_dir)?;
+    if options.save_views && motion_enabled && options.motion_strips {
+        std::fs::create_dir_all(&options.motion_strips_dir)?;
+    }
     let mut metrics = Vec::new();
     let mut rows = Vec::new();
     let mut dynamics_rows = Vec::new();
+    let mut motion_rows = Vec::new();
+    let mut motion_strips_written = 0usize;
     let mut thumbnails = serde_json::Map::new();
     for entry in &presets {
         let started = Instant::now();
-        // Settle first so the rest and dynamics captures share one camera plan
-        // fitted to the union of rest and settled guide bounds.
+        // Simulate first so the rest render, legacy settle capture and every
+        // motion phase share one union camera plan (rest + all captured guides).
         let settled = if let Some(demo) = dynamics_demo.as_mut() {
-            Some(settle_dynamics(demo, entry, options)?)
+            Some(dynamics::settle_dynamics(
+                demo,
+                &entry.id,
+                &entry.text,
+                options.dynamics_ticks,
+                options.dynamics_dt,
+            )?)
         } else {
             None
         };
-        let rendered = render_preset(
-            &gpu,
-            &mut demo,
-            entry,
-            options,
-            background,
-            settled
-                .as_ref()
-                .map(|value| value.settled_guides.as_slice()),
-        )?;
+        let motion_sim = if let Some(demo) = motion_demo.as_mut() {
+            Some(dynamics::simulate_motion(
+                demo,
+                &entry.id,
+                &entry.text,
+                &spec,
+            )?)
+        } else {
+            None
+        };
+        let motion_material = motion_demo.as_ref().map(FemaleDemo::hair_surface_material);
+        let prepared = prepare_rest(&mut demo, entry)?;
+        let mut guide_sets: Vec<&[Vec3]> = vec![&prepared.rest_guides];
+        if let Some(settled) = &settled {
+            guide_sets.push(&settled.settled_guides);
+        }
+        if let Some(simulation) = &motion_sim {
+            for phase in &simulation.phases {
+                guide_sets.push(&phase.guides);
+            }
+        }
+        let cameras = fit_cameras(
+            &options.views,
+            options.width,
+            options.height,
+            options.framing,
+            &guide_sets,
+        );
+        let rest_guides = prepared.rest_guides.clone();
+        let rendered = render_rest(&gpu, entry, options, background, &prepared, &cameras)?;
         let front = rendered.metrics.views.get("front");
         println!(
             "STYLE_PRESET id={} style={} length_m={:.2} coverage_front={} luminance_front={} elapsed_ms={}",
@@ -1262,33 +1378,67 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         }
         let mut preset_metric = rendered.metrics;
         if let (Some(demo), Some(settled)) = (dynamics_demo.as_mut(), settled) {
-            let dynamics = render_dynamics(&gpu, demo, entry, options, background, settled)?;
+            let dynamics =
+                render_dynamics(&gpu, demo, entry, options, background, settled, &cameras)?;
             dynamics_rows.push(dynamics.contact_row);
             preset_metric.dynamics = Some(dynamics.metrics);
+        }
+        if let (Some(simulation), Some(material)) = (motion_sim, motion_material) {
+            let rendered = motion::render_motion(
+                &gpu,
+                options,
+                background,
+                entry,
+                &material,
+                &rest_guides,
+                simulation,
+                &spec,
+                &cameras,
+            )?;
+            if options.save_views && options.motion_strips {
+                let path = options.motion_strips_dir.join(format!("{}.png", entry.id));
+                save_png_rgb(
+                    &path,
+                    &rendered.strip,
+                    rendered.strip_width,
+                    rendered.strip_height,
+                )?;
+                motion_strips_written += 1;
+            }
+            if options.save_views {
+                motion_rows.push(rendered.contact_row);
+            }
+            preset_metric.motion = Some(rendered.metrics);
         }
         metrics.push(preset_metric);
     }
     if options.save_views {
         write_contact_outputs(options, &rows, thumbnails)?;
-        if options.mode == Mode::Both {
+        if settle_enabled {
             write_dynamics_contact(options, &dynamics_rows)?;
         }
+        if motion_enabled {
+            write_motion_contact(options, &motion_rows, &spec)?;
+        }
     }
-    let dynamics_config = (options.mode == Mode::Both)
+    let dynamics_config = settle_enabled
         .then(|| dynamics::DynamicsConfig::new(options.dynamics_ticks, options.dynamics_dt));
-    let dynamics_contact_sheet = (options.mode == Mode::Both).then(|| {
-        options
-            .dynamics_contact_sheet
-            .strip_prefix(&options.out_dir)
-            .map_or_else(
-                |_| options.dynamics_contact_sheet.display().to_string(),
-                |path| path.to_string_lossy().into_owned(),
-            )
-    });
+    let dynamics_contact_sheet =
+        settle_enabled.then(|| relative_to_out(&options.out_dir, &options.dynamics_contact_sheet));
+    let motion_config = motion_enabled.then(|| dynamics::MotionConfig::new(&spec));
+    let motion_contact_sheet =
+        motion_enabled.then(|| relative_to_out(&options.out_dir, &options.motion_contact_sheet));
+    let motion_strips_dir = (motion_enabled && options.save_views && options.motion_strips)
+        .then(|| relative_to_out(&options.out_dir, &options.motion_strips_dir));
     let file = MetricsFile {
-        schema: 2,
+        schema: 3,
         tool: "hair_gallery",
         mode: options.mode.name(),
+        dynamics_mode: if options.mode == Mode::Rest {
+            "none"
+        } else {
+            options.dynamics_mode.name()
+        },
         framing: options.framing.name(),
         width: options.width,
         height: options.height,
@@ -1300,6 +1450,9 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         views: options.views.iter().map(|view| view.name()).collect(),
         dynamics_config,
         dynamics_contact_sheet,
+        motion_config,
+        motion_contact_sheet,
+        motion_strips_dir,
         presets: metrics,
     };
     std::fs::write(
@@ -1307,8 +1460,9 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
         format!("{}\n", serde_json::to_string_pretty(&file)?),
     )?;
     println!(
-        "HAIR GALLERY PASS: {} presets, metrics={}, out={}",
+        "HAIR GALLERY PASS: {} presets, motion_strips={}, metrics={}, out={}",
         file.presets.len(),
+        motion_strips_written,
         options.metrics.display(),
         options.out_dir.display()
     );
@@ -1316,77 +1470,8 @@ fn run(options: &Options) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn guides(length: f32, width: f32) -> Vec<Vec3> {
-        (0..42)
-            .map(|index| {
-                let t = index as f32 / 41.0;
-                let angle = t * std::f32::consts::TAU;
-                Vec3::new(
-                    width * angle.cos() * (0.4 + 0.6 * t),
-                    0.78 - length * t,
-                    0.03 + width * angle.sin(),
-                )
-            })
-            .collect()
-    }
-
-    fn projected(camera: &SceneCamera, point: Vec3) -> (f32, f32) {
-        let clip = camera.view_projection().unwrap() * point.extend(1.0);
-        (clip.x / clip.w, clip.y / clip.w)
-    }
-
-    #[test]
-    fn union_cameras_cover_rest_and_settled_and_are_reproducible() {
-        let rest = guides(0.30, 0.10);
-        let settled = guides(0.55, 0.16)
-            .into_iter()
-            .map(|point| point + Vec3::new(0.02, -0.03, 0.0))
-            .collect::<Vec<_>>();
-        let views = [View::Front, View::Side, View::Back, View::CloseUp];
-        let first = fit_cameras(
-            &views,
-            1920,
-            1080,
-            framing::FramingMode::Auto,
-            &[&rest, &settled],
-        );
-        let second = fit_cameras(
-            &views,
-            1920,
-            1080,
-            framing::FramingMode::Auto,
-            &[&rest, &settled],
-        );
-        assert_eq!(first.len(), views.len());
-        let limit = 1.0 / framing::FRAMING_MARGIN + 1e-4;
-        for view in views {
-            let name = view.name().to_owned();
-            let (camera, info) = &first[&name];
-            assert_eq!(info, &second[&name].1, "union camera must be deterministic");
-            for point in rest.iter().chain(&settled) {
-                if view == View::CloseUp && point.y < 0.56 {
-                    continue;
-                }
-                let (x, y) = projected(camera, *point);
-                assert!(
-                    x.abs() <= limit && y.abs() <= limit,
-                    "{name}: union point outside margin: ({x}, {y}) camera={info:?}"
-                );
-            }
-        }
-        // Fitting only rest would be closer; the shared union camera must not
-        // shrink below the bounds needed for the settled groom.
-        let rest_only = fit_cameras(&views, 1920, 1080, framing::FramingMode::Auto, &[&rest]);
-        assert!(
-            first["front"].1.distance_m > rest_only["front"].1.distance_m,
-            "union camera must cover settled bounds beyond the rest-only fit"
-        );
-    }
-}
-
+#[path = "hair_gallery/tests.rs"]
+mod tests;
 fn main() {
     let options = match Options::parse() {
         Ok(options) => options,

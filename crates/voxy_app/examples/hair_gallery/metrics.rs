@@ -3,7 +3,7 @@
 //! Kept in a submodule so `hair_gallery.rs` stays within the 1500-line file budget.
 
 use super::STUDIO_CLEAR;
-use super::dynamics::{DynamicsConfig, DynamicsPresetMetrics};
+use super::dynamics::{DynamicsConfig, DynamicsPresetMetrics, MotionConfig, MotionPresetMetrics};
 use super::framing::CameraInfo;
 use image::ImageEncoder as _;
 use serde::Serialize;
@@ -75,6 +75,8 @@ pub(super) struct PresetMetrics {
     pub(super) views: BTreeMap<String, ViewMetrics>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) dynamics: Option<DynamicsPresetMetrics>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) motion: Option<MotionPresetMetrics>,
 }
 
 #[derive(Debug, Serialize)]
@@ -91,10 +93,17 @@ pub(super) struct MetricsFile {
     pub(super) adapter: String,
     pub(super) backend: String,
     pub(super) views: Vec<&'static str>,
+    pub(super) dynamics_mode: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) dynamics_config: Option<DynamicsConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(super) dynamics_contact_sheet: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) motion_config: Option<MotionConfig>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) motion_contact_sheet: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) motion_strips_dir: Option<String>,
     pub(super) presets: Vec<PresetMetrics>,
 }
 

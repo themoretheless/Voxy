@@ -1,1245 +1,1739 @@
 {
-  "adapter": "AdapterInfo { name: \"Apple M4 Max\", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }",
-  "binary": {
-    "bytes": 32370912,
-    "path": "/Users/themoretheless/Documents/Sources/voxy/target/release/examples/hair_bsdf_evidence",
-    "sha256": "da82cb98e2d1b66142c62aec371f7307e6f72ac1ebb4b2677e3b5fc2e3330fb1"
+ "adapter": "AdapterInfo { name: \"Apple M4 Max\", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }",
+ "binary": {
+  "bytes": 32516688,
+  "path": "/Users/themoretheless/Documents/Sources/voxy/target/release/examples/hair_bsdf_evidence",
+  "sha256": "f98669a828397f1d3397808957adfaca53fee5b3453412bf7061d8dc3a89c571"
+ },
+ "command": [
+  "target/release/examples/hair_bsdf_evidence",
+  "--out-dir",
+  "docs/engine-status-2026-12-12/hair/evidence/rendering",
+  "--width",
+  "1920",
+  "--height",
+  "1080",
+  "--views",
+  "front,side,back",
+  "--preset",
+  "assets/characters/hair-presets/bob-with-bangs.json",
+  "--preset",
+  "assets/characters/hair-presets/soft-waves.json",
+  "--preset",
+  "assets/characters/hair-presets/high-ponytail.json",
+  "--preset",
+  "assets/characters/hair-presets/braid.json",
+  "--preset",
+  "assets/characters/hair-presets/braided-crown.json",
+  "--preset",
+  "assets/characters/hair-presets/french-braid.json",
+  "--preset",
+  "assets/characters/hair-presets/dutch-braid.json",
+  "--preset",
+  "assets/characters/hair-presets/braided-bun.json",
+  "--preset",
+  "assets/characters/hair-presets/half-up-bun.json",
+  "--preset",
+  "assets/characters/hair-presets/chignon.json",
+  "--preset",
+  "assets/characters/hair-presets/brown-to-blonde-ombre.json",
+  "--preset",
+  "assets/characters/hair-presets/salt-and-pepper.json"
+ ],
+ "configs": [
+  {
+   "camera_distance_m": 0.8424975275993347,
+   "hair_bounds_max": [
+    0.16755829751491547,
+    0.8336176872253418,
+    0.16198109090328217
+   ],
+   "hair_bounds_min": [
+    -0.13087324798107147,
+    0.4107498228549957,
+    -0.13314832746982574
+   ],
+   "hair_vertices": 2363760,
+   "kind": "old_vs_new",
+   "label": "canonical",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.20000000298023224,
+    "cuticle_control": 0.5,
+    "cuticle_path_mm": 0.012000000104308128,
+    "cuticle_tilt": -0.052000001072883606,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.75,
+    "dual_depth": 6.0,
+    "dual_forward": 0.8199999928474426,
+    "glint_strength": 1.0,
+    "long_roughness": 0.10499999672174454,
+    "ms_gain": 0.5,
+    "r_gain": 2.200000047683716,
+    "roughness_control": 0.3499999940395355,
+    "trt_gain": 5.5,
+    "tt_gain": 1.350000023841858
+   },
+   "mesh_vertices": 2560152,
+   "parameters_sha256": "f91fd425cb1f54b553d6d60a0a1d20900d7c01dc7b0441090e5b1fdebc99a890",
+   "preset_path": null
   },
-  "command": [
-    "target/release/examples/hair_bsdf_evidence",
-    "--out-dir",
-    "docs/engine-status-2026-12-12/hair/evidence/rendering",
-    "--width",
-    "1920",
-    "--height",
-    "1080",
-    "--views",
-    "front,side,back",
-    "--preset",
-    "assets/characters/hair-presets/bob.json",
-    "--preset",
-    "assets/characters/hair-presets/curly.json",
-    "--preset",
-    "assets/characters/hair-presets/copper-red.json",
-    "--preset",
-    "assets/characters/hair-presets/jet-black.json",
-    "--preset",
-    "assets/characters/hair-presets/platinum-blonde.json",
-    "--preset",
-    "assets/characters/hair-presets/fishtail-braid.json",
-    "--preset",
-    "assets/characters/hair-presets/brown-to-blonde-ombre.json"
-  ],
-  "configs": [
-    {
-      "camera_distance_m": 0.8424975275993347,
-      "hair_bounds_max": [
-        0.16755829751491547,
-        0.8336176872253418,
-        0.16198109090328217
-      ],
-      "hair_bounds_min": [
-        -0.13087324798107147,
-        0.4107498228549957,
-        -0.13314832746982574
-      ],
-      "hair_vertices": 2363760,
-      "kind": "old_vs_new",
-      "label": "canonical",
-      "material": {
-        "ambient_gain": 0.699999988079071,
-        "ao_strength": 1.0,
-        "aspect_ratio": 0.8399999737739563,
-        "az_roughness": 0.20000000298023224,
-        "cuticle_control": 0.5,
-        "cuticle_path_mm": 0.012000000104308128,
-        "cuticle_tilt": -0.052000001072883606,
-        "diffuse_gain": 0.2800000011920929,
-        "dual_density": 0.75,
-        "dual_depth": 6.0,
-        "dual_forward": 0.8199999928474426,
-        "glint_strength": 1.0,
-        "long_roughness": 0.10499999672174454,
-        "ms_gain": 0.5,
-        "r_gain": 2.200000047683716,
-        "roughness_control": 0.3499999940395355,
-        "trt_gain": 5.5,
-        "tt_gain": 1.350000023841858
-      },
-      "mesh_vertices": 2560152,
-      "parameters_sha256": "46d5e21e615f8f209dd37164b5874ad6a5fff52e5dc1c49776c8f971011f9017",
-      "preset_path": null
-    },
-    {
-      "camera_distance_m": 0.6359508037567139,
-      "hair_bounds_max": [
-        0.1255035251379013,
-        0.8450022339820862,
-        0.180017352104187
-      ],
-      "hair_bounds_min": [
-        -0.13288283348083496,
-        0.5369483232498169,
-        -0.09921804070472717
-      ],
-      "hair_vertices": 2373840,
-      "kind": "old_vs_new",
-      "label": "bob",
-      "material": {
-        "ambient_gain": 0.699999988079071,
-        "ao_strength": 1.0,
-        "aspect_ratio": 0.8399999737739563,
-        "az_roughness": 0.1714285910129547,
-        "cuticle_control": 0.550000011920929,
-        "cuticle_path_mm": 0.012599999085068703,
-        "cuticle_tilt": -0.05460000038146973,
-        "diffuse_gain": 0.2800000011920929,
-        "dual_density": 0.6428571939468384,
-        "dual_depth": 5.142857551574707,
-        "dual_forward": 0.8057143092155457,
-        "glint_strength": 1.0499999523162842,
-        "long_roughness": 0.09000000357627869,
-        "ms_gain": 0.5,
-        "r_gain": 2.6564998626708984,
-        "roughness_control": 0.30000001192092896,
-        "trt_gain": 7.710693359375,
-        "tt_gain": 1.837499737739563
-      },
-      "mesh_vertices": 2570232,
-      "parameters_sha256": "d191d38c30e663b4557c73dd17953af1fb056c3b136389438353dfd000e84101",
-      "preset_path": "assets/characters/hair-presets/bob.json"
-    },
-    {
-      "camera_distance_m": 0.7180806994438171,
-      "hair_bounds_max": [
-        0.1464727818965912,
-        0.8642347455024719,
-        0.1970219612121582
-      ],
-      "hair_bounds_min": [
-        -0.1443364918231964,
-        0.5105269551277161,
-        -0.12081027030944824
-      ],
-      "hair_vertices": 2479680,
-      "kind": "old_vs_new",
-      "label": "curly",
-      "material": {
-        "ambient_gain": 0.699999988079071,
-        "ao_strength": 1.0,
-        "aspect_ratio": 0.8399999737739563,
-        "az_roughness": 0.23999999463558197,
-        "cuticle_control": 0.44999998807907104,
-        "cuticle_path_mm": 0.01140000019222498,
-        "cuticle_tilt": -0.049400001764297485,
-        "diffuse_gain": 0.2800000011920929,
-        "dual_density": 0.8999999761581421,
-        "dual_depth": 7.199999809265137,
-        "dual_forward": 0.8399999737739563,
-        "glint_strength": 0.949999988079071,
-        "long_roughness": 0.12599998712539673,
-        "ms_gain": 0.5,
-        "r_gain": 1.600365161895752,
-        "roughness_control": 0.41999998688697815,
-        "trt_gain": 3.3513693809509277,
-        "tt_gain": 0.8480503559112549
-      },
-      "mesh_vertices": 2676072,
-      "parameters_sha256": "487515390b1b09b47fa542473c89a2bb5c8b8d645da51f76383efe9ddd360007",
-      "preset_path": "assets/characters/hair-presets/curly.json"
-    },
-    {
-      "camera_distance_m": 0.8424975275993347,
-      "hair_bounds_max": [
-        0.16755829751491547,
-        0.8336176872253418,
-        0.16198109090328217
-      ],
-      "hair_bounds_min": [
-        -0.13087324798107147,
-        0.4107498228549957,
-        -0.13314832746982574
-      ],
-      "hair_vertices": 2363760,
-      "kind": "old_vs_new",
-      "label": "copper-red",
-      "material": {
-        "ambient_gain": 0.699999988079071,
-        "ao_strength": 1.0,
-        "aspect_ratio": 0.8399999737739563,
-        "az_roughness": 0.1714285910129547,
-        "cuticle_control": 0.6000000238418579,
-        "cuticle_path_mm": 0.013200000859797001,
-        "cuticle_tilt": -0.057200003415346146,
-        "diffuse_gain": 0.2800000011920929,
-        "dual_density": 0.6428571939468384,
-        "dual_depth": 5.142857551574707,
-        "dual_forward": 0.8057143092155457,
-        "glint_strength": 1.100000023841858,
-        "long_roughness": 0.09000000357627869,
-        "ms_gain": 0.5,
-        "r_gain": 2.746333122253418,
-        "roughness_control": 0.30000001192092896,
-        "trt_gain": 7.935276508331299,
-        "tt_gain": 1.837499737739563
-      },
-      "mesh_vertices": 2560152,
-      "parameters_sha256": "f47033026ea32db81283612d87ae5f4419b3c49917779d6ffb03515278ea6ca2",
-      "preset_path": "assets/characters/hair-presets/copper-red.json"
-    },
-    {
-      "camera_distance_m": 0.8424975275993347,
-      "hair_bounds_max": [
-        0.16755829751491547,
-        0.8336176872253418,
-        0.16198109090328217
-      ],
-      "hair_bounds_min": [
-        -0.13087324798107147,
-        0.4107498228549957,
-        -0.13314832746982574
-      ],
-      "hair_vertices": 2363760,
-      "kind": "old_vs_new",
-      "label": "jet-black",
-      "material": {
-        "ambient_gain": 0.699999988079071,
-        "ao_strength": 1.0,
-        "aspect_ratio": 0.8399999737739563,
-        "az_roughness": 0.1371428668498993,
-        "cuticle_control": 0.6800000071525574,
-        "cuticle_path_mm": 0.01416000071913004,
-        "cuticle_tilt": -0.06136000528931618,
-        "diffuse_gain": 0.2800000011920929,
-        "dual_density": 0.5142857432365417,
-        "dual_depth": 4.114285945892334,
-        "dual_forward": 0.7885714173316956,
-        "glint_strength": 1.1800000667572021,
-        "long_roughness": 0.07199999690055847,
-        "ms_gain": 0.5,
-        "r_gain": 3.6125831604003906,
-        "roughness_control": 0.23999999463558197,
-        "trt_gain": 12.960329055786133,
-        "tt_gain": 2.871093511581421
-      },
-      "mesh_vertices": 2560152,
-      "parameters_sha256": "ff1ceac8ce78d12441f10151ee5578c82f7c5d1591e0e0acba84d82777527796",
-      "preset_path": "assets/characters/hair-presets/jet-black.json"
-    },
-    {
-      "camera_distance_m": 0.8424975275993347,
-      "hair_bounds_max": [
-        0.16755829751491547,
-        0.8336176872253418,
-        0.16198109090328217
-      ],
-      "hair_bounds_min": [
-        -0.13087324798107147,
-        0.4107498228549957,
-        -0.13314832746982574
-      ],
-      "hair_vertices": 2363760,
-      "kind": "old_vs_new",
-      "label": "platinum-blonde",
-      "material": {
-        "ambient_gain": 0.699999988079071,
-        "ao_strength": 1.0,
-        "aspect_ratio": 0.8399999737739563,
-        "az_roughness": 0.1371428668498993,
-        "cuticle_control": 0.699999988079071,
-        "cuticle_path_mm": 0.014400000683963299,
-        "cuticle_tilt": -0.06240000203251839,
-        "diffuse_gain": 0.2800000011920929,
-        "dual_density": 0.5142857432365417,
-        "dual_depth": 4.114285945892334,
-        "dual_forward": 0.7885714173316956,
-        "glint_strength": 1.2000000476837158,
-        "long_roughness": 0.07199999690055847,
-        "ms_gain": 0.5,
-        "r_gain": 3.6575002670288086,
-        "roughness_control": 0.23999999463558197,
-        "trt_gain": 13.100692749023438,
-        "tt_gain": 2.871093511581421
-      },
-      "mesh_vertices": 2560152,
-      "parameters_sha256": "24385177fcaf055d9c72ed3f8b1437ff976c8e793bb1aa6ecc2667cbcf1019d5",
-      "preset_path": "assets/characters/hair-presets/platinum-blonde.json"
-    },
-    {
-      "camera_distance_m": 0.9058201909065247,
-      "hair_bounds_max": [
-        0.12462647259235382,
-        0.8482077717781067,
-        0.1565929800271988
-      ],
-      "hair_bounds_min": [
-        -0.1206163540482521,
-        0.39014050364494324,
-        -0.13475988805294037
-      ],
-      "hair_vertices": 2126880,
-      "kind": "old_vs_new",
-      "label": "fishtail-braid",
-      "material": {
-        "ambient_gain": 0.699999988079071,
-        "ao_strength": 1.0,
-        "aspect_ratio": 0.8399999737739563,
-        "az_roughness": 0.20000000298023224,
-        "cuticle_control": 0.5,
-        "cuticle_path_mm": 0.012000000104308128,
-        "cuticle_tilt": -0.052000001072883606,
-        "diffuse_gain": 0.2800000011920929,
-        "dual_density": 0.75,
-        "dual_depth": 6.0,
-        "dual_forward": 0.8199999928474426,
-        "glint_strength": 1.0,
-        "long_roughness": 0.10499999672174454,
-        "ms_gain": 0.5,
-        "r_gain": 2.200000047683716,
-        "roughness_control": 0.3499999940395355,
-        "trt_gain": 5.5,
-        "tt_gain": 1.350000023841858
-      },
-      "mesh_vertices": 2323272,
-      "parameters_sha256": "5bd71b044f51e6fe43096ca785562182227422a46048c6a7fa8da0aac92eafb8",
-      "preset_path": "assets/characters/hair-presets/fishtail-braid.json"
-    },
-    {
-      "camera_distance_m": 0.949999988079071,
-      "hair_bounds_max": [
-        0.13721194863319397,
-        0.8403968214988708,
-        0.19205503165721893
-      ],
-      "hair_bounds_min": [
-        -0.138301819562912,
-        0.17488572001457214,
-        -0.11146773397922516
-      ],
-      "hair_vertices": 2152080,
-      "kind": "old_vs_new",
-      "label": "brown-to-blonde-ombre",
-      "material": {
-        "ambient_gain": 0.699999988079071,
-        "ao_strength": 1.0,
-        "aspect_ratio": 0.8399999737739563,
-        "az_roughness": 0.1257142871618271,
-        "cuticle_control": 0.6499999761581421,
-        "cuticle_path_mm": 0.013799999840557575,
-        "cuticle_tilt": -0.05979999899864197,
-        "diffuse_gain": 0.2800000011920929,
-        "dual_density": 0.4714285731315613,
-        "dual_depth": 3.7714285850524902,
-        "dual_forward": 0.7828571200370789,
-        "glint_strength": 1.149999976158142,
-        "long_roughness": 0.06599999964237213,
-        "ms_gain": 0.5,
-        "r_gain": 3.867499828338623,
-        "roughness_control": 0.2199999988079071,
-        "trt_gain": 15.173296928405762,
-        "tt_gain": 3.4168388843536377
-      },
-      "mesh_vertices": 2348472,
-      "parameters_sha256": "a4820bb1fb4d040d38a849fb448fa27cb8d477da3a0f9e0a4b5cd6703ca37700",
-      "preset_path": "assets/characters/hair-presets/brown-to-blonde-ombre.json"
-    },
-    {
-      "camera_distance_m": 0.8424975275993347,
-      "hair_bounds_max": [
-        0.16755829751491547,
-        0.8336176872253418,
-        0.16198109090328217
-      ],
-      "hair_bounds_min": [
-        -0.13087324798107147,
-        0.4107498228549957,
-        -0.13314832746982574
-      ],
-      "hair_vertices": 2363760,
-      "kind": "material_ab",
-      "label": "material-roughness-low",
-      "material": {
-        "ambient_gain": 0.699999988079071,
-        "ao_strength": 1.0,
-        "aspect_ratio": 0.8399999737739563,
-        "az_roughness": 0.06857143342494965,
-        "cuticle_control": 0.5,
-        "cuticle_path_mm": 0.012000000104308128,
-        "cuticle_tilt": -0.052000001072883606,
-        "diffuse_gain": 0.2800000011920929,
-        "dual_density": 0.45000001788139343,
-        "dual_depth": 3.6000001430511475,
-        "dual_forward": 0.7542856931686401,
-        "glint_strength": 1.0,
-        "long_roughness": 0.05000000074505806,
-        "ms_gain": 0.5,
-        "r_gain": 4.619999885559082,
-        "roughness_control": 0.11999999731779099,
-        "trt_gain": 33.687496185302734,
-        "tt_gain": 8.268749237060547
-      },
-      "mesh_vertices": 2560152,
-      "parameters_sha256": "5d73d8004f5b685fe23d2c2a49982f5b0b231c474e494df94add629722b567e8",
-      "preset_path": null
-    },
-    {
-      "camera_distance_m": 0.8424975275993347,
-      "hair_bounds_max": [
-        0.16755829751491547,
-        0.8336176872253418,
-        0.16198109090328217
-      ],
-      "hair_bounds_min": [
-        -0.13087324798107147,
-        0.4107498228549957,
-        -0.13314832746982574
-      ],
-      "hair_vertices": 2363760,
-      "kind": "material_ab",
-      "label": "material-roughness-high",
-      "material": {
-        "ambient_gain": 0.699999988079071,
-        "ao_strength": 1.0,
-        "aspect_ratio": 0.8399999737739563,
-        "az_roughness": 0.4571428894996643,
-        "cuticle_control": 0.5,
-        "cuticle_path_mm": 0.012000000104308128,
-        "cuticle_tilt": -0.052000001072883606,
-        "diffuse_gain": 0.2800000011920929,
-        "dual_density": 1.0499999523162842,
-        "dual_depth": 8.399999618530273,
-        "dual_forward": 0.8999999761581421,
-        "glint_strength": 1.0,
-        "long_roughness": 0.24000000953674316,
-        "ms_gain": 0.5,
-        "r_gain": 0.6108556985855103,
-        "roughness_control": 0.800000011920929,
-        "trt_gain": 0.6681233644485474,
-        "tt_gain": 0.16399390995502472
-      },
-      "mesh_vertices": 2560152,
-      "parameters_sha256": "309a177ef4f8baf286c536bcebb80beed77ecc975b20a58b1740d21baf00c40f",
-      "preset_path": null
-    },
-    {
-      "camera_distance_m": 0.8424975275993347,
-      "hair_bounds_max": [
-        0.16755829751491547,
-        0.8336176872253418,
-        0.16198109090328217
-      ],
-      "hair_bounds_min": [
-        -0.13087324798107147,
-        0.4107498228549957,
-        -0.13314832746982574
-      ],
-      "hair_vertices": 2363760,
-      "kind": "material_ab",
-      "label": "material-cuticle-low",
-      "material": {
-        "ambient_gain": 0.699999988079071,
-        "ao_strength": 1.0,
-        "aspect_ratio": 0.8399999737739563,
-        "az_roughness": 0.20000000298023224,
-        "cuticle_control": 0.10000000149011612,
-        "cuticle_path_mm": 0.007200000341981649,
-        "cuticle_tilt": -0.031200001016259193,
-        "diffuse_gain": 0.2800000011920929,
-        "dual_density": 0.75,
-        "dual_depth": 6.0,
-        "dual_forward": 0.8199999928474426,
-        "glint_strength": 0.6000000238418579,
-        "long_roughness": 0.10499999672174454,
-        "ms_gain": 0.5,
-        "r_gain": 1.5839999914169312,
-        "roughness_control": 0.3499999940395355,
-        "trt_gain": 4.179999828338623,
-        "tt_gain": 1.350000023841858
-      },
-      "mesh_vertices": 2560152,
-      "parameters_sha256": "ee16c241e0ab4bda16c764ebe21dcb9ff8dd43de13550f228c5b8092cebe1263",
-      "preset_path": null
-    },
-    {
-      "camera_distance_m": 0.8424975275993347,
-      "hair_bounds_max": [
-        0.16755829751491547,
-        0.8336176872253418,
-        0.16198109090328217
-      ],
-      "hair_bounds_min": [
-        -0.13087324798107147,
-        0.4107498228549957,
-        -0.13314832746982574
-      ],
-      "hair_vertices": 2363760,
-      "kind": "material_ab",
-      "label": "material-cuticle-high",
-      "material": {
-        "ambient_gain": 0.699999988079071,
-        "ao_strength": 1.0,
-        "aspect_ratio": 0.8399999737739563,
-        "az_roughness": 0.20000000298023224,
-        "cuticle_control": 0.8999999761581421,
-        "cuticle_path_mm": 0.01679999940097332,
-        "cuticle_tilt": -0.07280000299215317,
-        "diffuse_gain": 0.2800000011920929,
-        "dual_density": 0.75,
-        "dual_depth": 6.0,
-        "dual_forward": 0.8199999928474426,
-        "glint_strength": 1.399999976158142,
-        "long_roughness": 0.10499999672174454,
-        "ms_gain": 0.5,
-        "r_gain": 2.815999984741211,
-        "roughness_control": 0.3499999940395355,
-        "trt_gain": 6.820000171661377,
-        "tt_gain": 1.350000023841858
-      },
-      "mesh_vertices": 2560152,
-      "parameters_sha256": "9ced0925243f15c26c51ae3782e0385ab967ae5937c143a31d480ec0228aafb7",
-      "preset_path": null
-    },
-    {
-      "camera_distance_m": 0.8424975275993347,
-      "hair_bounds_max": [
-        0.16755829751491547,
-        0.8336176872253418,
-        0.16198109090328217
-      ],
-      "hair_bounds_min": [
-        -0.13087324798107147,
-        0.4107498228549957,
-        -0.13314832746982574
-      ],
-      "hair_vertices": 2363760,
-      "kind": "material_ab",
-      "label": "material-ao-on",
-      "material": {
-        "ambient_gain": 0.699999988079071,
-        "ao_strength": 1.0,
-        "aspect_ratio": 0.8399999737739563,
-        "az_roughness": 0.20000000298023224,
-        "cuticle_control": 0.5,
-        "cuticle_path_mm": 0.012000000104308128,
-        "cuticle_tilt": -0.052000001072883606,
-        "diffuse_gain": 0.2800000011920929,
-        "dual_density": 0.75,
-        "dual_depth": 6.0,
-        "dual_forward": 0.8199999928474426,
-        "glint_strength": 1.0,
-        "long_roughness": 0.10499999672174454,
-        "ms_gain": 0.5,
-        "r_gain": 2.200000047683716,
-        "roughness_control": 0.3499999940395355,
-        "trt_gain": 5.5,
-        "tt_gain": 1.350000023841858
-      },
-      "mesh_vertices": 2560152,
-      "parameters_sha256": "46d5e21e615f8f209dd37164b5874ad6a5fff52e5dc1c49776c8f971011f9017",
-      "preset_path": null
-    },
-    {
-      "camera_distance_m": 0.8424975275993347,
-      "hair_bounds_max": [
-        0.16755829751491547,
-        0.8336176872253418,
-        0.16198109090328217
-      ],
-      "hair_bounds_min": [
-        -0.13087324798107147,
-        0.4107498228549957,
-        -0.13314832746982574
-      ],
-      "hair_vertices": 2363760,
-      "kind": "material_ab",
-      "label": "material-ao-off",
-      "material": {
-        "ambient_gain": 0.699999988079071,
-        "ao_strength": 0.0,
-        "aspect_ratio": 0.8399999737739563,
-        "az_roughness": 0.20000000298023224,
-        "cuticle_control": 0.5,
-        "cuticle_path_mm": 0.012000000104308128,
-        "cuticle_tilt": -0.052000001072883606,
-        "diffuse_gain": 0.2800000011920929,
-        "dual_density": 0.75,
-        "dual_depth": 6.0,
-        "dual_forward": 0.8199999928474426,
-        "glint_strength": 1.0,
-        "long_roughness": 0.10499999672174454,
-        "ms_gain": 0.5,
-        "r_gain": 2.200000047683716,
-        "roughness_control": 0.3499999940395355,
-        "trt_gain": 5.5,
-        "tt_gain": 1.350000023841858
-      },
-      "mesh_vertices": 2560152,
-      "parameters_sha256": "46d5e21e615f8f209dd37164b5874ad6a5fff52e5dc1c49776c8f971011f9017",
-      "preset_path": null
-    }
-  ],
-  "generated_utc": "2026-12-16T19:46:43Z",
-  "git": {
-    "branch": "main",
-    "dirty": true,
-    "head": "bb5d37e871193f2dc479a728138deba2c4b2bd71",
-    "staged_diff_bytes": 0,
-    "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "status": [
-      " M assets/characters/hair-controls.json",
-      " M assets/characters/hair-presets/README.md",
-      " M assets/characters/hair-presets/beach-waves.json",
-      " M assets/characters/hair-presets/bob.json",
-      " M assets/characters/hair-presets/braid.json",
-      " M assets/characters/hair-presets/braided-crown.json",
-      " M assets/characters/hair-presets/coily-afro.json",
-      " M assets/characters/hair-presets/copper-red.json",
-      " M assets/characters/hair-presets/curly.json",
-      " M assets/characters/hair-presets/half-up.json",
-      " M assets/characters/hair-presets/high-ponytail.json",
-      " M assets/characters/hair-presets/jet-black.json",
-      " M assets/characters/hair-presets/lob.json",
-      " M assets/characters/hair-presets/low-bun.json",
-      " M assets/characters/hair-presets/pixie.json",
-      " M assets/characters/hair-presets/platinum-blonde.json",
-      " M assets/characters/hair-presets/side-swept-bangs.json",
-      " M assets/characters/hair-presets/silver-gray.json",
-      " M assets/characters/hair-presets/sleek-long.json",
-      " M assets/characters/hair-presets/soft-waves.json",
-      " M assets/characters/hair-presets/twin-tails.json",
-      " M crates/voxy_app/examples/female_render.rs",
-      " M crates/voxy_app/examples/hair_bsdf_evidence.rs",
-      " M crates/voxy_app/examples/hair_bsdf_evidence/legacy_base.wgsl",
-      " M crates/voxy_app/examples/hair_bsdf_evidence/legacy_tangent.wgsl",
-      " M crates/voxy_app/examples/hair_gallery.rs",
-      " M crates/voxy_app/examples/hair_render.rs",
-      " M crates/voxy_demos/src/female_demo/hair_controls.rs",
-      " M crates/voxy_demos/src/female_groom_gpu_tests.rs",
-      " M crates/voxy_demos/src/female_hair.rs",
-      " M crates/voxy_demos/src/female_material.wgsl",
-      " M crates/voxy_demos/src/female_scene/frame.rs",
-      " M crates/voxy_demos/src/female_scene/gpu.rs",
-      " M crates/voxy_demos/src/hair_bsdf.rs",
-      " M crates/voxy_demos/src/hair_bsdf.wgsl",
-      " M crates/voxy_demos/src/hair_generator.rs",
-      " M crates/voxy_demos/src/hair_generator_tests.rs",
-      " M crates/voxy_demos/src/hair_generator_unit_tests.rs",
-      " M crates/voxy_demos/src/hair_parameters.rs",
-      " M crates/voxy_demos/src/lib.rs",
-      " M crates/voxy_render/tests/hair_bsdf_shader.rs",
-      " M docs/PLAN.md",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/bob/back_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/bob/back_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/bob/front_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/bob/front_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/bob/side_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/bob/side_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/canonical/back_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/canonical/back_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/canonical/front_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/canonical/front_new_tangent.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/canonical/front_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/canonical/front_old_tangent.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/canonical/side_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/canonical/side_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/back_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/back_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/front_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/front_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/side_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/side_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/curly/back_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/curly/back_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/curly/front_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/curly/front_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/curly/side_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/curly/side_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/back_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/back_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/front_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/front_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/side_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/side_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/metrics.json",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/back_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/back_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/front_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/front_old_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/side_new_base.png",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/side_old_base.png",
-      " D docs/engine-status-2026-12-12/hair/evidence/rendering/provenance.json",
-      " M docs/engine-status-2026-12-12/hair/evidence/rendering/report.md",
-      " M docs/engine-status-2026-12-12/hair/evidence/tests/clippy-workspace.log",
-      " M docs/engine-status-2026-12-12/hair/evidence/tests/depgraph.log",
-      " M docs/engine-status-2026-12-12/hair/evidence/tests/final-gates.log",
-      " M docs/engine-status-2026-12-12/hair/evidence/tests/groom-gpu-parity.log",
-      " M docs/engine-status-2026-12-12/hair/evidence/tests/hair-bsdf-naga.log",
-      " M docs/engine-status-2026-12-12/hair/evidence/tests/hair-bsdf-tests.log",
-      " M docs/engine-status-2026-12-12/hair/evidence/tests/lib-tests.log",
-      " D docs/engine-status-2026-12-12/hair/gallery/README.md",
-      " D docs/engine-status-2026-12-12/hair/gallery/contact-sheet.png",
-      " D docs/engine-status-2026-12-12/hair/gallery/metrics.json",
-      " D docs/engine-status-2026-12-12/hair/gallery/provenance.json",
-      " M docs/engine-status-2026-12-12/hair/gallery/sheets/beach-waves.png",
-      " M docs/engine-status-2026-12-12/hair/gallery/sheets/bob.png",
-      " M docs/engine-status-2026-12-12/hair/gallery/sheets/braid.png",
-      " M docs/engine-status-2026-12-12/hair/gallery/sheets/braided-crown.png",
-      " M docs/engine-status-2026-12-12/hair/gallery/sheets/coily-afro.png",
-      " M docs/engine-status-2026-12-12/hair/gallery/sheets/copper-red.png",
-      " M docs/engine-status-2026-12-12/hair/gallery/sheets/curly.png",
-      " M docs/engine-status-2026-12-12/hair/gallery/sheets/half-up.png",
-      " M docs/engine-status-2026-12-12/hair/gallery/sheets/high-ponytail.png",
-      " M docs/engine-status-2026-12-12/hair/gallery/sheets/jet-black.png",
-      " M docs/engine-status-2026-12-12/hair/gallery/sheets/lob.png",
-      " D docs/engine-status-2026-12-12/hair/gallery/sheets/low-bun.png",
-      " D docs/engine-status-2026-12-12/hair/gallery/sheets/pixie.png",
-      " D docs/engine-status-2026-12-12/hair/gallery/sheets/platinum-blonde.png",
-      " D docs/engine-status-2026-12-12/hair/gallery/sheets/side-swept-bangs.png",
-      " D docs/engine-status-2026-12-12/hair/gallery/sheets/silver-gray.png",
-      " D docs/engine-status-2026-12-12/hair/gallery/sheets/sleek-long.png",
-      " D docs/engine-status-2026-12-12/hair/gallery/sheets/soft-waves.png",
-      " D docs/engine-status-2026-12-12/hair/gallery/sheets/twin-tails.png",
-      " D docs/engine-status-2026-12-12/hair/gallery/summary.json",
-      " D docs/engine-status-2026-12-12/hair/gallery/thumbnails.json",
-      " M docs/engine-status-2026-12-12/hair/rendering.md",
-      " M docs/hair-constructor.md",
-      " M docs/hair.md",
-      " M tools/hair-constructor/index.html",
-      " M tools/hair-constructor/preset-labels.json",
-      " M tools/render_hair_gallery.py",
-      " M tools/test_hair_constructor.py",
-      " M tools/test_hair_gallery.py",
-      " M tools/test_hair_presets.py",
-      "?? assets/characters/hair-presets/afro-puff.json",
-      "?? assets/characters/hair-presets/auburn-highlights.json",
-      "?? assets/characters/hair-presets/brown-to-blonde-ombre.json",
-      "?? assets/characters/hair-presets/curly-fringe.json",
-      "?? assets/characters/hair-presets/fishtail-braid.json",
-      "?? assets/characters/hair-presets/long-curtain-bangs.json",
-      "?? assets/characters/hair-presets/platinum-roots.json",
-      "?? assets/characters/hair-presets/salt-and-pepper.json",
-      "?? assets/characters/hair-presets/space-buns.json",
-      "?? assets/characters/hair-presets/sun-kissed-balayage.json",
-      "?? assets/characters/hair-presets/wavy-bob.json",
-      "?? crates/voxy_app/examples/hair_bsdf_evidence/provenance.rs",
-      "?? crates/voxy_app/examples/hair_gallery/dynamics.rs",
-      "?? crates/voxy_app/examples/hair_gallery/framing.rs",
-      "?? crates/voxy_app/examples/hair_gallery/metrics.rs",
-      "?? crates/voxy_demos/src/hair_bsdf_tests.rs",
-      "?? crates/voxy_demos/src/hair_generator_tied.rs",
-      "?? crates/voxy_demos/src/hair_parameters_tests.rs",
-      "?? docs/engine-status-2026-12-12/hair/evidence/host-paths/",
-      "?? docs/engine-status-2026-12-12/hair/evidence/rendering/brown-to-blonde-ombre/",
-      "?? docs/engine-status-2026-12-12/hair/evidence/rendering/fishtail-braid/",
-      "?? docs/engine-status-2026-12-12/hair/evidence/rendering/material-ao-off/",
-      "?? docs/engine-status-2026-12-12/hair/evidence/rendering/material-ao-on/",
-      "?? docs/engine-status-2026-12-12/hair/evidence/rendering/material-cuticle-high/",
-      "?? docs/engine-status-2026-12-12/hair/evidence/rendering/material-cuticle-low/",
-      "?? docs/engine-status-2026-12-12/hair/evidence/rendering/material-roughness-high/",
-      "?? docs/engine-status-2026-12-12/hair/evidence/rendering/material-roughness-low/",
-      "?? docs/engine-status-2026-12-12/hair/evidence/tests/boundary.log",
-      "?? docs/engine-status-2026-12-12/hair/evidence/tests/examples-build.log",
-      "?? docs/engine-status-2026-12-12/hair/evidence/tests/fmt.log",
-      "?? docs/engine-status-2026-12-12/hair/gallery/sheets/afro-puff.png",
-      "?? docs/engine-status-2026-12-12/hair/gallery/sheets/auburn-highlights.png",
-      "?? docs/engine-status-2026-12-12/hair/gallery/sheets/brown-to-blonde-ombre.png",
-      "?? docs/engine-status-2026-12-12/hair/gallery/sheets/curly-fringe.png",
-      "?? docs/engine-status-2026-12-12/hair/gallery/sheets/fishtail-braid.png",
-      "?? docs/engine-status-2026-12-12/hair/gallery/sheets/long-curtain-bangs.png",
-      "?? tools/hair_gallery_compare.py"
-    ],
-    "status_entries": 161,
-    "status_filter_note": "external anatomy/HDR WIP paths (docs|tools/photoreal-anatomy*, assets/hdr/hotel_room*, assets/hdr/lythwood*, *lythwood*) are filtered from status/diff snapshots; hair, PLAN and other workspace entries are kept",
-    "status_filter_prefixes": [
-      "docs/photoreal-anatomy",
-      "tools/photoreal-anatomy",
-      "assets/hdr/hotel_room",
-      "assets/hdr/lythwood"
-    ],
-    "status_filtered_external": 206,
-    "status_sha256": "909f3fa76f54d3796f1ef27f01ba9a7ccfa09fbbeefafa8584cdf9fdfe9775dd",
-    "tracked_diff_bytes": 1421371,
-    "tracked_diff_sha256": "3dbc574de5ab5606bf5de186d95235bd106e7bedb1ee9ae777aa1638f0ecc3f8"
+  {
+   "camera_distance_m": 0.6614609360694885,
+   "hair_bounds_max": [
+    0.13369536399841309,
+    0.852212131023407,
+    0.17229393124580383
+   ],
+   "hair_bounds_min": [
+    -0.12996506690979004,
+    0.5299777984619141,
+    -0.09296797960996628
+   ],
+   "hair_vertices": 2530080,
+   "kind": "old_vs_new",
+   "label": "bob-with-bangs",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.1600000113248825,
+    "cuticle_control": 0.6000000238418579,
+    "cuticle_path_mm": 0.013200000859797001,
+    "cuticle_tilt": -0.057200003415346146,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.6000000238418579,
+    "dual_depth": 4.800000190734863,
+    "dual_forward": 0.800000011920929,
+    "glint_strength": 1.100000023841858,
+    "long_roughness": 0.08399999886751175,
+    "ms_gain": 0.5,
+    "r_gain": 2.942499876022339,
+    "roughness_control": 0.2800000011920929,
+    "trt_gain": 9.109374046325684,
+    "tt_gain": 2.109374761581421
+   },
+   "mesh_vertices": 2726472,
+   "parameters_sha256": "bca9500eeeaa0bcb1090a95a7582380ec5edb509f859c2d83d43a4277738d199",
+   "preset_path": "assets/characters/hair-presets/bob-with-bangs.json"
   },
-  "inputs": [
-    {
-      "bytes": 912,
-      "parameters_sha256": "d191d38c30e663b4557c73dd17953af1fb056c3b136389438353dfd000e84101",
-      "path": "assets/characters/hair-presets/bob.json",
-      "role": "preset",
-      "sha256": "bd0e045802aba153ecb24cbdcb7026cf1fe47d9482da1db6566dfd17823e2fd1"
-    },
-    {
-      "bytes": 907,
-      "parameters_sha256": "487515390b1b09b47fa542473c89a2bb5c8b8d645da51f76383efe9ddd360007",
-      "path": "assets/characters/hair-presets/curly.json",
-      "role": "preset",
-      "sha256": "389e51b3428dda60768391fe3cff99b7ceb582cff288da0b52f69eaabf46b405"
-    },
-    {
-      "bytes": 909,
-      "parameters_sha256": "f47033026ea32db81283612d87ae5f4419b3c49917779d6ffb03515278ea6ca2",
-      "path": "assets/characters/hair-presets/copper-red.json",
-      "role": "preset",
-      "sha256": "f1ed523bc58739cbe2899184d5324446875dba264f9be3af1fadf080dcf658c7"
-    },
-    {
-      "bytes": 911,
-      "parameters_sha256": "ff1ceac8ce78d12441f10151ee5578c82f7c5d1591e0e0acba84d82777527796",
-      "path": "assets/characters/hair-presets/jet-black.json",
-      "role": "preset",
-      "sha256": "d7afcaaf91980678370ad94a7116f470509d158d6cb5f1b3156e47f43eb793a8"
-    },
-    {
-      "bytes": 909,
-      "parameters_sha256": "24385177fcaf055d9c72ed3f8b1437ff976c8e793bb1aa6ecc2667cbcf1019d5",
-      "path": "assets/characters/hair-presets/platinum-blonde.json",
-      "role": "preset",
-      "sha256": "3ef6f46b2854d8fd8f97a8860c73ca912bb4c4dbb335dd5163f4905c9f93c78f"
-    },
-    {
-      "bytes": 921,
-      "parameters_sha256": "5bd71b044f51e6fe43096ca785562182227422a46048c6a7fa8da0aac92eafb8",
-      "path": "assets/characters/hair-presets/fishtail-braid.json",
-      "role": "preset",
-      "sha256": "bea3560e30c4bbea4750bda19eb3a723e26b5465eadc70432fcf15452cdb303f"
-    },
-    {
-      "bytes": 921,
-      "parameters_sha256": "a4820bb1fb4d040d38a849fb448fa27cb8d477da3a0f9e0a4b5cd6703ca37700",
-      "path": "assets/characters/hair-presets/brown-to-blonde-ombre.json",
-      "role": "preset",
-      "sha256": "e6ce0dbe357c71ff41e1e646eff21e7b93e159149cba20a59a80a96d69673931"
-    }
+  {
+   "camera_distance_m": 0.949999988079071,
+   "hair_bounds_max": [
+    0.14688512682914734,
+    0.8491677641868591,
+    0.18158456683158875
+   ],
+   "hair_bounds_min": [
+    -0.14661915600299835,
+    0.342513769865036,
+    -0.11143641173839569
+   ],
+   "hair_vertices": 2399040,
+   "kind": "old_vs_new",
+   "label": "soft-waves",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.18285714089870453,
+    "cuticle_control": 0.550000011920929,
+    "cuticle_path_mm": 0.012599999085068703,
+    "cuticle_tilt": -0.05460000038146973,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.6857143044471741,
+    "dual_depth": 5.485714435577393,
+    "dual_forward": 0.8114285469055176,
+    "glint_strength": 1.0499999523162842,
+    "long_roughness": 0.09600000083446503,
+    "ms_gain": 0.5,
+    "r_gain": 2.490468740463257,
+    "roughness_control": 0.3199999928474426,
+    "trt_gain": 6.7769775390625,
+    "tt_gain": 1.614990234375
+   },
+   "mesh_vertices": 2595432,
+   "parameters_sha256": "ca67b968d3ed86d5b668e5ef402cd14343cef098eeef8c66cfc0bb4db607098b",
+   "preset_path": "assets/characters/hair-presets/soft-waves.json"
+  },
+  {
+   "camera_distance_m": 0.949999988079071,
+   "hair_bounds_max": [
+    0.12270045280456543,
+    0.8728410005569458,
+    0.16922388970851898
+   ],
+   "hair_bounds_min": [
+    -0.11936068534851074,
+    0.3377663195133209,
+    -0.10810216516256332
+   ],
+   "hair_vertices": 2545200,
+   "kind": "old_vs_new",
+   "label": "high-ponytail",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.1600000113248825,
+    "cuticle_control": 0.6000000238418579,
+    "cuticle_path_mm": 0.013200000859797001,
+    "cuticle_tilt": -0.057200003415346146,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.6000000238418579,
+    "dual_depth": 4.800000190734863,
+    "dual_forward": 0.800000011920929,
+    "glint_strength": 1.100000023841858,
+    "long_roughness": 0.08399999886751175,
+    "ms_gain": 0.5,
+    "r_gain": 2.942499876022339,
+    "roughness_control": 0.2800000011920929,
+    "trt_gain": 9.109374046325684,
+    "tt_gain": 2.109374761581421
+   },
+   "mesh_vertices": 2741592,
+   "parameters_sha256": "38eff9c0659eefaaa49035d543267595f5fd028e8302bcd31c5c33b7129a8005",
+   "preset_path": "assets/characters/hair-presets/high-ponytail.json"
+  },
+  {
+   "camera_distance_m": 0.7874409556388855,
+   "hair_bounds_max": [
+    0.11771029233932495,
+    0.8490620851516724,
+    0.16644558310508728
+   ],
+   "hair_bounds_min": [
+    -0.12575216591358185,
+    0.4567987322807312,
+    -0.14453139901161194
+   ],
+   "hair_vertices": 2273040,
+   "kind": "old_vs_new",
+   "label": "braid",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.19428572058677673,
+    "cuticle_control": 0.550000011920929,
+    "cuticle_path_mm": 0.012599999085068703,
+    "cuticle_tilt": -0.05460000038146973,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.7285714149475098,
+    "dual_depth": 5.828571319580078,
+    "dual_forward": 0.8171428442001343,
+    "glint_strength": 1.0499999523162842,
+    "long_roughness": 0.10199999809265137,
+    "ms_gain": 0.5,
+    "r_gain": 2.343970537185669,
+    "roughness_control": 0.3400000035762787,
+    "trt_gain": 6.003135681152344,
+    "tt_gain": 1.4305795431137085
+   },
+   "mesh_vertices": 2469432,
+   "parameters_sha256": "b8a87dd9f8c2ca0333ed616144e9e1f58c5b63ecf23c04f4bb00f7ebe7cdb930",
+   "preset_path": "assets/characters/hair-presets/braid.json"
+  },
+  {
+   "camera_distance_m": 0.5560449957847595,
+   "hair_bounds_max": [
+    0.13909877836704254,
+    0.851080596446991,
+    0.20882515609264374
+   ],
+   "hair_bounds_min": [
+    -0.13370458781719208,
+    0.6850121021270752,
+    -0.10506945848464966
+   ],
+   "hair_vertices": 1552320,
+   "kind": "old_vs_new",
+   "label": "braided-crown",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.19428572058677673,
+    "cuticle_control": 0.550000011920929,
+    "cuticle_path_mm": 0.012599999085068703,
+    "cuticle_tilt": -0.05460000038146973,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.7285714149475098,
+    "dual_depth": 5.828571319580078,
+    "dual_forward": 0.8171428442001343,
+    "glint_strength": 1.0499999523162842,
+    "long_roughness": 0.10199999809265137,
+    "ms_gain": 0.5,
+    "r_gain": 2.343970537185669,
+    "roughness_control": 0.3400000035762787,
+    "trt_gain": 6.003135681152344,
+    "tt_gain": 1.4305795431137085
+   },
+   "mesh_vertices": 1748712,
+   "parameters_sha256": "b5a486a8666dda21fc6c3f26f8fb78c6df4013bd0ea8da36fad407a504b807e6",
+   "preset_path": "assets/characters/hair-presets/braided-crown.json"
+  },
+  {
+   "camera_distance_m": 0.5976864695549011,
+   "hair_bounds_max": [
+    0.13388435542583466,
+    0.8512397408485413,
+    0.1611720621585846
+   ],
+   "hair_bounds_min": [
+    -0.11667151749134064,
+    0.5644559860229492,
+    -0.11615646630525589
+   ],
+   "hair_vertices": 1935360,
+   "kind": "old_vs_new",
+   "label": "french-braid",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.18857143819332123,
+    "cuticle_control": 0.5799999833106995,
+    "cuticle_path_mm": 0.012959999032318592,
+    "cuticle_tilt": -0.05615999549627304,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.7071428894996643,
+    "dual_depth": 5.6571431159973145,
+    "dual_forward": 0.8142856955528259,
+    "glint_strength": 1.0799999237060547,
+    "long_roughness": 0.0990000069141388,
+    "ms_gain": 0.5,
+    "r_gain": 2.4639997482299805,
+    "roughness_control": 0.33000001311302185,
+    "trt_gain": 6.483837604522705,
+    "tt_gain": 1.5185948610305786
+   },
+   "mesh_vertices": 2131752,
+   "parameters_sha256": "019f5c008e5b9fb7d4b2cd2e057f22a3255c4733212bb7108680cdaa8464e184",
+   "preset_path": "assets/characters/hair-presets/french-braid.json"
+  },
+  {
+   "camera_distance_m": 0.5812652707099915,
+   "hair_bounds_max": [
+    0.11923260986804962,
+    0.8552128076553345,
+    0.1611720621585846
+   ],
+   "hair_bounds_min": [
+    -0.13459007441997528,
+    0.5775571465492249,
+    -0.11603396385908127
+   ],
+   "hair_vertices": 1935360,
+   "kind": "old_vs_new",
+   "label": "dutch-braid",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.19428572058677673,
+    "cuticle_control": 0.5600000023841858,
+    "cuticle_path_mm": 0.012719999067485332,
+    "cuticle_tilt": -0.05511999875307083,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.7285714149475098,
+    "dual_depth": 5.828571319580078,
+    "dual_forward": 0.8171428442001343,
+    "glint_strength": 1.059999942779541,
+    "long_roughness": 0.10199999809265137,
+    "ms_gain": 0.5,
+    "r_gain": 2.35982346534729,
+    "roughness_control": 0.3400000035762787,
+    "trt_gain": 6.038105487823486,
+    "tt_gain": 1.4305795431137085
+   },
+   "mesh_vertices": 2131752,
+   "parameters_sha256": "1172eb1913152a0060af75889acca0e0899e5be049a643745922b2158468bf5d",
+   "preset_path": "assets/characters/hair-presets/dutch-braid.json"
+  },
+  {
+   "camera_distance_m": 0.5560449957847595,
+   "hair_bounds_max": [
+    0.12095443904399872,
+    0.8837887048721313,
+    0.16096952557563782
+   ],
+   "hair_bounds_min": [
+    -0.11164490878582001,
+    0.6976224184036255,
+    -0.14181163907051086
+   ],
+   "hair_vertices": 1940400,
+   "kind": "old_vs_new",
+   "label": "braided-bun",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.18857143819332123,
+    "cuticle_control": 0.5799999833106995,
+    "cuticle_path_mm": 0.012959999032318592,
+    "cuticle_tilt": -0.05615999549627304,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.7071428894996643,
+    "dual_depth": 5.6571431159973145,
+    "dual_forward": 0.8142856955528259,
+    "glint_strength": 1.0799999237060547,
+    "long_roughness": 0.0990000069141388,
+    "ms_gain": 0.5,
+    "r_gain": 2.4639997482299805,
+    "roughness_control": 0.33000001311302185,
+    "trt_gain": 6.483837604522705,
+    "tt_gain": 1.5185948610305786
+   },
+   "mesh_vertices": 2136792,
+   "parameters_sha256": "75747060af41e3b5a58b41e7efb6e32ffc6475c3aa42db163d37009405f542ed",
+   "preset_path": "assets/characters/hair-presets/braided-bun.json"
+  },
+  {
+   "camera_distance_m": 0.949999988079071,
+   "hair_bounds_max": [
+    0.14503057301044464,
+    0.9062420129776001,
+    0.18753646314144135
+   ],
+   "hair_bounds_min": [
+    -0.1491623967885971,
+    0.23076274991035461,
+    -0.11294937878847122
+   ],
+   "hair_vertices": 2061360,
+   "kind": "old_vs_new",
+   "label": "half-up-bun",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.18285714089870453,
+    "cuticle_control": 0.5799999833106995,
+    "cuticle_path_mm": 0.012959999032318592,
+    "cuticle_tilt": -0.05615999549627304,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.6857143044471741,
+    "dual_depth": 5.485714435577393,
+    "dual_forward": 0.8114285469055176,
+    "glint_strength": 1.0799999237060547,
+    "long_roughness": 0.09600000083446503,
+    "ms_gain": 0.5,
+    "r_gain": 2.5409998893737793,
+    "roughness_control": 0.3199999928474426,
+    "trt_gain": 6.895410060882568,
+    "tt_gain": 1.614990234375
+   },
+   "mesh_vertices": 2257752,
+   "parameters_sha256": "145ed819e76a44177de422b5d56379fd7b1d3eb54f9a39ba28fd605dc5b6fec4",
+   "preset_path": "assets/characters/hair-presets/half-up-bun.json"
+  },
+  {
+   "camera_distance_m": 0.5560449957847595,
+   "hair_bounds_max": [
+    0.12188194692134857,
+    0.8547317385673523,
+    0.16414490342140198
+   ],
+   "hair_bounds_min": [
+    -0.12426472455263138,
+    0.6085355281829834,
+    -0.14899662137031555
+   ],
+   "hair_vertices": 1940400,
+   "kind": "old_vs_new",
+   "label": "chignon",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.19428572058677673,
+    "cuticle_control": 0.5600000023841858,
+    "cuticle_path_mm": 0.012719999067485332,
+    "cuticle_tilt": -0.05511999875307083,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.7285714149475098,
+    "dual_depth": 5.828571319580078,
+    "dual_forward": 0.8171428442001343,
+    "glint_strength": 1.059999942779541,
+    "long_roughness": 0.10199999809265137,
+    "ms_gain": 0.5,
+    "r_gain": 2.35982346534729,
+    "roughness_control": 0.3400000035762787,
+    "trt_gain": 6.038105487823486,
+    "tt_gain": 1.4305795431137085
+   },
+   "mesh_vertices": 2136792,
+   "parameters_sha256": "65845d1569d5ba710dd5eabd536e987b51e2fb907258d333ceb6e3d91f3a4dd2",
+   "preset_path": "assets/characters/hair-presets/chignon.json"
+  },
+  {
+   "camera_distance_m": 0.949999988079071,
+   "hair_bounds_max": [
+    0.14505413174629211,
+    0.842974066734314,
+    0.18978583812713623
+   ],
+   "hair_bounds_min": [
+    -0.14224572479724884,
+    0.17808857560157776,
+    -0.1099604070186615
+   ],
+   "hair_vertices": 2409120,
+   "kind": "old_vs_new",
+   "label": "brown-to-blonde-ombre",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.1257142871618271,
+    "cuticle_control": 0.6499999761581421,
+    "cuticle_path_mm": 0.013799999840557575,
+    "cuticle_tilt": -0.05979999899864197,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.4714285731315613,
+    "dual_depth": 3.7714285850524902,
+    "dual_forward": 0.7828571200370789,
+    "glint_strength": 1.149999976158142,
+    "long_roughness": 0.06599999964237213,
+    "ms_gain": 0.5,
+    "r_gain": 3.867499828338623,
+    "roughness_control": 0.2199999988079071,
+    "trt_gain": 15.173296928405762,
+    "tt_gain": 3.4168388843536377
+   },
+   "mesh_vertices": 2605512,
+   "parameters_sha256": "76ffa22d28b89c4889e938e878ccc650a37cac9a860a862b506191a27a0f8455",
+   "preset_path": "assets/characters/hair-presets/brown-to-blonde-ombre.json"
+  },
+  {
+   "camera_distance_m": 0.8885177373886108,
+   "hair_bounds_max": [
+    0.1553841233253479,
+    0.8536069393157959,
+    0.17979362607002258
+   ],
+   "hair_bounds_min": [
+    -0.15584687888622284,
+    0.4051576256752014,
+    -0.10911329090595245
+   ],
+   "hair_vertices": 2257920,
+   "kind": "old_vs_new",
+   "label": "salt-and-pepper",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.20571430027484894,
+    "cuticle_control": 0.5,
+    "cuticle_path_mm": 0.012000000104308128,
+    "cuticle_tilt": -0.052000001072883606,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.7714285850524902,
+    "dual_depth": 6.171428680419922,
+    "dual_forward": 0.822857141494751,
+    "glint_strength": 1.0,
+    "long_roughness": 0.1080000028014183,
+    "ms_gain": 0.5,
+    "r_gain": 2.106004238128662,
+    "roughness_control": 0.36000001430511475,
+    "trt_gain": 5.118760108947754,
+    "tt_gain": 1.2564228773117065
+   },
+   "mesh_vertices": 2454312,
+   "parameters_sha256": "3371b54dc87dbf24db7553df180eb0da921177a3c2a44473a311851b60dfa2d2",
+   "preset_path": "assets/characters/hair-presets/salt-and-pepper.json"
+  },
+  {
+   "camera_distance_m": 0.8424975275993347,
+   "hair_bounds_max": [
+    0.16755829751491547,
+    0.8336176872253418,
+    0.16198109090328217
+   ],
+   "hair_bounds_min": [
+    -0.13087324798107147,
+    0.4107498228549957,
+    -0.13314832746982574
+   ],
+   "hair_vertices": 2363760,
+   "kind": "material_ab",
+   "label": "material-roughness-low",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.06857143342494965,
+    "cuticle_control": 0.5,
+    "cuticle_path_mm": 0.012000000104308128,
+    "cuticle_tilt": -0.052000001072883606,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.45000001788139343,
+    "dual_depth": 3.6000001430511475,
+    "dual_forward": 0.7542856931686401,
+    "glint_strength": 1.0,
+    "long_roughness": 0.05000000074505806,
+    "ms_gain": 0.5,
+    "r_gain": 4.619999885559082,
+    "roughness_control": 0.11999999731779099,
+    "trt_gain": 33.687496185302734,
+    "tt_gain": 8.268749237060547
+   },
+   "mesh_vertices": 2560152,
+   "parameters_sha256": "42de05cb16b7f26cd56082a33e0544707689335e2adf7b3e7bf6c6c8e07d29a7",
+   "preset_path": null
+  },
+  {
+   "camera_distance_m": 0.8424975275993347,
+   "hair_bounds_max": [
+    0.16755829751491547,
+    0.8336176872253418,
+    0.16198109090328217
+   ],
+   "hair_bounds_min": [
+    -0.13087324798107147,
+    0.4107498228549957,
+    -0.13314832746982574
+   ],
+   "hair_vertices": 2363760,
+   "kind": "material_ab",
+   "label": "material-roughness-high",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.4571428894996643,
+    "cuticle_control": 0.5,
+    "cuticle_path_mm": 0.012000000104308128,
+    "cuticle_tilt": -0.052000001072883606,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 1.0499999523162842,
+    "dual_depth": 8.399999618530273,
+    "dual_forward": 0.8999999761581421,
+    "glint_strength": 1.0,
+    "long_roughness": 0.24000000953674316,
+    "ms_gain": 0.5,
+    "r_gain": 0.6108556985855103,
+    "roughness_control": 0.800000011920929,
+    "trt_gain": 0.6681233644485474,
+    "tt_gain": 0.16399390995502472
+   },
+   "mesh_vertices": 2560152,
+   "parameters_sha256": "5eaa4357bf7ddf21cfa5c58dc9fd55ee9ffb182850801849167cce9912264881",
+   "preset_path": null
+  },
+  {
+   "camera_distance_m": 0.8424975275993347,
+   "hair_bounds_max": [
+    0.16755829751491547,
+    0.8336176872253418,
+    0.16198109090328217
+   ],
+   "hair_bounds_min": [
+    -0.13087324798107147,
+    0.4107498228549957,
+    -0.13314832746982574
+   ],
+   "hair_vertices": 2363760,
+   "kind": "material_ab",
+   "label": "material-cuticle-low",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.20000000298023224,
+    "cuticle_control": 0.10000000149011612,
+    "cuticle_path_mm": 0.007200000341981649,
+    "cuticle_tilt": -0.031200001016259193,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.75,
+    "dual_depth": 6.0,
+    "dual_forward": 0.8199999928474426,
+    "glint_strength": 0.6000000238418579,
+    "long_roughness": 0.10499999672174454,
+    "ms_gain": 0.5,
+    "r_gain": 1.5839999914169312,
+    "roughness_control": 0.3499999940395355,
+    "trt_gain": 4.179999828338623,
+    "tt_gain": 1.350000023841858
+   },
+   "mesh_vertices": 2560152,
+   "parameters_sha256": "226ecf9faa9d8961a02f7db2b2cf3a380e5ebeee5dcfd1fb71f0390275452895",
+   "preset_path": null
+  },
+  {
+   "camera_distance_m": 0.8424975275993347,
+   "hair_bounds_max": [
+    0.16755829751491547,
+    0.8336176872253418,
+    0.16198109090328217
+   ],
+   "hair_bounds_min": [
+    -0.13087324798107147,
+    0.4107498228549957,
+    -0.13314832746982574
+   ],
+   "hair_vertices": 2363760,
+   "kind": "material_ab",
+   "label": "material-cuticle-high",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.20000000298023224,
+    "cuticle_control": 0.8999999761581421,
+    "cuticle_path_mm": 0.01679999940097332,
+    "cuticle_tilt": -0.07280000299215317,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.75,
+    "dual_depth": 6.0,
+    "dual_forward": 0.8199999928474426,
+    "glint_strength": 1.399999976158142,
+    "long_roughness": 0.10499999672174454,
+    "ms_gain": 0.5,
+    "r_gain": 2.815999984741211,
+    "roughness_control": 0.3499999940395355,
+    "trt_gain": 6.820000171661377,
+    "tt_gain": 1.350000023841858
+   },
+   "mesh_vertices": 2560152,
+   "parameters_sha256": "b449e5aa3250f1820b56d7efccfdf27ee73448667f9ab974f2db25d67ac12403",
+   "preset_path": null
+  },
+  {
+   "camera_distance_m": 0.8424975275993347,
+   "hair_bounds_max": [
+    0.16755829751491547,
+    0.8336176872253418,
+    0.16198109090328217
+   ],
+   "hair_bounds_min": [
+    -0.13087324798107147,
+    0.4107498228549957,
+    -0.13314832746982574
+   ],
+   "hair_vertices": 2363760,
+   "kind": "material_ab",
+   "label": "material-ao-on",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.20000000298023224,
+    "cuticle_control": 0.5,
+    "cuticle_path_mm": 0.012000000104308128,
+    "cuticle_tilt": -0.052000001072883606,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.75,
+    "dual_depth": 6.0,
+    "dual_forward": 0.8199999928474426,
+    "glint_strength": 1.0,
+    "long_roughness": 0.10499999672174454,
+    "ms_gain": 0.5,
+    "r_gain": 2.200000047683716,
+    "roughness_control": 0.3499999940395355,
+    "trt_gain": 5.5,
+    "tt_gain": 1.350000023841858
+   },
+   "mesh_vertices": 2560152,
+   "parameters_sha256": "f91fd425cb1f54b553d6d60a0a1d20900d7c01dc7b0441090e5b1fdebc99a890",
+   "preset_path": null
+  },
+  {
+   "camera_distance_m": 0.8424975275993347,
+   "hair_bounds_max": [
+    0.16755829751491547,
+    0.8336176872253418,
+    0.16198109090328217
+   ],
+   "hair_bounds_min": [
+    -0.13087324798107147,
+    0.4107498228549957,
+    -0.13314832746982574
+   ],
+   "hair_vertices": 2363760,
+   "kind": "material_ab",
+   "label": "material-ao-off",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 0.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.20000000298023224,
+    "cuticle_control": 0.5,
+    "cuticle_path_mm": 0.012000000104308128,
+    "cuticle_tilt": -0.052000001072883606,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.75,
+    "dual_depth": 6.0,
+    "dual_forward": 0.8199999928474426,
+    "glint_strength": 1.0,
+    "long_roughness": 0.10499999672174454,
+    "ms_gain": 0.5,
+    "r_gain": 2.200000047683716,
+    "roughness_control": 0.3499999940395355,
+    "trt_gain": 5.5,
+    "tt_gain": 1.350000023841858
+   },
+   "mesh_vertices": 2560152,
+   "parameters_sha256": "f91fd425cb1f54b553d6d60a0a1d20900d7c01dc7b0441090e5b1fdebc99a890",
+   "preset_path": null
+  },
+  {
+   "camera_distance_m": 0.8424975275993347,
+   "cuticle": 0.5,
+   "hair_vertices": 2363760,
+   "kind": "prelit_ab",
+   "label": "prelit-roughness-low",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.06857143342494965,
+    "cuticle_control": 0.5,
+    "cuticle_path_mm": 0.012000000104308128,
+    "cuticle_tilt": -0.052000001072883606,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.45000001788139343,
+    "dual_depth": 3.6000001430511475,
+    "dual_forward": 0.7542856931686401,
+    "glint_strength": 1.0,
+    "long_roughness": 0.05000000074505806,
+    "ms_gain": 0.5,
+    "r_gain": 4.619999885559082,
+    "roughness_control": 0.11999999731779099,
+    "trt_gain": 33.687496185302734,
+    "tt_gain": 8.268749237060547
+   },
+   "mesh_vertices": 2560152,
+   "pair": "prelit-roughness",
+   "parameters_sha256": "f91fd425cb1f54b553d6d60a0a1d20900d7c01dc7b0441090e5b1fdebc99a890",
+   "preset_path": null,
+   "roughness": 0.11999999731779099,
+   "state": "low"
+  },
+  {
+   "camera_distance_m": 0.8424975275993347,
+   "cuticle": 0.5,
+   "hair_vertices": 2363760,
+   "kind": "prelit_ab",
+   "label": "prelit-roughness-high",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.4571428894996643,
+    "cuticle_control": 0.5,
+    "cuticle_path_mm": 0.012000000104308128,
+    "cuticle_tilt": -0.052000001072883606,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 1.0499999523162842,
+    "dual_depth": 8.399999618530273,
+    "dual_forward": 0.8999999761581421,
+    "glint_strength": 1.0,
+    "long_roughness": 0.24000000953674316,
+    "ms_gain": 0.5,
+    "r_gain": 0.6108556985855103,
+    "roughness_control": 0.800000011920929,
+    "trt_gain": 0.6681233644485474,
+    "tt_gain": 0.16399390995502472
+   },
+   "mesh_vertices": 2560152,
+   "pair": "prelit-roughness",
+   "parameters_sha256": "f91fd425cb1f54b553d6d60a0a1d20900d7c01dc7b0441090e5b1fdebc99a890",
+   "preset_path": null,
+   "roughness": 0.800000011920929,
+   "state": "high"
+  },
+  {
+   "camera_distance_m": 0.8424975275993347,
+   "cuticle": 0.10000000149011612,
+   "hair_vertices": 2363760,
+   "kind": "prelit_ab",
+   "label": "prelit-cuticle-low",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.20000000298023224,
+    "cuticle_control": 0.10000000149011612,
+    "cuticle_path_mm": 0.007200000341981649,
+    "cuticle_tilt": -0.031200001016259193,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.75,
+    "dual_depth": 6.0,
+    "dual_forward": 0.8199999928474426,
+    "glint_strength": 0.6000000238418579,
+    "long_roughness": 0.10499999672174454,
+    "ms_gain": 0.5,
+    "r_gain": 1.5839999914169312,
+    "roughness_control": 0.3499999940395355,
+    "trt_gain": 4.179999828338623,
+    "tt_gain": 1.350000023841858
+   },
+   "mesh_vertices": 2560152,
+   "pair": "prelit-cuticle",
+   "parameters_sha256": "f91fd425cb1f54b553d6d60a0a1d20900d7c01dc7b0441090e5b1fdebc99a890",
+   "preset_path": null,
+   "roughness": 0.3499999940395355,
+   "state": "low"
+  },
+  {
+   "camera_distance_m": 0.8424975275993347,
+   "cuticle": 0.8999999761581421,
+   "hair_vertices": 2363760,
+   "kind": "prelit_ab",
+   "label": "prelit-cuticle-high",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.20000000298023224,
+    "cuticle_control": 0.8999999761581421,
+    "cuticle_path_mm": 0.01679999940097332,
+    "cuticle_tilt": -0.07280000299215317,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.75,
+    "dual_depth": 6.0,
+    "dual_forward": 0.8199999928474426,
+    "glint_strength": 1.399999976158142,
+    "long_roughness": 0.10499999672174454,
+    "ms_gain": 0.5,
+    "r_gain": 2.815999984741211,
+    "roughness_control": 0.3499999940395355,
+    "trt_gain": 6.820000171661377,
+    "tt_gain": 1.350000023841858
+   },
+   "mesh_vertices": 2560152,
+   "pair": "prelit-cuticle",
+   "parameters_sha256": "f91fd425cb1f54b553d6d60a0a1d20900d7c01dc7b0441090e5b1fdebc99a890",
+   "preset_path": null,
+   "roughness": 0.3499999940395355,
+   "state": "high"
+  },
+  {
+   "camera_distance_m": 0.8424975275993347,
+   "cuticle": 0.5,
+   "hair_vertices": 2363760,
+   "kind": "prelit_ab",
+   "label": "prelit-ao-on",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 1.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.20000000298023224,
+    "cuticle_control": 0.5,
+    "cuticle_path_mm": 0.012000000104308128,
+    "cuticle_tilt": -0.052000001072883606,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.75,
+    "dual_depth": 6.0,
+    "dual_forward": 0.8199999928474426,
+    "glint_strength": 1.0,
+    "long_roughness": 0.10499999672174454,
+    "ms_gain": 0.5,
+    "r_gain": 2.200000047683716,
+    "roughness_control": 0.3499999940395355,
+    "trt_gain": 5.5,
+    "tt_gain": 1.350000023841858
+   },
+   "mesh_vertices": 2560152,
+   "pair": "prelit-ao",
+   "parameters_sha256": "f91fd425cb1f54b553d6d60a0a1d20900d7c01dc7b0441090e5b1fdebc99a890",
+   "preset_path": null,
+   "roughness": 0.3499999940395355,
+   "state": "on"
+  },
+  {
+   "camera_distance_m": 0.8424975275993347,
+   "cuticle": 0.5,
+   "hair_vertices": 2363760,
+   "kind": "prelit_ab",
+   "label": "prelit-ao-off",
+   "material": {
+    "ambient_gain": 0.699999988079071,
+    "ao_strength": 0.0,
+    "aspect_ratio": 0.8399999737739563,
+    "az_roughness": 0.20000000298023224,
+    "cuticle_control": 0.5,
+    "cuticle_path_mm": 0.012000000104308128,
+    "cuticle_tilt": -0.052000001072883606,
+    "diffuse_gain": 0.2800000011920929,
+    "dual_density": 0.75,
+    "dual_depth": 6.0,
+    "dual_forward": 0.8199999928474426,
+    "glint_strength": 1.0,
+    "long_roughness": 0.10499999672174454,
+    "ms_gain": 0.5,
+    "r_gain": 2.200000047683716,
+    "roughness_control": 0.3499999940395355,
+    "trt_gain": 5.5,
+    "tt_gain": 1.350000023841858
+   },
+   "mesh_vertices": 2560152,
+   "pair": "prelit-ao",
+   "parameters_sha256": "f91fd425cb1f54b553d6d60a0a1d20900d7c01dc7b0441090e5b1fdebc99a890",
+   "preset_path": null,
+   "roughness": 0.3499999940395355,
+   "state": "off"
+  }
+ ],
+ "generated_utc": "2026-12-16T23:00:13Z",
+ "git": {
+  "branch": "main",
+  "dirty": true,
+  "head": "57d62bcd3954a2a564ddcefada9901a5e1a1c030",
+  "staged_diff_bytes": 0,
+  "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "status": [
+   " M assets/characters/hair-controls.json",
+   " M assets/characters/hair-presets/README.md",
+   " M assets/characters/hair-presets/afro-puff.json",
+   " M assets/characters/hair-presets/auburn-highlights.json",
+   " M assets/characters/hair-presets/beach-waves.json",
+   " M assets/characters/hair-presets/bob.json",
+   " M assets/characters/hair-presets/braid.json",
+   " M assets/characters/hair-presets/braided-crown.json",
+   " M assets/characters/hair-presets/brown-to-blonde-ombre.json",
+   " M assets/characters/hair-presets/coily-afro.json",
+   " M assets/characters/hair-presets/copper-red.json",
+   " M assets/characters/hair-presets/curly-fringe.json",
+   " M assets/characters/hair-presets/curly.json",
+   " M assets/characters/hair-presets/fishtail-braid.json",
+   " M assets/characters/hair-presets/half-up.json",
+   " M assets/characters/hair-presets/high-ponytail.json",
+   " M assets/characters/hair-presets/jet-black.json",
+   " M assets/characters/hair-presets/lob.json",
+   " M assets/characters/hair-presets/long-curtain-bangs.json",
+   " M assets/characters/hair-presets/low-bun.json",
+   " M assets/characters/hair-presets/pixie.json",
+   " M assets/characters/hair-presets/platinum-blonde.json",
+   " M assets/characters/hair-presets/platinum-roots.json",
+   " M assets/characters/hair-presets/salt-and-pepper.json",
+   " M assets/characters/hair-presets/side-swept-bangs.json",
+   " M assets/characters/hair-presets/silver-gray.json",
+   " M assets/characters/hair-presets/sleek-long.json",
+   " M assets/characters/hair-presets/soft-waves.json",
+   " M assets/characters/hair-presets/space-buns.json",
+   " M assets/characters/hair-presets/sun-kissed-balayage.json",
+   " M assets/characters/hair-presets/twin-tails.json",
+   " M assets/characters/hair-presets/wavy-bob.json",
+   " M crates/voxy_app/examples/female_render.rs",
+   " M crates/voxy_app/examples/hair_bsdf_evidence.rs",
+   " M crates/voxy_app/examples/hair_bsdf_evidence/provenance.rs",
+   " M crates/voxy_app/examples/hair_gallery.rs",
+   " M crates/voxy_app/examples/hair_gallery/dynamics.rs",
+   " M crates/voxy_app/examples/hair_gallery/metrics.rs",
+   " M crates/voxy_app/examples/hair_gallery/sheet.rs",
+   " M crates/voxy_demos/src/female_groom_gpu_tests.rs",
+   " M crates/voxy_demos/src/female_hair.rs",
+   " M crates/voxy_demos/src/female_material.wgsl",
+   " M crates/voxy_demos/src/female_scene/frame.rs",
+   " M crates/voxy_demos/src/female_scene/gpu.rs",
+   " M crates/voxy_demos/src/hair_bsdf.rs",
+   " M crates/voxy_demos/src/hair_bsdf_tests.rs",
+   " M crates/voxy_demos/src/hair_generator.rs",
+   " M crates/voxy_demos/src/hair_generator_tests.rs",
+   " M crates/voxy_demos/src/hair_generator_tied.rs",
+   " M crates/voxy_demos/src/hair_generator_unit_tests.rs",
+   " M crates/voxy_demos/src/hair_parameters.rs",
+   " M crates/voxy_demos/src/hair_parameters_tests.rs",
+   " M crates/voxy_demos/src/lib.rs",
+   " M crates/voxy_editor/src/mcp/world/profile.rs",
+   " M crates/voxy_editor/src/mcp/world/schema.rs",
+   " M crates/voxy_render/src/fiber_surface.rs",
+   " M crates/voxy_render/src/fiber_surface.wgsl",
+   " M crates/voxy_render/src/renderer.rs",
+   " M crates/voxy_render/src/renderer/bodycam_capture.rs",
+   " M crates/voxy_render/src/renderer/pipelines.rs",
+   " M crates/voxy_render/src/renderer/target.rs",
+   " M crates/voxy_render/tests/hair_bsdf_shader.rs",
+   " M docs/engine-status-2026-12-12/eng09.md",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/bob/back_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/bob/back_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/bob/front_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/bob/front_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/bob/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/bob/side_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/brown-to-blonde-ombre/back_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/brown-to-blonde-ombre/back_old_base.png",
+   " M docs/engine-status-2026-12-12/hair/evidence/rendering/brown-to-blonde-ombre/front_new_base.png",
+   " M docs/engine-status-2026-12-12/hair/evidence/rendering/brown-to-blonde-ombre/front_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/brown-to-blonde-ombre/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/brown-to-blonde-ombre/side_old_base.png",
+   " M docs/engine-status-2026-12-12/hair/evidence/rendering/canonical/front_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/back_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/back_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/front_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/front_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/side_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/curly/back_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/curly/back_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/curly/front_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/curly/front_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/curly/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/curly/side_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/fishtail-braid/back_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/fishtail-braid/back_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/fishtail-braid/front_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/fishtail-braid/front_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/fishtail-braid/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/fishtail-braid/side_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/back_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/back_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/front_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/front_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/side_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/material-cuticle-high/side_new_base.png",
+   " M docs/engine-status-2026-12-12/hair/evidence/rendering/material-cuticle-low/front_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/material-cuticle-low/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/material-roughness-high/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/material-roughness-low/side_new_base.png",
+   " M docs/engine-status-2026-12-12/hair/evidence/rendering/metrics.json",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/back_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/back_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/front_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/front_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/side_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/provenance.json",
+   " M docs/engine-status-2026-12-12/hair/evidence/rendering/report.md",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/boundary.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/clippy-workspace.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/depgraph.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/examples-build.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/final-gates.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/fmt.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/groom-gpu-parity.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/hair-bsdf-naga.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/hair-bsdf-tests.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/lib-tests.log",
+   " D docs/engine-status-2026-12-12/hair/gallery/README.md",
+   " D docs/engine-status-2026-12-12/hair/gallery/contact-sheet.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/dynamics/contact-sheet.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/metrics.json",
+   " D docs/engine-status-2026-12-12/hair/gallery/provenance.json",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/afro-puff.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/auburn-highlights.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/beach-waves.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/bob.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/braid.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/braided-crown.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/brown-to-blonde-ombre.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/coily-afro.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/copper-red.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/curly-fringe.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/curly.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/fishtail-braid.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/half-up.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/high-ponytail.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/jet-black.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/lob.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/long-curtain-bangs.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/low-bun.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/pixie.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/platinum-blonde.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/platinum-roots.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/salt-and-pepper.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/side-swept-bangs.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/silver-gray.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/sleek-long.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/soft-waves.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/space-buns.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/sun-kissed-balayage.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/twin-tails.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/sheets/wavy-bob.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/summary.json",
+   " D docs/engine-status-2026-12-12/hair/gallery/thumbnails.json",
+   " M docs/engine-status-2026-12-12/hair/rendering.md",
+   " M docs/hair-constructor.md",
+   " M docs/hair.md",
+   " M docs/voxy-mcp.md",
+   " M tools/hair-constructor/index.html",
+   " M tools/hair-constructor/preset-labels.json",
+   " M tools/hair_gallery_compare.py",
+   " M tools/render_hair_gallery.py",
+   " M tools/test_hair_constructor.py",
+   " M tools/test_hair_gallery.py",
+   " M tools/test_hair_presets.py",
+   "?? assets/characters/hair-presets/bob-with-bangs.json",
+   "?? assets/characters/hair-presets/braided-bun.json",
+   "?? assets/characters/hair-presets/chignon.json",
+   "?? assets/characters/hair-presets/curly-pixie.json",
+   "?? assets/characters/hair-presets/dutch-braid.json",
+   "?? assets/characters/hair-presets/french-braid.json",
+   "?? assets/characters/hair-presets/half-up-bun.json",
+   "?? assets/characters/hair-presets/long-layers.json",
+   "?? crates/voxy_app/examples/hair_gallery/motion.rs",
+   "?? crates/voxy_app/examples/hair_gallery/tests.rs",
+   "?? crates/voxy_app/examples/hair_gallery/util.rs",
+   "?? crates/voxy_demos/src/hair_colour.rs",
+   "?? crates/voxy_demos/src/hair_scatter_tests.rs",
+   "?? docs/engine-status-2026-12-12/hair/evidence/gpu-resident/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/prelit-hosts/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/bob-with-bangs/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/braid/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/braided-bun/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/braided-crown/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/chignon/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/dutch-braid/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/french-braid/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/half-up-bun/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/high-ponytail/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/prelit/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/salt-and-pepper/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/soft-waves/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/tests/clippy-hair-scope.log",
+   "?? docs/engine-status-2026-12-12/hair/evidence/tests/git-diff-check.log",
+   "?? docs/engine-status-2026-12-12/world-metal-2026-12-17.jsonl",
+   "?? docs/engine-status-2026-12-12/world-metal-edited-2026-12-17.jsonl",
+   "?? docs/engine-status-2026-12-12/world-metal-exploratory-2026-12-17.json",
+   "?? docs/engine-status-2026-12-12/world-metal-repeat-2026-12-17.jsonl",
+   "?? tools/benchmark_world_mcp.py"
   ],
-  "msaa": 4,
-  "outputs": [
-    {
-      "bytes": 1098607,
-      "path": "bob/back_new_base.png",
-      "sha256": "541f4198265e6ef63ea57b75169830dc05d85c686734a1819dacd444263286a2"
-    },
-    {
-      "bytes": 702521,
-      "path": "bob/back_old_base.png",
-      "sha256": "55737a528385ca6044434b9e4b6c8eab1947e49986d7156f2bfb450039e4f7f3"
-    },
-    {
-      "bytes": 978989,
-      "path": "bob/front_new_base.png",
-      "sha256": "86ce7ebe580425094d6a8c17e91958b0d5efcd6ac82ae55c7f4b795d5b7a9c43"
-    },
-    {
-      "bytes": 994533,
-      "path": "bob/front_old_base.png",
-      "sha256": "cbd2be093007cf6b1220b106e83becec184d13e26e9a76ea11a15be6e13f6887"
-    },
-    {
-      "bytes": 1096727,
-      "path": "bob/side_new_base.png",
-      "sha256": "6dda1ff9825b3c3c2c44868607ce79b61c2fb7077db500cd1136729ebbde27c8"
-    },
-    {
-      "bytes": 893584,
-      "path": "bob/side_old_base.png",
-      "sha256": "95c392aeb7d681eaa685cf34579dc408e1dc12e1e91b42e98c53093c2ffbae6c"
-    },
-    {
-      "bytes": 1072359,
-      "path": "brown-to-blonde-ombre/back_new_base.png",
-      "sha256": "3a3300ff74224fc052c2845d2c4c916ca9bab7a80f18a362d55606e1a5c7329f"
-    },
-    {
-      "bytes": 806157,
-      "path": "brown-to-blonde-ombre/back_old_base.png",
-      "sha256": "3f04a08e41a0c218d8d18b19067eb3b601510c0deabf221dd1ec29d95d55f3a7"
-    },
-    {
-      "bytes": 1077432,
-      "path": "brown-to-blonde-ombre/front_new_base.png",
-      "sha256": "721e2ca51013362396f8d4c7c78944c8f93429ffc93d1aa25ba45b0b74ae30df"
-    },
-    {
-      "bytes": 962489,
-      "path": "brown-to-blonde-ombre/front_old_base.png",
-      "sha256": "8e2959bfa70eebd5f2a30ae1b3b6e20607b29d3f377ecae4bb6ba567c3f7d53e"
-    },
-    {
-      "bytes": 908180,
-      "path": "brown-to-blonde-ombre/side_new_base.png",
-      "sha256": "8e9bfc58af074037a365e50e63da0b52b3e1e1a3127b4eaf8e847f6963f0c160"
-    },
-    {
-      "bytes": 707132,
-      "path": "brown-to-blonde-ombre/side_old_base.png",
-      "sha256": "9c473b23060a2a168cb1f32a7bea0b9c303e4eb423703b6be1eea9a8a2ff14d2"
-    },
-    {
-      "bytes": 951898,
-      "path": "canonical/back_new_base.png",
-      "sha256": "30b6b00a4f1a7fc7feb138bd752ec0ec12616bffffbfcac6d0245f1a943d01df"
-    },
-    {
-      "bytes": 607367,
-      "path": "canonical/back_old_base.png",
-      "sha256": "088f1d062ca93f109819b9c46a34ff07b9246406a594b39764c1d19d3ed971fa"
-    },
-    {
-      "bytes": 746685,
-      "path": "canonical/front_new_base.png",
-      "sha256": "fbd95abfe0462021793a1e6c97975d984c6bfe67d5725cb725f9dbef63499cd7"
-    },
-    {
-      "bytes": 723736,
-      "path": "canonical/front_new_tangent.png",
-      "sha256": "bd40827da8b00f7e319248449889cc81425fb6067c7c6f8b504cbdf341a78507"
-    },
-    {
-      "bytes": 685256,
-      "path": "canonical/front_old_base.png",
-      "sha256": "ba478ebef06608d8a162fd83746882305445c96333713fb546c1fae911a84110"
-    },
-    {
-      "bytes": 645226,
-      "path": "canonical/front_old_tangent.png",
-      "sha256": "0a21457187b7af32cdaca573116c3559049832759272b079db9c714d6fb7b905"
-    },
-    {
-      "bytes": 637723,
-      "path": "canonical/side_new_base.png",
-      "sha256": "18c22ad4f9584ae613e768ae7320d493c2ba381e11a0f214561fe961ae31c7d6"
-    },
-    {
-      "bytes": 562272,
-      "path": "canonical/side_old_base.png",
-      "sha256": "8071186abb36a81fbb6f87609ff3e76d30d9dd8c6b27176569d7344dba6bbae1"
-    },
-    {
-      "bytes": 923786,
-      "path": "copper-red/back_new_base.png",
-      "sha256": "eda401cb4258aafb4ce48dc09b7894020491cd045c245aded31e558c235669e9"
-    },
-    {
-      "bytes": 622109,
-      "path": "copper-red/back_old_base.png",
-      "sha256": "2461404f22fb7f950c28cea60425f5930d1c10c6052fd924b5488fb8426851b1"
-    },
-    {
-      "bytes": 739331,
-      "path": "copper-red/front_new_base.png",
-      "sha256": "a339e27d512e70e91c9d30dc07ff0f498a7a2637ac1f931b7ffbb791d65f4a01"
-    },
-    {
-      "bytes": 681321,
-      "path": "copper-red/front_old_base.png",
-      "sha256": "1a48ed921d8c0f1feea14f6f687b9bbbac7f1faef18e71146cf7ace0a84c881e"
-    },
-    {
-      "bytes": 633482,
-      "path": "copper-red/side_new_base.png",
-      "sha256": "abbbf7d2e2a2668307a0e74ec1f5c5f8a93f3affcedca720f7915c1da5239341"
-    },
-    {
-      "bytes": 554163,
-      "path": "copper-red/side_old_base.png",
-      "sha256": "80a89249b7e9dd65d65413d5b56c33f3855245a123046ea3ee4ca659577ffc81"
-    },
-    {
-      "bytes": 1660043,
-      "path": "curly/back_new_base.png",
-      "sha256": "cf4de5da0f14e32d6b000f9cae0bf4495e84f023a657881c5fdfc5ea7e7b075f"
-    },
-    {
-      "bytes": 1224406,
-      "path": "curly/back_old_base.png",
-      "sha256": "b7ed4d93de00aa3e230d2d8734fa2e1210f2cedc53277c066cd6bd7cb85cbc6c"
-    },
-    {
-      "bytes": 1573671,
-      "path": "curly/front_new_base.png",
-      "sha256": "a04fbf0338db4954e12703f1decf1d59ce4722517f02a38d52b32bc860a7850a"
-    },
-    {
-      "bytes": 1513420,
-      "path": "curly/front_old_base.png",
-      "sha256": "4b25cb9ceb13dc3d3b85e43eced4fafaef40e0db38106d4d7ef9daa11ea462e6"
-    },
-    {
-      "bytes": 1740210,
-      "path": "curly/side_new_base.png",
-      "sha256": "950d712689faeeb804446be016a42acc6d55a570b4a00093abe900c5ac1e6379"
-    },
-    {
-      "bytes": 1567203,
-      "path": "curly/side_old_base.png",
-      "sha256": "90d1f1d77e772d08b388f7fd6f55f95a328060266d054e01ca6e27e8b08b67b5"
-    },
-    {
-      "bytes": 869746,
-      "path": "fishtail-braid/back_new_base.png",
-      "sha256": "3b224c786d14efc084eda365189a22211e9facc05f97648e689995c0330b9cba"
-    },
-    {
-      "bytes": 711706,
-      "path": "fishtail-braid/back_old_base.png",
-      "sha256": "f54ca517857be734b07a5a35c1accd374a7d034da82097cc081064e05e000aab"
-    },
-    {
-      "bytes": 612309,
-      "path": "fishtail-braid/front_new_base.png",
-      "sha256": "4f003f7391c7e75e2f0d74949b43cf83c60fc763c2f4a3a6e0a169314e0f71ac"
-    },
-    {
-      "bytes": 604120,
-      "path": "fishtail-braid/front_old_base.png",
-      "sha256": "541c282aca36d9502b05f055bb19f1f9496d03e2f8daeea357978c00f1c152d9"
-    },
-    {
-      "bytes": 676147,
-      "path": "fishtail-braid/side_new_base.png",
-      "sha256": "1201b3ec9d59d2a0cd5f8f3c5d51b0e3e28dca8a3932356b8e963f1f7e179386"
-    },
-    {
-      "bytes": 620889,
-      "path": "fishtail-braid/side_old_base.png",
-      "sha256": "b4ece9b7698eee8f90625051532aecd6f204db9a3b13e263fcacf8b7f6b40e4a"
-    },
-    {
-      "bytes": 882585,
-      "path": "jet-black/back_new_base.png",
-      "sha256": "7a1f7b1dfbd851d7a2d858f14d0290b6d05b574bc39d0357246bf77fd7e2f9e0"
-    },
-    {
-      "bytes": 607211,
-      "path": "jet-black/back_old_base.png",
-      "sha256": "fb42d39992e6d73c273975724c385d6c3bfd624aadf61a6336dbd18ed817af05"
-    },
-    {
-      "bytes": 730003,
-      "path": "jet-black/front_new_base.png",
-      "sha256": "72e22657a590c4a811c0c4d78adf577eac97541eb25cb3fa2d3c604ce02bd736"
-    },
-    {
-      "bytes": 689580,
-      "path": "jet-black/front_old_base.png",
-      "sha256": "cc9e4841fdcc385a7143e1a773b85794eaca6814dfbd0b2d0efa5f84fa0b6067"
-    },
-    {
-      "bytes": 626462,
-      "path": "jet-black/side_new_base.png",
-      "sha256": "7e634e2f4dd9e679520fd370fed0902fb06138a23c0a6b9973b961e7d1d213b4"
-    },
-    {
-      "bytes": 569214,
-      "path": "jet-black/side_old_base.png",
-      "sha256": "78996b0f53b3883a273bb051270abfdec3f62a720711d1967be1f61bdf07613d"
-    },
-    {
-      "bytes": 750643,
-      "path": "material-ao-off/front_new_base.png",
-      "sha256": "59e9e12dab21d23841d002f535718c6bb88af9862a619bc00a191ca0303fd1e6"
-    },
-    {
-      "bytes": 746685,
-      "path": "material-ao-on/front_new_base.png",
-      "sha256": "fbd95abfe0462021793a1e6c97975d984c6bfe67d5725cb725f9dbef63499cd7"
-    },
-    {
-      "bytes": 785767,
-      "path": "material-cuticle-high/front_new_base.png",
-      "sha256": "e19e4105caada4efb9b428ebca79d2999f7ef631a7efa1607c81eaeede3033e2"
-    },
-    {
-      "bytes": 668326,
-      "path": "material-cuticle-high/side_new_base.png",
-      "sha256": "641bf0dd0cc90ba0c673ad30e2fb7a15c7ebeab56541c664136235f91cc00add"
-    },
-    {
-      "bytes": 712665,
-      "path": "material-cuticle-low/front_new_base.png",
-      "sha256": "0af6c8ed41cf6321b83d739260db2824bce6244228995f4a7d2ef89432d0754e"
-    },
-    {
-      "bytes": 612948,
-      "path": "material-cuticle-low/side_new_base.png",
-      "sha256": "94ab2125315fea8e1708af9ec1730382386c6646aa97231f602671772b6305b6"
-    },
-    {
-      "bytes": 717401,
-      "path": "material-roughness-high/front_new_base.png",
-      "sha256": "2afb8ce9748a8c5b7a0bc23f16d3d4b6208c09beec5886e19b8ba855aa17098b"
-    },
-    {
-      "bytes": 577719,
-      "path": "material-roughness-high/side_new_base.png",
-      "sha256": "c4b667adef7e513e07befd64d1b3d3468d1dd2f724eff8ce1742a329fa27888f"
-    },
-    {
-      "bytes": 675592,
-      "path": "material-roughness-low/front_new_base.png",
-      "sha256": "0894d052b99b3198d75f0adcbdf581138bcab473e382409add1238f4b3f09f8c"
-    },
-    {
-      "bytes": 570177,
-      "path": "material-roughness-low/side_new_base.png",
-      "sha256": "ff33f960c4cea49780b343a8114bdf044eb00b9d01d8da4d2fbc815acc25f5ca"
-    },
-    {
-      "bytes": 132580,
-      "path": "metrics.json",
-      "sha256": "5d257ff2606e25c1e16ad4e93da9b46a134ccb763abcaf9605686b0e8dde913f"
-    },
-    {
-      "bytes": 816717,
-      "path": "platinum-blonde/back_new_base.png",
-      "sha256": "3e27a208d6ee75c53057676340dd1f05fef820d32cceedc0957883f1357c94cf"
-    },
-    {
-      "bytes": 674047,
-      "path": "platinum-blonde/back_old_base.png",
-      "sha256": "6f530301fb4f8d4dc0b4ccf2c6bb2bde170763998b31abd5aedc22d64e335dba"
-    },
-    {
-      "bytes": 707115,
-      "path": "platinum-blonde/front_new_base.png",
-      "sha256": "a51b63c5c2be3f23835c1db82131a7f848cf473fddd17bcd2ed71ff91ad9db94"
-    },
-    {
-      "bytes": 665817,
-      "path": "platinum-blonde/front_old_base.png",
-      "sha256": "563bb89f0683634c359580811dfe2ba6ea3d4c652f9ef95d3561090b349fe41c"
-    },
-    {
-      "bytes": 597830,
-      "path": "platinum-blonde/side_new_base.png",
-      "sha256": "e34946dad6b187d7e5df43f5e18f24144adf1d53ec580c55ecc527f013cad2ef"
-    },
-    {
-      "bytes": 525068,
-      "path": "platinum-blonde/side_old_base.png",
-      "sha256": "fc851c853408968661d245aef70176704e2d15da39b019aa229c9ece36f6c976"
-    },
-    {
-      "bytes": 17093,
-      "path": "report.md",
-      "sha256": "9c86ccfa0d95d0c8f7e7698d47abbc891425f22888ee5fe774707de236260e8b"
-    }
+  "status_entries": 206,
+  "status_filter_note": "external anatomy/HDR WIP paths (docs|tools/photoreal-anatomy*, assets/hdr/hotel_room*, assets/hdr/lythwood*, *lythwood*) are filtered from status/diff snapshots; hair, PLAN and other workspace entries are kept",
+  "status_filter_prefixes": [
+   "docs/photoreal-anatomy",
+   "tools/photoreal-anatomy",
+   "assets/hdr/hotel_room",
+   "assets/hdr/lythwood"
   ],
-  "resolution": [
-    1920,
-    1080
-  ],
-  "schema": "voxy.hair.rendering.provenance.v1",
-  "sources": [
-    {
-      "bytes": 16789,
-      "path": "crates/voxy_demos/src/hair_bsdf.wgsl",
-      "sha256": "ffd6825d90151a1e6ac720ca399d3cd697f0ae7bfaf0b1e66379d38e96e2036e"
-    },
-    {
-      "bytes": 26291,
-      "path": "crates/voxy_demos/src/hair_bsdf.rs",
-      "sha256": "b1650eaad097958914038f3e2677fdf65de1ececbf56f51f21586e944699dde3"
-    },
-    {
-      "bytes": 43575,
-      "path": "crates/voxy_demos/src/hair_bsdf_tests.rs",
-      "sha256": "5cd2e27a6f04f8e61b6797f4562a09761bd67be5120b6bcff2b93ba8794a9f62"
-    },
-    {
-      "bytes": 1922,
-      "path": "crates/voxy_demos/src/female_hair_material.wgsl",
-      "sha256": "0a7818dba7487e9ffa921c41dbb4ec71102fe1acb884ee2c33c0adeca3f4dc74"
-    },
-    {
-      "bytes": 1542,
-      "path": "crates/voxy_demos/src/female_hair_material_tangent.wgsl",
-      "sha256": "c84f19a8f2515946755a4c8751f2af0608f127e2a15551c521a6d444c07137b5"
-    },
-    {
-      "bytes": 107072,
-      "path": "crates/voxy_demos/src/female_hair.rs",
-      "sha256": "5c0ef3f0df79eb3a473721c08cb020cbf9619ec0c3d6f2c44ce7029452a5bcc8"
-    },
-    {
-      "bytes": 44542,
-      "path": "crates/voxy_demos/src/hair_generator.rs",
-      "sha256": "728b6fab21824f44142872709f8b31e9a88adda4108ba4b0709b8dbd71b771cc"
-    },
-    {
-      "bytes": 25141,
-      "path": "crates/voxy_demos/src/hair_generator_tied.rs",
-      "sha256": "2c935e916569db71739a99467224542d866d402abfb309a354c41f4c12a17d24"
-    },
-    {
-      "bytes": 51046,
-      "path": "crates/voxy_demos/src/hair_parameters.rs",
-      "sha256": "ff435388a943ae5b2e5bf43d3673c77de6dec752814ba2ea7727cf9e9e74fd7f"
-    },
-    {
-      "bytes": 199806,
-      "path": "crates/voxy_demos/src/female_demo.rs",
-      "sha256": "ca16bbf759db347cdc3e13bd77cd486913becbb88c6ab033e99d05d3a56f96eb"
-    },
-    {
-      "bytes": 7159,
-      "path": "crates/voxy_demos/src/female_demo/hair_controls.rs",
-      "sha256": "0bc373a27c68067776a7b63a674c17db32e9c8edf16ca5fbffe6a00c5de1efe1"
-    },
-    {
-      "bytes": 56699,
-      "path": "crates/voxy_demos/src/female_demo/presentation.rs",
-      "sha256": "37b0db3e366d81207962e9b43b05bac8708bac8683e66a78f161935ae9cf2ef1"
-    },
-    {
-      "bytes": 21376,
-      "path": "crates/voxy_demos/src/female_scene/gpu.rs",
-      "sha256": "9e1223e478e12c651cb0849a582f273160fe86ee0a3039eb38b5c104853559a5"
-    },
-    {
-      "bytes": 14885,
-      "path": "crates/voxy_demos/src/female_scene/frame.rs",
-      "sha256": "b10fc04c9f235842fd936acdcf3a7e5380039919c75612c420cdce2bc9faf036"
-    },
-    {
-      "bytes": 4679,
-      "path": "crates/voxy_demos/src/lib.rs",
-      "sha256": "ecb79d5e1c9ccb5c3e33032f839b32077e6d370e133473327236fb057f069311"
-    },
-    {
-      "bytes": 53396,
-      "path": "crates/voxy_app/examples/hair_bsdf_evidence.rs",
-      "sha256": "7ec5d2169f1e32e67a5707aae540aefdf8b3138a6a3a2435855ae1a598c02a4a"
-    },
-    {
-      "bytes": 14310,
-      "path": "crates/voxy_app/examples/hair_bsdf_evidence/provenance.rs",
-      "sha256": "7cdd710a4c804660f504fc9410ae937319a68ff55498ee66be8401d96c2bbfda"
-    },
-    {
-      "bytes": 2178,
-      "path": "crates/voxy_app/examples/hair_bsdf_evidence/legacy_base.wgsl",
-      "sha256": "a9a2dcadc7fdc1c7aa6b04081165689b578ccb71f1c378c44d129c18c42bf1c6"
-    },
-    {
-      "bytes": 2083,
-      "path": "crates/voxy_app/examples/hair_bsdf_evidence/legacy_tangent.wgsl",
-      "sha256": "a576c1517bf0263f207e0f145784b6792be09d3b49ce0f51a02e47892476afd8"
-    },
-    {
-      "bytes": 17979,
-      "path": "crates/voxy_render/src/fiber_surface.rs",
-      "sha256": "29604e35484b0702e3004fe6c6124096431efc8531cd7ae5565b0c33ed73dd93"
-    },
-    {
-      "bytes": 8582,
-      "path": "assets/characters/hair-controls.json",
-      "sha256": "2fecef327b8d9b5cd05e041e49f7fd8d4ee4786f453857c9c539463c7fc09242"
-    },
-    {
-      "bytes": 135531,
-      "path": "Cargo.lock",
-      "sha256": "cd3d22d7a2d345cbda29e32c39a9a32dab137483d19e77d44a8705290cb7c620"
-    }
-  ]
+  "status_filtered_external": 291,
+  "status_sha256": "40124ea86c84f2b4fb64cad881f554cdd39964931613a9e36998072ce20288b6",
+  "tracked_diff_bytes": 2546385,
+  "tracked_diff_sha256": "bd6cdc90bc97efa3b560377a756e45d3177f739af87fb7e20d3ad0a59748f033"
+ },
+ "inputs": [
+  {
+   "bytes": 1001,
+   "parameters_sha256": "bca9500eeeaa0bcb1090a95a7582380ec5edb509f859c2d83d43a4277738d199",
+   "path": "assets/characters/hair-presets/bob-with-bangs.json",
+   "role": "preset",
+   "sha256": "f643face5cdad0b502e51af4e140f9e26fef10a6f21174e4e0e651d6d30abe19"
+  },
+  {
+   "bytes": 1009,
+   "parameters_sha256": "ca67b968d3ed86d5b668e5ef402cd14343cef098eeef8c66cfc0bb4db607098b",
+   "path": "assets/characters/hair-presets/soft-waves.json",
+   "role": "preset",
+   "sha256": "a77a645673ba878762d35fa54c92f629f1ccfb356249504e059a4b03e08fa357"
+  },
+  {
+   "bytes": 1008,
+   "parameters_sha256": "38eff9c0659eefaaa49035d543267595f5fd028e8302bcd31c5c33b7129a8005",
+   "path": "assets/characters/hair-presets/high-ponytail.json",
+   "role": "preset",
+   "sha256": "9a058b4feff54d7869355fa53d8805eb8aadf0bf669206b7be159fe99d85fcf4"
+  },
+  {
+   "bytes": 1004,
+   "parameters_sha256": "b8a87dd9f8c2ca0333ed616144e9e1f58c5b63ecf23c04f4bb00f7ebe7cdb930",
+   "path": "assets/characters/hair-presets/braid.json",
+   "role": "preset",
+   "sha256": "5ee30f749c33990bd3870fe6ec043781e338fe33563dfc3e393057774199b6ab"
+  },
+  {
+   "bytes": 1006,
+   "parameters_sha256": "b5a486a8666dda21fc6c3f26f8fb78c6df4013bd0ea8da36fad407a504b807e6",
+   "path": "assets/characters/hair-presets/braided-crown.json",
+   "role": "preset",
+   "sha256": "0523cfdfeb2c0a8caf28c33ca4ad990d4a8966178acaba413a51e26d323c6f95"
+  },
+  {
+   "bytes": 1012,
+   "parameters_sha256": "019f5c008e5b9fb7d4b2cd2e057f22a3255c4733212bb7108680cdaa8464e184",
+   "path": "assets/characters/hair-presets/french-braid.json",
+   "role": "preset",
+   "sha256": "e1bdce523303733222f755900d1ed975ee0451c2e40467b07ca9dc961f7d11d1"
+  },
+  {
+   "bytes": 1008,
+   "parameters_sha256": "1172eb1913152a0060af75889acca0e0899e5be049a643745922b2158468bf5d",
+   "path": "assets/characters/hair-presets/dutch-braid.json",
+   "role": "preset",
+   "sha256": "39117d0952af644da0011876560965b22d629813d6613641579e0a8373a79bb1"
+  },
+  {
+   "bytes": 1008,
+   "parameters_sha256": "75747060af41e3b5a58b41e7efb6e32ffc6475c3aa42db163d37009405f542ed",
+   "path": "assets/characters/hair-presets/braided-bun.json",
+   "role": "preset",
+   "sha256": "317797c5bcafcaa516dc3df214838d0128a0cd0221a9d8fa084b3751f73b1f06"
+  },
+  {
+   "bytes": 1010,
+   "parameters_sha256": "145ed819e76a44177de422b5d56379fd7b1d3eb54f9a39ba28fd605dc5b6fec4",
+   "path": "assets/characters/hair-presets/half-up-bun.json",
+   "role": "preset",
+   "sha256": "efa0b4ef61f8aace1c2e5381395d9c5e6aafae79b80be5f42bc231c08d7eca51"
+  },
+  {
+   "bytes": 1008,
+   "parameters_sha256": "65845d1569d5ba710dd5eabd536e987b51e2fb907258d333ceb6e3d91f3a4dd2",
+   "path": "assets/characters/hair-presets/chignon.json",
+   "role": "preset",
+   "sha256": "1ac636ee5fded1f559dbf39fb0b5c581c5a2be57bdb78ae107a30bf133a124a1"
+  },
+  {
+   "bytes": 1011,
+   "parameters_sha256": "76ffa22d28b89c4889e938e878ccc650a37cac9a860a862b506191a27a0f8455",
+   "path": "assets/characters/hair-presets/brown-to-blonde-ombre.json",
+   "role": "preset",
+   "sha256": "f00b7c439fe09bb398fd41759ad385ec48e86969933d28cb31f666e87a79bd56"
+  },
+  {
+   "bytes": 1013,
+   "parameters_sha256": "3371b54dc87dbf24db7553df180eb0da921177a3c2a44473a311851b60dfa2d2",
+   "path": "assets/characters/hair-presets/salt-and-pepper.json",
+   "role": "preset",
+   "sha256": "3194859d85814c492ebb7a99f26ae6e24d7bbaabf0b250abec1d269d67cd3cfe"
+  }
+ ],
+ "msaa": 4,
+ "outputs": [
+  {
+   "bytes": 1182230,
+   "path": "bob-with-bangs/back_new_base.png",
+   "sha256": "0bee7244858314e40faa7c068adbf1eb632cfeb16e005215b86f003e3ba33ac4"
+  },
+  {
+   "bytes": 950786,
+   "path": "bob-with-bangs/front_new_base.png",
+   "sha256": "75cc1be0b913eee161968b213fdecebcc4ff06b69216e98f366108350d1e2e09"
+  },
+  {
+   "bytes": 981975,
+   "path": "bob-with-bangs/front_old_base.png",
+   "sha256": "5f14bd92275935d6c2e7ab1aa227c9f6c8d77f9ccedd164cb062caeccfed34fe"
+  },
+  {
+   "bytes": 1019366,
+   "path": "bob-with-bangs/side_new_base.png",
+   "sha256": "f38e12482fed5acb60b61c6e49b2752e7b92f5b2ba2df158ace1c9592c0281ab"
+  },
+  {
+   "bytes": 1078328,
+   "path": "braid/back_new_base.png",
+   "sha256": "22e6b92c95cd705080a6d2171e27adf7fc2f92fa798fecddd6599f23d5cf755d"
+  },
+  {
+   "bytes": 659754,
+   "path": "braid/front_new_base.png",
+   "sha256": "546c82d727a68a73436f4e743d97fd040114433ec829c6c5e3fa84218a07d100"
+  },
+  {
+   "bytes": 648188,
+   "path": "braid/front_old_base.png",
+   "sha256": "a15e55176abd03460d874913263aeea68523dc9fb21f99dca14aab57a3c05d19"
+  },
+  {
+   "bytes": 796977,
+   "path": "braid/side_new_base.png",
+   "sha256": "d969b7ef54caeefe2e021542d0659c5ab192597426586593e84b6e1188a7faaf"
+  },
+  {
+   "bytes": 1007929,
+   "path": "braided-bun/back_new_base.png",
+   "sha256": "7befb4445dff876ec39a7b55a72f3daa3a848f82b30e535c596c4c54be35fd72"
+  },
+  {
+   "bytes": 799150,
+   "path": "braided-bun/front_new_base.png",
+   "sha256": "5f597cc23846f0f7d59c076f87058c8260cc985ef625879f5586aed73c8c9dec"
+  },
+  {
+   "bytes": 793439,
+   "path": "braided-bun/front_old_base.png",
+   "sha256": "86ffc3a63ee79cb0ce4516dd90d0809ad6eb31087e085329b8e392aa51e8d68f"
+  },
+  {
+   "bytes": 999308,
+   "path": "braided-bun/side_new_base.png",
+   "sha256": "d28f188bb8bf9c2636743ec88976a87d6e3a206b5a04f2114040e36931fc937c"
+  },
+  {
+   "bytes": 928945,
+   "path": "braided-crown/back_new_base.png",
+   "sha256": "eda1daa295478f3fe39d937d922e78953fb83b774caa63162c4a385781659b03"
+  },
+  {
+   "bytes": 1007960,
+   "path": "braided-crown/front_new_base.png",
+   "sha256": "8db1833ee4271e7912ed0df485a6d245c67288e2f5515f764eae631775b58d75"
+  },
+  {
+   "bytes": 998566,
+   "path": "braided-crown/front_old_base.png",
+   "sha256": "eb0221985ce86a5cb5c9a42ee9b0e68cfe17112b5c2b9b5fda822095442649b1"
+  },
+  {
+   "bytes": 1078910,
+   "path": "braided-crown/side_new_base.png",
+   "sha256": "1d8b2e72445f5c9e0c2dfa331fa076237d8120e0f4e1795a164fc7ae0ab5665b"
+  },
+  {
+   "bytes": 1105460,
+   "path": "brown-to-blonde-ombre/front_new_base.png",
+   "sha256": "b56e2784cc636c9263f6e90a1fb4f174eaa8f6fe95a094cbd05d4bc7a976943e"
+  },
+  {
+   "bytes": 989030,
+   "path": "brown-to-blonde-ombre/front_old_base.png",
+   "sha256": "e285c10e53d6c61b057cf2ec62b73fc973fe6934403111db0776e5b0335d0ad8"
+  },
+  {
+   "bytes": 951898,
+   "path": "canonical/back_new_base.png",
+   "sha256": "30b6b00a4f1a7fc7feb138bd752ec0ec12616bffffbfcac6d0245f1a943d01df"
+  },
+  {
+   "bytes": 746685,
+   "path": "canonical/front_new_base.png",
+   "sha256": "fbd95abfe0462021793a1e6c97975d984c6bfe67d5725cb725f9dbef63499cd7"
+  },
+  {
+   "bytes": 723736,
+   "path": "canonical/front_new_tangent.png",
+   "sha256": "bd40827da8b00f7e319248449889cc81425fb6067c7c6f8b504cbdf341a78507"
+  },
+  {
+   "bytes": 685245,
+   "path": "canonical/front_old_base.png",
+   "sha256": "69fb01163cc1cb12ba3adbf20401108678881c84d54a2528bc71c4202d0f1c3a"
+  },
+  {
+   "bytes": 645226,
+   "path": "canonical/front_old_tangent.png",
+   "sha256": "0a21457187b7af32cdaca573116c3559049832759272b079db9c714d6fb7b905"
+  },
+  {
+   "bytes": 637723,
+   "path": "canonical/side_new_base.png",
+   "sha256": "18c22ad4f9584ae613e768ae7320d493c2ba381e11a0f214561fe961ae31c7d6"
+  },
+  {
+   "bytes": 1641822,
+   "path": "chignon/back_new_base.png",
+   "sha256": "c469838b61190fd2561f32d4e4d0b9c62add0a50009cc985868640b6ed0d0513"
+  },
+  {
+   "bytes": 925762,
+   "path": "chignon/front_new_base.png",
+   "sha256": "e7336dcb230bdd09dea1e2256560800df9a1320c8518f05678460ac8a646574d"
+  },
+  {
+   "bytes": 904035,
+   "path": "chignon/front_old_base.png",
+   "sha256": "dbbcf0b902414dbedf1721fdaf8cb020b47c38146dcf099354ee29ee8d905bcf"
+  },
+  {
+   "bytes": 1220097,
+   "path": "chignon/side_new_base.png",
+   "sha256": "c02e1a559f93d5ddd409cf16d258dcdf4fa4a3686a24d36a6521b9a90d29328f"
+  },
+  {
+   "bytes": 1300077,
+   "path": "dutch-braid/back_new_base.png",
+   "sha256": "bc26bbd6241d87b58a40a08a425b5f787d33c3cb72c5cebad20deb9c7e70e436"
+  },
+  {
+   "bytes": 829896,
+   "path": "dutch-braid/front_new_base.png",
+   "sha256": "ac969a8a5e8dd810689e7c3bcdb0d824ca64d22b570c3fec0bc39bd046cc50ad"
+  },
+  {
+   "bytes": 815605,
+   "path": "dutch-braid/front_old_base.png",
+   "sha256": "63b24f888c1991283c0feab09c57a083459043150bdd7f42dc858d0c922b7b70"
+  },
+  {
+   "bytes": 1014717,
+   "path": "dutch-braid/side_new_base.png",
+   "sha256": "9e8b1e414a2a7c0569ed49a1aaee2079e3bcf8a1f65c1dab4efe479a1527b9d4"
+  },
+  {
+   "bytes": 1260253,
+   "path": "french-braid/back_new_base.png",
+   "sha256": "3893d461d82706c81550bf6b9f3bdec7313363115156b4fabab6fcf420d22f71"
+  },
+  {
+   "bytes": 785961,
+   "path": "french-braid/front_new_base.png",
+   "sha256": "85be15acc6267bcf85099f6c44842ebc83271e4ef65f067e824637465853a202"
+  },
+  {
+   "bytes": 779389,
+   "path": "french-braid/front_old_base.png",
+   "sha256": "2efe350addc9f3ba583467f3f79556be3d09769b5a8c8045125ca27a77ca6cb9"
+  },
+  {
+   "bytes": 1010762,
+   "path": "french-braid/side_new_base.png",
+   "sha256": "47beb7e502d11e0f6604188652d3f43444874bb5212bf4b7aac4faec64a847fb"
+  },
+  {
+   "bytes": 1241115,
+   "path": "half-up-bun/front_new_base.png",
+   "sha256": "c9233450b1a1315290c5f353f7c41a06bc311c8c2efabc27a28fdfc3c902b66d"
+  },
+  {
+   "bytes": 1218973,
+   "path": "half-up-bun/front_old_base.png",
+   "sha256": "23b1d4af5166fe003df1b66ac2c60766799ff9fadb4d49ea8631c4399b4692bd"
+  },
+  {
+   "bytes": 634806,
+   "path": "high-ponytail/front_new_base.png",
+   "sha256": "a3f3ec08ab045f785cd95c6d7639b25ee720dbf0815cfe81efcb1cf5a763fafd"
+  },
+  {
+   "bytes": 621001,
+   "path": "high-ponytail/front_old_base.png",
+   "sha256": "7f5cb4afe1b5eafe58c70f8d9433d538893a7c707b373ae647192806a443b5dd"
+  },
+  {
+   "bytes": 750643,
+   "path": "material-ao-off/front_new_base.png",
+   "sha256": "59e9e12dab21d23841d002f535718c6bb88af9862a619bc00a191ca0303fd1e6"
+  },
+  {
+   "bytes": 746685,
+   "path": "material-ao-on/front_new_base.png",
+   "sha256": "fbd95abfe0462021793a1e6c97975d984c6bfe67d5725cb725f9dbef63499cd7"
+  },
+  {
+   "bytes": 785767,
+   "path": "material-cuticle-high/front_new_base.png",
+   "sha256": "e19e4105caada4efb9b428ebca79d2999f7ef631a7efa1607c81eaeede3033e2"
+  },
+  {
+   "bytes": 712667,
+   "path": "material-cuticle-low/front_new_base.png",
+   "sha256": "0951d16f5b5d306b92140eedb4aa65f795884b185824c30e72fc07253b4e6642"
+  },
+  {
+   "bytes": 717401,
+   "path": "material-roughness-high/front_new_base.png",
+   "sha256": "2afb8ce9748a8c5b7a0bc23f16d3d4b6208c09beec5886e19b8ba855aa17098b"
+  },
+  {
+   "bytes": 675592,
+   "path": "material-roughness-low/front_new_base.png",
+   "sha256": "0894d052b99b3198d75f0adcbdf581138bcab473e382409add1238f4b3f09f8c"
+  },
+  {
+   "bytes": 205631,
+   "path": "metrics.json",
+   "sha256": "a84c3c06cda7c6d69b6d7c2d39169a3e6a89991664f754e323be3d1db1e31bfd"
+  },
+  {
+   "bytes": 581262,
+   "path": "prelit/prelit-ao_off.png",
+   "sha256": "6b37ff3aceb4d3b95c71efaaf76e7cc0953948fce899e55eafe01a0d74846a77"
+  },
+  {
+   "bytes": 584690,
+   "path": "prelit/prelit-ao_on.png",
+   "sha256": "2ce713649122675a81017f64051c74540170aade4665498bd7b8ec7babb423b8"
+  },
+  {
+   "bytes": 686084,
+   "path": "prelit/prelit-cuticle_high.png",
+   "sha256": "fc525c0a940bcfd2fe1797fb39e142768e503b14a76761b9e760a0fe91a124cf"
+  },
+  {
+   "bytes": 648853,
+   "path": "prelit/prelit-cuticle_low.png",
+   "sha256": "bab6b4149f59add9bda462799eadb601268adcea5a07983308b6c8abcf365065"
+  },
+  {
+   "bytes": 684456,
+   "path": "prelit/prelit-roughness_high.png",
+   "sha256": "cee1aff7e8f64b900eec2cb0bc12348eedcf2f26f3dbe8a8dce781fb760657da"
+  },
+  {
+   "bytes": 630099,
+   "path": "prelit/prelit-roughness_low.png",
+   "sha256": "0a19e3f315725e6d8d40ad771793aa7ee972c07419bd43162244d5d3bbcbbaee"
+  },
+  {
+   "bytes": 25315,
+   "path": "report.md",
+   "sha256": "c4b8adfc6413a2f0f8026fa897e1fe43919115d8a5f02688ccd59806f4caa423"
+  },
+  {
+   "bytes": 1041038,
+   "path": "salt-and-pepper/front_new_base.png",
+   "sha256": "62be6bad47febaf6e32f200bf093193e720d3374dcb26720c91c283dba56a9b8"
+  },
+  {
+   "bytes": 976095,
+   "path": "salt-and-pepper/front_old_base.png",
+   "sha256": "19baa09b281c8fd94f9fa2c9ea9cf21a90a773defaae0d2ad7cec624b3952a5c"
+  },
+  {
+   "bytes": 1485893,
+   "path": "soft-waves/back_new_base.png",
+   "sha256": "5b7abd640e76a7a95b137e6770afe6f01cad2cfb6d9048daa53d485f179433ce"
+  },
+  {
+   "bytes": 1062710,
+   "path": "soft-waves/front_new_base.png",
+   "sha256": "8808ea7d2a1dba64e09b3f1db3d419af8e4c5923f82ae33bce8cfd01576b9f0e"
+  },
+  {
+   "bytes": 1012589,
+   "path": "soft-waves/front_old_base.png",
+   "sha256": "36d737447225f5115e9b74f8881365e1b06d6f576d40ccc0ab4e1d1c4ccb2df5"
+  },
+  {
+   "bytes": 989935,
+   "path": "soft-waves/side_new_base.png",
+   "sha256": "0d28c4ca76b3628770f2ec8ce192f39cddc5ad1cbf3d310ec3f7cbb9db862ab8"
+  }
+ ],
+ "resolution": [
+  1920,
+  1080
+ ],
+ "schema": "voxy.hair.rendering.provenance.v1",
+ "sources": [
+  {
+   "bytes": 35948,
+   "path": "crates/voxy_demos/src/female_material.wgsl",
+   "sha256": "1b05bb10dadb6750261c17aada3682801c4b1090a48c0ba5d09571ca6f525849"
+  },
+  {
+   "bytes": 8695,
+   "path": "crates/voxy_demos/src/hair_colour.rs",
+   "sha256": "71b685c3dabeaf79fef9ada227aba8453a41428acd8e20833db6cf6ca749a73c"
+  },
+  {
+   "bytes": 1993,
+   "path": "crates/voxy_render/src/fiber_surface.wgsl",
+   "sha256": "cd22ecdbde28c72b009372c0475864606c481a0b91982337feb03836a91838d4"
+  },
+  {
+   "bytes": 679,
+   "path": "crates/voxy_render/src/fiber_surface_transfer.wgsl",
+   "sha256": "7b2b9ce14eeb71128c6928eec7050d166d23005653874cb34ff51868aca44be2"
+  },
+  {
+   "bytes": 16789,
+   "path": "crates/voxy_demos/src/hair_bsdf.wgsl",
+   "sha256": "ffd6825d90151a1e6ac720ca399d3cd697f0ae7bfaf0b1e66379d38e96e2036e"
+  },
+  {
+   "bytes": 27534,
+   "path": "crates/voxy_demos/src/hair_bsdf.rs",
+   "sha256": "144f7ecfcca7e67707b54996bfa77aabf7c97d3230120a3f3c6753ed189e0147"
+  },
+  {
+   "bytes": 46884,
+   "path": "crates/voxy_demos/src/hair_bsdf_tests.rs",
+   "sha256": "b792299882dd851ad2c455f392acfd6fe3a0941f9c8596eeef33dd55b78a3379"
+  },
+  {
+   "bytes": 1922,
+   "path": "crates/voxy_demos/src/female_hair_material.wgsl",
+   "sha256": "0a7818dba7487e9ffa921c41dbb4ec71102fe1acb884ee2c33c0adeca3f4dc74"
+  },
+  {
+   "bytes": 1542,
+   "path": "crates/voxy_demos/src/female_hair_material_tangent.wgsl",
+   "sha256": "c84f19a8f2515946755a4c8751f2af0608f127e2a15551c521a6d444c07137b5"
+  },
+  {
+   "bytes": 109524,
+   "path": "crates/voxy_demos/src/female_hair.rs",
+   "sha256": "af81039d82704f6172ada2478b60df5d1c9a6f123d19db7236c22eaf06a2364e"
+  },
+  {
+   "bytes": 51713,
+   "path": "crates/voxy_demos/src/hair_generator.rs",
+   "sha256": "0265e242923647406ed7106cfb4fdcd029762f4b6ca5d99828ab49b1a0f8b6a8"
+  },
+  {
+   "bytes": 37909,
+   "path": "crates/voxy_demos/src/hair_generator_tied.rs",
+   "sha256": "8d2fbda994ac2b7bd50fd75c75fd0a3b64715e1dbf81e5c40b2b275622252fca"
+  },
+  {
+   "bytes": 46733,
+   "path": "crates/voxy_demos/src/hair_parameters.rs",
+   "sha256": "0c8403a94ae96bd9561e3099a4e2c48aadc5004153489ecb2eea5a389b280a13"
+  },
+  {
+   "bytes": 199806,
+   "path": "crates/voxy_demos/src/female_demo.rs",
+   "sha256": "ca16bbf759db347cdc3e13bd77cd486913becbb88c6ab033e99d05d3a56f96eb"
+  },
+  {
+   "bytes": 7159,
+   "path": "crates/voxy_demos/src/female_demo/hair_controls.rs",
+   "sha256": "0bc373a27c68067776a7b63a674c17db32e9c8edf16ca5fbffe6a00c5de1efe1"
+  },
+  {
+   "bytes": 56699,
+   "path": "crates/voxy_demos/src/female_demo/presentation.rs",
+   "sha256": "37b0db3e366d81207962e9b43b05bac8708bac8683e66a78f161935ae9cf2ef1"
+  },
+  {
+   "bytes": 23211,
+   "path": "crates/voxy_demos/src/female_scene/gpu.rs",
+   "sha256": "94cbd4f95c14d25b6ad3962a5954aad8d0ba76c700547f158d526b4533f7508c"
+  },
+  {
+   "bytes": 15390,
+   "path": "crates/voxy_demos/src/female_scene/frame.rs",
+   "sha256": "ce9d290d8b214ecedc81a399cb2b58c15340744c86a6d968bd79a4e07288f728"
+  },
+  {
+   "bytes": 4739,
+   "path": "crates/voxy_demos/src/lib.rs",
+   "sha256": "f273cf52aa28f2f1b7c2c1afb6d21265a425393e4956fe7c4842bdd4f5d18aa4"
+  },
+  {
+   "bytes": 64668,
+   "path": "crates/voxy_app/examples/hair_bsdf_evidence.rs",
+   "sha256": "21aa0482fe1d7a98e7012a71836bdf9c0c911c89811a17d02f446a1fb5326e41"
+  },
+  {
+   "bytes": 14511,
+   "path": "crates/voxy_app/examples/hair_bsdf_evidence/provenance.rs",
+   "sha256": "640b9cfc40063eaacfa41f3cfd39f2d0b202b7c1be0d064c2b0b24f5dfe03fd4"
+  },
+  {
+   "bytes": 2178,
+   "path": "crates/voxy_app/examples/hair_bsdf_evidence/legacy_base.wgsl",
+   "sha256": "a9a2dcadc7fdc1c7aa6b04081165689b578ccb71f1c378c44d129c18c42bf1c6"
+  },
+  {
+   "bytes": 2083,
+   "path": "crates/voxy_app/examples/hair_bsdf_evidence/legacy_tangent.wgsl",
+   "sha256": "a576c1517bf0263f207e0f145784b6792be09d3b49ce0f51a02e47892476afd8"
+  },
+  {
+   "bytes": 21713,
+   "path": "crates/voxy_render/src/fiber_surface.rs",
+   "sha256": "31ec7e2fb7a951a37ca4f19240990239a9f89ab823c48eca8884a755f2069173"
+  },
+  {
+   "bytes": 9478,
+   "path": "assets/characters/hair-controls.json",
+   "sha256": "3a5b470e683f78264ce7c6973a5bcd7d384dbc5738d67c8de4c0f8530ef0fc5a"
+  },
+  {
+   "bytes": 135531,
+   "path": "Cargo.lock",
+   "sha256": "cd3d22d7a2d345cbda29e32c39a9a32dab137483d19e77d44a8705290cb7c620"
+  }
+ ],
+ "trim_note": "Saved-image subset trimmed per lead round-30 request: side_old_base/back_old_base images were not retained; metrics cover every view/config/state and were computed before saving. Manifest lists retained outputs only (58 PNGs + metrics.json + report.md)."
 }

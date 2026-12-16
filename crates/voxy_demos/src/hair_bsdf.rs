@@ -675,6 +675,35 @@ pub fn hair_material_tangent_shader(
     hair_material_tangent_shader_with_params(&HairMaterial::from_surface_material(material))
 }
 
+// --- Prelit host material (task-188) ---------------------------------------
+
+fn prelit_template() -> &'static str {
+    include_str!("female_material.wgsl")
+}
+
+/// `female_material.wgsl` (prelit body+hair material) with the hair material
+/// constants injected into its marked `MATERIAL CONSTANTS` block. The default
+/// [`HairMaterial`] returns the template verbatim, so default prelit output is
+/// byte-identical to the pre-task-188 shader. Non-default roughness/cuticle
+/// drive the cheap analytic prelit sheen/cuticle response in the
+/// `uv.x == -7` branch; `ao_strength` scales the opaque AO darkening.
+#[must_use]
+pub fn female_prelit_shader_with_params(material: &HairMaterial) -> String {
+    if *material == HairMaterial::default() {
+        prelit_template().to_owned()
+    } else {
+        patch_material_constants(prelit_template(), material)
+    }
+}
+
+/// Prelit material for a `HairSurfaceMaterial` (used by prelit hosts:
+/// `hair_constructor`/`FemaleScene::animation`, default `female_render` and
+/// `female_render --film`).
+#[must_use]
+pub fn female_prelit_shader(material: &crate::hair_parameters::HairSurfaceMaterial) -> String {
+    female_prelit_shader_with_params(&HairMaterial::from_surface_material(material))
+}
+
 #[cfg(test)]
 #[path = "hair_bsdf_tests.rs"]
 mod tests;

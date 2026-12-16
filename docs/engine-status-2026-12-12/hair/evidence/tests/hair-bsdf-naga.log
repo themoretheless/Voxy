@@ -1,14 +1,21 @@
 # command: cargo test --locked -p voxy_render --test hair_bsdf_shader
 # cwd: /Users/themoretheless/Documents/Sources/voxy
-# utc: 2026-12-16T19:41:56Z
-# git head: bb5d37e871193f2dc479a728138deba2c4b2bd71 (dirty=349)
+# utc: 2026-12-16T22:51:54Z
+# git head: 57d62bcd3954a2a564ddcefada9901a5e1a1c030 (dirty=493)
 
+    Blocking waiting for file lock on build directory
+   Compiling wgpu-hal v30.0.1 (/Users/themoretheless/Documents/Sources/voxy/vendor/wgpu-hal)
+   Compiling wgpu v30.0.1 (/Users/themoretheless/Documents/Sources/voxy/vendor/wgpu)
+   Compiling wgpu-core-deps-apple v30.0.1
+   Compiling wgpu-core v30.0.1
+   Compiling voxy_water v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_water)
+   Compiling voxy_gpu_core v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_gpu_core)
    Compiling voxy_render v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_render)
-    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.73s
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 1m 04s
      Running tests/hair_bsdf_shader.rs (target/debug/deps/hair_bsdf_shader-445b3007a6ca30d5)
 
 running 1 test
 test hair_bsdf_and_both_materials_parse_and_validate ... ok
 
-test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
 

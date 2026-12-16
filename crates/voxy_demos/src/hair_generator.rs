@@ -57,6 +57,9 @@ pub(crate) struct GeneratedGuides {
     pub(crate) roots: Vec<Vec3>,
     pub(crate) root_bindings: Vec<(usize, Vec3)>,
     pub(crate) rods: Vec<HairRod>,
+    /// Per-guide flag: `true` for authored wrap/tie-band coils (darker fibre
+    /// colour through `wrap_band_darkness`).
+    pub(crate) wrap_guides: Vec<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -170,7 +173,7 @@ fn recipe(style: Hairstyle) -> Recipe {
             ..BASE_RECIPE
         },
         Hairstyle::HighPonytail => Recipe {
-            lift: 0.05,
+            lift: 0.18,
             tie_height_bias: 0.20,
             hold_bonus: 0.20,
             ..BASE_RECIPE
@@ -222,6 +225,36 @@ fn recipe(style: Hairstyle) -> Recipe {
             hold_bonus: 0.50,
             ..BASE_RECIPE
         },
+        Hairstyle::FrenchBraid => Recipe {
+            lift: 0.05,
+            tie_height_bias: 0.10,
+            hold_bonus: 0.35,
+            ..BASE_RECIPE
+        },
+        Hairstyle::DutchBraid => Recipe {
+            lift: 0.07,
+            tie_height_bias: 0.03,
+            hold_bonus: 0.35,
+            ..BASE_RECIPE
+        },
+        Hairstyle::BraidedBun => Recipe {
+            lift: 0.10,
+            tie_height_bias: -0.05,
+            hold_bonus: 0.50,
+            ..BASE_RECIPE
+        },
+        Hairstyle::HalfUpBun => Recipe {
+            lift: 0.10,
+            tie_height_bias: 0.15,
+            hold_bonus: 0.45,
+            ..BASE_RECIPE
+        },
+        Hairstyle::Chignon => Recipe {
+            lift: 0.08,
+            tie_height_bias: -0.58,
+            hold_bonus: 0.45,
+            ..BASE_RECIPE
+        },
     }
 }
 
@@ -236,6 +269,10 @@ pub(crate) fn style_max_length(style: Hairstyle) -> f32 {
         Hairstyle::Curly => 0.48,
         Hairstyle::BraidedCrown => 0.46,
         Hairstyle::SpaceBuns => 0.46,
+        Hairstyle::FrenchBraid | Hairstyle::DutchBraid => 0.46,
+        Hairstyle::BraidedBun => 0.48,
+        Hairstyle::HalfUpBun => 0.52,
+        Hairstyle::Chignon => 0.50,
         _ => 0.85,
     }
 }
@@ -249,6 +286,10 @@ pub(crate) fn style_min_length(style: Hairstyle) -> f32 {
         Hairstyle::Curly => 0.14,
         Hairstyle::Lob => 0.20,
         Hairstyle::SpaceBuns => 0.10,
+        Hairstyle::FrenchBraid | Hairstyle::DutchBraid => 0.12,
+        Hairstyle::BraidedBun => 0.12,
+        Hairstyle::HalfUpBun => 0.12,
+        Hairstyle::Chignon => 0.10,
         _ => 0.06,
     }
 }
@@ -342,6 +383,9 @@ fn effective_tie_height(parameters: &HairParameters, recipe: &Recipe) -> f32 {
     let bias = match parameters.resolved_tie() {
         TieStyle::HighPonytail => 0.20,
         TieStyle::LowPonytail | TieStyle::LowBun => -0.63,
+        TieStyle::Chignon => -0.58,
+        TieStyle::HalfUpBun => 0.15,
+        TieStyle::BraidedBun => -0.05,
         _ => recipe.tie_height_bias,
     };
     (parameters.tie_height + bias).clamp(0.0, 1.0)
@@ -425,6 +469,8 @@ struct GuideInput {
     fringe: bool,
     tie_height: f32,
     wrap: Option<WrapInput>,
+    /// Short fine hairline baby-hair guide.
+    baby: bool,
 }
 
 /// Authored dense curve plus optional texture start and hanging drape direction.
@@ -451,6 +497,9 @@ impl CurveOutput {
 }
 
 fn build_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput) -> CurveOutput {
+    if input.baby {
+        return baby_curve(parameters, input);
+    }
     if let Some(wrap) = input.wrap {
         return tied::wrap_curve(parameters, recipe, input, wrap);
     }
@@ -481,7 +530,52 @@ fn build_curve(parameters: &HairParameters, recipe: &Recipe, input: &GuideInput)
         TieStyle::FishtailBraid => tied::fishtail_curve(parameters, recipe, input),
         TieStyle::SpaceBuns => tied::space_buns_curve(parameters, recipe, input),
         TieStyle::BraidedCrown => tied::crown_curve(parameters, recipe, input),
+        TieStyle::FrenchBraid => tied::french_braid_curve(parameters, recipe, input, false),
+        TieStyle::DutchBraid => tied::french_braid_curve(parameters, recipe, input, true),
+        TieStyle::BraidedBun => tied::braided_bun_curve(parameters, recipe, input),
+        TieStyle::Chignon => tied::chignon_curve(parameters, recipe, input),
+        TieStyle::HalfUpBun => {
+            if input.polar < 0.95 {
+                tied::half_up_bun_curve(parameters, recipe, input)
+            } else if input.fringe {
+                fringe_curve(parameters, recipe, input)
+            } else {
+                free_curve(parameters, recipe, input)
+            }
+        }
         TieStyle::Auto => free_curve(parameters, recipe, input),
+    }
+}
+
+/// Short, fine hairline baby-hair guide: leaves the follicle along the scalp
+/// surface, droops with gravity and sweeps slightly along the hairline. Bounded
+/// to `baby_hair_length_m`; the fitter keeps it outside the body collider.
+fn baby_curve(parameters: &HairParameters, input: &GuideInput) -> CurveOutput {
+    let length = parameters.baby_hair_length_m.clamp(0.008, 0.050);
+    let outward = direction(input.polar, input.azim);
+    // Tangent around the head at the root (increasing azimuth).
+    let tangent = Vec3::new(-input.azim.sin(), 0.0, input.azim.cos());
+    let side = if input.root.x >= 0.0 { 1.0 } else { -1.0 };
+    let phase = hash_stream(input.seed, 0xBA, 0) * TAU;
+    let droop = 0.62 + 0.30 * hash_stream(input.seed, 0xBB, 0);
+    let sweep = 0.30 + 0.35 * hash_stream(input.seed, 0xBC, 0);
+    let curl = 0.0020 + 0.0025 * hash_stream(input.seed, 0xBD, 0);
+    let mut points = Vec::with_capacity(CURVE_SAMPLES + 1);
+    for i in 0..=CURVE_SAMPLES {
+        let u = i as f32 / CURVE_SAMPLES as f32;
+        let d = u * length;
+        let wobble = (u * 7.0 + phase).sin() * curl * u;
+        let offset = outward * (0.0035 + 0.0030 * u)
+            + Vec3::new(0.0, -droop * d, 0.0)
+            + tangent * (side * sweep * d)
+            + Vec3::new(wobble * phase.cos(), 0.0, wobble * phase.sin());
+        points.push(input.root + offset);
+    }
+    CurveOutput {
+        points,
+        texture_start: None,
+        drape: None,
+        resample_target: None,
     }
 }
 
@@ -787,6 +881,68 @@ fn sample_follicles(
         .collect())
 }
 
+/// Deterministic hairline baby-hair follicles: short fine guides rooted in a
+/// narrow band at the front hairline, temples and nape. Does not replace any
+/// regular scalp follicle.
+fn sample_baby_follicles(
+    body: &[SceneVertex],
+    indices: &[u32],
+    parameters: &HairParameters,
+    count: usize,
+) -> Result<Vec<Follicle>, &'static str> {
+    if count == 0 {
+        return Ok(Vec::new());
+    }
+    let mut normals = vec![Vec3::ZERO; body.len()];
+    for triangle in indices.chunks_exact(3) {
+        let [a, b, c] = [
+            triangle[0] as usize,
+            triangle[1] as usize,
+            triangle[2] as usize,
+        ];
+        if a >= body.len() || b >= body.len() || c >= body.len() {
+            return Err("scalp index outside body mesh");
+        }
+        let normal = (Vec3::from_array(body[b].position) - Vec3::from_array(body[a].position))
+            .cross(Vec3::from_array(body[c].position) - Vec3::from_array(body[a].position));
+        for i in [a, b, c] {
+            normals[i] += normal;
+        }
+    }
+    let front_y = 0.775 + 0.04 * (parameters.hairline_height - 0.5);
+    let temple_x = 0.075 + 0.06 * (parameters.temple_recession - 0.5);
+    let cell_size = 0.0075;
+    let mut cells: BTreeMap<[i32; 3], (Vec3, usize)> = BTreeMap::new();
+    for (i, vertex) in body.iter().enumerate() {
+        let p = Vec3::from_array(vertex.position);
+        let normal = normals[i].normalize_or_zero();
+        let outward = normal.dot((p - SCALP_NORMAL_CENTER).normalize_or_zero()) > 0.5;
+        if !outward || p.y < SCALP_Y_MIN - 0.02 {
+            continue;
+        }
+        // Narrow hairline band: front edge, temples and nape.
+        let front_band = p.z > 0.03 && p.y < front_y + 0.055;
+        let temple_band = p.x.abs() > temple_x - 0.015 && p.z > -0.03;
+        let nape_band = p.y < 0.86 && p.z < 0.0;
+        if !(front_band || temple_band || nape_band) {
+            continue;
+        }
+        let cell = p.to_array().map(|x| (x / cell_size).floor() as i32);
+        cells.entry(cell).or_insert((p + normal * 0.0015, i));
+    }
+    let mut selected: Vec<(u32, [i32; 3], Vec3, usize)> = cells
+        .into_iter()
+        .map(|(cell, (root, vertex))| (hash_cell(cell) ^ 0xBAB1_3A11, cell, root, vertex))
+        .collect();
+    selected.sort_by_key(|entry| (entry.0, entry.1));
+    selected.truncate(count);
+    selected.sort_by_key(|entry| entry.1);
+    Ok(selected
+        .into_iter()
+        .map(|(_, cell, root, vertex)| Follicle { cell, root, vertex })
+        .collect())
+}
+
 /// Pushes a point out of the collider along a chosen horizontal drape direction.
 /// Used for hanging hair so it lies on the front or back body silhouette instead
 /// of being pulled into gaps between arm and torso by a nearest-normal push.
@@ -826,7 +982,16 @@ pub(crate) fn generate_guides(
     if parameters.geometry_is_default() {
         return Err("default hair parameters must use the canonical groom path");
     }
-    let follicles = sample_follicles(body, indices, parameters)?;
+    let normal_follicles = sample_follicles(body, indices, parameters)?;
+    let normal_count = normal_follicles.len();
+    let mut follicles = normal_follicles;
+    let baby_target = (parameters.baby_hair_strength.clamp(0.0, 1.0) * 48.0).round() as usize;
+    let baby_count =
+        baby_target.min(crate::hair_parameters::MAX_GUIDE_COUNT.saturating_sub(normal_count));
+    if baby_count > 0 {
+        let mut babies = sample_baby_follicles(body, indices, parameters, baby_count)?;
+        follicles.append(&mut babies);
+    }
     let style_recipe = recipe(parameters.style);
     let tie_height = effective_tie_height(parameters, &style_recipe);
     let body_default = body_parameters == BodyParameters::default();
@@ -845,8 +1010,14 @@ pub(crate) fn generate_guides(
     let mut rods = Vec::with_capacity(follicles.len());
     let mut roots = Vec::with_capacity(follicles.len());
     let mut root_bindings = Vec::with_capacity(follicles.len());
+    let mut wrap_guides = Vec::with_capacity(follicles.len());
     let guide_count = follicles.len();
-    let wrap_plans = tied::plan_wraps(parameters, &style_recipe, tie_height, &follicles);
+    let wrap_plans = tied::plan_wraps(
+        parameters,
+        &style_recipe,
+        tie_height,
+        &follicles[..normal_count],
+    );
     for (index, follicle) in follicles.iter().enumerate() {
         let local = (follicle.root - HEAD_CENTER) / HEAD_RADII;
         let local_len = local.length().max(1e-6);
@@ -856,15 +1027,19 @@ pub(crate) fn generate_guides(
         } else {
             local.z.atan2(local.x)
         };
+        let is_baby = index >= normal_count;
         let vary = hash_stream(follicle.cell_seed(), 0x51ED, 0) * 2.0 - 1.0;
         let length = target_length(parameters, &style_recipe, vary);
-        let wrap = wrap_plans[index];
+        let wrap = if is_baby { None } else { wrap_plans[index] };
         let is_fringe = wrap.is_none()
+            && !is_baby
             && fringe_allowed
             && parameters.fringe_length_m > 0.0
             && follicle.root.z > 0.03
             && follicle.root.x.abs() < parameters.fringe_width_m;
-        let guide_len = if is_fringe {
+        let guide_len = if is_baby {
+            parameters.baby_hair_length_m.clamp(0.008, 0.050)
+        } else if is_fringe {
             // Lower hairline roots have less forehead to cross: scale the
             // requested fringe length by root height so bangs stop above the
             // eyes instead of covering them.
@@ -886,6 +1061,7 @@ pub(crate) fn generate_guides(
             fringe: is_fringe,
             tie_height,
             wrap,
+            baby: is_baby,
         };
         let curve = build_curve(parameters, &style_recipe, &input);
         let target_len = curve.resample_target.unwrap_or(guide_len);
@@ -1034,11 +1210,13 @@ pub(crate) fn generate_guides(
             Vec3::from_array(morph(follicle.root.to_array().map(f64::from)).map(|x| x as f32));
         roots.push(mapped_root);
         root_bindings.push((follicle.vertex, mapped_root - mapped_source));
+        wrap_guides.push(wrap.is_some());
     }
     Ok(GeneratedGuides {
         roots,
         root_bindings,
         rods,
+        wrap_guides,
     })
 }
 

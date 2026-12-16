@@ -379,19 +379,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         Vec::new()
     };
-    let shader = if arguments.iter().any(|a| a == "--normals") {
-        female_eyes::MATERIAL_SHADER.replace(
-            "normal=select(-normal,normal,dot(normal,view)>=0.0);",
-            "normal=select(-normal,normal,dot(normal,view)>=0.0); if all(in.uv==vec2<f32>(0.0)) { return vec4<f32>(normal*0.5+vec3<f32>(0.5),1.0); }",
-        )
-    } else {
-        female_eyes::MATERIAL_SHADER.to_owned()
-    };
-    pollster::block_on(renderer.reload_shader(&device, &shader))?;
-    let mesh = model.mesh()?;
-    // Hair material constants (roughness/cuticle) are composed into the shared
-    // BSDF; the active preset was applied above before geometry upload.
-    let hair_material_shader = voxy_demos::hair_material_shader(&model.hair_surface_material());
     // Match the interactive full-model renderer: hair shares the same vertex
     // streams but uses a separate opaque anisotropic material and index partition.
     let dedicated_hair = secondary_motion && !arguments.iter().any(|a| a == "--film");
@@ -404,6 +391,28 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .into(),
         );
     }
+    // Prelit hosts (default and `--film`) draw the combined mesh through
+    // `female_material.wgsl`; compose the prelit hair material response so
+    // roughness/cuticle/AO affect the preview. Dedicated/composed paths use
+    // the full hair BSDF for the hair partition and the default body shader.
+    let base_shader = if dedicated_hair || gpu_hair_render {
+        female_eyes::MATERIAL_SHADER.to_owned()
+    } else {
+        voxy_demos::female_prelit_shader(&model.hair_surface_material())
+    };
+    let shader = if arguments.iter().any(|a| a == "--normals") {
+        base_shader.replace(
+            "normal=select(-normal,normal,dot(normal,view)>=0.0);",
+            "normal=select(-normal,normal,dot(normal,view)>=0.0); if all(in.uv==vec2<f32>(0.0)) { return vec4<f32>(normal*0.5+vec3<f32>(0.5),1.0); }",
+        )
+    } else {
+        base_shader
+    };
+    pollster::block_on(renderer.reload_shader(&device, &shader))?;
+    let mesh = model.mesh()?;
+    // Hair material constants (roughness/cuticle) are composed into the shared
+    // BSDF; the active preset was applied above before geometry upload.
+    let hair_material_shader = voxy_demos::hair_material_shader(&model.hair_surface_material());
     let (mut geometry, mut hair_geometry) = if gpu_hair_render {
         let (_, hair) = full_model_worker::partition_hair(&mesh)?;
         let mut initial = mesh.clone();
@@ -984,9 +993,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         if let Some((input, job, transfer)) = &mut resident_hair {
             let frames = model.gpu_hair_surface_frames();
+            // Frame data starts after the FiberSurfaceInput header, which is
+            // versioned (task-187 added the exposure pointer word). Derive the
+            // byte offset from the slice instead of hardcoding it.
+            let input_base = input.bytes().as_ptr() as usize;
             let bytes = input.replace_frames(&frames)?;
+            let frames_offset = (bytes.as_ptr() as usize - input_base) as u64;
             let uploaded = bytes.len();
-            queue.write_buffer(job.buffer(), 32, bytes);
+            queue.write_buffer(job.buffer(), frames_offset, bytes);
             job.encode_step(&mut encoder, [input.vertex_count().div_ceil(64), 1, 1])?;
             transfer.encode(&mut encoder);
             println!(

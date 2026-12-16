@@ -25,6 +25,29 @@ struct VertexOutput {
     out.to_camera = transform.camera.xyz-position;
     return out;
 }
+
+// >>> MATERIAL CONSTANTS (injected by the Rust prelit composer; keep names stable)
+const HAIR_CUTICLE_TILT: f32 = -0.052; // rad; cuticle strength/tilt
+const HAIR_LONG_ROUGHNESS: f32 = 0.105; // rad; gloss exponent + sheen breadth
+const HAIR_AZ_ROUGHNESS: f32 = 0.20;
+const HAIR_ASPECT_RATIO: f32 = 0.84;
+const HAIR_CUTICLE_PATH_MM: f32 = 0.012; // cuticle absorption path (mm)
+const HAIR_GLINT_STRENGTH: f32 = 1.0;
+const HAIR_AO_STRENGTH: f32 = 1.0; // 0 ignores vertex color.a exposure/AO
+const HAIR_R_GAIN: f32 = 2.2;
+const HAIR_TT_GAIN: f32 = 1.35;
+const HAIR_TRT_GAIN: f32 = 5.5;
+const HAIR_DIFFUSE_GAIN: f32 = 0.28;
+const HAIR_AMBIENT_GAIN: f32 = 0.70;
+const HAIR_MS_GAIN: f32 = 0.50;
+const HAIR_KEY_RADIANCE: vec3<f32> = vec3<f32>(2.50, 2.38, 2.22);
+const HAIR_DUAL_FORWARD: f32 = 0.82;
+const HAIR_DUAL_DENSITY: f32 = 0.75;
+const HAIR_DUAL_DEPTH: f32 = 6.0;
+const HAIR_SHOULDER_START: f32 = 0.42;
+const HAIR_SHOULDER_RANGE: f32 = 0.38;
+// <<< MATERIAL CONSTANTS
+
 fn ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, rough: f32) -> f32 {
     return ggx_f0(n,v,l,rough,0.028);
 }
@@ -193,13 +216,71 @@ fn filtered_microheight(uv:vec2<f32>,dx:vec2<f32>,dy:vec2<f32>)->f32 {
     // Opaque prelit fibres have their own material. They must not run skin
     // pore/pigment integration or be mistaken for a liquid film.
     // The opaque pipeline uses alpha blending, so vertex AO (color.a) must be
-    // applied as an opaque darkening factor rather than returned as alpha:
-    // the prelit path has no BSDF, so AO is approximated by a 0.35..1.0 curve
-    // (roots/inner layers darker, flyaways/outer layers unchanged) and alpha is
-    // fixed at 1.0. Roughness/cuticle (BSDF constants) do not apply here.
+    // applied as an opaque darkening factor rather than returned as alpha
+    // (alpha is fixed at 1.0). Task-188 adds a cheap analytic prelit hair
+    // response: AO darkening (HAIR_AO_STRENGTH) + normal-based anisotropic
+    // sheen/gloss driven by roughness/cuticle, with a cuticle colour shift.
+    // Default material constants (r=0.35, c=0.5, ao=1) take the early return
+    // and reproduce the pre-task-188 expression byte-for-byte. This is still
+    // not the full fibre BSDF (no R/TRT lobes, dual scattering, glint or
+    // cuticle absorption; those remain in the composed hair material).
     if in.uv.x == -7.0 {
-        let prelit_ao = mix(0.35, 1.0, clamp(in.color.a, 0.0, 1.0));
-        return vec4<f32>(texel.rgb * in.color.rgb * prelit_ao, 1.0);
+        let prelit_ao_raw = clamp(in.color.a, 0.0, 1.0);
+        var prelit_ao = mix(0.35, 1.0, prelit_ao_raw);
+        if HAIR_AO_STRENGTH < 1.0 {
+            // AO strength scales the occlusion opacity: 0 ignores vertex AO.
+            let ao_effective = clamp(1.0 - clamp(HAIR_AO_STRENGTH, 0.0, 1.0) * (1.0 - prelit_ao_raw), 0.0, 1.0);
+            prelit_ao = mix(0.35, 1.0, ao_effective);
+        }
+        let base_hair = texel.rgb * in.color.rgb;
+        // Normalised deviations from the round-29 default material.
+        let r_norm = HAIR_LONG_ROUGHNESS / 0.105;
+        let c_norm = HAIR_CUTICLE_TILT / -0.052;
+        let r_shift = r_norm - 1.0;
+        let c_shift = c_norm - 1.0;
+        let sheen_weight = clamp(abs(r_shift) * 0.85 + abs(c_shift) * 1.15, 0.0, 1.0);
+        if sheen_weight <= 0.0 {
+            return vec4<f32>(base_hair * prelit_ao, 1.0);
+        }
+        // Cuticle strength shifts the base fibre colour slightly (stronger
+        // cuticle -> warmer/golden, weaker -> cooler/neutral).
+        let cuticle_warm = clamp(c_shift, 0.0, 0.5) * 2.0;
+        let cuticle_cool = clamp(-c_shift, 0.0, 0.5) * 2.0;
+        let cuticle_tint = mix(vec3<f32>(1.0), vec3<f32>(1.08, 0.96, 0.86), cuticle_warm)
+            * mix(vec3<f32>(1.0), vec3<f32>(0.92, 1.0, 1.10), cuticle_cool);
+        let base = base_hair * cuticle_tint;
+        // Normal-based anisotropic sheen: the cylindrical section normal picks a
+        // longitudinal highlight band; roughness sets the gloss exponent and
+        // sheen breadth, cuticle tilt shifts the key light and section normal.
+        let n_len2 = dot(in.smooth_normal, in.smooth_normal);
+        let n_hair = select(vec3<f32>(0.0, 0.0, 1.0), in.smooth_normal * inverseSqrt(max(n_len2, 0.00000001)), n_len2 > 0.00000001);
+        let v_hair = normalize(in.to_camera);
+        let key_dir = normalize(vec3<f32>(-0.4, 0.70 + 0.55 * c_shift, 0.60));
+        let n_tilt = normalize(n_hair + vec3<f32>(0.0, 0.42 * c_shift, 0.0));
+        let h_hair = normalize(key_dir + v_hair);
+        let gloss = pow(max(dot(n_tilt, h_hair), 0.0), clamp(22.0 * pow(r_norm, -1.35), 4.0, 90.0));
+        let arc_mod = 0.86 + 0.14 * cos(clamp(in.uv.y, 0.0, 1.0) * 12.5664 + dot(in.color.rgb, vec3<f32>(31.0, 47.0, 59.0)));
+        // Roughness gain: smoother fibres get a tighter, slightly stronger
+        // gloss; rougher fibres spread a broad sheen and are attenuated so the
+        // prelit preview does not wash out (no high-roughness exposure boost).
+        var rough_gain = 1.0;
+        if r_shift > 0.0 {
+            rough_gain = mix(1.0, 0.22, clamp(r_shift, 0.0, 1.0));
+        } else if r_shift < 0.0 {
+            rough_gain = mix(1.0, 1.40, clamp(-r_shift / 0.7, 0.0, 1.0));
+        }
+        var cuticle_gain = 1.0;
+        if c_shift > 0.0 {
+            cuticle_gain = mix(1.0, 0.95, clamp(c_shift / 0.5, 0.0, 1.0));
+        } else if c_shift < 0.0 {
+            cuticle_gain = mix(1.0, 0.62, clamp(-c_shift / 0.5, 0.0, 1.0));
+        }
+        let sheen_gain = 0.42 * sheen_weight * rough_gain * cuticle_gain * arc_mod;
+        let sheen_tint = mix(vec3<f32>(1.0), vec3<f32>(1.06, 0.95, 0.82), cuticle_warm)
+            * mix(vec3<f32>(1.0), vec3<f32>(0.93, 0.99, 1.07), cuticle_cool);
+        let ao_sheen = 0.25 + 0.75 * prelit_ao;
+        let color = base * prelit_ao + sheen_tint * vec3<f32>(gloss * sheen_gain * ao_sheen);
+        return vec4<f32>(min(color, vec3<f32>(0.94)), 1.0);
     }
     let texel_step=max(vec2<f32>(1.0/4096.0,1.0/2048.0),(abs(uv_dx)+abs(uv_dy))*0.5);
     let height_xp=filtered_microheight(material_uv+vec2<f32>(texel_step.x,0.0),uv_dx,uv_dy);

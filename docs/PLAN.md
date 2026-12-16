@@ -318,93 +318,99 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
 
 Цель: параметрическая генерация фотореалистичных волос и причесок для анатомического
 персонажа — от валидируемых параметров и пресетов до физически мотивированного
-рендера, конструктора и доказательной галереи. Раунды 28–29 (2026-12-16):
+рендера, конструктора и доказательной галереи. Раунды 28–30 (2026-12-16/17):
 
-- **Параметры и пресеты.** `HairParameters` (раунд 29: 38 контролов: 35 числовых +
-  3 enum: 23 стиля, пробор, 13 tie-опций; 7 групп, включая «Свет и цвет»),
+- **Параметры и пресеты.** `HairParameters`: к раунду 30 — **41 контрол** (38 числовых
+  + 3 enum: 28 стилей, 4 пробора, 18 tie-опций; 7 групп, включая «Свет и цвет»),
   `schema()`/`from_json`/`to_json`/`patched`/`validate`; строгий отказ на неизвестные
   ключи/диапазоны/non-finite; дефолт воспроизводит канонический groom (469/462
   направляющих, 20 сегментов, 60 follower'ов) бит-в-бит и исторические RGB.
-  **30 пресетов** в `assets/characters/hair-presets/`: 18 геометрических стилей
+  **38 пресетов** в `assets/characters/hair-presets/`: 21 геометрический стиль
   (sleek-long, soft-waves, beach-waves, bob, lob, pixie, curly, coily-afro,
   side-swept-bangs, high-ponytail, low-bun, half-up, twin-tails, braid,
   braided-crown, fishtail-braid, space-buns, curly-fringe, wavy-bob, afro-puff,
-  long-curtain-bangs — 23 стиля/13 tie-опций в схеме) + пигментные/цветовые
-  варианты (platinum-blonde, copper-red, jet-black, silver-gray,
-  brown-to-blonde-ombre, sun-kissed-balayage, auburn-highlights, platinum-roots,
-  salt-and-pepper); схема `assets/characters/hair-controls.json`.
+  long-curtain-bangs, french-braid, dutch-braid, braided-bun, half-up-bun, chignon,
+  long-layers, curly-pixie, bob-with-bangs — 28 стилей/18 tie-опций в схеме) +
+  пигментные/цветовые варианты (platinum-blonde, copper-red, jet-black,
+  silver-gray, brown-to-blonde-ombre, sun-kissed-balayage, auburn-highlights,
+  platinum-roots, salt-and-pepper); схема `assets/characters/hair-controls.json`.
 - **Генератор.** Детерминированный отбор фолликулов по скальпу/hairline/пробору,
   кривые всех стилей, волны/завитки/coily, clump/frizz/flyaways, tied-стили через
   held-groom; сериализованные init-шаги (workers=1); back-fan ≥0.85; толщина
-  физических rods; tie-no-op canonical. Раунд 29: **AO/exposure producer** —
-  `color.a` в [0.15,1.0] из root-darkening, back/low-layer, inner-clump, flyaways
-  (`ao_strength` 0..1, 0=flat); **фотореалистичный цвет** — root→tip градиент
-  (`tip_eumelanin_delta`/`tip_pheomelanin_delta`/`tip_gray_delta`), highlights/
-  ribboning (`highlight_strength/frequency`), lowlights, per-clump/fibre variation
-  (дефолты сохраняют старый RGB); **tied/braid** — 3-прядная crown-плетёнка с
-  ridge-волнами, wrap-полосы у хвостов/пучков, fishtail-braid (2-прядный
-  herringbone), space-buns, long-curtain-bangs; `hair_generator_tied.rs` split.
+  физических rods; tie-no-op canonical. Раунд 29: AO/exposure producer (`color.a`
+  ∈ [0.15,1.0], `ao_strength`), root→tip градиент (омбре), highlights/lowlights/
+  ribboning, per-clump/fibre variation, wrap-полосы, fishtail/space-buns/curtain-
+  bangs. Раунд 30: **настоящие плетения/укладки** — явный 3-прядный interleaved
+  `braid`/`braided-crown`, 2-прядный herringbone `fishtail-braid`, `braided-bun`
+  (коса вокруг пучка), `half-up-bun`, `chignon`, `french-braid`/`dutch-braid`
+  (crown-tie 3-прядные; scalp-stitched вариант не прошёл admission — документировано),
+  `wrap_band_darkness` (тёмные жгуты-резинки, без отдельного материала),
+  `high-ponytail` плотнее/объёмнее; **baby hairs** (`baby_hair_strength` 0..1,
+  `baby_hair_length_m`, короткие guides по hairline/вискам/затылку, 1 мм clearance);
+  фриндж/омбре/кудри перенастроены; `hair_colour.rs`/`hair_scatter_tests.rs`.
+  **GPU-resident parity**: `gpu_surface_frames` RGB = per-node guide base
+  (градиент/highlights + wrap), `offsets.w` = per-fibre shade, новый exposure-buffer
+  в `FiberSurfaceInput`/`fiber_surface.wgsl` → `color.a` = AO; CPU↔GPU parity
+  AO-ON (tick31 0/255); per-fibre hue на GPU сведён к guide (документировано).
   Интеграция: `FemaleHair::new_parameterized_with_groom_and_hair_parameters`,
-  `FemaleDemo::{set_hair_parameters,with_*}`/`hair_controls.rs`, live reload (~250 мс),
-  `--hair-preset`; контракт вершин: rgb — линейный цвет, a — exposure/AO, uv.x=-7,
-  uv.y=t.
-- **Фотореалистичный рендер.** `hair_bsdf.wgsl` + CPU-зеркало: R/TT/TRT-лобулы
-  (cuticle tilt, β), d'Eon/Marschner N, Schlick Fresnel, меланиновая абсорбция,
-  эллиптический glint, Zinke dual-scattering, Kajiya-K diffuse + sky, per-fibre
-  variation, AO, мягкий shoulder. Раунд 29: **материал стал управляемым** — блок
-  MATERIAL CONSTANTS (19 констант) инжектируется компоновщиком
-  `hair_material_shader(&HairSurfaceMaterial)`; `roughness`→azimuthal/longitudinal
-  roughness + dual-density/depth/forward + lobe-energy compensation; `cuticle`→tilt/
-  path/glint/R/TRT gains; glint/AO-константы; дефолт `(0.35, 0.5)` byte-identical
-  round-28; хосты (`female_scene/gpu.rs`+`frame.rs`, `female_render`,
-  `hair_bsdf_evidence`, `hair_gallery`) перекомпилируют материал при смене пресета.
-  GPU-vs-CPU parity: default 7.12e-4; материалы r0.85/c0.90, r0.10/c0.10/ao0 —
-  2.59e-4/2.58e-4/2.06e-3; naga-валидация. Metal 1920×1080: 8 old-vs-new
-  конфигураций × 3 вида (48 old/new + 2 tangent PNG) + 6 A/B пар (10 PNG) = 60 PNG,
-  47.16 MiB/49.45 MB + provenance (0 mismatches; внешние anatomy/HDR-пути
-  отфильтрованы); zero clipped; pigment order сохранён; A/B: roughness 0.12→0.80
-  mean 0.192→0.236 (+23%), cuticle 0.10→0.90 0.204→0.245 (PSNR 36.61), AO
-  on→off 0.221→0.237 (46.07); old-baseline после фикса alpha=1.0 совпадает с
-  round-28 по средним (остаточная нестабильность legacy tangent dpdx/dpdy
-  документирована). GPU-resident scatter (`--gpu-hair-render`/GPU-secondary) пока
-  alpha=1.0/фиксированный цвет — ограничение; prelit-хосты (`hair_constructor`,
-  `female_render` default/`--film`) показывают только непрозрачное AO-затемнение
-  и RGB-градиент без BSDF/roughness/cuticle; `hair_render --hair-preset`,
-  `female_render --secondary-motion`/`--gpu-hair-render` и галерея используют
-  composed BSDF.
+  `FemaleDemo::{set_hair_parameters,with_*}`/`hair_controls.rs`, live reload
+  (~250 мс), `--hair-preset`; контракт вершин: rgb — линейный цвет, a — exposure/AO,
+  uv.x=-7, uv.y=t.
+- **Фотореалистичный рендер.** `hair_bsdf.wgsl` + CPU-зеркало: R/TT/TRT-лобулы,
+  d'Eon/Marschner N, Schlick Fresnel, меланиновая абсорбция, эллиптический glint,
+  Zinke dual-scattering, Kajiya-K diffuse + sky, per-fibre variation, AO, мягкий
+  shoulder. Раунд 29: 19 MATERIAL CONSTANTS через composer (`roughness`→azimuthal/
+  longitudinal/dual + energy compensation + high-r softening; `cuticle`→tilt/path/
+  glint/gains; AO/glint), хосты перекомпилируют материал; `hair_render` —
+  dedicated/composed BSDF; prelit AO непрозрачный. Раунд 30: **prelit-материал
+  стал живым** — `female_material.wgsl` opaque AO + аналитический normal-based
+  anisotropic sheen/gloss + cuticle tint/light shift (default byte-identical,
+  composer; `hair_constructor`/`female_render` default/`--film`/`--face` теперь
+  реагируют на roughness/cuticle/AO; не полный BSDF — документировано); полный
+  BSDF — `hair_render --hair-preset`, `female_render --secondary-motion`/
+  `--gpu-hair-render`, галерея, evidence. GPU-vs-CPU parity: default 7.12e-4;
+  материалы 2.59e-4/2.58e-4/2.06e-3; naga. Metal 1920×1080: **13 old-vs-new
+  конфигураций** (включая braid/braided-crown/french/dutch/braided-bun/chignon/
+  bob-with-bangs/high-ponytail/ombre/salt-and-pepper) × 3 вида + 6 A/B + 6 prelit;
+  old/new base 0.87–1.90×, PSNR 21.6–38.8 дБ, zero clipped; A/B roughness
+  0.192→0.236, cuticle 0.204→0.245, AO 0.221→0.237; rendering evidence сжата до
+  58 PNG/50.2 MiB (метрики покрывают все виды/состояния); prelit-hosts 6.4 MB
+  (38 PNG; default byte-identical, 0 каналов); gpu-resident 3.0 MB (10 parity
+  пресетов + AO/градиент sensitivity; braid-ao0 — non-default pigment, отличия
+  guide-level цвета, не AO).
 - **Конструктор и галерея.** `tools/hair-constructor/` (loopback/Host/Origin/port
   guards, atomic JSON, bounded payload, strict ID/schema, 414/400/403, stdlib) + UI
-  на 38 контролов/7 групп/23 стиля/13 tie-опций, библиотека 30 пресетов, русские
-  labels; `hair_gallery` + `render_hair_gallery.py`/`hair_gallery_compare.py`:
-  **30 пресетов × 4 вида**, rest + **dynamics** (реальный `FemaleDemo::advance`,
-  24 тика × 1/120 с, gravity/air/head yaw ~2.8°), **auto-framing** (единая камера по
-  union rest+settled bounds — 0/120 расхождений rest/dynamics; margin ≥16 px,
-  факт min 36 px; long styles без обрезки), stability-метрики (root/tip/node
-  displacement, arc ratio, radius, finite/admission, fatal flags), contact sheets
-  1920×8950 rest+dynamics, determinism (17 byte-identical + 15 PNG ≤173 px Δ≤7/255 +
-  2 JSON-допуска: metrics 6 полей, thumbnails 1 байт); пороги distinctness
-  0.25/0.25/0.77 (min 0.2637/0.7976, margin ≥0.0137, тест сверяет константы);
-  галерея 28.50 MiB/29.88 MB; 80 Python-тестов + 19 contact/recovery; docs
-  `hair-constructor.md`, `hair-presets/README.md`, `gallery/README.md`, `hair.md`,
-  `rendering.md`.
+  (41 контрол/7 групп/28 стилей/18 tie-опций, 38 русских labels); `hair_gallery` +
+  `render_hair_gallery.py`/`hair_gallery_compare.py`/`render_hair_gallery_sharded.py`:
+  **38 пресетов × 4 вида**, rest + **motion** (реальный `FemaleDemo::advance` 120
+  тиков × 1/120 с = 1.0 с, 4 фазы +0.2/+0.5/+0.8/+1.0 с, gravity/air/head yaw
+  ~2.7°→0.6°/arm/shoulder/spine, без отдельного wind-gust API), единая union-камера
+  rest+фазы (валидируется), auto-framing (margin ≥16 px, факт min 29 px motion /
+  74 px rest; head/shoulder box fill ≥0.40), stability/continuity (38/38 admitted,
+  finite, 0 fatal; `high-ponytail` only `large_motion` 0.5255 м; `bob`
+  `active_motion`), compact rest sheets 1280×720, motion contact sheet + strips,
+  determinism 6-preset sample (14 files: 6 byte + 7 PNG ≤Δ2 + metrics ≤0.0036),
+  distinctness floors 0.35/0.35/0.80 (min 0.4193/0.8520, margins ≥0.052), evidence
+  34.9 MiB; 87 Python-тестов + 12 Rust gallery tests; docs `hair-constructor.md`,
+  `hair-presets/README.md`, `gallery/README.md`, `hair.md`, `rendering.md`.
 - **Проверка.** Верификатор раунда 28: F1–F6 + docs drift исправлены. Верификатор
-  раунда 29 нашёл F1–F7; исправлено: legacy-baseline alpha (opaque 1.0) и
-  перегенерация old PNG; prelit AO-прозрачность (`female_material.wgsl` теперь
-  непрозрачное затемнение, `hair_render` — dedicated/composed BSDF,
-  `sync_hair_material` сравнивает только shader-константы); roughness energy
-  mapping (per-lobe compensation + high-r softening, без +40% boost); rest/dynamics
-  единая камера; пороги distinctness подняты до 0.25/0.25/0.77 + тест; docs/test
-  drift и provenance-фильтр внешних путей. Остаются: held-groom вместо constraint
-  solver; `braided-crown` — толстая 3-прядная полоса, а не раздельная коса; wrap-
-  полосы — волосяные жгуты без аксессуаров; GPU-resident scatter без AO/градиента;
-  roughness/cuticle mapping и energy compensation стилизованы (не измеренная
-  оптика); цветовые пресеты не фото-калиброваны; `brown-to-blonde-ombre`/fringe
-  стили дают пряди у лица/на лице; `high-ponytail` тонкий хвост/разреженная макушка,
-  `soft-waves` close-up закрывает глаз (документировано); stability-эвристики — не
-  surface-intersection запрос; dynamics — 0.2 с settle, не wind-tunnel/длинная
-  ходьба; live-окно конструктора не запускалось (display offline); M27P6 160 Гц
-  offline; галерея — rest+dynamics contact sheets (полные per-view кадры
-  генерируются, но в evidence только листы/метрики).
+  раунда 29: F1–F7 исправлены (legacy alpha, prelit AO, roughness energy, общая
+  камера, пороги, docs, provenance-фильтр). Верификатор раунда 30: P2 «ao0 exact»
+  оверклейм (braid-ao0 — non-default pigment; исправлены claims/README/rendering.md/
+  hair.md) + P3 (устаревшие числа, prelit-заметка, дублирующий импорт, harness в
+  provenance) — исправлены. Остаются: held-groom вместо constraint solver;
+  `french/dutch-braid` — crown-tie, не scalp-stitched; `braided-crown` — толстая
+  3-прядная полоса; wrap-полосы — тёмные волосяные жгуты без аксессуаров; baby
+  hairs — короткие guides; GPU-resident snapshot AO magnitude (~0.5–0.76× CPU при
+  идентичном exposure stream), ≥~500 guides — `InvalidBuffer` >128 MiB single
+  buffer (`bob-with-bangs` 502, `high-ponytail` 505), per-fibre hue на GPU сведён к
+  guide для non-default; prelit — приближение без R/TRT/dual/glint/абсорбции;
+  roughness/cuticle mapping стилизованы; `brown-to-blonde-ombre`/fringe дают пряди
+  у лица; `soft-waves` close-up закрывает глаз; `high-ponytail` разреженная
+  макушка/тонкий хвост; motion — 1.0 с relaxed-clip, не walk/wind-tunnel; stability
+  — эвристики, не body-intersection; determinism галереи — 6-пресетный sample;
+  живое окно конструктора не запускалось (display offline); M27P6 160 Гц offline;
+  evidence ~98 MB (rendering 50 MiB + gallery 35 MiB + prelit 6.4 + gpu 3.0).
 
 ## 5. Рефакторинг
 
@@ -1686,6 +1692,35 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   `-D warnings`, fmt, diff, boundaries, wasm, depgraph (кроме известного env-теста
   vendored wgpu), Python hair 80/80 (+19 contact/recovery), spec/reference — зелёные.
   Остатки — см. раздел 4.1.
+- Сверка 17 декабря 2026 года, раунд 30 (цель «фотореалистичная генерация волос и
+  причесок»; 3 агента-исполнителя, независимый верификатор; внешние Unity-раунды
+  `e89ffd56`/`7f312e26` и anatomy/HDR-WIP в коммит не входят): (1) генератор:
+  настоящие 3-прядные interleaved `braid`/`braided-crown`, 2-прядный
+  `fishtail-braid`, новые `braided-bun`/`half-up-bun`/`chignon`/`french-braid`/
+  `dutch-braid` (crown-tie; scalp-stitched не прошёл admission — документировано),
+  `wrap_band_darkness`, `baby_hair_strength`/`baby_hair_length_m`, перенастройка
+  fringe/омбре/high-ponytail; 41 контрол/7 групп/28 стилей/18 tie-опций/38
+  пресетов; GPU-resident AO/градиент parity (`gpu_surface_frames` RGB, exposure
+  buffer → `color.a`=AO, CPU↔GPU parity AO-ON tick31 0/255); (2) рендер: prelit
+  hair material (opaque AO + аналитический anisotropic sheen/cuticle, default
+  byte-identical, composer, хосты перекомпилируют) — `hair_constructor`/
+  `female_render` default/`--film` теперь видят roughness/cuticle/AO; evidence:
+  rendering 58 PNG/50.2 MiB (13 old-vs-new конфигураций × 3 вида, 6 A/B, 6 prelit;
+  old/new 0.87–1.90×, 0 clipped), prelit-hosts 6.4 MB (default 0 каналов),
+  gpu-resident 3.0 MB; (3) галерея: motion 120 тиков×1/120 с = 1.0 с реального
+  `FemaleDemo::advance` (4 фазы × 4 вида), 38 пресетов rest+motion, единая
+  union-камера rest+фазы, auto-framing (min margin 29 px motion / 74 px rest),
+  stability/continuity (38/38 admitted, 0 fatal; `high-ponytail` только
+  `large_motion`), compact rest sheets 1280×720 + motion contact sheet/strips,
+  evidence 34.9 MiB, determinism 6-пресетный sample (6 byte + 7 PNG ≤Δ2 + metrics
+  ≤0.0036), пороги 0.35/0.35/0.80 (min 0.4193/0.8520), 87 Python + 12 Rust
+  gallery-тестов; sharded harness `tools/render_hair_gallery_sharded.py`;
+  (4) фиксы верификатора: P2 «ao0 exact» → честные claims (braid-ao0 non-default
+  pigment, guide-level цвет), P3 числа/prelit-заметка/дублирующий импорт/harness в
+  provenance. `cargo test --locked --workspace --lib --bins --tests --no-fail-fast`
+  — 6927 прошли, 0 упали, 432 `ignore`, 120 бинарей; workspace clippy
+  `-D warnings`, fmt, diff, boundaries, wasm, depgraph (18/0), Python hair 87/87
+  (+19 contact/recovery), spec/reference — зелёные. Остатки — см. раздел 4.1.
 - Повторить сверку хешей исходников до и после полного прогона на простаивающей машине. 5 декабря
   `cargo test --locked --workspace --lib --bins --tests --no-fail-fast` прошёл: 4838 прошли, 0 упали, 410 `ignore`,
   97 бинарей ([сводка](engine-status-2026-11-11/full-suite-2026-12-05.log)), `git status` до и после совпадает; но во

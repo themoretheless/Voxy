@@ -1,0 +1,863 @@
+{
+ "schema": "voxy.hair.gpu-resident.v1",
+ "generated_utc": "2026-12-16T23:18:00Z",
+ "commands": [
+  "target/release/examples/female_render --secondary-motion --snapshot cpu/<name>.png [--hair-preset presets/<name>.json]",
+  "target/release/examples/female_render --secondary-motion --gpu-hair-render --snapshot gpu/<name>.png [--hair-preset presets/<name>.json]"
+ ],
+ "adapter": "Apple M4 Max, Metal (from female_render \"Model smoke\" output)",
+ "git": {
+  "head": "d175e1bf2eba9899ca2aeb1cb0d106fdd2e39569",
+  "branch": "main",
+  "dirty": true,
+  "status_entries": 220,
+  "status_filtered_external": 291,
+  "status_filter_prefixes": [
+   "docs/photoreal-anatomy",
+   "tools/photoreal-anatomy",
+   "assets/hdr/hotel_room",
+   "assets/hdr/lythwood",
+   "lythwood"
+  ],
+  "status_sha256": "3db4956d1d82e5c879d55c3841adb0b82545d527ea4601f48c1ae779f3b8a536",
+  "status": [
+   " M assets/characters/hair-controls.json",
+   " M assets/characters/hair-presets/README.md",
+   " M assets/characters/hair-presets/afro-puff.json",
+   " M assets/characters/hair-presets/auburn-highlights.json",
+   " M assets/characters/hair-presets/beach-waves.json",
+   " M assets/characters/hair-presets/bob.json",
+   " M assets/characters/hair-presets/braid.json",
+   " M assets/characters/hair-presets/braided-crown.json",
+   " M assets/characters/hair-presets/brown-to-blonde-ombre.json",
+   " M assets/characters/hair-presets/coily-afro.json",
+   " M assets/characters/hair-presets/copper-red.json",
+   " M assets/characters/hair-presets/curly-fringe.json",
+   " M assets/characters/hair-presets/curly.json",
+   " M assets/characters/hair-presets/fishtail-braid.json",
+   " M assets/characters/hair-presets/half-up.json",
+   " M assets/characters/hair-presets/high-ponytail.json",
+   " M assets/characters/hair-presets/jet-black.json",
+   " M assets/characters/hair-presets/lob.json",
+   " M assets/characters/hair-presets/long-curtain-bangs.json",
+   " M assets/characters/hair-presets/low-bun.json",
+   " M assets/characters/hair-presets/pixie.json",
+   " M assets/characters/hair-presets/platinum-blonde.json",
+   " M assets/characters/hair-presets/platinum-roots.json",
+   " M assets/characters/hair-presets/salt-and-pepper.json",
+   " M assets/characters/hair-presets/side-swept-bangs.json",
+   " M assets/characters/hair-presets/silver-gray.json",
+   " M assets/characters/hair-presets/sleek-long.json",
+   " M assets/characters/hair-presets/soft-waves.json",
+   " M assets/characters/hair-presets/space-buns.json",
+   " M assets/characters/hair-presets/sun-kissed-balayage.json",
+   " M assets/characters/hair-presets/twin-tails.json",
+   " M assets/characters/hair-presets/wavy-bob.json",
+   " M crates/voxy_app/examples/female_render.rs",
+   " M crates/voxy_app/examples/hair_bsdf_evidence.rs",
+   " M crates/voxy_app/examples/hair_bsdf_evidence/provenance.rs",
+   " M crates/voxy_app/examples/hair_gallery.rs",
+   " M crates/voxy_app/examples/hair_gallery/dynamics.rs",
+   " M crates/voxy_app/examples/hair_gallery/metrics.rs",
+   " M crates/voxy_app/examples/hair_gallery/sheet.rs",
+   " M crates/voxy_demos/src/female_groom_gpu_tests.rs",
+   " M crates/voxy_demos/src/female_hair.rs",
+   " M crates/voxy_demos/src/female_material.wgsl",
+   " M crates/voxy_demos/src/female_scene/frame.rs",
+   " M crates/voxy_demos/src/female_scene/gpu.rs",
+   " M crates/voxy_demos/src/hair_bsdf.rs",
+   " M crates/voxy_demos/src/hair_bsdf_tests.rs",
+   " M crates/voxy_demos/src/hair_generator.rs",
+   " M crates/voxy_demos/src/hair_generator_tests.rs",
+   " M crates/voxy_demos/src/hair_generator_tied.rs",
+   " M crates/voxy_demos/src/hair_generator_unit_tests.rs",
+   " M crates/voxy_demos/src/hair_parameters.rs",
+   " M crates/voxy_demos/src/hair_parameters_tests.rs",
+   " M crates/voxy_demos/src/lib.rs",
+   " M crates/voxy_editor/src/mcp/world/profile.rs",
+   " M crates/voxy_editor/src/mcp/world/schema.rs",
+   " M crates/voxy_render/src/fiber_surface.rs",
+   " M crates/voxy_render/src/fiber_surface.wgsl",
+   " M crates/voxy_render/src/renderer.rs",
+   " M crates/voxy_render/src/renderer/bodycam_capture.rs",
+   " M crates/voxy_render/src/renderer/pipelines.rs",
+   " M crates/voxy_render/src/renderer/target.rs",
+   " M crates/voxy_render/tests/hair_bsdf_shader.rs",
+   " M docs/PLAN.md",
+   " M docs/engine-status-2026-12-12/eng09.md",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/bob/back_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/bob/back_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/bob/front_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/bob/front_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/bob/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/bob/side_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/brown-to-blonde-ombre/back_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/brown-to-blonde-ombre/back_old_base.png",
+   " M docs/engine-status-2026-12-12/hair/evidence/rendering/brown-to-blonde-ombre/front_new_base.png",
+   " M docs/engine-status-2026-12-12/hair/evidence/rendering/brown-to-blonde-ombre/front_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/brown-to-blonde-ombre/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/brown-to-blonde-ombre/side_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/canonical/back_old_base.png",
+   " M docs/engine-status-2026-12-12/hair/evidence/rendering/canonical/front_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/canonical/side_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/back_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/back_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/front_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/front_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/copper-red/side_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/curly/back_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/curly/back_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/curly/front_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/curly/front_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/curly/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/curly/side_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/fishtail-braid/back_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/fishtail-braid/back_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/fishtail-braid/front_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/fishtail-braid/front_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/fishtail-braid/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/fishtail-braid/side_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/back_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/back_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/front_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/front_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/jet-black/side_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/material-cuticle-high/side_new_base.png",
+   " M docs/engine-status-2026-12-12/hair/evidence/rendering/material-cuticle-low/front_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/material-cuticle-low/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/material-roughness-high/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/material-roughness-low/side_new_base.png",
+   " M docs/engine-status-2026-12-12/hair/evidence/rendering/metrics.json",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/back_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/back_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/front_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/front_old_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/side_new_base.png",
+   " D docs/engine-status-2026-12-12/hair/evidence/rendering/platinum-blonde/side_old_base.png",
+   " M docs/engine-status-2026-12-12/hair/evidence/rendering/provenance.json",
+   " M docs/engine-status-2026-12-12/hair/evidence/rendering/report.md",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/boundary.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/clippy-workspace.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/depgraph.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/examples-build.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/final-gates.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/fmt.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/groom-gpu-parity.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/hair-bsdf-naga.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/hair-bsdf-tests.log",
+   " M docs/engine-status-2026-12-12/hair/evidence/tests/lib-tests.log",
+   " M docs/engine-status-2026-12-12/hair/gallery/README.md",
+   " M docs/engine-status-2026-12-12/hair/gallery/contact-sheet.png",
+   " D docs/engine-status-2026-12-12/hair/gallery/dynamics/contact-sheet.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/metrics.json",
+   " M docs/engine-status-2026-12-12/hair/gallery/provenance.json",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/afro-puff.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/auburn-highlights.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/beach-waves.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/bob.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/braid.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/braided-crown.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/brown-to-blonde-ombre.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/coily-afro.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/copper-red.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/curly-fringe.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/curly.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/fishtail-braid.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/half-up.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/high-ponytail.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/jet-black.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/lob.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/long-curtain-bangs.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/low-bun.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/pixie.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/platinum-blonde.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/platinum-roots.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/salt-and-pepper.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/side-swept-bangs.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/silver-gray.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/sleek-long.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/soft-waves.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/space-buns.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/sun-kissed-balayage.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/twin-tails.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/sheets/wavy-bob.png",
+   " M docs/engine-status-2026-12-12/hair/gallery/summary.json",
+   " M docs/engine-status-2026-12-12/hair/gallery/thumbnails.json",
+   " M docs/engine-status-2026-12-12/hair/rendering.md",
+   " M docs/hair-constructor.md",
+   " M docs/hair.md",
+   " M docs/voxy-mcp.md",
+   " M tools/hair-constructor/index.html",
+   " M tools/hair-constructor/preset-labels.json",
+   " M tools/hair_gallery_compare.py",
+   " M tools/render_hair_gallery.py",
+   " M tools/test_hair_constructor.py",
+   " M tools/test_hair_gallery.py",
+   " M tools/test_hair_presets.py",
+   "?? assets/characters/hair-presets/bob-with-bangs.json",
+   "?? assets/characters/hair-presets/braided-bun.json",
+   "?? assets/characters/hair-presets/chignon.json",
+   "?? assets/characters/hair-presets/curly-pixie.json",
+   "?? assets/characters/hair-presets/dutch-braid.json",
+   "?? assets/characters/hair-presets/french-braid.json",
+   "?? assets/characters/hair-presets/half-up-bun.json",
+   "?? assets/characters/hair-presets/long-layers.json",
+   "?? crates/voxy_app/examples/hair_gallery/motion.rs",
+   "?? crates/voxy_app/examples/hair_gallery/tests.rs",
+   "?? crates/voxy_app/examples/hair_gallery/util.rs",
+   "?? crates/voxy_demos/src/hair_colour.rs",
+   "?? crates/voxy_demos/src/hair_scatter_tests.rs",
+   "?? docs/engine-status-2026-12-12/hair/evidence/gpu-resident/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/prelit-hosts/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/bob-with-bangs/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/braid/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/braided-bun/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/braided-crown/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/chignon/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/dutch-braid/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/french-braid/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/half-up-bun/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/high-ponytail/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/prelit/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/salt-and-pepper/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/rendering/soft-waves/",
+   "?? docs/engine-status-2026-12-12/hair/evidence/tests/clippy-hair-scope.log",
+   "?? docs/engine-status-2026-12-12/hair/evidence/tests/clippy-workspace-earlier-blocked.log",
+   "?? docs/engine-status-2026-12-12/hair/evidence/tests/git-diff-check.log",
+   "?? docs/engine-status-2026-12-12/hair/gallery/motion/",
+   "?? docs/engine-status-2026-12-12/hair/gallery/sheets/bob-with-bangs.png",
+   "?? docs/engine-status-2026-12-12/hair/gallery/sheets/braided-bun.png",
+   "?? docs/engine-status-2026-12-12/hair/gallery/sheets/chignon.png",
+   "?? docs/engine-status-2026-12-12/hair/gallery/sheets/curly-pixie.png",
+   "?? docs/engine-status-2026-12-12/hair/gallery/sheets/dutch-braid.png",
+   "?? docs/engine-status-2026-12-12/hair/gallery/sheets/french-braid.png",
+   "?? docs/engine-status-2026-12-12/hair/gallery/sheets/half-up-bun.png",
+   "?? docs/engine-status-2026-12-12/hair/gallery/sheets/long-layers.png",
+   "?? docs/engine-status-2026-12-12/world-metal-2026-12-17.jsonl",
+   "?? docs/engine-status-2026-12-12/world-metal-edited-2026-12-17.jsonl",
+   "?? docs/engine-status-2026-12-12/world-metal-exploratory-2026-12-17.json",
+   "?? docs/engine-status-2026-12-12/world-metal-repeat-2026-12-17.jsonl",
+   "?? tools/benchmark_world_mcp.py",
+   "?? tools/render_hair_gallery_sharded.py"
+  ],
+  "tracked_diff_sha256": "7cf74213a4f04911725d8771ed895b196c3b9e06240638a38eb0d48a2a210c8f",
+  "tracked_diff_bytes": 5986499,
+  "staged_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+  "staged_diff_bytes": 0
+ },
+ "binary": {
+  "path": "target/release/examples/female_render",
+  "sha256": "4b18cf88bd8e5f44a319276d54ea4fa0309b1c4ae3acd571a55a031a0ebbfe2a",
+  "bytes": 0,
+  "role": "capture binary used for all cpu/gpu PNGs"
+ },
+ "current_rebuilt_binary": {
+  "path": "target/release/examples/female_render",
+  "sha256": "f31b02b765c9dd951221c7e81148747cf09ebda1708acddfae8c1e5b5be6670d",
+  "bytes": 79263712
+ },
+ "binary_note": "Captures were executed with release binary 4b18cf88... (built 02:41, before the allow-only fiber_surface.rs attr change + rebuild). The current rebuilt binary is f31b02b7...; a rebuilt binary differs from the capture binary by build-profile floating-point only (<=1/255 on a few channels; deterministic within a build; default prelit snapshots are byte-identical 226fcf36...). Outputs are pinned by SHA-256 and all metrics are computed from the captured PNGs.",
+ "presets": {
+  "bob-with-bangs.json": {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/bob-with-bangs.json",
+   "sha256": "f643face5cdad0b502e51af4e140f9e26fef10a6f21174e4e0e651d6d30abe19",
+   "bytes": 1001
+  },
+  "braid-ao0.json": {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/braid-ao0.json",
+   "sha256": "5209de0882c76dc25fa340b7f41699debd550fe499f49645f9dc0f33132c71a7",
+   "bytes": 919
+  },
+  "braid.json": {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/braid.json",
+   "sha256": "5ee30f749c33990bd3870fe6ec043781e338fe33563dfc3e393057774199b6ab",
+   "bytes": 1004
+  },
+  "braided-bun.json": {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/braided-bun.json",
+   "sha256": "317797c5bcafcaa516dc3df214838d0128a0cd0221a9d8fa084b3751f73b1f06",
+   "bytes": 1008
+  },
+  "braided-crown.json": {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/braided-crown.json",
+   "sha256": "0523cfdfeb2c0a8caf28c33ca4ad990d4a8966178acaba413a51e26d323c6f95",
+   "bytes": 1006
+  },
+  "brown-to-blonde-ombre.json": {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/brown-to-blonde-ombre.json",
+   "sha256": "f00b7c439fe09bb398fd41759ad385ec48e86969933d28cb31f666e87a79bd56",
+   "bytes": 1011
+  },
+  "canonical-ao0.json": {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/canonical-ao0.json",
+   "sha256": "1fb48447cc9fd8da6baa6162bf63f190f1f206cf01f9977c89ebf6be65319c90",
+   "bytes": 956
+  },
+  "canonical-ao1.json": {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/canonical-ao1.json",
+   "sha256": "d104039412112f67484405584a1df8abb068e7c114491d3167843758b1b6ceb8",
+   "bytes": 956
+  },
+  "chignon.json": {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/chignon.json",
+   "sha256": "1ac636ee5fded1f559dbf39fb0b5c581c5a2be57bdb78ae107a30bf133a124a1",
+   "bytes": 1008
+  },
+  "dutch-braid.json": {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/dutch-braid.json",
+   "sha256": "39117d0952af644da0011876560965b22d629813d6613641579e0a8373a79bb1",
+   "bytes": 1008
+  },
+  "french-braid.json": {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/french-braid.json",
+   "sha256": "e1bdce523303733222f755900d1ed975ee0451c2e40467b07ca9dc961f7d11d1",
+   "bytes": 1012
+  },
+  "high-ponytail.json": {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/high-ponytail.json",
+   "sha256": "9a058b4feff54d7869355fa53d8805eb8aadf0bf669206b7be159fe99d85fcf4",
+   "bytes": 1008
+  },
+  "ombre-nocolour.json": {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/ombre-nocolour.json",
+   "sha256": "ffcaf6a64ef0738c38199a8367584afc19b3ce1e48697d47fd1cc2e2c0bfe8dc",
+   "bytes": 920
+  },
+  "salt-and-pepper.json": {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/salt-and-pepper.json",
+   "sha256": "3194859d85814c492ebb7a99f26ae6e24d7bbaabf0b250abec1d269d67cd3cfe",
+   "bytes": 1013
+  },
+  "salt-nocolour.json": {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/salt-nocolour.json",
+   "sha256": "36d309e49e443b3f249af20c54d9bed0b1fbf0bd6fc6d6b1d2ca52131dd4a4d8",
+   "bytes": 925
+  },
+  "soft-waves.json": {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/soft-waves.json",
+   "sha256": "a77a645673ba878762d35fa54c92f629f1ccfb356249504e059a4b03e08fa357",
+   "bytes": 1009
+  }
+ },
+ "sources": [
+  {
+   "path": "crates/voxy_demos/src/female_hair.rs",
+   "sha256": "af81039d82704f6172ada2478b60df5d1c9a6f123d19db7236c22eaf06a2364e",
+   "bytes": 109524
+  },
+  {
+   "path": "crates/voxy_demos/src/hair_colour.rs",
+   "sha256": "71b685c3dabeaf79fef9ada227aba8453a41428acd8e20833db6cf6ca749a73c",
+   "bytes": 8695
+  },
+  {
+   "path": "crates/voxy_demos/src/hair_parameters.rs",
+   "sha256": "0c8403a94ae96bd9561e3099a4e2c48aadc5004153489ecb2eea5a389b280a13",
+   "bytes": 46733
+  },
+  {
+   "path": "crates/voxy_demos/src/hair_generator.rs",
+   "sha256": "0265e242923647406ed7106cfb4fdcd029762f4b6ca5d99828ab49b1a0f8b6a8",
+   "bytes": 51713
+  },
+  {
+   "path": "crates/voxy_demos/src/hair_generator_tied.rs",
+   "sha256": "8d2fbda994ac2b7bd50fd75c75fd0a3b64715e1dbf81e5c40b2b275622252fca",
+   "bytes": 37909
+  },
+  {
+   "path": "crates/voxy_render/src/fiber_surface.rs",
+   "sha256": "31ec7e2fb7a951a37ca4f19240990239a9f89ab823c48eca8884a755f2069173",
+   "bytes": 21713
+  },
+  {
+   "path": "crates/voxy_render/src/fiber_surface.wgsl",
+   "sha256": "cd22ecdbde28c72b009372c0475864606c481a0b91982337feb03836a91838d4",
+   "bytes": 1993
+  },
+  {
+   "path": "crates/voxy_render/src/fiber_surface_transfer.wgsl",
+   "sha256": "7b2b9ce14eeb71128c6928eec7050d166d23005653874cb34ff51868aca44be2",
+   "bytes": 679
+  },
+  {
+   "path": "crates/voxy_demos/src/female_demo/presentation.rs",
+   "sha256": "37b0db3e366d81207962e9b43b05bac8708bac8683e66a78f161935ae9cf2ef1",
+   "bytes": 56699
+  },
+  {
+   "path": "crates/voxy_app/examples/female_render.rs",
+   "sha256": "3db48f6df27248dfe75b2a6541d3c53b87b7769bd6dd2fa3170fa2689be4a348",
+   "bytes": 47635
+  },
+  {
+   "path": "crates/voxy_demos/src/female_scene/frame.rs",
+   "sha256": "ce9d290d8b214ecedc81a399cb2b58c15340744c86a6d968bd79a4e07288f728",
+   "bytes": 15390
+  },
+  {
+   "path": "crates/voxy_demos/src/hair_bsdf.rs",
+   "sha256": "144f7ecfcca7e67707b54996bfa77aabf7c97d3230120a3f3c6753ed189e0147",
+   "bytes": 27534
+  },
+  {
+   "path": "crates/voxy_demos/src/hair_bsdf.wgsl",
+   "sha256": "ffd6825d90151a1e6ac720ca399d3cd697f0ae7bfaf0b1e66379d38e96e2036e",
+   "bytes": 16789
+  },
+  {
+   "path": "crates/voxy_demos/src/female_hair_material.wgsl",
+   "sha256": "0a7818dba7487e9ffa921c41dbb4ec71102fe1acb884ee2c33c0adeca3f4dc74",
+   "bytes": 1922
+  },
+  {
+   "path": "crates/voxy_demos/src/female_hair_material_tangent.wgsl",
+   "sha256": "c84f19a8f2515946755a4c8751f2af0608f127e2a15551c521a6d444c07137b5",
+   "bytes": 1542
+  },
+  {
+   "path": "assets/characters/hair-controls.json",
+   "sha256": "3a5b470e683f78264ce7c6973a5bcd7d384dbc5738d67c8de4c0f8530ef0fc5a",
+   "bytes": 9478
+  },
+  {
+   "path": "assets/characters/hair-presets/braid.json",
+   "sha256": "5ee30f749c33990bd3870fe6ec043781e338fe33563dfc3e393057774199b6ab",
+   "bytes": 1004
+  },
+  {
+   "path": "assets/characters/hair-presets/bob-with-bangs.json",
+   "sha256": "f643face5cdad0b502e51af4e140f9e26fef10a6f21174e4e0e651d6d30abe19",
+   "bytes": 1001
+  },
+  {
+   "path": "Cargo.lock",
+   "sha256": "cd3d22d7a2d345cbda29e32c39a9a32dab137483d19e77d44a8705290cb7c620",
+   "bytes": 135531
+  }
+ ],
+ "outputs": [
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/README.md",
+   "sha256": "5485c379a54f4082614a51793c0cbeaf7d519dbe392312f3f9618f5b402f178d",
+   "bytes": 7485
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/bob-with-bangs.png",
+   "sha256": "2aa3fdfd3db1fd375f1005e5e636aef42267946cbf8929ca44282abf4963a83a",
+   "bytes": 97655
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/braid-ao0.png",
+   "sha256": "a3154a920bd5cedd708e5090808a28b62209b0a5da147f39819a34173481ec2f",
+   "bytes": 92033
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/braid.png",
+   "sha256": "fa4828ed2bdd49f1b6a35b5dd229651425bb7fcdf6a7b58841198dbca887817b",
+   "bytes": 91863
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/braided-bun.png",
+   "sha256": "5271a32506ba932b01e8fefe72a34376e827cb4af2599d7da85408f620a625f6",
+   "bytes": 91733
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/braided-crown.png",
+   "sha256": "63b5871e85b859cbf9cc74b29abd8913fb6a9b33dec07567775f64321d6e160f",
+   "bytes": 99167
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/canonical-ao0.png",
+   "sha256": "d81bd0dc80ca17152f7a6d075e91e46b499dd6ab02c08f6c8a029d1f4a16e539",
+   "bytes": 96848
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/canonical-ao1.png",
+   "sha256": "8548be2ffdaf43f4fdca8281006f635da647450cc012fde5b1a89e2bbb8cbad2",
+   "bytes": 96505
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/canonical.png",
+   "sha256": "0d8f13c917f0fa1dc46ab536a58c073811a0bb2261b3c6efdf26ede97371a7d1",
+   "bytes": 96505
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/chignon.png",
+   "sha256": "ee6230a9a71da5f85bbdb2314b7085c68c4957e81172913b2863f0f8aeddc671",
+   "bytes": 96909
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/dutch-braid.png",
+   "sha256": "e4a116aaaecbbf27e40190f17a693cbb0453ed104d6e931065e1eb2b4d1d3edb",
+   "bytes": 91717
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/french-braid.png",
+   "sha256": "4298d433260003015d8c7e26318591ab4beb21ec4937ccdec6ae7f404e8dc2dd",
+   "bytes": 92332
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/high-ponytail.png",
+   "sha256": "1cd784f027b841451fd1afe35e52d491343f9136c91db94610b3b66d54be7e41",
+   "bytes": 96291
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/ombre-nocolour.png",
+   "sha256": "23dfa1973a761425efe1baee9801e1d2367bc7345ead562723d8bdbe475bcedd",
+   "bytes": 127800
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/ombre.png",
+   "sha256": "998ce4eda61aded76c5c38474b87bc1b5b6fe4a9d87f7fc939ae2afe40c3a10b",
+   "bytes": 128555
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/salt-and-pepper.png",
+   "sha256": "37f52184d7c503a588d667d0ef266c983c6d6596000446f057db0d60b6100d92",
+   "bytes": 110247
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/salt-nocolour.png",
+   "sha256": "6ba587ad1d301261c3bedbf322fa3ca3a05a79a8403ba70c9e0501e480f4dab9",
+   "bytes": 110167
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/soft-waves.png",
+   "sha256": "bf1b8e1afe419fae4e87fb42847ce3dd41b59e698041b4728677f28c732ba1ce",
+   "bytes": 116894
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/gpu/braid-ao0.png",
+   "sha256": "a24543c9d704db1d93ec70eb286a43d66381df98e74b88f43f041152df1f3873",
+   "bytes": 92078
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/gpu/braid.png",
+   "sha256": "b39a42c978792bcc9b5fb2ce9ceca9a20918b6d3c698cd978b395e83e89a57f4",
+   "bytes": 91824
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/gpu/braided-bun.png",
+   "sha256": "cbfe534dbf61dae519330ab834bb4e1ea6d4017755544a26ed6af3a8c5bdb76c",
+   "bytes": 91648
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/gpu/braided-crown.png",
+   "sha256": "24ae0eed32eb93384670bab275c450d4de7af2ebc2f2404fc66aa54c16aeef46",
+   "bytes": 99286
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/gpu/canonical-ao0.png",
+   "sha256": "38a4e7eaec312979c656e655f9c4e4c54d667a92769a2199ec4fc6ded8f984c2",
+   "bytes": 96841
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/gpu/canonical-ao1.png",
+   "sha256": "f42f4a92af328abae030e29e662f482fd7b1a017c1f963e8084132f6f9b0d787",
+   "bytes": 96748
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/gpu/canonical.png",
+   "sha256": "1370cff5493bf2647f7c44d4a4347f0a81c5b457df6f6eb0b21c35f4ab9c796c",
+   "bytes": 96750
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/gpu/chignon.png",
+   "sha256": "5e623e9037fa2afb1465fb61d2354d84730d7af34c244c71c341806ee7635729",
+   "bytes": 96981
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/gpu/dutch-braid.png",
+   "sha256": "fdeaab66c71d666384e66403f8ec19bc3abe0937f06b3952b3a054acf2d9e3c5",
+   "bytes": 91641
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/gpu/french-braid.png",
+   "sha256": "43e1acc227e296c5c57a1e186b518e9d84a47c00cbbebdb71893467c18650953",
+   "bytes": 92329
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/gpu/ombre-nocolour.png",
+   "sha256": "bf08330bdd12ce5d7c2356e2d4902cfbb67141d7eeb3b10ca2c574a868860ff4",
+   "bytes": 128274
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/gpu/ombre.png",
+   "sha256": "2b0965ef8a5def264bf1354a926e5730ef6db9c94c2e380d1f36f7893520fe23",
+   "bytes": 128774
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/gpu/salt-and-pepper.png",
+   "sha256": "7eb8593421df6028e44c9b5a34156c125df6acff4173d57e8eb683aff4ff5268",
+   "bytes": 109885
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/gpu/salt-nocolour.png",
+   "sha256": "4c9b190be9383c2d43b26438da92bf76fc62f40d1e0477a94248b8af7cb09d63",
+   "bytes": 110264
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/gpu/soft-waves.png",
+   "sha256": "9a45fddd10e68a77de08c71d63811cb1936d0d7c2085e2d4952d90bac8bdf267",
+   "bytes": 117251
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-bob-with-bangs.log",
+   "sha256": "4f485f743594183016ab0f054c0f3527c5edbe48fe08905eca248c3428741a39",
+   "bytes": 1064
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-braid-ao0.log",
+   "sha256": "fa9afafe9293973fb1ec80775287e101a3acc3f84d78e36b509cc9559a075c92",
+   "bytes": 876
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-braid.log",
+   "sha256": "56ab478b7355555fa9350b75e53792ce46c0785f44a9011e425e813ff2e6aa9f",
+   "bytes": 872
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-braided-bun.log",
+   "sha256": "f6d329b0bab1c3bd8c1c4502986fbe206bbf38e0b88b0da8fe6b94679e9ad148",
+   "bytes": 1069
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-braided-crown.log",
+   "sha256": "71889b04bec23f1e0ad0d35bf38e1b7cfef0787be6d38584912fc55abc231b46",
+   "bytes": 1258
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-canonical-ao0.log",
+   "sha256": "5bb94d207c898d5c9444c04af9ca1a6c3b0c6cfd8fd8499b7849dc1d39a01688",
+   "bytes": 905
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-canonical-ao1.log",
+   "sha256": "ed2fcd1b0d3c893ab7552c67ca73a01e19f0903da12b6205459cb6a373ee5f81",
+   "bytes": 781
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-canonical.log",
+   "sha256": "12c5b5c535bb01c90944e3bd20a3f5bb878c49e85e6a0e3e4c388c84fe9f6cb1",
+   "bytes": 777
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-chignon.log",
+   "sha256": "9f5debae33b2b230c803f99eb766f53f41e474697121bdfb410298d01ba8e819",
+   "bytes": 1061
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-dutch-braid.log",
+   "sha256": "96fd282d7463616b0c7cb287dc34b93eb56168eba1fa6b0cce7f566369945041",
+   "bytes": 884
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-french-braid.log",
+   "sha256": "e6a8ac0cf9c46810497ac1eeae41a63ea9a801d36bdf0a828326c4d65d388cd7",
+   "bytes": 1071
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-high-ponytail.log",
+   "sha256": "05dcdcea6b76d6e5b44c0c79ed600d87730a990fe4982bc13576b85d8972ab8c",
+   "bytes": 2738
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-ombre-nocolour.log",
+   "sha256": "ceb0db86e1d680954b462929aef96770b4d913c277ba0d86b5b8f3eeafab76e5",
+   "bytes": 886
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-ombre.log",
+   "sha256": "02026351e41d294111e84da1cb5cb2bce3d715c7b96f80c64d1ba55857ffdaf3",
+   "bytes": 877
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-salt-and-pepper.log",
+   "sha256": "7ac27f9cc9c9adb4c0056836ab3b62acc0680c71bc2c7eda233b0238dc3c787b",
+   "bytes": 887
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-salt-nocolour.log",
+   "sha256": "1bd93d9d602c6afe9dafacc5df158fa577fe95bf94d5533872f17be8f2fc9454",
+   "bytes": 885
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/cpu-soft-waves.log",
+   "sha256": "d85bd99205b3a75e044b18169c1711c2c7d976a239255faf44d86c61a2316d6b",
+   "bytes": 882
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-bob-with-bangs.log",
+   "sha256": "fb9a291eb29b9d0c27496db534fd3660f11e294bde06784d227a95f231008fed",
+   "bytes": 680
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-braid-ao0.log",
+   "sha256": "1756f73fa72138c80744960f14732a62d1ceeb91aa3328648748ecc1f88e8d56",
+   "bytes": 1037
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-braid.log",
+   "sha256": "a559df5fc5aece11c1ce1d251fa9b0e758359dda4de51e195ea9819291333b9a",
+   "bytes": 1033
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-braided-bun.log",
+   "sha256": "70af56a0488836d1a631e47a269f57a156ca15ed1109df7d81bd6b2a71c0f1d2",
+   "bytes": 1230
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-braided-crown.log",
+   "sha256": "75b4ff32b7c5d7a6ee76d553735778cce0225a6f87e2e65dc3c91240144f0061",
+   "bytes": 1419
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-canonical-ao0.log",
+   "sha256": "1e8ba45cb9cbfbb00669086db6aa39c5d1f1536682857aad62c9d7c8ec167719",
+   "bytes": 1066
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-canonical-ao1.log",
+   "sha256": "fa911ac36b0595fba9815f96f323ad197c0d11a9f6136d5aae0e57a9a7a132b1",
+   "bytes": 942
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-canonical.log",
+   "sha256": "738a1580b5816a6fea1c4b3e26350500cb9ab4d7c5d5a8b98374cfe1e496bbcb",
+   "bytes": 938
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-chignon.log",
+   "sha256": "494d03e4b6f5fa35bd2e8c94cc7c9b696f8cef482333145b118c211ff7b01f55",
+   "bytes": 1222
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-dutch-braid.log",
+   "sha256": "85a06ef50af1664e4b6885ed2a0c63af4d541435594cd184f167fbc60ca8c263",
+   "bytes": 1045
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-french-braid.log",
+   "sha256": "71ab3f100bc496d11f635b644cd308086e54ad58e657cc31d594e06ee7557955",
+   "bytes": 1232
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-high-ponytail.log",
+   "sha256": "e0f5c316c64cc74555a4b6549066e474994818c406d76f22fb05b87f6cc32438",
+   "bytes": 689
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-ombre-nocolour.log",
+   "sha256": "0ad8dac43978cef09cbe2541bc5ff53eff955883afd41f8795885554881ef5f3",
+   "bytes": 1047
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-ombre.log",
+   "sha256": "c628f38735aeabf7df3067243a6e8803e45f7c3073cde6e78d0370be8315c94b",
+   "bytes": 1038
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-salt-and-pepper.log",
+   "sha256": "9c1f416d523a828127c18773a0efa74e97374cd923fba9dbc1ba605dfa67cfce",
+   "bytes": 1048
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-salt-nocolour.log",
+   "sha256": "91566f13a009e477f6d4692767ab4b56b75d245ab8468e5ec6c4aff1d5d7d1a7",
+   "bytes": 1046
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/logs/gpu-soft-waves.log",
+   "sha256": "a1b6d6afe2b82ac24ddd86f2b5c96f44cdffbbafadf22f588ccd4b7dba66c165",
+   "bytes": 1043
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/metrics.json",
+   "sha256": "becd3d96f8d8482dede03f24fa3a79831c51a111c8e07cc0648fe25a691b0a7f",
+   "bytes": 5074
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/bob-with-bangs.json",
+   "sha256": "f643face5cdad0b502e51af4e140f9e26fef10a6f21174e4e0e651d6d30abe19",
+   "bytes": 1001
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/braid-ao0.json",
+   "sha256": "5209de0882c76dc25fa340b7f41699debd550fe499f49645f9dc0f33132c71a7",
+   "bytes": 919
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/braid.json",
+   "sha256": "5ee30f749c33990bd3870fe6ec043781e338fe33563dfc3e393057774199b6ab",
+   "bytes": 1004
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/braided-bun.json",
+   "sha256": "317797c5bcafcaa516dc3df214838d0128a0cd0221a9d8fa084b3751f73b1f06",
+   "bytes": 1008
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/braided-crown.json",
+   "sha256": "0523cfdfeb2c0a8caf28c33ca4ad990d4a8966178acaba413a51e26d323c6f95",
+   "bytes": 1006
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/brown-to-blonde-ombre.json",
+   "sha256": "f00b7c439fe09bb398fd41759ad385ec48e86969933d28cb31f666e87a79bd56",
+   "bytes": 1011
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/canonical-ao0.json",
+   "sha256": "1fb48447cc9fd8da6baa6162bf63f190f1f206cf01f9977c89ebf6be65319c90",
+   "bytes": 956
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/canonical-ao1.json",
+   "sha256": "d104039412112f67484405584a1df8abb068e7c114491d3167843758b1b6ceb8",
+   "bytes": 956
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/chignon.json",
+   "sha256": "1ac636ee5fded1f559dbf39fb0b5c581c5a2be57bdb78ae107a30bf133a124a1",
+   "bytes": 1008
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/dutch-braid.json",
+   "sha256": "39117d0952af644da0011876560965b22d629813d6613641579e0a8373a79bb1",
+   "bytes": 1008
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/french-braid.json",
+   "sha256": "e1bdce523303733222f755900d1ed975ee0451c2e40467b07ca9dc961f7d11d1",
+   "bytes": 1012
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/high-ponytail.json",
+   "sha256": "9a058b4feff54d7869355fa53d8805eb8aadf0bf669206b7be159fe99d85fcf4",
+   "bytes": 1008
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/ombre-nocolour.json",
+   "sha256": "ffcaf6a64ef0738c38199a8367584afc19b3ce1e48697d47fd1cc2e2c0bfe8dc",
+   "bytes": 920
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/salt-and-pepper.json",
+   "sha256": "3194859d85814c492ebb7a99f26ae6e24d7bbaabf0b250abec1d269d67cd3cfe",
+   "bytes": 1013
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/salt-nocolour.json",
+   "sha256": "36d309e49e443b3f249af20c54d9bed0b1fbf0bd6fc6d6b1d2ca52131dd4a4d8",
+   "bytes": 925
+  },
+  {
+   "path": "docs/engine-status-2026-12-12/hair/evidence/gpu-resident/presets/soft-waves.json",
+   "sha256": "a77a645673ba878762d35fa54c92f629f1ccfb356249504e059a4b03e08fa357",
+   "bytes": 1009
+  }
+ ]
+}

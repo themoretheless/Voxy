@@ -7,8 +7,13 @@
 const BSDF: &str = include_str!("../../voxy_demos/src/hair_bsdf.wgsl");
 const BASE: &str = include_str!("../../voxy_demos/src/female_hair_material.wgsl");
 const TANGENT: &str = include_str!("../../voxy_demos/src/female_hair_material_tangent.wgsl");
+const PRELIT: &str = include_str!("../../voxy_demos/src/female_material.wgsl");
 
 #[test]
+#[allow(
+    clippy::too_many_lines,
+    reason = "single table-driven naga validation for BSDF, both materials and the prelit template"
+)]
 fn hair_bsdf_and_both_materials_parse_and_validate() {
     // The Rust composer replaces `const` lines inside this delimited block;
     // keep the block markers and every injectable constant name stable.
@@ -48,10 +53,54 @@ fn hair_bsdf_and_both_materials_parse_and_validate() {
         assert!(source.contains("const HAIR_AO_STRENGTH: f32 = 1.0;"));
         assert!(source.contains("const HAIR_GLINT_STRENGTH: f32 = 1.0;"));
     }
+    // The prelit host material (`female_material.wgsl`) carries the same
+    // marked block for the task-188 analytic hair response; its standalone
+    // default template and a patched non-default variant must both validate.
+    assert!(PRELIT.contains("// >>> MATERIAL CONSTANTS"));
+    assert!(PRELIT.contains("// <<< MATERIAL CONSTANTS"));
+    for name in [
+        "HAIR_CUTICLE_TILT",
+        "HAIR_LONG_ROUGHNESS",
+        "HAIR_AZ_ROUGHNESS",
+        "HAIR_ASPECT_RATIO",
+        "HAIR_CUTICLE_PATH_MM",
+        "HAIR_GLINT_STRENGTH",
+        "HAIR_AO_STRENGTH",
+        "HAIR_R_GAIN",
+        "HAIR_TT_GAIN",
+        "HAIR_TRT_GAIN",
+        "HAIR_DIFFUSE_GAIN",
+        "HAIR_AMBIENT_GAIN",
+        "HAIR_MS_GAIN",
+        "HAIR_KEY_RADIANCE",
+        "HAIR_DUAL_FORWARD",
+        "HAIR_DUAL_DENSITY",
+        "HAIR_DUAL_DEPTH",
+        "HAIR_SHOULDER_START",
+        "HAIR_SHOULDER_RANGE",
+    ] {
+        assert_eq!(
+            PRELIT.matches(&format!("const {name}:")).count(),
+            1,
+            "prelit {name} must be declared once"
+        );
+    }
+    let prelit_patched = PRELIT
+        .replace(
+            "const HAIR_LONG_ROUGHNESS: f32 = 0.105;",
+            "const HAIR_LONG_ROUGHNESS: f32 = 0.240000;",
+        )
+        .replace(
+            "const HAIR_CUTICLE_TILT: f32 = -0.052;",
+            "const HAIR_CUTICLE_TILT: f32 = -0.072800;",
+        );
+    assert_ne!(prelit_patched, PRELIT);
     let composed = [
         ("hair_bsdf", BSDF.to_owned()),
         ("female_hair_material", format!("{BSDF}\n{BASE}")),
         ("female_hair_material_tangent", format!("{BSDF}\n{TANGENT}")),
+        ("female_material_prelit", PRELIT.to_owned()),
+        ("female_material_prelit_patched", prelit_patched),
     ];
     for (name, source) in composed {
         let module = naga::front::wgsl::parse_str(&source)

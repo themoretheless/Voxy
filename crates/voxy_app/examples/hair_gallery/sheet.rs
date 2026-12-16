@@ -350,9 +350,41 @@ pub(super) fn compose_contact_sheet(
     width: u32,
     height: u32,
 ) -> (Vec<u8>, u32, u32) {
+    compose_contact_sheet_labelled(rows, views, width, height, "VOXY HAIR GALLERY", "VIEWS")
+}
+
+/// Motion contact sheet: rows = presets, columns = motion phases; each cell is
+/// a 2x2 composite (front/side/back/close-up) at 480x270 inside a 1920-wide
+/// sheet (240x135 per view), so all presets x phases x views stay compact.
+pub(super) fn compose_motion_contact_sheet(
+    rows: &[ContactRow],
+    phases: &[String],
+    width: u32,
+    height: u32,
+) -> (Vec<u8>, u32, u32) {
+    compose_contact_sheet_labelled(
+        rows,
+        phases,
+        width,
+        height,
+        "VOXY HAIR MOTION",
+        "PHASES (4 VIEWS EACH)",
+    )
+}
+
+fn compose_contact_sheet_labelled(
+    rows: &[ContactRow],
+    views: &[String],
+    width: u32,
+    height: u32,
+    title: &str,
+    unit: &str,
+) -> (Vec<u8>, u32, u32) {
     let view_count = views.len().max(1) as u32;
-    let cell_width = width / view_count;
-    let cell_height = (cell_width * height / width).max(1);
+    // Keep cells even so motion 2x2 view composites (half-size cells) line up
+    // exactly; standard 1920x1080 inputs are unaffected (480x270 cells).
+    let cell_width = (width / view_count) & !1;
+    let cell_height = ((cell_width * height / width).max(1)) & !1;
     let label_height = 26u32;
     let header_height = 70u32;
     let sheet_height = header_height + rows.len() as u32 * (label_height + cell_height);
@@ -364,14 +396,15 @@ pub(super) fn compose_contact_sheet(
         &mut sheet,
         [width, sheet_height],
         [16, 8],
-        "VOXY HAIR GALLERY",
+        title,
         SHEET_TITLE,
         2,
     );
+    // Row count is omitted so shard contact sheets stack under one header.
     let subtitle = format!(
-        "{} PRESETS - {} VIEWS - {}X{} OFFSCREEN - PHOTOREAL HAIR BSDF",
-        rows.len(),
+        "{} {} - {}X{} OFFSCREEN - PHOTOREAL HAIR BSDF",
         views.len(),
+        unit,
         width,
         height
     );
@@ -474,6 +507,81 @@ pub(super) fn compose_preset_sheet(
                 SHEET_MUTED,
                 2,
             );
+        }
+    }
+    (sheet, width, height)
+}
+
+/// Per-preset motion strip: rows = views (front/side/back/close-up), columns =
+/// motion phases, 240x135 cells plus a 78 px label column and 26 px header
+/// (1038x566 for 4 phases / 4 views). `phase_views[phase][view]` are RGB cells.
+pub(super) fn compose_motion_strip(
+    phase_views: &[Vec<Vec<u8>>],
+    view_names: &[String],
+    phase_labels: &[String],
+    cell_width: u32,
+    cell_height: u32,
+) -> (Vec<u8>, u32, u32) {
+    let phases = phase_views.len().max(1);
+    let views = view_names.len().max(1);
+    let label_width = 78u32;
+    let header_height = 26u32;
+    let width = label_width + phases as u32 * cell_width;
+    let height = header_height + views as u32 * cell_height;
+    let mut sheet = vec![0u8; (width * height * 3) as usize];
+    for pixel in sheet.chunks_exact_mut(3) {
+        pixel.copy_from_slice(&SHEET_BACKGROUND);
+    }
+    for (phase_index, label) in phase_labels.iter().take(phases).enumerate() {
+        let x = label_width + phase_index as u32 * cell_width + 8;
+        draw_text(
+            &mut sheet,
+            [width, height],
+            [x as i32, 7],
+            &label.to_uppercase(),
+            SHEET_MUTED,
+            2,
+        );
+    }
+    for (view_index, view) in view_names.iter().take(views).enumerate() {
+        let row_top = header_height + view_index as u32 * cell_height;
+        draw_text(
+            &mut sheet,
+            [width, height],
+            [6, (row_top + 8) as i32],
+            &view.to_uppercase(),
+            SHEET_TEXT,
+            1,
+        );
+        for phase_index in 0..phases {
+            let cell_x = label_width + phase_index as u32 * cell_width;
+            if let Some(thumb) = phase_views
+                .get(phase_index)
+                .and_then(|views| views.get(view_index))
+            {
+                blit_rgb(
+                    &mut sheet,
+                    width,
+                    thumb,
+                    cell_width,
+                    cell_height,
+                    cell_x,
+                    row_top,
+                );
+            }
+            for line_y in row_top..(row_top + cell_height).min(height) {
+                for line_x in [cell_x, cell_x + cell_width - 1] {
+                    if line_x < width {
+                        let index = ((line_y * width + line_x) * 3) as usize;
+                        sheet[index..index + 3].copy_from_slice(&SHEET_LINE);
+                    }
+                }
+            }
+        }
+        let y = row_top.saturating_sub(1);
+        for x in 0..width {
+            let index = ((y * width + x) * 3) as usize;
+            sheet[index..index + 3].copy_from_slice(&SHEET_LINE);
         }
     }
     (sheet, width, height)

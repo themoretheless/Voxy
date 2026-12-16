@@ -1,0 +1,6 @@
+# command: git diff --check
+# cwd: /Users/themoretheless/Documents/Sources/voxy
+# utc: 2026-12-16T22:57:46Z
+# git head: 57d62bcd3954a2a564ddcefada9901a5e1a1c030 (dirty=495)
+
+diff-check-exit=0

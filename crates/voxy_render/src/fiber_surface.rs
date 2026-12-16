@@ -22,6 +22,31 @@ impl FiberSurfaceInput {
         radius: f32,
         taper: f32,
     ) -> Result<Self, SceneError> {
+        Self::build(frames, followers, offsets, radius, taper, None)
+    }
+    /// Extended constructor: an optional per-follower exposure/AO stream
+    /// (`color.a`, same length as `offsets`) written to the vertex alpha channel
+    /// by the scatter shader. The legacy [`Self::new`] path omits it and keeps
+    /// writing opaque alpha `1.0`; RGB still comes from frame `w` × `offsets.w`.
+    pub fn new_with_exposure(
+        frames: &[FiberSurfaceFrame],
+        followers: u32,
+        offsets: &[[f32; 4]],
+        radius: f32,
+        taper: f32,
+        exposure: &[f32],
+    ) -> Result<Self, SceneError> {
+        Self::build(frames, followers, offsets, radius, taper, Some(exposure))
+    }
+    #[allow(clippy::too_many_lines)]
+    fn build(
+        frames: &[FiberSurfaceFrame],
+        followers: u32,
+        offsets: &[[f32; 4]],
+        radius: f32,
+        taper: f32,
+        exposure: Option<&[f32]>,
+    ) -> Result<Self, SceneError> {
         let count = frames
             .len()
             .checked_mul(followers as usize)
@@ -38,6 +63,12 @@ impl FiberSurfaceInput {
                 .iter()
                 .any(|x| !x.is_finite())
             || offsets.iter().flatten().any(|x| !x.is_finite())
+            || exposure.is_some_and(|values| {
+                values.len() != count / 4
+                    || values
+                        .iter()
+                        .any(|x| !x.is_finite() || !(0.0..=1.0).contains(x))
+            })
         {
             return Err(SceneError::InvalidGeometry);
         }
@@ -57,7 +88,9 @@ impl FiberSurfaceInput {
                 return Err(SceneError::InvalidGeometry);
             }
         }
-        let offsets_word = 8usize
+        // Header (9 words): count, followers, frames_start, offsets_start,
+        // output_start, radius, taper, transform_start, exposure_start (0 = none).
+        let offsets_word = 9usize
             .checked_add(
                 frames
                     .len()
@@ -73,8 +106,11 @@ impl FiberSurfaceInput {
                     .ok_or(SceneError::GeometryCapacityExceeded)?,
             )
             .ok_or(SceneError::GeometryCapacityExceeded)?;
-        let output_word = transform_word
+        let exposure_word = transform_word
             .checked_add(16)
+            .ok_or(SceneError::GeometryCapacityExceeded)?;
+        let output_word = exposure_word
+            .checked_add(exposure.map_or(0, <[f32]>::len))
             .ok_or(SceneError::GeometryCapacityExceeded)?;
         let total = output_word
             .checked_add(
@@ -91,16 +127,24 @@ impl FiberSurfaceInput {
         words.extend_from_slice(&[
             count as u32,
             followers,
-            8,
+            9,
             offsets_word as u32,
             output_word as u32,
             radius.to_bits(),
             taper.to_bits(),
             transform_word as u32,
+            if exposure.is_some() {
+                exposure_word as u32
+            } else {
+                0
+            },
         ]);
         words.extend_from_slice(bytemuck::cast_slice(frames));
         words.extend(offsets.iter().flatten().map(|x| x.to_bits()));
         words.extend(glam::Mat4::IDENTITY.to_cols_array().map(f32::to_bits));
+        if let Some(exposure) = exposure {
+            words.extend(exposure.iter().map(|x| x.to_bits()));
+        }
         words.resize(total, 0);
         Ok(Self {
             words,
@@ -118,8 +162,9 @@ impl FiberSurfaceInput {
     }
     /// Atomically replaces only dynamic frames; immutable offsets and resident output remain intact.
     pub fn replace_frames(&mut self, frames: &[FiberSurfaceFrame]) -> Result<&[u8], SceneError> {
+        let start = self.words[2] as usize;
         let end = self.words[3] as usize;
-        if frames.len() != (end - 8) / 16 {
+        if frames.len() != (end - start) / 16 {
             return Err(SceneError::InvalidGeometry);
         }
         // Reuse the same admission rules before changing any resident input words.
@@ -139,8 +184,8 @@ impl FiberSurfaceInput {
                 return Err(SceneError::InvalidGeometry);
             }
         }
-        self.words[8..end].copy_from_slice(bytemuck::cast_slice(frames));
-        Ok(bytemuck::cast_slice(&self.words[8..end]))
+        self.words[start..end].copy_from_slice(bytemuck::cast_slice(frames));
+        Ok(bytemuck::cast_slice(&self.words[start..end]))
     }
 
     /// Object pose is applied after local follower/radial expansion, matching CPU order.
@@ -171,6 +216,19 @@ impl FiberSurfaceInput {
         }
         Ok(&bytes[self.output_word * 4..])
     }
+    /// Per-follower exposure/AO value when the input was built with
+    /// [`Self::new_with_exposure`]; `None` for the legacy opaque path or an
+    /// out-of-range follower index.
+    #[must_use]
+    pub fn exposure_value(&self, follower: usize) -> Option<f32> {
+        let start = self.words[8] as usize;
+        let followers = self.words[1] as usize;
+        let frame_count = (self.words[3] as usize - self.words[2] as usize) / 16;
+        if start == 0 || follower >= frame_count * followers {
+            return None;
+        }
+        Some(f32::from_bits(self.words[start + follower]))
+    }
 }
 pub const FIBER_SURFACE_SHADER: &str = include_str!("fiber_surface.wgsl");
 #[cfg(test)]
@@ -198,8 +256,40 @@ mod tests {
         let mut moved = f;
         moved.position_arc[1] = 0.1;
         assert_eq!(resident.replace_frames(&[moved]).unwrap().len(), 64);
-        assert_eq!(&resident.bytes()[96..], &immutable[96..]);
+        assert_eq!(&resident.bytes()[100..], &immutable[100..]);
         assert!(FiberSurfaceInput::new(&[invalid], 1, &[[0., 0., 0., 1.]], 0.0003, 0.6).is_err());
+        assert!(
+            FiberSurfaceInput::new_with_exposure(&[f], 1, &[[0., 0., 0., 1.]], 0.0003, 0.6, &[0.5])
+                .is_ok()
+        );
+        assert!(
+            FiberSurfaceInput::new_with_exposure(&[f], 1, &[[0., 0., 0., 1.]], 0.0003, 0.6, &[1.5])
+                .is_err()
+        );
+        // Exposure stream: alpha values are addressable per follower and survive
+        // frame/transform replacement; the legacy constructor reports `None`.
+        assert_eq!(resident.exposure_value(0), None);
+        let mut exposed = FiberSurfaceInput::new_with_exposure(
+            &[f, f],
+            2,
+            &[[0., 0., 0., 1.]; 4],
+            0.0003,
+            0.6,
+            &[0.2, 0.9, 0.5, 0.75],
+        )
+        .unwrap();
+        assert_eq!(exposed.exposure_value(0), Some(0.2));
+        assert_eq!(exposed.exposure_value(3), Some(0.75));
+        assert_eq!(exposed.exposure_value(4), None);
+        assert_eq!(exposed.replace_frames(&[moved, moved]).unwrap().len(), 128);
+        assert_eq!(exposed.exposure_value(2), Some(0.5));
+        assert_eq!(
+            exposed
+                .replace_transform(glam::Mat4::from_translation(glam::Vec3::Y))
+                .map(|_| ()),
+            Ok(())
+        );
+        assert_eq!(exposed.exposure_value(3), Some(0.75));
         let before_pose = resident.bytes().to_vec();
         assert!(resident.replace_transform(glam::Mat4::ZERO).is_err());
         assert!(

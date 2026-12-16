@@ -1,0 +1,7 @@
+BODY MODEL: 60866 vertices, 121728 triangles; actual surface skin: 636 vertices, 1268 triangles; 60866 render bindings
+HAIR: 469 Cosserat guides, 20 segments each; E=4 GPa, fiber diameter=80 um; animated triangle contacts + guide self-contact
+Facial render mouth opening: 340 seal triangles
+Model smoke on AdapterInfo { name: "Apple M4 Max", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: "", driver: "", driver_info: "", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }
+SECONDARY SAMPLE: frame=0 simulated_s=0.250000 advance_ms=7191.169
+Mesh update CPU: median 494.57 ms, max 494.57 ms
+PASS: snapshot saved to docs/engine-status-2026-12-12/hair/evidence/gpu-resident/cpu/canonical.png

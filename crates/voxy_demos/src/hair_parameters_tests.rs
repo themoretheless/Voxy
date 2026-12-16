@@ -456,3 +456,117 @@ fn colour_gradient_highlights_lowlights_and_variation() {
         [0.80, 0.20, 0.0]
     );
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn round30_styles_controls_and_baby_helpers() {
+    let defaults = HairParameters::default();
+    assert!(defaults.geometry_is_default());
+    let schema = HairParameters::schema();
+    let entries = schema.as_array().unwrap();
+    assert_eq!(entries.len(), 41, "round-30 control count");
+    let groups: std::collections::BTreeSet<&str> = entries
+        .iter()
+        .map(|entry| entry["group"].as_str().unwrap())
+        .collect();
+    assert_eq!(groups.len(), 7);
+    let options = |key: &str| -> Vec<String> {
+        entries.iter().find(|entry| entry["key"] == key).unwrap()["options"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|value| value.as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(options("style").len(), 28);
+    assert_eq!(options("tie_style").len(), 18);
+    assert_eq!(
+        options("style"),
+        Hairstyle::ALL.map(Hairstyle::as_str).to_vec()
+    );
+    assert_eq!(
+        options("tie_style"),
+        TieStyle::ALL.map(TieStyle::as_str).to_vec()
+    );
+    for (name, style, tie) in [
+        (
+            "french-braid",
+            Hairstyle::FrenchBraid,
+            TieStyle::FrenchBraid,
+        ),
+        ("dutch-braid", Hairstyle::DutchBraid, TieStyle::DutchBraid),
+        ("braided-bun", Hairstyle::BraidedBun, TieStyle::BraidedBun),
+        ("half-up-bun", Hairstyle::HalfUpBun, TieStyle::HalfUpBun),
+        ("chignon", Hairstyle::Chignon, TieStyle::Chignon),
+    ] {
+        assert_eq!(Hairstyle::parse(name), Some(style));
+        assert_eq!(style.as_str(), name);
+        assert_eq!(TieStyle::parse(name), Some(tie));
+        assert_eq!(style.auto_tie(), tie);
+        assert!(style.is_tied() && style.uses_hold());
+    }
+    for (key, min, max, default) in [
+        ("baby_hair_strength", 0.0, 1.0, 0.0),
+        ("baby_hair_length_m", 0.008, 0.050, 0.026),
+        ("wrap_band_darkness", 0.0, 1.0, 0.35),
+    ] {
+        assert_eq!(defaults.value(key), Some(default));
+        let control = entries.iter().find(|entry| entry["key"] == key).unwrap();
+        assert_eq!(control["min"].as_f64().unwrap() as f32, min);
+        assert_eq!(control["max"].as_f64().unwrap() as f32, max);
+        assert_eq!(control["default"].as_f64().unwrap() as f32, default);
+        let schema_min = control["min"].as_f64().unwrap();
+        let schema_max = control["max"].as_f64().unwrap();
+        let patch = |value: f64| {
+            let mut object = serde_json::Map::new();
+            object.insert(key.to_owned(), serde_json::json!(value));
+            serde_json::Value::Object(object)
+        };
+        assert!(defaults.patched(&patch(schema_min)).is_ok());
+        assert!(defaults.patched(&patch(schema_max)).is_ok());
+        assert!(defaults.patched(&patch(schema_max + 0.5)).is_err());
+    }
+    // Geometry fast-path inertness: baby length and wrap darkening are inert
+    // until baby strength is non-zero / a wrap actually exists.
+    assert!(
+        defaults
+            .patched(&serde_json::json!({"baby_hair_length_m": 0.04}))
+            .unwrap()
+            .geometry_is_default()
+    );
+    assert!(
+        defaults
+            .patched(&serde_json::json!({"wrap_band_darkness": 0.9}))
+            .unwrap()
+            .geometry_is_default()
+    );
+    assert!(
+        !defaults
+            .patched(&serde_json::json!({"baby_hair_strength": 0.2}))
+            .unwrap()
+            .geometry_is_default()
+    );
+    // GPU base colour helper: canonical base (no shade) and ombre gradient.
+    let base = hair_fibre_base_color(&defaults, 0, 0.0);
+    let canonical = pigment_rgb(defaults.eumelanin, defaults.pheomelanin, defaults.gray);
+    for channel in 0..3 {
+        assert!((base[channel] - canonical[channel]).abs() < 1e-7);
+    }
+    let shaded = hair_fibre_color(&defaults, 0, 0, 0.0);
+    for channel in 0..3 {
+        assert!((shaded[channel] - canonical[channel] * 0.8).abs() < 1e-6);
+        assert!(shaded[channel] < base[channel]);
+    }
+    let ombre_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/characters/hair-presets/brown-to-blonde-ombre.json");
+    let ombre = HairParameters::from_file(ombre_path).unwrap();
+    let root = hair_fibre_base_color(&ombre, 0, 0.0);
+    let tip = hair_fibre_base_color(&ombre, 0, 1.0);
+    let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    assert!(
+        luma(tip) > luma(root) * 1.5,
+        "ombre base colour gradient missing: root {} tip {}",
+        luma(root),
+        luma(tip)
+    );
+}

@@ -1,7 +1,7 @@
-# command: cargo build --locked -p voxy_app --example female_render --example hair_render --example hair_gallery --example hair_constructor --example hair_bsdf_evidence --example bodycam
+# command: cargo build --locked -p voxy_app --example hair_constructor --example hair_render --example female_render --example hair_gallery --example bodycam --example hair_bsdf_evidence
 # cwd: /Users/themoretheless/Documents/Sources/voxy
-# utc: 2026-12-16T19:44:21Z
-# git head: bb5d37e871193f2dc479a728138deba2c4b2bd71 (dirty=359)
+# utc: 2026-12-16T22:57:22Z
+# git head: 57d62bcd3954a2a564ddcefada9901a5e1a1c030 (dirty=492)
 
    Compiling voxy_app v0.1.0 (/Users/themoretheless/Documents/Sources/voxy/crates/voxy_app)
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 2.73s
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 3.58s

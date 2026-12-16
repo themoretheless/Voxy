@@ -104,6 +104,11 @@ pub(super) struct FemaleGpu {
     pub(super) hair_material: crate::HairMaterial,
     /// Whether the hair geometry uses the explicit-director (tangent) material.
     pub(super) hair_material_tangent: bool,
+    /// Whether the combined prelit mesh (`cube`) carries the hair material
+    /// response (`female_material.wgsl` composed for this material). False for
+    /// dedicated/composed hair paths (`hair_geometry`) and GPU-secondary/film
+    /// previews whose combined geometry is not owned here.
+    pub(super) hair_material_prelit: bool,
 }
 
 impl FemaleGpu {
@@ -125,22 +130,34 @@ impl FemaleGpu {
         if material == self.hair_material {
             return Ok(());
         }
+        let variant = if self.hair_material_tangent {
+            "tangent"
+        } else if self.hair_material_prelit {
+            "prelit"
+        } else {
+            "base"
+        };
         let shader = if self.hair_material_tangent {
             crate::hair_material_tangent_shader_with_params(&material)
+        } else if self.hair_material_prelit {
+            crate::female_prelit_shader_with_params(&material)
         } else {
             crate::hair_material_shader_with_params(&material)
         };
-        if let Some(hair) = &mut self.hair_geometry {
+        if self.hair_material_prelit {
+            // Combined prelit mesh (`hair_constructor`/default female_render):
+            // recompile the opaque material so roughness/cuticle/AO changes in
+            // the active preset update the analytic prelit hair response.
+            pollster::block_on(scene.set_geometry_opaque_shader(device, &mut self.cube, &shader))?;
+            eprintln!(
+                "HAIR MATERIAL recompiled roughness={:.3} cuticle={:.3} variant={variant}",
+                surface.roughness, surface.cuticle
+            );
+        } else if let Some(hair) = &mut self.hair_geometry {
             pollster::block_on(scene.set_geometry_opaque_shader(device, hair, &shader))?;
             eprintln!(
-                "HAIR MATERIAL recompiled roughness={:.3} cuticle={:.3} variant={}",
-                surface.roughness,
-                surface.cuticle,
-                if self.hair_material_tangent {
-                    "tangent"
-                } else {
-                    "base"
-                }
+                "HAIR MATERIAL recompiled roughness={:.3} cuticle={:.3} variant={variant}",
+                surface.roughness, surface.cuticle
             );
         }
         self.hair_material = material;
@@ -514,7 +531,7 @@ impl FemaleScene {
             female.mesh()?
         };
         let BodyGeometry {
-            cube,
+            mut cube,
             hair_geometry,
             gpu_hair,
         } = body_geometry(female, plan, &gpu, &mesh)?;
@@ -535,6 +552,20 @@ impl FemaleScene {
         let hair_material =
             crate::HairMaterial::from_surface_material(&female.hair_surface_material());
         let hair_material_tangent = gpu_hair.is_some();
+        // Plain combined-mesh path (hair_constructor/FemaleScene::animation,
+        // default female_render): compose the prelit hair material response.
+        // Dedicated hair paths set the composed BSDF on `hair_geometry`; GPU
+        // secondary/film previews own their deformed/film geometry and are not
+        // composed here.
+        let hair_material_prelit =
+            !plan.hair && !plan.async_full && !plan.secondary && !plan.surface_light && !plan.body;
+        if hair_material_prelit {
+            let prelit = crate::female_prelit_shader_with_params(&hair_material);
+            pollster::block_on(
+                gpu.scene
+                    .set_geometry_opaque_shader(gpu.device, &mut cube, &prelit),
+            )?;
+        }
         self.gpu = Some(FemaleGpu {
             cube,
             hair_geometry,
@@ -561,6 +592,7 @@ impl FemaleScene {
             last_view_position: None,
             hair_material,
             hair_material_tangent,
+            hair_material_prelit,
         });
         self.start_full_model_worker(gpu.paused)?;
         Ok(texture)
