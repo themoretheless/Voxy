@@ -1,7 +1,6 @@
-[1216/035740.036928:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
-[1216/035740.037179:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
-[44683:1362583:1216/035740.089179:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[1216/052352.598446:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[1216/052352.598722:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[72282:1645846:1216/052352.650976:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
 
-DevTools listening on ws://127.0.0.1:53136/devtools/browser/4bdb3261-1eb7-456e-a6dd-754781a07f33
+DevTools listening on ws://127.0.0.1:65146/devtools/browser/96a0dfa3-8645-4729-9aed-78babe596389
 Trying to load the allocator multiple times. This is *not* supported.
-[44683:1362543:1216/035744.508448:ERROR:components/webapps/browser/web_contents/web_app_url_loader.cc:458] Error loading about:blank  navigation failed to commit.

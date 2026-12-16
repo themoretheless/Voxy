@@ -12,12 +12,12 @@ use std::path::{Path, PathBuf};
 use voxy_audio_device::OutputConnection;
 use voxy_gameplay::{
     AngularMotionBatch, BoxCollider, CameraShake, CharacterBody, CharacterPhysics, FollowCamera,
-    FollowSmoother, ParticleSystem, PlatformMotion, Scene2dAnimation, Scene2dPhysics,
-    Scene3dPhysics, SceneAudioRuntime, SceneDecals, SceneLiquidRuntime, SceneUiRuntime,
-    SceneUiSnapshot, TriggerEvent, TriggerTracker, UiActionEvent, UiActionHandlers,
-    extract_scene_audio, step_kinematic_bodies_with_dynamics, step_scene_physics_joints,
-    validate_and_prepare_routes, validate_game_descriptors,
-    validate_game_descriptors_with_liquid_runtime,
+    FollowSmoother, NavigationRuntime, NavigationRuntimeStatus, ParticleSystem, PlatformMotion,
+    Scene2dAnimation, Scene2dPhysics, Scene3dPhysics, SceneAudioRuntime, SceneDecals,
+    SceneLiquidRuntime, SceneUiRuntime, SceneUiSnapshot, SupportQueryBudget, TriggerEvent,
+    TriggerTracker, UiActionEvent, UiActionHandlers, extract_scene_audio,
+    step_kinematic_bodies_with_dynamics, step_scene_physics_joints, validate_and_prepare_routes,
+    validate_game_descriptors, validate_game_descriptors_with_liquid_runtime,
 };
 use voxy_input::InputMap;
 use voxy_player::{parse_scene_load_action, register_builtin_ui_handlers};
@@ -327,6 +327,7 @@ pub struct StandaloneRuntime {
     secondary_follow: Option<FollowState>,
     authored_view: Option<OrbitView>,
     joint_targets: Vec<(voxy_scene::ObjectId, NodeId)>,
+    navigation: NavigationRuntime,
 }
 
 /// This identifier only has meaning inside our render-only controls snapshot.
@@ -405,6 +406,10 @@ impl StandaloneRuntime {
         Ok(reloaded)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "player runtime construction composes all bounded subsystems and navigation state"
+    )]
     fn build_for_loaded(
         registry: ComponentRegistry,
         mut project: LoadedPlayerProject,
@@ -415,6 +420,13 @@ impl StandaloneRuntime {
             .transpose()
             .map_err(|e| e.to_string())?;
         validate_and_prepare_routes(&mut project.loaded)?;
+        let mut navigation_budget = SupportQueryBudget::new(65_536).map_err(|e| e.to_string())?;
+        let navigation = NavigationRuntime::from_scene(
+            &project.loaded.graph,
+            |id| project.loaded.resolve(id),
+            &mut navigation_budget,
+        )
+        .map_err(|e| e.to_string())?;
         let liquid =
             build_liquid_runtime(&project.provider, &project.assets, &project.loaded.graph)?;
         if let Some(liq) = &liquid {
@@ -508,7 +520,14 @@ impl StandaloneRuntime {
             secondary_follow,
             authored_view,
             joint_targets,
+            navigation,
         })
+    }
+
+    /// Dynamic navigation runtime diagnostics for the current scene.
+    #[must_use]
+    pub fn navigation_status(&self) -> NavigationRuntimeStatus {
+        self.navigation.status()
     }
 
     pub fn active_view(&self) -> Option<&OrbitView> {
@@ -828,6 +847,7 @@ impl StandaloneRuntime {
         }
         self.animation_time = (self.animation_time + elapsed as f32).min(86_400.0);
         let stepped = self.step_simulation(elapsed)?;
+        self.refresh_navigation()?;
         self.camera_shake.update(elapsed as f32);
         if stepped > 0 {
             self.sync_and_mix_audio(stepped, audio_out)?;
@@ -861,6 +881,41 @@ impl StandaloneRuntime {
             self.transition_to_scene(&target_scene)?;
         }
         Ok(stepped)
+    }
+
+    /// Rebuilds navigation routes when navigation-relevant scene content changed.
+    ///
+    /// Budget/admission/validation rejections preserve the previous published
+    /// routes and are exposed through [`Self::navigation_status`]; unreachable
+    /// destinations drop their stale route safely rather than steering through
+    /// new obstacles.
+    fn refresh_navigation(&mut self) -> Result<(), String> {
+        let mut budget = SupportQueryBudget::new(65_536).map_err(|e| e.to_string())?;
+        match self.navigation.refresh(
+            &self.project.loaded.graph,
+            |id| self.project.loaded.resolve(id),
+            &mut budget,
+        ) {
+            Ok(refresh) => {
+                if refresh.route_updates.is_empty() {
+                    return Ok(());
+                }
+                refresh
+                    .apply_to_scene(&mut self.project.loaded.graph)
+                    .map_err(|e| e.to_string())?;
+                if let Some(physics) = &mut self.physics {
+                    physics
+                        .synchronize(&self.project.loaded.graph)
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            Err(error) => {
+                if std::env::var_os("VOXY_NAVMESH_TRACE").is_some() {
+                    eprintln!("NAVMESH DYNAMIC rejected: {error}");
+                }
+            }
+        }
+        Ok(())
     }
 
     #[expect(
@@ -1877,5 +1932,284 @@ mod tests {
         apply_zoom(&mut view, -1.0);
         apply_zoom(&mut view, 0.0);
         assert!((view.distance - 4.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn per_tick_navigation_refresh_replans_after_static_obstacle_edits() {
+        let target =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/reference-3d-action");
+        let registry = crate::loader::build_player_registry().unwrap();
+        let project = LoadedPlayerProject::open(&target, &registry).unwrap();
+        let mut runtime = StandaloneRuntime::start(registry, project, false).unwrap();
+        let viewport = Vec2::new(960., 540.);
+        let owner = runtime
+            .project
+            .loaded
+            .graph
+            .active_components::<voxy_gameplay::NpcDestination>()
+            .next()
+            .map(|(owner, _)| owner)
+            .expect("authored NPC destination");
+        let initial_status = runtime.navigation_status();
+        assert_eq!(initial_status.revision, 0);
+        assert!(initial_status.route_count >= 1);
+        let initial_route = runtime
+            .project
+            .loaded
+            .graph
+            .component::<voxy_gameplay::NpcRoute>(owner)
+            .unwrap()
+            .expect("prepared route")
+            .clone();
+        runtime.advance(FIXED_DT, viewport, None).unwrap();
+        assert_eq!(runtime.navigation_status().revision, 0);
+
+        let obstacle = runtime
+            .project
+            .loaded
+            .graph
+            .spawn(
+                None,
+                voxy_scene::Transform {
+                    translation: Vec3::new(2.0, 1.0, 3.0),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        runtime
+            .project
+            .loaded
+            .graph
+            .insert_component(
+                obstacle,
+                BoxCollider {
+                    half_extents: [0.45, 1.0, 0.45],
+                },
+            )
+            .unwrap();
+        runtime.advance(FIXED_DT, viewport, None).unwrap();
+        let blocked = runtime.navigation_status();
+        assert_eq!(blocked.revision, 1);
+        assert_eq!(blocked.rejected_refreshes, 0);
+        assert_eq!(blocked.recomputed_routes, 1);
+        let updated = runtime
+            .project
+            .loaded
+            .graph
+            .component::<voxy_gameplay::NpcRoute>(owner)
+            .unwrap()
+            .expect("updated route")
+            .clone();
+        assert_ne!(updated, initial_route);
+        assert!(updated.waypoints().iter().all(|point| {
+            !(point[0] > 1.55 && point[0] < 2.45 && point[2] > 2.55 && point[2] < 3.45)
+        }));
+
+        runtime
+            .project
+            .loaded
+            .graph
+            .remove_component::<BoxCollider>(obstacle)
+            .unwrap();
+        runtime.advance(FIXED_DT, viewport, None).unwrap();
+        let cleared = runtime.navigation_status();
+        assert_eq!(cleared.revision, 2);
+        assert_eq!(cleared.rejected_refreshes, 0);
+        assert_eq!(
+            runtime
+                .project
+                .loaded
+                .graph
+                .component::<voxy_gameplay::NpcRoute>(owner)
+                .unwrap()
+                .expect("replanned route")
+                .goal(),
+            initial_route.goal()
+        );
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checkpoint roundtrip compares uninterrupted and restored dynamic route progress"
+    )]
+    #[test]
+    fn checkpoint_restores_navigation_runtime_and_continues_route_progress() {
+        let target =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/reference-3d-action");
+        let registry = crate::loader::build_player_registry().unwrap();
+        let project = LoadedPlayerProject::open(&target, &registry).unwrap();
+        let mut runtime = StandaloneRuntime::start(registry.clone(), project, true).unwrap();
+        let viewport = Vec2::new(960., 540.);
+        let owner = runtime
+            .project
+            .loaded
+            .graph
+            .active_components::<voxy_gameplay::NpcDestination>()
+            .next()
+            .map(|(owner, _)| owner)
+            .expect("authored NPC destination");
+        for _ in 0..12 {
+            runtime.advance(FIXED_DT, viewport, None).unwrap();
+        }
+        let progressed = runtime
+            .project
+            .loaded
+            .graph
+            .local(owner)
+            .unwrap()
+            .translation;
+        assert!(progressed.x > 1.5, "NPC should be past the start cell");
+        let bytes = runtime.save_bytes().unwrap();
+        let project = LoadedPlayerProject::open(&target, &registry).unwrap();
+        let mut restored = StandaloneRuntime::load_bytes(&bytes, project, registry).unwrap();
+        assert_eq!(
+            restored.navigation_status().route_count,
+            runtime.navigation_status().route_count
+        );
+        let restored_owner = restored
+            .project
+            .loaded
+            .graph
+            .active_components::<voxy_gameplay::NpcDestination>()
+            .next()
+            .map(|(owner, _)| owner)
+            .expect("restored NPC destination");
+        assert!(
+            restored
+                .project
+                .loaded
+                .graph
+                .component::<voxy_gameplay::NpcRoute>(restored_owner)
+                .unwrap()
+                .is_some()
+        );
+
+        for (runtime, owner) in [(&mut runtime, owner), (&mut restored, restored_owner)] {
+            let obstacle = runtime
+                .project
+                .loaded
+                .graph
+                .spawn(
+                    None,
+                    voxy_scene::Transform {
+                        translation: Vec3::new(1.0, 1.0, 3.0),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            runtime
+                .project
+                .loaded
+                .graph
+                .insert_component(
+                    obstacle,
+                    BoxCollider {
+                        half_extents: [0.45, 1.0, 0.45],
+                    },
+                )
+                .unwrap();
+            runtime.advance(FIXED_DT, viewport, None).unwrap();
+            let status = runtime.navigation_status();
+            assert_eq!(status.preserved_routes, 1);
+            assert_eq!(status.rejected_refreshes, 0);
+            let position = runtime
+                .project
+                .loaded
+                .graph
+                .local(owner)
+                .unwrap()
+                .translation;
+            assert!(position.x > progressed.x - 0.1);
+        }
+        for _ in 0..15 {
+            runtime.advance(FIXED_DT, viewport, None).unwrap();
+            restored.advance(FIXED_DT, viewport, None).unwrap();
+        }
+        let original_position = runtime
+            .project
+            .loaded
+            .graph
+            .local(owner)
+            .unwrap()
+            .translation;
+        let restored_position = restored
+            .project
+            .loaded
+            .graph
+            .local(restored_owner)
+            .unwrap()
+            .translation;
+        assert!(
+            (original_position - restored_position).length() < 1e-4,
+            "restored route progress must match uninterrupted playback"
+        );
+        assert!(restored_position.x > progressed.x);
+    }
+
+    #[test]
+    fn checkpoint_restore_accepts_owner_outside_destination_region() {
+        let target =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/reference-3d-action");
+        let registry = crate::loader::build_player_registry().unwrap();
+        let project = LoadedPlayerProject::open(&target, &registry).unwrap();
+        let mut runtime = StandaloneRuntime::start(registry.clone(), project, true).unwrap();
+        let viewport = Vec2::new(960., 540.);
+        let owner = runtime
+            .project
+            .loaded
+            .graph
+            .active_components::<voxy_gameplay::NpcDestination>()
+            .next()
+            .map(|(owner, _)| owner)
+            .expect("authored NPC destination");
+        runtime.advance(FIXED_DT, viewport, None).unwrap();
+        runtime
+            .project
+            .loaded
+            .graph
+            .set_local(
+                owner,
+                voxy_scene::Transform {
+                    translation: Vec3::new(7.5, 0.51, 3.0),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let bytes = runtime.save_bytes().unwrap();
+        let project = LoadedPlayerProject::open(&target, &registry).unwrap();
+        let mut restored = StandaloneRuntime::load_bytes(&bytes, project, registry).unwrap();
+        let restored_owner = restored
+            .project
+            .loaded
+            .graph
+            .active_components::<voxy_gameplay::NpcDestination>()
+            .next()
+            .map(|(owner, _)| owner)
+            .expect("restored NPC destination");
+        assert_eq!(restored.navigation_status().route_count, 1);
+        assert!(
+            restored
+                .project
+                .loaded
+                .graph
+                .component::<voxy_gameplay::NpcRoute>(restored_owner)
+                .unwrap()
+                .is_some()
+        );
+        restored.advance(FIXED_DT, viewport, None).unwrap();
+        let status = restored.navigation_status();
+        assert_eq!(status.rejected_refreshes, 0);
+        assert_eq!(status.unreachable_routes, 1);
+        assert_eq!(status.removed_routes, 1);
+        assert_eq!(status.route_count, 0);
+        assert!(
+            restored
+                .project
+                .loaded
+                .graph
+                .component::<voxy_gameplay::NpcRoute>(restored_owner)
+                .unwrap()
+                .is_none()
+        );
     }
 }

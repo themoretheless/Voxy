@@ -216,6 +216,12 @@ fn prepare(
     project.active_scene_path = slot.scene_path;
     super::super::loader::models::ModelResources::check_slot(&authored, &loaded)?;
     project.loaded = loaded;
+    let mut navigation_budget = SupportQueryBudget::new(65_536)?;
+    let navigation = NavigationRuntime::from_scene(
+        &project.loaded.graph,
+        |id| project.loaded.resolve(id),
+        &mut navigation_budget,
+    )?;
     let models = super::super::loader::models::ModelResources::load(&mut project)?;
     let animations = voxy_model_runtime::AnimationRuntime::restore_portable(
         &project.loaded.graph,
@@ -277,6 +283,7 @@ fn prepare(
         secondary_follow,
         authored_view: slot.authored_view,
         joint_targets,
+        navigation,
     })
 }
 

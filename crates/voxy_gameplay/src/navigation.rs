@@ -9,7 +9,12 @@ use voxy_input::InputMap;
 use voxy_navigation::{Cell, HeightfieldNavGrid, NavLink, NavigationError};
 use voxy_scene::{NodeId, ObjectId, SceneGraph, SceneId};
 
+mod dynamic;
 mod navmesh;
+pub use dynamic::{
+    MAX_DYNAMIC_ROUTES, NavigationFingerprint, NavigationRefresh, NavigationRefreshState,
+    NavigationRouteUpdate, NavigationRuntime, NavigationRuntimeError, NavigationRuntimeStatus,
+};
 pub use navmesh::{NavMeshLinkElement, NavPolygonElement, NpcNavMeshDestination, SceneNavMesh};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -736,6 +741,12 @@ impl NpcRoute {
     #[must_use]
     pub fn goal(&self) -> DVec3 {
         DVec3::from_array(*self.waypoints.last().expect("nonempty route"))
+    }
+
+    /// World-space waypoints of this validated route, including both endpoints.
+    #[must_use]
+    pub fn waypoints(&self) -> &[[f64; 3]] {
+        &self.waypoints
     }
 
     pub(crate) fn completed(&self, cursor: RouteCursor) -> bool {

@@ -13,10 +13,10 @@ byte-identical.
 Final `web/pkg` rebuilt from the current tree with
 `VOXY_WEB_PROFILE=dev VOXY_WASM_BINDGEN=/tmp/voxy-wasm-bindgen-0.2.127/bin/wasm-bindgen web/build.sh`:
 
-- `web/pkg/voxy_web_bg.wasm`: 40,836,919 B, SHA-256
-  `162d6b46c47957b7ac2df39394c369bc8ddbf71d13547555c68f00f1ade26036`
-- `web/pkg/voxy_web.js`: 168,646 B, SHA-256
-  `42b9f0f7324542427d1f3891b03c8cc269382f5e411c15fed1e1d996aeab8e1e`
+- `web/pkg/voxy_web_bg.wasm`: 41,767,170 B, SHA-256
+  `bc8f5a0251a29ffef337de2f4805474978c11a0b82b0e687dd05a9cdb0f1b7cd`
+- `web/pkg/voxy_web.js`: 174,478 B, SHA-256
+  `e738dd46fdc291b462feabb93afce2dfdd7c738dbb3a1b26af60ae5f4ec0b89c`
 - Browser: `Google Chrome Canary.app` (`Chrome/161.0.8219.4`) and
   `Microsoft Edge.app` (`Edg/159.0.4402.55`), headless. The qualification
   shell runs inside an outer process sandbox, so the test launcher adds

@@ -28,6 +28,8 @@ const LAYERS: &[&[&str]] = &[
         "linear_3d",
         "rigid_2d",
         "oriented_2d",
+        "oriented_3d",
+        "oriented_capsule_3d",
         "capsule_3d",
         "rigid_3d",
         "sphere_3d",

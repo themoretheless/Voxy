@@ -134,10 +134,12 @@ pub use liquid_runtime::{
 };
 pub use liquid_source::{LiquidPulse, LiquidSource};
 pub use navigation::{
-    NavLinkElement, NavMeshLinkElement, NavPolygonElement, NavigationFollower, NpcDestination,
-    NpcNavMeshDestination, NpcRoute, SceneNavMesh, SceneNavigationError, SceneNavigationGrid,
-    SceneNavigationSettings, prepare_npc_routes, prepare_npc_routes_with_resolver,
-    step_navigation_followers,
+    MAX_DYNAMIC_ROUTES, NavLinkElement, NavMeshLinkElement, NavPolygonElement,
+    NavigationFingerprint, NavigationFollower, NavigationRefresh, NavigationRefreshState,
+    NavigationRouteUpdate, NavigationRuntime, NavigationRuntimeError, NavigationRuntimeStatus,
+    NpcDestination, NpcNavMeshDestination, NpcRoute, SceneNavMesh, SceneNavigationError,
+    SceneNavigationGrid, SceneNavigationSettings, prepare_npc_routes,
+    prepare_npc_routes_with_resolver, step_navigation_followers,
 };
 pub use particles_3d::{Particle3D, ParticleEmitter3D, ParticleShape3D, ParticleSystem};
 pub use physics_2d::{

@@ -5,7 +5,7 @@ use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 use voxy_assets::{AssetId, AssetLocations, PROJECT_PACKAGE_LIMITS, ResourcePackage};
 use voxy_gameplay::{
     BACK, BoxCollider, CharacterBody, CollisionLayers, FORWARD, FollowCamera, FollowSmoother,
-    GAMEPAD_JUMP, GAMEPAD_X, GAMEPAD_Z, JUMP, LEFT, RIGHT,
+    GAMEPAD_JUMP, GAMEPAD_X, GAMEPAD_Z, JUMP, LEFT, NavigationRuntime, RIGHT, SupportQueryBudget,
 };
 use voxy_input::InputMap;
 use voxy_model::{ModelAnimation, ModelAsset, ModelRetarget};
@@ -73,6 +73,7 @@ pub(crate) struct ProjectGame {
     render_worlds: RenderWorldCache,
     registry: ComponentRegistry,
     dynamics: simulation::Dynamics,
+    navigation: NavigationRuntime,
     input: InputMap,
     graphics: ProjectGraphics,
 }
@@ -514,6 +515,13 @@ impl ProjectGame {
         let mut loaded = voxy_player::read_packaged_scene_at(package, &source, assets, &registry)
             .map_err(error)?;
         voxy_gameplay::validate_and_prepare_routes(&mut loaded).map_err(error)?;
+        let mut navigation_budget = SupportQueryBudget::new(65_536).map_err(error)?;
+        let navigation = NavigationRuntime::from_scene(
+            &loaded.graph,
+            |id| loaded.resolve(id),
+            &mut navigation_budget,
+        )
+        .map_err(error)?;
         shadows::validate(&loaded.graph)?;
         let dynamics = simulation::Dynamics::build(&data, &loaded)?;
         if loaded
@@ -569,6 +577,7 @@ impl ProjectGame {
             render_worlds: RenderWorldCache::default(),
             registry,
             dynamics,
+            navigation,
             input: voxy_gameplay::player_input_with_gamepad().map_err(error)?,
             data,
             scene,
@@ -690,6 +699,7 @@ impl ProjectGame {
             .dispatch(&self.loaded.graph, &mut self.simulation)?;
         self.dynamics.sync_character(&self.loaded.graph)?;
         let steps = self.step_simulation(elapsed)?;
+        self.refresh_navigation()?;
         self.ticks = self.ticks.saturating_add(u64::from(steps));
         if steps > 0 {
             self.sound.mix(&self.loaded.graph, steps)?;
@@ -707,6 +717,23 @@ impl ProjectGame {
             *self = next;
         }
         Ok(steps)
+    }
+
+    /// Rebuilds routes when navigation-relevant scene content changed. Rejected
+    /// refreshes preserve the previous published grid/routes; route updates are
+    /// published into the detached runtime graph before the next tick.
+    fn refresh_navigation(&mut self) -> Result<(), JsValue> {
+        let mut budget = SupportQueryBudget::new(65_536).map_err(error)?;
+        if let Ok(refresh) = self.navigation.refresh(
+            &self.loaded.graph,
+            |id| self.loaded.resolve(id),
+            &mut budget,
+        ) {
+            refresh
+                .apply_to_scene(&mut self.loaded.graph)
+                .map_err(error)?;
+        }
+        Ok(())
     }
 
     fn step_simulation(&mut self, elapsed: f64) -> Result<u32, JsValue> {
