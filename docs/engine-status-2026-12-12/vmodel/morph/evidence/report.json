@@ -1,0 +1,175 @@
+{
+  "wasm_sha256": "162d6b46c47957b7ac2df39394c369bc8ddbf71d13547555c68f00f1ade26036",
+  "bindings_sha256": "42b9f0f7324542427d1f3891b03c8cc269382f5e411c15fed1e1d996aeab8e1e",
+  "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
+  "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",
+  "page_sha256": "af275d4ff9d63ec157392196bb215818d8754fbc5535443c322ae00efb9b0f83",
+  "clock_sha256": "b9d29b722233604663b928bdc204c87b7b54185fc3bd14a524e2cec8ec1d10a8",
+  "selected": [
+    "webgpu-animation-morph",
+    "webgl-animation-morph",
+    "webgpu-animation-morph-transition",
+    "webgl-animation-morph-transition",
+    "webgpu-animation-morph-mixed",
+    "webgl-animation-morph-mixed",
+    "webgpu-animation-skin",
+    "webgl-animation-skin",
+    "webgpu-animation-animated-gltf",
+    "webgl-animation-animated-gltf"
+  ],
+  "results": {
+    "webgpu-animation-morph": {
+      "fixture": "morph.vpak",
+      "sha256": "20f48871072e6b912912403bdb98d44d904a6206ad5aaa54c246628608d25a5e",
+      "backend": "webgpu",
+      "browser": "Chrome/161.0.8219.4",
+      "passed": true,
+      "state_sha256": "b6e77b380d902815fff64a7ebc9fea6018bce20af68e70ff888d83ddb0f9bcb3",
+      "captures": {
+        "frame-initial.png": "3c8ed883036ad612240d2dec42aa29fb3ff678d3155249032943f0bc018e5fd6",
+        "frame-posed.png": "bd8aca333e448cff12d2a79e8721c301276378292b341d52e8356ece1712d37a",
+        "frame-recovered.png": "bd8aca333e448cff12d2a79e8721c301276378292b341d52e8356ece1712d37a"
+      }
+    },
+    "webgl-animation-morph": {
+      "fixture": "morph.vpak",
+      "sha256": "20f48871072e6b912912403bdb98d44d904a6206ad5aaa54c246628608d25a5e",
+      "backend": "webgl",
+      "browser": "Chrome/161.0.8219.4",
+      "passed": true,
+      "state_sha256": "aeddc35a948a034783597579a1b14e27ac1a451883bab0f0d1f618412c5f89fa",
+      "captures": {
+        "frame-initial.png": "3c8ed883036ad612240d2dec42aa29fb3ff678d3155249032943f0bc018e5fd6",
+        "frame-posed-replay.png": "bd8aca333e448cff12d2a79e8721c301276378292b341d52e8356ece1712d37a",
+        "frame-posed.png": "bd8aca333e448cff12d2a79e8721c301276378292b341d52e8356ece1712d37a"
+      }
+    },
+    "webgpu-animation-morph-transition": {
+      "fixture": "morph-transition.vpak",
+      "sha256": "d46282bbc71718f733f5d85101a193f4e3e618f78edecaae2fca6d5ecb8da48b",
+      "backend": "webgpu",
+      "browser": "Chrome/161.0.8219.4",
+      "passed": true,
+      "state_sha256": "ad1b1394e193bc3f162f4e48eb400721f1acd80b2ef019fb89a55f4541c22b8c",
+      "captures": {
+        "frame-fade-middle.png": "e9102ec3f7cf46f81aec2dd4eadd6d1c015ce5a4845b6d523e5bec48d5f74f13",
+        "frame-fade-recovered.png": "e9102ec3f7cf46f81aec2dd4eadd6d1c015ce5a4845b6d523e5bec48d5f74f13",
+        "frame-fade-rejected.png": "e9102ec3f7cf46f81aec2dd4eadd6d1c015ce5a4845b6d523e5bec48d5f74f13",
+        "frame-fade-start.png": "1fad0995c3fffe1295256439e73e839d97a2cf98f951bd674ab11c835c00e10d",
+        "frame-interrupted-start.png": "e9102ec3f7cf46f81aec2dd4eadd6d1c015ce5a4845b6d523e5bec48d5f74f13",
+        "frame-survey.png": "ab9ec56d63d11ef7e318f1df5d7215f1fa9e81976b95d7b9e578b1f09aa5a015",
+        "frame-walk.png": "1fad0995c3fffe1295256439e73e839d97a2cf98f951bd674ab11c835c00e10d"
+      }
+    },
+    "webgl-animation-morph-transition": {
+      "fixture": "morph-transition.vpak",
+      "sha256": "d46282bbc71718f733f5d85101a193f4e3e618f78edecaae2fca6d5ecb8da48b",
+      "backend": "webgl",
+      "browser": "Chrome/161.0.8219.4",
+      "passed": true,
+      "state_sha256": "7c3b72d9b2a26fe508633b8fe31bacf5e297749fa112b82fab46c71f4ae4a2f4",
+      "captures": {
+        "frame-fade-middle.png": "e9102ec3f7cf46f81aec2dd4eadd6d1c015ce5a4845b6d523e5bec48d5f74f13",
+        "frame-fade-rejected.png": "e9102ec3f7cf46f81aec2dd4eadd6d1c015ce5a4845b6d523e5bec48d5f74f13",
+        "frame-fade-replay.png": "e9102ec3f7cf46f81aec2dd4eadd6d1c015ce5a4845b6d523e5bec48d5f74f13",
+        "frame-fade-start.png": "1fad0995c3fffe1295256439e73e839d97a2cf98f951bd674ab11c835c00e10d",
+        "frame-interrupted-start.png": "e9102ec3f7cf46f81aec2dd4eadd6d1c015ce5a4845b6d523e5bec48d5f74f13",
+        "frame-survey.png": "ab9ec56d63d11ef7e318f1df5d7215f1fa9e81976b95d7b9e578b1f09aa5a015",
+        "frame-walk.png": "1fad0995c3fffe1295256439e73e839d97a2cf98f951bd674ab11c835c00e10d"
+      }
+    },
+    "webgpu-animation-morph-mixed": {
+      "fixture": "morph-mixed.vpak",
+      "sha256": "0fbc4ad11b12f32aff46f2cffefa17086010fd8cdec0144684509d7587fd96bf",
+      "backend": "webgpu",
+      "browser": "Chrome/161.0.8219.4",
+      "passed": true,
+      "state_sha256": "adf69008e7c8c26dafc1143f1c668470f9e647f6b4ad8261c55f2f5ed04e98db",
+      "captures": {
+        "frame-initial.png": "5d0f44f268e367c76071070cc0e307114b11ca6adcccfb7542c376d479b02672",
+        "frame-moving.png": "1d969f15d4b9a3e9fcf6b9f1c0002655d9243bcbe87de37aee7351dfa32b8130",
+        "frame-posed.png": "916c1217f1e927cace43faff82269fd1e88568f86f136c0fb2bf501bacc7a5c0",
+        "frame-recovered.png": "1d969f15d4b9a3e9fcf6b9f1c0002655d9243bcbe87de37aee7351dfa32b8130",
+        "frame-weight-0.png": "e562de33f322b8e3531108d1d10ee8bb73e6b928c650024cd70989ce6d3acc53",
+        "frame-weight-1.png": "d4f5af47ce48978ff273e1168480344f1b45eeda6fd67ebfe696c4c0341074b6"
+      }
+    },
+    "webgl-animation-morph-mixed": {
+      "fixture": "morph-mixed.vpak",
+      "sha256": "0fbc4ad11b12f32aff46f2cffefa17086010fd8cdec0144684509d7587fd96bf",
+      "backend": "webgl",
+      "browser": "Chrome/161.0.8219.4",
+      "passed": true,
+      "state_sha256": "a1b545a161f48ece38478db7905fe859c36f8bff374bc2dbae446cf896218809",
+      "captures": {
+        "frame-initial.png": "5d0f44f268e367c76071070cc0e307114b11ca6adcccfb7542c376d479b02672",
+        "frame-moving.png": "1d969f15d4b9a3e9fcf6b9f1c0002655d9243bcbe87de37aee7351dfa32b8130",
+        "frame-posed.png": "916c1217f1e927cace43faff82269fd1e88568f86f136c0fb2bf501bacc7a5c0",
+        "frame-replay.png": "1d969f15d4b9a3e9fcf6b9f1c0002655d9243bcbe87de37aee7351dfa32b8130",
+        "frame-weight-0.png": "e562de33f322b8e3531108d1d10ee8bb73e6b928c650024cd70989ce6d3acc53",
+        "frame-weight-1.png": "d4f5af47ce48978ff273e1168480344f1b45eeda6fd67ebfe696c4c0341074b6"
+      }
+    },
+    "webgpu-animation-skin": {
+      "fixture": "skin.vpak",
+      "sha256": "9e3dfe9ee4093593ce568c71730c83296d6f72de954d2318eede6749a414623b",
+      "backend": "webgpu",
+      "browser": "Chrome/161.0.8219.4",
+      "passed": true,
+      "state_sha256": "497f7101bf0962d3ec06aa4663b6d90908e475216a455a39ff0e412c85600634",
+      "captures": {
+        "frame-initial.png": "3c8ed883036ad612240d2dec42aa29fb3ff678d3155249032943f0bc018e5fd6",
+        "frame-posed.png": "e567af13a9e11ce40e9799a37dffa40ee6ff3b0d53882ed36cdca80449d6fb4a",
+        "frame-recovered.png": "e567af13a9e11ce40e9799a37dffa40ee6ff3b0d53882ed36cdca80449d6fb4a"
+      }
+    },
+    "webgl-animation-skin": {
+      "fixture": "skin.vpak",
+      "sha256": "9e3dfe9ee4093593ce568c71730c83296d6f72de954d2318eede6749a414623b",
+      "backend": "webgl",
+      "browser": "Chrome/161.0.8219.4",
+      "passed": true,
+      "state_sha256": "1fed0f4267da075bab297332bc88a87172e61a029194b9742a2422f8dcbca758",
+      "captures": {
+        "frame-initial.png": "3c8ed883036ad612240d2dec42aa29fb3ff678d3155249032943f0bc018e5fd6",
+        "frame-posed-replay.png": "e567af13a9e11ce40e9799a37dffa40ee6ff3b0d53882ed36cdca80449d6fb4a",
+        "frame-posed.png": "e567af13a9e11ce40e9799a37dffa40ee6ff3b0d53882ed36cdca80449d6fb4a"
+      }
+    },
+    "webgpu-animation-animated-gltf": {
+      "fixture": "animated-gltf.vpak",
+      "sha256": "f7ebaef78cdc28bb7257235e0391e84e9caad69e5e2bedfbdcd2b8f009c313db",
+      "backend": "webgpu",
+      "browser": "Chrome/161.0.8219.4",
+      "passed": true,
+      "state_sha256": "28064975a0c291172bab485f897ffd478e03d88692d70d6ade3475382f6f2750",
+      "captures": {
+        "frame-initial.png": "3c8ed883036ad612240d2dec42aa29fb3ff678d3155249032943f0bc018e5fd6",
+        "frame-posed.png": "e567af13a9e11ce40e9799a37dffa40ee6ff3b0d53882ed36cdca80449d6fb4a",
+        "frame-recovered.png": "e567af13a9e11ce40e9799a37dffa40ee6ff3b0d53882ed36cdca80449d6fb4a"
+      }
+    },
+    "webgl-animation-animated-gltf": {
+      "fixture": "animated-gltf.vpak",
+      "sha256": "f7ebaef78cdc28bb7257235e0391e84e9caad69e5e2bedfbdcd2b8f009c313db",
+      "backend": "webgl",
+      "browser": "Chrome/161.0.8219.4",
+      "passed": true,
+      "state_sha256": "950d3cf831a1fa25b0fbc91ef7b012f7426dbbe4c0636dbbe05f21b36d218d08",
+      "captures": {
+        "frame-initial.png": "3c8ed883036ad612240d2dec42aa29fb3ff678d3155249032943f0bc018e5fd6",
+        "frame-posed-replay.png": "e567af13a9e11ce40e9799a37dffa40ee6ff3b0d53882ed36cdca80449d6fb4a",
+        "frame-posed.png": "e567af13a9e11ce40e9799a37dffa40ee6ff3b0d53882ed36cdca80449d6fb4a"
+      }
+    }
+  },
+  "character_pairs": {},
+  "motion_pairs": {},
+  "touch_continuation": {
+    "runs": 0,
+    "samples": 0,
+    "desktop": false
+  },
+  "exact_pixels": false,
+  "passed": true
+}

@@ -148,6 +148,21 @@ impl<'a> World<'a> {
                         .ok_or_else(|| error("missing project CPU skin geometry"))?;
                     (geometry, part.matrix, None)
                 }
+                PartGeometry::CpuMorph => {
+                    let geometry = instance
+                        .skinned_lod
+                        .as_ref()
+                        .and_then(|state| {
+                            state
+                                .selected
+                                .filter(|&level| level > 0)
+                                .and_then(|level| state.cpu_levels.get(&level))
+                        })
+                        .map(|(geometry, _)| geometry)
+                        .or(instance.cpu_geometry[index].as_ref())
+                        .ok_or_else(|| error("missing project CPU morph geometry"))?;
+                    (geometry, part.matrix, None)
+                }
                 PartGeometry::Lod => {
                     let lod = model
                         .lod

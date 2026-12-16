@@ -88,6 +88,7 @@ impl LodUpload<'_> {
         state: &Owner,
         source: &voxy_render::SkinnedLodMesh,
         level: usize,
+        weights: &[f32],
     ) -> Result<LodGeometry, EditorError> {
         if let (Some(skinner), Some(Primitive::Skin { instance, .. })) =
             (self.skinner, state.primitives.first())
@@ -100,7 +101,8 @@ impl LodUpload<'_> {
                 self.budget,
             )?))
         } else {
-            let local = source.prepare(&state.frame.skin_matrices, glam::Mat4::IDENTITY)?;
+            let local =
+                source.prepare_morph(&state.frame.skin_matrices, glam::Mat4::IDENTITY, weights)?;
             let mesh = local
                 .posed_scene_mesh(level, state.model.primitives[0].color)?
                 .with_material_coordinates(
@@ -307,7 +309,13 @@ impl AnimatedModels {
             return Ok(None);
         };
         let frame = &state.frame;
-        let posed = source.prepare(&frame.skin_matrices, world)?;
+        let weights = state.model.frame_weights(frame)?;
+        let bind_weights = weights.first().map_or(&[][..], Vec::as_slice);
+        let posed = match source.prepare_morph(&frame.skin_matrices, world, bind_weights) {
+            Ok(posed) => posed,
+            Err(voxy_render::SkinnedLodError::MorphWeightOutOfBounds) => return Ok(None),
+            Err(error) => return Err(error.into()),
+        };
         let mut min = glam::Vec3::splat(f32::INFINITY);
         let mut max = glam::Vec3::splat(f32::NEG_INFINITY);
         for position in posed.positions() {
@@ -465,12 +473,29 @@ impl AnimatedModels {
             return Ok(());
         };
         let frame = &state.frame;
+        let weights = state
+            .model
+            .frame_weights(frame)
+            .map_err(|e| e.to_string())?;
+        let lod_weights = weights.first().map_or(&[][..], Vec::as_slice);
         // Exact palette/world equality permits reuse across cameras and paused frames.
         // A failed replacement leaves the accepted certificate and view history intact.
         let candidate = if state.prepared_lod.as_ref().is_none_or(|posed| {
-            posed.model() != world || posed.joints() != frame.skin_matrices.as_slice()
+            posed.model() != world
+                || posed.joints() != frame.skin_matrices.as_slice()
+                || posed.weights() != lod_weights
         }) {
-            Some(source.prepare(&frame.skin_matrices, world)?)
+            match source.prepare_morph(&frame.skin_matrices, world, lod_weights) {
+                Ok(posed) => Some(posed),
+                Err(voxy_render::SkinnedLodError::MorphWeightOutOfBounds) => {
+                    // Weights left the certified domain: render exact base geometry.
+                    state.prepared_lod = None;
+                    state.lod_levels.clear();
+                    state.lod_history.clear();
+                    return Ok(());
+                }
+                Err(error) => return Err(error.into()),
+            }
         } else {
             None
         };
@@ -494,7 +519,7 @@ impl AnimatedModels {
                 live,
                 budget,
             }
-            .stage(state, source, level)?;
+            .stage(state, source, level, lod_weights)?;
             state.lod_levels.insert(level, geometry);
         }
         if let Some(candidate) = candidate {
@@ -616,9 +641,6 @@ impl AnimatedModels {
             return Ok(());
         }
         let weights = model.frame_weights(&frame)?;
-        if model.has_morph() && lod.is_some() {
-            return Err("morph LOD needs a morph-aware error certificate".into());
-        }
         let needs_cpu = self.skinner.is_none()
             || model
                 .primitives
@@ -642,7 +664,23 @@ impl AnimatedModels {
             {
                 return Err("skeletal LOD source differs from animation model".into());
             }
-            Some(source.prepare(&frame.skin_matrices, glam::Mat4::IDENTITY)?)
+            if model.has_morph() {
+                let names = model.morph_target_names(0)?;
+                let morph = model
+                    .morph_source(0)?
+                    .ok_or("skeletal LOD morph source is missing")?;
+                if !source.morph_matches(&morph, &names) {
+                    return Err("skeletal LOD morph source differs from animation model".into());
+                }
+            } else if source.morph_targets().is_some() {
+                return Err("skeletal LOD morph source differs from animation model".into());
+            }
+            let lod_weights = weights.first().map_or(&[][..], Vec::as_slice);
+            match source.prepare_morph(&frame.skin_matrices, glam::Mat4::IDENTITY, lod_weights) {
+                Ok(posed) => Some(posed),
+                Err(voxy_render::SkinnedLodError::MorphWeightOutOfBounds) => None,
+                Err(error) => return Err(error.into()),
+            }
         } else {
             None
         };
@@ -795,7 +833,13 @@ impl AnimatedModels {
             if lod_changed {
                 state.lod_history.clear();
             }
-            if lod_changed || self.skinner.is_none() {
+            if lod_changed || self.skinner.is_none() || needs_cpu {
+                state.lod_levels.clear();
+            }
+            if lod.is_some() && prepared_lod.is_none() {
+                // Uncertified morph weights (or a missing accepted pose) never
+                // keep a previously selected proven level alive.
+                state.lod_history.clear();
                 state.lod_levels.clear();
             }
             state.lod = lod;

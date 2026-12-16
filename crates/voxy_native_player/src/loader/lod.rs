@@ -27,6 +27,17 @@ pub(crate) const LOD_ARCHIVE_LIMITS: LodArchiveLimits = LodArchiveLimits {
     indices: 1_572_864,
     cells: 262_144,
 };
+/// Limits shared with the editor importer for morph-aware certified archives.
+pub(crate) const LOD_MORPH_ARCHIVE_LIMITS: voxy_render::MorphLodArchiveLimits =
+    voxy_render::MorphLodArchiveLimits {
+        bytes: 16 * 1024 * 1024,
+        positions: 65_536,
+        levels: 8,
+        indices: 1_572_864,
+        cells: 262_144,
+        morphs: 256,
+        morph_vectors: 1_500_000,
+    };
 /// OBJ limits shared with the editor importer for LOD base meshes.
 const OBJ_LIMITS: ObjLimits = ObjLimits {
     source_bytes: SOURCE_BYTES,
@@ -268,27 +279,63 @@ fn finish_skinned_asset(
     images: Vec<ImageAsset>,
 ) -> Result<SkinnedLodAsset, String> {
     let certificate = provider.read(&context.certificate_source.observation_id(), SOURCE_BYTES)?;
-    if model.has_morph() {
-        return Err("morph LOD needs a morph-aware error certificate".into());
-    }
     if model.primitives.len() != 1 {
         return Err("skeletal LOD requires one primitive".into());
     }
     let ModelGeometry::Skinned(mesh) = &model.primitives[0].geometry else {
         return Err("animated LOD requires a skinned primitive".into());
     };
-    let source = voxy_render::decode_skinned_lod_archive(
-        Arc::new(mesh.clone()),
-        &certificate,
-        LOD_ARCHIVE_LIMITS,
-    )
-    .map_err(|error| format!("skeletal LOD verification: {error}"))?;
+    let source = if model.has_morph() {
+        let names = model
+            .morph_target_names(0)
+            .map_err(|error| format!("morph LOD schema: {error}"))?;
+        let morph = model
+            .morph_source(0)
+            .map_err(|error| format!("morph LOD source: {error}"))?
+            .ok_or("morph LOD requires a morph source")?;
+        voxy_render::decode_skinned_morph_lod_archive(
+            Arc::new(mesh.clone()),
+            Arc::new(morph),
+            &names,
+            &certificate,
+            LOD_MORPH_ARCHIVE_LIMITS,
+        )
+        .map_err(|error| format!("skeletal LOD verification: {error}"))?
+    } else {
+        voxy_render::decode_skinned_lod_archive(
+            Arc::new(mesh.clone()),
+            &certificate,
+            LOD_ARCHIVE_LIMITS,
+        )
+        .map_err(|error| format!("skeletal LOD verification: {error}"))?
+    };
     let palette = model
         .skin_matrices(&model.skeleton.bind_pose())
         .map_err(|error| format!("skeletal LOD palette: {error}"))?;
-    source
-        .prepare(&palette, Mat4::IDENTITY)
-        .map_err(|error| format!("skeletal LOD palette: {error}"))?;
+    if model.has_morph() {
+        let frame = model
+            .bind_frame()
+            .map_err(|error| format!("skeletal LOD palette: {error}"))?;
+        let weights = model
+            .frame_weights(&frame)
+            .map_err(|error| format!("skeletal LOD palette: {error}"))?;
+        let bind_weights = weights.first().map_or(&[][..], Vec::as_slice);
+        if let Err(error) = source.prepare_morph(&palette, Mat4::IDENTITY, bind_weights) {
+            if !matches!(error, voxy_render::SkinnedLodError::MorphWeightOutOfBounds) {
+                return Err(format!("skeletal LOD palette: {error}"));
+            }
+            // Authored defaults outside the certified bound force LOD0 at
+            // runtime; still validate the morph/skin path at the weight origin.
+            let zeros = vec![0.0_f32; bind_weights.len()];
+            source
+                .prepare_morph(&palette, Mat4::IDENTITY, &zeros)
+                .map_err(|error| format!("skeletal LOD palette: {error}"))?;
+        }
+    } else {
+        source
+            .prepare(&palette, Mat4::IDENTITY)
+            .map_err(|error| format!("skeletal LOD palette: {error}"))?;
+    }
     if let Some(cfg) = context.sidecar {
         apply_texture_sidecar(&mut model, cfg);
     }
@@ -515,12 +562,76 @@ pub(crate) mod test_support {
         encode_glb(&document, bin)
     }
 
-    pub(crate) fn skinned_glb_with_morph() -> Vec<u8> {
+    /// Skinned morph fixture with an authored default weight and target deltas
+    /// equal to the base positions (accessor 0 reused as the morph target).
+    pub(crate) fn skinned_glb_with_morph_weight(weight: f32) -> Vec<u8> {
         skinned_glb_with(|document| {
             document["meshes"][0]["primitives"][0]["targets"] =
                 serde_json::json!([{"POSITION": 0}]);
-            document["meshes"][0]["weights"] = serde_json::json!([0.0]);
+            document["meshes"][0]["weights"] = serde_json::json!([weight]);
+            document["nodes"][1]["weights"] = serde_json::json!([weight]);
         })
+    }
+
+    /// Encodes a verified two-level morph archive for a skinned morph GLB.
+    pub(crate) fn skinned_morph_archive_for(glb: &[u8], bound: f32) -> Vec<u8> {
+        let model = ModelAsset::parse_animated(glb, &[], SKIN_MODEL_LIMITS).unwrap();
+        let ModelGeometry::Skinned(mesh) = &model.primitives[0].geometry else {
+            panic!("skinned fixture required");
+        };
+        let morph = model.morph_source(0).unwrap().unwrap();
+        let names = model.morph_target_names(0).unwrap();
+        let positions: Vec<_> = mesh
+            .vertices()
+            .iter()
+            .map(|vertex| vertex.position)
+            .collect();
+        let source = voxy_render::LodSurface {
+            positions: &positions,
+            indices: mesh.indices(),
+        };
+        let approximation = voxy_render::LodSurface {
+            positions: &positions,
+            indices: &SQUARE_COARSE_INDICES,
+        };
+        let proof =
+            voxy_render::generate_subdivided_lod_witnesses(source, approximation, 0, 100).unwrap();
+        voxy_render::encode_skinned_morph_lod_archive(
+            mesh,
+            &morph,
+            &names,
+            &vec![bound; names.len()],
+            &[voxy_render::CertifiedLodSubdivisionVariant {
+                indices: SQUARE_COARSE_INDICES.to_vec(),
+                source_to_variant: proof.source_to_approximation,
+                variant_to_source: proof.approximation_to_source,
+            }],
+            LOD_MORPH_ARCHIVE_LIMITS,
+        )
+        .unwrap()
+    }
+
+    /// Model and decoded morph LOD source for runtime tests.
+    pub(crate) fn morph_skinned_fixture(
+        glb: &[u8],
+        bound: f32,
+    ) -> (Arc<ModelAsset>, Arc<SkinnedLodMesh>) {
+        let model = Arc::new(ModelAsset::parse_animated(glb, &[], SKIN_MODEL_LIMITS).unwrap());
+        let archive = skinned_morph_archive_for(glb, bound);
+        let ModelGeometry::Skinned(mesh) = &model.primitives[0].geometry else {
+            panic!("skinned fixture required");
+        };
+        let morph = model.morph_source(0).unwrap().unwrap();
+        let names = model.morph_target_names(0).unwrap();
+        let lod = voxy_render::decode_skinned_morph_lod_archive(
+            Arc::new(mesh.clone()),
+            Arc::new(morph),
+            &names,
+            &archive,
+            LOD_MORPH_ARCHIVE_LIMITS,
+        )
+        .unwrap();
+        (model, Arc::new(lod))
     }
 
     pub(crate) fn skinned_glb_with_two_primitives() -> Vec<u8> {
@@ -812,19 +923,67 @@ mod tests {
     }
 
     #[test]
-    fn skinned_recipe_rejects_morph_and_multi_primitive_bases() {
+    fn morph_recipe_accepts_matching_certificate_and_rejects_mismatches() {
+        let dir = TempDir::new("morph");
+        let glb = test_support::skinned_glb_with_morph_weight(0.5);
+        let archive = test_support::skinned_morph_archive_for(&glb, 1.0);
+        std::fs::write(dir.0.join("base.glb"), &glb).unwrap();
+        std::fs::write(dir.0.join("proof.lod"), &archive).unwrap();
+        write_recipe(&dir.0, "base.glb", "proof.lod");
+        let LoadedLodModel::Skinned(asset) = load_any(&dir.0).unwrap() else {
+            panic!("morph recipe resolved to a static asset");
+        };
+        assert!(asset.model.has_morph());
+        assert_eq!(asset.lod.morph_weight_bounds(), Some(&[1.0_f32][..]));
+        assert_eq!(
+            asset.lod.morph_targets().unwrap()[0].name.as_ref(),
+            "node1.weight0"
+        );
+        let palette = asset
+            .model
+            .skin_matrices(&asset.model.skeleton.bind_pose())
+            .unwrap();
+        let prepared = asset
+            .lod
+            .prepare_morph(&palette, Mat4::IDENTITY, &[0.5])
+            .unwrap();
+        assert_eq!(prepared.weights(), &[0.5]);
+        // Base vertex 3 has target delta equal to its position, so 0.5 weight
+        // doubles that corner locally.
+        assert_eq!(prepared.positions()[3], [0.0, 1.5, 0.0]);
+
+        // A bound tighter than the authored default still loads; runtime must
+        // then fall back to base geometry instead of an uncertified level.
+        let tight = test_support::skinned_morph_archive_for(&glb, 0.25);
+        std::fs::write(dir.0.join("proof.lod"), &tight).unwrap();
+        assert!(matches!(
+            load_any(&dir.0).unwrap(),
+            LoadedLodModel::Skinned(_)
+        ));
+
+        // A legacy static archive cannot certify a morph base.
+        std::fs::write(dir.0.join("proof.lod"), test_support::skinned_archive()).unwrap();
+        let error = load_any(&dir.0).unwrap_err();
+        assert!(error.contains("skeletal LOD verification"), "{error}");
+
+        // Tampered delta bytes differ from the model morph basis.
+        let mut tampered = archive.clone();
+        let delta = 1.0_f32.to_bits().to_le_bytes();
+        let offset = tampered
+            .windows(4)
+            .rposition(|window| window == delta)
+            .unwrap();
+        tampered[offset..offset + 4].copy_from_slice(&2.0_f32.to_bits().to_le_bytes());
+        std::fs::write(dir.0.join("proof.lod"), &tampered).unwrap();
+        let error = load_any(&dir.0).unwrap_err();
+        assert!(error.contains("skeletal LOD verification"), "{error}");
+    }
+
+    #[test]
+    fn skinned_recipe_rejects_multi_primitive_bases() {
         let dir = TempDir::new("skinned-unsupported");
         std::fs::write(dir.0.join("proof.lod"), test_support::skinned_archive()).unwrap();
         write_recipe(&dir.0, "base.glb", "proof.lod");
-
-        std::fs::write(
-            dir.0.join("base.glb"),
-            test_support::skinned_glb_with_morph(),
-        )
-        .unwrap();
-        let error = load_any(&dir.0).unwrap_err();
-        assert!(error.contains("morph"), "{error}");
-
         std::fs::write(
             dir.0.join("base.glb"),
             test_support::skinned_glb_with_two_primitives(),

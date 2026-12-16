@@ -13,8 +13,9 @@ const mappedFade = mode === "retarget-fade" || mode === "retarget-fade-free";
 const freeFade = mode === "rigid-fade-free" || mode === "retarget-fade-free";
 const rigidFade = mode === "rigid-fade" || freeFade || mappedFade;
 const rootMotion = mode === "root-motion" || rotatedBasis || rigidRoot;
+const morphMixed = mode === "morph-mixed";
 assert.ok(port && url && fixture && screenshot,
-  'Usage: node project-animation.mjs CDP_PORT|webkit|firefox GAME_URL ANIMATED_VPAK SCREENSHOT_PREFIX [events|budget|transition|root-motion|root-basis|retarget-root|rigid-root|retarget-rigid|rigid-fade|rigid-fade-free|retarget-fade|retarget-fade-free]');
+  'Usage: node project-animation.mjs CDP_PORT|webkit|firefox GAME_URL ANIMATED_VPAK SCREENSHOT_PREFIX [events|budget|transition|root-motion|root-basis|retarget-root|rigid-root|retarget-rigid|rigid-fade|rigid-fade-free|retarget-fade|retarget-fade-free|morph-mixed]');
 const packageName = basename(fixture);
 const moduleUrl = new URL('pkg/voxy_web.js', url).href;
 const browser = await projectBrowser(port);
@@ -65,7 +66,10 @@ try {
   await waitFor(`document.querySelector('#status').textContent === ${JSON.stringify(packageName)}`);
   assert.equal(await evaluate("document.activeElement.id"), "game");
   await evaluate('driveFrames(1)');
-  assert.equal(await evaluate('window.testCharacter.engine.backend()'), 'BrowserWebGpu');
+  const expectedBackend = new URL(url).searchParams.get('backend') === 'webgl'
+    ? 'Gl' : 'BrowserWebGpu';
+  assert.equal(await evaluate('window.testCharacter.engine.backend()'), expectedBackend);
+  const gpuRecovery = expectedBackend === 'BrowserWebGpu';
 
   async function capture(label) {
     const rect = await evaluate(`(() => {
@@ -75,7 +79,113 @@ try {
     return browser.capture(screenshot + '-' + label + '.png', rect);
   }
 
-  if (mode === "budget") {
+  if (morphMixed) {
+    async function pixels(image) {
+      return await evaluate(`(async () => {
+        async function read(image) {
+          const data = await (await fetch('data:image/png;base64,' + image)).blob();
+          const bitmap = await createImageBitmap(data);
+          const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+          const context = canvas.getContext('2d');
+          context.drawImage(bitmap, 0, 0);
+          return [bitmap.width, bitmap.height, context.getImageData(0, 0, bitmap.width, bitmap.height).data];
+        }
+        return await read(${JSON.stringify(image)});
+      })()`);
+    }
+    function colorStats([width, height, data]) {
+      let red = 0, green = 0;
+      for (let i = 0; i < width * height; i++) {
+        const r = data[i * 4], g = data[i * 4 + 1], b = data[i * 4 + 2];
+        if (r >= 80 && r >= 1.5 * g && r >= 1.5 * b) red++;
+        if (g >= 80 && g >= 1.5 * r && g >= 1.5 * b) green++;
+      }
+      return {red, green};
+    }
+    function changedStats([width, height, before], [,, after]) {
+      let red = 0, green = 0, total = 0;
+      for (let i = 0; i < width * height; i++) {
+        const o = i * 4;
+        const ar = before[o], ag = before[o + 1], ab = before[o + 2];
+        const br = after[o], bg = after[o + 1], bb = after[o + 2];
+        if (ar === br && ag === bg && ab === bb) continue;
+        total++;
+        const redish = (r, g, b) => r >= 80 && r >= 1.5 * g && r >= 1.5 * b;
+        const greenish = (r, g, b) => g >= 80 && g >= 1.5 * r && g >= 1.5 * b;
+        if (redish(ar, ag, ab) || redish(br, bg, bb)) red++;
+        if (greenish(ar, ag, ab) || greenish(br, bg, bb)) green++;
+      }
+      return {red, green, total};
+    }
+    await evaluate('driveFrames(1)');
+    const initial = await capture('initial');
+    const initialStats = colorStats(await pixels(initial));
+    assert.ok(initialStats.red > 50, `red morph primitive missing: ${JSON.stringify(initialStats)}`);
+    assert.ok(initialStats.green > 50, `green non-morph primitive missing: ${JSON.stringify(initialStats)}`);
+    await evaluate('driveFrames(12)');
+    const posed = await capture('posed');
+    assert.ok(initial !== posed, 'morph animation must advance the rendered geometry');
+    const posedStats = colorStats(await pixels(posed));
+    assert.ok(posedStats.red > 50 && posedStats.green > 50, JSON.stringify(posedStats));
+
+    // Same root pose (speed 0, phase 0), morph weight override 0 vs 1:
+    // only the red morphing primitive may change; the green rigid sibling
+    // must remain byte-identical in its region.
+    async function override(weight, label) {
+      await evaluate(`window.testCharacter.engine.transition_project_animation('owner-0', JSON.stringify({
+        clip: null, clip_name: 'move', speed: 0, transition_seconds: 0,
+        morph_weights: {Face: [${weight}]},
+      }))`);
+      await evaluate(`(() => {
+        const canvas = document.querySelector('canvas');
+        window.testCharacter.engine.render(0, canvas.width, canvas.height);
+      })()`);
+      return await capture(label);
+    }
+    const zero = await override(0, 'weight-0');
+    const one = await override(1, 'weight-1');
+    assert.ok(zero !== one, 'morph weight override must change the rendered primitive');
+    const zeroStats = colorStats(await pixels(zero));
+    const oneStats = colorStats(await pixels(one));
+    assert.ok(zeroStats.red > 50 && oneStats.red > 50, JSON.stringify({zeroStats, oneStats}));
+    assert.equal(zeroStats.green, oneStats.green, 'non-morph sibling pixel count changed');
+    const overrideDelta = changedStats(await pixels(zero), await pixels(one));
+    assert.ok(overrideDelta.red > 20, `morph override changed red pixels: ${JSON.stringify(overrideDelta)}`);
+    assert.equal(overrideDelta.green, 0, `morph override changed non-morph sibling: ${JSON.stringify(overrideDelta)}`);
+
+    // Fade into the moving clip from the paused override pose, then verify the
+    // accepted frame survives recovery (WebGPU) or same-tick re-render (WebGL).
+    await evaluate(`window.testCharacter.engine.transition_project_animation('owner-0', JSON.stringify({
+      clip: null, clip_name: 'move', speed: 1, transition_seconds: 0.4, morph_weights: {},
+    }))`);
+    await evaluate('driveFrames(12)');
+    const moving = await capture('moving');
+    assert.ok(moving !== one, 'morph transition must advance the rendered pose');
+    if (gpuRecovery) {
+      await evaluate(`(() => {
+        window.originalAnimationCanvas = document.querySelector('canvas');
+        window.testCharacter.engine.destroy_device_for_validation();
+      })()`);
+      await waitFor('Boolean(window.testCharacter.engine.device_failure())');
+      await evaluate('driveFrames(1)');
+      await waitFor(`document.querySelector('canvas') !== window.originalAnimationCanvas
+        && document.querySelector('#status').textContent === ${JSON.stringify(packageName)}`);
+      await evaluate('driveFrames(1)');
+      assert.ok(moving === await capture('recovered'), 'GPU recovery must retain the morph frame');
+    } else {
+      await evaluate(`(() => {
+        const canvas = document.querySelector('canvas');
+        window.testCharacter.engine.render(0, canvas.width, canvas.height);
+      })()`);
+      assert.ok(moving === await capture('replay'), 'WebGL re-render must match the morph frame');
+    }
+    assert.deepEqual(errors, []);
+    console.log(JSON.stringify({
+      fixture: packageName, ticks: await evaluate('window.testCharacter.ticks'),
+      initialStats, posedStats, zeroStats, oneStats, overrideDelta,
+      recoveredExact: gpuRecovery, gpuRecovery,
+    }, null, 2));
+  } else if (mode === "budget") {
     const result = await evaluate(`(() => {
       const engine = window.testCharacter.engine;
       engine.step_project_game(29);
@@ -301,16 +411,24 @@ try {
     assert.ok(middle !== before, 'Fade must advance the rendered pose');
     const eventsBeforeRecovery = await evaluate('window.receivedAnimationEvents');
     assert.deepEqual(eventsBeforeRecovery.map(event => [event.clip,event.name]), [['Run','run-mark']]);
-    await evaluate(`(() => {
-      window.originalAnimationCanvas = document.querySelector('canvas');
-      window.testCharacter.engine.destroy_device_for_validation();
-    })()`);
-    await waitFor('Boolean(window.testCharacter.engine.device_failure())');
-    await evaluate('driveFrames(1)');
-    await waitFor(`document.querySelector('canvas') !== window.originalAnimationCanvas
-      && document.querySelector('#status').textContent === ${JSON.stringify(packageName)}`);
-    await evaluate('driveFrames(1)');
-    assert.ok(middle === await capture('fade-recovered'), 'GPU recovery must retain the blended pose');
+    if (gpuRecovery) {
+      await evaluate(`(() => {
+        window.originalAnimationCanvas = document.querySelector('canvas');
+        window.testCharacter.engine.destroy_device_for_validation();
+      })()`);
+      await waitFor('Boolean(window.testCharacter.engine.device_failure())');
+      await evaluate('driveFrames(1)');
+      await waitFor(`document.querySelector('canvas') !== window.originalAnimationCanvas
+        && document.querySelector('#status').textContent === ${JSON.stringify(packageName)}`);
+      await evaluate('driveFrames(1)');
+      assert.ok(middle === await capture('fade-recovered'), 'GPU recovery must retain the blended pose');
+    } else {
+      await evaluate(`(() => {
+        const canvas = document.querySelector('canvas');
+        window.testCharacter.engine.render(0, canvas.width, canvas.height);
+      })()`);
+      assert.ok(middle === await capture('fade-replay'), 'WebGL re-render must retain the blended pose');
+    }
     assert.match(await switchClip('missing', 0.25), /missing/);
     assert.ok(middle === await capture('fade-rejected'), 'Invalid transition must retain the blended pose');
     assert.equal(await switchClip('Survey', 0.25, [{name:'survey-mark',phase:0.01}]), null);
@@ -323,8 +441,8 @@ try {
     assert.equal(await evaluate('window.testCharacter.ticks'), 40);
     assert.deepEqual(errors, []);
     console.log(JSON.stringify({
-      fixture: packageName, ticks: 40, fadeStartExact: true, recoveredExact: true,
-      rejectedExact: true, interruptionStartExact: true, received,
+      fixture: packageName, ticks: 40, fadeStartExact: true, recoveredExact: gpuRecovery,
+      gpuRecovery, rejectedExact: true, interruptionStartExact: true, received,
     }, null, 2));
   } else {
     const before = await capture('initial');
@@ -354,19 +472,29 @@ try {
     })()`);
     assert.ok(delta.left > 20, JSON.stringify(delta));
     assert.equal(delta.right, 0, JSON.stringify(delta));
-    await evaluate(`(() => {
-      window.originalAnimationCanvas = document.querySelector('canvas');
-      window.testCharacter.engine.destroy_device_for_validation();
-    })()`);
-    await waitFor('Boolean(window.testCharacter.engine.device_failure())');
-    await evaluate('driveFrames(1)');
-    await waitFor(`document.querySelector('canvas') !== window.originalAnimationCanvas
-      && document.querySelector('#status').textContent === ${JSON.stringify(packageName)}`);
-    await evaluate('driveFrames(1)');
-    assert.equal(await evaluate('window.testCharacter.ticks'), 24);
-    const recovered = await capture('recovered');
-    assert.ok(after === recovered, "Recovered canvas must match the animated frame byte for byte");
+    if (gpuRecovery) {
+      await evaluate(`(() => {
+        window.originalAnimationCanvas = document.querySelector('canvas');
+        window.testCharacter.engine.destroy_device_for_validation();
+      })()`);
+      await waitFor('Boolean(window.testCharacter.engine.device_failure())');
+      await evaluate('driveFrames(1)');
+      await waitFor(`document.querySelector('canvas') !== window.originalAnimationCanvas
+        && document.querySelector('#status').textContent === ${JSON.stringify(packageName)}`);
+      await evaluate('driveFrames(1)');
+      assert.equal(await evaluate('window.testCharacter.ticks'), 24);
+      const recovered = await capture('recovered');
+      assert.ok(after === recovered, "Recovered canvas must match the animated frame byte for byte");
+    } else {
+      await evaluate(`(() => {
+        const canvas = document.querySelector('canvas');
+        window.testCharacter.engine.render(0, canvas.width, canvas.height);
+      })()`);
+      assert.ok(after === await capture('posed-replay'), 'WebGL re-render must match the morph frame byte for byte');
+    }
     assert.deepEqual(errors, []);
-    console.log(JSON.stringify({fixture:packageName,ticks:24,delta,recoveredExact:true},null,2));
+    console.log(JSON.stringify({
+      fixture: packageName, ticks: 24, delta, recoveredExact: gpuRecovery, gpuRecovery,
+    }, null, 2));
   }
 } finally { await browser.close(); }

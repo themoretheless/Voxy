@@ -7,7 +7,9 @@
 //! - **Shared math**: [`math`] (`[f64; 3]` helpers every domain uses).
 //! - **Rigid bodies and contact**: [`contact`], [`rigid_motion`], [`spin_path`],
 //!   [`mass_properties`], [`friction`], [`cohesive`], [`planar`], the character
-//!   controller re-exported at the root, and the [`CollisionWorld`] port.
+//!   controller re-exported at the root, the oriented 2D box solver
+//!   ([`oriented_2d`], re-exported by [`rigid_2d`]) and the [`CollisionWorld`]
+//!   port.
 //! - **Gravity**: [`gravity`] (field, spheres, character).
 //! - **Deformable solids and strands**: [`constitutive`], [`soft_body`],
 //!   [`plasticity`], [`strand`], [`hair`].
@@ -25,6 +27,7 @@ pub mod linear_3d;
 pub mod mass_properties;
 pub mod medium;
 pub mod moisture;
+pub mod oriented_2d;
 pub mod planar;
 #[doc(hidden)]
 pub mod positive_transport;

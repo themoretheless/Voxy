@@ -30,7 +30,8 @@ pub use camera_lod::{SceneLodBounds, screen_space_geometric_error_px};
 mod certified_lod;
 pub use certified_lod::{
     CertifiedLodCheckpoint, CertifiedLodCheckpointError, CertifiedLodError, CertifiedLodIndexSet,
-    CertifiedLodSubdivisionVariant, CertifiedLodVariant,
+    CertifiedLodSubdivisionVariant, CertifiedLodVariant, CertifiedMorphTarget,
+    MAX_MORPH_TARGET_NAME_BYTES,
 };
 pub use voxy_gpu_core::{
     ComputeMemoryBudget, ComputeMemoryStats, ComputeStorage, GpuIndirectMesh,
@@ -84,8 +85,8 @@ mod lod;
 pub use lod::{LodError, LodIndexSet, LodLevel, LodPolicy};
 mod lod_certificate;
 pub use lod_certificate::{
-    LOD_BARYCENTRIC_DENOMINATOR, LodCertificateError, LodSurface, LodTriangleWitness,
-    certify_lod_error,
+    LOD_BARYCENTRIC_DENOMINATOR, LodCertificateError, LodMorphBound, LodMorphField, LodSurface,
+    LodTriangleWitness, certify_lod_error, certify_morph_lod_error,
 };
 mod lod_witness;
 mod material;
@@ -93,14 +94,16 @@ pub use lod_witness::{LodWitnessError, LodWitnesses, generate_lod_witnesses};
 mod lod_archive;
 mod lod_search;
 pub use lod_archive::{
-    LodArchiveError, LodArchiveLimits, SkinnedLodArchiveError, decode_lod_archive,
-    decode_skinned_lod_archive, encode_lod_archive,
+    LodArchiveError, LodArchiveLimits, MorphLodArchiveLimits, SkinnedLodArchiveError,
+    decode_lod_archive, decode_morph_lod_archive, decode_skinned_lod_archive,
+    decode_skinned_morph_lod_archive, encode_lod_archive, encode_morph_lod_archive,
+    encode_skinned_morph_lod_archive,
 };
 mod lod_subdivision;
 pub use lod_search::{LodSearchBudget, LodSearchWork, generate_indexed_lod_witnesses};
 pub use lod_subdivision::{
     LodSubdivisionWitness, LodSubdivisionWitnesses, certify_subdivided_lod_error,
-    generate_subdivided_lod_witnesses,
+    certify_subdivided_morph_lod_error, generate_subdivided_lod_witnesses,
 };
 mod motion;
 mod obj;

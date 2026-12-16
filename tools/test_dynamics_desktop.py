@@ -154,7 +154,7 @@ def qualify(binary, output, work, assembly=False):
     same_slot(upgraded_a, upgraded_b)
     for path in (from_editor, final, upgraded_a):
         slot = json.loads(path.read_bytes()[40:])
-        require(all(slot[key]["version"] == 2 for key in ("physics_2d", "physics_3d")),
+        require(all(slot[key]["version"] in (2, 3) for key in ("physics_2d", "physics_3d")),
                 "save did not persist exact body state")
     return dict(ticks=TICKS, split_tick=CUT, checked_samples=len(direct),
                 legacy_samples=len(old_a), upgraded_slot=digest(upgraded_a),

@@ -1,5 +1,6 @@
 use crate::{
-    LOD_BARYCENTRIC_DENOMINATOR as D, LodCertificateError, LodSurface, LodTriangleWitness,
+    LOD_BARYCENTRIC_DENOMINATOR as D, LodCertificateError, LodMorphBound, LodMorphField,
+    LodSurface, LodTriangleWitness,
 };
 
 /// Complete uniform dyadic subdivision of one original triangle. Cell order is
@@ -109,6 +110,33 @@ pub fn certify_subdivided_lod_error(
     )
 }
 
+/// Verifies a morph-aware symmetric surface-distance envelope over complete
+/// subdivision witnesses. Each cell corner is evaluated at its exact barycentric
+/// source point, so no proxy quantization radius is needed; the residual is
+/// affine over a cell, hence the maximum over cell corners bounds the cell.
+/// Weight bounds and limitations match [`crate::certify_morph_lod_error`].
+/// # Errors
+/// Rejects invalid surfaces, excessive depth, incomplete coverage, invalid
+/// witnesses and invalid or nonfinite morph displacement fields.
+pub fn certify_subdivided_morph_lod_error(
+    source: LodSurface<'_>,
+    approximation: LodSurface<'_>,
+    forward: &[LodSubdivisionWitness],
+    reverse: &[LodSubdivisionWitness],
+    morph: &[LodMorphField<'_>],
+) -> Result<LodMorphBound, LodCertificateError> {
+    crate::lod_certificate::validate_surface(source)?;
+    crate::lod_certificate::validate_surface(approximation)?;
+    crate::lod_certificate::validate_morph_fields(source, approximation, morph)?;
+    let static_error = certify_subdivided_lod_error(source, approximation, forward, reverse)?;
+    let forward_error = directional_morph(source, approximation, forward, morph)?;
+    let reverse_error = directional_morph(approximation, source, reverse, morph)?;
+    Ok(LodMorphBound {
+        static_error,
+        morph_error: forward_error.max(reverse_error).max(static_error),
+    })
+}
+
 pub(crate) fn cell_count(depth: u8) -> Result<usize, LodCertificateError> {
     if depth > 12 {
         return Err(LodCertificateError::InvalidWitness);
@@ -174,6 +202,80 @@ fn directional(
         }
     }
     Ok(bound)
+}
+
+fn directional_morph(
+    source: LodSurface<'_>,
+    target: LodSurface<'_>,
+    witnesses: &[LodSubdivisionWitness],
+    morph: &[LodMorphField<'_>],
+) -> Result<f64, LodCertificateError> {
+    if witnesses.len() != source.indices.len() / 3 {
+        return Err(LodCertificateError::InvalidWitness);
+    }
+    let mut bound = 0.0_f64;
+    for (indices, witness) in source.indices.chunks_exact(3).zip(witnesses) {
+        let count = cell_count(witness.depth)?;
+        if witness.cells.len() != count {
+            return Err(LodCertificateError::InvalidWitness);
+        }
+        let reference_triangle = [indices[0], indices[1], indices[2]];
+        for (index, cell) in witness.cells.iter().enumerate() {
+            let start = cell
+                .target_triangle
+                .checked_mul(3)
+                .ok_or(LodCertificateError::InvalidWitness)?;
+            let end = start
+                .checked_add(3)
+                .ok_or(LodCertificateError::InvalidWitness)?;
+            let mapped = target
+                .indices
+                .get(start..end)
+                .ok_or(LodCertificateError::InvalidWitness)?;
+            let target_triangle = [mapped[0], mapped[1], mapped[2]];
+            let corners = cell_weights(witness.depth, index);
+            for (reference_weights, target_weights) in corners.into_iter().zip(cell.weights) {
+                let static_distance = crate::lod_certificate::barycentric_distance_bound(
+                    source.positions,
+                    reference_triangle,
+                    reference_weights,
+                    target.positions,
+                    target_triangle,
+                    target_weights,
+                )?;
+                let mut total = static_distance;
+                for field in morph {
+                    let Some(positions) = field.positions else {
+                        continue;
+                    };
+                    let divergence = crate::lod_certificate::barycentric_distance_bound(
+                        positions,
+                        reference_triangle,
+                        reference_weights,
+                        positions,
+                        target_triangle,
+                        target_weights,
+                    )?;
+                    if divergence != 0.0 && field.max_abs_weight != 0.0 {
+                        total = add_morph_term(total, divergence, field.max_abs_weight);
+                    }
+                }
+                bound = bound.max(total);
+            }
+        }
+    }
+    Ok(bound)
+}
+
+fn add_morph_term(total: f64, divergence: f64, max_abs_weight: f32) -> f64 {
+    let term = (divergence * f64::from(max_abs_weight)).next_up();
+    if total == 0.0 {
+        term
+    } else if term == 0.0 {
+        total
+    } else {
+        (total + term).next_up()
+    }
 }
 
 #[cfg(test)]

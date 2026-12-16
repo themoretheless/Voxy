@@ -89,6 +89,38 @@ impl BodyEdits {
         Ok(())
     }
 
+    /// Stages translation and rotation for an oriented 2D body, preserving the
+    /// authored precision class. Used only when the orientation changed; an
+    /// unchanged rotation is never rewritten.
+    pub(super) fn stage_pose(
+        &mut self,
+        scene: &SceneGraph,
+        owner: NodeId,
+        center: glam::DVec3,
+        rotation: glam::Quat,
+    ) -> Result<(), GameplayError> {
+        let mut local = scene.local(owner)?;
+        let translation = center.as_vec3();
+        if !translation.is_finite() || !rotation.is_finite() {
+            return Err("rigid body motion overflow".into());
+        }
+        let rotation_changed = local.rotation != rotation;
+        if let Some(original) = scene.precise_translation_bits(owner)? {
+            if original != center.to_array().map(f64::to_bits) || rotation_changed {
+                local.rotation = rotation;
+                self.precise.push((owner, local, Some(center)));
+            }
+        } else {
+            let translation_changed = translation != local.translation;
+            if translation_changed || rotation_changed {
+                local.translation = translation;
+                local.rotation = rotation;
+                self.ordinary.push((owner, local));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn apply(mut self, scene: &mut SceneGraph) -> Result<(), GameplayError> {
         if self.precise.is_empty() {
             scene.set_locals(&self.ordinary)?;

@@ -145,16 +145,16 @@ pub(crate) fn prepare_skinned_lod(
                 .ok_or_else(|| error("missing project playback"))?;
             playback.update_pose(animation, tick)?;
         }
-        let joints = override_pose
+        let pose = override_pose
             .or_else(|| {
                 instance
                     .playback
                     .as_ref()
                     .and_then(|playback| playback.sampled.as_ref())
             })
-            .ok_or_else(|| error("missing project skin pose"))?
-            .joints
-            .clone();
+            .ok_or_else(|| error("missing project skin pose"))?;
+        let joints = pose.joints.clone();
+        let weights = pose.weights.first().cloned().unwrap_or_default();
         if has_cpu_parts {
             for (index, part) in model.parts.iter().enumerate() {
                 let PartGeometry::CpuSkin { mesh, color } = &part.geometry else {
@@ -187,11 +187,13 @@ pub(crate) fn prepare_skinned_lod(
             .and_then(|playback| playback.skins.first())
             .and_then(Option::as_ref);
         let needs_prepare = state.prepared.as_ref().is_none_or(|prepared| {
-            prepared.model() != world || prepared.joints() != joints.as_slice()
+            prepared.model() != world
+                || prepared.joints() != joints.as_slice()
+                || prepared.weights() != weights.as_slice()
         });
         if needs_prepare {
             clear_cpu_levels(state, remaining_geometry);
-            match source.prepare(&joints, world) {
+            match source.prepare_morph(&joints, world, &weights) {
                 Ok(prepared) => state.prepared = Some(prepared),
                 Err(_) => {
                     clear_all_levels(state, remaining_geometry);
@@ -279,7 +281,7 @@ pub(crate) fn prepare_skinned_lod(
                 }
             } else {
                 let staged = source
-                    .prepare(&joints, Mat4::IDENTITY)
+                    .prepare_morph(&joints, Mat4::IDENTITY, &weights)
                     .ok()
                     .and_then(|local| local.posed_scene_mesh(desired, *color).ok())
                     .and_then(|baked| material_coordinates(source.mesh(), baked).ok());

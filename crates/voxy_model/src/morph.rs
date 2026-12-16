@@ -341,6 +341,55 @@ mod tests {
         assert!(morph.evaluate(&[f32::MAX, 0.]).is_err());
         assert!(morph.positions64(&[f32::MAX, 0.]).unwrap()[0][0].is_finite());
     }
+
+    #[test]
+    fn authored_weight_bounds_include_linear_and_cubic_overshoot() {
+        use voxy_animation::{Interpolation, PropertyKey, PropertyTrack, PropertyValue};
+        let linear = PropertyTrack::new(
+            "w",
+            vec![
+                PropertyKey {
+                    time: 0.,
+                    value: PropertyValue::Float(-2.),
+                },
+                PropertyKey {
+                    time: 1.,
+                    value: PropertyValue::Float(1.5),
+                },
+            ],
+            1.,
+        )
+        .unwrap();
+        assert_eq!(track_weight_bound(&linear).unwrap(), 2.0);
+        let cubic = PropertyTrack::new_with_interpolation(
+            "w",
+            vec![
+                PropertyKey {
+                    time: 0.,
+                    value: PropertyValue::Float(0.),
+                },
+                PropertyKey {
+                    time: 1.,
+                    value: PropertyValue::Float(0.),
+                },
+            ],
+            1.,
+            Interpolation::CubicSpline,
+            vec![
+                (PropertyValue::Float(0.), PropertyValue::Float(6.)),
+                (PropertyValue::Float(0.), PropertyValue::Float(0.)),
+            ],
+        )
+        .unwrap();
+        // Keys are both zero, but the outgoing tangent yields a Bernstein
+        // coefficient of 0 + 1*6/3 = 2 that bounds Hermite overshoot.
+        let bound = track_weight_bound(&cubic).unwrap();
+        assert!(bound >= 2.0 && bound < 2.000_001, "{bound}");
+        let rounded = outward_weight_bound(bound).unwrap();
+        assert!(f64::from(rounded) >= bound && f64::from(rounded) < bound + 0.001);
+        assert_eq!(outward_weight_bound(0.0).unwrap(), 0.0);
+        assert!(outward_weight_bound(f64::INFINITY).is_err());
+    }
 }
 
 /// One imported morph owner, before primitive expansion. Unnamed nodes can be
@@ -499,6 +548,63 @@ pub(super) fn import_weight_tracks(
         );
     }
     Ok(())
+}
+
+/// Conservative `|value|` bound over one scalar weight track, including cubic
+/// Hermite overshoot. A segment is expressed in the Bernstein basis with
+/// coefficients `a`, `a + span*out/3`, `b - span*in/3`, `b`; a convex combination
+/// cannot exceed the largest coefficient magnitude. The final f32 conversion
+/// adds outward padding, so f64 rounding of interpolated samples is covered too.
+fn track_weight_bound(track: &voxy_animation::PropertyTrack) -> Result<f64, ModelError> {
+    use voxy_animation::{Interpolation, PropertyValue};
+    let float = |value: PropertyValue| match value {
+        PropertyValue::Float(value) => Ok(f64::from(value)),
+        _ => Err(fail("morph weight track must be scalar")),
+    };
+    let mut bound = 0.0_f64;
+    for key in track.keys() {
+        bound = bound.max(float(key.value)?.abs());
+    }
+    if track.interpolation() == Interpolation::CubicSpline {
+        let keys = track.keys();
+        let tangents = track.tangents();
+        if tangents.len() != keys.len() {
+            return Err(fail("morph weight tangents mismatch"));
+        }
+        for (index, pair) in keys.windows(2).enumerate() {
+            let a = float(pair[0].value)?;
+            let b = float(pair[1].value)?;
+            let span = f64::from(pair[1].time) - f64::from(pair[0].time);
+            let outgoing = float(tangents[index].1)?;
+            let incoming = float(tangents[index + 1].0)?;
+            let first = a + span * outgoing / 3.0;
+            let second = b - span * incoming / 3.0;
+            bound = bound.max(first.abs()).max(second.abs());
+        }
+    }
+    Ok(bound)
+}
+
+fn outward_weight_bound(value: f64) -> Result<f32, ModelError> {
+    if !value.is_finite() {
+        return Err(fail("morph weight bound overflow"));
+    }
+    // Pad f64 evaluation/rounding and round outward to binary32.
+    let padded = if value == 0.0 {
+        0.0
+    } else {
+        (value * (1.0 + 1.0 / 1_099_511_627_776.0)).next_up()
+    };
+    let rounded = padded as f32;
+    let rounded = if f64::from(rounded) < padded {
+        rounded.next_up()
+    } else {
+        rounded
+    };
+    if !rounded.is_finite() {
+        return Err(fail("morph weight bound overflow"));
+    }
+    Ok(rounded)
 }
 
 /// Explicit convenience wrapper over the same frame-aware ModelAsset owner.
@@ -1071,6 +1177,67 @@ impl super::ModelAsset {
             .as_ref()
             .map(|binding| binding.geometry.skinned_morph_mesh())
             .transpose()
+    }
+
+    /// Immutable morph property names for one primitive in target order.
+    /// Non-morph primitives return an empty vector. Archives and schemas use
+    /// these exact names so a morph certificate cannot bind to another basis.
+    /// # Errors
+    /// Rejects out-of-range primitive indices or invalid morph layout.
+    pub fn morph_target_names(
+        &self,
+        primitive: usize,
+    ) -> Result<Vec<std::sync::Arc<str>>, ModelError> {
+        if primitive >= self.primitives.len() {
+            return Err(fail("model primitive index out of range"));
+        }
+        if !self.has_morph() {
+            return Ok(Vec::new());
+        }
+        self.validate_morph_layout()?;
+        Ok(self.morph.primitives[primitive]
+            .as_ref()
+            .map_or_else(Vec::new, |binding| {
+                (0..binding.defaults.len())
+                    .map(|index| std::sync::Arc::from(weight_name(binding.node, index)))
+                    .collect()
+            }))
+    }
+
+    /// Conservative per-primitive, per-target `|weight|` bounds covering authored
+    /// defaults and every animation property clip. Linear/step tracks use the
+    /// largest key magnitude; cubic-spline tracks also bound the Hermite segment
+    /// by its Bernstein coefficients so overshoot is included. Runtime weight
+    /// overrides beyond these bounds are legal but force certified LOD callers to
+    /// fall back to the exact base mesh. Non-morph primitives have empty bounds.
+    /// # Errors
+    /// Rejects invalid morph layout, non-scalar weight tracks or bounds that
+    /// cannot be represented as finite f32.
+    pub fn morph_weight_bounds(&self) -> Result<Vec<Vec<f32>>, ModelError> {
+        if !self.has_morph() {
+            return Ok(vec![Vec::new(); self.primitives.len()]);
+        }
+        self.validate_morph_layout()?;
+        let mut result = Vec::with_capacity(self.primitives.len());
+        for binding in &self.morph.primitives {
+            let Some(binding) = binding else {
+                result.push(Vec::new());
+                continue;
+            };
+            let mut bounds = Vec::with_capacity(binding.defaults.len());
+            for (index, default) in binding.defaults.iter().enumerate() {
+                let name = weight_name(binding.node, index);
+                let mut bound = f64::from(*default).abs();
+                for clip in &self.morph.clips {
+                    if let Some(track) = clip.tracks().iter().find(|track| track.name() == name) {
+                        bound = bound.max(track_weight_bound(track)?);
+                    }
+                }
+                bounds.push(outward_weight_bound(bound)?);
+            }
+            result.push(bounds);
+        }
+        Ok(result)
     }
 
     /// One weight vector per primitive, in original import order. Non-morph

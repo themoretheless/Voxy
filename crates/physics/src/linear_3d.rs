@@ -10,8 +10,6 @@ mod contacts;
 mod input;
 mod joints;
 pub use joints::{Handle, Link, Spring, Target, step_with_links};
-mod planar;
-pub(crate) use planar::step_planar;
 mod rounded;
 mod triangle;
 pub use rounded::raycast_rounded_box;

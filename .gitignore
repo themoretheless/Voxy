@@ -35,6 +35,8 @@ __pycache__/
 !/docs/engine-status-2026-12-12/retarget/*.vpak
 !/docs/engine-status-2026-12-12/vmodel/browser-vmodel.vpak
 !/docs/engine-status-2026-12-12/vmodel/skinned/browser-skinned-vmodel.vpak
+!/docs/engine-status-2026-12-12/vmodel/morph/morph-mixed.vpak
+!/docs/engine-status-2026-12-12/vmodel/morph-lod/browser-morph-lod-vmodel.vpak
 *.vprobes.tmp
 *_skipped.face
 *_skipped.node

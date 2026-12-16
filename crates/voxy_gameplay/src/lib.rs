@@ -143,6 +143,7 @@ pub use particles_3d::{Particle3D, ParticleEmitter3D, ParticleShape3D, ParticleS
 pub use physics_2d::{
     Cast2dHit, Overlap2dHit, Ray2dTarget, Raycast2dHit, RigidBody2D, Scene2dBodyCheckpoint,
     Scene2dPhysics, Scene2dPhysicsCheckpoint, StaticBody2D, body_transform_2d,
+    body_transform_2d_oriented,
 };
 pub use physics_3d::cross::{OverlapHit, RaycastHit, RaycastTarget};
 pub use physics_3d::{

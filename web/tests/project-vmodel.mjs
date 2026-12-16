@@ -7,8 +7,8 @@ import { projectBrowser } from './project-browser.mjs';
 
 const [port, url, fixture, statePath, screenshot, mode = 'static'] = process.argv.slice(2);
 assert.ok(port && url && fixture && statePath && screenshot,
-  'Usage: node project-vmodel.mjs CDP_PORT GAME_URL VMODEL_VPAK STATE_JSON SCREENSHOT [static|skinned]');
-assert.ok(mode === 'static' || mode === 'skinned', `unknown mode ${mode}`);
+  'Usage: node project-vmodel.mjs CDP_PORT GAME_URL VMODEL_VPAK STATE_JSON SCREENSHOT [static|skinned|morph-lod]');
+assert.ok(['static', 'skinned', 'morph-lod'].includes(mode), `unknown mode ${mode}`);
 const packageName = basename(fixture);
 const moduleUrl = new URL('pkg/voxy_web.js', url).href;
 const browser = await projectBrowser(port);
@@ -84,11 +84,15 @@ try {
   let posedCapture = null;
   let poseMoved = false;
   let posedTicks = firstTicks;
-  if (mode === 'skinned') {
+  if (mode !== 'static') {
     lodFirst = state.lod;
     await evaluate('driveVmodelFrames(24)');
     posedTicks = await evaluate('window.testVmodel.ticks');
     assert.ok(posedTicks > firstTicks, 'skinned pose did not advance ticks');
+    await evaluate(`(() => {
+      const element = document.querySelector('canvas');
+      window.testVmodel.engine.render(0, element.width, element.height);
+    })()`);
     const posedState = JSON.parse(await evaluate('window.testVmodel.engine.project_game_state()'));
     state.lod = posedState.lod;
     posedCapture = screenshot.replace(/\.png$/, '') + '-posed.png';
@@ -107,8 +111,8 @@ try {
     cameraTarget,
     models,
     objectIds,
-    lod,
-    ...(mode === 'skinned' ? {
+    lod: state.lod,
+    ...(mode !== 'static' ? {
       lodFirst,
       posedCapture: basename(posedCapture),
       poseMoved,

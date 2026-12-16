@@ -1116,6 +1116,47 @@ mod tests {
     }
 
     #[test]
+    fn morph_lod_schema_names_and_authored_weight_bounds() {
+        let (doc, bytes) = morph_import_fixture();
+        let model = MorphModelAsset::parse(
+            &serde_json::to_vec(&doc).unwrap(),
+            &[&bytes],
+            ModelLimits::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            model.morph_target_names(0).unwrap(),
+            vec![Arc::from("node1.weight0"), Arc::from("node1.weight1")]
+        );
+        assert!(model.morph_target_names(1).is_err());
+        let bounds = model.morph_weight_bounds().unwrap();
+        assert_eq!(bounds.len(), 1);
+        assert!(bounds[0][0] >= 2.0 && bounds[0][0] < 2.000_001);
+        assert!(bounds[0][1] >= 1.0 && bounds[0][1] < 1.000_001);
+        // The declared bounds cover the authored defaults and sampled animation.
+        let defaults = model.frame_weights(&model.bind_frame().unwrap()).unwrap();
+        for (value, bound) in defaults[0].iter().zip(&bounds[0]) {
+            assert!(value.abs() <= *bound);
+        }
+        for step in 0..=20 {
+            let weights = model.sample_weights(Some(0), step as f32 / 20.).unwrap();
+            for (value, bound) in weights[0].iter().zip(&bounds[0]) {
+                assert!(value.abs() <= *bound, "{value} <= {bound}");
+            }
+        }
+        // A model without morph data has empty per-primitive schema and bounds.
+        let (json, fixture_bytes) = fixture();
+        let plain =
+            ModelAsset::parse_animated(json.as_bytes(), &[&fixture_bytes], ModelLimits::default())
+                .unwrap();
+        assert!(plain.morph_target_names(0).unwrap().is_empty());
+        assert_eq!(
+            plain.morph_weight_bounds().unwrap(),
+            vec![Vec::<f32>::new()]
+        );
+    }
+
+    #[test]
     fn morph_import_rejects_truncation_unsupported_features_and_budgets() {
         let (doc, bytes) = morph_import_fixture();
         let parse = |doc: &serde_json::Value, limits| {

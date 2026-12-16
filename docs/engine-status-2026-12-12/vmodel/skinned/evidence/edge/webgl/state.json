@@ -32,7 +32,7 @@
         "desired": 1,
         "level_errors_px": [
           0,
-          0.7929928293915243
+          0.7980328575410645
         ],
         "object": "vmodel-far",
         "resident": [
@@ -46,7 +46,7 @@
         "desired": 0,
         "level_errors_px": [
           0,
-          6.218769038591615
+          6.6268420989888694
         ],
         "object": "vmodel-near",
         "resident": [

@@ -66,11 +66,19 @@ pub struct SkinnedLodCheckpoint {
     certificate: CertifiedLodCheckpoint,
 }
 impl SkinnedLodMesh {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "skeletal LOD checkpoint admission and morph proof assembly run in one ordered pass"
+    )]
     pub fn checkpoint(
         &self,
         limits: SkinnedLodCheckpointLimits,
     ) -> Result<SkinnedLodCheckpoint, Error> {
-        let Source { mesh, variants } = self.0.as_ref();
+        let Source {
+            mesh,
+            variants,
+            morph,
+        } = self.0.as_ref();
         if mesh.vertices().len() > limits.lod.positions
             || variants
                 .len()
@@ -117,6 +125,7 @@ impl SkinnedLodMesh {
             .is_some_and(|v| matches!(v.witnesses, Witnesses::Subdivided(..)));
         let positions = mesh.vertices().iter().map(|v| v.position).collect();
         let base = mesh.indices().to_vec();
+        let morph_targets = morph.as_ref().map(|source| source.targets.to_vec());
         let certificate = if subdivided {
             let proposals = variants
                 .iter()
@@ -132,7 +141,12 @@ impl SkinnedLodMesh {
                     })
                 })
                 .collect::<Result<Vec<_>, Error>>()?;
-            CertifiedLodIndexSet::new_subdivided(positions, base, proposals)
+            match morph_targets {
+                Some(targets) => {
+                    CertifiedLodIndexSet::new_subdivided_morph(positions, base, proposals, targets)
+                }
+                None => CertifiedLodIndexSet::new_subdivided(positions, base, proposals),
+            }
         } else {
             let proposals = variants
                 .iter()
@@ -148,7 +162,12 @@ impl SkinnedLodMesh {
                     })
                 })
                 .collect::<Result<Vec<_>, Error>>()?;
-            CertifiedLodIndexSet::new(positions, base, proposals)
+            match morph_targets {
+                Some(targets) => {
+                    CertifiedLodIndexSet::new_morph(positions, base, proposals, targets)
+                }
+                None => CertifiedLodIndexSet::new(positions, base, proposals),
+            }
         }
         .map_err(|e| Error::Certificate(CertifiedLodCheckpointError::Certificate(e)))?
         .checkpoint(limits.lod)?;

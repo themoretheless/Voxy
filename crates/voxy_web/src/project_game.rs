@@ -29,7 +29,7 @@ mod root_motion;
 mod shadows;
 mod simulation;
 mod sound;
-use model_upload::{ProjectLod, load_model, prepare_skinned_lod, select_lod};
+use model_upload::{ProjectLod, load_model, prepare_cpu_morph, prepare_skinned_lod, select_lod};
 use retarget::RetargetPlayback;
 
 const DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
@@ -167,6 +167,7 @@ enum PartGeometry {
         mesh: Arc<SkinnedMesh>,
         color: [f32; 4],
     },
+    CpuMorph,
     Lod,
 }
 
@@ -363,6 +364,7 @@ struct SampledProjectPose {
     mesh_matrix: Mat4,
     joints: Vec<Mat4>,
     weights: Vec<Vec<f32>>,
+    frame: voxy_animation::AnimatorFrame,
 }
 
 impl SampledProjectPose {
@@ -377,11 +379,14 @@ impl SampledProjectPose {
                 "nonfinite project animation transform".into(),
             ));
         }
+        let joints = frame.skin_matrices.clone();
+        let weights = model.frame_weights(&frame)?;
         Ok(Self {
             tick,
             mesh_matrix,
-            weights: model.frame_weights(&frame)?,
-            joints: frame.skin_matrices,
+            joints,
+            weights,
+            frame,
         })
     }
 }
@@ -982,6 +987,17 @@ impl ProjectGame {
             viewport,
         )?;
         let update_skins = self.graphics.last_skin_tick != Some(self.animation_ticks);
+        prepare_cpu_morph(
+            gpu.renderer,
+            gpu.device,
+            &self.graphics.models,
+            &mut self.graphics.instances,
+            &worlds,
+            &self.clip_overrides,
+            self.animation_ticks,
+            update_skins,
+            &mut self.graphics.remaining_geometry,
+        )?;
         prepare_skinned_lod(
             gpu.renderer,
             gpu.device,

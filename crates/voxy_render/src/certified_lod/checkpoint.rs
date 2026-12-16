@@ -77,18 +77,73 @@ struct Level {
 }
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+struct MorphTargetProof {
+    name: String,
+    max_abs_weight: u32,
+    positions: Option<Vec<[u32; 3]>>,
+    normals: Option<Vec<[u32; 3]>>,
+}
+impl From<&CertifiedMorphTarget> for MorphTargetProof {
+    fn from(target: &CertifiedMorphTarget) -> Self {
+        Self {
+            name: target.name.to_string(),
+            max_abs_weight: target.max_abs_weight.to_bits(),
+            positions: target
+                .positions
+                .as_ref()
+                .map(|stream| stream.iter().map(|p| p.map(f32::to_bits)).collect()),
+            normals: target
+                .normals
+                .as_ref()
+                .map(|stream| stream.iter().map(|p| p.map(f32::to_bits)).collect()),
+        }
+    }
+}
+impl MorphTargetProof {
+    fn native(&self) -> CertifiedMorphTarget {
+        CertifiedMorphTarget {
+            name: std::sync::Arc::from(self.name.as_str()),
+            positions: self.positions.as_ref().map(|stream| {
+                stream
+                    .iter()
+                    .map(|p| p.map(f32::from_bits))
+                    .collect::<Vec<_>>()
+            }),
+            normals: self.normals.as_ref().map(|stream| {
+                stream
+                    .iter()
+                    .map(|p| p.map(f32::from_bits))
+                    .collect::<Vec<_>>()
+            }),
+            max_abs_weight: f32::from_bits(self.max_abs_weight),
+        }
+    }
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MorphProof {
+    targets: Vec<MorphTargetProof>,
+}
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CertifiedLodCheckpoint {
     version: u32,
     positions: Vec<[u32; 3]>,
     levels: Vec<Level>,
     index_bytes: u64,
     proofs: Proofs,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    morph: Option<MorphProof>,
 }
 fn add(a: &mut usize, n: usize) -> Result<(), Error> {
     *a = a.checked_add(n).ok_or(Error::Capacity)?;
     Ok(())
 }
 impl CertifiedLodIndexSet {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checkpoint admission counts and proof serialization run in one ordered pass"
+    )]
     pub fn checkpoint(
         &self,
         limits: crate::LodArchiveLimits,
@@ -97,6 +152,7 @@ impl CertifiedLodIndexSet {
             positions,
             indices,
             verification,
+            morph,
         } = self;
         // Admit retained stream counts before cloning their records.
         let mut count = 0;
@@ -128,6 +184,29 @@ impl CertifiedLodIndexSet {
         if count > limits.indices || cells > limits.cells {
             return Err(Error::Capacity);
         }
+        let morph = match morph {
+            Some(targets) => {
+                if targets.len() > crate::MAX_MORPH_TARGETS {
+                    return Err(Error::Capacity);
+                }
+                let mut vectors = 0;
+                for target in targets.as_ref() {
+                    for stream in [target.positions.as_ref(), target.normals.as_ref()]
+                        .into_iter()
+                        .flatten()
+                    {
+                        add(&mut vectors, stream.len())?;
+                    }
+                }
+                if vectors > limits.bytes / 12 {
+                    return Err(Error::Capacity);
+                }
+                Some(MorphProof {
+                    targets: targets.iter().map(MorphTargetProof::from).collect(),
+                })
+            }
+            None => None,
+        };
         let proofs = match verification {
             Verification::Whole(proofs) => Proofs::Whole(
                 proofs
@@ -174,6 +253,7 @@ impl CertifiedLodIndexSet {
             levels,
             index_bytes: indices.index_bytes(),
             proofs,
+            morph,
         };
         data.admit(limits)?;
         data.to_json(limits.bytes)?;
@@ -226,7 +306,35 @@ impl CertifiedLodCheckpoint {
         if indices > limits.indices || cells > limits.cells {
             return Err(Error::Capacity);
         }
+        if let Some(morph) = &self.morph {
+            let mut vectors = 0;
+            for target in &morph.targets {
+                for stream in [target.positions.as_ref(), target.normals.as_ref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    add(&mut vectors, stream.len())?;
+                }
+            }
+            if vectors > limits.bytes / 12 {
+                return Err(Error::Capacity);
+            }
+        }
+        self.native_morph()?;
         Ok(())
+    }
+    fn native_morph(&self) -> Result<Option<Vec<CertifiedMorphTarget>>, Error> {
+        let Some(proof) = &self.morph else {
+            return Ok(None);
+        };
+        let targets: Vec<_> = proof.targets.iter().map(MorphTargetProof::native).collect();
+        let positions: Vec<_> = self
+            .positions
+            .iter()
+            .map(|point| point.map(f32::from_bits))
+            .collect();
+        super::validate_morph_targets(&positions, &targets).map_err(Error::Certificate)?;
+        Ok(Some(targets))
     }
     pub fn to_json(&self, max_bytes: usize) -> Result<String, Error> {
         struct Writer {
@@ -301,10 +409,17 @@ impl CertifiedLodCheckpoint {
         {
             return Err(SkinError::Invalid);
         }
+        let morph = certified.morph_targets().map(<[_]>::to_vec);
         drop(certified);
-        match self.native_variants() {
-            NativeVariants::Whole(variants) => crate::SkinnedLodMesh::new(mesh, variants),
-            NativeVariants::Subdivided(variants) => {
+        match (self.native_variants(), morph) {
+            (NativeVariants::Whole(variants), Some(morph)) => {
+                crate::SkinnedLodMesh::new_morph(mesh, variants, morph)
+            }
+            (NativeVariants::Subdivided(variants), Some(morph)) => {
+                crate::SkinnedLodMesh::new_subdivided_morph(mesh, variants, morph)
+            }
+            (NativeVariants::Whole(variants), None) => crate::SkinnedLodMesh::new(mesh, variants),
+            (NativeVariants::Subdivided(variants), None) => {
                 crate::SkinnedLodMesh::new_subdivided(mesh, variants)
             }
         }
@@ -319,9 +434,18 @@ impl CertifiedLodCheckpoint {
             .map(|v| v.map(f32::from_bits))
             .collect();
         let base = self.levels[0].indices.clone();
-        let result = match self.native_variants() {
-            NativeVariants::Whole(variants) => CertifiedLodIndexSet::new(positions, base, variants),
-            NativeVariants::Subdivided(variants) => {
+        let morph = self.native_morph()?;
+        let result = match (self.native_variants(), morph) {
+            (NativeVariants::Whole(variants), Some(morph)) => {
+                CertifiedLodIndexSet::new_morph(positions, base, variants, morph)
+            }
+            (NativeVariants::Subdivided(variants), Some(morph)) => {
+                CertifiedLodIndexSet::new_subdivided_morph(positions, base, variants, morph)
+            }
+            (NativeVariants::Whole(variants), None) => {
+                CertifiedLodIndexSet::new(positions, base, variants)
+            }
+            (NativeVariants::Subdivided(variants), None) => {
                 CertifiedLodIndexSet::new_subdivided(positions, base, variants)
             }
         }

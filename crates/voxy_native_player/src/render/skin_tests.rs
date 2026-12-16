@@ -151,6 +151,28 @@ struct SkinnedFixture {
 impl SkinnedFixture {
     fn new(device: &wgpu::Device, renderer: &SceneRenderer, count: usize) -> Self {
         let (model, lod) = test_support::skinned_fixture();
+        Self::from_parts(device, renderer, count, model, lod)
+    }
+
+    fn new_morph(
+        device: &wgpu::Device,
+        renderer: &SceneRenderer,
+        count: usize,
+        weight: f32,
+        bound: f32,
+    ) -> Self {
+        let glb = test_support::skinned_glb_with_morph_weight(weight);
+        let (model, lod) = test_support::morph_skinned_fixture(&glb, bound);
+        Self::from_parts(device, renderer, count, model, lod)
+    }
+
+    fn from_parts(
+        device: &wgpu::Device,
+        renderer: &SceneRenderer,
+        count: usize,
+        model: Arc<ModelAsset>,
+        lod: Arc<voxy_render::SkinnedLodMesh>,
+    ) -> Self {
         let key = ("skinned".to_owned(), None);
         let models = BTreeMap::from([(
             key.clone(),
@@ -562,6 +584,141 @@ fn cpu_skinned_lod_tracks_current_animation_frame_pose() {
     assert!(skins.owners[0].lod_levels.contains_key(&1));
 }
 
+#[test]
+fn cpu_morph_skinned_lod_uses_weighted_geometry_and_falls_back_out_of_bounds() {
+    let (device, queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut fixture = SkinnedFixture::new_morph(&device, &renderer, 1, 0.5, 1.0);
+    fixture.enable_animation();
+    fixture.advance_to(0.25).unwrap();
+    let mut skins = Skins::upload(
+        &renderer,
+        &fixture.slots,
+        &fixture.models,
+        BUDGET,
+        Backend::Cpu,
+    )
+    .unwrap();
+    let worlds = vec![Some(Mat4::IDENTITY)];
+    let far = vec![(PRIMARY_VIEW, camera_at(1000., 0.1), [960, 540])];
+    skins
+        .prepare(&renderer, &device, &queue, fixture.scene(), &mut None)
+        .unwrap();
+    skins.select_lod(&renderer, &device, &worlds, &far).unwrap();
+    {
+        let owner = &skins.owners[0];
+        assert_eq!(owner.lod_history, [Some(1), None]);
+        assert!(owner.lod_levels.contains_key(&1));
+        let prepared = owner.prepared_lod.as_ref().unwrap();
+        assert_eq!(prepared.weights(), &[0.5]);
+        // Vertex 3 is [0,1,0] with a target delta equal to its position; at
+        // weight 0.5 its local position is [0,1.5,0], then root translation at
+        // t=0.25 adds 0.25 on Y.
+        assert_eq!(prepared.positions()[3], [0.0, 1.75, 0.0]);
+        assert_eq!(
+            skins
+                .geometry_for_view(0, 0, PRIMARY_VIEW)
+                .unwrap()
+                .index_count(),
+            3
+        );
+    }
+    // A near view falls back to base geometry and does not keep the coarse level.
+    let near = vec![(PRIMARY_VIEW, camera_at(1.0, 0.1), [960, 540])];
+    skins
+        .prepare(&renderer, &device, &queue, fixture.scene(), &mut None)
+        .unwrap();
+    skins
+        .select_lod(&renderer, &device, &worlds, &near)
+        .unwrap();
+    assert_eq!(skins.owners[0].lod_history, [Some(0), None]);
+    assert!(skins.owners[0].lod_levels.is_empty());
+    assert_eq!(
+        skins
+            .geometry_for_view(0, 0, PRIMARY_VIEW)
+            .unwrap()
+            .index_count(),
+        6
+    );
+
+    // A certificate whose bound does not cover the current weights never
+    // publishes a proven level: the owner renders exact base geometry instead.
+    let mut tight = SkinnedFixture::new_morph(&device, &renderer, 1, 0.5, 0.25);
+    tight.enable_animation();
+    tight.advance_to(0.25).unwrap();
+    let mut skins =
+        Skins::upload(&renderer, &tight.slots, &tight.models, BUDGET, Backend::Cpu).unwrap();
+    skins
+        .prepare(&renderer, &device, &queue, tight.scene(), &mut None)
+        .unwrap();
+    skins.select_lod(&renderer, &device, &worlds, &far).unwrap();
+    let owner = &skins.owners[0];
+    assert_eq!(owner.lod_history, [Some(0), None]);
+    assert!(owner.prepared_lod.is_none());
+    assert!(owner.lod_levels.is_empty());
+    assert_eq!(
+        skins
+            .geometry_for_view(0, 0, PRIMARY_VIEW)
+            .unwrap()
+            .index_count(),
+        6
+    );
+}
+
+#[test]
+fn morph_skinned_lod_source_mismatch_is_rejected() {
+    let (device, _queue) = wgpu::Device::noop(&wgpu::DeviceDescriptor::default());
+    let renderer = SceneRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+    let mut graph = SceneGraph::new(1);
+    let owner = graph.spawn(None, Default::default()).unwrap();
+    let transform = || renderer.create_transform(&device, Mat4::IDENTITY).unwrap();
+    let key = ("skinned".to_owned(), None);
+    let slots = vec![DrawSlot {
+        owner,
+        asset: key.clone(),
+        transforms: Vec::new(),
+        secondary: Vec::new(),
+        animation_transform: transform().into(),
+        animation_secondary: transform().into(),
+    }];
+    // A morph model bound to a static LOD source.
+    let glb = test_support::skinned_glb_with_morph_weight(0.5);
+    let (morph_model, _) = test_support::morph_skinned_fixture(&glb, 1.0);
+    let (_, plain_lod) = test_support::skinned_fixture();
+    let models = BTreeMap::from([(
+        key.clone(),
+        UploadedModel {
+            animated: Some(morph_model),
+            animated_textures: vec![],
+            parts: vec![],
+            skinned_lod: Some(plain_lod),
+        },
+    )]);
+    let error = Skins::upload(&renderer, &slots, &models, BUDGET, Backend::Cpu)
+        .err()
+        .expect("morph model with non-morph LOD source must be rejected");
+    assert!(error.contains("morph source differs"), "{error}");
+
+    // A non-morph model bound to a morph LOD source.
+    let plain_glb = test_support::skinned_glb();
+    let plain_model =
+        Arc::new(ModelAsset::parse_animated(&plain_glb, &[], Default::default()).unwrap());
+    let (_, morph_lod) = test_support::morph_skinned_fixture(&glb, 1.0);
+    let models = BTreeMap::from([(
+        key,
+        UploadedModel {
+            animated: Some(plain_model),
+            animated_textures: vec![],
+            parts: vec![],
+            skinned_lod: Some(morph_lod),
+        },
+    )]);
+    let error = Skins::upload(&renderer, &slots, &models, BUDGET, Backend::Cpu)
+        .err()
+        .expect("non-morph model with morph LOD source must be rejected");
+    assert!(error.contains("morph source differs"), "{error}");
+}
+
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -583,13 +740,33 @@ impl Drop for TempDir {
     }
 }
 
+fn write_skinned_project(root: &Path) {
+    write_skinned_project_files(
+        root,
+        test_support::skinned_glb(),
+        test_support::skinned_archive(),
+    );
+}
+
+fn write_morph_project(root: &Path) {
+    let glb = test_support::skinned_glb_with_morph_weight(0.5);
+    let archive = test_support::skinned_morph_archive_for(&glb, 1.0);
+    write_skinned_project_files(root, glb, archive);
+}
+
+fn write_tight_morph_project(root: &Path) {
+    let glb = test_support::skinned_glb_with_morph_weight(0.5);
+    let archive = test_support::skinned_morph_archive_for(&glb, 0.25);
+    write_skinned_project_files(root, glb, archive);
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "one inline project fixture covers skinned model, split cameras and shadow caster"
 )]
-fn write_skinned_project(root: &Path) {
-    std::fs::write(root.join("base.glb"), test_support::skinned_glb()).unwrap();
-    std::fs::write(root.join("proof.lod"), test_support::skinned_archive()).unwrap();
+fn write_skinned_project_files(root: &Path, glb: Vec<u8>, archive: Vec<u8>) {
+    std::fs::write(root.join("base.glb"), glb).unwrap();
+    std::fs::write(root.join("proof.lod"), archive).unwrap();
     std::fs::write(
         root.join("mesh.vmodel"),
         br#"{"version":1,"base":"base.glb","certificate":"proof.lod"}"#,
@@ -788,6 +965,101 @@ fn offscreen_skinned_lod_selects_evicts_falls_back_and_recovers() {
     }
     let png = target.png().unwrap();
     assert!(png.starts_with(&[0x89, b'P', b'N', b'G']));
+}
+
+#[test]
+#[ignore = "requires a real GPU adapter"]
+fn offscreen_morph_skinned_lod_selects_evicts_and_falls_back_on_uncertified_weights() {
+    let dir = TempDir::new("morph-offscreen");
+    write_morph_project(&dir.0);
+    let registry = build_player_registry().unwrap();
+    let project = LoadedPlayerProject::open(&dir.0, &registry).unwrap();
+    let mut runtime = StandaloneRuntime::start(registry, project, false).unwrap();
+    runtime
+        .advance(crate::runtime::FIXED_DT, glam::Vec2::new(960., 540.), None)
+        .unwrap();
+    assert!(runtime.animations.serial() > 0);
+    let mut target = OffscreenRenderer::create_for_test(&mut runtime, [960, 540]).unwrap();
+    target.submit(&mut runtime, false).unwrap();
+    {
+        let gfx = target.graphics();
+        assert!(gfx.skins.skinner.is_some(), "expected GPU skinner");
+        let owner = &gfx.skins.owners[0];
+        assert_eq!(owner.lod_history, [Some(1), Some(0)]);
+        assert!(matches!(
+            owner.lod_levels.get(&1),
+            Some(SkinnedLodGeometry::Gpu(_))
+        ));
+        let prepared = owner.prepared_lod.as_ref().unwrap();
+        assert_eq!(prepared.weights(), &[0.5]);
+        assert_eq!(
+            gfx.skins
+                .geometry_for_view(0, 0, PRIMARY_VIEW)
+                .unwrap()
+                .index_count(),
+            3
+        );
+        assert_eq!(
+            gfx.skins
+                .geometry_for_view(0, 0, SECONDARY_VIEW)
+                .unwrap()
+                .index_count(),
+            6
+        );
+    }
+    // A base-only budget evicts the coarse morph level and falls back to base.
+    let base_budget = {
+        let gfx = target.graphics();
+        gfx.skins.resident + gfx.skins.owners[0].current.baked_bytes
+    };
+    target.graphics_mut().skins.budget = base_budget;
+    target.submit(&mut runtime, false).unwrap();
+    {
+        let gfx = target.graphics();
+        let owner = &gfx.skins.owners[0];
+        assert_eq!(owner.lod_history, [Some(0), Some(0)]);
+        assert!(owner.lod_levels.is_empty());
+    }
+    target.graphics_mut().skins.budget = BUDGET;
+    target.submit(&mut runtime, false).unwrap();
+    assert_eq!(
+        target.graphics().skins.owners[0].lod_history,
+        [Some(1), Some(0)]
+    );
+    runtime.zoom_camera(0.001);
+    target.submit(&mut runtime, false).unwrap();
+    {
+        let gfx = target.graphics();
+        let owner = &gfx.skins.owners[0];
+        assert_eq!(owner.lod_history, [Some(0), Some(0)]);
+        assert!(owner.lod_levels.is_empty());
+    }
+
+    // Weights beyond the certified bound force exact base geometry even far away.
+    let tight = TempDir::new("morph-offscreen-tight");
+    write_tight_morph_project(&tight.0);
+    let registry = build_player_registry().unwrap();
+    let project = LoadedPlayerProject::open(&tight.0, &registry).unwrap();
+    let mut runtime = StandaloneRuntime::start(registry, project, false).unwrap();
+    runtime
+        .advance(crate::runtime::FIXED_DT, glam::Vec2::new(960., 540.), None)
+        .unwrap();
+    let mut target = OffscreenRenderer::create_for_test(&mut runtime, [960, 540]).unwrap();
+    target.submit(&mut runtime, false).unwrap();
+    {
+        let gfx = target.graphics();
+        let owner = &gfx.skins.owners[0];
+        assert_eq!(owner.lod_history, [Some(0), Some(0)]);
+        assert!(owner.prepared_lod.is_none());
+        assert!(owner.lod_levels.is_empty());
+        assert_eq!(
+            gfx.skins
+                .geometry_for_view(0, 0, PRIMARY_VIEW)
+                .unwrap()
+                .index_count(),
+            6
+        );
+    }
 }
 
 #[test]

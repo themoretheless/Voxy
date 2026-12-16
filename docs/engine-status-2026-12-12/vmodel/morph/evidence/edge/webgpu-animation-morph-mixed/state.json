@@ -1,0 +1,27 @@
+{
+  "fixture": "morph-mixed.vpak",
+  "ticks": 25,
+  "initialStats": {
+    "red": 9236,
+    "green": 9132
+  },
+  "posedStats": {
+    "red": 10924,
+    "green": 9381
+  },
+  "zeroStats": {
+    "red": 9102,
+    "green": 9104
+  },
+  "oneStats": {
+    "red": 17715,
+    "green": 9104
+  },
+  "overrideDelta": {
+    "red": 23599,
+    "green": 0,
+    "total": 23599
+  },
+  "recoveredExact": true,
+  "gpuRecovery": true
+}

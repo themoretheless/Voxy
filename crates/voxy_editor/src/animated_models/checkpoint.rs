@@ -40,6 +40,8 @@ struct LodProof {
     joints: Vec<[u32; 16]>,
     positions: Vec<[u32; 3]>,
     levels: Vec<(u64, u32)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    weights: Vec<u32>,
 }
 impl LodProof {
     fn capture(prepared: &voxy_render::PreparedSkinnedLod) -> Self {
@@ -60,6 +62,7 @@ impl LodProof {
                 .iter()
                 .map(|l| (l.object_error.to_bits(), l.index_count))
                 .collect(),
+            weights: prepared.weights().iter().map(|w| w.to_bits()).collect(),
         }
     }
 }
@@ -88,11 +91,18 @@ impl SavedLod {
         if !Arc::ptr_eq(source, published) {
             return Err("accepted LOD differs from original publication".into());
         }
-        if let Some(prepared) = &owner.prepared_lod
-            && (!prepared.source().shares_source_with(source)
-                || prepared.joints() != owner.frame.skin_matrices)
-        {
-            return Err("accepted LOD certificate differs from frame".into());
+        if let Some(prepared) = &owner.prepared_lod {
+            let frame_weights = owner
+                .model
+                .frame_weights(&owner.frame)
+                .map_err(|e| e.to_string())?;
+            let lod_weights = frame_weights.first().map_or(&[][..], Vec::as_slice);
+            if !prepared.source().shares_source_with(source)
+                || prepared.joints() != owner.frame.skin_matrices
+                || prepared.weights() != lod_weights
+            {
+                return Err("accepted LOD certificate differs from frame".into());
+            }
         }
         let mut history: Vec<_> = owner.lod_history.iter().map(|(v, l)| (*v, *l)).collect();
         history.sort_unstable();
@@ -126,10 +136,17 @@ impl SavedLod {
             .prepared
             .as_ref()
             .map(|proof| {
-                let candidate = source.prepare(
-                    &frame.skin_matrices,
-                    glam::Mat4::from_cols_array(&proof.world.map(f32::from_bits)),
-                )?;
+                let world = glam::Mat4::from_cols_array(&proof.world.map(f32::from_bits));
+                let candidate = if proof.weights.is_empty() {
+                    source.prepare(&frame.skin_matrices, world)?
+                } else {
+                    let weights: Vec<f32> = proof
+                        .weights
+                        .iter()
+                        .map(|bits| f32::from_bits(*bits))
+                        .collect();
+                    source.prepare_morph(&frame.skin_matrices, world, &weights)?
+                };
                 if LodProof::capture(&candidate) != *proof {
                     return Err(EditorError::from(
                         "accepted LOD certificate differs on restore",
@@ -204,6 +221,11 @@ impl AnimatedModels {
             .owners
             .get(&owner)
             .ok_or("missing accepted LOD owner")?;
+        let frame_weights = state
+            .model
+            .frame_weights(&state.frame)
+            .map_err(|e| e.to_string())?;
+        let lod_weights = frame_weights.first().map_or(&[][..], Vec::as_slice);
         if state
             .lod
             .as_ref()
@@ -211,6 +233,7 @@ impl AnimatedModels {
             || saved.prepared.as_ref().is_some_and(|p| {
                 p.joints() != state.frame.skin_matrices
                     || !p.source().shares_source_with(&saved.source)
+                    || p.weights() != lod_weights
             })
             || saved.resident.windows(2).any(|w| w[0] >= w[1])
             || saved
@@ -235,7 +258,7 @@ impl AnimatedModels {
                 live,
                 budget,
             }
-            .stage(state, &saved.source, *level)?;
+            .stage(state, &saved.source, *level, lod_weights)?;
             live = live
                 .checked_add(geometry.bytes())
                 .ok_or("LOD allocation overflow")?;
@@ -631,5 +654,102 @@ mod morph_admission_tests {
             "legacy GPU frame restored without required morph properties"
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod morph_lod_checkpoint_tests {
+    use super::*;
+    use glam::Mat4;
+    use voxy_animation::{AnimatorFrame, Joint, Skeleton, Transform};
+    use voxy_render::{
+        CertifiedLodVariant, CertifiedMorphTarget, LOD_BARYCENTRIC_DENOMINATOR as D,
+        LodTriangleWitness, SkinnedLodMesh, SkinnedMesh, SkinnedVertex,
+    };
+
+    fn morph_source_and_frame() -> (Arc<SkinnedLodMesh>, AnimatorFrame) {
+        let positions = [[-1., -1., 0.], [1., -1., 0.], [0., 1., 0.], [0., 0., 0.5]];
+        let vertices = positions
+            .into_iter()
+            .map(|position| SkinnedVertex {
+                position,
+                normal: [0., 0., 1.],
+                uv: [0.; 2],
+                joints: [0; 4],
+                weights: [u16::MAX, 0, 0, 0],
+            })
+            .collect();
+        let mesh = SkinnedMesh::new(vertices, vec![0, 1, 2, 0, 1, 3], 1).unwrap();
+        let identity = LodTriangleWitness {
+            target_triangle: 0,
+            weights: [[D, 0, 0], [0, D, 0], [0, 0, D]],
+        };
+        let mapped = LodTriangleWitness {
+            target_triangle: 0,
+            weights: [[D, 0, 0], [0, D, 0], [D / 4, D / 4, D / 2]],
+        };
+        let source = SkinnedLodMesh::new_morph(
+            Arc::new(mesh),
+            vec![CertifiedLodVariant {
+                indices: vec![0, 1, 2],
+                source_to_variant: vec![identity, mapped],
+                variant_to_source: vec![identity],
+            }],
+            vec![CertifiedMorphTarget {
+                name: Arc::from("node1.weight0"),
+                positions: Some(vec![[0., 0., 0.], [0., 0., 0.], [0., 0., 0.], [0., 0., 4.]]),
+                normals: None,
+                max_abs_weight: 1.0,
+            }],
+        )
+        .unwrap();
+        let skeleton = Skeleton::new(vec![Joint {
+            name: "root".into(),
+            parent: None,
+            bind_local: Transform::IDENTITY,
+            inverse_bind: Mat4::IDENTITY,
+        }])
+        .unwrap();
+        (Arc::new(source), AnimatorFrame::reusable(&skeleton))
+    }
+
+    #[test]
+    fn morph_lod_proof_capture_and_prepare_keep_weights_and_positions() {
+        let (source, frame) = morph_source_and_frame();
+        let prepared = source
+            .prepare_morph(&frame.skin_matrices, Mat4::IDENTITY, &[1.0])
+            .unwrap();
+        assert_eq!(prepared.positions()[3], [0., 0., 4.5]);
+        assert_eq!(prepared.weights(), &[1.0]);
+        let proof = LodProof::capture(&prepared);
+        assert_eq!(proof.weights, vec![1.0_f32.to_bits()]);
+        let saved = SavedLod {
+            prepared: Some(proof),
+            history: vec![(0, 1)],
+            resident: vec![1],
+        };
+        let restored = saved.prepare(source.clone(), &frame).unwrap();
+        let posed = restored.prepared.as_ref().unwrap();
+        assert_eq!(posed.positions(), prepared.positions());
+        assert_eq!(posed.weights(), &[1.0]);
+        assert_eq!(restored.history.get(&0), Some(&1));
+        assert_eq!(restored.resident, vec![1]);
+
+        // A proof whose weights no longer reproduce the certified positions rejects.
+        let mut wrong = SavedLod {
+            prepared: Some(LodProof::capture(&prepared)),
+            history: vec![(0, 1)],
+            resident: vec![1],
+        };
+        wrong.prepared.as_mut().unwrap().weights = vec![0.0_f32.to_bits()];
+        assert!(wrong.prepare(source.clone(), &frame).is_err());
+        // Weights outside the certified bound never restore an accepted morph level.
+        let mut uncertified = SavedLod {
+            prepared: Some(LodProof::capture(&prepared)),
+            history: vec![(0, 1)],
+            resident: vec![1],
+        };
+        uncertified.prepared.as_mut().unwrap().weights = vec![2.0_f32.to_bits()];
+        assert!(uncertified.prepare(source, &frame).is_err());
     }
 }

@@ -32,6 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FIXTURES = {
     "static": ROOT / "docs/engine-status-2026-12-12/vmodel/browser-vmodel.vpak",
     "skinned": ROOT / "docs/engine-status-2026-12-12/vmodel/skinned/browser-skinned-vmodel.vpak",
+    "morph-lod": ROOT / "docs/engine-status-2026-12-12/vmodel/morph-lod/browser-morph-lod-vmodel.vpak",
 }
 REQUIRED_ENTRIES = {
     "static": [
@@ -39,6 +40,10 @@ REQUIRED_ENTRIES = {
         "base.obj", "proof.lod", "base.obj.import.json", "model.vmodel.import.json",
     ],
     "skinned": [
+        "project.voxy", "assets.json", "main.scene.json", "model.vmodel",
+        "base.glb", "proof.lod", "base.glb.import.json", "model.vmodel.import.json",
+    ],
+    "morph-lod": [
         "project.voxy", "assets.json", "main.scene.json", "model.vmodel",
         "base.glb", "proof.lod", "base.glb.import.json", "model.vmodel.import.json",
     ],
@@ -325,6 +330,23 @@ def assert_lod_state(lod, label, mode):
     return target, hysteresis, near_error, far_error
 
 
+def assert_morph_lod_fallback(lod, label):
+    """Uncertified morph weights must fall back to exact base geometry (LOD0)."""
+    if not isinstance(lod, dict) or not isinstance(lod.get("instances"), list):
+        raise ValueError(f"{label}: project state is missing lod selection telemetry")
+    policy = lod.get("policy", {})
+    if policy.get("target_pixels") != 1.0 or policy.get("hysteresis") != 0.15:
+        raise ValueError(f"{label}: unexpected LOD policy {policy}")
+    instances = {item.get("object"): item for item in lod["instances"]}
+    if set(instances) != {"vmodel-near", "vmodel-far"}:
+        raise ValueError(f"{label}: unexpected LOD instances {sorted(instances)}")
+    for name, item in instances.items():
+        if item.get("desired") != 0 or item.get("selected") != 0:
+            raise ValueError(f"{label}: {name} did not fall back to base: {item}")
+        if item.get("level_errors_px") != [] or item.get("resident") != [True, False]:
+            raise ValueError(f"{label}: {name} expected empty errors and base-only residency: {item}")
+
+
 def assert_capture(path, label, min_red_pixels):
     data = path.read_bytes()
     stats = image_stats(data)
@@ -383,18 +405,26 @@ def run_backend(args, browser_path, fixture, url, backend, output):
         {"id": "vmodel-near", "model": "mesh"},
     ]:
         raise ValueError(f"unexpected model objects {state.get('models')}")
-    target, hysteresis, near_error, far_error = assert_lod_state(
-        state.get("lod"), "posed", args.mode)
-    policy = {"target_pixels": target, "hysteresis": hysteresis}
-    if args.mode == "skinned":
+    if args.mode == "morph-lod":
         if not isinstance(state.get("lodFirst"), dict):
-            raise ValueError("skinned state is missing first-frame lod telemetry")
-        assert_lod_state(state["lodFirst"], "first", args.mode)
+            raise ValueError("morph-lod state is missing first-frame lod telemetry")
+        target, hysteresis, near_error, far_error = assert_lod_state(
+            state["lodFirst"], "first", "skinned")
+        assert_morph_lod_fallback(state.get("lod"), "posed")
+    else:
+        target, hysteresis, near_error, far_error = assert_lod_state(
+            state.get("lod"), "posed", args.mode)
+    policy = {"target_pixels": target, "hysteresis": hysteresis}
+    if args.mode != "static":
+        if not isinstance(state.get("lodFirst"), dict):
+            raise ValueError(f"{args.mode} state is missing first-frame lod telemetry")
+        if args.mode == "skinned":
+            assert_lod_state(state["lodFirst"], "first", args.mode)
     data, stats = assert_capture(capture, "capture", args.min_red_pixels)
     posed = None
-    if args.mode == "skinned":
+    if args.mode != "static":
         if state.get("poseMoved") is not True:
-            raise ValueError("skinned capture did not change between animation ticks")
+            raise ValueError("animated capture did not change between animation ticks")
         if state.get("posedCapture") != posed_capture.name:
             raise ValueError(f"unexpected posed capture name {state.get('posedCapture')}")
         posed_data, posed_stats = assert_capture(posed_capture, "posed-capture", args.min_red_pixels)
@@ -411,6 +441,7 @@ def run_backend(args, browser_path, fixture, url, backend, output):
     return {
         "passed": True,
         "mode": args.mode,
+        **({"morph_lod_fallback": True} if args.mode == "morph-lod" else {}),
         "backend": state["backend"],
         "browser_version": version,
         "lod": {
@@ -433,7 +464,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--browser", type=Path, help="Chromium browser executable")
     parser.add_argument("--pkg", type=Path, default=WEB / "pkg")
-    parser.add_argument("--mode", choices=("static", "skinned"), default="static")
+    parser.add_argument("--mode", choices=("static", "skinned", "morph-lod"), default="static")
     parser.add_argument("--fixture", type=Path)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--backends", default="webgpu,webgl")

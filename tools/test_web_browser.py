@@ -28,6 +28,8 @@ def runtime_hashes(pkg):
 
 
 def fixture_path(stem):
+    if stem == "morph-mixed":
+        return ROOT / "docs/engine-status-2026-12-12/vmodel/morph/morph-mixed.vpak"
     if stem in ("retarget-rigid", "retarget-fade", "retarget-fade-free"):
         return ROOT / "docs/engine-status-2026-12-12/retarget" / (stem + ".vpak")
     if stem == "assembly":
@@ -54,6 +56,12 @@ def scenarios():
         else:
             mode = stem
         yield "webgpu", "animation", stem, mode
+    for stem, mode in (("morph", ""), ("morph-transition", "transition")):
+        yield "webgl", "animation", stem, mode
+    for stem in ("animated-gltf", "skin"):
+        yield "webgl", "animation", stem, ""
+    for backend in ("webgpu", "webgl"):
+        yield backend, "animation", "morph-mixed", "morph-mixed"
 
 
 class Handler(SimpleHTTPRequestHandler):

@@ -1,6 +1,11 @@
-[1216/024037.243412:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
-[1216/024037.243707:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
-[14260:1069683:1216/024037.293575:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[1216/035744.893124:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[1216/035744.893408:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[44718:1363146:1216/035744.945788:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
 
-DevTools listening on ws://127.0.0.1:58684/devtools/browser/79169b07-a666-4624-97f2-47a117f96d8b
+DevTools listening on ws://127.0.0.1:53156/devtools/browser/cc510c65-e0ed-4f6e-9654-4d02c6aa9b7c
 Trying to load the allocator multiple times. This is *not* supported.
+[44718:1363109:1216/035749.659870:ERROR:components/webapps/browser/web_contents/web_app_url_loader.cc:458] Error loading about:blank  navigation failed to commit.
+[44718:1363152:1216/035749.659890:ERROR:base/process/process_mac.cc:45] task_policy_set TASK_CATEGORY_POLICY: (os/kern) invalid argument (4)
+[44718:1363152:1216/035749.659928:ERROR:base/process/process_mac.cc:90] task_policy_set TASK_SUPPRESSION_POLICY: (os/kern) invalid argument (4)
+[44748:1363689:1216/035749.683819:ERROR:base/apple/mach_port_rendezvous_mac.cc:256] bootstrap_look_up com.google.Chrome.canary.MachPortRendezvousServer.1: Unknown service name (1102)
+[44748:1363689:1216/035749.683980:ERROR:base/memory/shared_memory_switch.cc:256] No rendezvous client, terminating process (parent died?)

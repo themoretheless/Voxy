@@ -324,15 +324,26 @@ impl Skins {
             };
             let world = worlds.get(slot).copied().flatten();
             let frame = owner.current.pose.clone();
+            let weights: Vec<f32> = owner.current.weights.first().cloned().unwrap_or_default();
             if let (Some(world), Some(frame)) = (world, &frame) {
                 let joints = &frame.skin_matrices;
                 let needs_prepare = owner.prepared_lod.as_ref().is_none_or(|posed| {
-                    posed.model() != world || posed.joints() != joints.as_slice()
+                    posed.model() != world
+                        || posed.joints() != joints.as_slice()
+                        || posed.weights() != weights.as_slice()
                 });
                 if needs_prepare {
-                    match source.prepare(joints, world) {
+                    // CPU-baked level geometry embeds the previous pose/weights;
+                    // GPU levels share the owner's stream so only their indices
+                    // remain reusable across pose changes.
+                    owner
+                        .lod_levels
+                        .retain(|_, geometry| matches!(geometry, SkinnedLodGeometry::Gpu(_)));
+                    match source.prepare_morph(joints, world, &weights) {
                         Ok(posed) => owner.prepared_lod = Some(posed),
                         Err(_) => {
+                            // Uncertified weights or a failed pose membership
+                            // fall back to exact base geometry for every view.
                             owner.prepared_lod = None;
                             owner.lod_history = [Some(0), has_secondary.then_some(0)];
                             owner.lod_levels.clear();
@@ -404,6 +415,7 @@ impl Skins {
                         desired,
                         live,
                         budget,
+                        &weights,
                     );
                     match staged {
                         Ok((geometry, bytes)) => {
@@ -426,9 +438,6 @@ impl Skins {
 }
 
 fn validate_skinned_lod(model: &ModelAsset, source: &SkinnedLodMesh) -> Result<(), String> {
-    if model.has_morph() {
-        return Err("morph LOD needs a morph-aware error certificate".into());
-    }
     if model.primitives.len() != 1 {
         return Err("skeletal LOD requires one primitive".into());
     }
@@ -441,6 +450,20 @@ fn validate_skinned_lod(model: &ModelAsset, source: &SkinnedLodMesh) -> Result<(
         || mesh.joint_count() != source_mesh.joint_count()
     {
         return Err("skeletal LOD source differs from animation model".into());
+    }
+    if model.has_morph() {
+        let names = model
+            .morph_target_names(0)
+            .map_err(|error| format!("skeletal LOD morph schema: {error}"))?;
+        let morph = model
+            .morph_source(0)
+            .map_err(|error| format!("skeletal LOD morph source: {error}"))?
+            .ok_or("skeletal LOD morph source is missing")?;
+        if !source.morph_matches(&morph, &names) {
+            return Err("skeletal LOD morph source differs from animation model".into());
+        }
+    } else if source.morph_targets().is_some() {
+        return Err("skeletal LOD morph source differs from animation model".into());
     }
     Ok(())
 }
@@ -468,6 +491,7 @@ fn stage_skinned_lod(
     level: usize,
     live: u64,
     budget: u64,
+    weights: &[f32],
 ) -> Result<(SkinnedLodGeometry, u64), String> {
     if let (Some(skinner), Some(instance)) = (skinner, instance) {
         let geometry = skinner
@@ -477,7 +501,7 @@ fn stage_skinned_lod(
         Ok((SkinnedLodGeometry::Gpu(geometry), bytes))
     } else {
         let local = source
-            .prepare(joints, Mat4::IDENTITY)
+            .prepare_morph(joints, Mat4::IDENTITY, weights)
             .map_err(|error| error.to_string())?;
         let mesh = local
             .posed_scene_mesh(level, color)

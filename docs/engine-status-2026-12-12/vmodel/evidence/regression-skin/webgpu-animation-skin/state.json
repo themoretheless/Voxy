@@ -7,5 +7,6 @@
     "left": 13865,
     "right": 0
   },
-  "recoveredExact": true
+  "recoveredExact": true,
+  "gpuRecovery": true
 }

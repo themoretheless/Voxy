@@ -1,6 +1,6 @@
 //! Certified `.vmodel` loading and per-camera LOD residency for browser project
 //! packages. Static bases use the combined mesh; animated bases must be a
-//! single skinned primitive with a skinned certificate. Morph bases are rejected.
+//! single skinned primitive with a skinned or morph-aware certificate.
 use super::super::{
     LodObservation, ModelPart, PartGeometry, ProjectInstance, ProjectModel, SOURCE_BYTES,
 };
@@ -15,8 +15,9 @@ use std::sync::Arc;
 use voxy_assets::{AssetId, ResourcePackage, SourcePath};
 use voxy_model::{ImportedGltf, ModelGeometry, ModelImportConfig};
 use voxy_render::{
-    LodArchiveLimits, LodPolicy, ObjAsset, ObjLimits, SceneCamera, SceneGeometry, SceneLodGeometry,
-    SceneLodHistory, SceneMesh, SceneRenderer, SceneSkinner, SkinnedLodMesh,
+    LodArchiveLimits, LodPolicy, MorphLodArchiveLimits, ObjAsset, ObjLimits, SceneCamera,
+    SceneGeometry, SceneLodGeometry, SceneLodHistory, SceneMesh, SceneRenderer, SceneSkinner,
+    SkinnedLodError, SkinnedLodMesh,
 };
 use voxy_scene::NodeId;
 use wasm_bindgen::JsValue;
@@ -28,6 +29,15 @@ const LOD_ARCHIVE_LIMITS: LodArchiveLimits = LodArchiveLimits {
     levels: 8,
     indices: 1_572_864,
     cells: 262_144,
+};
+const LOD_MORPH_ARCHIVE_LIMITS: MorphLodArchiveLimits = MorphLodArchiveLimits {
+    bytes: 16 * 1024 * 1024,
+    positions: 65_536,
+    levels: 8,
+    indices: 1_572_864,
+    cells: 262_144,
+    morphs: 256,
+    morph_vectors: 1_500_000,
 };
 const OBJ_LIMITS: ObjLimits = ObjLimits {
     source_bytes: SOURCE_BYTES,
@@ -161,6 +171,10 @@ fn static_mesh_from_sidecar(
 }
 
 /// Loads a static or skinned certified `.vmodel` recipe from a browser package.
+#[expect(
+    clippy::too_many_lines,
+    reason = "static, skinned and morph-LOD recipe loading share recipe, base, certificate and sidecars"
+)]
 pub(super) fn load_vmodel(
     package: &ResourcePackage,
     source: &SourcePath,
@@ -211,9 +225,6 @@ pub(super) fn load_vmodel(
                     if let Some(cfg) = base_sidecar {
                         cfg.apply_to_primitives(&mut model.primitives);
                     }
-                    if model.has_morph() {
-                        return Err(error("morph LOD needs a morph-aware error certificate"));
-                    }
                     if model.primitives.len() != 1 {
                         return Err(error("skeletal LOD requires one primitive"));
                     }
@@ -223,18 +234,61 @@ pub(super) fn load_vmodel(
                     let certificate = package
                         .read(&certificate_source.observation_id(), SOURCE_BYTES)
                         .map_err(error)?;
-                    let source_lod = voxy_render::decode_skinned_lod_archive(
-                        Arc::new(skinned_mesh.clone()),
-                        &certificate,
-                        LOD_ARCHIVE_LIMITS,
-                    )
-                    .map_err(|failure| error(format!("skeletal LOD verification: {failure}")))?;
+                    let source_lod = if model.has_morph() {
+                        let names = model
+                            .morph_target_names(0)
+                            .map_err(|failure| error(format!("morph LOD schema: {failure}")))?;
+                        let morph = model
+                            .morph_source(0)
+                            .map_err(|failure| error(format!("morph LOD source: {failure}")))?
+                            .ok_or_else(|| error("morph LOD requires a morph source"))?;
+                        voxy_render::decode_skinned_morph_lod_archive(
+                            Arc::new(skinned_mesh.clone()),
+                            Arc::new(morph),
+                            &names,
+                            &certificate,
+                            LOD_MORPH_ARCHIVE_LIMITS,
+                        )
+                        .map_err(|failure| error(format!("skeletal LOD verification: {failure}")))?
+                    } else {
+                        voxy_render::decode_skinned_lod_archive(
+                            Arc::new(skinned_mesh.clone()),
+                            &certificate,
+                            LOD_ARCHIVE_LIMITS,
+                        )
+                        .map_err(|failure| error(format!("skeletal LOD verification: {failure}")))?
+                    };
                     let palette = model
                         .skin_matrices(&model.skeleton.bind_pose())
                         .map_err(|failure| error(format!("skeletal LOD palette: {failure}")))?;
-                    source_lod
-                        .prepare(&palette, Mat4::IDENTITY)
-                        .map_err(|failure| error(format!("skeletal LOD palette: {failure}")))?;
+                    if model.has_morph() {
+                        let frame = model
+                            .bind_frame()
+                            .map_err(|failure| error(format!("skeletal LOD palette: {failure}")))?;
+                        let weights = model
+                            .frame_weights(&frame)
+                            .map_err(|failure| error(format!("skeletal LOD palette: {failure}")))?;
+                        let bind_weights = weights.first().map_or(&[][..], Vec::as_slice);
+                        if let Err(failure) =
+                            source_lod.prepare_morph(&palette, Mat4::IDENTITY, bind_weights)
+                        {
+                            if !matches!(failure, SkinnedLodError::MorphWeightOutOfBounds) {
+                                return Err(error(format!("skeletal LOD palette: {failure}")));
+                            }
+                            // Authored defaults outside the certified bound force
+                            // LOD0 at runtime; still validate the morph/skin path.
+                            let zeros = vec![0.0_f32; bind_weights.len()];
+                            source_lod
+                                .prepare_morph(&palette, Mat4::IDENTITY, &zeros)
+                                .map_err(|failure| {
+                                    error(format!("skeletal LOD palette: {failure}"))
+                                })?;
+                        }
+                    } else {
+                        source_lod
+                            .prepare(&palette, Mat4::IDENTITY)
+                            .map_err(|failure| error(format!("skeletal LOD palette: {failure}")))?;
+                    }
                     if let Some(cfg) = recipe_sidecar {
                         cfg.apply_to_primitives(&mut model.primitives);
                     }

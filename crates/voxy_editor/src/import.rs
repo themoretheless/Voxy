@@ -22,6 +22,7 @@ pub(crate) const MODEL_INPUTS: usize = 35;
 pub(crate) const MODEL_INPUT_BYTES: usize = 32 * 1024 * 1024 + 4096;
 pub(crate) const SOURCE_BYTES: usize = 16 * 1024 * 1024;
 
+use voxy_model::ModelGeometry;
 pub(crate) use voxy_model::ModelImportConfig;
 #[cfg(test)]
 use voxy_model::NormalImportMode;
@@ -351,25 +352,60 @@ fn load_lod_model(
         indices: 1_572_864,
         cells: 262_144,
     };
+    let morph_limits = voxy_render::MorphLodArchiveLimits {
+        bytes: 16 * 1024 * 1024,
+        positions: 65_536,
+        levels: 8,
+        indices: 1_572_864,
+        cells: 262_144,
+        morphs: 256,
+        morph_vectors: 1_500_000,
+    };
     if let Some(model) = &asset.animated {
-        if model.has_morph() {
-            return Err("morph LOD needs a morph-aware error certificate".into());
-        }
         if model.primitives.len() != 1 {
             return Err("skeletal LOD requires one primitive".into());
         }
-        let voxy_model::ModelGeometry::Skinned(mesh) = &model.primitives[0].geometry else {
+        let ModelGeometry::Skinned(mesh) = &model.primitives[0].geometry else {
             return Err("animated LOD requires a skinned primitive".into());
         };
-        let source = voxy_render::decode_skinned_lod_archive(
-            std::sync::Arc::new(mesh.clone()),
-            &certificate,
-            limits,
-        )
-        .map_err(|error| format!("skeletal LOD verification: {error}"))?;
+        let mesh = std::sync::Arc::new(mesh.clone());
+        let source = if model.has_morph() {
+            let names = model.morph_target_names(0)?;
+            let morph = model
+                .morph_source(0)?
+                .ok_or("morph LOD requires a morph source")?;
+            voxy_render::decode_skinned_morph_lod_archive(
+                mesh,
+                std::sync::Arc::new(morph),
+                &names,
+                &certificate,
+                morph_limits,
+            )
+            .map_err(|error| format!("skeletal LOD verification: {error}"))?
+        } else {
+            voxy_render::decode_skinned_lod_archive(mesh, &certificate, limits)
+                .map_err(|error| format!("skeletal LOD verification: {error}"))?
+        };
         // Validate the bind palette now, before source/dependency publication.
         let palette = model.skin_matrices(&model.skeleton.bind_pose())?;
-        source.prepare(&palette, Mat4::IDENTITY)?;
+        if model.has_morph() {
+            let frame = model.bind_frame()?;
+            let weights = model.frame_weights(&frame)?;
+            let bind_weights = weights.first().map_or(&[][..], Vec::as_slice);
+            let bind = source.prepare_morph(&palette, Mat4::IDENTITY, bind_weights);
+            if let Err(error) = bind {
+                if !matches!(error, voxy_render::SkinnedLodError::MorphWeightOutOfBounds) {
+                    return Err(error.into());
+                }
+                // Authored defaults outside the certified domain never select a
+                // proven level; still validate the morph/skin path at the origin
+                // of the certified weight domain before publication.
+                let zeros = vec![0.0_f32; bind_weights.len()];
+                source.prepare_morph(&palette, Mat4::IDENTITY, &zeros)?;
+            }
+        } else {
+            source.prepare(&palette, Mat4::IDENTITY)?;
+        }
         asset.skinned_lod = Some(std::sync::Arc::new(source));
         return Ok(asset);
     }
@@ -666,6 +702,317 @@ mod lod_model_tests {
         }
         std::fs::remove_dir_all(root).unwrap();
     }
+
+    fn encode_glb(document: &serde_json::Value, bin: &[u8]) -> Vec<u8> {
+        let json = serde_json::to_vec(document).unwrap();
+        let json_padded = (json.len() + 3) & !3;
+        let bin_padded = (bin.len() + 3) & !3;
+        let total = 12 + 8 + json_padded + 8 + bin_padded;
+        let mut glb = Vec::with_capacity(total);
+        glb.extend_from_slice(b"glTF");
+        glb.extend_from_slice(&2_u32.to_le_bytes());
+        glb.extend_from_slice(&(total as u32).to_le_bytes());
+        glb.extend_from_slice(&(json_padded as u32).to_le_bytes());
+        glb.extend_from_slice(b"JSON");
+        glb.extend_from_slice(&json);
+        glb.resize(glb.len() + json_padded - json.len(), b' ');
+        glb.extend_from_slice(&(bin_padded as u32).to_le_bytes());
+        glb.extend_from_slice(b"BIN\0");
+        glb.extend_from_slice(bin);
+        glb.resize(glb.len() + bin_padded - bin.len(), 0);
+        glb
+    }
+
+    /// Minimal skinned GLB, optionally with a morph target equal to the base
+    /// positions and an authored weight default.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one inline glTF document supplies the skinned morph import fixture"
+    )]
+    fn skinned_glb_fixture(with_morph: bool, weight: f32) -> Vec<u8> {
+        let mut bin = Vec::new();
+        for point in [
+            [0.0_f32, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ] {
+            for value in point {
+                bin.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        for _ in 0..4 {
+            for value in [0.0_f32, 0.0, 1.0] {
+                bin.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        for _ in 0..4 {
+            for value in [0_u16, 0, 0, 0] {
+                bin.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        for _ in 0..4 {
+            for value in [1.0_f32, 0.0, 0.0, 0.0] {
+                bin.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        for index in [0_u16, 1, 2, 0, 2, 3] {
+            bin.extend_from_slice(&index.to_le_bytes());
+        }
+        for value in [0.0_f32, 1.0] {
+            bin.extend_from_slice(&value.to_le_bytes());
+        }
+        for point in [[0.0_f32, 0.0, 0.0], [0.0, 1.0, 0.0]] {
+            for value in point {
+                bin.extend_from_slice(&value.to_le_bytes());
+            }
+        }
+        let mut document = serde_json::json!({
+            "asset": {"version": "2.0"},
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
+            "nodes": [
+                {"name": "root", "children": [1]},
+                {"mesh": 0, "skin": 0}
+            ],
+            "skins": [{"joints": [0]}],
+            "meshes": [{
+                "primitives": [{
+                    "attributes": {
+                        "POSITION": 0,
+                        "NORMAL": 1,
+                        "JOINTS_0": 2,
+                        "WEIGHTS_0": 3
+                    },
+                    "indices": 4
+                }]
+            }],
+            "animations": [{
+                "name": "bob",
+                "samplers": [{"input": 5, "output": 6, "interpolation": "LINEAR"}],
+                "channels": [{"sampler": 0, "target": {"node": 0, "path": "translation"}}]
+            }],
+            "accessors": [
+                {
+                    "bufferView": 0,
+                    "componentType": 5126,
+                    "count": 4,
+                    "type": "VEC3",
+                    "min": [0.0, 0.0, 0.0],
+                    "max": [1.0, 1.0, 0.0]
+                },
+                {"bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3"},
+                {"bufferView": 2, "componentType": 5123, "count": 4, "type": "VEC4"},
+                {"bufferView": 3, "componentType": 5126, "count": 4, "type": "VEC4"},
+                {"bufferView": 4, "componentType": 5123, "count": 6, "type": "SCALAR"},
+                {
+                    "bufferView": 5,
+                    "componentType": 5126,
+                    "count": 2,
+                    "type": "SCALAR",
+                    "min": [0.0],
+                    "max": [1.0]
+                },
+                {"bufferView": 6, "componentType": 5126, "count": 2, "type": "VEC3"}
+            ],
+            "bufferViews": [
+                {"buffer": 0, "byteOffset": 0, "byteLength": 48, "target": 34962},
+                {"buffer": 0, "byteOffset": 48, "byteLength": 48, "target": 34962},
+                {"buffer": 0, "byteOffset": 96, "byteLength": 32, "target": 34962},
+                {"buffer": 0, "byteOffset": 128, "byteLength": 64, "target": 34962},
+                {"buffer": 0, "byteOffset": 192, "byteLength": 12, "target": 34963},
+                {"buffer": 0, "byteOffset": 204, "byteLength": 8},
+                {"buffer": 0, "byteOffset": 212, "byteLength": 24}
+            ],
+            "buffers": [{"byteLength": 236}]
+        });
+        if with_morph {
+            document["meshes"][0]["primitives"][0]["targets"] =
+                serde_json::json!([{"POSITION": 0}]);
+            document["meshes"][0]["weights"] = serde_json::json!([weight]);
+            document["nodes"][1]["weights"] = serde_json::json!([weight]);
+        }
+        encode_glb(&document, &bin)
+    }
+
+    /// Builds a two-level morph archive bound to `glb` with the given weight bound.
+    fn morph_archive_for(glb: &[u8], bound: f32) -> Vec<u8> {
+        let model = voxy_model::ModelAsset::parse_animated(
+            glb,
+            &[],
+            voxy_model::ModelLimits {
+                bytes: 32 * 1024 * 1024,
+                vertices: 65_536,
+                indices: 196_608,
+                keys: 65_536,
+            },
+        )
+        .unwrap();
+        let ModelGeometry::Skinned(mesh) = &model.primitives[0].geometry else {
+            panic!("skinned fixture required");
+        };
+        let morph = model.morph_source(0).unwrap().unwrap();
+        let names = model.morph_target_names(0).unwrap();
+        let positions: Vec<_> = mesh.vertices().iter().map(|v| v.position).collect();
+        let source = voxy_render::LodSurface {
+            positions: &positions,
+            indices: mesh.indices(),
+        };
+        let approximation = voxy_render::LodSurface {
+            positions: &positions,
+            indices: &[0, 1, 2],
+        };
+        let proof =
+            voxy_render::generate_subdivided_lod_witnesses(source, approximation, 0, 100).unwrap();
+        voxy_render::encode_skinned_morph_lod_archive(
+            mesh,
+            &morph,
+            &names,
+            &vec![bound; names.len()],
+            &[voxy_render::CertifiedLodSubdivisionVariant {
+                indices: vec![0, 1, 2],
+                source_to_variant: proof.source_to_approximation,
+                variant_to_source: proof.approximation_to_source,
+            }],
+            voxy_render::MorphLodArchiveLimits {
+                bytes: 4096,
+                positions: 4,
+                levels: 2,
+                indices: 9,
+                cells: 3,
+                morphs: 1,
+                morph_vectors: 4,
+            },
+        )
+        .unwrap()
+    }
+
+    fn legacy_skinned_archive() -> Vec<u8> {
+        let glb = skinned_glb_fixture(false, 0.0);
+        let model = voxy_model::ModelAsset::parse_animated(
+            &glb,
+            &[],
+            voxy_model::ModelLimits {
+                bytes: 32 * 1024 * 1024,
+                vertices: 65_536,
+                indices: 196_608,
+                keys: 65_536,
+            },
+        )
+        .unwrap();
+        let ModelGeometry::Skinned(mesh) = &model.primitives[0].geometry else {
+            panic!("skinned fixture required");
+        };
+        let positions: Vec<_> = mesh.vertices().iter().map(|v| v.position).collect();
+        let source = voxy_render::LodSurface {
+            positions: &positions,
+            indices: mesh.indices(),
+        };
+        let approximation = voxy_render::LodSurface {
+            positions: &positions,
+            indices: &[0, 1, 2],
+        };
+        let proof =
+            voxy_render::generate_subdivided_lod_witnesses(source, approximation, 0, 100).unwrap();
+        voxy_render::encode_lod_archive(
+            &positions,
+            mesh.indices(),
+            &[voxy_render::CertifiedLodSubdivisionVariant {
+                indices: vec![0, 1, 2],
+                source_to_variant: proof.source_to_approximation,
+                variant_to_source: proof.approximation_to_source,
+            }],
+            voxy_render::LodArchiveLimits {
+                bytes: 4096,
+                positions: 4,
+                levels: 2,
+                indices: 9,
+                cells: 3,
+            },
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn morph_lod_recipe_accepts_certified_morph_archive_and_rejects_mismatches() {
+        let temp = crate::project_prefab_tests::Temp::new();
+        let glb = skinned_glb_fixture(true, 0.5);
+        let archive = morph_archive_for(&glb, 1.0);
+        std::fs::write(temp.0.join("base.glb"), &glb).unwrap();
+        std::fs::write(temp.0.join("proof.lod"), &archive).unwrap();
+        std::fs::write(
+            temp.0.join("mesh.vmodel"),
+            br#"{"version":1,"base":"base.glb","certificate":"proof.lod"}"#,
+        )
+        .unwrap();
+        let source = SourcePath::new("mesh.vmodel").unwrap();
+        let provider = FileInputs::new(&temp.0).unwrap();
+        let load_asset = || load(&source, &provider, &mut ImportInputs::new(8, 256 * 1024));
+        let asset = load_asset().unwrap();
+        let model = asset.animated.as_ref().unwrap();
+        assert!(model.has_morph());
+        let lod = asset.skinned_lod.as_ref().unwrap();
+        assert_eq!(lod.morph_weight_bounds(), Some(&[1.0_f32][..]));
+        assert_eq!(
+            lod.morph_targets().unwrap()[0].name.as_ref(),
+            "node1.weight0"
+        );
+        let palette = model.skin_matrices(&model.skeleton.bind_pose()).unwrap();
+        let prepared = lod.prepare_morph(&palette, Mat4::IDENTITY, &[0.5]).unwrap();
+        assert_eq!(prepared.positions()[3], [0.0, 1.5, 0.0]);
+        // Whole-asset publication checkpoints preserve the morph delta basis,
+        // weight bounds and certified envelope.
+        let whole_limits = asset_checkpoint::EditorAssetCheckpointLimits::default();
+        let whole = asset_checkpoint::EditorAssetCheckpoint::capture(
+            &[std::sync::Arc::new(asset.clone())],
+            whole_limits,
+        )
+        .unwrap();
+        let restored = asset_checkpoint::EditorAssetCheckpoint::from_bytes(
+            &whole.to_bytes(whole_limits).unwrap(),
+            whole_limits,
+        )
+        .unwrap()
+        .prepare(whole_limits)
+        .unwrap();
+        let restored_lod = restored[0].skinned_lod.as_ref().unwrap();
+        assert_eq!(
+            restored_lod.morph_targets(),
+            asset.skinned_lod.as_ref().unwrap().morph_targets()
+        );
+        assert_eq!(
+            restored_lod
+                .prepare_morph(&palette, Mat4::IDENTITY, &[0.5])
+                .unwrap()
+                .positions(),
+            prepared.positions()
+        );
+
+        // A bound tighter than the authored default still imports; runtime must
+        // fall back to base geometry for uncertified weights.
+        std::fs::write(temp.0.join("proof.lod"), morph_archive_for(&glb, 0.25)).unwrap();
+        assert!(load_asset().is_ok());
+
+        // A legacy static archive cannot certify a morph base.
+        std::fs::write(temp.0.join("proof.lod"), legacy_skinned_archive()).unwrap();
+        let error = load_asset().unwrap_err().to_string();
+        assert!(error.contains("skeletal LOD verification"), "{error}");
+
+        // A tampered delta basis no longer matches the model morph source.
+        let mut tampered = archive.clone();
+        let end = tampered.len();
+        tampered[end - 8..end - 4].copy_from_slice(&2.0_f32.to_bits().to_le_bytes());
+        std::fs::write(temp.0.join("proof.lod"), &tampered).unwrap();
+        let error = load_asset().unwrap_err().to_string();
+        assert!(error.contains("skeletal LOD verification"), "{error}");
+
+        // A morph archive cannot bind to a non-morph base.
+        std::fs::write(temp.0.join("base.glb"), skinned_glb_fixture(false, 0.0)).unwrap();
+        std::fs::write(temp.0.join("proof.lod"), &archive).unwrap();
+        let error = load_asset().unwrap_err().to_string();
+        assert!(error.contains("skeletal LOD verification"), "{error}");
+    }
+
     #[test]
     fn model_import_texture_wrap_roundtrips_and_rejects_unknown() {
         let json = br#"{"version":1,"uniform_scale":1.0,"swap_yz":false,"flip_v":false,"texture_linear":true,"texture_mips":true,"texture_wrap":"repeat","texture_anisotropy":8}"#;

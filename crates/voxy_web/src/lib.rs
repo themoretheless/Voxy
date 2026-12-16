@@ -1,4 +1,7 @@
 //! Browser platform shell using the shared general 2D/3D renderer.
+#[cfg(any(target_arch = "wasm32", test))]
+mod morph_cpu;
+
 #[cfg(target_arch = "wasm32")]
 mod browser;
 

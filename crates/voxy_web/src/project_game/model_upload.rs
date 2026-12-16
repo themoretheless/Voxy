@@ -17,6 +17,8 @@ use wasm_bindgen::JsValue;
 
 mod lod;
 pub(super) use lod::{ProjectLod, select_geometry, select_lod};
+mod cpu_morph;
+pub(super) use cpu_morph::prepare_cpu_morph;
 mod skinned_lod;
 pub(super) use skinned_lod::prepare_skinned_lod;
 
@@ -125,48 +127,51 @@ fn upload_animated(
     if needs_skinner && skinner.is_none() {
         match SceneSkinner::new(textures.renderer) {
             Ok(created) => *skinner = Some(created),
-            Err(failure)
-                if matches!(failure, SceneSkinError::Unsupported) && !model.has_morph() =>
-            {
-                // WebGL/no-compute backends bake non-morph skinned parts on the CPU.
+            Err(SceneSkinError::Unsupported) => {
+                // WebGL/no-compute backends bake skinned and morph parts on the CPU.
                 cpu_fallback = true;
             }
             Err(failure) => return Err(error(failure)),
         }
     }
+    let cpu_morph = cpu_fallback && model.has_morph();
     let mut parts = Vec::with_capacity(model.primitives.len());
     for (index, primitive) in model.primitives.iter().enumerate() {
-        let morph = model.morph_source(index).map_err(error)?;
-        let geometry = match (&primitive.geometry, morph) {
-            (ModelGeometry::Static(mesh), None) => PartGeometry::Static(upload_geometry(
-                textures.renderer,
-                textures.device,
-                mesh,
-                remaining_geometry,
-            )?),
-            (ModelGeometry::Skinned(mesh), None) if cpu_fallback => PartGeometry::CpuSkin {
-                mesh: Arc::new(mesh.clone()),
-                color: primitive.color,
-            },
-            (geometry, morph) => {
-                let skinner = skinner
-                    .as_ref()
-                    .ok_or_else(|| error("scene skinning error: Unsupported"))?;
-                let live = GEOMETRY_BYTES - remaining_geometry.geometry;
-                let source = match (geometry, morph) {
-                    (_, Some(morph)) => {
-                        skinner.upload_morph_source(Arc::new(morph), live, GEOMETRY_BYTES)
-                    }
-                    (ModelGeometry::Skinned(mesh), None) => {
-                        skinner.upload_source(Arc::new(mesh.clone()), live, GEOMETRY_BYTES)
-                    }
-                    (ModelGeometry::Static(_), None) => unreachable!(),
-                }
-                .map_err(error)?;
-                remaining_geometry.geometry -= source.allocation_bytes();
-                PartGeometry::Skin {
-                    source,
+        let geometry = if cpu_morph {
+            PartGeometry::CpuMorph
+        } else {
+            let morph = model.morph_source(index).map_err(error)?;
+            match (&primitive.geometry, morph) {
+                (ModelGeometry::Static(mesh), None) => PartGeometry::Static(upload_geometry(
+                    textures.renderer,
+                    textures.device,
+                    mesh,
+                    remaining_geometry,
+                )?),
+                (ModelGeometry::Skinned(mesh), None) if cpu_fallback => PartGeometry::CpuSkin {
+                    mesh: Arc::new(mesh.clone()),
                     color: primitive.color,
+                },
+                (geometry, morph) => {
+                    let skinner = skinner
+                        .as_ref()
+                        .ok_or_else(|| error("scene skinning error: Unsupported"))?;
+                    let live = GEOMETRY_BYTES - remaining_geometry.geometry;
+                    let source = match (geometry, morph) {
+                        (_, Some(morph)) => {
+                            skinner.upload_morph_source(Arc::new(morph), live, GEOMETRY_BYTES)
+                        }
+                        (ModelGeometry::Skinned(mesh), None) => {
+                            skinner.upload_source(Arc::new(mesh.clone()), live, GEOMETRY_BYTES)
+                        }
+                        (ModelGeometry::Static(_), None) => unreachable!(),
+                    }
+                    .map_err(error)?;
+                    remaining_geometry.geometry -= source.allocation_bytes();
+                    PartGeometry::Skin {
+                        source,
+                        color: primitive.color,
+                    }
                 }
             }
         };
