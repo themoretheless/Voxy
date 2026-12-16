@@ -476,6 +476,7 @@ mod tests {
                     parts: vec![CompositePart3D {
                         center: [0.0; 3],
                         size: [1.0; 3],
+                        ..Default::default()
                     }],
                     mass: 1.0,
                     restitution: 0.0,
@@ -731,6 +732,7 @@ mod tests {
                                 parts: vec![crate::CompositePart3D {
                                     center: [0.0; 3],
                                     size: [1.0; 3],
+                                    ..Default::default()
                                 }],
                             },
                         )

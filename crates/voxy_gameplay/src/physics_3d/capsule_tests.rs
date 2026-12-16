@@ -342,6 +342,7 @@ fn capsule_angular_commands_reject_static_unknown_and_mixed_shapes() {
                 parts: vec![crate::CompositePart3D {
                     center: [0.0; 3],
                     size: [1.0; 3],
+                    ..Default::default()
                 }],
                 mass: 1.0,
                 restitution: 0.0,
@@ -859,7 +860,7 @@ fn checkpoint_v5_roundtrip_legacy_tamper_and_continuation() {
         );
     }
     let mut future = wire.clone();
-    future["version"] = 10.into();
+    future["version"] = 11.into();
     assert!(
         restored_v4
             .restore(&serde_json::from_value(future).unwrap(), resolve)

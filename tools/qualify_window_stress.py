@@ -58,6 +58,51 @@ ARM_ARGS = {
         "--bodycam",
         "--far-photoreal-fast",
     ],
+    "bodycam-75": [
+        "--stream-terrain",
+        "--far-lod",
+        "--terrain-layers",
+        "2",
+        "--bodycam",
+        "--photoreal-scale",
+        "0.75",
+    ],
+    "bodycam-50": [
+        "--stream-terrain",
+        "--far-lod",
+        "--terrain-layers",
+        "2",
+        "--bodycam",
+        "--photoreal-scale",
+        "0.5",
+    ],
+    "bodycam-high": [
+        "--stream-terrain",
+        "--far-lod",
+        "--terrain-layers",
+        "2",
+        "--bodycam",
+        "--bodycam-quality",
+        "high",
+    ],
+    "bodycam-balanced": [
+        "--stream-terrain",
+        "--far-lod",
+        "--terrain-layers",
+        "2",
+        "--bodycam",
+        "--bodycam-quality",
+        "balanced",
+    ],
+    "bodycam-performance": [
+        "--stream-terrain",
+        "--far-lod",
+        "--terrain-layers",
+        "2",
+        "--bodycam",
+        "--bodycam-quality",
+        "performance",
+    ],
 }
 
 
@@ -69,7 +114,7 @@ def validate_arm_scenario(arms, profile_scenario):
     (profile walking follows the primary camera basis, not the bodycam rig) and
     the app rejects terrain profiles with fewer than two window transitions.
     """
-    if any(arm in ("bodycam", "bodycam-fast") for arm in arms) and profile_scenario != "far-edit":
+    if any(arm == "bodycam" or arm.startswith("bodycam-") for arm in arms) and profile_scenario != "far-edit":
         raise ValueError(
             "bodycam arm requires --profile-scenario far-edit: terrain bodycam "
             "profiles observe 0 window transitions and are rejected by the app"
@@ -173,6 +218,86 @@ def parse_gpu_csv(path):
     return rows
 
 
+def display_signature(display):
+    """Stable identity of a reported window placement (monitor, refresh, pos, size)."""
+    display = display or {}
+    size = display.get("window_size") or [0, 0]
+    pos = display.get("window_position") or [0, 0]
+    return (
+        str(display.get("monitor") or "unknown"),
+        round(float(display.get("refresh_hz") or 0.0), 2),
+        int(pos[0]),
+        int(pos[1]),
+        int(size[0]),
+        int(size[1]),
+    )
+
+
+def describe_display(display):
+    display = display or {}
+    return (
+        f"monitor={display.get('monitor', 'unknown')!r} "
+        f"refresh={float(display.get('refresh_hz') or 0.0):g} Hz "
+        f"window={display.get('window_size', [0, 0])} at {display.get('window_position', [0, 0])}"
+    )
+
+
+def display_groups(runs):
+    """Groups runs by reported display; mixed groups mean contaminated evidence."""
+    groups = {}
+    for run in runs:
+        display = run.get("display") or {}
+        if not display:
+            continue
+        signature = display_signature(display)
+        entry = groups.setdefault(signature, {"display": display, "labels": []})
+        entry["labels"].append(run.get("label") or run.get("arm") or "?")
+    return groups
+
+
+def validate_display_consistency(summary):
+    """Rejects a summary whose runs landed on more than one display/window geometry."""
+    groups = display_groups(summary.get("run_details") or [])
+    if len(groups) > 1:
+        details = "; ".join(
+            f"{describe_display(entry['display'])} runs={entry['labels']}"
+            for entry in groups.values()
+        )
+        raise ValueError(
+            "mixed displays in one summary (evidence contamination): " + details
+        )
+
+
+def requested_monitor_mismatch(requested_monitor, display):
+    """Returns a mismatch description when a run's reported display contradicts the request."""
+    display = display or {}
+    if not requested_monitor:
+        return None
+    monitor = str(display.get("monitor") or "")
+    actual_hz = float(display.get("refresh_hz") or 0.0)
+    if requested_monitor.startswith("refresh:"):
+        try:
+            expected_hz = float(requested_monitor.split(":", 1)[1])
+        except ValueError:
+            expected_hz = 0.0
+        if expected_hz > 0.0 and abs(actual_hz - expected_hz) > 0.5:
+            return (
+                f"requested {requested_monitor!r} but run reported display "
+                f"{display.get('monitor')!r} at {actual_hz:g} Hz"
+            )
+        return None
+    if requested_monitor.startswith("size:"):
+        # The report records window size, not monitor size; `size:` monitor selection
+        # cannot be verified per run. Mixed-display detection in the summary still applies.
+        return None
+    if requested_monitor not in monitor:
+        return (
+            f"requested monitor {requested_monitor!r} but run reported display "
+            f"{display.get('monitor')!r}"
+        )
+    return None
+
+
 def summarize_run(run_dir, args):
     """Parse one profile run directory into a structured summary."""
     run_dir = Path(run_dir)
@@ -195,6 +320,22 @@ def summarize_run(run_dir, args):
     present_requested = report.get("present_mode_requested") or args.get("present_mode") or "auto"
     present_mode = report.get("present_mode") or "unknown"
     display = report.get("display") or {}
+    # Reject silent display-placement fallback: a `--window-monitor` request must land on
+    # a matching display (refresh or name), never the main/default display.
+    monitor_args = args.get("extra_args") or []
+    if "--window-monitor" in monitor_args:
+        index = monitor_args.index("--window-monitor")
+        requested_monitor = (
+            monitor_args[index + 1] if index + 1 < len(monitor_args) else ""
+        )
+        mismatch = requested_monitor_mismatch(requested_monitor, display)
+        if mismatch:
+            raise ValueError(
+                f"{run_dir.name}: window-monitor fallback: {mismatch}; refusing to "
+                "record evidence on the wrong display"
+            )
+    photoreal_scale = float(report.get("photoreal_scale") or 1.0)
+    bodycam_quality = report.get("bodycam_quality") or "full"
     present_fallback = present_requested not in ("auto", "default") and present_mode != present_requested
     transitions = workload.get("terrain_transitions", 0)
     if expected_scenario in ("terrain", "far-edit-race") and transitions < 2:
@@ -304,6 +445,8 @@ def summarize_run(run_dir, args):
         "present_mode": present_mode,
         "present_fallback": present_fallback,
         "display": display,
+        "photoreal_scale": photoreal_scale,
+        "bodycam_quality": bodycam_quality,
         "warmup_seconds": args["warmup"],
         "seconds": args["seconds"],
         "adapter": report.get("adapter"),
@@ -493,6 +636,7 @@ def aggregate_arm(runs):
             "stale_discarded",
             "cancelled",
             "coalesced",
+            "prepacked",
         )
         fr_runs = [run["workload"].get("far_refresh") or {} for run in arm_runs]
         summary[arm]["far_refresh"] = {
@@ -514,6 +658,8 @@ def aggregate_arm(runs):
             "stage_max_ms": (stages.get("far_refresh") or {}).get("max_ms"),
         }
         summary[arm]["bodycam"] = any(run.get("bodycam") for run in arm_runs)
+        summary[arm]["photoreal_scale"] = arm_runs[0].get("photoreal_scale", 1.0)
+        summary[arm]["bodycam_quality"] = arm_runs[0].get("bodycam_quality", "full")
         displays = [run.get("display") or {} for run in arm_runs]
         summary[arm]["display"] = displays[0] if displays and displays[0] else None
         present_modes = {run.get("present_mode", "unknown") for run in arm_runs}
@@ -584,6 +730,7 @@ def compare_pair(summary, left, right):
         ("far_refresh_stale_total", ("far_refresh", "totals", "stale_discarded")),
         ("far_refresh_cancelled_total", ("far_refresh", "totals", "cancelled")),
         ("far_refresh_coalesced_total", ("far_refresh", "totals", "coalesced")),
+        ("far_refresh_prepacked_total", ("far_refresh", "totals", "prepacked")),
     ]
     return {
         "a_arm": left,
@@ -673,11 +820,32 @@ def format_readme(summary, compare=None):
         f"- Presentation: requested `{requested_present}`; effective "
         f"{', '.join(f'`{mode}`' for mode in effective_present) or '`unknown`'}"
     )
-    first_display = next(
-        (run.get("display") for run in summary.get("run_details", []) if run.get("display")),
-        None,
+    runs_with_display = [
+        run for run in summary.get("run_details", []) if run.get("display")
+    ]
+    display_groups_map = display_groups(runs_with_display)
+    requested_suffix = (
+        f" (requested via `--window-monitor {summary['window_monitor_requested']}`)"
+        if summary.get("window_monitor_requested") not in (None, "default")
+        else ""
     )
-    if first_display:
+    mixed_displays = len(display_groups_map) > 1
+    first_display = None
+    if mixed_displays:
+        lines.append(
+            "- Displays: **MIXED — evidence contaminated / invalid for display-specific claims**"
+        )
+        for entry in display_groups_map.values():
+            lines.append(
+                f"  - {describe_display(entry['display'])}: runs {', '.join(entry['labels'])}"
+            )
+        lines.append(
+            "- **Display warning:** runs in this summary landed on different displays or "
+            "window geometries; do not attribute results to a single display and exclude the "
+            "fallback runs before quoting numbers."
+        )
+    elif runs_with_display:
+        first_display = runs_with_display[0].get("display")
         lines.append(
             "- Display/window: monitor `{monitor}` refresh {refresh:g} Hz, window {w}x{h} at ({x}, {y})".format(
                 monitor=first_display.get("monitor", "unknown"),
@@ -687,12 +855,17 @@ def format_readme(summary, compare=None):
                 x=(first_display.get("window_position") or [0, 0])[0],
                 y=(first_display.get("window_position") or [0, 0])[1],
             )
-            + (
-                f" (requested via `--window-monitor {summary['window_monitor_requested']}`)"
-                if summary.get("window_monitor_requested") not in (None, "default")
-                else ""
-            )
+            + requested_suffix
         )
+    quality_parts = []
+    for arm in summary.get("arm_order", []):
+        data = summary.get("arms", {}).get(arm) or {}
+        if data.get("bodycam"):
+            quality_parts.append(
+                f"{arm}: scale {data.get('photoreal_scale', 1.0):g}, quality {data.get('bodycam_quality', 'full')}"
+            )
+    if quality_parts:
+        lines.append("- Photoreal/bodycam quality: " + "; ".join(quality_parts))
     if summary.get("extra_args"):
         lines.append(f"- Extra app arguments: `{' '.join(summary['extra_args'])}`")
     provenance = summary.get("provenance") or []
@@ -713,6 +886,12 @@ def format_readme(summary, compare=None):
     )
     lines.append("")
     display_refresh = float(first_display.get("refresh_hz") or 0.0) if first_display else 0.0
+    if mixed_displays:
+        lines.append(
+            "**Mixed displays:** this summary mixes display placements; display-paced "
+            "interval claims are invalid until fallback runs are excluded/re-run."
+        )
+        lines.append("")
     if display_refresh > 0.0 and abs(display_refresh - REFRESH_HZ) > 0.5:
         lines.append(
             f"**Display pacing:** the profile report recorded a {display_refresh:g} Hz display "
@@ -738,7 +917,7 @@ def format_readme(summary, compare=None):
         )
         lines.append("")
     lines.append("| arm | strict pass | refresh budget pass | p50 ms | p95 ms | p99 ms | median max ms | worst max ms | >8.3333 ms | >8.33 ms | >10 ms | >12 ms | >15 ms | >20 ms | >30 ms | FPS |")
-    lines.append("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    lines.append("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for arm in summary["arm_order"]:
         data = summary["arms"].get(arm)
         if not data:
@@ -815,8 +994,8 @@ def format_readme(summary, compare=None):
             "spent polling/starting/uploading (async) or building (sync)."
         )
         lines.append("")
-        lines.append("| arm | sync | edits | started | completed | uploads | stale | cancelled | coalesced | far_refresh stage max ms |")
-        lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+        lines.append("| arm | sync | edits | started | completed | uploads | stale | cancelled | coalesced | prepacked | far_refresh stage max ms |")
+        lines.append("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
         for arm in summary["arm_order"]:
             data = summary["arms"].get(arm)
             if not data:
@@ -825,7 +1004,7 @@ def format_readme(summary, compare=None):
             totals = fr.get("totals") or {}
             stage_max = fr.get("stage_max_ms")
             lines.append(
-                "| {arm} | {sync} | {edits} | {started} | {completed} | {uploads} | {stale} | {cancelled} | {coalesced} | {stage} |".format(
+                "| {arm} | {sync} | {edits} | {started} | {completed} | {uploads} | {stale} | {cancelled} | {coalesced} | {prepacked} | {stage} |".format(
                     arm=arm,
                     sync="yes" if fr.get("sync") else "no",
                     edits=totals.get("edit_commits", 0),
@@ -835,19 +1014,20 @@ def format_readme(summary, compare=None):
                     stale=totals.get("stale_discarded", 0),
                     cancelled=totals.get("cancelled", 0),
                     coalesced=totals.get("coalesced", 0),
+                    prepacked=totals.get("prepacked", 0),
                     stage="n/a" if stage_max is None else f"{stage_max:.3f}",
                 )
             )
         lines.append("")
         lines.append(
-            "| run | arm | sync | edits | started | completed | uploads | stale | cancelled | coalesced | far_refresh max ms | foreground max ms | >12 ms | >20 ms |"
+            "| run | arm | sync | edits | started | completed | uploads | stale | cancelled | coalesced | prepacked | far_refresh max ms | foreground max ms | >12 ms | >20 ms |"
         )
-        lines.append("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+        lines.append("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
         for run in summary["run_details"]:
             fr = (run["workload"].get("far_refresh") or {})
             stage = (run["cpu_stages"].get("far_refresh") or {}).get("max_ms")
             lines.append(
-                "| {label} | {arm} | {sync} | {edits} | {started} | {completed} | {uploads} | {stale} | {cancelled} | {coalesced} | {stage} | {fmax:.3f} | {o12} | {o20} |".format(
+                "| {label} | {arm} | {sync} | {edits} | {started} | {completed} | {uploads} | {stale} | {cancelled} | {coalesced} | {prepacked} | {stage} | {fmax:.3f} | {o12} | {o20} |".format(
                     label=run["label"],
                     arm=run["arm"],
                     sync="yes" if fr.get("sync") else "no",
@@ -858,6 +1038,7 @@ def format_readme(summary, compare=None):
                     stale=fr.get("stale_discarded", 0),
                     cancelled=fr.get("cancelled", 0),
                     coalesced=fr.get("coalesced", 0),
+                    prepacked=fr.get("prepacked", 0),
                     stage="n/a" if stage is None else f"{stage:.3f}",
                     fmax=run["intervals"]["max_ms"],
                     o12=run["evidence"]["over_12ms"],
@@ -938,6 +1119,7 @@ def format_readme(summary, compare=None):
     lines.append("- `render_cpu_ms` includes submission/presentation/acquire wait (median ~refresh period); it is not GPU execution time.")
     lines.append("- GPU timestamps are delayed samples of the primary resident voxel pass only; vegetation stages are separate.")
     lines.append("- Far edit refreshes run on a coalesced background worker; the main loop only polls and uploads the finished layer. Only edited chunks outside the near cutout columns trigger a refresh; near-cutout-only and neighbor-only invalidations are filtered to avoid a rebuild.")
+    lines.append("- `far_refresh.prepacked` counts far builds whose quad packing and fingerprint hashing ran on a worker (round-24 upload-stall removal); `far_refresh stage max ms` is the foreground poll/apply/upload stage, not worker CPU time.")
     lines.append("- `far-edit` scenario: an 11-tick (odd) burst every 120 ticks toggles stone/air at fixed positions in the four corner halo chunks at distance `terrain_radius + 1` (one chunk outside the near cutout in both X and Z), committing four far-affecting block edits per edit tick without invalidating near resident chunks.")
     if summary.get("profile_scenario") == "far-edit-race":
         lines.append("- `far-edit-race` scenario: same corner-halo far edits issued every tick; the character is teleported one chunk (+X) at ticks 300 and 900 to trigger two real terrain-window replacements while continuous edits keep a `PendingFarRefresh` in flight. The window request cancels it via `cancel_pending_far_refresh` (the same call terrain request/publish makes), so `cancelled > 0` is stress-verified; continuous dirty edits keep intermediate builds stale (completed/uploads may stay 0).")
@@ -945,6 +1127,14 @@ def format_readme(summary, compare=None):
     if any(run.get("bodycam") for run in summary["run_details"]):
         lines.append("- Bodycam arm requires `--profile-scenario far-edit` and adds `--bodycam` (photoreal HDR pass with the far photoreal shader + CMOS/ISP post). When GPU timestamp samples are present in a bodycam run they come from the HDR photoreal scene pass timestamp slot (pre-CMOS/ISP post), while the profile's generic `gpu_scope` label still reads 'primary resident voxel pass only'; frame intervals/CPU stages remain the foreground metrics.")
         lines.append("- `bodycam-fast` adds `--far-photoreal-fast` (far-detail LOD: single-octave macro/fine noise and one-octave normal gradient; disables mineral stain, micro noise, specular AA and puddle/water ripples; 2-step dust instead of 8; palette, puddle mask/porous wetness, wet clearcoat, sky reflection, flashlight and fog stay shared). Default `bodycam` keeps full multi-octave detail, specular AA, ripples and 8-step dust.")
+        scaled_arms = [
+            f"{arm}={summary['arms'][arm].get('photoreal_scale', 1.0):g}"
+            for arm in summary.get("arm_order", [])
+            if (summary["arms"].get(arm) or {}).get("bodycam")
+            and float((summary["arms"].get(arm) or {}).get("photoreal_scale", 1.0)) < 1.0
+        ]
+        if scaled_arms:
+            lines.append("- Scaled photoreal arms render the HDR scene target at the listed fraction of the 1920x1080 output (0.75 = 1440x810, 0.5 = 960x540) and let the bodycam post linear sampler upscale to full output; LCD/default rendering and full-quality output are unchanged. Presets: `high`=0.85/full far detail, `balanced`=0.75+far-detail LOD, `performance`=0.5+far-detail LOD.")
     if summary.get("profile_scenario") == "far-edit":
         lines.append("- In far-edit arms `far-sync` produces fewer presented intervals because every edit burst stalls frames; compare p99/max and long-stall counts/FPS rather than raw >8.33 ms miss totals alone.")
     fallback_arms = [
@@ -1200,6 +1390,7 @@ def execute(args):
         summary["compare"] = compare
     if comparisons:
         summary["comparisons"] = comparisons
+    validate_display_consistency(summary)
     write_json(output / "summary.json", summary)
     readme = format_readme(summary, comparisons)
     (output / "README.md").write_text(readme, encoding="utf-8")

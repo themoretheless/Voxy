@@ -1,9 +1,9 @@
 //! Collider and motion samples are valid unit-scale shapes.
 use super::{SchemaEntry, entry};
 use voxy_gameplay::{
-    CompositeCollider3D, CompositePart3D, KinematicRotation, RigidBody2D, RigidBody3D,
-    RigidCapsule3D, RigidComposite3D, RigidSphere3D, StaticBody2D, StaticBody3D, StaticCapsule3D,
-    StaticSphere3D, TriangleMesh3D,
+    CompositeCollider3D, CompositePart3D, CompositePartShape3D, KinematicRotation, RigidBody2D,
+    RigidBody3D, RigidCapsule3D, RigidComposite3D, RigidSphere3D, StaticBody2D, StaticBody3D,
+    StaticCapsule3D, StaticSphere3D, TriangleMesh3D,
 };
 
 pub(super) fn entries() -> Vec<SchemaEntry> {
@@ -69,10 +69,24 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
 fn round_and_compound(restitution: f32, friction: f32, mass: f32) -> Vec<SchemaEntry> {
     let radius = 0.25;
     let half_height = 0.5;
-    let parts = vec![CompositePart3D {
-        center: [0.; 3],
-        size: [1.; 3],
-    }];
+    // One rotated box part plus one capsule part demonstrates per-part local
+    // rotation and capsule geometry; omitted shape/rotation fields default to
+    // the historical box/identity layout.
+    let parts = vec![
+        CompositePart3D {
+            center: [-0.5, 0.0, 0.0],
+            size: [1.0; 3],
+            local_rotation: glam::Quat::from_rotation_z(0.2).to_array(),
+            ..Default::default()
+        },
+        CompositePart3D {
+            center: [0.5, 0.0, 0.0],
+            shape: CompositePartShape3D::Capsule,
+            radius,
+            half_height,
+            ..Default::default()
+        },
+    ];
     vec![
         entry(
             "game.rigid-sphere-3d.v1",
@@ -121,7 +135,7 @@ fn round_and_compound(restitution: f32, friction: f32, mass: f32) -> Vec<SchemaE
         entry(
             "game.composite-collider-3d.v1",
             "physics",
-            "Union of local boxes on a static collider; the root transform places and rotates the compound.",
+            "Union of local box and capsule parts on a static collider; parts may carry local rotations in the root frame (capsule axis is local +Y; capsule/rotated parts require uniform root scale); the root transform places and rotates the compound.",
             &CompositeCollider3D {
                 parts: parts.clone(),
             },
@@ -129,7 +143,7 @@ fn round_and_compound(restitution: f32, friction: f32, mass: f32) -> Vec<SchemaE
         entry(
             "game.rigid-composite-3d.v1",
             "physics",
-            "Compound rigid body of local boxes with a shared mass; the root rotation orients the assembly.",
+            "Compound rigid body of local box and capsule parts with a shared mass and optional per-part local rotations (capsule axis is local +Y; capsule/rotated parts require uniform root scale); the root rotation orients the assembly.",
             &RigidComposite3D {
                 parts,
                 mass,
@@ -146,4 +160,41 @@ fn round_and_compound(restitution: f32, friction: f32, mass: f32) -> Vec<SchemaE
             },
         ),
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn composite_schema_samples_cover_capsule_and_rotated_parts() {
+        let entries = entries();
+        let rigid = entries
+            .iter()
+            .find(|entry| entry.schema == "game.rigid-composite-3d.v1")
+            .expect("rigid composite schema");
+        let collider = entries
+            .iter()
+            .find(|entry| entry.schema == "game.composite-collider-3d.v1")
+            .expect("composite collider schema");
+        assert!(rigid.summary.contains("capsule"));
+        assert!(rigid.summary.contains("local rotations"));
+        assert!(collider.summary.contains("capsule"));
+        assert!(collider.summary.contains("local rotations"));
+        for entry in [rigid, collider] {
+            let parts = entry.sample["parts"].as_array().expect("parts sample");
+            assert_eq!(parts.len(), 2);
+            assert_eq!(parts[1]["shape"], "capsule");
+            assert!(parts[1]["radius"].as_f64().is_some());
+            assert!(parts[1]["half_height"].as_f64().is_some());
+            assert!(parts[0]["local_rotation"].is_array());
+            assert!(parts[0].get("shape").is_none());
+        }
+        let rigid_sample: RigidComposite3D =
+            serde_json::from_value(rigid.sample.clone()).expect("rigid sample deserializes");
+        assert!(rigid_sample.valid());
+        let collider_sample: CompositeCollider3D =
+            serde_json::from_value(collider.sample.clone()).expect("collider sample deserializes");
+        assert!(collider_sample.valid());
+    }
 }

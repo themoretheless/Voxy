@@ -70,12 +70,15 @@ impl Scene3dPhysics {
     /// True when the authored/sampled state already carries oriented body or
     /// static rotation that should start an oriented-mesh scene directly.
     pub(super) fn has_initial_oriented_state(&self) -> bool {
-        self.bodies.iter().any(|entry| {
-            entry.body.orientation != QUAT_IDENTITY || entry.body.angular_velocity != [0.0; 3]
-        }) || self
-            .statics
-            .iter()
-            .any(|fixed| fixed.rotation != QUAT_IDENTITY)
+        self.groups.iter().any(CompositeGroup::is_extended)
+            || !self.static_composites.is_empty()
+            || self.bodies.iter().any(|entry| {
+                entry.body.orientation != QUAT_IDENTITY || entry.body.angular_velocity != [0.0; 3]
+            })
+            || self
+                .statics
+                .iter()
+                .any(|fixed| fixed.rotation != QUAT_IDENTITY)
             || self.capsules.iter().any(|entry| {
                 entry.body.orientation != QUAT_IDENTITY
                     || entry.body.angular_velocity != [0.0; 3]
@@ -165,6 +168,8 @@ impl Scene3dPhysics {
                 .capsule_statics
                 .iter()
                 .any(|fixed| fixed.axis != [0.0, 1.0, 0.0])
+            || self.groups.iter().any(CompositeGroup::is_extended)
+            || !self.static_composites.is_empty()
     }
 
     /// Advances the scene with the oriented solver and publishes centres and
@@ -185,7 +190,7 @@ impl Scene3dPhysics {
         if self.mesh_available() {
             return self.step_oriented_mesh(scene, gravity, dt, iterations);
         }
-        if !self.groups.is_empty() {
+        if !self.groups.is_empty() || !self.static_composites.is_empty() {
             return self.step_oriented_composites(scene, gravity, dt, iterations);
         }
         let mut boxes: Vec<ObbBody3D> = self.bodies.iter().map(|entry| entry.body).collect();
@@ -271,6 +276,8 @@ impl Scene3dPhysics {
                 .iter()
                 .map(|offset| std::array::from_fn(|axis| body.center[axis] + offset[axis]))
                 .collect();
+            // Extended groups keep no part boxes; their part centres are
+            // derived from the group state on demand (queries/checkpoint).
             if centers.iter().any(|center| !vec3_f32(*center).is_finite()) {
                 return Err("3D body motion overflow".into());
             }
@@ -365,6 +372,9 @@ impl Scene3dPhysics {
             entry.body = body;
         }
         for ((group, body), target) in self.groups.iter().zip(&composites).zip(&composite_targets) {
+            if group.is_extended() {
+                continue;
+            }
             for (&index, &center) in group.body_indices.iter().zip(&target.2) {
                 let part = &mut self.bodies[index].body;
                 part.center = center;
@@ -376,6 +386,12 @@ impl Scene3dPhysics {
         }
         for (group, body) in self.groups.iter_mut().zip(&composites) {
             group.root = body.center;
+            if group.is_extended() {
+                group.orientation = body.orientation;
+                group.velocity = body.velocity;
+                group.angular_velocity = body.angular_velocity;
+                group.sleeping = body.sleeping;
+            }
         }
         for (entry, body) in self.spheres.iter_mut().zip(spheres) {
             entry.body = body;

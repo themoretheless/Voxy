@@ -14,6 +14,10 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use voxy_mcp::{ContentBlock, RequestContext, ToolAnnotations, ToolDef, base64_encode};
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "MCP live render, capture, command and navigation schemas are one explicit audit surface"
+)]
 pub(crate) fn tool_defs() -> Vec<ToolDef> {
     let ro = ToolAnnotations {
         read_only_hint: Some(true),
@@ -57,6 +61,16 @@ pub(crate) fn tool_defs() -> Vec<ToolDef> {
                     "height": { "type": "integer", "minimum": 64, "maximum": 2048 },
                     "timeout_ms": { "type": "integer", "minimum": 100, "maximum": 15000, "default": 3000 }
                 },
+                "additionalProperties": false
+            }),
+        )
+        .with_annotations(ro.clone()),
+        ToolDef::new(
+            "editor_play_navigation",
+            "Read dynamic Play navigation diagnostics from a live voxy_editor window: revision, last refresh state, route counts, preserved/recomputed/removed/unreachable routes, refresh and rejection counters, and last error. Returns playing=false/available=false outside Play and errors when no fresh live window is connected.",
+            json!({
+                "type": "object",
+                "properties": { "live_dir": { "type": "string" } },
                 "additionalProperties": false
             }),
         )
@@ -124,6 +138,7 @@ pub(crate) fn dispatch(
     match name {
         "viewport_render_offscreen" => viewport_render_offscreen(state, ctx, arguments),
         "editor_window_status" => editor_window_status(state, arguments),
+        "editor_play_navigation" => editor_play_navigation(state, arguments),
         "editor_window_capture" => editor_window_capture(state, ctx, arguments),
         "editor_window_command" => editor_window_command(state, ctx, arguments),
         _ => Err(format!("unknown render tool: {name}")),
@@ -330,6 +345,63 @@ fn editor_window_status(state: &EngineState, arguments: Value) -> Result<ToolOut
     let args: Args = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
     let dir = resolve_live_dir(state, args.live_dir.as_deref())?;
     Ok(ToolOutcome::ok(live_status_json(&dir)))
+}
+
+fn editor_play_navigation(state: &EngineState, arguments: Value) -> Result<ToolOutcome, String> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Args {
+        live_dir: Option<String>,
+    }
+    let args: Args = serde_json::from_value(arguments).map_err(|e| e.to_string())?;
+    let dir = resolve_live_dir(state, args.live_dir.as_deref())?;
+    Ok(ToolOutcome::ok(play_navigation_json(&dir)?))
+}
+
+/// Reads and gates dynamic Play navigation diagnostics from a live status receipt.
+///
+/// Missing or stale receipts are rejected (no live window); a fresh window that
+/// is not playing Play remains readable but reports `available: false` with a
+/// reason so automation can distinguish authoring from an older editor build.
+pub(crate) fn play_navigation_json(dir: &std::path::Path) -> Result<Value, String> {
+    let Some((status, fresh)) = read_status(dir) else {
+        return Err(format!(
+            "no live voxy_editor window detected at {}",
+            dir.display()
+        ));
+    };
+    if !fresh {
+        return Err(format!(
+            "live editor status at {} is stale; window may be closed",
+            dir.display()
+        ));
+    }
+    let navigation = status
+        .profiler
+        .as_ref()
+        .and_then(|profiler| profiler.navigation.clone());
+    let available = status.playing && navigation.is_some();
+    let reason = if !status.playing {
+        Some("live editor is not in Play")
+    } else if navigation.is_none() {
+        Some("live editor did not publish Play navigation diagnostics")
+    } else {
+        None
+    };
+    Ok(json!({
+        "liveDir": dir.display().to_string(),
+        "fresh": true,
+        "playing": status.playing,
+        "playPaused": status.play_paused,
+        "simulationTicks": status.simulation_ticks,
+        "frames": status.frames,
+        "updatedAtUnixSeconds": status.updated_at_unix_seconds,
+        "projectPath": status.project_path,
+        "scenePath": status.scene_path,
+        "available": available,
+        "reason": reason,
+        "navigation": navigation,
+    }))
 }
 
 pub(crate) fn live_status_json(dir: &std::path::Path) -> Value {
@@ -546,5 +618,186 @@ pub(super) fn send_live_command(
             ));
         }
         std::thread::sleep(Duration::from_millis(15));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::play_session::PlayNavigationDiagnostics;
+    use std::sync::Arc;
+    use voxy_gameplay::NavigationRefreshState;
+    use voxy_mcp::Router;
+
+    fn live_status(
+        playing: bool,
+        navigation: Option<PlayNavigationDiagnostics>,
+    ) -> crate::live_bridge::LiveEditorStatus {
+        crate::live_bridge::LiveEditorStatus {
+            version: 1,
+            pid: std::process::id(),
+            updated_at_unix_seconds: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_secs_f64(),
+            frames: 42,
+            playing,
+            play_paused: false,
+            selected_translation: None,
+            simulation_ticks: 17,
+            viewport_size: [1280, 720],
+            color_format: "Bgra8UnormSrgb".into(),
+            project_path: Some("/tmp/nav-project/project.voxy".into()),
+            scene_path: Some("main.scene.json".into()),
+            selected_object_id: None,
+            inspected_object_id: None,
+            game_ui_ready: false,
+            editing_ui: false,
+            ui_dragging: false,
+            ui_selection_rect: None,
+            game_tooltip_visible: false,
+            animation_graph: None,
+            selected_object_ids: Vec::new(),
+            gizmo_mode: Default::default(),
+            gizmo_snap: Default::default(),
+            split_view: false,
+            panels_visible: true,
+            panels_ready: true,
+            fog_preview_issue: None,
+            grid_visible: false,
+            object_count: 2,
+            camera: crate::EditorCamera::default(),
+            frame_attribution: None,
+            profiler: Some(crate::ProfilerSnapshot {
+                navigation,
+                ..Default::default()
+            }),
+        }
+    }
+
+    fn write_status(dir: &std::path::Path, status: &crate::live_bridge::LiveEditorStatus) {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::write(dir.join("status.json"), serde_json::to_vec(status).unwrap()).unwrap();
+    }
+
+    fn diagnostics() -> PlayNavigationDiagnostics {
+        PlayNavigationDiagnostics {
+            revision: 3,
+            last_state: Some(NavigationRefreshState::Rebuilt),
+            refresh_attempts: 12,
+            rejected_refreshes: 1,
+            route_count: 1,
+            grid_count: 1,
+            has_navmesh: false,
+            preserved_routes: 0,
+            recomputed_routes: 1,
+            removed_routes: 0,
+            unreachable_routes: 0,
+            last_error: Some("goal is outside the destination region".into()),
+        }
+    }
+
+    #[test]
+    fn play_navigation_command_is_read_only_and_gates_live_state() {
+        let dir = std::env::temp_dir().join(format!(
+            "voxy-mcp-navigation-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        assert!(play_navigation_json(&dir).unwrap_err().contains("no live"));
+
+        let mut stale = live_status(true, Some(diagnostics()));
+        stale.updated_at_unix_seconds = 0.0;
+        write_status(&dir, &stale);
+        assert!(play_navigation_json(&dir).unwrap_err().contains("stale"));
+
+        write_status(&dir, &live_status(false, None));
+        let authoring = play_navigation_json(&dir).unwrap();
+        assert_eq!(authoring["playing"], false);
+        assert_eq!(authoring["available"], false);
+        assert!(authoring["navigation"].is_null());
+        assert!(
+            authoring["reason"]
+                .as_str()
+                .unwrap()
+                .contains("not in Play")
+        );
+
+        write_status(&dir, &live_status(true, None));
+        let old_editor = play_navigation_json(&dir).unwrap();
+        assert_eq!(old_editor["playing"], true);
+        assert_eq!(old_editor["available"], false);
+        assert!(
+            old_editor["reason"]
+                .as_str()
+                .unwrap()
+                .contains("did not publish")
+        );
+
+        write_status(&dir, &live_status(true, Some(diagnostics())));
+        let payload = play_navigation_json(&dir).unwrap();
+        assert_eq!(payload["available"], true);
+        assert_eq!(payload["playing"], true);
+        assert_eq!(payload["simulationTicks"], 17);
+        assert_eq!(payload["navigation"]["revision"], 3);
+        assert_eq!(payload["navigation"]["lastState"], "rebuilt");
+        assert_eq!(payload["navigation"]["rejectedRefreshes"], 1);
+        assert_eq!(
+            payload["navigation"]["lastError"],
+            "goal is outside the destination region"
+        );
+
+        let server = Arc::new(super::super::EngineMcpServer::new(None, None).unwrap());
+        let router = Router::new(server);
+        let _ = router.dispatch_sync(&json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": { "protocolVersion": "2025-06-18" }
+        }));
+        let defs = tool_defs();
+        let tool = defs
+            .iter()
+            .find(|tool| tool.name == "editor_play_navigation")
+            .expect("editor_play_navigation tool is registered");
+        assert_eq!(
+            tool.annotations
+                .as_ref()
+                .and_then(|annotations| annotations.read_only_hint),
+            Some(true)
+        );
+        assert_eq!(
+            tool.input_schema["additionalProperties"],
+            serde_json::Value::Bool(false)
+        );
+        let call = router.dispatch_sync(&json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "editor_play_navigation",
+                "arguments": { "live_dir": dir.to_string_lossy() }
+            }
+        }));
+        assert_eq!(call["result"]["isError"], false, "{call}");
+        assert_eq!(call["result"]["structuredContent"]["available"], true);
+        assert_eq!(
+            call["result"]["structuredContent"]["navigation"]["revision"],
+            3
+        );
+        let missing = router.dispatch_sync(&json!({
+            "jsonrpc": "2.0",
+            "id": 4,
+            "method": "tools/call",
+            "params": {
+                "name": "editor_play_navigation",
+                "arguments": { "live_dir": dir.join("missing").to_string_lossy() }
+            }
+        }));
+        assert_eq!(missing["result"]["isError"], true, "{missing}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

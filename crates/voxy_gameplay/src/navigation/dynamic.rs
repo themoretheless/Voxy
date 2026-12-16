@@ -52,7 +52,8 @@ const WAYPOINT_EPSILON: f64 = 1e-4;
 pub struct NavigationFingerprint(pub [u8; 32]);
 
 /// Whether a refresh rebuilt or left the previous state untouched.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NavigationRefreshState {
     /// Fingerprint unchanged (or explicit no-op); no grids or routes rebuilt.
     Unchanged,
@@ -130,6 +131,9 @@ impl NavigationRefresh {
 pub struct NavigationRuntimeStatus {
     /// Successful rebuilding refresh count (last rebuild ordinal).
     pub revision: u64,
+    /// State of the most recent successful refresh (`None` before the first
+    /// refresh after `from_scene`); rejected refreshes keep the previous state.
+    pub last_state: Option<NavigationRefreshState>,
     /// Total refresh calls, including unchanged and rejected attempts.
     pub refresh_attempts: u64,
     /// Refreshes rejected by budget/cancel/admission/error; previous state retained.
@@ -187,6 +191,7 @@ pub struct NavigationRuntime {
     routes: BTreeMap<NodeId, NpcRoute>,
     sources: BTreeMap<NodeId, RouteSource>,
     revision: u64,
+    last_state: Option<NavigationRefreshState>,
     refresh_attempts: u64,
     rejected_refreshes: u64,
     last_error: Option<String>,
@@ -220,6 +225,7 @@ impl NavigationRuntime {
             routes: BTreeMap::new(),
             sources: BTreeMap::new(),
             revision: 0,
+            last_state: None,
             refresh_attempts: 0,
             rejected_refreshes: 0,
             last_error: None,
@@ -280,6 +286,7 @@ impl NavigationRuntime {
     pub fn status(&self) -> NavigationRuntimeStatus {
         NavigationRuntimeStatus {
             revision: self.revision,
+            last_state: self.last_state,
             refresh_attempts: self.refresh_attempts,
             rejected_refreshes: self.rejected_refreshes,
             route_count: self.routes.len(),
@@ -457,6 +464,7 @@ impl NavigationRuntime {
 
     fn unchanged_refresh(&mut self) -> NavigationRefresh {
         self.last_error = None;
+        self.last_state = Some(NavigationRefreshState::Unchanged);
         NavigationRefresh {
             state: NavigationRefreshState::Unchanged,
             revision: self.revision,
@@ -652,6 +660,7 @@ impl NavigationRuntime {
         self.sources = new_sources;
         self.revision = self.revision.saturating_add(1);
         self.last_error = None;
+        self.last_state = Some(NavigationRefreshState::Rebuilt);
         self.preserved_routes = preserved_routes;
         self.recomputed_routes = recomputed_routes;
         self.removed_routes = removed_routes;

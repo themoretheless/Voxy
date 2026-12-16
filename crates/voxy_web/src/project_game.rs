@@ -25,6 +25,7 @@ mod decal;
 mod frame;
 mod game_ui;
 mod model_upload;
+mod navigation;
 mod retarget;
 mod root_motion;
 mod shadows;
@@ -75,6 +76,7 @@ pub(crate) struct ProjectGame {
     registry: ComponentRegistry,
     dynamics: simulation::Dynamics,
     navigation: NavigationRuntime,
+    navigation_obstacles: Vec<Option<NodeId>>,
     input: InputMap,
     graphics: ProjectGraphics,
 }
@@ -586,6 +588,7 @@ impl ProjectGame {
             registry,
             dynamics,
             navigation,
+            navigation_obstacles: Vec::new(),
             input: voxy_gameplay::player_input_with_gamepad().map_err(error)?,
             data,
             scene,
@@ -779,6 +782,7 @@ impl ProjectGame {
         let status = self.navigation.status();
         serde_json::json!({
             "revision": status.revision,
+            "last_state": status.last_state,
             "refresh_attempts": status.refresh_attempts,
             "rejected_refreshes": status.rejected_refreshes,
             "route_count": status.route_count,

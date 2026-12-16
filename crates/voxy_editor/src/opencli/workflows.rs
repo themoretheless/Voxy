@@ -565,6 +565,14 @@ pub fn run_editor_cli(flags: &ParsedFlags) -> Result<Value, String> {
             let res = server.call_tool(&ctx, "editor_window_status", Value::Object(a))?;
             finalize_tool_result("editor_window_status", res, None)
         }
+        "navigation" | "play-navigation" | "play_navigation" => {
+            let mut a = Map::new();
+            if let Some(d) = live_dir {
+                a.insert("live_dir".to_owned(), json!(d));
+            }
+            let res = server.call_tool(&ctx, "editor_play_navigation", Value::Object(a))?;
+            finalize_tool_result("editor_play_navigation", res, None)
+        }
         "capture" => {
             let mut a = Map::new();
             if let Some(d) = live_dir {

@@ -214,7 +214,7 @@ fn editor_cmd() -> OpenCliCommand {
                 "subcommand",
                 0,
                 true,
-                "Action: status | capture | select | focus | reload | save | apply-prefab | profiler | undo | redo | play | command",
+                "Action: status | navigation | capture | select | focus | reload | save | apply-prefab | profiler | undo | redo | play | command",
             ),
             pos_arg(
                 "rest",
@@ -248,6 +248,7 @@ fn editor_cmd() -> OpenCliCommand {
         ],
         examples: vec![
             "voxy editor status --project my_game".to_owned(),
+            "voxy editor navigation --project my_game".to_owned(),
             "voxy editor capture --project my_game -o live.png".to_owned(),
             "voxy editor select hero_1 --project my_game".to_owned(),
         ],

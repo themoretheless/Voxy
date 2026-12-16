@@ -10,8 +10,13 @@
 //! oriented composite parts (composites are stored as records in the `bodies`
 //! family, one motion per part); version seven is the oriented triangle-mesh
 //! scene layout; version eight is the mesh-free oriented joint scene layout;
-//! version nine is the oriented joint+mesh scene layout. Versions seven, eight
-//! and nine carry the same dynamic records as version six
+//! version nine is the oriented joint+mesh scene layout; version ten is the
+//! extended composite layout, written when the checkpoint carries extended
+//! composite dynamic state (a capsule part or per-part local rotation in a
+//! dynamic composite). Static composites, including capsule/rotated static
+//! colliders, are scene data and add no records: a static-only extended scene
+//! keeps the historical empty/dynamic layout (v1 when it has no dynamic state).
+//! Versions seven through ten carry the same dynamic records as version six
 //! (angular state for boxes, spheres, capsules and composite parts plus exact
 //! composite root origins); the static triangle mesh itself lives in the scene
 //! save, so it has no checkpoint records. Angular records are version-gated per
@@ -19,9 +24,11 @@
 //! carries it for boxes and spheres but not capsules, and a v5 record carries
 //! it for boxes, spheres and capsules. Composite parts are box records, so v4
 //! and v5 require their identity/zero angular fields (legacy composites are
-//! translation-only) while a non-identity/rotating composite requires v6-v9,
-//! and a v6-v9 record carries angular state for every family. The static
-//! triangle mesh (v7/v9) and the joint descriptors (v8/v9) live in the scene
+//! translation-only) while a non-identity/rotating composite requires v6-v10,
+//! and a v6-v10 record carries angular state for every family. Extended dynamic
+//! composites (v10) store their part motions in the `bodies` family exactly
+//! like box composites; static-only extended colliders write nothing. The
+//! static triangle mesh (v7/v9) and the joint descriptors (v8/v9) live in the scene
 //! save, so neither has checkpoint records. Legacy v1-v4
 //! saves restore capsules with zero angular velocity and the orientation read
 //! from the rebuilt scene transform; legacy v1-v5 saves restore composites on
@@ -73,20 +80,27 @@ pub(super) enum SavedBody<Bits, Velocity> {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Motion<T> {
-    center: T,
-    velocity: T,
-    mass: u64,
-    friction: u64,
-    restitution: u64,
-    sleeping: bool,
+    pub(super) center: T,
+    pub(super) velocity: T,
+    pub(super) mass: u64,
+    pub(super) friction: u64,
+    pub(super) restitution: u64,
+    pub(super) sleeping: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    angular_velocity: Option<[u64; 3]>,
+    pub(super) angular_velocity: Option<[u64; 3]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    orientation: Option<[u64; 4]>,
+    pub(super) orientation: Option<[u64; 4]>,
 }
 
 type Exact<const N: usize> = Motion<[u64; N]>;
 pub(super) type Record<const N: usize> = SavedBody<[u64; N], [f32; N]>;
+
+/// Owner identity of a checkpoint record (exact or legacy layout).
+pub(super) fn record_owner(record: &Record<3>) -> &ObjectId {
+    match record {
+        SavedBody::Exact { owner, .. } | SavedBody::Legacy { owner, .. } => owner,
+    }
+}
 
 pub(super) trait Dynamic<const N: usize>: Copy {
     /// First checkpoint version that stores angular velocity and orientation
@@ -276,8 +290,67 @@ impl Dynamic<3> for physics::oriented_capsule_3d::OrientedCapsuleBody3D {
     }
 }
 
+/// Snapshot of one extended composite part motion for checkpoint capture and
+/// restore. Parts share the composite's centre-of-mass velocity, angular
+/// velocity and sleeping flag (like legacy composite parts); their centres and
+/// orientations are the world part frame (`root + R * local_offset`,
+/// `R * local_orientation`). Angular state is required from v6 (extended
+/// composites only exist from v10).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct PartMotion {
+    pub(super) center: [f64; 3],
+    pub(super) velocity: [f64; 3],
+    pub(super) angular_velocity: [f64; 3],
+    pub(super) orientation: [f64; 4],
+    pub(super) mass: f64,
+    pub(super) friction: f64,
+    pub(super) restitution: f64,
+    pub(super) sleeping: bool,
+}
+
+impl Dynamic<3> for PartMotion {
+    const ANGULAR_VERSION: u32 = 6;
+
+    fn snapshot(self) -> Exact<3> {
+        Motion {
+            center: self.center.map(f64::to_bits),
+            velocity: self.velocity.map(f64::to_bits),
+            mass: self.mass.to_bits(),
+            friction: self.friction.to_bits(),
+            restitution: self.restitution.to_bits(),
+            sleeping: self.sleeping,
+            angular_velocity: Some(self.angular_velocity.map(f64::to_bits)),
+            orientation: Some(self.orientation.map(f64::to_bits)),
+        }
+    }
+
+    fn snapshot_for(self, version: u32) -> Exact<3> {
+        let mut state = self.snapshot();
+        if version < Self::ANGULAR_VERSION {
+            state.angular_velocity = None;
+            state.orientation = None;
+        }
+        state
+    }
+
+    fn restore(&mut self, state: &Exact<3>) {
+        self.center = state.center.map(f64::from_bits);
+        self.velocity = state.velocity.map(f64::from_bits);
+        self.mass = f64::from_bits(state.mass);
+        self.friction = f64::from_bits(state.friction);
+        self.restitution = f64::from_bits(state.restitution);
+        self.sleeping = state.sleeping;
+        if let (Some(velocity), Some(orientation)) = (state.angular_velocity, state.orientation) {
+            self.angular_velocity = velocity.map(f64::from_bits);
+            self.orientation = orientation.map(f64::from_bits);
+        }
+    }
+}
+
 impl<const N: usize> Exact<N> {
-    fn angular_present(&self) -> bool {
+    /// True when angular velocity/orientation fields are present in this
+    /// record.
+    pub(super) fn angular_present(&self) -> bool {
         self.angular_velocity.is_some() || self.orientation.is_some()
     }
 
@@ -294,7 +367,7 @@ impl<const N: usize> Exact<N> {
         }
     }
 
-    fn validate(&self) -> Result<(), GameplayError> {
+    pub(super) fn validate(&self) -> Result<(), GameplayError> {
         let mass = f64::from_bits(self.mass);
         let friction = f64::from_bits(self.friction);
         if self
@@ -346,7 +419,7 @@ pub(super) fn prepare<const N: usize, B: Dynamic<N>>(
     bodies: impl Iterator<Item = (NodeId, B)>,
     resolve: &impl Fn(&ObjectId) -> Option<NodeId>,
 ) -> Result<Vec<B>, GameplayError> {
-    if !matches!(version, 1..=9) || (N != 3 && version > 2) {
+    if !matches!(version, 1..=10) || (N != 3 && version > 2) {
         return Err("unsupported rigid body checkpoint version".into());
     }
     let mut grouped = BTreeMap::<NodeId, Vec<usize>>::new();

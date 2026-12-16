@@ -327,4 +327,59 @@ impl WebEngine {
             .ok_or_else(|| error("no project game"))?;
         serde_json::to_string(&game.navigation_status()).map_err(error)
     }
+
+    /// Adds a runtime static obstacle for dynamic-navigation E2E; returns a handle.
+    /// # Errors
+    /// Rejects missing games, non-finite/invalid sizes, over-limit obstacles and scene errors.
+    pub fn project_navigation_add_obstacle(
+        &mut self,
+        x: f32,
+        y: f32,
+        z: f32,
+        half_x: f32,
+        half_y: f32,
+        half_z: f32,
+    ) -> Result<u32, JsValue> {
+        self.project_game
+            .as_mut()
+            .ok_or_else(|| error("no project game"))?
+            .add_navigation_obstacle([x, y, z], [half_x, half_y, half_z])
+    }
+
+    /// Moves a runtime navigation obstacle by handle.
+    /// # Errors
+    /// Rejects missing games, non-finite positions and scene errors.
+    pub fn project_navigation_move_obstacle(
+        &mut self,
+        handle: u32,
+        x: f32,
+        y: f32,
+        z: f32,
+    ) -> Result<bool, JsValue> {
+        self.project_game
+            .as_mut()
+            .ok_or_else(|| error("no project game"))?
+            .move_navigation_obstacle(handle, [x, y, z])
+    }
+
+    /// Removes a runtime navigation obstacle by handle.
+    /// # Errors
+    /// Rejects missing games and scene errors.
+    pub fn project_navigation_remove_obstacle(&mut self, handle: u32) -> Result<bool, JsValue> {
+        self.project_game
+            .as_mut()
+            .ok_or_else(|| error("no project game"))?
+            .remove_navigation_obstacle(handle)
+    }
+
+    /// Returns dynamic navigation status, active owner routes/positions and obstacles.
+    /// # Errors
+    /// Rejects missing games and JSON serialization failures.
+    pub fn project_navigation_snapshot(&self) -> Result<String, JsValue> {
+        let game = self
+            .project_game
+            .as_ref()
+            .ok_or_else(|| error("no project game"))?;
+        serde_json::to_string(&game.navigation_snapshot()).map_err(error)
+    }
 }

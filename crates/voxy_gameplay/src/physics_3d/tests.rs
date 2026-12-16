@@ -159,6 +159,7 @@ fn composite_static_parts_support_a_sphere() {
                 parts: vec![crate::CompositePart3D {
                     center: [0.0, -0.5, 0.0],
                     size: [10.0, 1.0, 10.0],
+                    ..Default::default()
                 }],
             },
         )
@@ -497,10 +498,12 @@ fn dynamic_composite_falls_as_one_rigid_group_and_sleeps() {
                     crate::CompositePart3D {
                         center: [-0.5, 0.0, 0.0],
                         size: [1.0; 3],
+                        ..Default::default()
                     },
                     crate::CompositePart3D {
                         center: [0.5, 0.0, 0.0],
                         size: [1.0; 3],
+                        ..Default::default()
                     },
                 ],
                 mass: 2.0,

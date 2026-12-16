@@ -49,6 +49,8 @@ pub struct FarRefreshWorkload {
     pub cancelled: u64,
     /// Far-affecting edits that arrived while a refresh was already pending.
     pub coalesced: u64,
+    /// Far builds whose quad packing ran on a worker instead of the main loop.
+    pub prepacked: u64,
 }
 /// Far-LOD workload snapshot attached to a voxel profile report.
 #[derive(Clone, Copy, Debug, Default)]
@@ -94,6 +96,10 @@ pub struct VoxelWorkload {
     pub present_requested: &'static str,
     /// Effective surface present mode after capability fallback (`fifo|immediate|...`).
     pub present_mode: &'static str,
+    /// HDR scene render scale used by the photoreal/bodycam path (1.0 = full quality).
+    pub photoreal_scale: f32,
+    /// Bodycam quality preset label (`full|high|balanced|performance|custom`).
+    pub bodycam_quality: &'static str,
 }
 
 #[derive(Debug)]
@@ -434,6 +440,8 @@ impl Profile {
         if let Some(workload) = workload {
             report["present_mode_requested"] = serde_json::json!(workload.present_requested);
             report["present_mode"] = serde_json::json!(workload.present_mode);
+            report["photoreal_scale"] = serde_json::json!(workload.photoreal_scale);
+            report["bodycam_quality"] = serde_json::json!(workload.bodycam_quality);
             report["voxel_workload"] = serde_json::json!({
                 "includes_warmup": true,
                 "simulation_ticks": workload.simulation_ticks,
@@ -454,6 +462,7 @@ impl Profile {
                     "stale_discarded": workload.far_refresh.stale_discarded,
                     "cancelled": workload.far_refresh.cancelled,
                     "coalesced": workload.far_refresh.coalesced,
+                    "prepacked": workload.far_refresh.prepacked,
                 },
                 "far_lod": workload.far_lod.map(|far| serde_json::json!({
                     "layers": far.layers,

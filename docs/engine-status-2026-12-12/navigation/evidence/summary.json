@@ -1,0 +1,175 @@
+{
+  "passed": true,
+  "fixture": "browser-navigation.vpak",
+  "fixture_sha256": "0db450b7dbd6220c5cae20913b187e2fb0112a8843d0dc32345eef6f76340ed5",
+  "runtime": {
+    "wasm_sha256": "15893bd309616e9880c75e4d7e42098b1856804d038d2eec97666620894c3c8a",
+    "bindings_sha256": "d3e44268821a4db8d3aebb4cd2071d32461e5db46546ce16bb1411db6011c430",
+    "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
+    "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",
+    "page_sha256": "af275d4ff9d63ec157392196bb215818d8754fbc5535443c322ae00efb9b0f83",
+    "clock_sha256": "b9d29b722233604663b928bdc204c87b7b54185fc3bd14a524e2cec8ec1d10a8"
+  },
+  "browser": "/Applications/Google Chrome Canary.app/Contents/MacOS/Google Chrome Canary",
+  "browser_versions": {
+    "webgpu": "Chrome/161.0.8219.4",
+    "webgl": "Chrome/161.0.8219.4"
+  },
+  "backends": {
+    "webgpu": {
+      "backend": "BrowserWebGpu",
+      "ticks": 119,
+      "initial_route": [
+        [
+          0.5,
+          0.5
+        ],
+        [
+          1.5,
+          0.5
+        ],
+        [
+          2.5,
+          0.5
+        ],
+        [
+          3.5,
+          0.5
+        ],
+        [
+          4.5,
+          0.5
+        ]
+      ],
+      "detour_route": [
+        [
+          1.5,
+          0.5
+        ],
+        [
+          1.5,
+          1.5
+        ],
+        [
+          2.5,
+          1.5
+        ],
+        [
+          3.5,
+          1.5
+        ],
+        [
+          4.5,
+          0.5
+        ]
+      ],
+      "direct_route": [
+        [
+          1.5,
+          0.5
+        ],
+        [
+          2.5,
+          0.5
+        ],
+        [
+          3.5,
+          0.5
+        ],
+        [
+          4.5,
+          0.5
+        ]
+      ],
+      "final_position": [
+        4.4666666984558105,
+        0.10000000149011612,
+        0.5
+      ],
+      "capture": {
+        "screenshot": "webgpu/final.png",
+        "sha256": "ea5bffa7a01efee0b8cfa616f74e8e787e42a091dba1e53a4068acfaeffaa499",
+        "bytes": 15871
+      },
+      "state": "webgpu/state.json"
+    },
+    "webgl": {
+      "backend": "Gl",
+      "ticks": 119,
+      "initial_route": [
+        [
+          0.5,
+          0.5
+        ],
+        [
+          1.5,
+          0.5
+        ],
+        [
+          2.5,
+          0.5
+        ],
+        [
+          3.5,
+          0.5
+        ],
+        [
+          4.5,
+          0.5
+        ]
+      ],
+      "detour_route": [
+        [
+          1.5,
+          0.5
+        ],
+        [
+          1.5,
+          1.5
+        ],
+        [
+          2.5,
+          1.5
+        ],
+        [
+          3.5,
+          1.5
+        ],
+        [
+          4.5,
+          0.5
+        ]
+      ],
+      "direct_route": [
+        [
+          1.5,
+          0.5
+        ],
+        [
+          2.5,
+          0.5
+        ],
+        [
+          3.5,
+          0.5
+        ],
+        [
+          4.5,
+          0.5
+        ]
+      ],
+      "final_position": [
+        4.4666666984558105,
+        0.10000000149011612,
+        0.5
+      ],
+      "capture": {
+        "screenshot": "webgl/final.png",
+        "sha256": "ea5bffa7a01efee0b8cfa616f74e8e787e42a091dba1e53a4068acfaeffaa499",
+        "bytes": 15871
+      },
+      "state": "webgl/state.json"
+    }
+  },
+  "cross_backend_equal": true
+}

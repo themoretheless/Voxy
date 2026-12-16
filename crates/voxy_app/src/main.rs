@@ -56,7 +56,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct VoxyApp {
     profile: Option<frame_profile::Profile>,
     profile_tick: u64,
@@ -177,6 +177,9 @@ struct VoxyApp {
     load_time_seconds: f32,
     bodycam_mode: bool,
     far_photoreal_fast: bool,
+    photoreal_scale: f32,
+    bodycam_quality: &'static str,
+    far_refresh_prepacked: u64,
     clean_cam_mode: bool,
     camcorder_mode: bool,
     was_grounded: bool,
@@ -414,6 +417,7 @@ impl ApplicationHandler for VoxyApp {
                 }
                 renderer.set_bodycam_enabled(self.bodycam_mode);
                 renderer.set_far_photoreal_fast(self.far_photoreal_fast);
+                renderer.set_bodycam_render_scale(self.photoreal_scale);
                 if self.camcorder_mode {
                     renderer
                         .bodycam_rig_mut()
@@ -1093,7 +1097,10 @@ impl ApplicationHandler for VoxyApp {
                                 stale_discarded: self.far_refresh_stale,
                                 cancelled: self.far_refresh_cancelled,
                                 coalesced: self.far_refresh_coalesced,
+                                prepacked: self.far_refresh_prepacked,
                             },
+                            photoreal_scale: self.photoreal_scale,
+                            bodycam_quality: self.bodycam_quality,
                             present_requested: graphics_options::present_preference_name(
                                 self.graphics.present,
                             ),
@@ -1405,7 +1412,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         clean_cam: clean_cam_mode,
         camcorder: camcorder_mode,
         far_photoreal_fast,
-    } = app_tick::present_pacing::parse_window_modes();
+        photoreal_scale,
+        bodycam_quality,
+    } = app_tick::present_pacing::parse_window_modes().map_err(std::io::Error::other)?;
     let profile = frame_profile::Profile::parse(std::env::args().skip(1), false)
         .map_err(std::io::Error::other)?;
     if let Some(p) = &profile {
@@ -1460,6 +1469,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cuda_vehicle_motion: std::env::args().any(|arg| arg == "--cuda-vehicle-motion"),
         bodycam_mode,
         far_photoreal_fast,
+        photoreal_scale,
+        bodycam_quality,
         clean_cam_mode,
         camcorder_mode,
         ..VoxyApp::default()

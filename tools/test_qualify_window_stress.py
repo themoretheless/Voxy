@@ -28,6 +28,8 @@ def make_run(
     present_mode="fifo",
     scenario=None,
     display_refresh_hz=120.0,
+    photoreal_scale=1.0,
+    bodycam_quality="full",
 ):
     """Write synthetic frames.csv/json/gpu.csv/log matching voxy_shell profile output."""
     samples = []
@@ -83,6 +85,8 @@ def make_run(
             "window_position": [100, 50],
             "window_size": [1920, 1080],
         },
+        "photoreal_scale": photoreal_scale,
+        "bodycam_quality": bodycam_quality,
         "adapter": 'AdapterInfo { name: "Test GPU", backend: Metal }',
         "frames": len(rows),
         "presented_frames": sum(1 for row in rows if row["presented"]),
@@ -615,10 +619,149 @@ class FarEditTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 qws.summarize_run(root, meta)
 
+    def test_window_monitor_refresh_fallback_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            meta = make_run(
+                root,
+                [8.0, 8.2, 8.4],
+                far=True,
+                arm="far-async",
+                extra_args=["--stream-terrain", "--window-monitor", "refresh:160"],
+                display_refresh_hz=120.0,
+            )
+            with self.assertRaises(ValueError):
+                qws.summarize_run(root, meta)
+            meta = make_run(
+                root,
+                [6.2, 6.3, 6.4],
+                far=True,
+                arm="far-async",
+                extra_args=["--stream-terrain", "--window-monitor", "refresh:160"],
+                display_refresh_hz=160.0,
+            )
+            run = qws.summarize_run(root, meta)
+            self.assertEqual(run["display"]["refresh_hz"], 160.0)
+
+    def test_window_monitor_name_and_mixed_display_detection(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            meta = make_run(
+                root,
+                [8.0, 8.2, 8.4],
+                far=True,
+                arm="far-async",
+                extra_args=["--stream-terrain", "--window-monitor", "Monitor #10100"],
+                display_refresh_hz=160.0,
+            )
+            # make_run reports `test-monitor`; a requested name must match the report.
+            with self.assertRaises(ValueError):
+                qws.summarize_run(root, meta)
+            self.assertIsNone(
+                qws.requested_monitor_mismatch("size:3840x2160", {"monitor": "Monitor #41055", "refresh_hz": 120.0})
+            )
+            self.assertIsNotNone(
+                qws.requested_monitor_mismatch("Monitor #10100", {"monitor": "Monitor #41055", "refresh_hz": 120.0})
+            )
+            good = qws.summarize_run(
+                root,
+                make_run(
+                    root,
+                    [8.0, 8.2, 8.4],
+                    far=True,
+                    arm="far-async",
+                    extra_args=["--stream-terrain"],
+                    display_refresh_hz=160.0,
+                ),
+            )
+            good["label"] = "pair01-good"
+            bad_dir = root / "bad"
+            bad_dir.mkdir()
+            bad = qws.summarize_run(
+                bad_dir,
+                make_run(
+                    bad_dir,
+                    [8.0, 8.2, 8.4],
+                    far=True,
+                    arm="far-async",
+                    extra_args=["--stream-terrain"],
+                    display_refresh_hz=120.0,
+                ),
+            )
+            bad["label"] = "pair01-bad"
+            summary = {
+                "generated_at": "now",
+                "host": "test",
+                "app": "app",
+                "app_sha256": "0" * 64,
+                "output": str(root),
+                "profile_scenario": "far-edit",
+                "pairs": 1,
+                "runs": 2,
+                "arm_order": ["far-async"],
+                "orders": [["far-async"]],
+                "arms": qws.aggregate_arm([good, bad]),
+                "run_details": [good, bad],
+            }
+            with self.assertRaises(ValueError):
+                qws.validate_display_consistency(summary)
+            readme = qws.format_readme(summary)
+            self.assertIn("MIXED", readme)
+            self.assertIn("pair01-good", readme)
+            self.assertIn("pair01-bad", readme)
+            self.assertIn("Display warning", readme)
+            self.assertNotIn("Display/window: monitor `test-monitor` refresh 160 Hz", readme)
+
+    def test_scaled_photoreal_arms_are_reported(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            run_dir = root / "bodycam-75"
+            run_dir.mkdir()
+            meta = make_run(
+                run_dir,
+                [8.0, 8.2, 8.4],
+                far=True,
+                arm="bodycam-75",
+                extra_args=["--stream-terrain", "--far-lod", "--bodycam", "--photoreal-scale", "0.75"],
+                photoreal_scale=0.75,
+                bodycam_quality="custom",
+            )
+            run = qws.summarize_run(run_dir, meta)
+            self.assertEqual(run["photoreal_scale"], 0.75)
+            self.assertEqual(run["bodycam_quality"], "custom")
+            summary = qws.aggregate_arm([run])
+            self.assertEqual(summary["bodycam-75"]["photoreal_scale"], 0.75)
+            readme = qws.format_readme(
+                {
+                    "generated_at": "now",
+                    "host": "test",
+                    "app": "app",
+                    "app_sha256": "0" * 64,
+                    "output": str(root),
+                    "profile_scenario": "far-edit",
+                    "pairs": 1,
+                    "runs": 1,
+                    "arm_order": ["bodycam-75"],
+                    "orders": [["bodycam-75"]],
+                    "arms": summary,
+                    "run_details": [run],
+                }
+            )
+            self.assertIn("Photoreal/bodycam quality: bodycam-75: scale 0.75, quality custom", readme)
+            self.assertIn("Scaled photoreal arms render the HDR scene target", readme)
+            self.assertIn("0.75 = 1440x810", readme)
+
     def test_bodycam_arm_requires_far_edit_scenario(self):
         qws.validate_arm_scenario(["far-async", "far-sync"], "terrain")
         qws.validate_arm_scenario(["far-lod", "bodycam"], "far-edit")
         qws.validate_arm_scenario(["bodycam", "bodycam-fast"], "far-edit")
+        qws.validate_arm_scenario(["bodycam-75", "bodycam-50"], "far-edit")
+        qws.validate_arm_scenario(["bodycam-balanced"], "far-edit")
+        self.assertIn("--photoreal-scale", qws.ARM_ARGS["bodycam-75"])
+        self.assertIn("--photoreal-scale", qws.ARM_ARGS["bodycam-50"])
+        self.assertIn("--bodycam-quality", qws.ARM_ARGS["bodycam-balanced"])
+        with self.assertRaises(ValueError):
+            qws.validate_arm_scenario(["bodycam-75"], "terrain")
         with self.assertRaises(ValueError):
             qws.validate_arm_scenario(["bodycam"], "terrain")
         with self.assertRaises(ValueError):
@@ -663,9 +806,9 @@ class FarEditTest(unittest.TestCase):
             for index, (arm, sync, stage, max_ms, counts) in enumerate(
                 [
                     ("far-sync", True, 31.0, 32.0, dict(edit_commits=24, started=24, completed=24, uploads=24)),
-                    ("far-async", False, 0.2, 10.5, dict(edit_commits=24, started=3, completed=1, uploads=1, stale_discarded=2, coalesced=18)),
+                    ("far-async", False, 0.2, 10.5, dict(edit_commits=24, started=3, completed=1, uploads=1, stale_discarded=2, coalesced=18, prepacked=1)),
                     ("far-sync", True, 29.0, 30.0, dict(edit_commits=24, started=24, completed=24, uploads=24)),
-                    ("far-async", False, 0.1, 9.5, dict(edit_commits=24, started=2, completed=1, uploads=1, stale_discarded=1, coalesced=19)),
+                    ("far-async", False, 0.1, 9.5, dict(edit_commits=24, started=2, completed=1, uploads=1, stale_discarded=1, coalesced=19, prepacked=1)),
                 ]
             ):
                 run_dir = root / f"run{index}"
@@ -698,6 +841,8 @@ class FarEditTest(unittest.TestCase):
             self.assertEqual(summary["far-async"]["far_refresh"]["totals"]["coalesced"], 37)
             self.assertEqual(summary["far-async"]["far_refresh"]["totals"]["stale_discarded"], 3)
             self.assertEqual(summary["far-sync"]["far_refresh"]["totals"]["uploads"], 48)
+            self.assertEqual(summary["far-async"]["far_refresh"]["totals"]["prepacked"], 2)
+            self.assertEqual(summary["far-async"]["far_refresh"]["per_run"][0]["prepacked"], 1)
             self.assertEqual(summary["far-sync"]["far_refresh"]["stage_max_ms"], 31.0)
             self.assertEqual(summary["far-async"]["far_refresh"]["stage_max_ms"], 0.2)
             compare = qws.compare_pair(summary, "far-sync", "far-async")
@@ -706,6 +851,8 @@ class FarEditTest(unittest.TestCase):
             self.assertEqual(metrics["max_ms"]["b"], 10.0)
             self.assertLess(metrics["far_refresh_stage_max_ms"]["b"], metrics["far_refresh_stage_max_ms"]["a"])
             self.assertEqual(metrics["far_refresh_coalesced_total"]["b"] - metrics["far_refresh_coalesced_total"]["a"], 37)
+            self.assertEqual(metrics["far_refresh_prepacked_total"]["b"], 2)
+            self.assertEqual(metrics["far_refresh_prepacked_total"]["a"], 0)
             readme = qws.format_readme(
                 {
                     "generated_at": "now",
@@ -724,8 +871,11 @@ class FarEditTest(unittest.TestCase):
                 [compare],
             )
             self.assertIn("## Far edit-refresh workload", readme)
-            self.assertIn("| far-sync | yes | 48 | 48 | 48 | 48 | 0 | 0 | 0 | 31.000 |", readme)
+            self.assertIn("| far-sync | yes | 48 | 48 | 48 | 48 | 0 | 0 | 0 | 0 | 31.000 |", readme)
+            self.assertIn("| far-async | no | 48 | 5 | 2 | 2 | 3 | 0 | 37 | 2 | 0.200 |", readme)
+            self.assertIn("`far_refresh.prepacked` counts far builds", readme)
             self.assertIn("far_refresh_stage_max_ms", readme)
+            self.assertIn("far_refresh_prepacked_total", readme)
 
     def test_bodycam_arm_flag_and_parser_scenario(self):
         parser = qws.build_parser()

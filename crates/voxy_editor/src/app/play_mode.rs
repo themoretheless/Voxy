@@ -517,7 +517,6 @@ impl App {
 
     /// Dynamic navigation diagnostics for the active Play session.
     #[must_use]
-    #[allow(dead_code)]
     pub(crate) fn play_navigation_diagnostics(
         &self,
     ) -> Option<crate::play_session::PlayNavigationDiagnostics> {
@@ -981,6 +980,13 @@ mod navigation_tests {
         assert_eq!(initial.grid_count, 1);
         assert!(!initial.has_navmesh);
         assert_eq!(initial.rejected_refreshes, 0);
+        let initial_snapshot = app
+            .capture_profiler_snapshot()
+            .navigation
+            .ok_or("missing profiler navigation diagnostics")?;
+        assert_eq!(initial_snapshot.revision, 0);
+        assert_eq!(initial_snapshot.last_state, None);
+        assert_eq!(initial_snapshot.route_count, 1);
         let initial_route = route(&app, npc)?;
         assert_eq!(initial_route.len(), 5);
         assert!((initial_route[0][0] - 0.5).abs() < 1e-6);
@@ -1012,6 +1018,18 @@ mod navigation_tests {
         assert_eq!(blocked_behind.removed_routes, 0);
         assert_eq!(blocked_behind.unreachable_routes, 0);
         assert_eq!(blocked_behind.rejected_refreshes, 0);
+        let live_snapshot = app
+            .capture_profiler_snapshot()
+            .navigation
+            .ok_or("missing live profiler navigation diagnostics")?;
+        assert_eq!(live_snapshot.revision, 1);
+        assert_eq!(live_snapshot.preserved_routes, 1);
+        assert_eq!(live_snapshot.route_count, 1);
+        assert_eq!(
+            live_snapshot.last_state,
+            Some(NavigationRefreshState::Rebuilt)
+        );
+        assert!(live_snapshot.last_error.is_none());
         assert_eq!(
             route(&app, npc)?,
             initial_route,
@@ -1025,6 +1043,7 @@ mod navigation_tests {
         assert_eq!(app.play_navigation_diagnostics().unwrap().revision, 1);
         app.toggle_play()?;
         assert!(app.play_navigation_diagnostics().is_none());
+        assert!(app.capture_profiler_snapshot().navigation.is_none());
         app.toggle_play()?;
         let restarted = app
             .play_navigation_diagnostics()

@@ -843,10 +843,12 @@ fn overlap_queries_bound_results_and_deduplicate_owners() {
                     CompositePart3D {
                         center: [0.0; 3],
                         size: [2.0; 3],
+                        ..Default::default()
                     },
                     CompositePart3D {
                         center: [0.5, 0.0, 0.0],
                         size: [2.0; 3],
+                        ..Default::default()
                     },
                 ],
             },
@@ -863,10 +865,12 @@ fn overlap_queries_bound_results_and_deduplicate_owners() {
                     CompositePart3D {
                         center: [0.0; 3],
                         size: [2.0; 3],
+                        ..Default::default()
                     },
                     CompositePart3D {
                         center: [0.5, 0.0, 0.0],
                         size: [2.0; 3],
+                        ..Default::default()
                     },
                 ],
                 mass: 2.0,

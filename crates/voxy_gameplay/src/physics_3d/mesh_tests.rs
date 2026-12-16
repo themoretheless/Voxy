@@ -68,10 +68,12 @@ fn bar(
                     crate::CompositePart3D {
                         center: [-0.5, 0.0, 0.0],
                         size: [1.0; 3],
+                        ..Default::default()
                     },
                     crate::CompositePart3D {
                         center: [0.5, 0.0, 0.0],
                         size: [1.0; 3],
+                        ..Default::default()
                     },
                 ],
                 mass,
@@ -100,6 +102,7 @@ fn single_composite(
                 parts: vec![crate::CompositePart3D {
                     center: [0.0; 3],
                     size: [1.0; 3],
+                    ..Default::default()
                 }],
                 mass,
                 restitution: 0.0,
@@ -1178,23 +1181,31 @@ fn mesh_checkpoint_v7_tamper_is_atomic() {
     bad["composite_roots"][0]["owner"] = "box".into();
     reject(&mut restored, bad, "missing composite owner root");
 
-    // Version/layout mismatches: v10 future, v9 (joint+mesh layout) and v8
-    // (mesh-free joint layout) on a jointless mesh scene, v6 on a mesh scene,
+    // Version/layout mismatches: v11 future, v10 (extended-composite layout),
+    // v9 (joint+mesh layout) and v8 (mesh-free joint layout) on a jointless
+    // mesh scene, v6 on a mesh scene,
     // v7 on a mesh-free scene. Layout gating runs before owner resolution, so
     // each case must report its intended reason even when the resolve mapping is
     // stale or empty.
     let mut future = wire.clone();
-    future["version"] = 10.into();
+    future["version"] = 11.into();
     reject(&mut restored, future, "future version");
     let mut future = wire.clone();
-    future["version"] = 10.into();
+    future["version"] = 11.into();
     let parsed: Scene3dPhysicsCheckpoint = serde_json::from_value(future).unwrap();
     let error = restored.restore(&parsed, resolve).unwrap_err();
     assert!(
         error
             .to_string()
             .contains("unsupported rigid body checkpoint version"),
-        "v10 future must fail for unsupported version, got: {error}"
+        "v11 future must fail for unsupported version, got: {error}"
+    );
+    let mut v10 = wire.clone();
+    v10["version"] = 10.into();
+    reject(
+        &mut restored,
+        v10,
+        "v10 extended-composite layout on box-only mesh scene",
     );
     let mut v9 = wire.clone();
     v9["version"] = 9.into();
@@ -1623,6 +1634,7 @@ fn mesh_queries_include_triangle_targets_and_owners() {
                 parts: vec![crate::CompositePart3D {
                     center: [0.0; 3],
                     size: [1.0; 3],
+                    ..Default::default()
                 }],
             },
         )

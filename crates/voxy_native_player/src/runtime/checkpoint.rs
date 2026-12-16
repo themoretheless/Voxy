@@ -537,6 +537,49 @@ mod tests {
                 .remove_triggered(&mut legacy.project.loaded.graph, legacy_trigger)?,
             0
         );
+        // Even when the original slot captured expired/suppressed decals, a
+        // legacy slot without `decals` rebuilds every descriptor with fresh
+        // timers and no trigger bindings (never restores suppression state).
+        let mut suppressed = runtime;
+        let suppressed_runtime_owner = suppressed
+            .project
+            .loaded
+            .graph
+            .components::<Decal3D>()
+            .map(|(node, _)| node)
+            .find(|node| *node != decal_owner)
+            .ok_or("missing suppressed runtime decal owner")?;
+        suppressed.decals.step(2.0);
+        assert_eq!(suppressed.decals.remaining(decal_owner), None);
+        assert_eq!(suppressed.decals.remaining(suppressed_runtime_owner), None);
+        let suppressed_bytes = suppressed.save_bytes()?;
+        let mut suppressed_value = serde_json::to_value(Slot::decode(&suppressed_bytes)?)?;
+        suppressed_value.as_object_mut().unwrap().remove("decals");
+        let suppressed_legacy_bytes = serde_json::from_value::<Slot>(suppressed_value)?.encode()?;
+        let mut suppressed_legacy = suppressed.reloaded_slot_bytes(&suppressed_legacy_bytes)?;
+        let fresh_owner = suppressed_legacy
+            .project
+            .loaded
+            .resolve(&decal_id)
+            .ok_or("missing fresh legacy decal owner")?;
+        let fresh_trigger = suppressed_legacy
+            .project
+            .loaded
+            .resolve(&trigger_id)
+            .ok_or("missing fresh legacy trigger owner")?;
+        let fresh_runtime = suppressed_legacy
+            .project
+            .loaded
+            .resolve(&ObjectId("runtime-decal-000000".into()))
+            .ok_or("missing fresh legacy runtime decal")?;
+        assert_eq!(suppressed_legacy.decals.remaining(fresh_owner), Some(2.0));
+        assert_eq!(suppressed_legacy.decals.remaining(fresh_runtime), Some(1.0));
+        assert_eq!(
+            suppressed_legacy
+                .decals
+                .remove_triggered(&mut suppressed_legacy.project.loaded.graph, fresh_trigger,)?,
+            0
+        );
         Ok(())
     }
 }

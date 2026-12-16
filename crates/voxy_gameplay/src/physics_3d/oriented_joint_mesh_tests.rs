@@ -173,10 +173,12 @@ fn bar(
                     crate::CompositePart3D {
                         center: [-0.5, 0.0, 0.0],
                         size: [1.0; 3],
+                        ..Default::default()
                     },
                     crate::CompositePart3D {
                         center: [0.5, 0.0, 0.0],
                         size: [1.0; 3],
+                        ..Default::default()
                     },
                 ],
                 mass,
@@ -1195,7 +1197,7 @@ fn mesh_joint_checkpoint_v9_tamper_legacy_saves_and_layout_gates()
             "{what}: failed restore mutated state"
         );
     };
-    // Unsupported future version.
+    // v10 (extended composite layout) on a scene without extended parts.
     let mut bad = wire.clone();
     bad["version"] = 10.into();
     let parsed: Scene3dPhysicsCheckpoint = serde_json::from_value(bad).unwrap();
@@ -1203,8 +1205,19 @@ fn mesh_joint_checkpoint_v9_tamper_legacy_saves_and_layout_gates()
     assert!(
         error
             .to_string()
+            .contains("rigid body checkpoint layout mismatch"),
+        "v10 on non-extended mesh+joint scene: {error}"
+    );
+    // Unsupported future version.
+    let mut bad = wire.clone();
+    bad["version"] = 11.into();
+    let parsed: Scene3dPhysicsCheckpoint = serde_json::from_value(bad).unwrap();
+    let error = restored.restore(&parsed, restore_resolve).unwrap_err();
+    assert!(
+        error
+            .to_string()
             .contains("unsupported rigid body checkpoint version"),
-        "v10 future: {error}"
+        "v11 future: {error}"
     );
     // v8 (mesh-free joint layout) on a mesh+joint scene.
     let mut bad = wire.clone();

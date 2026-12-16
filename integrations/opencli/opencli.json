@@ -741,7 +741,7 @@
       "arguments": [
         {
           "name": "subcommand",
-          "description": "Action: status | capture | select | focus | reload | save | apply-prefab | profiler | undo | redo | play | command",
+          "description": "Action: status | navigation | capture | select | focus | reload | save | apply-prefab | profiler | undo | redo | play | command",
           "required": true,
           "ordinal": 0,
           "arity": {
@@ -768,6 +768,7 @@
       ],
       "examples": [
         "voxy editor status --project my_game",
+        "voxy editor navigation --project my_game",
         "voxy editor capture --project my_game -o live.png",
         "voxy editor select hero_1 --project my_game"
       ],
@@ -1846,6 +1847,38 @@
                 "idempotentHint": false,
                 "mcpTool": "client_bridge_probe",
                 "readOnlyHint": false
+              }
+            },
+            {
+              "name": "editor-play-navigation",
+              "aliases": [
+                "editor_play_navigation"
+              ],
+              "description": "Read dynamic Play navigation diagnostics from a live voxy_editor window: revision, last refresh state, route counts, preserved/recomputed/removed/unreachable routes, refresh and rejection counters, and last error. Returns playing=false/available=false outside Play and errors when no fresh live window is connected.",
+              "options": [
+                {
+                  "name": "live-dir",
+                  "required": false,
+                  "arity": {
+                    "min": 1,
+                    "max": 1
+                  },
+                  "acceptedTypes": [
+                    "string"
+                  ],
+                  "metadata": {
+                    "jsonField": "live_dir"
+                  }
+                }
+              ],
+              "examples": [
+                "voxy call editor_play_navigation"
+              ],
+              "metadata": {
+                "domain": "client",
+                "idempotentHint": true,
+                "mcpTool": "editor_play_navigation",
+                "readOnlyHint": true
               }
             }
           ]
@@ -4345,6 +4378,6 @@
   "metadata": {
     "codeModeSupported": true,
     "mcpProtocolVersion": "2025-11-25",
-    "totalMcpTools": 66
+    "totalMcpTools": 67
   }
 }

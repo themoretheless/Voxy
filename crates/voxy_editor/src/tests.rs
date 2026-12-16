@@ -3070,3 +3070,100 @@ fn audio_reverb_footer_action_is_exposed_in_audio_mode() {
     );
     app.stop_workers().unwrap();
 }
+
+#[test]
+fn capsule_composite_prefab_round_trips_through_authoring_and_play()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::project_prefab_tests::Temp;
+    let temp = Temp::new();
+    let project = project::create(&temp.0.join("capsule-prefab"), "Capsule Prefab")?;
+    let root = project.parent().ok_or("project root")?;
+    std::fs::write(
+        root.join("main.scene.json"),
+        r#"{"version":1,"objects":[
+          {"id":"bar","parent":null,"name":"Capsule Bar","active":true,
+           "translation":[0,2,0],"rotation":[0,0,0,1],"scale":[1,1,1],
+           "components":{"game.rigid-composite-3d.v1":{"parts":[
+             {"center":[-0.6,0,0],"size":[0.8,1.2,0.8],"local_rotation":[0,0,0.19866933,0.98006658]},
+             {"center":[0.6,0.2,0],"shape":"capsule","radius":0.3,"half_height":0.6,
+              "local_rotation":[0,0,0.14943813,0.98877108]}
+           ],"mass":2,"restitution":0,"friction":0.7}}},
+          {"id":"floor","parent":null,"name":"Floor","active":true,
+           "translation":[0,-0.5,0],"rotation":[0,0,0,1],"scale":[1,1,1],
+           "components":{"game.static-body-3d.v1":{"size":[20,1,20],"restitution":0,"friction":0.8}}}
+        ]}"#,
+    )?;
+    let mut app = App::from_project(&project)?;
+    let authored = app.authoring_document()?;
+    assert_eq!(authored.objects.len(), 2);
+    assert_eq!(
+        authored.objects[0].components["game.rigid-composite-3d.v1"]["parts"][1]["shape"],
+        "capsule"
+    );
+    app.selected = 0;
+    app.panel_action(panels::Action::CreatePrefab)?;
+    let asset = app.authoring.prefab_assets[app.authoring.prefab_choice].clone();
+    let template: voxy_scene::PrefabSceneDocument =
+        serde_json::from_slice(&std::fs::read(root.join(&asset.0))?)?;
+    assert_eq!(template.objects.len(), 1);
+    let parts = template.objects[0].components["game.rigid-composite-3d.v1"]["parts"]
+        .as_array()
+        .ok_or("template parts")?;
+    assert_eq!(parts.len(), 2);
+    assert_eq!(parts[1]["shape"], "capsule");
+    assert!(parts[1]["radius"].as_f64().is_some());
+    assert!(parts[1]["half_height"].as_f64().is_some());
+    assert!(parts[0]["local_rotation"].is_array());
+    assert_eq!(app.authoring_document()?.objects.len(), 2);
+    // Placing the created prefab expands the same capsule/rotated parts; the
+    // scene save/load roundtrip preserves them.
+    app.panel_action(panels::Action::PlacePrefab)?;
+    let placed = app.authoring_document()?;
+    assert_eq!(placed.objects.len(), 3);
+    let mut composites = 0usize;
+    for object in &placed.objects {
+        let Some(composite) = object.components.get("game.rigid-composite-3d.v1") else {
+            continue;
+        };
+        composites += 1;
+        let parts = composite["parts"].as_array().ok_or("placed parts")?;
+        assert_eq!(parts[1]["shape"], "capsule");
+        assert!(parts[0]["local_rotation"].is_array());
+    }
+    assert_eq!(composites, 2);
+    app.save_authoring()?;
+    app.load_authoring()?;
+    assert_eq!(app.authoring_document()?, placed);
+    app.stop_workers()?;
+    drop(app);
+    // Editor Play runs the authored capsule/rotated composite and persists the
+    // extended-composite checkpoint layout (v10) with its per-part records.
+    let mut game = HeadlessGame::portable_project(&project, None)?;
+    for _ in 0..90 {
+        game.advance(1.0 / 60.0)?;
+    }
+    let snapshot = game.snapshot()?;
+    let bar = snapshot
+        .objects
+        .iter()
+        .find(|object| object.id.0 == "bar")
+        .ok_or("bar missing from snapshot")?;
+    assert!(
+        bar.translation[1] > 0.2 && bar.translation[1] < 2.0 && bar.translation[1].is_finite(),
+        "capsule composite did not simulate in Play: {:?}",
+        bar.translation
+    );
+    let bytes = game.portable_checkpoint()?;
+    let slot = voxy_player::desktop::save::Slot::<crate::EditorCamera>::decode(&bytes)?;
+    let value = serde_json::to_value(&slot)?;
+    assert_eq!(value["physics_3d"]["version"], 10);
+    let bar_record = value["physics_3d"]["bodies"]
+        .as_array()
+        .ok_or("bodies")?
+        .iter()
+        .find(|record| record["owner"] == "bar")
+        .ok_or("bar record")?;
+    assert_eq!(bar_record["parts"].as_array().ok_or("parts")?.len(), 2);
+    game.stop()?;
+    Ok(())
+}

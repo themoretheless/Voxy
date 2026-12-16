@@ -58,7 +58,7 @@ struct TerrainPreparation {
     archived: BTreeMap<ChunkPos, voxy_world::ChunkRevision>,
     meshes: BTreeMap<ChunkPos, BootstrapChunk>,
     content: TerrainContent,
-    far_lod: Option<voxy_runtime::FarLodWindow>,
+    far_lod: Option<PreparedFarLayer>,
     source_revisions: BTreeMap<ChunkPos, voxy_world::ChunkRevision>,
     world: voxy_world::World,
     evicted_count: usize,
@@ -71,9 +71,38 @@ struct TerrainRequest {
     center: ChunkPos,
     radius: i32,
     layers: i32,
+    camera_anchor: ChunkPos,
     far_lod: Option<FarLodBuild>,
     cancel: voxy_core::CancelToken,
     existing: BTreeMap<ChunkPos, BootstrapChunk>,
+}
+
+/// Far-LOD window plus its CPU-packed quad staging, both produced on a worker thread.
+#[derive(Debug)]
+struct PreparedFarLayer {
+    window: voxy_runtime::FarLodWindow,
+    prepared: voxy_render::PreparedFarLod,
+    fingerprint: u64,
+}
+
+/// Packs scaled far macro quads relative to `camera_anchor` (worker-safe, no GPU state).
+fn pack_far_layer(
+    window: voxy_runtime::FarLodWindow,
+    camera_anchor: ChunkPos,
+) -> Result<PreparedFarLayer, String> {
+    let chunks: Vec<_> = window
+        .chunks
+        .iter()
+        .map(|chunk| (chunk.pos, &chunk.mesh))
+        .collect();
+    let prepared = voxy_render::PreparedFarLod::try_pack(&chunks, camera_anchor)
+        .map_err(|error| error.to_string())?;
+    let fingerprint = window.fingerprint();
+    Ok(PreparedFarLayer {
+        window,
+        prepared,
+        fingerprint,
+    })
 }
 
 /// Far-LOD configuration plus the cross-window mesh cache shared with the worker.
@@ -93,9 +122,10 @@ pub(super) struct PendingFarRefresh {
     center: ChunkPos,
     radius: i32,
     layers: i32,
+    camera_anchor: ChunkPos,
     cancel: voxy_core::CancelToken,
     source_revisions: BTreeMap<ChunkPos, voxy_world::ChunkRevision>,
-    worker: std::thread::JoinHandle<Result<voxy_runtime::FarLodWindow, String>>,
+    worker: std::thread::JoinHandle<Result<PreparedFarLayer, String>>,
 }
 
 impl TerrainPreparation {
@@ -112,6 +142,7 @@ impl TerrainPreparation {
             center,
             radius,
             layers,
+            camera_anchor,
             far_lod,
             cancel,
             existing,
@@ -133,6 +164,7 @@ impl TerrainPreparation {
             archive,
             source,
             far_lod.as_ref(),
+            camera_anchor,
             (generated, retained),
             (center, radius, layers, cancel, existing),
             water,
@@ -149,6 +181,7 @@ impl TerrainPreparation {
         archive: &voxy_runtime::TerrainArchive,
         source: &voxy_runtime::BootstrapTerrainSource,
         far_lod: Option<&FarLodBuild>,
+        camera_anchor: ChunkPos,
         (generated, retained): (
             voxy_runtime::GeneratedTerrainWindow,
             BTreeMap<ChunkPos, voxy_world::ChunkSnapshot>,
@@ -192,19 +225,21 @@ impl TerrainPreparation {
         let far_lod = match far_lod {
             Some(build) => {
                 let mut cache = build.cache.lock().map_err(|_| "far LOD cache poisoned")?;
-                Some(
-                    voxy_runtime::build_far_lod_window_with_cache_layered(
-                        source,
-                        &scene.world,
-                        center,
-                        near_radius,
-                        near_layers,
-                        &build.config,
-                        &mut cache,
-                        &cancel,
-                    )
-                    .map_err(|error| error.to_string())?,
+                let window = voxy_runtime::build_far_lod_window_with_cache_layered(
+                    source,
+                    &scene.world,
+                    center,
+                    near_radius,
+                    near_layers,
+                    &build.config,
+                    &mut cache,
+                    &cancel,
                 )
+                .map_err(|error| error.to_string())?;
+                if cancel.is_cancelled() {
+                    return Err("terrain preparation cancelled".into());
+                }
+                Some(pack_far_layer(window, camera_anchor)?)
             }
             None => None,
         };
@@ -212,7 +247,7 @@ impl TerrainPreparation {
         if cancel.is_cancelled() {
             return Err("terrain preparation cancelled".into());
         }
-        let far_metrics = far_lod.as_ref().map(|window| window.metrics);
+        let far_metrics = far_lod.as_ref().map(|layer| layer.window.metrics);
         println!(
             "Voxy terrain window prepared: center={center:?} layers={near_layers} reused={} mesh_ms={:.3} archive_ms={:.3} content_ms={:.3} far_build_ms={:.3} far_macros={} far_quads={} cache_hits={} cache_misses={} cache_evictions={} cache_entries={} cache_bytes={} cache_volume_entries={} cache_volume_bytes={}",
             prepared.reused_chunks,
@@ -339,6 +374,7 @@ impl VoxyApp {
                 center,
                 radius: self.terrain_radius,
                 layers: self.terrain_layers,
+                camera_anchor: self.camera_anchor,
                 far_lod,
                 cancel: cancel.clone(),
                 existing: self.terrain_meshes_for(center),
@@ -488,6 +524,7 @@ impl VoxyApp {
         let far_lod = self.far_lod_build()?;
         let near_radius = self.terrain_radius;
         let near_layers = self.terrain_layers;
+        let camera_anchor = self.camera_anchor;
         let worker_cancel = cancel.clone();
         println!("Voxy terrain window refreshing: center={center:?}");
         let worker = std::thread::Builder::new()
@@ -498,6 +535,7 @@ impl VoxyApp {
                     &archive,
                     &source,
                     far_lod.as_ref(),
+                    camera_anchor,
                     (background.generated, background.retained),
                     (
                         center,
@@ -564,7 +602,8 @@ impl VoxyApp {
         if let Some(pending) = self.pending_far_refresh.take() {
             let stale = pending.center != self.terrain_center
                 || pending.radius != self.terrain_radius
-                || pending.layers != self.terrain_layers;
+                || pending.layers != self.terrain_layers
+                || pending.camera_anchor != self.camera_anchor;
             if !pending.worker.is_finished() {
                 if stale {
                     pending.cancel.cancel();
@@ -590,7 +629,7 @@ impl VoxyApp {
                     self.far_refresh_stale += 1;
                     self.far_lod_dirty = true;
                 } else {
-                    self.apply_far_lod_refresh(joined?, pending.center)?;
+                    self.apply_far_lod_refresh(joined?, pending.center, true)?;
                 }
             }
         }
@@ -627,9 +666,10 @@ impl VoxyApp {
             )
             .map_err(|error| error.to_string())?
         };
+        let layer = pack_far_layer(window, self.camera_anchor)?;
         self.far_lod_dirty = false;
         self.far_refresh_started += 1;
-        self.apply_far_lod_refresh(window, center)
+        self.apply_far_lod_refresh(layer, center, false)
     }
 
     fn cancel_pending_far_refresh(&mut self) {
@@ -684,6 +724,7 @@ impl VoxyApp {
         let center = self.terrain_center;
         let radius = self.terrain_radius;
         let layers = self.terrain_layers;
+        let camera_anchor = self.camera_anchor;
         let source = self
             .far_lod_source
             .clone()
@@ -707,7 +748,7 @@ impl VoxyApp {
                 let mut cache = worker_cache
                     .lock()
                     .map_err(|_| "far LOD cache poisoned".to_string())?;
-                voxy_runtime::refresh_far_lod_after_edits_layered(
+                let window = voxy_runtime::refresh_far_lod_after_edits_layered(
                     &source,
                     &world,
                     center,
@@ -717,7 +758,11 @@ impl VoxyApp {
                     &mut cache,
                     &worker_cancel,
                 )
-                .map_err(|error| error.to_string())
+                .map_err(|error| error.to_string())?;
+                if worker_cancel.is_cancelled() {
+                    return Err("far refresh cancelled".into());
+                }
+                pack_far_layer(window, camera_anchor)
             })
             .map_err(|error| error.to_string())?;
         self.far_lod_dirty = false;
@@ -726,6 +771,7 @@ impl VoxyApp {
             center,
             radius,
             layers,
+            camera_anchor,
             cancel,
             source_revisions,
             worker,
@@ -735,29 +781,34 @@ impl VoxyApp {
 
     fn apply_far_lod_refresh(
         &mut self,
-        window: voxy_runtime::FarLodWindow,
+        layer: PreparedFarLayer,
         center: ChunkPos,
+        prepacked: bool,
     ) -> Result<(), String> {
+        let PreparedFarLayer {
+            window,
+            prepared,
+            fingerprint,
+        } = layer;
         self.far_refresh_completed += 1;
-        let fingerprint = window.fingerprint();
+        if prepacked {
+            self.far_refresh_prepacked += 1;
+        }
         if self.far_lod_fingerprint == Some(fingerprint) {
             return Ok(());
         }
-        let uploads = window
-            .chunks
-            .iter()
-            .map(|chunk| (chunk.pos, &chunk.mesh))
-            .collect::<Vec<_>>();
+        let upload_started = Instant::now();
         let renderer = self
             .renderer
             .as_mut()
             .ok_or("terrain renderer unavailable")?;
         renderer
-            .upload_far_lod(&uploads, self.camera_anchor)
+            .upload_prepared_far_lod(prepared)
             .map_err(|error| error.to_string())?;
+        let upload_ms = upload_started.elapsed().as_secs_f64() * 1000.;
         self.far_refresh_uploads += 1;
         println!(
-            "Voxy far LOD edit refresh: center={center:?} macro_chunks={} quads={} cache_hits={} cache_misses={} cache_volume_entries={}",
+            "Voxy far LOD edit refresh: center={center:?} macro_chunks={} quads={} cache_hits={} cache_misses={} cache_volume_entries={} prepacked={prepacked} upload_ms={upload_ms:.3}",
             window.metrics.macro_chunks,
             window.metrics.quads,
             window.metrics.cache_hits,
@@ -783,7 +834,7 @@ impl VoxyApp {
         prepared: voxy_runtime::PreparedTerrainWindow,
         derivation: Duration,
         background_content: TerrainContent,
-        far_lod: Option<voxy_runtime::FarLodWindow>,
+        far_lod: Option<PreparedFarLayer>,
         archived: &BTreeMap<ChunkPos, voxy_world::ChunkRevision>,
     ) -> Result<(), String> {
         let renderer = self
@@ -842,18 +893,20 @@ impl VoxyApp {
         let upload_time = upload_started.elapsed();
         let far_started = Instant::now();
         match far_lod {
-            Some(window) => {
-                let fingerprint = window.fingerprint();
-                let uploads = window
-                    .chunks
-                    .iter()
-                    .map(|chunk| (chunk.pos, &chunk.mesh))
-                    .collect::<Vec<_>>();
+            Some(layer) => {
+                let PreparedFarLayer {
+                    window,
+                    prepared,
+                    fingerprint,
+                } = layer;
+                let upload_started = Instant::now();
                 renderer
-                    .upload_far_lod(&uploads, self.camera_anchor)
+                    .upload_prepared_far_lod(prepared)
                     .map_err(|error| error.to_string())?;
+                let upload_ms = upload_started.elapsed().as_secs_f64() * 1000.;
+                self.far_refresh_prepacked += 1;
                 println!(
-                    "Voxy far LOD: layers={} macro_candidates={} macro_chunks={} quads={} opaque={} cutout={} translucent={} elided={} generated_source_chunks={} resident_source_chunks={} masked_source_chunks={} cache_hits={} cache_misses={} cache_evictions={} cache_entries={} cache_bytes={} cache_volume_entries={} cache_volume_bytes={}",
+                    "Voxy far LOD: layers={} macro_candidates={} macro_chunks={} quads={} opaque={} cutout={} translucent={} elided={} generated_source_chunks={} resident_source_chunks={} masked_source_chunks={} cache_hits={} cache_misses={} cache_evictions={} cache_entries={} cache_bytes={} cache_volume_entries={} cache_volume_bytes={} prepacked=true upload_ms={upload_ms:.3}",
                     window.config.layers.len(),
                     window.metrics.macro_candidates,
                     window.metrics.macro_chunks,
@@ -1013,6 +1066,32 @@ mod tests {
             far.metrics.source_chunks_generated + far.metrics.source_chunks_resident
                 <= budget.source_chunks
         );
+    }
+
+    #[test]
+    fn far_prepack_stages_worker_quads_and_fingerprint() {
+        let (scene, source) =
+            crate::bootstrap::build_startup_scene(voxy_render::GraphicsOptions::default(), 0, 2)
+                .unwrap();
+        let config = voxy_runtime::FarLodConfig::single(1, 1).unwrap();
+        let window = voxy_runtime::build_far_lod_window_layered(
+            &source,
+            &scene.world,
+            scene.anchor,
+            0,
+            2,
+            &config,
+            &voxy_core::CancelToken::new(),
+        )
+        .unwrap();
+        let expected_fingerprint = window.fingerprint();
+        let expected_quads = window.metrics.quads;
+        let layer = pack_far_layer(window, scene.anchor).unwrap();
+        assert_eq!(layer.fingerprint, expected_fingerprint);
+        assert_eq!(layer.prepared.quad_count() as usize, expected_quads);
+        assert!(layer.prepared.chunk_count() > 0);
+        assert_eq!(layer.prepared.camera_anchor(), scene.anchor);
+        assert_eq!(layer.window.metrics.quads, expected_quads);
     }
 
     #[test]
@@ -1191,6 +1270,10 @@ mod tests {
         assert_eq!(app.far_refresh_uploads, 0);
         assert_eq!(app.far_refresh_stale, 0);
         assert_eq!(app.far_refresh_started, 1);
+        assert_eq!(
+            app.far_refresh_prepacked, 0,
+            "a cancelled pending build must not be counted as prepacked/applied"
+        );
         assert_eq!(app.far_lod_fingerprint, None);
         assert!(!app.far_lod_dirty);
     }
@@ -1249,6 +1332,7 @@ mod tests {
         assert!(app.pending_far_refresh.is_none());
         assert_eq!(app.far_refresh_cancelled, 1);
         assert_eq!(app.far_refresh_completed, 1);
+        assert_eq!(app.far_refresh_prepacked, 1);
         assert_eq!(app.far_refresh_uploads, 0);
         assert_eq!(app.far_lod_fingerprint, Some(expected_next));
         assert!(!app.far_lod_dirty);

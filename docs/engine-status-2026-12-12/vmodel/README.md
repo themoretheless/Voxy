@@ -13,10 +13,10 @@ byte-identical.
 Final `web/pkg` rebuilt from the current tree with
 `VOXY_WEB_PROFILE=dev VOXY_WASM_BINDGEN=/tmp/voxy-wasm-bindgen-0.2.127/bin/wasm-bindgen web/build.sh`:
 
-- `web/pkg/voxy_web_bg.wasm`: 43,388,431 B, SHA-256
-  `de35553fdd332b325b935336402aebae3d91140fa0eb955812b23a8cd73d4a24`
-- `web/pkg/voxy_web.js`: 169,426 B, SHA-256
-  `d4e53454fde933b0a26b1d6ba342fe3b38e7cf3dfa89e67e236c60822ded4f9b`
+- `web/pkg/voxy_web_bg.wasm`: 43,578,986 B, SHA-256
+  `15893bd309616e9880c75e4d7e42098b1856804d038d2eec97666620894c3c8a`
+- `web/pkg/voxy_web.js`: 171,945 B, SHA-256
+  `d3e44268821a4db8d3aebb4cd2071d32461e5db46546ce16bb1411db6011c430`
 - Browser: `Google Chrome Canary.app` (`Chrome/161.0.8219.4`) and
   `Microsoft Edge.app` (`Edg/159.0.4402.55`), headless. The qualification
   shell runs inside an outer process sandbox, so the test launcher adds
@@ -405,8 +405,9 @@ report carries the runtime hashes above.
 - The static fixture's far instance is intentionally tiny (9x10/9x11 px) to keep
   its coarse error below 1 px; skinned far is ~52x60 px and morph-LOD far is
   ~52x60 px.
-- The five fixture `.vpak` files (`browser-vmodel.vpak`,
-  `browser-skinned-vmodel.vpak`, `morph/morph-mixed.vpak`,
-  `morph-lod/browser-morph-lod-vmodel.vpak`, `decals/browser-decals.vpak`) are
+- Fixture `.vpak` files (`browser-vmodel.vpak`, `browser-skinned-vmodel.vpak`,
+  `morph/morph-mixed.vpak`, `morph-lod/browser-morph-lod-vmodel.vpak`,
+  `decals/browser-decals*.vpak`, `navigation/browser-navigation.vpak`) are
   versioned via `.gitignore` exceptions (decal E2E is documented in
-  `decals/README.md`); `web/pkg` remains gitignored.
+  `decals/README.md`, dynamic navigation E2E in `navigation/README.md`);
+  `web/pkg` remains gitignored.

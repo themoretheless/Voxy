@@ -38,6 +38,10 @@ __pycache__/
 !/docs/engine-status-2026-12-12/vmodel/morph/morph-mixed.vpak
 !/docs/engine-status-2026-12-12/vmodel/morph-lod/browser-morph-lod-vmodel.vpak
 !/docs/engine-status-2026-12-12/vmodel/decals/browser-decals.vpak
+!/docs/engine-status-2026-12-12/vmodel/decals/browser-decals-exit.vpak
+!/docs/engine-status-2026-12-12/vmodel/decals/browser-decals-over-budget.vpak
+!/docs/engine-status-2026-12-12/vmodel/decals/browser-decals-byte-budget.vpak
+!/docs/engine-status-2026-12-12/navigation/browser-navigation.vpak
 *.vprobes.tmp
 *_skipped.face
 *_skipped.node

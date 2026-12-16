@@ -177,10 +177,12 @@ fn bar(
                     crate::CompositePart3D {
                         center: [-0.5, 0.0, 0.0],
                         size: [1.0; 3],
+                        ..Default::default()
                     },
                     crate::CompositePart3D {
                         center: [0.5, 0.0, 0.0],
                         size: [1.0; 3],
+                        ..Default::default()
                     },
                 ],
                 mass,
@@ -210,10 +212,12 @@ fn out_of_plane_composite(
                     crate::CompositePart3D {
                         center: [-0.2, 0.0, 0.0],
                         size: [0.5; 3],
+                        ..Default::default()
                     },
                     crate::CompositePart3D {
                         center: [0.6, 0.0, 0.0],
                         size: [0.5; 3],
+                        ..Default::default()
                     },
                 ],
                 mass,
@@ -1731,12 +1735,20 @@ fn oriented_joint_checkpoint_v8_roundtrip_tamper_and_continuation()
     );
     // Version/layout mismatches.
     let mut future = wire.clone();
-    future["version"] = 10.into();
+    future["version"] = 11.into();
     reject_contains(
         &mut restored,
         future,
         "unsupported rigid body checkpoint version",
-        "v10 future",
+        "v11 future",
+    );
+    let mut v10 = wire.clone();
+    v10["version"] = 10.into();
+    reject_contains(
+        &mut restored,
+        v10,
+        "rigid body checkpoint layout mismatch",
+        "v10 extended-composite layout on a box-only joint scene",
     );
     let mut v9 = wire.clone();
     v9["version"] = 9.into();
@@ -2604,6 +2616,7 @@ fn oriented_joint_targets_use_static_composite_and_body_world_transforms()
                 parts: vec![crate::CompositePart3D {
                     center: [0.0; 3],
                     size: [0.8; 3],
+                    ..Default::default()
                 }],
             },
         )
@@ -2793,6 +2806,7 @@ fn oriented_joint_weld_respects_non_unit_owner_and_target_scale()
                 parts: vec![crate::CompositePart3D {
                     center: [0.0; 3],
                     size: [0.8; 3],
+                    ..Default::default()
                 }],
                 mass: 2.0,
                 restitution: 0.0,

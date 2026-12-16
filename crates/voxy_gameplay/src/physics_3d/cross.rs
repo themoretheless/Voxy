@@ -33,7 +33,10 @@ impl Scene3dPhysics {
     /// the original AABB slab path; oriented static or dynamic boxes use
     /// ray/OBB slabs against their stored orientation. Vertical capsules keep
     /// the original rounded-segment path; tilted capsules use the exact
-    /// ray/capsule sweep against their stored symmetry axis.
+    /// ray/capsule sweep against their stored symmetry axis. Capsule and
+    /// rotated composite parts are cast with their world part shapes
+    /// (capsule/box/OBB) and report the composite owner (dynamic `Body` or
+    /// static `Static` target).
     /// # Errors
     /// Rejects nonfinite origin/direction, zero direction or a nonpositive
     /// distance budget.
@@ -121,6 +124,16 @@ impl Scene3dPhysics {
                 ray_triangle(origin, direction, triangle),
             );
         }
+        for composite in &self.static_composites {
+            let owner = composite.owner;
+            for part in composite.body.world_parts() {
+                offer(
+                    RaycastTarget::Static,
+                    owner,
+                    cast_world_shape(origin, direction, part, max_distance),
+                );
+            }
+        }
         for entry in &self.bodies {
             let b = entry.body;
             offer(
@@ -160,7 +173,66 @@ impl Scene3dPhysics {
                 ),
             );
         }
+        // Extended composite parts (capsules / locally rotated boxes): dynamic
+        // groups report the composite owner under the Body target; static
+        // extended composites report their owner under Static. Legacy box
+        // composites already appear above through `statics`/`bodies`.
+        for group in &self.groups {
+            for part in group.extended_world_parts() {
+                offer(
+                    RaycastTarget::Body(group.owner),
+                    group.owner,
+                    cast_world_shape(origin, direction, part, max_distance),
+                );
+            }
+        }
         Ok(best)
+    }
+}
+
+/// Raycasts one core world shape (oriented box, capsule or sphere) with the
+/// same convention as the single-shape query helpers.
+fn cast_world_shape(
+    origin: [f64; 3],
+    direction: [f64; 3],
+    shape: CompositeWorldShape,
+    max_distance: f64,
+) -> Option<(f64, [f64; 3])> {
+    match shape {
+        CompositeWorldShape::Box(obb) => physics::oriented_3d::ray_obb_3d(
+            origin,
+            direction,
+            obb.center,
+            obb.half_extents,
+            obb.rotation,
+        )
+        .filter(|(distance, _)| *distance <= max_distance),
+        CompositeWorldShape::Capsule(capsule) => ray_capsule(origin, direction, capsule)
+            .filter(|(distance, _)| *distance <= max_distance),
+        CompositeWorldShape::Sphere { center, radius } => physics::linear_3d::raycast_rounded_box(
+            origin,
+            direction,
+            center,
+            [0.0; 3],
+            radius,
+            max_distance,
+        ),
+    }
+}
+
+/// Overlap test for one core world shape against the query shape.
+fn overlaps_world_shape(query: OverlapShape, shape: CompositeWorldShape) -> bool {
+    match shape {
+        CompositeWorldShape::Box(obb) => {
+            query.overlaps_oriented_box(obb.center, obb.half_extents, obb.rotation)
+        }
+        CompositeWorldShape::Capsule(capsule) => query.overlaps_oriented_capsule(
+            capsule.center,
+            capsule.axis,
+            capsule.half_segment,
+            capsule.radius,
+        ),
+        CompositeWorldShape::Sphere { center, radius } => query.overlaps_sphere(center, radius),
     }
 }
 
@@ -523,6 +595,20 @@ impl Scene3dPhysics {
                 query.overlaps_triangle(triangle),
             );
         }
+        for composite in &self.static_composites {
+            if hits.len() >= max_results {
+                break;
+            }
+            for part in composite.body.world_parts() {
+                push_overlap(
+                    &mut hits,
+                    max_results,
+                    RaycastTarget::Static,
+                    Some(composite.owner),
+                    overlaps_world_shape(query, part),
+                );
+            }
+        }
         for scene_body in &self.bodies {
             if hits.len() >= max_results {
                 break;
@@ -570,6 +656,23 @@ impl Scene3dPhysics {
                 ),
             );
         }
+        for group in &self.groups {
+            if hits.len() >= max_results || !group.is_extended() {
+                if !group.is_extended() {
+                    continue;
+                }
+                break;
+            }
+            for part in group.extended_world_parts() {
+                push_overlap(
+                    &mut hits,
+                    max_results,
+                    RaycastTarget::Body(group.owner),
+                    Some(group.owner),
+                    overlaps_world_shape(query, part),
+                );
+            }
+        }
         hits
     }
 }
@@ -601,6 +704,9 @@ impl Scene3dPhysics {
         mut edit: impl FnMut(&mut ObbBody3D, [f64; 3]),
     ) -> bool {
         if let Some(group) = self.groups.iter().find(|g| g.owner == owner) {
+            if group.is_extended() {
+                return false;
+            }
             for (&index, &offset) in group.body_indices.iter().zip(&group.offsets) {
                 let body = &mut self.bodies[index].body;
                 let rotated = physics::oriented_3d::quat_rotate(body.orientation, offset);
@@ -628,6 +734,15 @@ impl Scene3dPhysics {
     ) -> Result<bool, crate::GameplayError> {
         if !velocity.iter().all(|value| value.is_finite()) {
             return Err("invalid 3D body velocity".into());
+        }
+        if let Some(group) = self
+            .groups
+            .iter_mut()
+            .find(|group| group.owner == owner && group.is_extended())
+        {
+            group.velocity = velocity;
+            group.sleeping = false;
+            return Ok(true);
         }
         if self.edit_boxes(owner, |body, _| {
             body.velocity = velocity;
@@ -663,11 +778,15 @@ impl Scene3dPhysics {
         }
         let (velocity, mass) = if let Some(group) = self.groups.iter().find(|g| g.owner == owner) {
             let (_, velocity, _) = group.state(|i| self.bodies[i].body);
-            let mass = group
-                .body_indices
-                .iter()
-                .map(|&i| self.bodies[i].body.mass)
-                .sum();
+            let mass = if group.is_extended() {
+                group.extended_parts.iter().map(|part| part.mass).sum()
+            } else {
+                group
+                    .body_indices
+                    .iter()
+                    .map(|&i| self.bodies[i].body.mass)
+                    .sum()
+            };
             (velocity, mass)
         } else if let Some(b) = self.bodies.iter().find(|b| b.owner == owner) {
             (b.body.velocity, b.body.mass)
@@ -699,6 +818,12 @@ impl Scene3dPhysics {
             return Err("invalid 3D body translation".into());
         }
         if let Some(index) = self.groups.iter().position(|group| group.owner == owner) {
+            if self.groups[index].is_extended() {
+                let group = &mut self.groups[index];
+                group.root = center;
+                group.sleeping = false;
+                return Ok(true);
+            }
             // A composite moves as one assembly: the root origin is the
             // requested centre and part centres follow `centre + R * offset`.
             let orientation = self.bodies[self.groups[index].body_indices[0]]
@@ -740,8 +865,18 @@ impl Scene3dPhysics {
 
 impl Scene3dPhysics {
     /// Forces a dynamic box, sphere, capsule or composite awake or asleep.
-    /// Returns `false` for unknown owners.
+    /// For an extended composite the group's sleeping flag is set (legacy
+    /// composites set every part box); static colliders are not dynamic and
+    /// return `false`. Returns `false` for unknown owners.
     pub fn set_sleeping(&mut self, owner: voxy_scene::NodeId, sleeping: bool) -> bool {
+        if let Some(group) = self
+            .groups
+            .iter_mut()
+            .find(|group| group.owner == owner && group.is_extended())
+        {
+            group.sleeping = sleeping;
+            return true;
+        }
         if self.edit_boxes(owner, |body, _| body.sleeping = sleeping) {
             return true;
         }
@@ -759,6 +894,12 @@ impl Scene3dPhysics {
 
 impl Scene3dPhysics {
     /// Sleeping state of a dynamic box, sphere, capsule or composite.
+    ///
+    /// Legacy composites report their part boxes (all parts share one sleeping
+    /// flag); extended composites keep no part boxes and report their group
+    /// flag, matching [`Scene3dPhysics::set_sleeping`] and the sleeping field
+    /// of [`Scene3dPhysics::composite_state`] / [`Scene3dPhysics::body_state`].
+    /// Static colliders and unknown owners return `None`.
     #[must_use]
     pub fn is_sleeping(&self, owner: voxy_scene::NodeId) -> Option<bool> {
         self.bodies
@@ -776,6 +917,12 @@ impl Scene3dPhysics {
                     .iter()
                     .find(|body| body.owner == owner)
                     .map(|body| body.body.sleeping)
+            })
+            .or_else(|| {
+                self.groups
+                    .iter()
+                    .find(|group| group.owner == owner && group.is_extended())
+                    .map(|group| group.sleeping)
             })
     }
 }
@@ -797,6 +944,17 @@ impl Scene3dPhysics {
         }
         if !restitution.is_finite() || !(0.0..=1.0).contains(&restitution) {
             return Err("invalid 3D body restitution".into());
+        }
+        if let Some(group) = self
+            .groups
+            .iter_mut()
+            .find(|group| group.owner == owner && group.is_extended())
+        {
+            for part in &mut group.extended_parts {
+                part.friction = friction;
+                part.restitution = restitution;
+            }
+            return Ok(true);
         }
         if self.edit_boxes(owner, |body, _| {
             body.friction = friction;
@@ -830,6 +988,20 @@ impl Scene3dPhysics {
     ) -> Result<bool, crate::GameplayError> {
         if !mass.is_finite() || mass <= 0.0 {
             return Err("invalid 3D body mass".into());
+        }
+        if let Some(group) = self
+            .groups
+            .iter_mut()
+            .find(|group| group.owner == owner && group.is_extended())
+        {
+            let share = mass / group.extended_parts.len() as f64;
+            if share <= 0. || !share.recip().is_finite() {
+                return Err("invalid 3D part mass".into());
+            }
+            for part in &mut group.extended_parts {
+                part.mass = share;
+            }
+            return Ok(true);
         }
         let parts = self
             .groups

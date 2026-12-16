@@ -5,9 +5,11 @@
 //! active: dynamic boxes, capsules, spheres and composites share one bounded
 //! step with pair contacts, static boxes/capsules/spheres, rigid joints
 //! (distance/spring, weld, hinge with limits and motor), friction, restitution,
-//! sleeping and adaptive CCD. Static composites are already expanded into
-//! static OBB parts, so they collide and can host joint anchors through their
-//! world transform. In a mesh scene whose triangles form a valid bounded mesh,
+//! sleeping and adaptive CCD. Identity box static composites are expanded
+//! into static OBB parts and extended static composites (capsules or locally
+//! rotated parts) are passed as static compounds, so both collide and can host
+//! joint anchors through their world transform. In a mesh scene whose triangles
+//! form a valid bounded mesh,
 //! the same step runs through `step_oriented_scene_with_mesh_and_joints_3d_ccd`
 //! so every dynamic part also resolves exact static triangle-mesh contacts and
 //! movement-limited CCD in the same solver pass. Identity/rest mesh+joint scenes
@@ -53,12 +55,17 @@ impl Scene3dPhysics {
                 return Err("invalid 3D capsule state".into());
             }
         }
-        // Static composites are expanded into static OBB parts by the builder,
-        // so the joint world receives no static composite compounds; the same
-        // parts collide with dynamic bodies and host world anchors through
-        // their target node transforms.
+        // Identity box static composites are expanded into static OBB parts by
+        // the builder; extended static composites (capsule or locally rotated
+        // parts) are passed as static compounds. Both collide with dynamic
+        // bodies, and world anchors still follow the target node transforms.
+        let static_composite_bodies: Vec<StaticOrientedComposite3D> = self
+            .static_composites
+            .iter()
+            .map(|composite| composite.body.clone())
+            .collect();
         let statics = JointStatics3D {
-            composites: &[],
+            composites: &static_composite_bodies,
             obbs: &self.statics,
             capsules: &self.capsule_statics,
             spheres: &self.sphere_statics,

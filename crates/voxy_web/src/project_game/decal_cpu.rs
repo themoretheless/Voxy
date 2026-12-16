@@ -15,6 +15,33 @@ pub(crate) struct DecalQuad {
     pub(crate) vertices: [SceneVertex; 4],
 }
 
+/// Uploaded RGBA8 mip-chain bytes: base level plus every mip level produced by
+/// `ImageAsset::mip_chain` (matching linear mip sampling). Shared with editor
+/// and native decal budgets.
+pub(crate) fn decal_mip_chain_bytes(width: u32, height: u32) -> u64 {
+    let (mut width, mut height) = (u64::from(width), u64::from(height));
+    let mut bytes = 0_u64;
+    loop {
+        bytes = bytes.saturating_add(width.saturating_mul(height).saturating_mul(4));
+        if width <= 1 && height <= 1 {
+            return bytes;
+        }
+        width = (width / 2).max(1);
+        height = (height / 2).max(1);
+    }
+}
+
+/// Charges one decoded texture's mip-chain bytes against a shared scene budget.
+pub(crate) fn charge_decal_bytes(total: u64, bytes: u64, budget: u64) -> Result<u64, &'static str> {
+    let total = total
+        .checked_add(bytes)
+        .ok_or("decal texture byte budget exceeded")?;
+    if total > budget {
+        return Err("decal texture byte budget exceeded");
+    }
+    Ok(total)
+}
+
 /// Builds far-to-near ordered decal groups. Adjacent quads with the same
 /// texture key merge; untextured decals form one white-fallback group.
 pub(crate) fn build_meshes(
@@ -160,5 +187,29 @@ mod tests {
         assert!((groups[1].mesh.vertices()[0].position[2] - 2.001).abs() < 1e-4);
         assert!((groups[2].mesh.vertices()[0].position[2] - 3.001).abs() < 1e-4);
         Ok(())
+    }
+
+    #[test]
+    fn decal_mip_chain_bytes_cover_base_and_mip_levels() {
+        assert_eq!(decal_mip_chain_bytes(1, 1), 4);
+        assert_eq!(decal_mip_chain_bytes(2, 1), 12);
+        assert_eq!(decal_mip_chain_bytes(8, 8), 340);
+        assert_eq!(decal_mip_chain_bytes(4096, 2048), 44_739_244);
+        assert_eq!(decal_mip_chain_bytes(4096, 4096), 89_478_484);
+    }
+
+    #[test]
+    fn decal_byte_budget_rejects_cross_texture_total() {
+        let total = charge_decal_bytes(0, 340, 600).unwrap();
+        assert_eq!(total, 340);
+        assert_eq!(
+            charge_decal_bytes(total, 340, 600),
+            Err("decal texture byte budget exceeded")
+        );
+        assert_eq!(
+            charge_decal_bytes(u64::MAX, 1, u64::MAX),
+            Err("decal texture byte budget exceeded")
+        );
+        assert_eq!(charge_decal_bytes(0, 600, 600), Ok(600));
     }
 }

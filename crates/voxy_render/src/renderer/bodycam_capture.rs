@@ -43,9 +43,10 @@ impl Renderer {
     ) {
         self.bodycam_post
             .update_from_rig(&self.queue, &self.bodycam_rig, frame_id);
+        let (render_width, render_height) = self.bodycam_post.render_size();
         let mut uniform = photoreal_camera_uniform(
-            self.config.width,
-            self.config.height,
+            render_width,
+            render_height,
             self.camera,
             &self.bodycam_rig,
             self.bodycam_flashlight_pos,
@@ -89,7 +90,7 @@ impl Renderer {
                     },
                 })],
                 depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                    view: &self.depth_view,
+                    view: self.bodycam_post.depth_view(),
                     depth_ops: Some(wgpu::Operations {
                         load: wgpu::LoadOp::Clear(0.0),
                         store: wgpu::StoreOp::Store,
@@ -103,11 +104,8 @@ impl Renderer {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            let view_projection = perspective_camera_view_projection(
-                self.config.width,
-                self.config.height,
-                self.camera,
-            );
+            let view_projection =
+                perspective_camera_view_projection(render_width, render_height, self.camera);
             if !self.far_draws.is_empty() {
                 super::pipelines::encode_far_layers(
                     &mut pass,
@@ -198,12 +196,8 @@ impl Renderer {
                 &self.queue,
                 encoder,
                 self.bodycam_post.hdr_view(),
-                &self.depth_view,
-                perspective_camera_view_projection(
-                    self.config.width,
-                    self.config.height,
-                    self.camera,
-                ),
+                self.bodycam_post.depth_view(),
+                perspective_camera_view_projection(render_width, render_height, self.camera),
                 self.camera.eye,
                 true,
                 self.vegetation_timestamps(),
@@ -213,7 +207,7 @@ impl Renderer {
             scene.encode_over(
                 encoder,
                 self.bodycam_post.hdr_view(),
-                &self.depth_view,
+                self.bodycam_post.depth_view(),
                 draws,
             );
         }
@@ -227,6 +221,25 @@ impl Renderer {
             self.bodycam_enabled = enabled;
             self.reset_skinned_motion();
         }
+    }
+
+    /// Sets the HDR scene render scale for the photoreal/bodycam path (0.25..=1.0; 1.0 is
+    /// the default full-quality target). The output resolution and LCD path are unchanged;
+    /// `BodycamPostProcess` upscales the scaled HDR scene target with its linear sampler.
+    pub fn set_bodycam_render_scale(&mut self, scale: f32) {
+        self.bodycam_post.set_render_scale(&self.device, scale);
+    }
+
+    /// Current HDR scene render scale (1.0 = full quality).
+    #[must_use]
+    pub const fn bodycam_render_scale(&self) -> f32 {
+        self.bodycam_post.render_scale()
+    }
+
+    /// Current scaled HDR scene-target resolution.
+    #[must_use]
+    pub const fn bodycam_render_size(&self) -> (u32, u32) {
+        self.bodycam_post.render_size()
     }
 
     /// Selects the opt-in far photoreal detail LOD: single-octave macro/fine FBM and
@@ -585,7 +598,7 @@ impl Renderer {
                 instancer.encode_over(
                     &mut encoder,
                     self.bodycam_post.hdr_view(),
-                    &self.depth_view,
+                    self.bodycam_post.depth_view(),
                     draws,
                 );
                 self.bodycam_post.encode(&mut encoder, &output_view);

@@ -163,7 +163,7 @@ fn read_static_resource(
                 "transports": ["stdio", "streamable-http"],
                 "componentSchemaCount": all_schemas().len(),
                 "sceneCapacity": super::state::SCENE_CAPACITY,
-                "subsystems": ["projects", "assets", "scenes", "components", "prefabs", "play", "packages", "semantic_ui", "streaming_terrain", "offscreen_render", "live_window_capture"],
+                "subsystems": ["projects", "assets", "scenes", "components", "prefabs", "play", "play_navigation", "packages", "semantic_ui", "streaming_terrain", "offscreen_render", "live_window_capture"],
             }),
         )])),
         "voxy://project/descriptor" => {

@@ -151,10 +151,10 @@ pub use physics_2d::{
 };
 pub use physics_3d::cross::{OverlapHit, RaycastHit, RaycastTarget};
 pub use physics_3d::{
-    CompositeCollider3D, CompositePart3D, RigidBody3D, RigidCapsule3D, RigidComposite3D,
-    RigidSphere3D, Scene3dBodyCheckpoint, Scene3dCapsuleCheckpoint, Scene3dPhysics,
-    Scene3dPhysicsCheckpoint, Scene3dSphereCheckpoint, StaticBody3D, StaticCapsule3D,
-    StaticSphere3D, TriangleMesh3D, body_transform_3d,
+    CompositeCollider3D, CompositePart3D, CompositePartShape3D, RigidBody3D, RigidCapsule3D,
+    RigidComposite3D, RigidSphere3D, Scene3dBodyCheckpoint, Scene3dCapsuleCheckpoint,
+    Scene3dPhysics, Scene3dPhysicsCheckpoint, Scene3dSphereCheckpoint, StaticBody3D,
+    StaticCapsule3D, StaticSphere3D, TriangleMesh3D, body_transform_3d,
 };
 pub use point_loads::{RigidPointForce, RigidPointLoads};
 pub use rigid_frame::{PreparedRigidPose, RigidBodyFrame, RigidPoseEdit, publish_rigid_poses};

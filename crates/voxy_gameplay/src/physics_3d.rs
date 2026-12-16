@@ -9,13 +9,28 @@
 //! may receive torque, angular impulses, off-centre impulses and orientation
 //! commands.
 //!
-//! Dynamic composites are rigid assemblies of local box parts: the root
-//! rotation orients the assembly, the root translation is the body-frame
+//! Dynamic composites are rigid assemblies of local box and capsule parts: the
+//! root rotation orients the assembly, the root translation is the body-frame
 //! origin, and dynamics track the centre of mass with parallel-axis inertia and
-//! off-centre impulse coupling. Static composites are compounds of local boxes
-//! placed by their world transform (translation, rotation and orthogonal
-//! positive scale). Static composite parts are oriented static OBBs in every
-//! path.
+//! off-centre impulse coupling. Static composites are compounds of local box
+//! and capsule parts placed by their world transform (translation, rotation and
+//! orthogonal positive scale). Static composite parts are oriented static OBBs
+//! (or static oriented capsule compounds when a capsule/rotated part is
+//! present) in every path.
+//!
+//! Each composite part may carry a local rotation in the root frame (`center`
+//! stays the part's offset in the root frame). A capsule part's symmetry axis
+//! is its rotated local `+Y`; `half_height` is the half segment length
+//! (matching `RigidCapsule3D`) and `radius` the cap radius. A composite whose
+//! parts are all boxes with identity local rotations keeps the historical
+//! per-axis root scale and legacy identity-box layout bit for bit. Any capsule
+//! part or non-identity part rotation requires a uniform positive root scale
+//! (the part would otherwise shear) and selects the extended composite model:
+//! the core oriented composite solver builds every part with its own local
+//! offset/orientation, and the scene runs the oriented composite, mesh, or joint
+//! path with static extended composites as core static compounds. Legacy-only
+//! scenes (an unconvertible triangle mesh) reject capsule/rotated composite
+//! parts at build time instead of degrading them.
 //!
 //! Boxes, spheres, capsules and composites share one oriented solver pass when
 //! a scene consists only of dynamic/static boxes, spheres, capsules, composites
@@ -24,11 +39,15 @@
 //! box/capsule/composite angular command (including an orientation reset back to
 //! identity) or restored a v4/v5/v6/v7 checkpoint, or a box/capsule/composite
 //! carries orientation or angular velocity, or a static box/capsule/composite is
-//! rotated. Composite-free oriented scenes keep the box/sphere/capsule solver;
+//! rotated, or the scene has a capsule/rotated composite part (dynamic or
+//! static). Composite-free oriented scenes keep the box/sphere/capsule solver;
 //! scenes with a dynamic composite use the composite-inclusive oriented solver.
 //! Oriented mode is sticky, so resetting the last rotated body to identity
 //! still publishes the scene rotation and keeps the v4/v5/v6/v7 (or v8/v9
-//! for joint scenes) checkpoint layout. Triangle-mesh scenes use the
+//! for joint scenes, or v10 when dynamic capsule/rotated composite parts are
+//! present) checkpoint layout. Static-only extended composite colliders are
+//! scene data: they add no checkpoint records and keep the historical v1
+//! (empty) or box/sphere/capsule layout. Triangle-mesh scenes use the
 //! mesh-inclusive oriented path (see
 //! below); identity mesh scenes without any oriented state keep the historical
 //! legacy path bit for bit.
@@ -48,12 +67,15 @@
 //!
 //! Scenes with `game.physics-joint.v1` components run the oriented joint path
 //! once oriented joint mode is active: dynamic boxes, capsules, spheres and
-//! composites, static boxes/capsules/spheres, expanded static composite parts
+//! composites, static boxes/capsules/spheres, expanded legacy static composite
+//! parts or core static oriented composite compounds (capsule/rotated parts)
 //! and (when the scene has a representable static triangle mesh) exact
 //! per-part mesh contacts share one bounded step with distance/spring, weld and
 //! hinge joints (anchors, limits, motor), friction/restitution, sleeping and
 //! adaptive CCD (`physics::oriented_joints_3d`). Oriented joint mode is sticky:
-//! mesh-free joint scenes checkpoint version 8, joint+mesh scenes version 9.
+//! mesh-free joint scenes checkpoint version 8, joint+mesh scenes version 9
+//! (version 10 when dynamic capsule/rotated composite parts are also present;
+//! static-only extended colliders add no records and keep the normal layout).
 //! Legacy v1-v6 saves of joint scenes restore on the historical legacy-mixed
 //! layout (the documented migration route; oriented weld/hinge features are not
 //! simulated until an angular command or oriented tick upgrades the layout);
@@ -75,10 +97,11 @@
 //! degraded). It
 //! treats rotated boxes as their conservative world AABB and tilted capsules as
 //! a conservative vertical bounding capsule with angular disabled there.
-//! Identity composites keep the historical compound path; a rotated dynamic
-//! composite is rejected in a legacy-only scene because that solver cannot
-//! rotate a compound. Inactive nodes are excluded at build time; rebuild after
-//! changing activity or topology.
+//! Identity box composites keep the historical compound path; a rotated dynamic
+//! composite or any capsule/rotated composite part is rejected in a legacy-only
+//! scene because that solver cannot rotate a compound or represent those parts.
+//! Inactive nodes are excluded at build time; rebuild after changing activity or
+//! topology.
 mod angular;
 mod build;
 mod checkpoint;
@@ -93,6 +116,9 @@ use physics::capsule_3d::{CapsuleBody3D, StaticCapsule3D as PhysicsStaticCapsule
 use physics::linear_3d;
 use physics::oriented_3d::{ObbBody3D, QUAT_IDENTITY, StaticObb3D, quat_angle_between};
 use physics::oriented_capsule_3d::{OrientedCapsuleBody3D, StaticOrientedCapsule3D};
+use physics::oriented_composite_3d::{
+    CompositePart, CompositeWorldShape, StaticOrientedComposite3D,
+};
 use physics::oriented_triangle_3d::TriangleMesh3D as OrientedTriangleMesh3D;
 use physics::rigid_3d::{Body3D, StaticBox3D};
 use physics::sphere_3d::{SphereBody3D, StaticSphere3D as PhysicsStaticSphere3D};
@@ -242,22 +268,155 @@ impl StaticCapsule3D {
     }
 }
 
-/// One box part of a 3D composite component. `center` is the part centre in
-/// the composite root frame (scaled by the root scale) and `size` is the full
-/// box extent along each root-frame axis (also scaled); parts are axis-aligned
-/// in the root frame, so the root rotation rotates the whole assembly without
-/// needing per-part orientations in scene data.
+/// Geometric shape of one 3D composite part. Missing fields in old scene
+/// files default to `Box`, so existing box-only composites deserialize and
+/// serialize byte-for-byte unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CompositePartShape3D {
+    #[default]
+    Box,
+    Capsule,
+}
+
+impl CompositePartShape3D {
+    #[must_use]
+    pub fn is_box(&self) -> bool {
+        matches!(self, Self::Box)
+    }
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn part_zero_f32(value: &f32) -> bool {
+    *value == 0.0
+}
+
+fn part_zero_size(value: &[f32; 3]) -> bool {
+    *value == [0.0; 3]
+}
+
+fn part_identity_rotation() -> [f32; 4] {
+    [0.0, 0.0, 0.0, 1.0]
+}
+
+fn part_is_identity_rotation(value: &[f32; 4]) -> bool {
+    *value == [0.0, 0.0, 0.0, 1.0]
+}
+
+/// One part of a 3D composite component.
+///
+/// `center` is the part centre in the composite root frame (scaled by the root
+/// scale). For a `box` part `size` is the full box extent along each **part**
+/// axis (scaled); for a `capsule` part `radius` and `half_height` (the half
+/// segment length, matching `RigidCapsule3D`) describe a capsule whose symmetry
+/// axis is the part's local `+Y`. `local_rotation` is the part orientation in
+/// the root frame; a capsule's world axis is
+/// `root_rotation * local_rotation * +Y`. Missing `shape`, `radius`,
+/// `half_height` and `local_rotation` default to `box`, `0`, `0` and identity,
+/// and the box-part default layout serializes exactly like the historical
+/// `{center, size}` records.
+///
+/// Capsule parts and non-identity local rotations require a uniform positive
+/// root scale (a rotated box or capsule cannot be represented under a
+/// non-uniform root scale without shear), and their scenes are oriented-only.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CompositePart3D {
     #[serde(default)]
     pub center: [f32; 3],
+    #[serde(default, skip_serializing_if = "part_zero_size")]
     pub size: [f32; 3],
+    #[serde(default, skip_serializing_if = "CompositePartShape3D::is_box")]
+    pub shape: CompositePartShape3D,
+    #[serde(default, skip_serializing_if = "part_zero_f32")]
+    pub radius: f32,
+    #[serde(default, skip_serializing_if = "part_zero_f32")]
+    pub half_height: f32,
+    #[serde(
+        default = "part_identity_rotation",
+        skip_serializing_if = "part_is_identity_rotation"
+    )]
+    pub local_rotation: [f32; 4],
 }
 
-/// Static compound collider: local box parts placed and rotated by the node's
-/// world transform. There is no per-part rotation field; the root transform
-/// supplies translation, rotation and orthogonal positive scale.
+impl Default for CompositePart3D {
+    fn default() -> Self {
+        Self {
+            center: [0.0; 3],
+            size: [0.0; 3],
+            shape: CompositePartShape3D::Box,
+            radius: 0.0,
+            half_height: 0.0,
+            local_rotation: part_identity_rotation(),
+        }
+    }
+}
+
+impl CompositePart3D {
+    /// True for a valid part: finite centre, positive box extents or a
+    /// positive-radius/non-negative-half-height capsule, and a finite non-zero
+    /// local rotation quaternion.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        if !self.center.iter().all(|value| value.is_finite())
+            || !self.local_rotation.iter().all(|value| value.is_finite())
+            || self
+                .local_rotation
+                .iter()
+                .map(|value| f64::from(*value) * f64::from(*value))
+                .sum::<f64>()
+                <= 1e-12
+        {
+            return false;
+        }
+        match self.shape {
+            CompositePartShape3D::Box => self
+                .size
+                .iter()
+                .all(|value| value.is_finite() && *value > 0.0),
+            CompositePartShape3D::Capsule => {
+                self.radius.is_finite()
+                    && self.radius > 0.0
+                    && self.half_height.is_finite()
+                    && self.half_height >= 0.0
+                    && self.size.iter().all(|value| value.is_finite())
+            }
+        }
+    }
+
+    /// True when this part needs the extended composite model: a capsule shape
+    /// or a non-identity local rotation. Plain box parts with identity rotation
+    /// keep the historical box-only layout bit for bit.
+    #[must_use]
+    pub fn is_extended(&self) -> bool {
+        self.shape == CompositePartShape3D::Capsule
+            || !part_is_identity_rotation(&self.local_rotation)
+    }
+
+    /// Unit local rotation quaternion as a `glam::Quat`.
+    #[must_use]
+    pub fn rotation_quat(&self) -> Quat {
+        let raw = Quat::from_array(self.local_rotation);
+        if raw.length_squared() > 0.0 && raw.length_squared().is_finite() {
+            raw.normalize()
+        } else {
+            Quat::IDENTITY
+        }
+    }
+}
+
+/// True when any part of a composite uses a capsule shape or a non-identity
+/// local rotation (the extended composite layout).
+#[must_use]
+pub fn composite_parts_extended(parts: &[CompositePart3D]) -> bool {
+    parts.iter().any(CompositePart3D::is_extended)
+}
+
+/// Static compound collider: part centres are placed by the node's world
+/// transform; each part is a box or capsule with an optional local rotation in
+/// the root frame (the root transform supplies root translation, rotation and
+/// orthogonal positive scale). Non-uniform root scale is allowed only for
+/// identity-rotation box parts; capsule or rotated parts require uniform scale.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CompositeCollider3D {
@@ -269,26 +428,26 @@ impl CompositeCollider3D {
     pub fn valid(&self) -> bool {
         !self.parts.is_empty()
             && self.parts.len() <= 64
-            && self.parts.iter().all(|part| {
-                part.center.iter().all(|value| value.is_finite())
-                    && part
-                        .size
-                        .iter()
-                        .all(|value| value.is_finite() && *value > 0.0)
-            })
+            && self.parts.iter().all(CompositePart3D::valid)
     }
 }
 
-/// Dynamic rigid composite: local box parts that move as one rigid assembly.
+/// Dynamic rigid composite: local box and capsule parts that move as one rigid
+/// assembly.
 ///
 /// The node's root translation is the body-frame origin, the root rotation is
 /// the assembly orientation, and the root scale scales part centres and sizes
-/// in the root frame. `mass` is the total mass, split equally across parts;
+/// and part offsets in the root frame. Per-part `local_rotation` rotates the
+/// part about its own centre in the root frame; capsule parts require uniform
+/// root scale. `mass` is the total mass, split equally across parts;
 /// `restitution` and `friction` apply to every part. The mass-weighted centre
 /// of mass is generally offset from the root origin, and dynamics (linear
 /// impulse, torque, off-centre impulse and inertia) act about that centre of
-/// mass. Dynamic composites require an oriented-capable scene (no triangle
-/// meshes or joints); identity composites in legacy mixed scenes keep the
+/// mass. Capsule/rotated parts always run an oriented composite path and, when
+/// the checkpoint carries this dynamic composite, checkpoint version 10 (static
+/// composite colliders alone are scene data and never select v10). Dynamic
+/// composites require an oriented-capable scene (no triangle meshes or joints);
+/// identity box composites in legacy mixed scenes keep the
 /// historical compound path.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -304,13 +463,7 @@ impl RigidComposite3D {
     pub fn valid(&self) -> bool {
         !self.parts.is_empty()
             && self.parts.len() <= 32
-            && self.parts.iter().all(|part| {
-                part.center.iter().all(|value| value.is_finite())
-                    && part
-                        .size
-                        .iter()
-                        .all(|value| value.is_finite() && *value > 0.0)
-            })
+            && self.parts.iter().all(CompositePart3D::valid)
             && self.mass.is_finite()
             && self.mass > 0.0
             && self.restitution.is_finite()
@@ -393,12 +546,19 @@ pub struct Scene3dCapsuleCheckpoint {
 
 /// Exact f64 root origin of one dynamic composite, stored in version 6
 /// checkpoints so precise root translations and deterministic continuation
-/// survive without offset-reconstruction roundoff.
+/// survive without offset-reconstruction roundoff. Version 10 adds the exact
+/// root orientation (`orientation`) for extended composite groups.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Scene3dCompositeRootCheckpoint {
     pub owner: ObjectId,
     pub root: [u64; 3],
+    /// Exact f64 body orientation bits for extended composite groups (v10):
+    /// keeping the root orientation in the wire makes v10 restore idempotent
+    /// (part world orientations are `R * local_orientation`). Absent for
+    /// v6-v9 wires and legacy box composite groups.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub orientation: Option<[u64; 4]>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -432,19 +592,40 @@ struct SceneCapsule3 {
     body: OrientedCapsuleBody3D,
 }
 
-/// One dynamic rigid composite: its owner and the oriented part boxes that
-/// mirror the composite body state (centres at `root + R * local_offset` and a
-/// shared orientation/angular velocity/velocity/sleeping state). `offsets` are
-/// the scaled part centres in the root frame; `root` is the authoritative
-/// body-frame origin (the scene root translation), kept separately from the
-/// part centres so precise f64 root translations do not lose bits to offset
-/// reconstruction.
+/// One dynamic rigid composite: its owner and its parts.
+///
+/// Legacy box-only composites keep the historical layout: each part is an
+/// oriented part box in `bodies` (`body_indices`), its scaled root-frame
+/// centre is in `offsets`, and all part boxes mirror the shared body state
+/// (state authoritative on the part boxes).
+///
+/// Extended composites (any capsule part or non-identity part local rotation)
+/// keep no part boxes in `bodies`; their `extended_parts` store core composite
+/// parts (oriented boxes/capsules with local offsets and orientations) and the
+/// group itself carries the authoritative dynamic state (`root`, `orientation`,
+/// `velocity`, `angular_velocity`, `sleeping`). `body_indices`/`offsets` stay
+/// empty for extended groups. `root` is the authoritative body-frame origin
+/// (the scene root translation), kept separately so precise f64 root
+/// translations do not lose bits to offset reconstruction.
 #[derive(Debug)]
 struct CompositeGroup {
     owner: NodeId,
     body_indices: Vec<usize>,
     offsets: Vec<[f64; 3]>,
     root: [f64; 3],
+    extended_parts: Vec<CompositePart>,
+    orientation: [f64; 4],
+    velocity: [f64; 3],
+    angular_velocity: [f64; 3],
+    sleeping: bool,
+}
+
+/// One extended static composite (capsule or locally rotated parts) kept as a
+/// core static composite compound instead of expanded box statics.
+#[derive(Clone, Debug)]
+struct StaticCompositeScene {
+    owner: NodeId,
+    body: StaticOrientedComposite3D,
 }
 
 /// Owned 3D bodies sampled from one scene generation.
@@ -461,11 +642,21 @@ pub struct Scene3dPhysics {
     capsule_static_owners: Vec<NodeId>,
     triangles: Vec<StaticTriangle3D>,
     triangle_owners: Vec<NodeId>,
+    /// Static composites with capsule or locally rotated parts; identity
+    /// box-only static composites stay expanded into `statics` bit for bit.
+    static_composites: Vec<StaticCompositeScene>,
     /// Bounded oriented triangle mesh built from `triangles` (same order).
     /// `None` when the scene has no triangles or they cannot form a valid
     /// bounded mesh.
     oriented_mesh: Option<OrientedTriangleMesh3D>,
     groups: Vec<CompositeGroup>,
+    /// True when any active dynamic or static composite uses a capsule part or
+    /// a non-identity local part rotation (the extended composite layout).
+    /// Static-only extended colliders are scene data: checkpoints carry v10
+    /// only when extended dynamic composite state is present (`groups`), and a
+    /// static-only scene otherwise keeps the historical v1/box/sphere/capsule
+    /// layout.
+    composite_parts_extended: bool,
     joints: Vec<constraints::Joint>,
     /// True when the scene has no triangle mesh or its triangles form a
     /// representable oriented mesh (with or without joints), so an oriented
@@ -582,14 +773,16 @@ impl Scene3dPhysics {
             &mut statics,
             &mut static_owners,
         )?;
+        let oriented_mesh = build::oriented_triangle_mesh(&triangles);
+        let mut static_composites = Vec::new();
         build::collect_composite_statics(
             scene,
             box_limit,
             bodies.len(),
             &mut statics,
             &mut static_owners,
+            &mut static_composites,
         )?;
-        let oriented_mesh = build::oriented_triangle_mesh(&triangles);
         let mut state = Self {
             bodies,
             statics,
@@ -602,8 +795,10 @@ impl Scene3dPhysics {
             capsule_static_owners,
             triangles,
             triangle_owners,
+            static_composites,
             oriented_mesh,
             groups,
+            composite_parts_extended: false,
             joints: Vec::new(),
             oriented_capable: false,
             oriented_ever: false,
@@ -622,6 +817,8 @@ impl Scene3dPhysics {
         // rest mesh+joint scenes keep the historical legacy-mixed path bit for
         // bit. Unconvertible meshes stay legacy-only.
         state.oriented_capable = state.triangles.is_empty() || state.oriented_mesh.is_some();
+        state.composite_parts_extended = state.groups.iter().any(CompositeGroup::is_extended)
+            || !state.static_composites.is_empty();
         let joint_features_oriented =
             !state.joints.is_empty() && state.joints_need_oriented(scene)?;
         let joints_want_oriented = joint_features_oriented
@@ -1039,6 +1236,9 @@ mod composite_tests;
 
 #[cfg(test)]
 mod mesh_tests;
+
+#[cfg(test)]
+mod extended_composite_tests;
 
 #[cfg(test)]
 mod oriented_joint_mesh_tests;

@@ -248,10 +248,11 @@ impl Scene3dPhysics {
                 .capsule_statics
                 .iter()
                 .any(|fixed| fixed.axis != [0.0, 1.0, 0.0])
+            || !self.static_composites.is_empty()
             || self
                 .groups
                 .iter()
-                .any(|group| group.has_orientation(&self.bodies))
+                .any(|group| group.is_extended() || group.has_orientation(&self.bodies))
             || self.bodies[..self.single_boxes()].iter().any(|entry| {
                 entry.body.orientation != QUAT_IDENTITY || entry.body.angular_velocity != [0.0; 3]
             })

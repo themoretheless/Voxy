@@ -240,6 +240,71 @@ impl std::fmt::Debug for Panels {
 }
 
 impl Panels {
+    pub(crate) const PLAY_CONTROL_BUTTON_Y: f32 = 350.;
+    pub(crate) const PLAY_CONTROL_BUTTON_HEIGHT: f32 = 26.;
+    pub(crate) const PLAY_CONTROL_STATUS_BASELINE_Y: f32 = 396.;
+    pub(crate) const PLAY_CONTROL_SELECTED_NAME_Y: f32 = 417.;
+    pub(crate) const PLAY_CONTROL_SELECTED_AXIS_Y: f32 = 438.;
+    pub(crate) const PLAY_CONTROL_SELECTED_AXIS_STEP: f32 = 20.;
+
+    /// Conservative vertical text boxes for Play controls (baseline-relative)
+    /// so layout tests can assert the navigation profiler section never overlaps.
+    #[cfg(test)]
+    pub(crate) fn play_control_rects(
+        size: Vec2,
+        rx: f32,
+        right: f32,
+        has_selection: bool,
+    ) -> Vec<[f32; 4]> {
+        if right < 134. || size.y < 384. {
+            return Vec::new();
+        }
+        let width = (right - 10.) * 0.5;
+        let mut rects = vec![
+            [
+                rx + 5.,
+                Self::PLAY_CONTROL_BUTTON_Y,
+                width,
+                Self::PLAY_CONTROL_BUTTON_HEIGHT,
+            ],
+            [
+                rx + 5. + width,
+                Self::PLAY_CONTROL_BUTTON_Y,
+                width,
+                Self::PLAY_CONTROL_BUTTON_HEIGHT,
+            ],
+        ];
+        let text_asc = crate::profiler_panel::PANEL_TEXT_ASCENT;
+        let text_height = crate::profiler_panel::PANEL_TEXT_HEIGHT;
+        if size.y >= 405. {
+            rects.push([
+                rx + 9.,
+                Self::PLAY_CONTROL_STATUS_BASELINE_Y - text_asc,
+                right - 16.,
+                text_height,
+            ]);
+        }
+        if size.y >= 492. && has_selection {
+            rects.push([
+                rx + 9.,
+                Self::PLAY_CONTROL_SELECTED_NAME_Y - text_asc,
+                right - 16.,
+                text_height,
+            ]);
+            for index in 0..3 {
+                rects.push([
+                    rx + 9.,
+                    Self::PLAY_CONTROL_SELECTED_AXIS_Y
+                        + Self::PLAY_CONTROL_SELECTED_AXIS_STEP * index as f32
+                        - text_asc,
+                    right - 16.,
+                    text_height,
+                ]);
+            }
+        }
+        rects
+    }
+
     fn play_controls(
         &mut self,
         batch: &mut SpriteBatch,
@@ -262,7 +327,12 @@ impl Panels {
             (rx + 5., Action::PausePlay, label, true),
             (rx + 5. + width, Action::StepPlay, "Step", paused),
         ] {
-            let rect = [x, 350., width, 26.];
+            let rect = [
+                x,
+                Self::PLAY_CONTROL_BUTTON_Y,
+                width,
+                Self::PLAY_CONTROL_BUTTON_HEIGHT,
+            ];
             self.toolbar_button(batch, size, rect, text, action, enabled)?;
             if enabled {
                 self.regions.push((rect, action));
@@ -273,7 +343,7 @@ impl Panels {
             self.text(
                 batch,
                 &format!("{status}   Tick {tick}"),
-                Vec2::new(rx + 9., 396.),
+                Vec2::new(rx + 9., Self::PLAY_CONTROL_STATUS_BASELINE_Y),
                 right - 16.,
                 size,
             )?;
@@ -284,7 +354,7 @@ impl Panels {
             self.label(
                 batch,
                 name,
-                Vec2::new(rx + 9., 417.),
+                Vec2::new(rx + 9., Self::PLAY_CONTROL_SELECTED_NAME_Y),
                 right - 16.,
                 size,
                 chrome::MINT,
@@ -293,7 +363,11 @@ impl Panels {
                 self.text(
                     batch,
                     &format!("Local {axis}   {value:.5}"),
-                    Vec2::new(rx + 9., 438. + 20. * index as f32),
+                    Vec2::new(
+                        rx + 9.,
+                        Self::PLAY_CONTROL_SELECTED_AXIS_Y
+                            + Self::PLAY_CONTROL_SELECTED_AXIS_STEP * index as f32,
+                    ),
                     right - 16.,
                     size,
                 )?;

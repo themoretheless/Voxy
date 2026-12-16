@@ -245,6 +245,7 @@ fn box_angular_commands_reject_invalid_inputs_static_and_translation_only_shapes
                 parts: vec![crate::CompositePart3D {
                     center: [0.0; 3],
                     size: [1.0; 3],
+                    ..Default::default()
                 }],
                 mass: 1.0,
                 restitution: 0.0,
@@ -713,9 +714,10 @@ fn checkpoint_v4_tamper_and_legacy_restore_rules() {
             "invalid {family}.{key}"
         );
     }
-    // Unsupported versions are rejected (v10; v8/v9 add oriented joint layouts).
+    // Unsupported versions are rejected (v11; v8/v9 add oriented joint layouts
+    // and v10 adds extended composite parts).
     let mut future = wire.clone();
-    future["version"] = 10.into();
+    future["version"] = 11.into();
     assert!(
         restored
             .restore(&serde_json::from_value(future).unwrap(), resolve)
@@ -909,6 +911,7 @@ fn oriented_scene_modes_keep_legacy_mixed_scenes_conservative() {
                 parts: vec![crate::CompositePart3D {
                     center: [0.0; 3],
                     size: [1.0; 3],
+                    ..Default::default()
                 }],
                 mass: 1.0,
                 restitution: 0.0,
@@ -1053,6 +1056,7 @@ fn oriented_scene_modes_keep_legacy_mixed_scenes_conservative() {
                 parts: vec![crate::CompositePart3D {
                     center: [0.0; 3],
                     size: [1.0; 3],
+                    ..Default::default()
                 }],
                 mass: 1.0,
                 restitution: 0.0,
@@ -1290,6 +1294,7 @@ fn static_composite_floor_supports_an_oriented_box_and_sphere() {
                 parts: vec![crate::CompositePart3D {
                     center: [0.0, -0.5, 0.0],
                     size: [20.0, 1.0, 20.0],
+                    ..Default::default()
                 }],
             },
         )

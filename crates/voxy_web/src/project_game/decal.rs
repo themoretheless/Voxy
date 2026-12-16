@@ -103,8 +103,10 @@ pub(super) fn build_meshes(
 }
 
 /// Immutable per-scene decal texture table. The packaged project is immutable,
-/// so missing/undecodable textures simply stay absent and draw with the white
-/// fallback; a new scene or rebuilt graphics object resolves them again.
+/// so missing/undecodable/over-limit textures simply stay absent and draw with
+/// the white fallback; a new scene or rebuilt graphics object resolves them
+/// again and releases the previous table. Count and uploaded RGBA8 mip-chain
+/// byte budgets match the editor/native budgets.
 #[derive(Debug)]
 pub(super) struct DecalGraphics {
     textures: BTreeMap<String, Rc<SceneTexture>>,
@@ -136,12 +138,12 @@ impl DecalGraphics {
             let Ok(image) = ImageAsset::decode(&raw, decal_image_limits()) else {
                 continue;
             };
-            decoded_bytes = decoded_bytes
-                .checked_add(image.rgba().len() as u64)
-                .ok_or_else(|| error("decal texture byte budget exceeded"))?;
-            if decoded_bytes > MAX_DECAL_TEXTURE_PIXEL_BYTES {
-                return Err(error("decal texture byte budget exceeded"));
-            }
+            decoded_bytes = decal_cpu::charge_decal_bytes(
+                decoded_bytes,
+                decal_cpu::decal_mip_chain_bytes(image.width(), image.height()),
+                MAX_DECAL_TEXTURE_PIXEL_BYTES,
+            )
+            .map_err(error)?;
             let texture = renderer
                 .upload_image_mips(device, queue, &image.mip_chain(), decal_texture_sampling())
                 .map_err(error)?;

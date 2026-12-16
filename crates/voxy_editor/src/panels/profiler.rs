@@ -258,6 +258,44 @@ impl Panels {
         } else {
             407.
         };
+        if playing && let Some(navigation) = &snap.navigation {
+            let rows = navigation.summary_rows();
+            if let Some(layout) = crate::profiler_panel::profiler_navigation_layout(
+                next,
+                table.x,
+                table.width,
+                size,
+                rows.len(),
+            ) {
+                let state_ink =
+                    if navigation.last_error.is_some() || navigation.rejected_refreshes > 0 {
+                        WARN
+                    } else {
+                        match navigation.last_state {
+                            Some(voxy_gameplay::NavigationRefreshState::Rebuilt) => chrome::MINT,
+                            Some(voxy_gameplay::NavigationRefreshState::Unchanged) => LABEL,
+                            None => chrome::MUTED,
+                        }
+                    };
+                for ((key, value), baseline) in rows.iter().zip(&layout.baselines) {
+                    let ink = match *key {
+                        "Navigation" => state_ink,
+                        "Refresh" if navigation.rejected_refreshes > 0 => WARN,
+                        "Error" => HOT,
+                        "Removed" | "Unreach"
+                            if navigation.removed_routes > 0
+                                || navigation.unreachable_routes > 0 =>
+                        {
+                            WARN
+                        }
+                        _ => LABEL,
+                    };
+                    table.row(*baseline, key, value, ink)?;
+                }
+                table.rule(layout.rule_y)?;
+                next = layout.next_y;
+            }
+        }
         if size.y >= next + 220. {
             table.graph(next, &snap.presentation)?;
             next += 148.;

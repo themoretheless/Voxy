@@ -1275,6 +1275,220 @@ mod tests {
                 fast_diff_pixels > total / 100,
                 "fast LOD should visibly differ from full detail: {fast_diff_pixels} pixels"
             );
+            // Scaled HDR scene target + bodycam post upscale: full vs 0.5 render scale.
+            let full_post = crate::BodycamPostProcess::new(
+                &device,
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                width,
+                height,
+            );
+            let half_post = crate::BodycamPostProcess::new_with_scale(
+                &device,
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                width,
+                height,
+                0.5,
+            );
+            let three_quarter_post = crate::BodycamPostProcess::new_with_scale(
+                &device,
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                width,
+                height,
+                0.75,
+            );
+            let render_with_post = |post: &crate::BodycamPostProcess| -> Vec<u8> {
+                let (render_w, render_h) = post.render_size();
+                // Production parity: bodycam builds the camera uniform at the scaled render
+                // size (viewport + view-proj), not the full-res uniform; assert and bind it.
+                let scaled_uniform = photoreal_camera_uniform(
+                    render_w,
+                    render_h,
+                    camera,
+                    &rig,
+                    Vec3::new(16.0, 20.0, 30.0),
+                    Vec3::new(0.0, -20.0, -14.0).normalize(),
+                    0.65,
+                );
+                assert!(
+                    scaled_uniform.viewport[..2] == [render_w as f32, render_h as f32]
+                        && scaled_uniform.view_proj
+                            == perspective_camera_view_projection(render_w, render_h, camera)
+                                .to_cols_array_2d(),
+                    "scaled camera uniform must match the scaled HDR target"
+                );
+                let scaled_camera_buffer =
+                    device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                        label: Some("bodycam scale camera"),
+                        contents: bytemuck::bytes_of(&scaled_uniform),
+                        usage: wgpu::BufferUsages::UNIFORM,
+                    });
+                let camera_bind = create_camera_bind_group(
+                    &device,
+                    &photoreal_camera_layout,
+                    &scaled_camera_buffer,
+                    &chunk_meta,
+                    &light_data,
+                );
+                let vp = perspective_camera_view_projection(render_w, render_h, camera);
+                let out = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("bodycam scale post output"),
+                    size: wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                });
+                let out_view = out.create_view(&Default::default());
+                let out_row = width * 4;
+                let staging = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("bodycam scale readback"),
+                    size: u64::from(out_row) * u64::from(height),
+                    usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+                    mapped_at_creation: false,
+                });
+                let mut encoder = device.create_command_encoder(&Default::default());
+                {
+                    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                        label: Some("bodycam scale HDR pass"),
+                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                            view: post.hdr_view(),
+                            depth_slice: None,
+                            resolve_target: None,
+                            ops: wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                                store: wgpu::StoreOp::Store,
+                            },
+                        })],
+                        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                            view: post.depth_view(),
+                            depth_ops: Some(wgpu::Operations {
+                                load: wgpu::LoadOp::Clear(0.0),
+                                store: wgpu::StoreOp::Store,
+                            }),
+                            stencil_ops: None,
+                        }),
+                        timestamp_writes: None,
+                        occlusion_query_set: None,
+                        multiview_mask: None,
+                    });
+                    pipelines::encode_far_layers(
+                        &mut pass,
+                        &far_pipeline,
+                        &camera_bind,
+                        &material_bind,
+                        &far_quads,
+                        &prepared.draws,
+                        vp,
+                        camera.eye,
+                        false,
+                    );
+                    pass.set_pipeline(&photoreal_pipeline.opaque);
+                    pass.set_bind_group(0, &camera_bind, &[]);
+                    pass.set_bind_group(1, &material_bind, &[]);
+                    pass.set_vertex_buffer(0, near_quads.slice(..));
+                    pass.draw(0..6, 0..1);
+                }
+                post.encode(&mut encoder, &out_view);
+                encoder.copy_texture_to_buffer(
+                    out.as_image_copy(),
+                    wgpu::TexelCopyBufferInfo {
+                        buffer: &staging,
+                        layout: wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(out_row),
+                            rows_per_image: Some(height),
+                        },
+                    },
+                    wgpu::Extent3d {
+                        width,
+                        height,
+                        depth_or_array_layers: 1,
+                    },
+                );
+                let submission = queue.submit([encoder.finish()]);
+                let (tx, rx) = std::sync::mpsc::channel();
+                staging
+                    .slice(..)
+                    .map_async(wgpu::MapMode::Read, move |result| tx.send(result).unwrap());
+                device
+                    .poll(wgpu::PollType::Wait {
+                        submission_index: Some(submission),
+                        timeout: None,
+                    })
+                    .unwrap();
+                rx.recv().unwrap().unwrap();
+                let mapped = staging.slice(..).get_mapped_range().unwrap();
+                let pixels = mapped.to_vec();
+                drop(mapped);
+                staging.unmap();
+                pixels
+            };
+            let full_img = render_with_post(&full_post);
+            let compare_scale = |post: &crate::BodycamPostProcess| -> (usize, usize, f64, f64) {
+                let img = render_with_post(post);
+                let mut scale_diff = 0usize;
+                let mut lit = 0usize;
+                let mut abs_sum = 0.0_f64;
+                let mut sq_sum = 0.0_f64;
+                for y in 0..height as usize {
+                    for x in 0..width as usize {
+                        let offset = (y * width as usize + x) * 4;
+                        let full_p = &full_img[offset..offset + 3];
+                        let scaled_p = &img[offset..offset + 3];
+                        let scaled_luma = (f64::from(scaled_p[0])
+                            + f64::from(scaled_p[1])
+                            + f64::from(scaled_p[2]))
+                            / 3.0;
+                        if scaled_luma > 4.0 {
+                            lit += 1;
+                        }
+                        let mut pixel_delta = 0.0_f64;
+                        for channel in 0..3 {
+                            let delta =
+                                (f64::from(full_p[channel]) - f64::from(scaled_p[channel])).abs();
+                            pixel_delta += delta;
+                            abs_sum += delta;
+                            sq_sum += delta * delta;
+                        }
+                        if pixel_delta > 9.0 {
+                            scale_diff += 1;
+                        }
+                    }
+                }
+                let channels = (width as usize * height as usize * 3) as f64;
+                let mean_abs = abs_sum / channels;
+                let mse = sq_sum / channels;
+                let psnr = if mse > 0.0 {
+                    10.0 * (255.0_f64 * 255.0_f64 / mse).log10()
+                } else {
+                    99.0
+                };
+                (scale_diff, lit, mean_abs, psnr)
+            };
+            for (label, post, scale) in [
+                ("0.5", &half_post, 0.5_f32),
+                ("0.75", &three_quarter_post, 0.75_f32),
+            ] {
+                let (scale_diff, lit, mean_abs, psnr) = compare_scale(post);
+                println!(
+                    "bodycam render scale 1.0 vs {label} {width}x{height}: lit={lit} diff_pixels={scale_diff} mean_abs_delta={mean_abs:.3} psnr_db={psnr:.2}"
+                );
+                assert!(lit > total / 20, "scaled bodycam output lit={lit}");
+                assert!(
+                    scale_diff > total / 200,
+                    "scaled output must differ from full ({scale}): {scale_diff} pixels"
+                );
+                assert!(
+                    mean_abs > 0.02 && mean_abs < 40.0 && psnr > 18.0,
+                    "scaled bodycam upscale ({scale}) should stay close: mean_abs={mean_abs:.3} psnr={psnr:.2}"
+                );
+            }
         }
         let validation_error = pollster::block_on(scope.pop());
         assert!(validation_error.is_none(), "{validation_error:?}");

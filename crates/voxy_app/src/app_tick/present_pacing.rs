@@ -29,28 +29,94 @@ pub(crate) struct WindowModes {
     pub clean_cam: bool,
     pub camcorder: bool,
     pub far_photoreal_fast: bool,
+    pub photoreal_scale: f32,
+    pub bodycam_quality: &'static str,
+}
+
+/// Resolves `--bodycam-quality` presets and `--photoreal-scale` overrides.
+///
+/// Presets: `full` = 1.0/full far detail (default), `high` = 0.85/full far detail,
+/// `balanced` = 0.75 + far-detail LOD, `performance` = 0.5 + far-detail LOD. An explicit
+/// `--photoreal-scale` overrides the preset scale; `--far-photoreal-fast` forces far LOD.
+pub(crate) fn resolve_photoreal(
+    quality: Option<&str>,
+    scale_override: Option<f32>,
+    explicit_fast: bool,
+) -> Result<(f32, &'static str, bool), String> {
+    let (preset_scale, preset_fast, preset_label) = match quality {
+        None | Some("full") => (1.0, false, "full"),
+        Some("high") => (0.85, false, "high"),
+        Some("balanced") => (0.75, true, "balanced"),
+        Some("performance") => (0.5, true, "performance"),
+        Some(other) => {
+            return Err(format!(
+                "--bodycam-quality expects full|high|balanced|performance, got {other:?}"
+            ));
+        }
+    };
+    let scale = scale_override.unwrap_or(preset_scale);
+    if !scale.is_finite() || !(0.25..=1.0).contains(&scale) {
+        return Err("--photoreal-scale must be finite and within 0.25..=1.0".into());
+    }
+    let label = if quality.is_some() {
+        preset_label
+    } else if scale_override.is_some() && (scale - 1.0).abs() > 1e-6 {
+        "custom"
+    } else {
+        "full"
+    };
+    Ok((scale, label, explicit_fast || preset_fast))
 }
 
 /// Parses the presentation-mode flags before the window is created.
-pub(crate) fn parse_window_modes() -> WindowModes {
-    let camcorder = std::env::args()
-        .any(|arg| matches!(arg.as_str(), "--camcorder" | "--videocam" | "--video"))
+pub(crate) fn parse_window_modes() -> Result<WindowModes, String> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let has = |names: &[&str]| args.iter().any(|arg| names.contains(&arg.as_str()));
+    let value = |flag: &str| -> Result<Option<String>, String> {
+        let mut matches = args
+            .iter()
+            .enumerate()
+            .filter(|(_, arg)| arg.as_str() == flag);
+        let Some((index, _)) = matches.next() else {
+            return Ok(None);
+        };
+        if matches.next().is_some() {
+            return Err(format!("{flag} must be specified once"));
+        }
+        let Some(text) = args.get(index + 1) else {
+            return Err(format!("{flag} expects a value"));
+        };
+        Ok(Some(text.clone()))
+    };
+    let camcorder = has(&["--camcorder", "--videocam", "--video"])
         || std::env::var("VOXY_CAMCORDER").is_ok_and(|value| value == "1");
     let clean_cam = !camcorder
         && (crate::animals::check_requested()
-            || std::env::args().any(|arg| matches!(arg.as_str(), "--cam" | "--clean-cam"))
+            || has(&["--cam", "--clean-cam"])
             || std::env::var("VOXY_CAM").is_ok_and(|value| value == "1"));
     let bodycam = camcorder
         || clean_cam
-        || std::env::args().any(|arg| matches!(arg.as_str(), "--bodycam" | "--photoreal"))
+        || has(&["--bodycam", "--photoreal"])
         || std::env::var("VOXY_BODYCAM").is_ok_and(|value| value == "1");
-    let far_photoreal_fast = std::env::args().any(|arg| arg == "--far-photoreal-fast");
-    WindowModes {
+    let quality_arg = value("--bodycam-quality")?;
+    let scale_arg = match value("--photoreal-scale")? {
+        Some(text) => Some(
+            text.parse::<f32>()
+                .map_err(|_| format!("--photoreal-scale expects a number, got {text:?}"))?,
+        ),
+        None => None,
+    };
+    let explicit_fast = has(&["--far-photoreal-fast"]);
+    let (photoreal_scale, bodycam_quality, far_photoreal_fast) =
+        resolve_photoreal(quality_arg.as_deref(), scale_arg, explicit_fast)?;
+    Ok(WindowModes {
         bodycam,
         clean_cam,
         camcorder,
         far_photoreal_fast,
-    }
+        photoreal_scale,
+        bodycam_quality,
+    })
 }
 
 /// Default window attributes for the stress/profile window (hidden until the scene is
@@ -244,5 +310,213 @@ impl VoxyApp {
         if let Some(window) = &self.window {
             window.request_redraw();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn photoreal_quality_presets_and_overrides_resolve() {
+        assert_eq!(
+            resolve_photoreal(None, None, false).unwrap(),
+            (1.0, "full", false)
+        );
+        assert_eq!(
+            resolve_photoreal(Some("full"), None, false).unwrap(),
+            (1.0, "full", false)
+        );
+        assert_eq!(
+            resolve_photoreal(Some("high"), None, false).unwrap(),
+            (0.85, "high", false)
+        );
+        assert_eq!(
+            resolve_photoreal(Some("balanced"), None, false).unwrap(),
+            (0.75, "balanced", true)
+        );
+        assert_eq!(
+            resolve_photoreal(Some("performance"), None, false).unwrap(),
+            (0.5, "performance", true)
+        );
+        // Explicit scale overrides the preset scale but keeps the quality label/fast flag.
+        assert_eq!(
+            resolve_photoreal(Some("balanced"), Some(0.9), false).unwrap(),
+            (0.9, "balanced", true)
+        );
+        assert_eq!(
+            resolve_photoreal(None, Some(0.75), false).unwrap(),
+            (0.75, "custom", false)
+        );
+        assert_eq!(
+            resolve_photoreal(None, Some(0.75), true).unwrap(),
+            (0.75, "custom", true)
+        );
+        // Explicit --far-photoreal-fast forces the LOD even at full scale.
+        assert_eq!(
+            resolve_photoreal(None, None, true).unwrap(),
+            (1.0, "full", true)
+        );
+    }
+
+    #[test]
+    fn photoreal_quality_rejects_invalid_values() {
+        for (quality, scale) in [
+            (Some("ultra"), None),
+            (Some(""), None),
+            (None, Some(0.2)),
+            (None, Some(1.1)),
+            (Some("high"), Some(0.0)),
+        ] {
+            assert!(
+                resolve_photoreal(quality, scale, false).is_err(),
+                "quality={quality:?} scale={scale:?}"
+            );
+        }
+        assert!(resolve_photoreal(None, Some(f32::NAN), false).is_err());
+    }
+}
+/// `VoxyApp::default()` must keep the full-quality photoreal defaults (1.0 scale, `full`
+/// quality); a derived `Default` would leave `photoreal_scale = 0.0` and an empty quality
+/// label, making default/resumed apps clamp to the minimum 0.25 scale.
+impl Default for VoxyApp {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "VoxyApp has 116 fields; listing each explicitly keeps the full-quality photoreal defaults"
+    )]
+    fn default() -> Self {
+        Self {
+            profile: Default::default(),
+            profile_tick: Default::default(),
+            profile_completed_ticks: Default::default(),
+            shadow_audit: Default::default(),
+            shadow_audit_samples: Default::default(),
+            shadow_audit_last_tick: Default::default(),
+            profile_partial_publications: Default::default(),
+            profile_full_publications: Default::default(),
+            profile_terrain_transitions: Default::default(),
+            profile_water: Default::default(),
+            profile_animation: Default::default(),
+            profile_pose: Default::default(),
+            graphics: Default::default(),
+            terrain_radius: Default::default(),
+            terrain_layers: Default::default(),
+            far_lod: Default::default(),
+            far_lod_metrics: Default::default(),
+            far_lod_chunks: Default::default(),
+            far_lod_quads: Default::default(),
+            far_lod_cache: Default::default(),
+            far_lod_fingerprint: Default::default(),
+            far_lod_dirty: Default::default(),
+            far_refresh_sync: Default::default(),
+            far_refresh_started: Default::default(),
+            far_refresh_completed: Default::default(),
+            far_refresh_uploads: Default::default(),
+            far_refresh_stale: Default::default(),
+            far_refresh_cancelled: Default::default(),
+            far_refresh_coalesced: Default::default(),
+            far_edit_commits: Default::default(),
+            far_lod_source: Default::default(),
+            terrain_source: Default::default(),
+            pending_terrain: Default::default(),
+            pending_far_refresh: Default::default(),
+            terrain_center: Default::default(),
+            terrain_archive: Default::default(),
+            archived_terrain: Default::default(),
+            motion_compute: Default::default(),
+            cuda_projectiles: Default::default(),
+            cuda_character_motion: Default::default(),
+            cuda_collisions: Default::default(),
+            cuda_collision_ticks: Default::default(),
+            cuda_vehicle_motion: Default::default(),
+            startup_failure: Default::default(),
+            window: Default::default(),
+            renderer: Default::default(),
+            presented_once: Default::default(),
+            presented_frames: Default::default(),
+            last_startup_outcome: Default::default(),
+            surface_retry_at: Default::default(),
+            actor: Default::default(),
+            pending_actor_pose: Default::default(),
+            actor_palette_scratch: Default::default(),
+            last_update: Default::default(),
+            accumulator: Default::default(),
+            input: Default::default(),
+            camera: Default::default(),
+            actor_position: Default::default(),
+            actor_yaw: Default::default(),
+            character: Default::default(),
+            world: Default::default(),
+            native_plants: Default::default(),
+            vegetation_check_frames: Default::default(),
+            cursor_captured: Default::default(),
+            projectiles: Default::default(),
+            resident_positions: Default::default(),
+            derived_chunks: Default::default(),
+            dirty_chunks: Default::default(),
+            camera_anchor: Default::default(),
+            derivation_epoch: Default::default(),
+            rebuild_pool: Default::default(),
+            rebuild_pending: Default::default(),
+            cuda_water: Default::default(),
+            cuda_water_ticks: Default::default(),
+            gpu_water: Default::default(),
+            gpu_water_ticks: Default::default(),
+            gpu_collisions: Default::default(),
+            pending_character: Default::default(),
+            pending_character_intent: Default::default(),
+            pending_character_started: Default::default(),
+            gpu_character_ticks: Default::default(),
+            pending_vehicle: Default::default(),
+            pending_vehicle_started: Default::default(),
+            gpu_vehicle_ticks: Default::default(),
+            pending_water: Default::default(),
+            water_states: Default::default(),
+            water_active: Default::default(),
+            water_tick_divider: Default::default(),
+            driving: Default::default(),
+            vehicle: Default::default(),
+            race_track: Default::default(),
+            race_progress: Default::default(),
+            autopilot_tick: Default::default(),
+            autopilot_water_bed: Default::default(),
+            autopilot_start: Default::default(),
+            autopilot_initial_yaw: Default::default(),
+            explosion_commits: Default::default(),
+            water_commits: Default::default(),
+            peak_vehicle_speed: Default::default(),
+            animation_frames: Default::default(),
+            autopilot_result: Default::default(),
+            animal_check: Default::default(),
+            animal_check_tick: Default::default(),
+            animal_check_captures: Default::default(),
+            companions: Default::default(),
+            pet: Default::default(),
+            pet_ui_elapsed: Default::default(),
+            load_time_seconds: Default::default(),
+            bodycam_mode: Default::default(),
+            far_photoreal_fast: Default::default(),
+            photoreal_scale: 1.0,
+            bodycam_quality: "full",
+            far_refresh_prepacked: Default::default(),
+            clean_cam_mode: Default::default(),
+            camcorder_mode: Default::default(),
+            was_grounded: Default::default(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod voxy_app_default_tests {
+    use super::*;
+
+    #[test]
+    fn default_preserves_full_quality_photoreal_settings() {
+        let app = VoxyApp::default();
+        assert_eq!(app.photoreal_scale, 1.0);
+        assert_eq!(app.bodycam_quality, "full");
+        assert!(!app.far_photoreal_fast);
+        assert!(!app.bodycam_mode);
+        assert_eq!(app.far_refresh_prepacked, 0);
     }
 }

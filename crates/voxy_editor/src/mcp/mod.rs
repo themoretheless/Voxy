@@ -49,7 +49,7 @@ impl EngineMcpServer {
         let config = ServerConfig::new("voxy-engine", "0.1.0")
             .with_title("Voxy Engine & Editor MCP")
             .with_instructions(
-                "Unified Voxy Engine & Editor MCP (`2025-11-25`). Use semantic UI inspection and revision-checked actions to test layouts, text, hit targets and Play without images. Use world_create and world_inspect for a separate procedural terrain document with mesh, lighting, collision and persistence checks. Covers projects, asset manifests, scene graphs + undo/redo/save, all registered components, non-destructive prefab composition (create/add/override/clear/apply), HeadlessGame Play stepping/inputs/snapshots, .voxypkg package export, offscreen viewport renders (`capture: \"offscreen\"`), and live voxy_editor window status/capture/commands (`capture: \"live_window\"`).",
+                "Unified Voxy Engine & Editor MCP (`2025-11-25`). Use semantic UI inspection and revision-checked actions to test layouts, text, hit targets and Play without images. Use world_create and world_inspect for a separate procedural terrain document with mesh, lighting, collision and persistence checks. Covers projects, asset manifests, scene graphs + undo/redo/save, all registered components, non-destructive prefab composition (create/add/override/clear/apply), HeadlessGame Play stepping/inputs/snapshots, .voxypkg package export, offscreen viewport renders (`capture: \"offscreen\"`), and live voxy_editor window status/capture/commands (`capture: \"live_window\"`) including read-only Play navigation diagnostics (`editor_play_navigation`).",
             )
             .with_page_size(page_size.unwrap_or(DEFAULT_PAGE_SIZE));
         Ok(Self {
@@ -245,6 +245,7 @@ impl McpHandler for EngineMcpServer {
                 }
                 "viewport_render_offscreen"
                 | "editor_window_status"
+                | "editor_play_navigation"
                 | "editor_window_capture"
                 | "editor_window_command" => render::dispatch(&mut guard, ctx, name, arguments)?,
                 _ => return Err(format!("unknown tool: {name}")),

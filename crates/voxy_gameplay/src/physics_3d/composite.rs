@@ -1,7 +1,12 @@
 //! Oriented rigid-composite scene integration.
 //!
-//! A dynamic [`RigidComposite3D`] is a rigid assembly of local boxes sharing
-//! one root transform. In oriented-capable scenes (a mesh-free scene, a
+//! A dynamic [`RigidComposite3D`] is a rigid assembly of local box and capsule
+//! parts sharing one root transform; each part may also carry its own local
+//! rotation in the root frame. Parts that are all identity boxes keep the
+//! historical part-box layout; any capsule part or non-identity part rotation
+//! uses the extended layout (one core composite body with the parts'
+//! local offsets/orientations, plus core static compounds for extended static
+//! composite colliders). In oriented-capable scenes (a mesh-free scene, a
 //! representable triangle mesh with or without joints, or joint scenes in
 //! oriented joint mode) it is integrated by
 //! [`physics::oriented_composite_3d::step_oriented_composites_3d_ccd`] (no mesh,
@@ -16,17 +21,23 @@
 //! the assembly; the root translation is the body-frame origin, while dynamics
 //! track the centre of mass.
 //!
-//! Internally each composite's parts are stored as oriented part boxes (so the
-//! existing query paths see exact part OBBs) that mirror the composite body
+//! Internally a legacy composite's parts are stored as oriented part boxes (so
+//! the existing query paths see exact part OBBs) that mirror the composite body
 //! state: every part shares the body orientation, angular velocity, centre-of-
 //! mass velocity and sleeping flag, and its centre is
-//! `root + R * local_offset`. Oriented joint scenes (mesh-free or joint+mesh)
-//! are integrated by the joint-capable solver in `physics::oriented_joints_3d`
-//! instead. Legacy mixed scenes (identity/rest joint scenes with
-//! legacy-compatible joints, or a triangle mesh that cannot form a valid
-//! bounded mesh) keep identity composites on the historical compound path;
-//! rotated dynamic composites are rejected there because that solver cannot
-//! rotate a compound.
+//! `root + R * local_offset`. An extended composite instead keeps its
+//! authoritative root orientation, velocity, angular velocity and sleeping flag
+//! on the group and its core parts on the oriented composite body; queries walk
+//! the world parts (box or capsule) directly. Static composite colliders are
+//! expanded into oriented static part boxes for identity box parts, or kept as
+//! core static oriented composite compounds for capsule/rotated parts. Oriented
+//! joint scenes (mesh-free or joint+mesh) are integrated by the joint-capable
+//! solver in `physics::oriented_joints_3d` instead. Legacy mixed scenes
+//! (identity/rest joint scenes with legacy-compatible joints, or a triangle
+//! mesh that cannot form a valid bounded mesh) keep identity composites on the
+//! historical compound path; rotated dynamic composites and capsule/rotated
+//! parts are rejected there because that solver cannot rotate a compound or
+//! represent those parts.
 use super::*;
 use physics::oriented_3d::quat_rotate;
 use physics::oriented_composite_3d::{
@@ -35,7 +46,27 @@ use physics::oriented_composite_3d::{
 };
 
 impl CompositeGroup {
-    /// World offsets of the parts for a body orientation.
+    /// True when this composite uses the extended part model (capsule parts
+    /// or non-identity local part rotations); its dynamic state lives on the
+    /// group and its parts are core `CompositePart`s instead of part boxes in
+    /// `bodies`.
+    pub(super) fn is_extended(&self) -> bool {
+        !self.extended_parts.is_empty()
+    }
+
+    /// World shapes of the parts of an extended composite at the current
+    /// group state; empty for legacy box groups (queries use their part boxes).
+    pub(super) fn extended_world_parts(&self) -> Vec<CompositeWorldShape> {
+        if !self.is_extended() {
+            return Vec::new();
+        }
+        self.extended_parts
+            .iter()
+            .map(|part| part.world_shape(self.root, self.orientation))
+            .collect()
+    }
+
+    /// World offsets of the parts for a body orientation (legacy box groups).
     fn rotated_offsets(&self, orientation: [f64; 4]) -> Vec<[f64; 3]> {
         self.offsets
             .iter()
@@ -50,8 +81,12 @@ impl CompositeGroup {
     }
 
     /// True when any part carries non-identity orientation or nonzero angular
-    /// velocity (a rotated or spinning composite).
+    /// velocity (a rotated or spinning composite), or the composite is an
+    /// extended (capsule / locally rotated) assembly.
     pub(super) fn has_orientation(&self, bodies: &[SceneBody3]) -> bool {
+        if self.is_extended() {
+            return self.orientation != QUAT_IDENTITY || self.angular_velocity != [0.0; 3];
+        }
         self.body_indices.iter().any(|&index| {
             let body = bodies[index].body;
             body.orientation != QUAT_IDENTITY || body.angular_velocity != [0.0; 3]
@@ -66,6 +101,21 @@ impl CompositeGroup {
         &self,
         bodies: &[SceneBody3],
     ) -> Result<OrientedCompositeBody3D, GameplayError> {
+        if self.is_extended() {
+            let mut body = OrientedCompositeBody3D::from_parts(
+                self.extended_parts.clone(),
+                self.root,
+                self.orientation,
+            )
+            .map_err(|error| error.to_string())?;
+            body.velocity = self.velocity;
+            body.angular_velocity = self.angular_velocity;
+            body.sleeping = self.sleeping;
+            if !body.valid() {
+                return Err("invalid 3D rigid composite state".into());
+            }
+            return Ok(body);
+        }
         let mut parts = Vec::with_capacity(self.body_indices.len());
         for (&index, &offset) in self.body_indices.iter().zip(&self.offsets) {
             let part = bodies[index].body;
@@ -124,6 +174,9 @@ impl CompositeGroup {
     /// historical unrotated projection `part.center - offset` for identity
     /// composites.
     pub(super) fn state(&self, at: impl Fn(usize) -> ObbBody3D) -> ([f64; 3], [f64; 3], bool) {
+        if self.is_extended() {
+            return (self.root, self.velocity, self.sleeping);
+        }
         let mut center = [0.0; 3];
         let mut velocity = [0.0; 3];
         let mut sleeping = true;
@@ -146,6 +199,9 @@ impl CompositeGroup {
 
     /// Oriented-agnostic aggregate used by the legacy solver's box view.
     pub(super) fn legacy_state(&self, at: impl Fn(usize) -> Body3D) -> ([f64; 3], [f64; 3], bool) {
+        if self.is_extended() {
+            return (self.root, self.velocity, self.sleeping);
+        }
         let mut center = [0.0; 3];
         let mut velocity = [0.0; 3];
         let mut sleeping = true;
@@ -176,6 +232,11 @@ impl CompositeGroup {
         bodies: &[ObbBody3D],
         version: u32,
     ) -> Result<(), GameplayError> {
+        if self.is_extended() {
+            // Extended composite state is validated against its checkpoint
+            // records and composite root in checkpoint.rs.
+            return Ok(());
+        }
         let first = bodies[self.body_indices[0]];
         let (origin, _, _) = self.state(|index| bodies[index]);
         let oriented = version >= 6;
@@ -241,6 +302,16 @@ impl Scene3dPhysics {
         body: &OrientedCompositeBody3D,
         rewrite_centers: bool,
     ) {
+        if self.groups[index].is_extended() {
+            let _ = rewrite_centers;
+            let group = &mut self.groups[index];
+            group.root = body.center;
+            group.orientation = body.orientation;
+            group.velocity = body.velocity;
+            group.angular_velocity = body.angular_velocity;
+            group.sleeping = body.sleeping;
+            return;
+        }
         let groups = &self.groups;
         let bodies = &mut self.bodies;
         groups[index].write_body(bodies, body, rewrite_centers);
@@ -250,7 +321,11 @@ impl Scene3dPhysics {
     /// composite in an oriented-capable scene.
     pub(super) fn composite_angular_state(&self, owner: NodeId) -> Option<([f64; 3], [f64; 4])> {
         let index = self.composite_index(owner)?;
-        let first = self.groups[index].first_part(&self.bodies);
+        let group = &self.groups[index];
+        if group.is_extended() {
+            return Some((group.angular_velocity, group.orientation));
+        }
+        let first = group.first_part(&self.bodies);
         Some((first.angular_velocity, first.orientation))
     }
 
@@ -350,10 +425,11 @@ impl Scene3dPhysics {
         if self
             .groups
             .iter()
-            .any(|group| group.has_orientation(&self.bodies))
+            .any(|group| group.is_extended() || group.has_orientation(&self.bodies))
+            || !self.static_composites.is_empty()
         {
             return Err(
-                "rotated 3D rigid composites require an oriented scene (a mesh-free scene or a representable triangle mesh)"
+                "capsule or rotated 3D rigid composites require an oriented scene (a mesh-free scene or a representable triangle mesh)"
                     .into(),
             );
         }
@@ -389,8 +465,13 @@ impl Scene3dPhysics {
                 return Err("invalid 3D capsule state".into());
             }
         }
+        let static_composite_bodies: Vec<StaticOrientedComposite3D> = self
+            .static_composites
+            .iter()
+            .map(|composite| composite.body.clone())
+            .collect();
         let statics = CompositeStatics3D {
-            composites: &[],
+            composites: &static_composite_bodies,
             obbs: &self.statics,
             capsules: &self.capsule_statics,
             spheres: &self.sphere_statics,
@@ -458,8 +539,13 @@ impl Scene3dPhysics {
             capsules: &mut capsules,
             spheres: &mut spheres,
         };
+        let static_composite_bodies: Vec<StaticOrientedComposite3D> = self
+            .static_composites
+            .iter()
+            .map(|composite| composite.body.clone())
+            .collect();
         let statics = CompositeStatics3D {
-            composites: &[],
+            composites: &static_composite_bodies,
             obbs: &self.statics,
             capsules: &self.capsule_statics,
             spheres: &self.sphere_statics,

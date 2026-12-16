@@ -88,6 +88,32 @@ Raw tool output (summary JSON, README, per-run `frames.csv` / `frames.json` /
   `final-binary-confirmation/` (far-edit: far-sync p99 51.52/max 58.92 ms vs far-async
   p99 11.65/max 12.87 ms; bodycam: GPU p50 7.10/p95 12.10/p99 13.54 ms, frame p95
   14.88/p99 18.99; fast: GPU p50 7.47/p95 11.86/p99 14.61, frame p95 14.88/p99 15.83).
+- **Round-24 baseline and binary:** round-24 baseline commit is **`217d43ea`** (round 23,
+  committed 14:10:05). Evidence binary is `/tmp/voxy_app_r24b` sha256
+  `3e3882cebaceab0e64fecfc2f770ac7ba159e14aac275d20f056edae39c286aa`, built 14:29:15 from
+  `217d43ea` + round-24 working-tree changes (scaled HDR scene target + scaled depth +
+  linear bodycam-post upscale; `--photoreal-scale`/`--bodycam-quality` presets; worker-side
+  far quad packing and fingerprint hashing) plus concurrent other-agent physics/gameplay
+  state. Post-evidence edits: task-151 (14:42–14:47: `far_lod.rs` test-only, `terrain_window.rs`
+  field order/tests, `bodycam.rs` removed a stale clippy `#[expect]`, no codegen); task-153
+  (`VoxyApp` custom `Default`, `PendingFarRefresh` field order, scaled-camera-uniform test
+  assertion, tooling/docs). No render/app runtime behavior changed after the evidence
+  build; a later `target/release` rebuild `6af32bc9…` (14:49:36) includes subsequent
+  physics/gameplay WIP. **Round-24 evidence state (corrected):** `bodycam-quality/` was
+  planned as 3 pairs × 4 arms (12 runs), but **only 3 runs are valid 160 Hz evidence**:
+  `pair01-bodycam`, `pair01-bodycam-75`, `pair01-bodycam-50` on the M27P6 `Monitor #10100`
+  at 160 Hz (1920x1080 at (160,-2130)). **9 runs are excluded**: `pair01-bodycam-balanced`
+  and all pair02/pair03 arms landed on the 120 Hz main/default `Monitor #41055`
+  (`pair01-bodycam-balanced` at 3840x2160; the rest at 1920x1080 (1096,438)). They are
+  moved to `rejected-120hz-fallback/` with per-run displays in `excluded-runs.json`, and
+  the original contaminated summary/README are kept there for audit; they are not
+  evidence for any 160 Hz or 8.33 ms claim. M27P6 was reachable only for the first three
+  runs; the exact offline instant is unknown, it was found offline by ~14:36 and is still
+  offline now, so no rerun was possible. The run-time tool did not yet reject fallback;
+  it now rejects requested-monitor mismatches (refresh/name) and mixed-display summaries,
+  and reports `far_refresh.prepacked`. No windowed runs were made after detecting the
+  fallback. Host load was ~9–11 during pair01 and there is one run per arm; this is not a
+  quiet-host repeat. Earlier round-23 commands remain below.
 - Round-23 commands:
   - `... --profile-scenario terrain --present-mode fifo|immediate --arms baseline,layered,far-lod --pairs 2 --warmup 5 --seconds 30`
   - `... --profile-scenario far-edit --present-mode fifo --arms far-async --pairs 2 --warmup 5 --seconds 20`
@@ -549,17 +575,102 @@ p99 8.59 ms, 0 >12.
   Reaching 8.33 ms would require reducing visible near/far pixel shader cost (near PBR,
   far PBR/clearcoat/reflection) and far-upload/foreground spikes, not more culling.
 
+## Round-24 bodycam render-scale/quality tiers and upload-stall removal
+
+**Implementation**
+- `BodycamPostProcess` owns a scaled HDR scene target and a matching scaled depth target
+  (`new_with_scale`, `set_render_scale`, `render_size`, `depth_view`); output resolution
+  and post uniforms stay 1920x1080 and the post linear sampler upscales the scaled HDR
+  scene. `Renderer::set_bodycam_render_scale`/`bodycam_render_size`; bodycam passes build
+  the camera uniform (viewport + view-projection) at the scaled render size and use the
+  scaled depth view (near/far, skinned, vegetation, overlays, instancer). `--photoreal-scale
+  <0.25..=1.0>` and `--bodycam-quality full|high|balanced|performance` (full=1.0, high=0.85,
+  balanced=0.75+far detail LOD, performance=0.5+far detail LOD; explicit scale overrides
+  preset; `--far-photoreal-fast` forces far LOD). Full-quality default remains 1.0; LCD
+  path unchanged. `VoxyApp::default()` now explicitly keeps `photoreal_scale=1.0`,
+  `bodycam_quality="full"` (derived Default had left 0.0/""). Profile reports
+  `photoreal_scale`/`bodycam_quality`; tool arms `bodycam-75`, `bodycam-50`, `bodycam-high`,
+  `bodycam-balanced`, `bodycam-performance`.
+- Far-upload/publication stall removal: far edit-refresh and terrain-window workers build
+  `PreparedFarLayer` = far window + CPU-packed `PreparedFarLod` + content fingerprint; the
+  main loop only validates/revision-checks, skips unchanged fingerprints, and uploads
+  prepared data (`upload_prepared_far_lod`). Sync `--far-refresh-sync` remains the on-main
+  baseline. Validation/cancellation/atomicity preserved (cancel checks before return; main
+  checks center/radius/layers/anchor/revisions). Reports add `far_refresh.prepacked`;
+  logs add `prepacked=true upload_ms=…`. Tests: `far_prepack_stages_worker_quads_and_fingerprint`;
+  prepacked assertions in coalescing/cancel/stale-center tests; quality preset/rejection
+  tests; Metal scale comparison with scaled camera uniform.
+- Tooling/evidence integrity: `summarize_run` rejects requested-monitor mismatches for
+  `refresh:MHZ` and name selectors (`size:` monitor selection cannot be verified from the
+  report, since it records window size not monitor size; mixed-display detection still
+  applies); summaries refuse mixed displays; `format_readme` shows a MIXED-display warning
+  and per-run displays instead of a first-run display line; `far_refresh.prepacked` is
+  extracted into per-arm totals/medians, A/B metrics and README tables.
+
+**Bodycam quality evidence (`bodycam-quality/`): only 3 of 12 planned runs are valid
+160 Hz evidence.** Planned 3 pairs × 4 arms (`--profile-scenario far-edit --window-monitor
+refresh:160 --warmup 4 --seconds 15`, binary `3e3882ce…`, base `217d43ea`).
+Only `pair01-bodycam`, `pair01-bodycam-75`, `pair01-bodycam-50` landed on the M27P6
+`Monitor #10100` at 160 Hz (1920x1080 at (160,-2130)). **9 runs are excluded**:
+`pair01-bodycam-balanced` and all pair02/pair03 arms landed on the 120 Hz main/default
+`Monitor #41055` (`pair01-bodycam-balanced` at 3840x2160; others 1920x1080 at (1096,438)).
+They are moved to `rejected-120hz-fallback/` (per-run displays in `excluded-runs.json`;
+original contaminated summary/README retained for audit) and are **not** evidence for any
+160 Hz or 8.33 ms claim. The run-time tool did not yet reject fallback; the contamination
+was found by a post-run display audit. M27P6 was reachable only for the first three runs;
+exact offline time unknown, found offline by ~14:36, still offline (only built-in 120 Hz +
+LG 60 Hz online); no rerun possible. All former 3-pair/median claims and the “quiet pair
+pair03-bodycam-50 p99 8.47/max 8.53/GPU p95 7.17” result are **withdrawn** (they were on
+the 120 Hz main display).
+
+| valid 160 Hz run (pair01) | scale / quality | GPU p50 / p95 / p99 ms | frame p50 / p95 / p99 / max ms | >12 / >20 ms | FPS |
+|---|---|---:|---:|---:|---:|
+| bodycam | 1.0 / full | 7.06 / 11.60 / 13.23 | 8.343 / 15.520 / 21.341 / 22.471 | 427 / 18 | 109.9 |
+| bodycam-75 | 0.75 / custom | 5.84 / 10.65 / 12.94 | 6.928 / 14.329 / 14.828 / 17.768 | 262 / 0 | 127.0 |
+| **bodycam-50** | **0.5 / custom** | **5.22 / 8.28 / 10.54** | **6.299 / 14.664 / 14.902 / 16.669** | **346 / 0** | **134.4** |
+
+- **Chosen tier: `bodycam-50` (`--photoreal-scale 0.5`, full far detail)** — justified only
+  by the valid 160 Hz pair01 GPU ordering (p50 5.22<5.84<7.06; p95 8.28<10.65<11.60; p99
+  10.54<12.94<13.23), the Metal visual deltas, and raw prepack/upload stats. `balanced`
+  (0.75+far LOD) has no valid 160 Hz run; `performance` = 0.5+far LOD if far LOD is
+  acceptable; `0.75`/full remain fidelity options.
+- **Strict 8.33 ms is NOT proven.** At 0.5, GPU p95 8.28 ms is just under 8.33 in this
+  single 160 Hz run, but frame p95/p99/max are 14.664/14.902/16.669 ms with 346 >12 ms
+  intervals; full and 0.75 frame p95/p99 are 15.52/21.34 and 14.33/14.83 ms. There is one
+  run per arm on 160 Hz, host load ~9–11, no repeated confirmation, and no scanout
+  measurement. Do not read the single-run GPU p95 as a strict pass.
+- **Visual deltas (Metal 1920x1080 far+near through BodycamPostProcess, 1.0 reference):**
+  0.5 = 22,601 differing pixels (1.09%), mean abs RGB delta **0.408/255**, **PSNR 34.13
+  dB**; 0.75 = 17,974 px (0.87%), 0.277/255, **PSNR 37.98 dB** (64x64: 19.94/24.04 dB).
+  Full-quality output unchanged; no frame captures beyond pixel readback archived.
+- **Far-upload stall raw stats (CPU-only; display-independent):** across all 12 runs
+  far_refresh foreground stage max **0.151–0.307 ms (median 0.172 ms)**; the 3 valid 160 Hz
+  runs were **0.194/0.182/0.162 ms (median 0.183)**. Edit-refresh `upload_ms` across all
+  logged refreshes: **0.070–0.245 ms (median 0.105 ms, 107 samples)**; valid 160 Hz subset
+  **0.070–0.138 ms (median 0.110 ms, 27 samples)**. Valid runs each had `prepacked=10`,
+  `uploads=9`; workers packed quads and hashed fingerprints off-main. Loose before/after
+  (not alternating; round-23 160 Hz `bodycam-lod-ab` bodycam arm, binary `570d1113…`,
+  unpacked): far_refresh stage max `[0.509, 0.497, 0.307, 0.334, 0.366]` ms (median 0.366,
+  max 0.509). The raw CPU stats include logs from all 12 runs; the 9 fallback runs remain
+  excluded from all interval claims. Residual foreground cost is `queue.write_buffer`/state
+  swap (~0.1–0.3 ms) and any GPU/driver/host stall.
+- **Alternating 160 Hz stall/terrain A/B not completed:** the planned before/after
+  far-edit and terrain far-lod compare runs fell back to main/LG displays (M27P6 offline;
+  pair03-after skipped all frames) and were discarded, not archived. Terrain publication
+  prepack is unit-tested only; no 160 Hz terrain measurement.
+
 ## Verification / artifacts
 
-- `python3 -m unittest tools/test_qualify_window_stress.py` → **19 tests OK**: interval
+- `python3 -m unittest tools/test_qualify_window_stress.py` → **22 tests OK**: interval
   reconstruction, nearest-rank percentiles, strict/refresh budgets, skipped attempts,
-  transitions validation, arm aggregation, A/B comparisons, README rendering (including
-  multiple arm comparisons/app hashes/provenance), `prepare_output_dir` keep/`--clean`
-  behavior, parser default `--clean` off and removal of `--keep-runs`, far-edit
-  scenario/counter validation, bodycam/bodycam-fast-requires-far-edit validation,
-  present-mode recording/fallback/non-vsync notes, window-monitor display recording, and
-  far-edit-race cancelled-counter validation.
-- Archived artifacts: `docs/engine-status-2026-12-12/window-stress/{feature,optimization,far-edit,bodycam,terrain-160fifo,terrain-160immediate,far-edit-160fifo,far-edit-160immediate,bodycam-lod-ab,bodycam-culling-off,far-edit-race,final-binary-confirmation}/`
+  transitions validation, arm aggregation, A/B comparisons, README rendering (multiple
+  arm comparisons/app hashes/provenance/quality lines), `prepare_output_dir` keep/`--clean`,
+  parser defaults, far-edit scenario/counter validation, bodycam arms requiring far-edit,
+  present-mode recording/fallback/non-vsync notes, window-monitor display recording,
+  `--window-monitor` refresh/name fallback rejection, mixed-display summary rejection and
+  MIXED README warning, `far_refresh.prepacked` extraction, far-edit-race cancelled counts,
+  and scaled photoreal arms.
+- Archived artifacts: `docs/engine-status-2026-12-12/window-stress/{feature,optimization,far-edit,bodycam,terrain-160fifo,terrain-160immediate,far-edit-160fifo,far-edit-160immediate,bodycam-lod-ab,bodycam-culling-off,far-edit-race,final-binary-confirmation,bodycam-quality}/`
   (`summary.json`, `README.md`, `runs/pairNN-arm/{frames.csv,frames.json,frames.gpu.csv,stdout.log}`;
   `optimization/ab_comparison.json` = `summary["compare"]`; `bodycam-culling-off/compare.json`
   is the `--compare-before/--compare-after` ON-vs-OFF summary diff). Provenance metadata is
@@ -568,20 +679,29 @@ p99 8.59 ms, 0 >12.
   from `e242cb92` + round-23 changes as of 12:48); final rebuild `c30b10cb…` (13:11:31)
   also includes later physics/gameplay edits and app helper/clippy changes (editor edits do
   not link into `voxy_app`); the confirmation pair in `final-binary-confirmation/` ran on
-  `c30b10cb…` at 160 Hz. **Archived size (exact bytes):** seven main round-23 dirs =
-  25,435,854 bytes (24.26 MiB / 25.44 MB); final-binary confirmation = 1,519,451 bytes
-  (1.45 MiB / 1.52 MB); whole `window-stress/` (all 12 dirs, 328 files) = 34,957,002 bytes
-  (33.34 MiB / 34.96 MB). Use these exact byte counts; block-rounded `du` output for the
-  whole tree also includes the four older 120 Hz evidence dirs.
-- Rust gates for the current tree (task-143): `voxy_app` **60** tests (3 ignored),
-  `voxy_shell` **33**, runtime 60, render 417 (76 ignored), world 39, mesher 19; GPU
-  bodycam (incl. wet/dry + fast/full comparison), far handoff and ignored
-  `clipped_vegetation_matches_full_draw_pixels` (pixel/shadow equivalence) all pass;
-  `cargo fmt --all -- --check` clean, `git diff --check` clean,
-  `tools/test_qualify_window_stress.py` **19** OK; **workspace clippy**
-  (`cargo clippy --locked --workspace --lib --tests -- -D warnings`) clean;
-  **depgraph** (`cargo test --locked -p voxy_depgraph --offline`) clean with every
-  production file <1500 lines (`main.rs` helpers moved to `app_tick/present_pacing.rs`).
+  `c30b10cb…` at 160 Hz. Round-24 `bodycam-quality/` used binary `3e3882ce…` and baseline
+  `217d43ea`; only 3 runs are valid 160 Hz evidence and 9 are excluded under
+  `bodycam-quality/rejected-120hz-fallback/` (with `excluded-runs.json` and the original
+  contaminated summary/README); the attempted compare-mode stall runs are not archived.
+  **Archived size (exact bytes):** seven main round-23 dirs = 25,435,854 bytes (24.26 MiB /
+  25.44 MB); final-binary confirmation = 1,519,451 bytes (1.45 MiB / 1.52 MB);
+  `bodycam-quality/` = **4,749,690 bytes (4.53 MiB / 4.75 MB)**, of which valid `runs/` =
+  1,249,939 bytes (12 files) and `rejected-120hz-fallback/` = 3,396,977 bytes (40 files,
+  9 runs + audit metadata); whole `window-stress/` (all 13 dirs, 382 files) =
+  **39,706,692 bytes (37.87 MiB / 39.71 MB)**. Use these exact byte counts; block-rounded
+  `du` output also includes the four older 120 Hz evidence dirs.
+- Rust gates for the current tree (task-153): `voxy_app` **64** tests (3 ignored; +custom
+  `VoxyApp::default` test), `voxy_shell` **33**, runtime 60, render 417 (76 ignored; Metal
+  bodycam test includes wet/dry, fast/full and scaled-camera-uniform 1.0-vs-0.5/0.75
+  comparison), ignored `clipped_vegetation_matches_full_draw_pixels` passes; `cargo fmt
+  --all -- --check` clean, `git diff --check` clean, `tools/test_qualify_window_stress.py`
+  **22** OK; **clippy**: `voxy_app`, `voxy_render`, `voxy_shell`, `voxy_runtime` clean
+  and final **workspace clippy** (`cargo clippy --locked --workspace --lib --tests -- -D
+  warnings`) clean. (Intermediate snapshots failed on our `terrain_window.rs` PendingFarRefresh
+  field order — fixed here — and on unrelated in-progress editor/gameplay files that
+  landed during this session; the earlier task-151 claim that the blocker was physics lib
+  was wrong.) **depgraph** clean with every production file <1500 lines (`main.rs` 1498
+  total; `far_lod.rs` 1496).
 
 ## Exact residual gaps
 
@@ -595,14 +715,40 @@ p99 8.59 ms, 0 >12.
   median max 10.82 ms, one 16.65 ms frame across 5 runs; 1 total >12/>15 ms, 0 >20/>30 ms),
   plus host contention from other agents building concurrently. Far/terrain main-loop
   preparation is ≤0.8 ms.
-- **Bodycam/photoreal 1080p remains GPU/frame-bound**: round-23 (160 Hz) HDR scene pass
-  GPU p50 7.64 / p95 12.19 / p99 14.48 ms; frame p95 15.12 / p99 18.75 ms, ~109 FPS,
-  451 >12 ms intervals/run. Far-detail LOD (`bodycam-fast`) changed GPU p50 7.64→7.11 ms
-  (−7%) but p95 was flat (12.19→12.44) and frame p95/p99 flat; visual difference
-  406,734 px / mean RGB delta 0.02244. Culling A/B was inconclusive (culling is already
-  active/pixel-exact; only 13 plants). Reaching 8.33 ms requires reducing visible near/far
-  PBR pixel cost and far-upload (+ up to 8.2 ms far_refresh stage) / terrain spikes, not
-  more culling or far FBM LOD alone.
+- **Bodycam/photoreal 1080p: 0.5 render scale is the chosen tier, but strict 8.33 ms is
+  not proven.** Valid 160 Hz evidence is only **one run per arm** (pair01; 3 of 12 planned
+  runs; the other 9 ran on the 120 Hz main/default display and are excluded): 0.5 gave GPU
+  p50/p95/p99 5.22/8.28/10.54 ms and frame p50/p95/p99/max 6.30/14.66/14.90/16.67 ms
+  (346 >12 ms, 0 >20, 134.4 FPS); full GPU 7.06/11.60/13.23, frame 8.34/15.52/21.34/22.47
+  (109.9 FPS); 0.75 GPU 5.84/10.65/12.94, frame 6.93/14.33/14.83/17.77 (127.0 FPS). The
+  single-run 0.5 GPU p95 is just under 8.33, but frame p95/p99/max remain well above it;
+  no repeated 160 Hz confirmation, host load ~9–11, scanout unmeasured. Visual tradeoff
+  at 0.5: 22,601 diff pixels / mean delta 0.408/255 / PSNR 34.13 dB (0.75: 17,974 / 0.277 /
+  37.98 dB). Full quality remains GPU/frame-bound; far-detail LOD alone adds no p95 gain;
+  culling is already active/pixel-exact.
+- **Upload/publication stall removal verified only for edit refresh + loose before/after
+  CPU stats:** across all 12 runs far_refresh foreground stage max was 0.151–0.307 ms
+  (median 0.172), with valid 160 Hz runs at 0.194/0.182/0.162 ms (median 0.183); edit-refresh
+  upload_ms was 0.070–0.245 ms (median 0.105, 107 samples; valid subset 0.070–0.138, median
+  0.110, 27 samples); valid runs had prepacked=10/uploads=9. Loose before/after (not
+  alternating): round-23 160 Hz unpacked bodycam arm stage max 0.307–0.509 ms (median
+  0.366, and up to ~8 ms spikes in its fast arms). Residual foreground cost is
+  `queue.write_buffer`/state swap and any GPU/driver/host stall. Terrain publication
+  prepack is implemented and unit-tested (`far_prepack_stages_worker_quads_and_fingerprint`)
+  but was **not** measured in a 160 Hz terrain run; baseline/layered near-upload transition
+  spikes are unchanged.
+- **Display/measurement limitations and evidence correction (round 24):** the planned
+  M27P6 160 Hz quality run was contaminated: only 3 of 12 runs landed on M27P6 160 Hz
+  (`pair01-bodycam[-75|-50]`); `pair01-bodycam-balanced` and all pair02/pair03 runs landed
+  on the 120 Hz main/default `Monitor #41055` (one at 3840x2160). Those 9 runs were
+  excluded to `rejected-120hz-fallback/`; all 3-pair/quiet-pair/median claims were
+  withdrawn. M27P6 was reachable only for the first three runs; exact offline instant
+  unknown, found offline by ~14:36, still offline (built-in 120 Hz + LG 60 Hz only), so no
+  rerun was possible. The tool did not reject fallback then; it now rejects requested
+  monitor mismatches (refresh/name) and mixed-display summaries. The planned alternating
+  160 Hz far-edit/terrain stall A/B also fell back to main/LG and was discarded (not
+  archived). No alternating 160 Hz stall or terrain publication measurement exists; host
+  load ~9–11 during pair01; scanout is not measured.
 - **Culling audit**: near/far chunk frustum culling and vegetation instance + shadow
   receiver-band culling are active in bodycam (pixel/shadow equivalence proven by
   `clipped_vegetation_matches_full_draw_pixels`). Remaining unculled draws in the profile
@@ -636,7 +782,10 @@ p99 8.59 ms, 0 >12.
   in tool/READMEs), offscreen GPU coverage remains the Metal far/bodycam tests.
 - Archived evidence binaries are temp copies identified by sha256, not committed:
   round-21/22 used `aa969a92…`, `f46b4fbc…`, `e1d29a45…`, `3a264b25…`, `3d9c1a86…`;
-  round-23 evidence used `570d1113…`; final rebuild is `c30b10cb…` (later physics/gameplay
-  edits + app helper refactor + clippy fixes; final-binary confirmation pair recorded in
-  `final-binary-confirmation/`). Exact reproduction requires the recorded source state or
-  binary hashes.
+  round-23 evidence used `570d1113…`; final rebuild `c30b10cb…` (later physics/gameplay
+  edits + app helper refactor + clippy fixes; confirmation in `final-binary-confirmation/`);
+  round-24 evidence binary is `3e3882ce…` (built 14:29:15 from `217d43ea` + round-24
+  changes + concurrent physics state); later `target/release` builds include other
+  agents' physics/gameplay edits (e.g. `6af32bc9…` at 14:49:36) and task-153 fixes
+  (`VoxyApp` Default, field order, test-only assertion; no runtime behavior change).
+  Exact reproduction requires the recorded source state or binary hashes.

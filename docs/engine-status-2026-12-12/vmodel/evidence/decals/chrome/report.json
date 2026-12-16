@@ -5,421 +5,1361 @@
     "version": "Chrome/161.0.8219.4"
   },
   "runtime": {
-    "wasm_sha256": "de35553fdd332b325b935336402aebae3d91140fa0eb955812b23a8cd73d4a24",
-    "bindings_sha256": "d4e53454fde933b0a26b1d6ba342fe3b38e7cf3dfa89e67e236c60822ded4f9b",
+    "wasm_sha256": "15893bd309616e9880c75e4d7e42098b1856804d038d2eec97666620894c3c8a",
+    "bindings_sha256": "d3e44268821a4db8d3aebb4cd2071d32461e5db46546ce16bb1411db6011c430",
     "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
     "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",
     "page_sha256": "af275d4ff9d63ec157392196bb215818d8754fbc5535443c322ae00efb9b0f83",
     "clock_sha256": "b9d29b722233604663b928bdc204c87b7b54185fc3bd14a524e2cec8ec1d10a8"
   },
-  "fixture": {
-    "path": "/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/vmodel/decals/browser-decals.vpak",
-    "bytes": 19711,
-    "sha256": "24675ca98c32395f8a6e1a09b814b091d8fa2cce29afb5a5aeceb5200b4fb769",
-    "verified_entries": [
-      "project.voxy",
-      "assets.json",
-      "main.scene.json",
-      "textures/burn.png",
-      "textures/soot.png",
-      "textures/trigger.png",
-      "textures/broken.png"
-    ]
+  "fixtures": {
+    "basic": {
+      "path": "/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/vmodel/decals/browser-decals.vpak",
+      "bytes": 19711,
+      "sha256": "24675ca98c32395f8a6e1a09b814b091d8fa2cce29afb5a5aeceb5200b4fb769",
+      "verified_entries": [
+        "project.voxy",
+        "assets.json",
+        "main.scene.json",
+        "textures/burn.png",
+        "textures/soot.png",
+        "textures/trigger.png",
+        "textures/broken.png"
+      ]
+    },
+    "exit": {
+      "path": "/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/vmodel/decals/browser-decals-exit.vpak",
+      "bytes": 29120,
+      "sha256": "26b66e27d61f68fbf2ada1b97e26578efc13871d7299657b0508eeeb615509d6",
+      "verified_entries": [
+        "project.voxy",
+        "assets.json",
+        "main.scene.json",
+        "textures/trigger.png",
+        "textures/soot.png",
+        "textures/oversized.png"
+      ]
+    },
+    "count_budget": {
+      "path": "/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/vmodel/decals/browser-decals-over-budget.vpak",
+      "bytes": 171234,
+      "sha256": "06ab4a47d79461df9e64094e94f216aa82cb6bb9f445439c571a215b6df83b47",
+      "verified_entries": [
+        "project.voxy",
+        "assets.json",
+        "main.scene.json",
+        "textures/tex-00.png",
+        "textures/tex-64.png"
+      ]
+    },
+    "byte_budget": {
+      "path": "/Users/themoretheless/Documents/Sources/voxy/docs/engine-status-2026-12-12/vmodel/decals/browser-decals-byte-budget.vpak",
+      "bytes": 231617,
+      "sha256": "180a0d9036280fcbcbfa89902c8a84c6a5839e411d6277f86318907bb6973c65",
+      "verified_entries": [
+        "project.voxy",
+        "assets.json",
+        "main.scene.json",
+        "textures/big-a.png",
+        "textures/big-b.png"
+      ]
+    }
   },
+  "cases": [
+    "basic",
+    "exit",
+    "limits"
+  ],
   "results": {
     "webgpu": {
       "passed": true,
-      "backend": "BrowserWebGpu",
-      "browser_version": "Chrome/161.0.8219.4",
-      "ticks": 63,
-      "first_ticks": 3,
-      "state": {
-        "package": "browser-decals.vpak",
-        "status": "browser-decals.vpak",
+      "basic": {
+        "passed": true,
         "backend": "BrowserWebGpu",
+        "browser_version": "Chrome/161.0.8219.4",
         "ticks": 63,
-        "firstTicks": 3,
-        "canvas": {
-          "x": 0,
-          "y": 58,
-          "width": 1280,
-          "height": 699,
-          "scale": 1,
-          "backingWidth": 300,
-          "backingHeight": 150
-        },
-        "authored": [
-          {
-            "id": "broken",
-            "texture": "decal-broken",
-            "lifetime": null
+        "first_ticks": 3,
+        "state": {
+          "package": "browser-decals.vpak",
+          "status": "browser-decals.vpak",
+          "backend": "BrowserWebGpu",
+          "ticks": 63,
+          "firstTicks": 3,
+          "canvas": {
+            "x": 0,
+            "y": 58,
+            "width": 1280,
+            "height": 699,
+            "scale": 1,
+            "backingWidth": 300,
+            "backingHeight": 150
           },
-          {
-            "id": "burn",
-            "texture": "decal-burn",
-            "lifetime": null
-          },
-          {
-            "id": "missing",
-            "texture": "decal-missing",
-            "lifetime": null
-          },
-          {
-            "id": "soot",
-            "texture": "decal-soot",
-            "lifetime": null
-          },
-          {
-            "id": "untextured",
-            "texture": null,
-            "lifetime": null
-          }
-        ],
-        "runtime": [
-          {
-            "id": "runtime-decal-000000",
-            "texture": "decal-trigger",
-            "lifetime": 0.75
-          }
-        ],
-        "initialCapture": "initial.png",
-        "lateCapture": "late.png"
-      },
-      "captures": {
-        "initial": {
-          "sha256": "97d381de0e7b7f65c709140ed1b9e4ec5cd52db8dbc2efa2eef2443829b1a2a1",
-          "bytes": 5430,
-          "path": "webgpu/initial.png"
-        },
-        "late": {
-          "sha256": "193815ab7ae40799cbc759eb0ff1a5fc21ce00dcac5f017bf23d491288a90118",
-          "bytes": 5425,
-          "path": "webgpu/late.png"
-        }
-      },
-      "regions": {
-        "burn": {
-          "box": [
-            234,
-            162,
-            376,
-            304
+          "authored": [
+            {
+              "id": "broken",
+              "texture": "decal-broken",
+              "lifetime": null
+            },
+            {
+              "id": "burn",
+              "texture": "decal-burn",
+              "lifetime": null
+            },
+            {
+              "id": "missing",
+              "texture": "decal-missing",
+              "lifetime": null
+            },
+            {
+              "id": "soot",
+              "texture": "decal-soot",
+              "lifetime": null
+            },
+            {
+              "id": "untextured",
+              "texture": null,
+              "lifetime": null
+            }
           ],
+          "runtime": [
+            {
+              "id": "runtime-decal-000000",
+              "texture": "decal-trigger",
+              "lifetime": 0.75
+            }
+          ],
+          "initialCapture": "initial.png",
+          "lateCapture": "late.png"
+        },
+        "captures": {
           "initial": {
+            "sha256": "97d381de0e7b7f65c709140ed1b9e4ec5cd52db8dbc2efa2eef2443829b1a2a1",
+            "bytes": 5430,
+            "path": "webgpu/initial.png"
+          },
+          "late": {
+            "sha256": "193815ab7ae40799cbc759eb0ff1a5fc21ce00dcac5f017bf23d491288a90118",
+            "bytes": 5425,
+            "path": "webgpu/late.png"
+          }
+        },
+        "regions": {
+          "burn": {
+            "box": [
+              234,
+              162,
+              376,
+              304
+            ],
+            "initial": {
+              "red": 4354,
+              "yellow": 5210,
+              "green": 4534,
+              "other": 1053,
+              "magenta": 550,
+              "blue": 4463
+            },
+            "late": {
+              "red": 4354,
+              "yellow": 5210,
+              "green": 4534,
+              "other": 1053,
+              "magenta": 550,
+              "blue": 4463
+            }
+          },
+          "soot": {
+            "box": [
+              485,
+              162,
+              627,
+              304
+            ],
+            "initial": {
+              "magenta": 20164
+            },
+            "late": {
+              "magenta": 20164
+            }
+          },
+          "untextured": {
+            "box": [
+              737,
+              162,
+              879,
+              304
+            ],
+            "initial": {
+              "yellow": 20164
+            },
+            "late": {
+              "yellow": 20164
+            }
+          },
+          "missing": {
+            "box": [
+              234,
+              404,
+              376,
+              546
+            ],
+            "initial": {
+              "blue": 20164
+            },
+            "late": {
+              "blue": 20164
+            }
+          },
+          "broken": {
+            "box": [
+              856,
+              411,
+              983,
+              539
+            ],
+            "initial": {
+              "green": 16256
+            },
+            "late": {
+              "green": 16256
+            }
+          },
+          "trigger": {
+            "box": [
+              615,
+              404,
+              758,
+              546
+            ],
+            "initial": {
+              "cyan": 20306
+            },
+            "late": {
+              "other": 20306
+            }
+          }
+        },
+        "burn_quadrants": {
+          "tl": {
             "red": 4354,
-            "yellow": 5210,
+            "yellow": 319,
+            "other": 63,
+            "magenta": 305
+          },
+          "tr": {
+            "yellow": 478,
             "green": 4534,
-            "other": 1053,
-            "magenta": 550,
+            "other": 29
+          },
+          "bl": {
+            "magenta": 245,
+            "other": 333,
             "blue": 4463
           },
-          "late": {
-            "red": 4354,
-            "yellow": 5210,
-            "green": 4534,
-            "other": 1053,
-            "magenta": 550,
-            "blue": 4463
+          "br": {
+            "other": 628,
+            "yellow": 4413
           }
         },
-        "soot": {
-          "box": [
-            485,
-            162,
-            627,
-            304
-          ],
-          "initial": {
-            "magenta": 20164
-          },
-          "late": {
-            "magenta": 20164
-          }
-        },
-        "untextured": {
-          "box": [
-            737,
-            162,
-            879,
-            304
-          ],
-          "initial": {
-            "yellow": 20164
-          },
-          "late": {
-            "yellow": 20164
-          }
-        },
-        "missing": {
-          "box": [
-            234,
-            404,
-            376,
-            546
-          ],
-          "initial": {
-            "blue": 20164
-          },
-          "late": {
-            "blue": 20164
-          }
-        },
-        "broken": {
-          "box": [
-            856,
-            411,
-            983,
-            539
-          ],
-          "initial": {
-            "green": 16256
-          },
-          "late": {
-            "green": 16256
-          }
-        },
-        "trigger": {
-          "box": [
-            615,
-            404,
-            758,
-            546
-          ],
-          "initial": {
-            "cyan": 20306
-          },
-          "late": {
-            "other": 20306
+        "expiry_changed": {
+          "pixels": 34782,
+          "bbox": {
+            "x": 593,
+            "y": 382,
+            "width": 187,
+            "height": 186
           }
         }
       },
-      "burn_quadrants": {
-        "tl": {
-          "red": 4354,
-          "yellow": 319,
-          "other": 63,
-          "magenta": 305
+      "exit": {
+        "passed": true,
+        "backend": "BrowserWebGpu",
+        "browser_version": "Chrome/161.0.8219.4",
+        "ticks": {
+          "enter": 1,
+          "after": 2,
+          "late": 62
         },
-        "tr": {
-          "yellow": 478,
-          "green": 4534,
-          "other": 29
+        "state": {
+          "package": "browser-decals-exit.vpak",
+          "status": "browser-decals-exit.vpak",
+          "backend": "BrowserWebGpu",
+          "ticks": {
+            "enter": 1,
+            "after": 2,
+            "late": 62
+          },
+          "canvas": {
+            "x": 0,
+            "y": 58,
+            "width": 1280,
+            "height": 699,
+            "scale": 1,
+            "backingWidth": 300,
+            "backingHeight": 150
+          },
+          "runtime": {
+            "enter": [
+              {
+                "id": "runtime-decal-000000",
+                "texture": "decal-trigger",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 0.75,
+                "size": [
+                  1.7999999523162842,
+                  1.7999999523162842
+                ]
+              },
+              {
+                "id": "runtime-decal-000001",
+                "texture": "decal-trigger",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  1.7999999523162842,
+                  1.7999999523162842
+                ]
+              },
+              {
+                "id": "runtime-decal-000002",
+                "texture": null,
+                "color": [
+                  1,
+                  1,
+                  0,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  1.7999999523162842,
+                  1.7999999523162842
+                ]
+              },
+              {
+                "id": "runtime-decal-000003",
+                "texture": "decal-soot",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  1.7999999523162842,
+                  1.7999999523162842
+                ]
+              }
+            ],
+            "after": [
+              {
+                "id": "runtime-decal-000000",
+                "texture": "decal-trigger",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 0.75,
+                "size": [
+                  1.7999999523162842,
+                  1.7999999523162842
+                ]
+              },
+              {
+                "id": "runtime-decal-000003",
+                "texture": "decal-soot",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  1.7999999523162842,
+                  1.7999999523162842
+                ]
+              }
+            ],
+            "late": [
+              {
+                "id": "runtime-decal-000000",
+                "texture": "decal-trigger",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 0.75,
+                "size": [
+                  1.7999999523162842,
+                  1.7999999523162842
+                ]
+              },
+              {
+                "id": "runtime-decal-000003",
+                "texture": "decal-soot",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  1.7999999523162842,
+                  1.7999999523162842
+                ]
+              }
+            ]
+          },
+          "ids": {
+            "hold": "runtime-decal-000000",
+            "exitTextured": "runtime-decal-000001",
+            "exitUntextured": "runtime-decal-000002",
+            "keep": "runtime-decal-000003"
+          },
+          "colliders": {
+            "enter": {
+              "hold": true,
+              "exitTextured": false,
+              "exitUntextured": false,
+              "exitKeep": false
+            },
+            "after": {
+              "hold": true,
+              "exitTextured": false,
+              "exitUntextured": false,
+              "exitKeep": false
+            }
+          },
+          "captures": {
+            "enter": "enter.png",
+            "after": "after.png",
+            "late": "late.png"
+          }
         },
-        "bl": {
-          "magenta": 245,
-          "other": 333,
-          "blue": 4463
+        "captures": {
+          "enter": {
+            "sha256": "dc6ce64f07bbc1be991b846b53901d738aad07ea5f8a5d8f3e205f33161a6878",
+            "bytes": 4268,
+            "path": "webgpu/exit/enter.png"
+          },
+          "after": {
+            "sha256": "ff4dd15f962c8e84cb02ba3f7ba2f63f209d02aa7b0c6fa92edf48132a6061ca",
+            "bytes": 4260,
+            "path": "webgpu/exit/after.png"
+          },
+          "late": {
+            "sha256": "6b0decec96d6c568650fce672421ae738273568df50960e2ceb86474c1af2dd6",
+            "bytes": 4252,
+            "path": "webgpu/exit/late.png"
+          }
         },
-        "br": {
-          "other": 628,
-          "yellow": 4413
+        "regions": {
+          "hold": {
+            "box": [
+              157,
+              202,
+              285,
+              330
+            ],
+            "enter": {
+              "cyan": 16384
+            },
+            "after": {
+              "cyan": 16384
+            },
+            "late": {
+              "other": 16384
+            }
+          },
+          "exit_textured": {
+            "box": [
+              436,
+              202,
+              564,
+              330
+            ],
+            "enter": {
+              "cyan": 16384
+            },
+            "after": {
+              "other": 16384
+            },
+            "late": {
+              "other": 16384
+            }
+          },
+          "exit_untextured": {
+            "box": [
+              716,
+              202,
+              844,
+              330
+            ],
+            "enter": {
+              "yellow": 16384
+            },
+            "after": {
+              "other": 16384
+            },
+            "late": {
+              "other": 16384
+            }
+          },
+          "exit_keep": {
+            "box": [
+              995,
+              202,
+              1123,
+              330
+            ],
+            "enter": {
+              "magenta": 16384
+            },
+            "after": {
+              "magenta": 16384
+            },
+            "late": {
+              "magenta": 16384
+            }
+          },
+          "missing": {
+            "box": [
+              364,
+              404,
+              506,
+              546
+            ],
+            "enter": {
+              "blue": 20164
+            },
+            "after": {
+              "blue": 20164
+            },
+            "late": {
+              "blue": 20164
+            }
+          },
+          "oversized": {
+            "box": [
+              774,
+              404,
+              916,
+              546
+            ],
+            "enter": {
+              "green": 20164
+            },
+            "after": {
+              "green": 20164
+            },
+            "late": {
+              "green": 20164
+            }
+          }
+        },
+        "hold_fade_luma": {
+          "enter": 170.0,
+          "after": 168.0
+        },
+        "changes": {
+          "enter_to_after": {
+            "pixels": 84168,
+            "outside_allowed": 0
+          },
+          "after_to_late": {
+            "pixels": 28056,
+            "outside_allowed": 0
+          }
         }
       },
-      "expiry_changed": {
-        "pixels": 34782,
-        "bbox": {
-          "x": 593,
-          "y": 382,
-          "width": 187,
-          "height": 186
+      "limits": {
+        "passed": true,
+        "backend": "BrowserWebGpu",
+        "browser_version": "Chrome/161.0.8219.4",
+        "ticks": {
+          "basic": 1,
+          "exit": 2
+        },
+        "state": {
+          "statuses": {
+            "count": {
+              "file": "browser-decals-over-budget.vpak",
+              "text": "Could not open browser-decals-over-budget.vpak. decal texture count budget exceeded"
+            },
+            "byte": {
+              "file": "browser-decals-byte-budget.vpak",
+              "text": "Could not open browser-decals-byte-budget.vpak. decal texture byte budget exceeded"
+            },
+            "basic": "browser-decals.vpak",
+            "exit": "browser-decals-exit.vpak"
+          },
+          "backend": "BrowserWebGpu",
+          "ticks": {
+            "basic": 1,
+            "exit": 2
+          },
+          "basicRuntime": [
+            {
+              "id": "runtime-decal-000000",
+              "texture": "decal-trigger"
+            }
+          ],
+          "exitRuntime": [
+            {
+              "id": "runtime-decal-000000",
+              "texture": "decal-trigger",
+              "lifetime": 0.75
+            },
+            {
+              "id": "runtime-decal-000001",
+              "texture": "decal-trigger",
+              "lifetime": 10
+            },
+            {
+              "id": "runtime-decal-000002",
+              "texture": null,
+              "lifetime": 10
+            },
+            {
+              "id": "runtime-decal-000003",
+              "texture": "decal-soot",
+              "lifetime": 10
+            }
+          ],
+          "captures": {
+            "basic": "recovery-basic.png",
+            "exit": "recovery-exit.png"
+          }
+        },
+        "captures": {
+          "recovery_basic": {
+            "sha256": "3775c3ccefe488ca35966b732cee6dc6027151766d2f52ff15751c0482b7fad6",
+            "bytes": 5431,
+            "path": "webgpu/limits/recovery-basic.png"
+          },
+          "recovery_exit": {
+            "sha256": "dc6ce64f07bbc1be991b846b53901d738aad07ea5f8a5d8f3e205f33161a6878",
+            "bytes": 4268,
+            "path": "webgpu/limits/recovery-exit.png"
+          }
+        },
+        "regions": {
+          "basic": {
+            "burn": {
+              "red": 4354,
+              "yellow": 5210,
+              "green": 4534,
+              "other": 1053,
+              "magenta": 550,
+              "blue": 4463
+            },
+            "soot": {
+              "magenta": 20164
+            },
+            "untextured": {
+              "yellow": 20164
+            },
+            "missing": {
+              "blue": 20164
+            },
+            "broken": {
+              "green": 16256
+            },
+            "trigger": {
+              "cyan": 20306
+            }
+          },
+          "exit": {
+            "hold": {
+              "cyan": 16384
+            },
+            "exit_textured": {
+              "cyan": 16384
+            },
+            "exit_untextured": {
+              "yellow": 16384
+            },
+            "exit_keep": {
+              "magenta": 16384
+            },
+            "missing": {
+              "blue": 20164
+            },
+            "oversized": {
+              "green": 20164
+            }
+          }
+        },
+        "recovery_changed": {
+          "pixels": 248598,
+          "bbox": {
+            "x": 137,
+            "y": 140,
+            "width": 1006,
+            "height": 428
+          }
         }
       }
     },
     "webgl": {
       "passed": true,
-      "backend": "Gl",
-      "browser_version": "Chrome/161.0.8219.4",
-      "ticks": 63,
-      "first_ticks": 3,
-      "state": {
-        "package": "browser-decals.vpak",
-        "status": "browser-decals.vpak",
+      "basic": {
+        "passed": true,
         "backend": "Gl",
+        "browser_version": "Chrome/161.0.8219.4",
         "ticks": 63,
-        "firstTicks": 3,
-        "canvas": {
-          "x": 0,
-          "y": 58,
-          "width": 1280,
-          "height": 699,
-          "scale": 1,
-          "backingWidth": 300,
-          "backingHeight": 150
-        },
-        "authored": [
-          {
-            "id": "broken",
-            "texture": "decal-broken",
-            "lifetime": null
+        "first_ticks": 3,
+        "state": {
+          "package": "browser-decals.vpak",
+          "status": "browser-decals.vpak",
+          "backend": "Gl",
+          "ticks": 63,
+          "firstTicks": 3,
+          "canvas": {
+            "x": 0,
+            "y": 58,
+            "width": 1280,
+            "height": 699,
+            "scale": 1,
+            "backingWidth": 300,
+            "backingHeight": 150
           },
-          {
-            "id": "burn",
-            "texture": "decal-burn",
-            "lifetime": null
-          },
-          {
-            "id": "missing",
-            "texture": "decal-missing",
-            "lifetime": null
-          },
-          {
-            "id": "soot",
-            "texture": "decal-soot",
-            "lifetime": null
-          },
-          {
-            "id": "untextured",
-            "texture": null,
-            "lifetime": null
-          }
-        ],
-        "runtime": [
-          {
-            "id": "runtime-decal-000000",
-            "texture": "decal-trigger",
-            "lifetime": 0.75
-          }
-        ],
-        "initialCapture": "initial.png",
-        "lateCapture": "late.png"
-      },
-      "captures": {
-        "initial": {
-          "sha256": "97d381de0e7b7f65c709140ed1b9e4ec5cd52db8dbc2efa2eef2443829b1a2a1",
-          "bytes": 5430,
-          "path": "webgl/initial.png"
-        },
-        "late": {
-          "sha256": "193815ab7ae40799cbc759eb0ff1a5fc21ce00dcac5f017bf23d491288a90118",
-          "bytes": 5425,
-          "path": "webgl/late.png"
-        }
-      },
-      "regions": {
-        "burn": {
-          "box": [
-            234,
-            162,
-            376,
-            304
+          "authored": [
+            {
+              "id": "broken",
+              "texture": "decal-broken",
+              "lifetime": null
+            },
+            {
+              "id": "burn",
+              "texture": "decal-burn",
+              "lifetime": null
+            },
+            {
+              "id": "missing",
+              "texture": "decal-missing",
+              "lifetime": null
+            },
+            {
+              "id": "soot",
+              "texture": "decal-soot",
+              "lifetime": null
+            },
+            {
+              "id": "untextured",
+              "texture": null,
+              "lifetime": null
+            }
           ],
+          "runtime": [
+            {
+              "id": "runtime-decal-000000",
+              "texture": "decal-trigger",
+              "lifetime": 0.75
+            }
+          ],
+          "initialCapture": "initial.png",
+          "lateCapture": "late.png"
+        },
+        "captures": {
           "initial": {
+            "sha256": "97d381de0e7b7f65c709140ed1b9e4ec5cd52db8dbc2efa2eef2443829b1a2a1",
+            "bytes": 5430,
+            "path": "webgl/initial.png"
+          },
+          "late": {
+            "sha256": "193815ab7ae40799cbc759eb0ff1a5fc21ce00dcac5f017bf23d491288a90118",
+            "bytes": 5425,
+            "path": "webgl/late.png"
+          }
+        },
+        "regions": {
+          "burn": {
+            "box": [
+              234,
+              162,
+              376,
+              304
+            ],
+            "initial": {
+              "red": 4354,
+              "yellow": 5210,
+              "green": 4534,
+              "other": 1053,
+              "magenta": 550,
+              "blue": 4463
+            },
+            "late": {
+              "red": 4354,
+              "yellow": 5210,
+              "green": 4534,
+              "other": 1053,
+              "magenta": 550,
+              "blue": 4463
+            }
+          },
+          "soot": {
+            "box": [
+              485,
+              162,
+              627,
+              304
+            ],
+            "initial": {
+              "magenta": 20164
+            },
+            "late": {
+              "magenta": 20164
+            }
+          },
+          "untextured": {
+            "box": [
+              737,
+              162,
+              879,
+              304
+            ],
+            "initial": {
+              "yellow": 20164
+            },
+            "late": {
+              "yellow": 20164
+            }
+          },
+          "missing": {
+            "box": [
+              234,
+              404,
+              376,
+              546
+            ],
+            "initial": {
+              "blue": 20164
+            },
+            "late": {
+              "blue": 20164
+            }
+          },
+          "broken": {
+            "box": [
+              856,
+              411,
+              983,
+              539
+            ],
+            "initial": {
+              "green": 16256
+            },
+            "late": {
+              "green": 16256
+            }
+          },
+          "trigger": {
+            "box": [
+              615,
+              404,
+              758,
+              546
+            ],
+            "initial": {
+              "cyan": 20306
+            },
+            "late": {
+              "other": 20306
+            }
+          }
+        },
+        "burn_quadrants": {
+          "tl": {
             "red": 4354,
-            "yellow": 5210,
+            "yellow": 319,
+            "other": 63,
+            "magenta": 305
+          },
+          "tr": {
+            "yellow": 478,
             "green": 4534,
-            "other": 1053,
-            "magenta": 550,
+            "other": 29
+          },
+          "bl": {
+            "magenta": 245,
+            "other": 333,
             "blue": 4463
           },
-          "late": {
-            "red": 4354,
-            "yellow": 5210,
-            "green": 4534,
-            "other": 1053,
-            "magenta": 550,
-            "blue": 4463
+          "br": {
+            "other": 628,
+            "yellow": 4413
           }
         },
-        "soot": {
-          "box": [
-            485,
-            162,
-            627,
-            304
-          ],
-          "initial": {
-            "magenta": 20164
-          },
-          "late": {
-            "magenta": 20164
-          }
-        },
-        "untextured": {
-          "box": [
-            737,
-            162,
-            879,
-            304
-          ],
-          "initial": {
-            "yellow": 20164
-          },
-          "late": {
-            "yellow": 20164
-          }
-        },
-        "missing": {
-          "box": [
-            234,
-            404,
-            376,
-            546
-          ],
-          "initial": {
-            "blue": 20164
-          },
-          "late": {
-            "blue": 20164
-          }
-        },
-        "broken": {
-          "box": [
-            856,
-            411,
-            983,
-            539
-          ],
-          "initial": {
-            "green": 16256
-          },
-          "late": {
-            "green": 16256
-          }
-        },
-        "trigger": {
-          "box": [
-            615,
-            404,
-            758,
-            546
-          ],
-          "initial": {
-            "cyan": 20306
-          },
-          "late": {
-            "other": 20306
+        "expiry_changed": {
+          "pixels": 34782,
+          "bbox": {
+            "x": 593,
+            "y": 382,
+            "width": 187,
+            "height": 186
           }
         }
       },
-      "burn_quadrants": {
-        "tl": {
-          "red": 4354,
-          "yellow": 319,
-          "other": 63,
-          "magenta": 305
+      "exit": {
+        "passed": true,
+        "backend": "Gl",
+        "browser_version": "Chrome/161.0.8219.4",
+        "ticks": {
+          "enter": 1,
+          "after": 2,
+          "late": 62
         },
-        "tr": {
-          "yellow": 478,
-          "green": 4534,
-          "other": 29
+        "state": {
+          "package": "browser-decals-exit.vpak",
+          "status": "browser-decals-exit.vpak",
+          "backend": "Gl",
+          "ticks": {
+            "enter": 1,
+            "after": 2,
+            "late": 62
+          },
+          "canvas": {
+            "x": 0,
+            "y": 58,
+            "width": 1280,
+            "height": 699,
+            "scale": 1,
+            "backingWidth": 300,
+            "backingHeight": 150
+          },
+          "runtime": {
+            "enter": [
+              {
+                "id": "runtime-decal-000000",
+                "texture": "decal-trigger",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 0.75,
+                "size": [
+                  1.7999999523162842,
+                  1.7999999523162842
+                ]
+              },
+              {
+                "id": "runtime-decal-000001",
+                "texture": "decal-trigger",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  1.7999999523162842,
+                  1.7999999523162842
+                ]
+              },
+              {
+                "id": "runtime-decal-000002",
+                "texture": null,
+                "color": [
+                  1,
+                  1,
+                  0,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  1.7999999523162842,
+                  1.7999999523162842
+                ]
+              },
+              {
+                "id": "runtime-decal-000003",
+                "texture": "decal-soot",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  1.7999999523162842,
+                  1.7999999523162842
+                ]
+              }
+            ],
+            "after": [
+              {
+                "id": "runtime-decal-000000",
+                "texture": "decal-trigger",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 0.75,
+                "size": [
+                  1.7999999523162842,
+                  1.7999999523162842
+                ]
+              },
+              {
+                "id": "runtime-decal-000003",
+                "texture": "decal-soot",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  1.7999999523162842,
+                  1.7999999523162842
+                ]
+              }
+            ],
+            "late": [
+              {
+                "id": "runtime-decal-000000",
+                "texture": "decal-trigger",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 0.75,
+                "size": [
+                  1.7999999523162842,
+                  1.7999999523162842
+                ]
+              },
+              {
+                "id": "runtime-decal-000003",
+                "texture": "decal-soot",
+                "color": [
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "lifetime": 10,
+                "size": [
+                  1.7999999523162842,
+                  1.7999999523162842
+                ]
+              }
+            ]
+          },
+          "ids": {
+            "hold": "runtime-decal-000000",
+            "exitTextured": "runtime-decal-000001",
+            "exitUntextured": "runtime-decal-000002",
+            "keep": "runtime-decal-000003"
+          },
+          "colliders": {
+            "enter": {
+              "hold": true,
+              "exitTextured": false,
+              "exitUntextured": false,
+              "exitKeep": false
+            },
+            "after": {
+              "hold": true,
+              "exitTextured": false,
+              "exitUntextured": false,
+              "exitKeep": false
+            }
+          },
+          "captures": {
+            "enter": "enter.png",
+            "after": "after.png",
+            "late": "late.png"
+          }
         },
-        "bl": {
-          "magenta": 245,
-          "other": 333,
-          "blue": 4463
+        "captures": {
+          "enter": {
+            "sha256": "dc6ce64f07bbc1be991b846b53901d738aad07ea5f8a5d8f3e205f33161a6878",
+            "bytes": 4268,
+            "path": "webgl/exit/enter.png"
+          },
+          "after": {
+            "sha256": "ff4dd15f962c8e84cb02ba3f7ba2f63f209d02aa7b0c6fa92edf48132a6061ca",
+            "bytes": 4260,
+            "path": "webgl/exit/after.png"
+          },
+          "late": {
+            "sha256": "6b0decec96d6c568650fce672421ae738273568df50960e2ceb86474c1af2dd6",
+            "bytes": 4252,
+            "path": "webgl/exit/late.png"
+          }
         },
-        "br": {
-          "other": 628,
-          "yellow": 4413
+        "regions": {
+          "hold": {
+            "box": [
+              157,
+              202,
+              285,
+              330
+            ],
+            "enter": {
+              "cyan": 16384
+            },
+            "after": {
+              "cyan": 16384
+            },
+            "late": {
+              "other": 16384
+            }
+          },
+          "exit_textured": {
+            "box": [
+              436,
+              202,
+              564,
+              330
+            ],
+            "enter": {
+              "cyan": 16384
+            },
+            "after": {
+              "other": 16384
+            },
+            "late": {
+              "other": 16384
+            }
+          },
+          "exit_untextured": {
+            "box": [
+              716,
+              202,
+              844,
+              330
+            ],
+            "enter": {
+              "yellow": 16384
+            },
+            "after": {
+              "other": 16384
+            },
+            "late": {
+              "other": 16384
+            }
+          },
+          "exit_keep": {
+            "box": [
+              995,
+              202,
+              1123,
+              330
+            ],
+            "enter": {
+              "magenta": 16384
+            },
+            "after": {
+              "magenta": 16384
+            },
+            "late": {
+              "magenta": 16384
+            }
+          },
+          "missing": {
+            "box": [
+              364,
+              404,
+              506,
+              546
+            ],
+            "enter": {
+              "blue": 20164
+            },
+            "after": {
+              "blue": 20164
+            },
+            "late": {
+              "blue": 20164
+            }
+          },
+          "oversized": {
+            "box": [
+              774,
+              404,
+              916,
+              546
+            ],
+            "enter": {
+              "green": 20164
+            },
+            "after": {
+              "green": 20164
+            },
+            "late": {
+              "green": 20164
+            }
+          }
+        },
+        "hold_fade_luma": {
+          "enter": 170.0,
+          "after": 168.0
+        },
+        "changes": {
+          "enter_to_after": {
+            "pixels": 84168,
+            "outside_allowed": 0
+          },
+          "after_to_late": {
+            "pixels": 28056,
+            "outside_allowed": 0
+          }
         }
       },
-      "expiry_changed": {
-        "pixels": 34782,
-        "bbox": {
-          "x": 593,
-          "y": 382,
-          "width": 187,
-          "height": 186
+      "limits": {
+        "passed": true,
+        "backend": "Gl",
+        "browser_version": "Chrome/161.0.8219.4",
+        "ticks": {
+          "basic": 1,
+          "exit": 2
+        },
+        "state": {
+          "statuses": {
+            "count": {
+              "file": "browser-decals-over-budget.vpak",
+              "text": "Could not open browser-decals-over-budget.vpak. decal texture count budget exceeded"
+            },
+            "byte": {
+              "file": "browser-decals-byte-budget.vpak",
+              "text": "Could not open browser-decals-byte-budget.vpak. decal texture byte budget exceeded"
+            },
+            "basic": "browser-decals.vpak",
+            "exit": "browser-decals-exit.vpak"
+          },
+          "backend": "Gl",
+          "ticks": {
+            "basic": 1,
+            "exit": 2
+          },
+          "basicRuntime": [
+            {
+              "id": "runtime-decal-000000",
+              "texture": "decal-trigger"
+            }
+          ],
+          "exitRuntime": [
+            {
+              "id": "runtime-decal-000000",
+              "texture": "decal-trigger",
+              "lifetime": 0.75
+            },
+            {
+              "id": "runtime-decal-000001",
+              "texture": "decal-trigger",
+              "lifetime": 10
+            },
+            {
+              "id": "runtime-decal-000002",
+              "texture": null,
+              "lifetime": 10
+            },
+            {
+              "id": "runtime-decal-000003",
+              "texture": "decal-soot",
+              "lifetime": 10
+            }
+          ],
+          "captures": {
+            "basic": "recovery-basic.png",
+            "exit": "recovery-exit.png"
+          }
+        },
+        "captures": {
+          "recovery_basic": {
+            "sha256": "3775c3ccefe488ca35966b732cee6dc6027151766d2f52ff15751c0482b7fad6",
+            "bytes": 5431,
+            "path": "webgl/limits/recovery-basic.png"
+          },
+          "recovery_exit": {
+            "sha256": "dc6ce64f07bbc1be991b846b53901d738aad07ea5f8a5d8f3e205f33161a6878",
+            "bytes": 4268,
+            "path": "webgl/limits/recovery-exit.png"
+          }
+        },
+        "regions": {
+          "basic": {
+            "burn": {
+              "red": 4354,
+              "yellow": 5210,
+              "green": 4534,
+              "other": 1053,
+              "magenta": 550,
+              "blue": 4463
+            },
+            "soot": {
+              "magenta": 20164
+            },
+            "untextured": {
+              "yellow": 20164
+            },
+            "missing": {
+              "blue": 20164
+            },
+            "broken": {
+              "green": 16256
+            },
+            "trigger": {
+              "cyan": 20306
+            }
+          },
+          "exit": {
+            "hold": {
+              "cyan": 16384
+            },
+            "exit_textured": {
+              "cyan": 16384
+            },
+            "exit_untextured": {
+              "yellow": 16384
+            },
+            "exit_keep": {
+              "magenta": 16384
+            },
+            "missing": {
+              "blue": 20164
+            },
+            "oversized": {
+              "green": 20164
+            }
+          }
+        },
+        "recovery_changed": {
+          "pixels": 248598,
+          "bbox": {
+            "x": 137,
+            "y": 140,
+            "width": 1006,
+            "height": 428
+          }
         }
       }
     }

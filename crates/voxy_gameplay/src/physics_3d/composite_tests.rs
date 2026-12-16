@@ -59,10 +59,12 @@ fn bar(
                     crate::CompositePart3D {
                         center: [-0.5, 0.0, 0.0],
                         size: [1.0; 3],
+                        ..Default::default()
                     },
                     crate::CompositePart3D {
                         center: [0.5, 0.0, 0.0],
                         size: [1.0; 3],
+                        ..Default::default()
                     },
                 ],
                 mass,
@@ -91,6 +93,7 @@ fn single_composite(
                 parts: vec![crate::CompositePart3D {
                     center: [0.0; 3],
                     size: [1.0; 3],
+                    ..Default::default()
                 }],
                 mass,
                 restitution: 0.0,
@@ -121,10 +124,12 @@ fn asymmetric_composite(
                     crate::CompositePart3D {
                         center: [0.0, 0.0, 0.0],
                         size: [1.0; 3],
+                        ..Default::default()
                     },
                     crate::CompositePart3D {
                         center: [2.0, 0.0, 0.0],
                         size: [1.0; 3],
+                        ..Default::default()
                     },
                 ],
                 mass,
@@ -243,7 +248,11 @@ fn static_composite(
             crate::CompositeCollider3D {
                 parts: parts
                     .into_iter()
-                    .map(|(center, size)| crate::CompositePart3D { center, size })
+                    .map(|(center, size)| crate::CompositePart3D {
+                        center,
+                        size,
+                        ..Default::default()
+                    })
                     .collect(),
             },
         )
@@ -1379,7 +1388,7 @@ fn composite_checkpoint_v6_roundtrip_legacy_tamper_and_continuation() {
 
     // Future versions are rejected; v1-v5 must not carry composite_roots.
     let mut future = wire.clone();
-    future["version"] = 10.into();
+    future["version"] = 11.into();
     reject(&mut restored, future, "future version");
     let mut stray = wire.clone();
     stray["version"] = 5.into();

@@ -606,6 +606,8 @@ pub const HDR_SCENE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Flo
 pub struct BodycamPostProcess {
     hdr_texture: wgpu::Texture,
     hdr_view: wgpu::TextureView,
+    depth_texture: wgpu::Texture,
+    depth_view: wgpu::TextureView,
     sampler: wgpu::Sampler,
     uniform_buffer: wgpu::Buffer,
     bind_group_layout: wgpu::BindGroupLayout,
@@ -614,23 +616,43 @@ pub struct BodycamPostProcess {
     uniforms: BodycamPostUniforms,
     width: u32,
     height: u32,
+    render_width: u32,
+    render_height: u32,
+    render_scale: f32,
 }
 
 impl BodycamPostProcess {
     #[must_use]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "predates the function-size ratchet (docs/PLAN.md R1)"
-    )]
     pub fn new(
         device: &wgpu::Device,
         target_format: wgpu::TextureFormat,
         width: u32,
         height: u32,
     ) -> Self {
+        Self::new_with_scale(device, target_format, width, height, 1.0)
+    }
+
+    /// Creates the bodycam post chain with an HDR scene target rendered at `scale` of the
+    /// output resolution (0.25..=1.0; 1.0 is the unchanged full-quality path). The post
+    /// shader's linear sampler upscales the scaled HDR target to the full output.
+    #[must_use]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "mirrors the pipeline construction above the scale split"
+    )]
+    pub fn new_with_scale(
+        device: &wgpu::Device,
+        target_format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+        render_scale: f32,
+    ) -> Self {
         let width = width.max(1);
         let height = height.max(1);
-        let (hdr_texture, hdr_view) = create_hdr_target(device, width, height);
+        let render_scale = render_scale.clamp(0.25, 1.0);
+        let (render_width, render_height) = scaled_dimensions(width, height, render_scale);
+        let (hdr_texture, hdr_view) = create_hdr_target(device, render_width, render_height);
+        let (depth_texture, depth_view) = create_depth_target(device, render_width, render_height);
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("Voxy bodycam HDR linear sampler"),
             address_mode_u: wgpu::AddressMode::ClampToEdge,
@@ -739,6 +761,8 @@ impl BodycamPostProcess {
         Self {
             hdr_texture,
             hdr_view,
+            depth_texture,
+            depth_view,
             sampler,
             uniform_buffer,
             bind_group_layout,
@@ -747,6 +771,9 @@ impl BodycamPostProcess {
             uniforms,
             width,
             height,
+            render_width,
+            render_height,
+            render_scale,
         }
     }
 
@@ -758,7 +785,12 @@ impl BodycamPostProcess {
         }
         self.width = width;
         self.height = height;
-        (self.hdr_texture, self.hdr_view) = create_hdr_target(device, width, height);
+        (self.render_width, self.render_height) =
+            scaled_dimensions(width, height, self.render_scale);
+        (self.hdr_texture, self.hdr_view) =
+            create_hdr_target(device, self.render_width, self.render_height);
+        (self.depth_texture, self.depth_view) =
+            create_depth_target(device, self.render_width, self.render_height);
         self.uniforms.resolution = [
             width as f32,
             height as f32,
@@ -773,6 +805,52 @@ impl BodycamPostProcess {
             &self.sampler,
             &self.uniform_buffer,
         );
+    }
+
+    /// Changes the HDR scene render scale while keeping the output resolution and post
+    /// uniforms unchanged. `scale == 1.0` restores the full-quality target.
+    pub fn set_render_scale(&mut self, device: &wgpu::Device, scale: f32) {
+        let scale = scale.clamp(0.25, 1.0);
+        if (self.render_scale - scale).abs() <= f32::EPSILON {
+            return;
+        }
+        self.render_scale = scale;
+        (self.render_width, self.render_height) = scaled_dimensions(self.width, self.height, scale);
+        (self.hdr_texture, self.hdr_view) =
+            create_hdr_target(device, self.render_width, self.render_height);
+        (self.depth_texture, self.depth_view) =
+            create_depth_target(device, self.render_width, self.render_height);
+        self.bind_group = create_post_bind_group(
+            device,
+            &self.bind_group_layout,
+            &self.hdr_view,
+            &self.sampler,
+            &self.uniform_buffer,
+        );
+    }
+
+    /// Output resolution (post-process target).
+    #[must_use]
+    pub const fn output_size(&self) -> (u32, u32) {
+        (self.width, self.height)
+    }
+
+    /// Scaled HDR scene-target resolution.
+    #[must_use]
+    pub const fn render_size(&self) -> (u32, u32) {
+        (self.render_width, self.render_height)
+    }
+
+    /// Current HDR scene render scale (1.0 = full quality).
+    #[must_use]
+    pub const fn render_scale(&self) -> f32 {
+        self.render_scale
+    }
+
+    /// Scaled scene-target depth view used by bodycam passes.
+    #[must_use]
+    pub const fn depth_view(&self) -> &wgpu::TextureView {
+        &self.depth_view
     }
 
     pub fn update_from_rig(&mut self, queue: &wgpu::Queue, rig: &BodycamRig, frame_index: u64) {
@@ -885,6 +963,38 @@ impl BodycamPostProcess {
         pass.set_bind_group(0, &self.bind_group, &[]);
         pass.draw(0..3, 0..1);
     }
+}
+
+fn scaled_dimensions(width: u32, height: u32, scale: f32) -> (u32, u32) {
+    (
+        ((width as f32) * scale).round().max(1.0) as u32,
+        ((height as f32) * scale).round().max(1.0) as u32,
+    )
+}
+
+fn create_depth_target(
+    device: &wgpu::Device,
+    width: u32,
+    height: u32,
+) -> (wgpu::Texture, wgpu::TextureView) {
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Voxy bodycam scaled depth"),
+        size: wgpu::Extent3d {
+            width: width.max(1),
+            height: height.max(1),
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
 }
 
 fn create_hdr_target(

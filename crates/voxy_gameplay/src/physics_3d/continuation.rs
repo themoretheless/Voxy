@@ -26,6 +26,7 @@ fn asymmetric(scene: &mut SceneGraph) -> NodeId {
                     .map(|x| CompositePart3D {
                         center: [x, 0., 0.],
                         size: [0.5; 3],
+                        ..Default::default()
                     })
                     .to_vec(),
                 mass: 4.,
@@ -354,6 +355,7 @@ fn offset_static_composite_cannot_silently_use_an_unrelated_parent_space() {
                 parts: vec![CompositePart3D {
                     center: [1., 0., 0.],
                     size: [0.5; 3],
+                    ..Default::default()
                 }],
             },
         )
