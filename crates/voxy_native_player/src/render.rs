@@ -13,6 +13,8 @@ pub use offscreen::{OffscreenRenderer, capture_offscreen_png};
 #[cfg(test)]
 #[path = "render/animation_reference.rs"]
 mod animation_reference;
+#[path = "render/decal.rs"]
+mod decal;
 #[path = "render/draw_transform.rs"]
 mod draw_transform;
 use draw_transform::DrawTransform;
@@ -33,14 +35,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Instant;
 use voxy_assets::{AssetId, AssetLocations, AssetSourceProvider, SourcePath};
-use voxy_gameplay::{
-    Decal3D, UiControl, append_focus_ring, control_overlay_rects, prepare_ui_text,
-};
+use voxy_gameplay::{UiControl, append_focus_ring, control_overlay_rects, prepare_ui_text};
 use voxy_model::{ImportedGltf, ModelAsset, ModelGeometry};
+#[cfg(test)]
+use voxy_render::SceneVertex;
 use voxy_render::{
-    ObjAsset, ObjLimits, OrbitView, RenderOutcome, SceneCamera, SceneDepthMode, SceneDraw,
-    SceneGeometry, SceneLodHistory, SceneMesh, SceneProjection, SceneRenderer, SceneTexture,
-    SceneTransform, SceneVertex, UiTextDraw,
+    ObjAsset, ObjLimits, OrbitView, RenderOutcome, SceneCamera, SceneDraw, SceneGeometry,
+    SceneLodHistory, SceneMesh, SceneProjection, SceneRenderer, SceneTexture, SceneTransform,
+    UiTextDraw,
 };
 
 pub use voxy_render::LAMBERT_SCENE_SHADER as STANDALONE_MATERIAL_WGSL;
@@ -139,8 +141,9 @@ pub struct StandaloneGraphics {
     pub(crate) ui_matrix: Mat4,
     notice: Option<ui_cache::NoticeDraw>,
     ui_transform: SceneTransform,
-    decal_geometry: Option<SceneGeometry>,
-    decal_geometry_secondary: Option<SceneGeometry>,
+    decal_geometries: Vec<decal::UploadedDecal>,
+    decal_geometries_secondary: Vec<decal::UploadedDecal>,
+    decal_textures: decal::DecalTextures,
     skins: skin::Skins,
 
     decal_transform: SceneTransform,
@@ -242,8 +245,9 @@ impl StandaloneGraphics {
             ui_matrix: Mat4::IDENTITY,
             notice: None,
             ui_transform,
-            decal_geometry: None,
-            decal_geometry_secondary: None,
+            decal_geometries: Vec::new(),
+            decal_geometries_secondary: Vec::new(),
+            decal_textures: Default::default(),
             skins: Default::default(),
 
             decal_transform,
@@ -543,55 +547,54 @@ impl StandaloneGraphics {
                 }
             }
         }
+        self.decal_textures.refresh(
+            &self.renderer,
+            device,
+            queue,
+            &runtime.project,
+            &runtime.project.loaded.graph,
+        )?;
         let graph = &runtime.project.loaded.graph;
-        let primary_mesh = build_decal_mesh(graph, &runtime.decals, Some(setup.primary_eye))?;
-        let secondary_mesh = setup
-            .secondary_eye
-            .map(|eye| build_decal_mesh(graph, &runtime.decals, Some(eye)))
-            .transpose()?
-            .flatten();
-        let upload = |mesh: Option<SceneMesh>,
-                      renderer: &SceneRenderer,
-                      device: &wgpu::Device|
-         -> Result<Option<SceneGeometry>, String> {
-            match mesh {
-                Some(mesh) => {
-                    let mut geometry = renderer
-                        .upload_mesh(device, &mesh)
-                        .map_err(|error| error.to_string())?;
-                    geometry.set_depth_mode(SceneDepthMode::Transparent);
-                    Ok(Some(geometry))
-                }
-                None => Ok(None),
-            }
+        let primary_groups =
+            decal::build_decal_meshes(graph, &runtime.decals, Some(setup.primary_eye))?;
+        let secondary_groups = match setup.secondary_eye {
+            Some(eye) => decal::build_decal_meshes(graph, &runtime.decals, Some(eye))?,
+            None => Vec::new(),
         };
-        self.decal_geometry = upload(primary_mesh, &self.renderer, device)?;
-        self.decal_geometry_secondary = upload(secondary_mesh, &self.renderer, device)?;
-        if self.decal_geometry.is_some() {
+        self.decal_geometries = decal::upload_decal_groups(&self.renderer, device, primary_groups)?;
+        self.decal_geometries_secondary =
+            decal::upload_decal_groups(&self.renderer, device, secondary_groups)?;
+        if !self.decal_geometries.is_empty() {
             self.decal_transform
                 .update(queue, vp)
                 .map_err(|e| e.to_string())?;
-            if let Some(geometry) = &self.decal_geometry {
+            for group in &self.decal_geometries {
                 world_draws.push(SceneDraw {
-                    geometry,
-                    texture: &self.white_texture,
+                    geometry: &group.geometry,
+                    texture: self
+                        .decal_textures
+                        .texture(group.texture.as_deref(), &self.white_texture),
                     transform: &self.decal_transform,
                     overlay: false,
                 });
             }
         }
         if let Some(secondary_vp) = secondary_vp
-            && let Some(geometry) = &self.decal_geometry_secondary
+            && !self.decal_geometries_secondary.is_empty()
         {
             self.decal_transform_secondary
                 .update(queue, secondary_vp)
                 .map_err(|e| e.to_string())?;
-            secondary_draws.push(SceneDraw {
-                geometry,
-                texture: &self.white_texture,
-                transform: &self.decal_transform_secondary,
-                overlay: false,
-            });
+            for group in &self.decal_geometries_secondary {
+                secondary_draws.push(SceneDraw {
+                    geometry: &group.geometry,
+                    texture: self
+                        .decal_textures
+                        .texture(group.texture.as_deref(), &self.white_texture),
+                    transform: &self.decal_transform_secondary,
+                    overlay: false,
+                });
+            }
         }
         if self.ui_geometry.is_some()
             || !self.ui_text_draws.is_empty()
@@ -846,80 +849,6 @@ fn particle_sprites(
         .into_iter()
         .map(|(_, rect, color)| (rect, color))
         .collect()
-}
-
-fn world_distance(graph: &voxy_scene::SceneGraph, owner: voxy_scene::NodeId, eye: Vec3) -> f32 {
-    graph
-        .world_matrix(owner)
-        .ok()
-        .map_or(0.0, |world| world.w_axis.truncate().distance_squared(eye))
-}
-
-fn build_decal_mesh(
-    graph: &voxy_scene::SceneGraph,
-    decals: &voxy_gameplay::SceneDecals,
-    eye: Option<Vec3>,
-) -> Result<Option<SceneMesh>, String> {
-    let mut vertices = Vec::new();
-    let mut normals = Vec::new();
-    let mut indices = Vec::new();
-    let mut owners: Vec<_> = decals.owners().collect();
-    if let Some(eye) = eye {
-        owners.sort_by(|left, right| {
-            let left = graph
-                .world_matrix(*left)
-                .ok()
-                .map_or(0.0, |world| world.w_axis.truncate().distance_squared(eye));
-            let right = world_distance(graph, *right, eye);
-            right.total_cmp(&left)
-        });
-    }
-    for owner in owners {
-        let Some(decal) = graph
-            .component::<Decal3D>(owner)
-            .map_err(|error| error.to_string())?
-        else {
-            continue;
-        };
-        if !decal.valid() {
-            return Err("invalid game.decal-3d.v1 descriptor".into());
-        }
-        let alpha = decals.alpha(owner);
-        if alpha <= 0.0 {
-            continue;
-        }
-        let world = graph
-            .world_matrix(owner)
-            .map_err(|error| error.to_string())?;
-        let base = vertices.len() as u32;
-        let normal = world
-            .transform_vector3(Vec3::Z)
-            .normalize_or_zero()
-            .to_array();
-        for (x, y) in [(-0.5, -0.5), (0.5, -0.5), (0.5, 0.5), (-0.5, 0.5)] {
-            normals.push(normal);
-            let position =
-                world.transform_point3(Vec3::new(x * decal.size[0], y * decal.size[1], 0.001));
-            vertices.push(SceneVertex {
-                position: position.to_array(),
-                uv: [x + 0.5, 0.5 - y],
-                color: [
-                    decal.color[0],
-                    decal.color[1],
-                    decal.color[2],
-                    decal.color[3] * alpha,
-                ],
-            });
-        }
-        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
-    }
-    if vertices.is_empty() {
-        return Ok(None);
-    }
-    SceneMesh::new(vertices, indices)
-        .and_then(|mesh| mesh.with_normals(normals))
-        .map(Some)
-        .map_err(|error| error.to_string())
 }
 
 fn model_part(graph: &voxy_scene::SceneGraph, owner: NodeId) -> Option<u32> {
@@ -2217,6 +2146,7 @@ mod control_tests {
             .insert_component(
                 owner,
                 voxy_gameplay::Decal3D {
+                    texture: None,
                     size: [2.0, 4.0],
                     color: [1.0, 0.5, 0.25, 1.0],
                     lifetime: None,
@@ -2225,7 +2155,9 @@ mod control_tests {
             )
             .unwrap();
         let decals = voxy_gameplay::SceneDecals::build(&scene).unwrap();
-        let mesh = build_decal_mesh(&scene, &decals, None).unwrap().unwrap();
+        let mesh = decal::build_decal_mesh(&scene, &decals, None)
+            .unwrap()
+            .unwrap();
         assert_eq!(mesh.vertices().len(), 4);
         assert_eq!(mesh.indices().len(), 6);
         assert!(mesh.vertices()[0].position[2] > 0.0);
@@ -2248,6 +2180,7 @@ mod control_tests {
                 .insert_component(
                     owner,
                     voxy_gameplay::Decal3D {
+                        texture: None,
                         size: [1.0; 2],
                         color: [1.0; 4],
                         lifetime: None,
@@ -2257,7 +2190,7 @@ mod control_tests {
                 .unwrap();
         }
         let decals = voxy_gameplay::SceneDecals::build(&scene).unwrap();
-        let mesh = build_decal_mesh(&scene, &decals, Some(Vec3::new(0.0, 0.0, 10.0)))
+        let mesh = decal::build_decal_mesh(&scene, &decals, Some(Vec3::new(0.0, 0.0, 10.0)))
             .unwrap()
             .unwrap();
         assert!((mesh.vertices()[0].position[2] - 1.001).abs() < 1e-4);

@@ -621,6 +621,7 @@ impl App {
             player_input,
             key_map: _,
             ui_actions,
+            navigation: _,
         } = &self.play;
         if playing.is_some() || simulation.is_some() {
             return Err("idle Play source mode changed during restore preparation".into());

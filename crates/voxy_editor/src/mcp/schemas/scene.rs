@@ -88,6 +88,7 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
 
 fn effects() -> Vec<SchemaEntry> {
     let decal = Decal3D {
+        texture: Some("decal".into()),
         size: [1.; 2],
         color: [1.; 4],
         lifetime: Some(2.),
@@ -121,13 +122,13 @@ fn effects() -> Vec<SchemaEntry> {
         entry(
             "game.decal-3d.v1",
             "effects",
-            "Surface decal with timed fading.",
+            "Surface decal with timed fading and optional project texture asset key.",
             &decal,
         ),
         entry(
             "game.trigger-decal-3d.v1",
             "effects",
-            "Spawn a decal on trigger entry.",
+            "Spawn a textured or untextured decal on trigger entry.",
             &TriggerDecal3D {
                 decal,
                 despawn_on_exit: true,

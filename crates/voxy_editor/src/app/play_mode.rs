@@ -367,7 +367,7 @@ impl App {
                                         rotation,
                                         scale,
                                     },
-                                    trigger_decal.decal,
+                                    trigger_decal.decal.clone(),
                                 )
                                 .map_err(|error| voxy_scene::SystemFailure {
                                     system: "trigger.decal".into(),
@@ -437,6 +437,26 @@ impl App {
                 result?;
             }
             let cmd_ns = u64::try_from(cmd_start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            // Refresh dynamic navigation after the frame's fixed steps and
+            // command barrier, before character physics/portable snapshots are
+            // synchronized for the next tick. Rejections keep prior routes and
+            // stay observable through `App::play_navigation_diagnostics`.
+            let nav_start = Instant::now();
+            {
+                let object_ids = &self.object_ids;
+                let instances = &self.instances;
+                let resolve = |id: &voxy_scene::ObjectId| {
+                    object_ids
+                        .iter()
+                        .zip(instances)
+                        .find_map(|(candidate, node)| (candidate == id).then_some(*node))
+                };
+                let navigation = &mut self.play.navigation;
+                let physics = self.play.physics.as_mut();
+                navigation.refresh(&mut self.scene, resolve, physics)?;
+            }
+            sim_physics_ns = sim_physics_ns
+                .saturating_add(u64::try_from(nav_start.elapsed().as_nanos()).unwrap_or(u64::MAX));
             if let Some(physics) = &mut self.play.physics {
                 let sync_start = Instant::now();
                 physics.synchronize(&self.scene)?;
@@ -479,6 +499,29 @@ impl App {
             self.transition_play_scene(&target)?;
         }
         Ok(())
+    }
+
+    /// Rebuilds the dynamic navigation snapshot from the prepared Play scene.
+    pub(crate) fn adopt_play_navigation(&mut self) -> Result<(), Box<dyn std::error::Error>> {
+        let object_ids = &self.object_ids;
+        let instances = &self.instances;
+        let resolve = |id: &voxy_scene::ObjectId| {
+            object_ids
+                .iter()
+                .zip(instances)
+                .find_map(|(candidate, node)| (candidate == id).then_some(*node))
+        };
+        let navigation = &mut self.play.navigation;
+        navigation.adopt(&self.scene, resolve)
+    }
+
+    /// Dynamic navigation diagnostics for the active Play session.
+    #[must_use]
+    #[allow(dead_code)]
+    pub(crate) fn play_navigation_diagnostics(
+        &self,
+    ) -> Option<crate::play_session::PlayNavigationDiagnostics> {
+        self.play.navigation.diagnostics()
     }
 
     pub(crate) fn start_standalone(&mut self) -> Result<(), Box<dyn std::error::Error>> {
@@ -667,6 +710,7 @@ impl App {
                 for (owner, route) in routes {
                     self.scene.insert_component(owner, route)?;
                 }
+                self.adopt_play_navigation()?;
                 let has_characters = self.scene.components::<CharacterBody>().next().is_some()
                     || self.scene.components::<BoxCollider>().next().is_some();
                 if has_characters {
@@ -741,6 +785,470 @@ impl App {
             self.trace.pending = true;
             self.trace.last_outcome = None;
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod navigation_tests {
+    use super::*;
+    use serde_json::{Value, json};
+    use std::path::{Path, PathBuf};
+    use voxy_gameplay::{
+        BoxCollider, CharacterBody, NavigationRefreshState, NpcDestination, NpcRoute,
+    };
+    use voxy_scene::{NodeId, ObjectId, Transform};
+
+    struct Temp(PathBuf);
+    impl Temp {
+        fn new() -> Self {
+            let nonce = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos();
+            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let index = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "voxy-play-nav-{}-{nonce}-{index}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for Temp {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn nav_scene(
+        cells: [u32; 2],
+        goal: [f64; 2],
+        body: [f32; 3],
+        floor_position: [f32; 3],
+        floor_half: [f32; 3],
+    ) -> Value {
+        json!({
+            "version": 1,
+            "objects": [
+                {
+                    "id": "floor",
+                    "parent": null,
+                    "name": "Floor",
+                    "active": true,
+                    "translation": floor_position,
+                    "rotation": [0.0, 0.0, 0.0, 1.0],
+                    "scale": [1.0, 1.0, 1.0],
+                    "components": { "game.box.v1": { "half_extents": floor_half } }
+                },
+                {
+                    "id": "npc",
+                    "parent": null,
+                    "name": "NPC",
+                    "active": true,
+                    "translation": body,
+                    "rotation": [0.0, 0.0, 0.0, 1.0],
+                    "scale": [1.0, 1.0, 1.0],
+                    "components": {
+                        "game.character.v1": {
+                            "half_extents": [0.1, 0.1, 0.1],
+                            "speed": 3.0,
+                            "gravity": -9.8,
+                            "jump_speed": 3.0
+                        },
+                        "game.npc-destination.v1": {
+                            "origin": [0.0, 0.0],
+                            "cells": cells,
+                            "cell_size": 1.0,
+                            "floor_y": [-0.1, 0.2],
+                            "max_step_height": 0.02,
+                            "max_slope_tan": 0.6,
+                            "min_clearance": 0.4,
+                            "goal": goal
+                        }
+                    }
+                }
+            ]
+        })
+    }
+
+    fn project_with_scene(
+        temp: &Temp,
+        name: &str,
+        scene: &Value,
+    ) -> Result<PathBuf, Box<dyn std::error::Error>> {
+        let directory = temp.0.join(name);
+        let project = crate::project::create(&directory, "Dynamic navigation")
+            .map_err(|error| format!("create project in {directory:?}: {error}"))?;
+        std::fs::write(
+            directory.join("main.scene.json"),
+            serde_json::to_string_pretty(scene)?,
+        )?;
+        Ok(project)
+    }
+
+    fn start(project: &Path) -> Result<(App, NodeId), Box<dyn std::error::Error>> {
+        let mut app =
+            App::from_project(project).map_err(|error| format!("open {project:?}: {error}"))?;
+        app.toggle_play()
+            .map_err(|error| format!("start Play for {project:?}: {error}"))?;
+        let npc = app
+            .resolve_object(&ObjectId("npc".into()))
+            .ok_or("missing NPC node")?;
+        Ok((app, npc))
+    }
+
+    fn route(app: &App, npc: NodeId) -> Result<Vec<[f64; 3]>, Box<dyn std::error::Error>> {
+        Ok(app
+            .scene
+            .component::<NpcRoute>(npc)?
+            .ok_or("missing NpcRoute")?
+            .waypoints()
+            .to_vec())
+    }
+
+    fn position(app: &App, npc: NodeId) -> Result<glam::Vec3, Box<dyn std::error::Error>> {
+        Ok(app.scene.local(npc)?.translation)
+    }
+
+    fn spawn_obstacle(app: &mut App, x: f32, z: f32) -> Result<NodeId, Box<dyn std::error::Error>> {
+        let node = app.scene.spawn(
+            None,
+            Transform {
+                translation: glam::Vec3::new(x, 1.0, z),
+                ..Default::default()
+            },
+        )?;
+        app.scene.insert_component(
+            node,
+            BoxCollider {
+                half_extents: [0.4, 1.0, 0.4],
+            },
+        )?;
+        Ok(node)
+    }
+
+    fn advance(app: &mut App, ticks: u32) -> Result<(), Box<dyn std::error::Error>> {
+        for _ in 0..ticks {
+            app.advance_game(1.0 / 60.0)?;
+        }
+        Ok(())
+    }
+
+    fn advance_until(
+        app: &mut App,
+        npc: NodeId,
+        predicate: impl Fn(glam::Vec3) -> bool,
+        max_ticks: u32,
+    ) -> Result<glam::Vec3, Box<dyn std::error::Error>> {
+        for _ in 0..max_ticks {
+            let current = position(app, npc)?;
+            if predicate(current) {
+                return Ok(current);
+            }
+            app.advance_game(1.0 / 60.0)?;
+        }
+        Err(format!(
+            "NPC did not reach the condition within {max_ticks} ticks: {:?}",
+            position(app, npc)?
+        )
+        .into())
+    }
+
+    #[test]
+    fn play_navigation_unchanged_and_obstacle_behind_preserve_progress()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let project = project_with_scene(
+            &temp,
+            "progress",
+            &nav_scene(
+                [5, 1],
+                [4.5, 0.5],
+                [0.5, 0.1, 0.5],
+                [2.5, -0.25, 0.5],
+                [2.5, 0.25, 0.5],
+            ),
+        )?;
+        let (mut app, npc) = start(&project)?;
+        let initial = app
+            .play_navigation_diagnostics()
+            .ok_or("missing Play navigation diagnostics")?;
+        assert_eq!(initial.revision, 0);
+        assert_eq!(initial.last_state, None);
+        assert_eq!(initial.route_count, 1);
+        assert_eq!(initial.grid_count, 1);
+        assert!(!initial.has_navmesh);
+        assert_eq!(initial.rejected_refreshes, 0);
+        let initial_route = route(&app, npc)?;
+        assert_eq!(initial_route.len(), 5);
+        assert!((initial_route[0][0] - 0.5).abs() < 1e-6);
+        assert!((initial_route[4][0] - 4.5).abs() < 1e-6);
+
+        advance(&mut app, 2)?;
+        let steady = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics")?;
+        assert_eq!(steady.revision, 0);
+        assert_eq!(steady.last_state, Some(NavigationRefreshState::Unchanged));
+        assert_eq!(steady.refresh_attempts, 2);
+        assert_eq!(route(&app, npc)?, initial_route);
+
+        let ahead = advance_until(&mut app, npc, |point| point.x > 1.1, 60)?;
+        assert!(ahead.x < 1.6, "advance overshot: {ahead:?}");
+        let _obstacle = spawn_obstacle(&mut app, 0.5, 0.5)?;
+        advance(&mut app, 1)?;
+        let blocked_behind = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics")?;
+        assert_eq!(blocked_behind.revision, 1);
+        assert_eq!(
+            blocked_behind.last_state,
+            Some(NavigationRefreshState::Rebuilt)
+        );
+        assert_eq!(blocked_behind.preserved_routes, 1);
+        assert_eq!(blocked_behind.recomputed_routes, 0);
+        assert_eq!(blocked_behind.removed_routes, 0);
+        assert_eq!(blocked_behind.unreachable_routes, 0);
+        assert_eq!(blocked_behind.rejected_refreshes, 0);
+        assert_eq!(
+            route(&app, npc)?,
+            initial_route,
+            "an obstacle behind must not replace the active route"
+        );
+        let end = advance_until(&mut app, npc, |point| point.x > 4.35, 120)?;
+        assert!(
+            (end.x - 4.5).abs() < 0.15 && (end.z - 0.5).abs() < 0.1,
+            "{end:?}"
+        );
+        assert_eq!(app.play_navigation_diagnostics().unwrap().revision, 1);
+        app.toggle_play()?;
+        assert!(app.play_navigation_diagnostics().is_none());
+        app.toggle_play()?;
+        let restarted = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics after restart")?;
+        assert_eq!(restarted.revision, 0);
+        assert_eq!(restarted.refresh_attempts, 0);
+        assert_eq!(restarted.route_count, 1);
+        app.toggle_play()?;
+        assert!(app.play_navigation_diagnostics().is_none());
+        app.stop_workers()?;
+        Ok(())
+    }
+
+    #[test]
+    fn play_navigation_replans_for_added_moved_and_removed_obstacles()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let project = project_with_scene(
+            &temp,
+            "obstacles",
+            &nav_scene(
+                [3, 2],
+                [2.5, 0.5],
+                [0.5, 0.1, 0.5],
+                [1.5, -0.25, 1.0],
+                [1.5, 0.25, 1.0],
+            ),
+        )?;
+        let (mut app, npc) = start(&project)?;
+        let initial = route(&app, npc)?;
+        assert_eq!(initial.len(), 3);
+        advance(&mut app, 8)?;
+
+        let obstacle = spawn_obstacle(&mut app, 1.5, 0.5)?;
+        advance(&mut app, 1)?;
+        let added = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics")?;
+        assert_eq!(added.revision, 1);
+        assert_eq!(added.last_state, Some(NavigationRefreshState::Rebuilt));
+        assert_eq!(added.recomputed_routes, 1);
+        assert_eq!(added.rejected_refreshes, 0);
+        let detour = route(&app, npc)?;
+        assert_ne!(detour, initial);
+        assert!(
+            detour.iter().any(|point| point[2] > 1.0),
+            "expected detour around blocked cell: {detour:?}"
+        );
+        advance(&mut app, 4)?;
+
+        app.scene.remove_component::<BoxCollider>(obstacle)?;
+        advance(&mut app, 1)?;
+        let removed = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics")?;
+        assert_eq!(removed.revision, 2);
+        assert_eq!(removed.last_state, Some(NavigationRefreshState::Rebuilt));
+        assert_eq!(removed.recomputed_routes, 1);
+        let direct = route(&app, npc)?;
+        assert_eq!(direct, initial);
+        advance(&mut app, 1)?;
+
+        let obstacle = spawn_obstacle(&mut app, 1.5, 0.5)?;
+        advance(&mut app, 1)?;
+        let added_again = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics")?;
+        assert_eq!(added_again.revision, 3);
+        assert_eq!(added_again.recomputed_routes, 1);
+        assert_ne!(route(&app, npc)?, direct);
+        advance(&mut app, 2)?;
+
+        app.scene.set_local(
+            obstacle,
+            Transform {
+                translation: glam::Vec3::new(1.5, 1.0, 1.5),
+                ..Default::default()
+            },
+        )?;
+        advance(&mut app, 1)?;
+        let moved = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics")?;
+        assert_eq!(moved.revision, 4);
+        assert_eq!(moved.last_state, Some(NavigationRefreshState::Rebuilt));
+        assert_eq!(moved.recomputed_routes, 1);
+        assert_eq!(route(&app, npc)?, initial);
+        let end = advance_until(&mut app, npc, |point| point.x > 2.35, 120)?;
+        assert!(
+            (end.x - 2.5).abs() < 0.15 && (end.z - 0.5).abs() < 0.1,
+            "{end:?}"
+        );
+        app.toggle_play()?;
+        app.stop_workers()?;
+        Ok(())
+    }
+
+    #[test]
+    fn play_navigation_blocked_goal_drops_route_and_recovers_after_clear()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let project = project_with_scene(
+            &temp,
+            "blocked",
+            &nav_scene(
+                [5, 1],
+                [4.5, 0.5],
+                [0.5, 0.1, 0.5],
+                [2.5, -0.25, 0.5],
+                [2.5, 0.25, 0.5],
+            ),
+        )?;
+        let (mut app, npc) = start(&project)?;
+        let _ = advance_until(&mut app, npc, |point| point.x > 1.1, 60)?;
+        let goal_obstacle = spawn_obstacle(&mut app, 4.5, 0.5)?;
+        advance(&mut app, 1)?;
+        let dropped = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics")?;
+        assert_eq!(dropped.revision, 1);
+        assert_eq!(dropped.last_state, Some(NavigationRefreshState::Rebuilt));
+        assert_eq!(dropped.unreachable_routes, 1);
+        assert_eq!(dropped.removed_routes, 1);
+        assert_eq!(dropped.route_count, 0);
+        assert_eq!(dropped.rejected_refreshes, 0);
+        assert!(app.scene.component::<NpcRoute>(npc)?.is_none());
+        let stopped = position(&app, npc)?;
+        advance(&mut app, 10)?;
+        let still = position(&app, npc)?;
+        assert!(
+            (still.x - stopped.x).abs() < 0.2 && still.x < 2.5,
+            "dropped route must not steer the NPC: {stopped:?} -> {still:?}"
+        );
+        app.scene.remove_component::<BoxCollider>(goal_obstacle)?;
+        advance(&mut app, 1)?;
+        let recovered = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics")?;
+        assert_eq!(recovered.revision, 2);
+        assert_eq!(recovered.last_state, Some(NavigationRefreshState::Rebuilt));
+        assert_eq!(recovered.recomputed_routes, 1);
+        assert_eq!(recovered.route_count, 1);
+        assert_eq!(recovered.rejected_refreshes, 0);
+        let resumed = route(&app, npc)?;
+        assert!((resumed.last().expect("goal")[0] - 4.5).abs() < 1e-6);
+        let end = advance_until(&mut app, npc, |point| point.x > 4.35, 120)?;
+        assert!(
+            (end.x - 4.5).abs() < 0.15 && (end.z - 0.5).abs() < 0.1,
+            "{end:?}"
+        );
+        app.toggle_play()?;
+        app.stop_workers()?;
+        Ok(())
+    }
+
+    #[test]
+    fn play_navigation_rejected_refresh_is_observable_and_recovers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = Temp::new();
+        let project = project_with_scene(
+            &temp,
+            "rejected",
+            &nav_scene(
+                [3, 2],
+                [2.5, 0.5],
+                [0.5, 0.1, 0.5],
+                [1.5, -0.25, 1.0],
+                [1.5, 0.25, 1.0],
+            ),
+        )?;
+        let (mut app, npc) = start(&project)?;
+        let initial = route(&app, npc)?;
+        let invalid = app.scene.spawn(
+            None,
+            Transform {
+                translation: glam::Vec3::new(0.5, 0.1, 1.5),
+                ..Default::default()
+            },
+        )?;
+        app.scene.insert_component(
+            invalid,
+            CharacterBody {
+                half_extents: [0.1; 3],
+                speed: 3.0,
+                gravity: -9.8,
+                jump_speed: 3.0,
+            },
+        )?;
+        app.scene.insert_component(
+            invalid,
+            NpcDestination {
+                origin: [0.0; 2],
+                cells: [3, 2],
+                cell_size: 1.0,
+                floor_y: [-0.1, 0.2],
+                max_step_height: 0.02,
+                max_slope_tan: 0.6,
+                min_clearance: 0.4,
+                goal: [50.0, 50.0],
+            },
+        )?;
+        advance(&mut app, 1)?;
+        let rejected = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics")?;
+        assert_eq!(rejected.revision, 0);
+        assert_eq!(rejected.rejected_refreshes, 1);
+        assert!(rejected.last_error.is_some());
+        assert_eq!(rejected.route_count, 1);
+        assert_eq!(route(&app, npc)?, initial);
+        app.scene
+            .component_mut::<NpcDestination>(invalid)?
+            .expect("destination")
+            .goal = [1.5, 0.5];
+        advance(&mut app, 1)?;
+        let recovered = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics")?;
+        assert_eq!(recovered.revision, 1);
+        assert_eq!(recovered.rejected_refreshes, 1);
+        assert!(recovered.last_error.is_none());
+        assert_eq!(recovered.route_count, 2);
+        app.toggle_play()?;
+        app.stop_workers()?;
         Ok(())
     }
 }

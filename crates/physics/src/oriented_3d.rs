@@ -85,15 +85,25 @@
 //! Geometry (primitives, inertia, SAT manifolds, sphere-OBB and tolerance
 //! helpers) lives in `geometry`, query helpers and sweeps in `queries`, body
 //! types in `body` and the stepping loop in `solver`; all are re-exported here.
+//!
+//! [`step_oriented_scene_3d`] extends the same world with dynamic and static
+//! spheres ([`OrientedBodies3D`]/[`OrientedStatics3D`]) so a box/sphere scene
+//! can be simulated in one pass: sphere-OBB and sphere-sphere contacts share
+//! the sequential-impulse solver, rolling friction and sleeping. Sphere sweeps
+//! use a conservative closing-rate bound (a sphere's rotation does not change
+//! its shape). The box-only entry points keep their original behaviour and
+//! ordering untouched.
 
 mod body;
 mod geometry;
+mod mixed;
 mod quat;
 mod queries;
 mod solver;
 
 pub use body::*;
 pub use geometry::*;
+pub use mixed::{OrientedBodies3D, OrientedStatics3D};
 pub use quat::*;
 pub use queries::*;
 pub use solver::*;

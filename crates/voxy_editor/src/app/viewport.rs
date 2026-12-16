@@ -620,36 +620,17 @@ impl App {
             }
             graphics.lod_pending = pending;
             graphics.residency_cache.geometry_live = live;
-            let mut decal_meshes = Vec::new();
-            for &(view, _, _, ref camera) in &views {
-                let eye = camera.as_ref().map(|camera| camera.eye);
-                if let Some(mesh) =
-                    super::decals::build_mesh(&self.scene, self.play.decals.as_ref(), eye)?
-                {
-                    decal_meshes.push((view, mesh));
-                }
-            }
+            super::decals::refresh_textures(
+                graphics,
+                &self.authoring.authoring_project,
+                &self.scene,
+            )?;
             graphics.decal_geometries.clear();
-            for (view, mesh) in &decal_meshes {
-                let mut geometry = graphics.renderer.upload_mesh(&graphics.device, mesh)?;
-                geometry.set_depth_mode(voxy_render::SceneDepthMode::Transparent);
-                graphics.decal_geometries.insert(*view, geometry);
-            }
-            for &(view, _, view_projection, _) in &views {
-                if !graphics.decal_geometries.contains_key(&view) {
-                    continue;
-                }
-                if !graphics.decal_transforms.contains_key(&view) {
-                    graphics.decal_transforms.insert(
-                        view,
-                        graphics
-                            .renderer
-                            .create_transform(&graphics.device, Mat4::IDENTITY)?,
-                    );
-                }
-                if let Some(transform) = graphics.decal_transforms.get_mut(&view) {
-                    transform.update(&graphics.queue, view_projection)?;
-                }
+            for &(view, _, view_projection, ref camera) in &views {
+                let eye = camera.as_ref().map(|camera| camera.eye);
+                let groups =
+                    super::decals::build_mesh_groups(&self.scene, self.play.decals.as_ref(), eye)?;
+                super::decals::upload_groups(graphics, view, groups, view_projection)?;
             }
             if grid_visible {
                 for &(view, region, projection, camera) in &views {
@@ -848,15 +829,19 @@ impl App {
                         overlay: false,
                     });
                 }
-                if let Some(geometry) = graphics.decal_geometries.get(&view)
+                if let Some(groups) = graphics.decal_geometries.get(&view)
                     && let Some(transform) = graphics.decal_transforms.get(&view)
                 {
-                    draws.push(SceneDraw {
-                        geometry,
-                        texture: &graphics.texture,
-                        transform,
-                        overlay: false,
-                    });
+                    for (texture, geometry) in groups {
+                        draws.push(SceneDraw {
+                            geometry,
+                            texture: graphics
+                                .decal_textures
+                                .texture(texture.as_deref(), &graphics.texture),
+                            transform,
+                            overlay: false,
+                        });
+                    }
                 }
                 view_draws.push(draws);
                 view_casters.push(casters);

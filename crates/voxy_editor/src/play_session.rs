@@ -3,6 +3,8 @@ use std::time::Instant;
 use voxy_gameplay::CharacterPhysics;
 use voxy_input::InputMap;
 use voxy_scene::{SceneDocument, SceneGraph, SceneSimulation};
+mod navigation;
+pub(crate) use navigation::{PlayNavigation, PlayNavigationDiagnostics};
 #[derive(Debug)]
 pub(super) struct PlaySession {
     pub(super) playing: Option<SceneDocument>,
@@ -24,6 +26,7 @@ pub(super) struct PlaySession {
     pub(super) player_input: InputMap,
     pub(super) key_map: voxy_player::desktop::DesktopKeys,
     pub(super) ui_actions: Option<voxy_gameplay::UiActionHandlers>,
+    pub(super) navigation: PlayNavigation,
 }
 
 impl PlaySession {
@@ -34,6 +37,7 @@ impl PlaySession {
         if let Some(mut simulation) = self.simulation.take() {
             simulation.stop(scene)?;
         }
+        self.navigation.reset();
         Ok(())
     }
     pub(super) fn stop(
@@ -56,6 +60,7 @@ impl PlaySession {
         self.animations.clear();
         self.angular_motion = None;
         self.ui_actions = None;
+        self.navigation.reset();
         self.player_input = voxy_gameplay::player_input_with_gamepad()?;
         self.key_map = default_key_map();
         stopped

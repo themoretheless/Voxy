@@ -4,7 +4,10 @@
 //! edits and dynamic-sphere angular state. Version one contained one velocity
 //! per owner and is still accepted on an explicitly v1 read. Version two stored
 //! exact linear state only; version three adds angular velocity and orientation
-//! for spherical bodies.
+//! for spherical bodies; version four adds angular velocity and orientation for
+//! oriented boxes. Angular records are version-gated per body family: a v3
+//! checkpoint must not carry box angular state, and a v4 record must carry it
+//! for every angular-capable body.
 
 use crate::GameplayError;
 use serde::{Deserialize, Serialize};
@@ -67,9 +70,18 @@ type Exact<const N: usize> = Motion<[u64; N]>;
 pub(super) type Record<const N: usize> = SavedBody<[u64; N], [f32; N]>;
 
 pub(super) trait Dynamic<const N: usize>: Copy {
-    /// Whether this body family carries angular velocity and orientation bits.
-    const ANGULAR: bool = false;
+    /// First checkpoint version that stores angular velocity and orientation
+    /// bits for this body family. `u32::MAX` means the family never carries
+    /// angular records (its angular state, if any, lives in a separate field).
+    const ANGULAR_VERSION: u32 = u32::MAX;
     fn snapshot(self) -> Exact<N>;
+    /// Snapshot encoded for a specific checkpoint version. Angular-capable
+    /// families omit angular fields below their [`Dynamic::ANGULAR_VERSION`]
+    /// so an older checkpoint never carries unsupported fields.
+    fn snapshot_for(self, version: u32) -> Exact<N> {
+        let _ = version;
+        self.snapshot()
+    }
     fn restore(&mut self, state: &Exact<N>);
 }
 
@@ -106,7 +118,7 @@ dynamic_body!(physics::rigid_3d::Body3D, 3);
 dynamic_body!(physics::capsule_3d::CapsuleBody3D, 3);
 
 impl Dynamic<3> for physics::sphere_3d::SphereBody3D {
-    const ANGULAR: bool = true;
+    const ANGULAR_VERSION: u32 = 3;
 
     fn snapshot(self) -> Exact<3> {
         Motion {
@@ -138,6 +150,52 @@ impl Dynamic<3> for physics::sphere_3d::SphereBody3D {
             _ => {
                 self.angular_velocity = [0.0; 3];
                 self.orientation = [0.0, 0.0, 0.0, 1.0];
+            }
+        }
+    }
+}
+
+impl Dynamic<3> for physics::oriented_3d::ObbBody3D {
+    const ANGULAR_VERSION: u32 = 4;
+
+    fn snapshot(self) -> Exact<3> {
+        Motion {
+            center: self.center.map(f64::to_bits),
+            velocity: self.velocity.map(f64::to_bits),
+            mass: self.mass.to_bits(),
+            friction: self.friction.to_bits(),
+            restitution: self.restitution.to_bits(),
+            sleeping: self.sleeping,
+            angular_velocity: Some(self.angular_velocity.map(f64::to_bits)),
+            orientation: Some(self.orientation.map(f64::to_bits)),
+        }
+    }
+
+    fn snapshot_for(self, version: u32) -> Exact<3> {
+        let mut state = self.snapshot();
+        if version < Self::ANGULAR_VERSION {
+            state.angular_velocity = None;
+            state.orientation = None;
+        }
+        state
+    }
+
+    fn restore(&mut self, state: &Exact<3>) {
+        self.center = state.center.map(f64::from_bits);
+        self.velocity = state.velocity.map(f64::from_bits);
+        self.mass = f64::from_bits(state.mass);
+        self.friction = f64::from_bits(state.friction);
+        self.restitution = f64::from_bits(state.restitution);
+        self.sleeping = state.sleeping;
+        match (state.angular_velocity, state.orientation) {
+            (Some(velocity), Some(orientation)) => {
+                self.angular_velocity = velocity.map(f64::from_bits);
+                self.orientation = orientation.map(f64::from_bits);
+            }
+            // Legacy v1-v3 records predate box rotation: zero angular velocity
+            // and keep the orientation read from the rebuilt scene transform.
+            _ => {
+                self.angular_velocity = [0.0; 3];
             }
         }
     }
@@ -184,6 +242,7 @@ impl<const N: usize> Exact<N> {
 }
 
 pub(super) fn capture<const N: usize, B: Dynamic<N>>(
+    version: u32,
     bodies: impl Iterator<Item = (NodeId, B)>,
     identify: &impl Fn(NodeId) -> Option<ObjectId>,
 ) -> Result<Vec<Record<N>>, GameplayError> {
@@ -194,7 +253,7 @@ pub(super) fn capture<const N: usize, B: Dynamic<N>>(
         if *first != node {
             return Err("duplicate rigid body identity".into());
         }
-        let state = body.snapshot();
+        let state = body.snapshot_for(version);
         state.validate()?;
         parts.push(state);
     }
@@ -212,7 +271,7 @@ pub(super) fn prepare<const N: usize, B: Dynamic<N>>(
     bodies: impl Iterator<Item = (NodeId, B)>,
     resolve: &impl Fn(&ObjectId) -> Option<NodeId>,
 ) -> Result<Vec<B>, GameplayError> {
-    if !matches!(version, 1..=3) || (version == 3 && N != 3) {
+    if !matches!(version, 1..=4) || (N != 3 && version > 2) {
         return Err("unsupported rigid body checkpoint version".into());
     }
     let mut grouped = BTreeMap::<NodeId, Vec<usize>>::new();
@@ -234,7 +293,8 @@ pub(super) fn prepare<const N: usize, B: Dynamic<N>>(
             SavedBody::Exact { parts, .. } if version >= 2 && indices.len() == parts.len() => {
                 for (&index, part) in indices.iter().zip(parts) {
                     let angular = part.angular_present();
-                    if (version == 2 && angular) || (version == 3 && angular != B::ANGULAR) {
+                    let required = version >= B::ANGULAR_VERSION;
+                    if angular != required {
                         return Err("rigid body checkpoint layout mismatch".into());
                     }
                     part.validate()?;

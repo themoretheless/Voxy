@@ -8,7 +8,7 @@ mod app {
     mod audio_control;
     mod authoring;
     pub(crate) mod authoring_checkpoint;
-    mod decals;
+    pub(crate) mod decals;
     mod focus_bounds;
     mod game_ui;
     mod hud_area;
@@ -303,8 +303,9 @@ struct Graphics {
     ui_focus_deferred: Option<(ui_draw::FocusRing, (u64, u64, u64, u64))>,
     ui_presented: bool,
     particle_geometries: Vec<SceneGeometry>,
-    decal_geometries: BTreeMap<u8, SceneGeometry>,
+    decal_geometries: BTreeMap<u8, Vec<(Option<String>, SceneGeometry)>>,
     decal_transforms: BTreeMap<u8, SceneTransform>,
+    decal_textures: app::decals::DecalTextures,
     navmesh_geometry: Option<SceneGeometry>,
     navmesh_transforms: BTreeMap<u8, SceneTransform>,
 }
@@ -369,6 +370,7 @@ impl Graphics {
             particle_geometries: Vec::new(),
             decal_geometries: BTreeMap::new(),
             decal_transforms: BTreeMap::new(),
+            decal_textures: Default::default(),
             navmesh_geometry: None,
             navmesh_transforms: BTreeMap::new(),
         };
@@ -927,6 +929,7 @@ impl App {
                 liquid_optics: Vec::new(),
                 player_input: voxy_gameplay::player_input_with_gamepad()?,
                 ui_actions: None,
+                navigation: Default::default(),
             },
             scene,
             extraction: SceneExtraction::new(scene_limits::OBJECTS),

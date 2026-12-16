@@ -9,7 +9,7 @@
 Теперь все три хоста вызывают [общий шаг](../../crates/voxy_gameplay/src/dynamics.rs).
 В него входят движущаяся платформа, пружина, закрепление составного тела со
 смещённым центром масс, ограничение положения шарнира и падение на пол
-в 2D и 3D. В 2D боксы получили OBB-ориентацию, угловую скорость/момент инерции, импульсы/моменты, SAT-контакты, консервативный CCD и checkpoint v3. В 3D готовы standalone-ядра `physics::oriented_3d` (OBB: 15-осевой SAT, инерция кубоида, angular dynamics, CCD, queries) и `physics::oriented_capsule_3d` (ориентированные капсулы: контакты capsule-capsule/sphere/OBB, инерция, CCD, queries); интеграция в `Scene3dPhysics`/checkpoint, composite-вращения и произвольный CCD остаются открыты.
+в 2D и 3D. В 2D боксы получили OBB-ориентацию, угловую скорость/момент инерции, импульсы/моменты, SAT-контакты, консервативный CCD и checkpoint v3. В 3D ориентированные боксы интегрированы в `Scene3dPhysics`: повёрнутые `RigidBody3D`/`StaticBody3D`, box-box/static-box/box-sphere/static-sphere через `physics::oriented_3d::step_oriented_scene_3d`, angular API/torque/impulse-at-point, публикация ориентации в сцену, checkpoint v4 (legacy v1–v3) и ориентированные ray/overlap-запросы. Mixed-сцены с капсулами/composite/triangles/joints пока используют conservative AABB-fallback для повёрнутых боксов; ориентированные капсулы (`physics::oriented_capsule_3d`) остаются standalone-ядром, их scene-интеграция, composite-вращения и произвольный CCD — открыты.
 
 [Нативный прогон](dynamics/native.json) сравнивает три сцены в Play и
 отдельном процессе. На 100 тиках проверяются 64 среза. В точке 17 каждый

@@ -16,6 +16,7 @@ pub(super) struct Dynamics {
     physics_3d: voxy_gameplay::Scene3dPhysics,
     triggers: voxy_gameplay::TriggerTracker,
     liquid: Option<voxy_gameplay::SceneLiquidRuntime>,
+    decals: voxy_gameplay::SceneDecals,
 }
 
 impl Dynamics {
@@ -38,6 +39,7 @@ impl Dynamics {
             voxy_gameplay::validate_game_descriptors(&loaded.graph, OBJECTS)
         }
         .map_err(error)?;
+        let decals = voxy_gameplay::SceneDecals::build(&loaded.graph).map_err(error)?;
         let physics_2d = voxy_gameplay::Scene2dPhysics::build(&loaded.graph, 256).map_err(error)?;
         let physics_3d =
             voxy_gameplay::Scene3dPhysics::build_with_joints(&loaded.graph, 512, |id| {
@@ -68,7 +70,12 @@ impl Dynamics {
             physics_3d,
             triggers,
             liquid,
+            decals,
         })
+    }
+
+    pub(super) fn decals(&self) -> &voxy_gameplay::SceneDecals {
+        &self.decals
     }
 
     pub(super) fn sync_character(&mut self, scene: &SceneGraph) -> Result<(), JsValue> {
@@ -122,6 +129,7 @@ impl Dynamics {
         )
         .map_err(|e| e.to_string())?;
         voxy_gameplay::SceneDynamics {
+            decals: Some(&mut self.decals),
             physics_2d: Some(&mut self.physics_2d),
             physics_3d: Some(&mut self.physics_3d),
             ..Default::default()
@@ -156,6 +164,36 @@ impl Dynamics {
         for event in events {
             voxy_gameplay::SceneSwitch::trigger(scene, event).map_err(|e| e.to_string())?;
             behaviors.trigger_event(scene, event);
+            let trigger_decal = scene
+                .component::<voxy_gameplay::TriggerDecal3D>(event.trigger)
+                .map_err(|e| e.to_string())?
+                .cloned();
+            if event.phase == voxy_scene::TriggerPhase::Enter
+                && let Some(trigger_decal) = trigger_decal.as_ref()
+                && let Ok(world) = scene.world_matrix(event.trigger)
+            {
+                let (scale, rotation, translation) = world.to_scale_rotation_translation();
+                self.decals
+                    .spawn_triggered(
+                        scene,
+                        event.trigger,
+                        voxy_scene::Transform {
+                            translation,
+                            rotation,
+                            scale,
+                        },
+                        trigger_decal.decal.clone(),
+                    )
+                    .map_err(|e| e.to_string())?;
+            }
+            if event.phase == voxy_scene::TriggerPhase::Exit
+                && let Some(trigger_decal) = trigger_decal.as_ref()
+                && trigger_decal.despawn_on_exit
+            {
+                self.decals
+                    .remove_triggered(scene, event.trigger)
+                    .map_err(|e| e.to_string())?;
+            }
         }
         Ok(())
     }

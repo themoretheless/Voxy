@@ -304,6 +304,7 @@ impl App {
         for (owner, route) in routes {
             self.scene.insert_component(owner, route)?;
         }
+        self.adopt_play_navigation()?;
         let has_characters = self.scene.components::<CharacterBody>().next().is_some()
             || self.scene.components::<BoxCollider>().next().is_some();
         self.play.physics = has_characters
@@ -637,5 +638,160 @@ mod tests {
                 .any(|o| o.id.0 == "bonus-prop")
         );
         pkg_game.stop().unwrap();
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Scene transition test configures two authored navigation scenes and verifies runtime replacement"
+    )]
+    #[test]
+    fn play_scene_transition_rebuilds_dynamic_navigation_runtime()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let temp = crate::project_prefab_tests::Temp::new();
+        let directory = temp.0.join("nav-transition");
+        let proj = crate::project::create(&directory, "Nav transition")?;
+        let scene =
+            |cells: [u32; 2], goal: [f64; 2], floor_position: [f32; 3], floor_half: [f32; 3]| {
+                serde_json::json!({
+                    "version": 1,
+                    "objects": [
+                        {
+                            "id": "floor",
+                            "parent": null,
+                            "name": "Floor",
+                            "active": true,
+                            "translation": floor_position,
+                            "rotation": [0.0, 0.0, 0.0, 1.0],
+                            "scale": [1.0, 1.0, 1.0],
+                            "components": { "game.box.v1": { "half_extents": floor_half } }
+                        },
+                        {
+                            "id": "npc",
+                            "parent": null,
+                            "name": "NPC",
+                            "active": true,
+                            "translation": [0.5, 0.1, 0.5],
+                            "rotation": [0.0, 0.0, 0.0, 1.0],
+                            "scale": [1.0, 1.0, 1.0],
+                            "components": {
+                                "game.character.v1": {
+                                    "half_extents": [0.1, 0.1, 0.1],
+                                    "speed": 3.0,
+                                    "gravity": -9.8,
+                                    "jump_speed": 3.0
+                                },
+                                "game.npc-destination.v1": {
+                                    "origin": [0.0, 0.0],
+                                    "cells": cells,
+                                    "cell_size": 1.0,
+                                    "floor_y": [-0.1, 0.2],
+                                    "max_step_height": 0.02,
+                                    "max_slope_tan": 0.6,
+                                    "min_clearance": 0.4,
+                                    "goal": goal
+                                }
+                            }
+                        }
+                    ]
+                })
+            };
+        std::fs::write(
+            directory.join("assets.json"),
+            r#"{"version":1,"assets":[{"asset":"arena-scene","source":"arena.scene.json"}]}"#,
+        )?;
+        std::fs::write(
+            directory.join("main.scene.json"),
+            serde_json::to_string_pretty(&scene(
+                [3, 2],
+                [2.5, 0.5],
+                [1.5, -0.25, 1.0],
+                [1.5, 0.25, 1.0],
+            ))?,
+        )?;
+        std::fs::write(
+            directory.join("arena.scene.json"),
+            serde_json::to_string_pretty(&scene(
+                [2, 1],
+                [1.5, 0.5],
+                [1.0, -0.25, 0.5],
+                [1.0, 0.25, 0.5],
+            ))?,
+        )?;
+        let mut app = App::from_project(&proj)?;
+        app.toggle_play()?;
+        let npc_a = app.resolve_object(&ObjectId("npc".into())).ok_or("npc A")?;
+        assert!(
+            app.scene
+                .component::<voxy_gameplay::NpcRoute>(npc_a)?
+                .is_some()
+        );
+        let initial = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics for scene A")?;
+        assert_eq!(initial.revision, 0);
+        assert_eq!(initial.last_state, None);
+        assert_eq!(initial.refresh_attempts, 0);
+        assert_eq!(initial.route_count, 1);
+        let obstacle = app.scene.spawn(
+            None,
+            voxy_scene::Transform {
+                translation: glam::Vec3::new(1.5, 1.0, 0.5),
+                ..Default::default()
+            },
+        )?;
+        app.scene.insert_component(
+            obstacle,
+            voxy_gameplay::BoxCollider {
+                half_extents: [0.4, 1.0, 0.4],
+            },
+        )?;
+        app.advance_game(1.0 / 60.0)?;
+        assert_eq!(
+            app.play_navigation_diagnostics()
+                .ok_or("missing diagnostics")?
+                .revision,
+            1
+        );
+
+        app.transition_play_scene(&SourcePath::new("arena.scene.json").unwrap())?;
+        let transitioned = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics for scene B")?;
+        assert_eq!(transitioned.revision, 0);
+        assert_eq!(transitioned.last_state, None);
+        assert_eq!(transitioned.refresh_attempts, 0);
+        assert_eq!(transitioned.rejected_refreshes, 0);
+        assert_eq!(transitioned.route_count, 1);
+        let npc_b = app.resolve_object(&ObjectId("npc".into())).ok_or("npc B")?;
+        let route_b = app
+            .scene
+            .component::<voxy_gameplay::NpcRoute>(npc_b)?
+            .ok_or("missing route for scene B")?;
+        assert!((route_b.goal().x - 1.5).abs() < 1e-6);
+        assert!(
+            app.scene
+                .component::<voxy_gameplay::BoxCollider>(obstacle)
+                .is_err()
+        );
+        app.advance_game(1.0 / 60.0)?;
+        let steady = app
+            .play_navigation_diagnostics()
+            .ok_or("missing diagnostics")?;
+        assert_eq!(steady.revision, 0);
+        assert_eq!(
+            steady.last_state,
+            Some(voxy_gameplay::NavigationRefreshState::Unchanged)
+        );
+        let start = app.scene.local(npc_b)?.translation;
+        for _ in 0..30 {
+            app.advance_game(1.0 / 60.0)?;
+        }
+        let end = app.scene.local(npc_b)?.translation;
+        assert!(end.x > start.x + 0.3, "{start:?} -> {end:?}");
+        app.toggle_play()?;
+        assert!(app.active_play_scene.is_none());
+        assert!(app.play_navigation_diagnostics().is_none());
+        app.stop_workers()?;
+        Ok(())
     }
 }

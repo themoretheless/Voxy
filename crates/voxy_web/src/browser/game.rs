@@ -316,4 +316,15 @@ impl WebEngine {
             .ok_or_else(|| error("no project game"))?
             .state()
     }
+
+    /// Dynamic navigation refresh diagnostics for the running project.
+    /// # Errors
+    /// Rejects missing projects and JSON serialization failures.
+    pub fn project_navigation_status(&self) -> Result<String, JsValue> {
+        let game = self
+            .project_game
+            .as_ref()
+            .ok_or_else(|| error("no project game"))?;
+        serde_json::to_string(&game.navigation_status()).map_err(error)
+    }
 }

@@ -85,7 +85,9 @@ pub(crate) use character_world::{
     validate_body, validate_extents, validate_static_collider,
 };
 pub use decal_3d::{
-    Decal3D, SceneDecals, SceneDecalsCheckpoint, TriggerDecal3D, checkpoint_identity_bindings,
+    Decal3D, MAX_DECAL_TEXTURE_DIMENSION, MAX_DECAL_TEXTURE_KEY_BYTES,
+    MAX_DECAL_TEXTURE_PIXEL_BYTES, MAX_DECAL_TEXTURE_SOURCE_BYTES, MAX_DECAL_TEXTURES, SceneDecals,
+    SceneDecalsCheckpoint, TriggerDecal3D, checkpoint_identity_bindings,
     extend_checkpoint_bindings, extend_checkpoint_identity_bindings,
 };
 pub use dynamics::{SceneDynamics, synchronize_rigid_bodies};
@@ -1096,6 +1098,7 @@ mod n8_gameplay_ai_tests {
             .insert_component(
                 body,
                 Decal3D {
+                    texture: None,
                     size: [0.0, 1.0],
                     color: [1.0; 4],
                     lifetime: Some(1.0),
@@ -1115,6 +1118,7 @@ mod n8_gameplay_ai_tests {
                 body,
                 TriggerDecal3D {
                     decal: Decal3D {
+                        texture: None,
                         size: [1.0, 1.0],
                         color: [2.0, 1.0, 1.0, 1.0],
                         lifetime: None,

@@ -198,6 +198,8 @@ impl App {
         self.play.simulation = Some(simulation);
         self.instances = instances;
         self.scene = loaded.graph;
+        self.play.navigation.reset();
+        self.adopt_play_navigation()?;
         Ok(())
     }
 

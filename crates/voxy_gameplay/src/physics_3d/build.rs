@@ -1,0 +1,415 @@
+//! Scene sampling for the 3D rigid-body solver: oriented boxes, spheres,
+//! vertical capsules, composites and static triangles.
+//!
+//! Dynamic and static boxes are read as oriented boxes: the root rotation is
+//! the body orientation and the X/Y/Z scale multiplies the configured size.
+//! The legacy mixed solver still receives box views: axis-aligned boxes keep
+//! their local half extents exactly, while a rotated box is represented by its
+//! enclosing world AABB (a documented conservative residual in mixed scenes).
+use super::*;
+use physics::oriented_3d::{ObbBody3D, QUAT_IDENTITY, StaticObb3D, quat_axes, quat_normalize};
+
+pub(super) fn dynamic_boxes(
+    scene: &SceneGraph,
+    max_bodies: usize,
+) -> Result<Vec<SceneBody3>, GameplayError> {
+    let mut bodies = Vec::new();
+    for (owner, body) in scene.components::<RigidBody3D>() {
+        if !body.valid() {
+            return Err("invalid game.rigid-body-3d.v1 descriptor".into());
+        }
+        if !scene.active_in_hierarchy(owner)? {
+            continue;
+        }
+        if bodies.len() >= max_bodies.min(MAX_3D_BODIES) {
+            return Err("3D physics capacity exceeded".into());
+        }
+        let local = scene.local(owner)?;
+        let (center, half_extents, orientation) = body_geometry(scene, owner, local, body.size)?;
+        let body = ObbBody3D::new_oriented(
+            center,
+            half_extents,
+            orientation,
+            f64::from(body.mass),
+            f64::from(body.restitution),
+            f64::from(body.friction),
+        )
+        .map_err(|error| error.to_string())?;
+        bodies.push(SceneBody3 { owner, body });
+    }
+    Ok(bodies)
+}
+
+pub(super) fn static_boxes(
+    scene: &SceneGraph,
+    box_limit: usize,
+    used: usize,
+    statics: &mut Vec<StaticObb3D>,
+    static_owners: &mut Vec<NodeId>,
+) -> Result<(), GameplayError> {
+    for (owner, body) in scene.components::<StaticBody3D>() {
+        if !body.valid() {
+            return Err("invalid game.static-body-3d.v1 descriptor".into());
+        }
+        if !scene.active_in_hierarchy(owner)? {
+            continue;
+        }
+        if used + statics.len() >= box_limit {
+            return Err("3D physics capacity exceeded".into());
+        }
+        let local = scene.local(owner)?;
+        let (center, half_extents, orientation) = body_geometry(scene, owner, local, body.size)?;
+        statics.push(
+            StaticObb3D::new_oriented(
+                center,
+                half_extents,
+                orientation,
+                f64::from(body.restitution),
+                f64::from(body.friction),
+            )
+            .map_err(|error| error.to_string())?,
+        );
+        static_owners.push(owner);
+    }
+    Ok(())
+}
+
+pub(super) fn collect_spheres(
+    scene: &SceneGraph,
+    max_bodies: usize,
+    used: usize,
+    spheres: &mut Vec<SceneSphere3>,
+    sphere_statics: &mut Vec<PhysicsStaticSphere3D>,
+    owners: &mut Vec<NodeId>,
+) -> Result<(), GameplayError> {
+    for (owner, body) in scene.components::<RigidSphere3D>() {
+        if !body.valid() {
+            return Err("invalid game.rigid-sphere-3d.v1 descriptor".into());
+        }
+        if !scene.active_in_hierarchy(owner)? {
+            continue;
+        }
+        if used + spheres.len() + sphere_statics.len() >= max_bodies.min(MAX_3D_BODIES) {
+            return Err("3D physics capacity exceeded".into());
+        }
+        let local = scene.local(owner)?;
+        let center = sphere_center(scene, owner, local)?;
+        let mut body = SphereBody3D::new(
+            center,
+            f64::from(body.radius) * f64::from(local.scale.x),
+            f64::from(body.mass),
+            f64::from(body.restitution),
+            f64::from(body.friction),
+        )
+        .map_err(|error| error.to_string())?;
+        body.set_orientation(local.rotation.to_array().map(f64::from))
+            .map_err(|error| error.to_string())?;
+        spheres.push(SceneSphere3 { owner, body });
+    }
+    for (owner, body) in scene.components::<StaticSphere3D>() {
+        if !body.valid() {
+            return Err("invalid game.static-sphere-3d.v1 descriptor".into());
+        }
+        if !scene.active_in_hierarchy(owner)? {
+            continue;
+        }
+        if used + spheres.len() + sphere_statics.len() >= max_bodies.min(MAX_3D_BODIES) {
+            return Err("3D physics capacity exceeded".into());
+        }
+        let local = scene.local(owner)?;
+        let center = sphere_center(scene, owner, local)?;
+        sphere_statics.push(
+            PhysicsStaticSphere3D::new(
+                center,
+                f64::from(body.radius) * f64::from(local.scale.x),
+                f64::from(body.restitution),
+                f64::from(body.friction),
+            )
+            .map_err(|error| error.to_string())?,
+        );
+        owners.push(owner);
+    }
+    Ok(())
+}
+
+pub(super) fn collect_rigid_composites(
+    scene: &SceneGraph,
+    max_bodies: usize,
+    bodies: &mut Vec<SceneBody3>,
+    groups: &mut Vec<CompositeGroup>,
+) -> Result<(), GameplayError> {
+    for (owner, composite) in scene.components::<RigidComposite3D>() {
+        if !composite.valid() {
+            return Err("invalid game.rigid-composite-3d.v1 descriptor".into());
+        }
+        if !scene.active_in_hierarchy(owner)? {
+            continue;
+        }
+        let local = scene.local(owner)?;
+        if local.rotation.angle_between(Quat::IDENTITY).abs() > 1e-3 {
+            return Err("3D rigid composites must not be rotated".into());
+        }
+        if scene.parent(owner)?.is_some()
+            || !local.translation.is_finite()
+            || !local.scale.is_finite()
+            || local.scale.min_element() <= 0.
+        {
+            return Err("invalid 3D rigid composite transform".into());
+        }
+        if bodies.len() + composite.parts.len() > max_bodies.min(MAX_3D_BODIES) {
+            return Err("3D physics capacity exceeded".into());
+        }
+        let mut body_indices = Vec::with_capacity(composite.parts.len());
+        let mut offsets = Vec::with_capacity(composite.parts.len());
+        let origin = scene.local_translation_f64(owner)?.to_array();
+        let part_mass = f64::from(composite.mass) / composite.parts.len() as f64;
+        for part in &composite.parts {
+            let offset = [
+                f64::from(part.center[0] * local.scale.x),
+                f64::from(part.center[1] * local.scale.y),
+                f64::from(part.center[2] * local.scale.z),
+            ];
+            let center = std::array::from_fn(|i| origin[i] + offset[i]);
+            let half = [
+                f64::from(part.size[0] * local.scale.x) * 0.5,
+                f64::from(part.size[1] * local.scale.y) * 0.5,
+                f64::from(part.size[2] * local.scale.z) * 0.5,
+            ];
+            let body = ObbBody3D::new(
+                center,
+                half,
+                part_mass,
+                f64::from(composite.restitution),
+                f64::from(composite.friction),
+            )
+            .map_err(|error| error.to_string())?;
+            body_indices.push(bodies.len());
+            offsets.push(offset);
+            bodies.push(SceneBody3 { owner, body });
+        }
+        groups.push(CompositeGroup {
+            owner,
+            body_indices,
+            offsets,
+        });
+    }
+    Ok(())
+}
+
+pub(super) fn collect_composite_statics(
+    scene: &SceneGraph,
+    max_bodies: usize,
+    used: usize,
+    statics: &mut Vec<StaticObb3D>,
+    owners: &mut Vec<NodeId>,
+) -> Result<(), GameplayError> {
+    for (owner, composite) in scene.components::<CompositeCollider3D>() {
+        if !composite.valid() {
+            return Err("invalid game.composite-collider-3d.v1 descriptor".into());
+        }
+        if !scene.active_in_hierarchy(owner)? {
+            continue;
+        }
+        let world = scene.precise_world_matrix(owner)?;
+        let scale = glam::DVec3::new(world.x_axis.x, world.y_axis.y, world.z_axis.z);
+        if world.x_axis.truncate() != glam::DVec3::X * scale.x
+            || world.y_axis.truncate() != glam::DVec3::Y * scale.y
+            || world.z_axis.truncate() != glam::DVec3::Z * scale.z
+            || !world.is_finite()
+            || scale.min_element() <= 0.
+        {
+            return Err("a static composite requires axis-aligned positive world scale".into());
+        }
+        for part in &composite.parts {
+            if used + statics.len() >= max_bodies.min(MAX_3D_BODIES) {
+                return Err("3D physics capacity exceeded".into());
+            }
+            let center = world
+                .transform_point3(Vec3::from_array(part.center).as_dvec3())
+                .to_array();
+            let half = (Vec3::from_array(part.size).as_dvec3() * scale * 0.5).to_array();
+            statics
+                .push(StaticObb3D::new(center, half, 0.0, 0.7).map_err(|error| error.to_string())?);
+            owners.push(owner);
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn collect_capsules(
+    scene: &SceneGraph,
+    max_bodies: usize,
+    used: usize,
+    capsules: &mut Vec<SceneCapsule3>,
+    capsule_statics: &mut Vec<PhysicsStaticCapsule3D>,
+    owners: &mut Vec<NodeId>,
+) -> Result<(), GameplayError> {
+    for (owner, body) in scene.components::<RigidCapsule3D>() {
+        if !body.valid() {
+            return Err("invalid game.rigid-capsule-3d.v1 descriptor".into());
+        }
+        if !scene.active_in_hierarchy(owner)? {
+            continue;
+        }
+        if used + capsules.len() + capsule_statics.len() >= max_bodies.min(MAX_3D_BODIES) {
+            return Err("3D physics capacity exceeded".into());
+        }
+        let local = scene.local(owner)?;
+        let center = capsule_center(scene, owner, local)?;
+        capsules.push(SceneCapsule3 {
+            owner,
+            body: CapsuleBody3D::new(
+                center,
+                f64::from(body.radius) * f64::from(local.scale.x),
+                f64::from(body.half_height) * f64::from(local.scale.y),
+                f64::from(body.mass),
+                f64::from(body.restitution),
+                f64::from(body.friction),
+            )
+            .map_err(|error| error.to_string())?,
+        });
+    }
+    for (owner, body) in scene.components::<StaticCapsule3D>() {
+        if !body.valid() {
+            return Err("invalid game.static-capsule-3d.v1 descriptor".into());
+        }
+        if !scene.active_in_hierarchy(owner)? {
+            continue;
+        }
+        if used + capsules.len() + capsule_statics.len() >= max_bodies.min(MAX_3D_BODIES) {
+            return Err("3D physics capacity exceeded".into());
+        }
+        let local = scene.local(owner)?;
+        let center = capsule_center(scene, owner, local)?;
+        capsule_statics.push(
+            PhysicsStaticCapsule3D::new(
+                center,
+                f64::from(body.radius) * f64::from(local.scale.x),
+                f64::from(body.half_height) * f64::from(local.scale.y),
+                f64::from(body.restitution),
+                f64::from(body.friction),
+            )
+            .map_err(|error| error.to_string())?,
+        );
+        owners.push(owner);
+    }
+    Ok(())
+}
+
+fn sphere_center(
+    scene: &SceneGraph,
+    owner: NodeId,
+    local: voxy_scene::Transform,
+) -> Result<[f64; 3], GameplayError> {
+    if scene.parent(owner)?.is_some() {
+        return Err("3D physics spheres must be root nodes".into());
+    }
+    if !local.translation.is_finite() {
+        return Err("invalid 3D sphere transform".into());
+    }
+    if !local.rotation.is_finite() {
+        return Err("invalid 3D sphere rotation".into());
+    }
+    if !local.scale.is_finite()
+        || local.scale.x <= 0.0
+        || local.scale.x != local.scale.y
+        || local.scale.x != local.scale.z
+    {
+        return Err("spheres and capsules require positive uniform scale".into());
+    }
+    Ok(scene.local_translation_f64(owner)?.to_array())
+}
+
+fn capsule_center(
+    scene: &SceneGraph,
+    owner: NodeId,
+    local: voxy_scene::Transform,
+) -> Result<[f64; 3], GameplayError> {
+    if local.rotation.angle_between(Quat::IDENTITY).abs() > 1e-3 {
+        return Err("3D physics capsules must not be rotated".into());
+    }
+    sphere_center(scene, owner, local)
+}
+
+/// Reads a box root's orientation quaternion. Non-finite or zero quaternions
+/// are rejected; a finite non-zero quaternion is normalized.
+pub(super) fn orientation_3d(rotation: Quat) -> Result<[f64; 4], GameplayError> {
+    if !rotation.is_finite() {
+        return Err("invalid 3D physics transform".into());
+    }
+    quat_normalize(rotation.to_array().map(f64::from))
+        .ok_or_else(|| "invalid 3D physics orientation".into())
+}
+
+fn body_geometry(
+    scene: &SceneGraph,
+    owner: NodeId,
+    local: voxy_scene::Transform,
+    size: [f32; 3],
+) -> Result<([f64; 3], [f64; 3], [f64; 4]), GameplayError> {
+    if scene.parent(owner)?.is_some() {
+        return Err("3D physics bodies must be root nodes".into());
+    }
+    if !local.translation.is_finite()
+        || !local.scale.is_finite()
+        || local.scale.x <= 0.0
+        || local.scale.y <= 0.0
+        || local.scale.z <= 0.0
+    {
+        return Err("invalid 3D physics transform".into());
+    }
+    let orientation = orientation_3d(local.rotation)?;
+    let center = scene.local_translation_f64(owner)?.to_array();
+    let half_extents = [
+        f64::from(size[0] * local.scale.x) * 0.5,
+        f64::from(size[1] * local.scale.y) * 0.5,
+        f64::from(size[2] * local.scale.z) * 0.5,
+    ];
+    if !half_extents
+        .iter()
+        .all(|value| value.is_finite() && *value > 0.0)
+    {
+        return Err("invalid 3D physics extents".into());
+    }
+    Ok((center, half_extents, orientation))
+}
+
+/// World-axis half extents of an oriented box: the enclosing AABB. For the
+/// identity orientation this equals `half_extents` exactly.
+pub(super) fn aabb_half_extents(half_extents: [f64; 3], orientation: [f64; 4]) -> [f64; 3] {
+    if orientation == QUAT_IDENTITY {
+        return half_extents;
+    }
+    let axes = quat_axes(orientation);
+    std::array::from_fn(|axis| {
+        half_extents[0] * axes[0][axis].abs()
+            + half_extents[1] * axes[1][axis].abs()
+            + half_extents[2] * axes[2][axis].abs()
+    })
+}
+
+/// Legacy mixed-solver view of an oriented dynamic box. Axis-aligned bodies
+/// keep their local half extents; a rotated box uses its conservative world
+/// AABB. Orientation and angular state are preserved separately by the caller.
+pub(super) fn legacy_box(body: &ObbBody3D) -> Body3D {
+    Body3D {
+        center: body.center,
+        velocity: body.velocity,
+        half_extents: aabb_half_extents(body.half_extents, body.orientation),
+        mass: body.mass,
+        restitution: body.restitution,
+        friction: body.friction,
+        sleeping: body.sleeping,
+    }
+}
+
+/// Legacy mixed-solver view of an oriented static box (conservative AABB for
+/// rotated obstacles; exact for axis-aligned ones).
+pub(super) fn legacy_static(fixed: &StaticObb3D) -> StaticBox3D {
+    StaticBox3D {
+        center: fixed.center,
+        half_extents: aabb_half_extents(fixed.half_extents, fixed.rotation),
+        restitution: fixed.restitution,
+        friction: fixed.friction,
+    }
+}

@@ -842,6 +842,7 @@ mod retirement_tests {
                 player_input: voxy_gameplay::player_input().unwrap(),
                 key_map: crate::play_session::default_key_map(),
                 ui_actions: None,
+                navigation: Default::default(),
             };
             let joined = Arc::new(AtomicUsize::new(0));
             let completed = joined.clone();

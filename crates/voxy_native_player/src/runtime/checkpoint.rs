@@ -407,6 +407,7 @@ mod tests {
         project.loaded.graph.insert_component(
             decal_owner,
             Decal3D {
+                texture: Some("decals/native-burn".into()),
                 size: [1.0, 1.0],
                 color: [1.0; 4],
                 lifetime: Some(2.0),
@@ -417,6 +418,7 @@ mod tests {
             trigger_owner,
             TriggerDecal3D {
                 decal: Decal3D {
+                    texture: Some("decals/native-trigger".into()),
                     size: [1.0, 1.0],
                     color: [0.5; 4],
                     lifetime: Some(1.0),
@@ -432,6 +434,7 @@ mod tests {
             trigger_owner,
             voxy_scene::Transform::default(),
             Decal3D {
+                texture: Some("decals/native-trigger".into()),
                 size: [1.0, 1.0],
                 color: [1.0; 4],
                 lifetime: Some(1.0),
@@ -460,6 +463,28 @@ mod tests {
         assert!((reloaded.decals.remaining(restored_runtime).unwrap() - 0.5).abs() < 1e-6);
         assert!((reloaded.decals.alpha(restored_owner) - 0.75).abs() < 1e-6);
         assert_eq!(reloaded.decals.len(), 2);
+        assert_eq!(
+            reloaded
+                .project
+                .loaded
+                .graph
+                .component::<Decal3D>(restored_owner)?
+                .unwrap()
+                .texture
+                .as_deref(),
+            Some("decals/native-burn")
+        );
+        assert_eq!(
+            reloaded
+                .project
+                .loaded
+                .graph
+                .component::<Decal3D>(restored_runtime)?
+                .unwrap()
+                .texture
+                .as_deref(),
+            Some("decals/native-trigger")
+        );
         assert_eq!(
             reloaded
                 .decals
@@ -495,6 +520,17 @@ mod tests {
             .ok_or("missing legacy runtime decal")?;
         assert_eq!(legacy.decals.remaining(legacy_owner), Some(2.0));
         assert_eq!(legacy.decals.remaining(legacy_runtime), Some(1.0));
+        assert_eq!(
+            legacy
+                .project
+                .loaded
+                .graph
+                .component::<Decal3D>(legacy_owner)?
+                .unwrap()
+                .texture
+                .as_deref(),
+            Some("decals/native-burn")
+        );
         assert_eq!(
             legacy
                 .decals

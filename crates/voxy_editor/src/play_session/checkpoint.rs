@@ -127,6 +127,7 @@ impl PlaySession {
             player_input,
             key_map,
             ui_actions,
+            navigation: _,
         } = self;
         let bindings = voxy_gameplay::extend_checkpoint_identity_bindings(scene)?;
         let extended = SceneCheckpointView::new(scene.graph, bindings)?;
@@ -418,6 +419,10 @@ impl PlaySessionCheckpoint {
             }
             None => voxy_gameplay::SceneDecals::build(&scene.graph)?,
         };
+        let mut navigation = PlayNavigation::default();
+        if self.scene.is_some() {
+            navigation.adopt(&scene.graph, |id| scene.resolve(id))?;
+        }
         Ok(PreparedPlaySession {
             camera: self.camera.clone(),
             play: PlaySession {
@@ -440,6 +445,7 @@ impl PlaySessionCheckpoint {
                 player_input,
                 key_map,
                 ui_actions,
+                navigation,
             },
             scene,
         })
@@ -753,6 +759,7 @@ pub(crate) mod tests {
             player_input: voxy_gameplay::player_input().unwrap(),
             key_map: super::default_key_map(),
             ui_actions: Some(ui),
+            navigation: Default::default(),
         };
         (
             PreparedPlaySession {
@@ -2982,6 +2989,7 @@ pub(crate) mod tests {
             .insert_component(
                 button,
                 voxy_gameplay::Decal3D {
+                    texture: Some("decals/burn".into()),
                     size: [1.0, 1.0],
                     color: [1.0; 4],
                     lifetime: Some(2.0),
@@ -2996,6 +3004,7 @@ pub(crate) mod tests {
                 source,
                 voxy_gameplay::TriggerDecal3D {
                     decal: voxy_gameplay::Decal3D {
+                        texture: Some("decals/ember".into()),
                         size: [1.0, 1.0],
                         color: [0.5; 4],
                         lifetime: Some(1.0),
@@ -3014,6 +3023,7 @@ pub(crate) mod tests {
                 source,
                 Transform::default(),
                 voxy_gameplay::Decal3D {
+                    texture: Some("decals/ember".into()),
                     size: [1.0, 1.0],
                     color: [1.0; 4],
                     lifetime: Some(1.0),
@@ -3054,6 +3064,28 @@ pub(crate) mod tests {
             .scene
             .resolve(&ObjectId("runtime-decal-000000".into()))
             .unwrap();
+        assert_eq!(
+            resumed
+                .scene
+                .graph
+                .component::<voxy_gameplay::Decal3D>(resumed_button)
+                .unwrap()
+                .unwrap()
+                .texture
+                .as_deref(),
+            Some("decals/burn")
+        );
+        assert_eq!(
+            resumed
+                .scene
+                .graph
+                .component::<voxy_gameplay::Decal3D>(resumed_runtime)
+                .unwrap()
+                .unwrap()
+                .texture
+                .as_deref(),
+            Some("decals/ember")
+        );
         let restored = resumed.play.decals.as_ref().unwrap();
         assert_eq!(restored.len(), 2);
         assert!((restored.remaining(resumed_button).unwrap() - 1.5).abs() < 1e-6);
@@ -3125,6 +3157,7 @@ pub(crate) mod tests {
             .insert_component(
                 resumed_button,
                 voxy_gameplay::Decal3D {
+                    texture: None,
                     size: [2.0, 2.0],
                     color: [0.25; 4],
                     lifetime: Some(3.0),
@@ -3172,6 +3205,28 @@ pub(crate) mod tests {
             .scene
             .resolve(&ObjectId("runtime-decal-000000".into()))
             .unwrap();
+        assert_eq!(
+            resumed
+                .scene
+                .graph
+                .component::<voxy_gameplay::Decal3D>(button)
+                .unwrap()
+                .unwrap()
+                .texture
+                .as_deref(),
+            Some("decals/burn")
+        );
+        assert_eq!(
+            resumed
+                .scene
+                .graph
+                .component::<voxy_gameplay::Decal3D>(runtime)
+                .unwrap()
+                .unwrap()
+                .texture
+                .as_deref(),
+            Some("decals/ember")
+        );
         let decals = resumed.play.decals.as_mut().unwrap();
         assert_eq!(decals.remaining(button), Some(2.0));
         assert_eq!(decals.remaining(runtime), Some(1.0));
@@ -3181,5 +3236,225 @@ pub(crate) mod tests {
                 .unwrap(),
             0
         );
+    }
+
+    fn navigation_fixture(registry: &ComponentRegistry) -> Result<PreparedPlaySession, Error> {
+        let document = voxy_scene::SceneDocument::from_json(
+            r#"{"version":1,"objects":[
+              {"id":"floor","parent":null,"name":"floor","active":true,"translation":[2.5,-0.25,0.5],"rotation":[0,0,0,1],"scale":[1,1,1],"components":{
+                "game.box.v1":{"half_extents":[2.5,0.25,0.5]}
+              }},
+              {"id":"body","parent":null,"name":"body","active":true,"translation":[0.5,0.1,0.5],"rotation":[0,0,0,1],"scale":[1,1,1],"components":{
+                "game.character.v1":{"half_extents":[0.1,0.1,0.1],"speed":2.0,"gravity":-9.8,"jump_speed":3.0},
+                "game.npc-destination.v1":{"origin":[0,0],"cells":[5,1],"cell_size":1.0,"floor_y":[-0.1,0.2],"max_step_height":0.02,"max_slope_tan":0.6,"min_clearance":0.4,"goal":[4.5,0.5]}
+              }}
+            ]}"#,
+        )?;
+        let mut scene = document.load(registry, 16)?;
+        let routes = voxy_gameplay::prepare_npc_routes_with_resolver(
+            &scene.graph,
+            128,
+            &mut voxy_gameplay::SupportQueryBudget::new(65_536)?,
+            |_| None,
+        )?;
+        for (owner, route) in routes {
+            scene.graph.insert_component(owner, route)?;
+        }
+        let bindings: Vec<_> = scene
+            .graph
+            .nodes()
+            .filter_map(|(node, _, _)| scene.identity(node).cloned().map(|id| (id, node)))
+            .collect();
+        let resolve = |id: &ObjectId| {
+            bindings
+                .iter()
+                .find_map(|(candidate, node)| (candidate == id).then_some(*node))
+        };
+        let mut navigation = crate::play_session::PlayNavigation::default();
+        navigation.adopt(&scene.graph, resolve)?;
+        let play = PlaySession {
+            playing: Some(document),
+            simulation_time: Instant::now(),
+            triggers: None,
+            simulation: Some(SceneSimulation::new(
+                &scene.graph,
+                limits().core.simulation,
+            )?),
+            animations: Default::default(),
+            angular_motion: Some(voxy_gameplay::AngularMotionBatch::new(&scene.graph, 8)?),
+            simulation_ticks: 0,
+            follow_camera: None,
+            liquid_optics: Vec::new(),
+            liquid: None,
+            physics: Some(CharacterPhysics::new(&scene.graph, 8, 8).with_depenetration(true)),
+            physics_2d: None,
+            animation_2d: None,
+            particles: None,
+            decals: None,
+            physics_3d: None,
+            player_input: voxy_gameplay::player_input()?,
+            key_map: super::default_key_map(),
+            ui_actions: None,
+            navigation,
+        };
+        Ok(PreparedPlaySession {
+            scene,
+            play,
+            camera: ViewportCamera::default(),
+        })
+    }
+
+    fn advance_navigation(game: &mut PreparedPlaySession, dt: f64) -> Result<(), Error> {
+        let PreparedPlaySession { scene, play, .. } = game;
+        let bindings: Vec<_> = scene
+            .graph
+            .nodes()
+            .filter_map(|(node, _, _)| scene.identity(node).cloned().map(|id| (id, node)))
+            .collect();
+        let resolve = |id: &ObjectId| {
+            bindings
+                .iter()
+                .find_map(|(candidate, node)| (candidate == id).then_some(*node))
+        };
+        if let Some(physics) = &mut play.physics {
+            physics.fixed_step(&mut scene.graph, &mut play.player_input, dt)?;
+        }
+        play.navigation
+            .refresh(&mut scene.graph, resolve, play.physics.as_mut())?;
+        play.player_input.finish_frame();
+        play.simulation_ticks += 1;
+        Ok(())
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "Play checkpoint roundtrip compares uninterrupted and restored dynamic route progress"
+    )]
+    #[test]
+    fn play_checkpoint_restores_navigation_runtime_and_continues_route_progress()
+    -> Result<(), Error> {
+        let (registry, behaviors, ui) = codecs();
+        let mut original = navigation_fixture(&registry)?;
+        for _ in 0..20 {
+            advance_navigation(&mut original, 1. / 60.)?;
+        }
+        let original_owner = original.scene.resolve(&ObjectId("body".into())).unwrap();
+        let original_route = original
+            .scene
+            .graph
+            .component::<voxy_gameplay::NpcRoute>(original_owner)?
+            .expect("original route")
+            .clone();
+        let progressed = original.scene.graph.local(original_owner)?.translation;
+        let original_diagnostics = original
+            .play
+            .navigation
+            .diagnostics()
+            .expect("original navigation diagnostics");
+        assert_eq!(original_diagnostics.revision, 0);
+        assert_eq!(
+            original_diagnostics.last_state,
+            Some(voxy_gameplay::NavigationRefreshState::Unchanged)
+        );
+        assert_eq!(original_diagnostics.route_count, 1);
+
+        let view = original.scene.checkpoint_view();
+        let saved = original.play.checkpoint(
+            &view,
+            &registry,
+            "navigation-play-test",
+            &original.camera,
+            |_: &Arc<ModelAsset>| None,
+            |_: &Arc<AnimationClip>, _: Option<&Arc<PropertyClip>>| None,
+            limits(),
+        )?;
+        let json = saved.to_json(limits().core.max_bytes)?;
+        let decoded = PlaySessionCheckpoint::from_json(&json, limits().core.max_bytes)?;
+        let mut restored = decoded.prepare(
+            "navigation-play-test",
+            &registry,
+            &behaviors,
+            &ui,
+            |_: &str| None,
+            |_: &str| None,
+            limits(),
+        )?;
+        let restored_owner = restored.scene.resolve(&ObjectId("body".into())).unwrap();
+        let restored_diagnostics = restored
+            .play
+            .navigation
+            .diagnostics()
+            .expect("restored navigation diagnostics");
+        assert_eq!(restored_diagnostics.route_count, 1);
+        assert_eq!(restored_diagnostics.revision, 0);
+        assert_eq!(restored_diagnostics.last_state, None);
+        assert_eq!(
+            restored
+                .scene
+                .graph
+                .component::<voxy_gameplay::NpcRoute>(restored_owner)?
+                .expect("restored route"),
+            &original_route
+        );
+        assert_eq!(
+            restored.scene.graph.local(restored_owner)?.translation,
+            progressed
+        );
+
+        advance_navigation(&mut original, 1. / 60.)?;
+        advance_navigation(&mut restored, 1. / 60.)?;
+        assert_eq!(
+            restored.play.navigation.diagnostics().unwrap().last_state,
+            Some(voxy_gameplay::NavigationRefreshState::Unchanged)
+        );
+        let original_position = original.scene.graph.local(original_owner)?.translation;
+        let restored_position = restored.scene.graph.local(restored_owner)?.translation;
+        assert!((original_position - restored_position).length() < 1e-4);
+
+        for game in [&mut original, &mut restored] {
+            let obstacle = game.scene.graph.spawn(
+                None,
+                Transform {
+                    translation: glam::Vec3::new(0.5, 1.0, 0.5),
+                    ..Default::default()
+                },
+            )?;
+            game.scene.graph.insert_component(
+                obstacle,
+                voxy_gameplay::BoxCollider {
+                    half_extents: [0.4, 1.0, 0.4],
+                },
+            )?;
+        }
+        advance_navigation(&mut original, 1. / 60.)?;
+        advance_navigation(&mut restored, 1. / 60.)?;
+        for game in [&original, &restored] {
+            let diagnostics = game.play.navigation.diagnostics().unwrap();
+            assert_eq!(diagnostics.revision, 1);
+            assert_eq!(
+                diagnostics.last_state,
+                Some(voxy_gameplay::NavigationRefreshState::Rebuilt)
+            );
+            assert_eq!(diagnostics.preserved_routes, 1);
+            assert_eq!(diagnostics.recomputed_routes, 0);
+            assert_eq!(diagnostics.rejected_refreshes, 0);
+        }
+        assert_eq!(
+            restored
+                .scene
+                .graph
+                .component::<voxy_gameplay::NpcRoute>(restored_owner)?
+                .expect("preserved restored route"),
+            &original_route
+        );
+        for _ in 0..20 {
+            advance_navigation(&mut original, 1. / 60.)?;
+            advance_navigation(&mut restored, 1. / 60.)?;
+        }
+        let original_end = original.scene.graph.local(original_owner)?.translation;
+        let restored_end = restored.scene.graph.local(restored_owner)?.translation;
+        assert!((original_end - restored_end).length() < 1e-4);
+        assert!(restored_end.x > progressed.x + 0.2);
+        Ok(())
     }
 }

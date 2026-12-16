@@ -7,9 +7,19 @@ const MAX_DECALS: usize = 1024;
 const MAX_SUPPRESSED_DECALS: usize = 4096;
 const MAX_DECAL_TRIGGERS: usize = 1024;
 const MAX_TRIGGERED_DECALS: usize = 4096;
+/// Maximum UTF-8 byte length of one authored decal texture asset key.
+pub const MAX_DECAL_TEXTURE_KEY_BYTES: usize = 1024;
+/// Maximum distinct decal textures resolved for one scene/view.
+pub const MAX_DECAL_TEXTURES: usize = 64;
+/// Maximum source bytes read for one decal texture image.
+pub const MAX_DECAL_TEXTURE_SOURCE_BYTES: usize = 16 * 1024 * 1024;
+/// Maximum width or height of one decal texture image.
+pub const MAX_DECAL_TEXTURE_DIMENSION: u32 = 4096;
+/// Maximum decoded RGBA8 bytes across all decal textures in one scene/view.
+pub const MAX_DECAL_TEXTURE_PIXEL_BYTES: u64 = 64 * 1024 * 1024;
 
 /// A camera-facing-free quad lying in the owning node's local XY plane.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Decal3D {
     pub size: [f32; 2],
@@ -19,6 +29,10 @@ pub struct Decal3D {
     pub lifetime: Option<f32>,
     #[serde(default = "default_decal_fade")]
     pub fade: bool,
+    /// Optional project texture asset key. Missing or undecodable textures
+    /// render with the untextured white fallback.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texture: Option<String>,
 }
 
 fn default_decal_fade() -> bool {
@@ -42,7 +56,14 @@ impl Decal3D {
             && self
                 .lifetime
                 .is_none_or(|lifetime| lifetime.is_finite() && (0.01..=600.0).contains(&lifetime))
+            && self.texture.as_deref().is_none_or(valid_decal_texture_key)
     }
+}
+
+fn valid_decal_texture_key(texture: &str) -> bool {
+    !texture.is_empty()
+        && texture.len() <= MAX_DECAL_TEXTURE_KEY_BYTES
+        && !texture.chars().any(char::is_control)
 }
 
 #[derive(Clone, Debug)]
@@ -165,7 +186,7 @@ impl SceneDecals {
         {
             return Ok(false);
         }
-        let Some(mut decal) = scene.component::<Decal3D>(owner)?.copied() else {
+        let Some(mut decal) = scene.component::<Decal3D>(owner)?.cloned() else {
             return Ok(false);
         };
         decal.color = color;
@@ -190,7 +211,7 @@ impl SceneDecals {
         {
             return Ok(false);
         }
-        let Some(mut decal) = scene.component::<Decal3D>(owner)?.copied() else {
+        let Some(mut decal) = scene.component::<Decal3D>(owner)?.cloned() else {
             return Ok(false);
         };
         decal.size = size;
@@ -225,7 +246,7 @@ impl SceneDecals {
         if !self.entries.iter().any(|entry| entry.owner == owner) {
             return Ok(false);
         }
-        let Some(mut decal) = scene.component::<Decal3D>(owner)?.copied() else {
+        let Some(mut decal) = scene.component::<Decal3D>(owner)?.cloned() else {
             return Ok(false);
         };
         decal.fade = fade;
@@ -275,7 +296,7 @@ impl SceneDecals {
             let Some(revision) = scene.component_revision::<Decal3D>(owner)? else {
                 continue;
             };
-            active.push((owner, *decal, revision));
+            active.push((owner, decal.clone(), revision));
         }
         let owners: BTreeSet<_> = active.iter().map(|(owner, _, _)| *owner).collect();
         let kept_entries = self
@@ -414,6 +435,8 @@ impl SceneDecals {
         if self.entries.len() >= MAX_DECALS {
             return Err("decal capacity".into());
         }
+        let lifetime = decal.lifetime;
+        let fade = decal.fade;
         let owner = scene.spawn(parent, transform)?;
         scene.insert_component(owner, decal)?;
         let Some(revision) = scene.component_revision::<Decal3D>(owner)? else {
@@ -422,9 +445,9 @@ impl SceneDecals {
         self.suppressed.remove(&owner);
         self.entries.push(DecalEntry {
             owner,
-            remaining: decal.lifetime.unwrap_or(f32::INFINITY),
-            lifetime: decal.lifetime,
-            fade: decal.fade,
+            remaining: lifetime.unwrap_or(f32::INFINITY),
+            lifetime,
+            fade,
             revision,
         });
         Ok(owner)
@@ -456,7 +479,7 @@ impl SceneDecals {
 }
 
 /// Spawns a decal when the owning trigger reports an enter event.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerDecal3D {
     pub decal: Decal3D,
@@ -880,7 +903,7 @@ impl SceneDecals {
             let Some(revision) = scene.component_revision::<Decal3D>(owner)? else {
                 continue;
             };
-            active.push((owner, *decal, revision));
+            active.push((owner, decal.clone(), revision));
         }
         // Only suppression whose scene component revision is still current survives.
         let mut suppressed: BTreeMap<NodeId, ComponentRevision> = self
@@ -1022,6 +1045,7 @@ mod tests {
             .insert_component(
                 owner,
                 Decal3D {
+                    texture: None,
                     size: [1.0; 2],
                     color: [1.0; 4],
                     lifetime: Some(1.0),
@@ -1048,6 +1072,7 @@ mod tests {
                 None,
                 Transform::default(),
                 Decal3D {
+                    texture: None,
                     size: [1.0; 2],
                     color: [1.0; 4],
                     lifetime: Some(2.0),
@@ -1071,6 +1096,7 @@ mod tests {
             .insert_component(
                 owner,
                 Decal3D {
+                    texture: None,
                     size: [1.0; 2],
                     color: [1.0; 4],
                     lifetime: Some(1.0),
@@ -1091,6 +1117,7 @@ mod tests {
         let trigger = TriggerDecal3D {
             despawn_on_exit: false,
             decal: Decal3D {
+                texture: None,
                 size: [1.0; 2],
                 color: [1.0; 4],
                 lifetime: Some(1.0),
@@ -1112,6 +1139,7 @@ mod tests {
                 trigger,
                 Transform::default(),
                 Decal3D {
+                    texture: None,
                     size: [1.0; 2],
                     color: [1.0; 4],
                     lifetime: None,
@@ -1128,6 +1156,7 @@ mod tests {
     fn decal_descriptor_validation() {
         assert!(
             Decal3D {
+                texture: None,
                 size: [1.0, 2.0],
                 color: [1.0; 4],
                 lifetime: None,
@@ -1137,6 +1166,7 @@ mod tests {
         );
         assert!(
             !Decal3D {
+                texture: None,
                 size: [0.0, 2.0],
                 color: [1.0; 4],
                 lifetime: None,
@@ -1146,6 +1176,7 @@ mod tests {
         );
         assert!(
             !Decal3D {
+                texture: None,
                 size: [1.0, 2.0],
                 color: [f32::NAN; 4],
                 lifetime: None,
@@ -1164,6 +1195,7 @@ mod tests {
                 None,
                 Transform::default(),
                 Decal3D {
+                    texture: None,
                     size: [1.0; 2],
                     color: [1.0; 4],
                     lifetime: Some(2.0),
@@ -1189,6 +1221,7 @@ mod tests {
                 None,
                 Transform::default(),
                 Decal3D {
+                    texture: None,
                     size: [1.0; 2],
                     color: [1.0; 4],
                     lifetime: Some(2.0),
@@ -1210,6 +1243,7 @@ mod tests {
                 None,
                 Transform::default(),
                 Decal3D {
+                    texture: None,
                     size: [1.0; 2],
                     color: [1.0; 4],
                     lifetime: None,
@@ -1231,6 +1265,7 @@ mod tests {
                 None,
                 Transform::default(),
                 Decal3D {
+                    texture: None,
                     size: [1.0; 2],
                     color: [1.0; 4],
                     lifetime: Some(1.0),
@@ -1260,6 +1295,7 @@ mod tests {
                 None,
                 Transform::default(),
                 Decal3D {
+                    texture: None,
                     size: [1.0; 2],
                     color: [0.5; 4],
                     lifetime: None,
@@ -1290,6 +1326,7 @@ mod tests {
                 None,
                 Transform::default(),
                 Decal3D {
+                    texture: None,
                     size: [1.0; 2],
                     color: [1.0; 4],
                     lifetime: None,
@@ -1327,6 +1364,7 @@ mod tests {
                 None,
                 Transform::default(),
                 Decal3D {
+                    texture: None,
                     size: [1.0; 2],
                     color: [1.0; 4],
                     lifetime: Some(2.0),
@@ -1342,6 +1380,7 @@ mod tests {
 
     fn authored_decal(lifetime: Option<f32>) -> Decal3D {
         Decal3D {
+            texture: None,
             size: [1.0, 2.0],
             color: [1.0; 4],
             lifetime,
@@ -1408,6 +1447,7 @@ mod tests {
             .insert_component(
                 owner,
                 Decal3D {
+                    texture: None,
                     size: [2.0, 2.0],
                     color: [0.5; 4],
                     lifetime: Some(2.0),
@@ -1465,6 +1505,7 @@ mod tests {
             .insert_component(
                 owner,
                 Decal3D {
+                    texture: None,
                     size: [1.0, 2.0],
                     color: [0.25; 4],
                     lifetime: Some(1.0),
@@ -1534,6 +1575,7 @@ mod tests {
             .insert_component(
                 owner,
                 Decal3D {
+                    texture: None,
                     size: [1.0, 2.0],
                     color: [0.5; 4],
                     lifetime: Some(1.0),
@@ -1601,6 +1643,7 @@ mod tests {
     #[test]
     fn gameplay_validation_rejects_invalid_decal_descriptors() {
         let valid_decal = Decal3D {
+            texture: None,
             size: [1.0, 2.0],
             color: [0.5, 0.25, 0.75, 1.0],
             lifetime: Some(2.0),
@@ -1608,7 +1651,7 @@ mod tests {
         };
         let mut scene = SceneGraph::new(2);
         let owner = scene.spawn(None, Transform::default()).unwrap();
-        scene.insert_component(owner, valid_decal).unwrap();
+        scene.insert_component(owner, valid_decal.clone()).unwrap();
         crate::validate_game_descriptors(&scene, 128).unwrap();
         for (size, color, lifetime) in [
             ([0.0, 1.0], [1.0; 4], None),
@@ -1622,6 +1665,7 @@ mod tests {
                 .insert_component(
                     owner,
                     Decal3D {
+                        texture: None,
                         size,
                         color,
                         lifetime,
@@ -1636,7 +1680,7 @@ mod tests {
                 "invalid game.decal-3d.v1 descriptor"
             );
         }
-        scene.insert_component(owner, valid_decal).unwrap();
+        scene.insert_component(owner, valid_decal.clone()).unwrap();
         for (size, color, lifetime) in [
             ([0.0, 1.0], [1.0; 4], None),
             ([1.0, 1.0], [-0.1, 1.0, 1.0, 1.0], None),
@@ -1647,6 +1691,7 @@ mod tests {
                     owner,
                     TriggerDecal3D {
                         decal: Decal3D {
+                            texture: None,
                             size,
                             color,
                             lifetime,
@@ -1667,7 +1712,7 @@ mod tests {
             .insert_component(
                 owner,
                 TriggerDecal3D {
-                    decal: valid_decal,
+                    decal: valid_decal.clone(),
                     despawn_on_exit: true,
                 },
             )
@@ -1803,6 +1848,7 @@ mod tests {
             .insert_component(
                 target_a,
                 Decal3D {
+                    texture: None,
                     size: [2.0, 2.0],
                     color: [0.5; 4],
                     lifetime: Some(1.5),
@@ -1825,6 +1871,7 @@ mod tests {
             .insert_component(
                 target_a,
                 Decal3D {
+                    texture: None,
                     size: [1.0, 1.0],
                     color: [1.0; 4],
                     lifetime: Some(2.0),
@@ -1861,6 +1908,7 @@ mod tests {
             .insert_component(
                 clear_a,
                 Decal3D {
+                    texture: None,
                     size: [1.0, 1.0],
                     color: [0.25; 4],
                     lifetime: Some(1.25),
@@ -1886,6 +1934,7 @@ mod tests {
                 trigger_a,
                 Transform::default(),
                 Decal3D {
+                    texture: Some("decals/trigger".into()),
                     size: [1.0, 1.0],
                     color: [1.0; 4],
                     lifetime: Some(2.0),
@@ -1899,6 +1948,7 @@ mod tests {
                 trigger_b,
                 Transform::default(),
                 Decal3D {
+                    texture: None,
                     size: [1.0, 1.0],
                     color: [1.0; 4],
                     lifetime: Some(0.5),
@@ -1939,6 +1989,16 @@ mod tests {
             SceneDecals::restore(&target.graph, &saved, |id| target.resolve(id)).unwrap();
         assert_eq!(restored.len(), 3);
         assert!((restored.remaining(target_live).unwrap() - 1.4).abs() < 1e-6);
+        assert_eq!(
+            target
+                .graph
+                .component::<Decal3D>(target_live)
+                .unwrap()
+                .unwrap()
+                .texture
+                .as_deref(),
+            Some("decals/trigger")
+        );
         restored.sync(&target.graph).unwrap();
         assert_eq!(restored.len(), 3);
         let mut target = target;
@@ -2242,6 +2302,7 @@ mod tests {
                 trigger_a,
                 Transform::default(),
                 Decal3D {
+                    texture: None,
                     size: [1.0, 1.0],
                     color: [1.0; 4],
                     lifetime: Some(2.0),
@@ -2295,6 +2356,7 @@ mod tests {
                 invalid_trigger_node,
                 TriggerDecal3D {
                     decal: Decal3D {
+                        texture: None,
                         size: [0.0, 0.0],
                         color: [1.0; 4],
                         lifetime: Some(2.0),
@@ -2311,6 +2373,7 @@ mod tests {
                 invalid_trigger_node,
                 Transform::default(),
                 Decal3D {
+                    texture: None,
                     size: [1.0, 1.0],
                     color: [1.0; 4],
                     lifetime: Some(2.0),
@@ -2409,6 +2472,61 @@ mod tests {
                 .unwrap_err()
                 .to_string(),
             "unidentified non-decal scene object in checkpoint"
+        );
+    }
+
+    #[test]
+    fn decal_texture_keys_validate_and_legacy_json_defaults_to_none() {
+        let base = Decal3D {
+            texture: None,
+            size: [1.0, 2.0],
+            color: [0.5, 0.25, 0.75, 1.0],
+            lifetime: Some(2.0),
+            fade: true,
+        };
+        assert!(base.valid());
+        let legacy = serde_json::to_value(&base).unwrap();
+        assert!(legacy.get("texture").is_none());
+        let parsed: Decal3D = serde_json::from_str(r#"{"size":[1,2]}"#).unwrap();
+        assert_eq!(parsed.texture, None);
+        let textured = Decal3D {
+            texture: Some("decals/burn".into()),
+            ..base.clone()
+        };
+        assert!(textured.valid());
+        let encoded = serde_json::to_value(&textured).unwrap();
+        assert_eq!(encoded["texture"], "decals/burn");
+        assert_eq!(
+            serde_json::from_value::<Decal3D>(encoded)
+                .unwrap()
+                .texture
+                .as_deref(),
+            Some("decals/burn")
+        );
+        let trigger = TriggerDecal3D {
+            decal: textured.clone(),
+            despawn_on_exit: true,
+        };
+        assert!(trigger.valid());
+        for bad in [
+            String::new(),
+            "x".repeat(MAX_DECAL_TEXTURE_KEY_BYTES + 1),
+            "bad\nkey".into(),
+            "bad\0key".into(),
+        ] {
+            let mut candidate = base.clone();
+            candidate.texture = Some(bad.clone());
+            assert!(!candidate.valid(), "invalid texture key accepted: {bad:?}");
+            let mut trigger = trigger.clone();
+            trigger.decal.texture = Some(bad);
+            assert!(!trigger.valid());
+        }
+        assert!(
+            Decal3D {
+                texture: Some("x".repeat(MAX_DECAL_TEXTURE_KEY_BYTES)),
+                ..base
+            }
+            .valid()
         );
     }
 }

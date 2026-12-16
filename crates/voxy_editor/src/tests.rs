@@ -2170,6 +2170,19 @@ fn decal_action_on_empty_scene_places_at_camera_target_and_undoes() {
         })
     );
     assert!(
+        object.components["game.decal-3d.v1"]
+            .get("texture")
+            .is_none()
+    );
+    assert_eq!(
+        app.scene
+            .component::<voxy_gameplay::Decal3D>(app.instances[0])
+            .unwrap()
+            .unwrap()
+            .texture,
+        None
+    );
+    assert!(
         app.decal_mesh(Some(glam::Vec3::new(0., 0., 10.)))
             .unwrap()
             .is_some()
@@ -2251,6 +2264,56 @@ fn decal_action_places_on_selected_surface_and_round_trips_save_load() {
     assert_eq!(reopened.authoring_document().unwrap(), placed);
     assert_eq!(reopened.instances.len(), 2);
     assert_eq!(reopened.object_ids[1].0, "object-2");
+    reopened.stop_workers().unwrap();
+}
+
+#[test]
+fn decal_texture_field_edits_undo_save_load_and_reopen() {
+    use crate::project_prefab_tests::Temp;
+    let temp = Temp::new();
+    let project = project::create(&temp.0.join("decal-texture"), "Decal texture").unwrap();
+    std::fs::write(
+        project.parent().unwrap().join("main.scene.json"),
+        r#"{"version":1,"objects":[{"id":"decal","parent":null,"name":"Decal","active":true,"translation":[0,0,0],"rotation":[0,0,0,1],"scale":[1,1,1],"components":{"game.decal-3d.v1":{"size":[1,1],"color":[1,1,1,1],"lifetime":5.0,"fade":true,"texture":"textures/burn.png"}}}]}"#,
+    )
+    .unwrap();
+    let mut app = App::from_project(&project).unwrap();
+    let before = app.authoring_document().unwrap();
+    let fields = crate::component_fields::fields(&before.objects[0]).unwrap();
+    let texture_index = fields
+        .iter()
+        .position(|field| {
+            field.schema == "game.decal-3d.v1"
+                && field.path == "/texture"
+                && field.value == serde_json::json!("textures/burn.png")
+        })
+        .unwrap();
+    app.edit_component_field(texture_index, "textures/soot.png")
+        .unwrap();
+    let edited = app.authoring_document().unwrap();
+    assert_eq!(
+        edited.objects[0].components["game.decal-3d.v1"]["texture"],
+        "textures/soot.png"
+    );
+    assert!(
+        app.decal_mesh(Some(glam::Vec3::new(0.0, 0.0, 10.0)))
+            .unwrap()
+            .is_some()
+    );
+    // Invalid texture keys are rejected before history/save state changes.
+    assert!(app.edit_component_field(texture_index, "").is_err());
+    assert_eq!(app.authoring_document().unwrap(), edited);
+    app.edit_key(KeyCode::KeyZ).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), before);
+    app.edit_key(KeyCode::KeyY).unwrap();
+    assert_eq!(app.authoring_document().unwrap(), edited);
+    app.save_authoring().unwrap();
+    app.load_authoring().unwrap();
+    assert_eq!(app.authoring_document().unwrap(), edited);
+    app.stop_workers().unwrap();
+    drop(app);
+    let mut reopened = App::from_project(&project).unwrap();
+    assert_eq!(reopened.authoring_document().unwrap(), edited);
     reopened.stop_workers().unwrap();
 }
 

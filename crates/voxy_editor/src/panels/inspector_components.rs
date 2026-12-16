@@ -80,6 +80,7 @@ fn decal_member_label(path: &str) -> Option<&'static str> {
         "/color/3" => "Color A",
         "/lifetime" => "Lifetime (s)",
         "/fade" => "Fade with lifetime",
+        "/texture" => "Texture asset",
         _ => return None,
     })
 }

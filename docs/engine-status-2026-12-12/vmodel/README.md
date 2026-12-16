@@ -13,10 +13,10 @@ byte-identical.
 Final `web/pkg` rebuilt from the current tree with
 `VOXY_WEB_PROFILE=dev VOXY_WASM_BINDGEN=/tmp/voxy-wasm-bindgen-0.2.127/bin/wasm-bindgen web/build.sh`:
 
-- `web/pkg/voxy_web_bg.wasm`: 41,767,170 B, SHA-256
-  `bc8f5a0251a29ffef337de2f4805474978c11a0b82b0e687dd05a9cdb0f1b7cd`
-- `web/pkg/voxy_web.js`: 174,478 B, SHA-256
-  `e738dd46fdc291b462feabb93afce2dfdd7c738dbb3a1b26af60ae5f4ec0b89c`
+- `web/pkg/voxy_web_bg.wasm`: 42,336,573 B, SHA-256
+  `7ba95ab141e41af1a5d26ecbc5c5c8327adc3602fd825979660aaeb2700954a0`
+- `web/pkg/voxy_web.js`: 169,426 B, SHA-256
+  `1cf7dc218b158e24941c397a37f1a285e4704c5963fa18ab91fef42cc72b7c31`
 - Browser: `Google Chrome Canary.app` (`Chrome/161.0.8219.4`) and
   `Microsoft Edge.app` (`Edg/159.0.4402.55`), headless. The qualification
   shell runs inside an outer process sandbox, so the test launcher adds
@@ -196,7 +196,7 @@ target/debug/voxy_editor --build-project \
 
 ### Unit tests (host)
 
-`cargo test --locked -p voxy_web --lib` → 5 passed:
+`cargo test --locked -p voxy_web --lib` → 7 passed (current tree; was 5 at the morph-LOD round):
 
 - `morph_cpu::tests::cpu_morph_evaluates_weights_normals_skinning_colors_and_material_coordinates`
   builds a deterministic two-mesh-node glTF in memory (skinned morph `Face` +
@@ -372,8 +372,9 @@ VOXY_WEB_NO_SANDBOX=1 python3 tools/test_web_browser.py --browser "$CHROME" --pk
 
 Evidence reports are under `evidence/`, `evidence/edge/`, `skinned/evidence/`,
 `skinned/evidence/edge/`, `morph/evidence/`, `morph/evidence/edge/`,
-`morph-lod/evidence/`, and `morph-lod/evidence/edge/`; each report carries the
-runtime hashes above.
+`morph-lod/evidence/`, and `morph-lod/evidence/edge/`; decal evidence lives
+under `evidence/decals/{chrome,edge}/report.json` (see `decals/README.md`); each
+report carries the runtime hashes above.
 
 ## Residuals / limits
 
@@ -404,8 +405,8 @@ runtime hashes above.
 - The static fixture's far instance is intentionally tiny (9x10/9x11 px) to keep
   its coarse error below 1 px; skinned far is ~52x60 px and morph-LOD far is
   ~52x60 px.
-- The four fixture `.vpak` files (`browser-vmodel.vpak`,
+- The five fixture `.vpak` files (`browser-vmodel.vpak`,
   `browser-skinned-vmodel.vpak`, `morph/morph-mixed.vpak`,
-  `morph-lod/browser-morph-lod-vmodel.vpak`) are untracked but unignored via
-  `.gitignore` exceptions and ready for the lead to commit; `web/pkg` remains
-  gitignored.
+  `morph-lod/browser-morph-lod-vmodel.vpak`, `decals/browser-decals.vpak`) are
+  versioned via `.gitignore` exceptions (decal E2E is documented in
+  `decals/README.md`); `web/pkg` remains gitignored.

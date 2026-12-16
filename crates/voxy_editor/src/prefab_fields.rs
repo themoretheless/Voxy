@@ -3,6 +3,25 @@ use crate::InspectorMode;
 use serde_json::Value;
 use voxy_scene::SceneObject;
 
+fn remove_field_pointer(component: Option<&mut Value>, path: &str) -> bool {
+    let Some(component) = component else {
+        return false;
+    };
+    let Some((parent, key)) = path.rsplit_once('/') else {
+        return false;
+    };
+    let key = key.replace("~1", "/").replace("~0", "~");
+    let target = if parent.is_empty() {
+        Some(component)
+    } else {
+        component.pointer_mut(parent)
+    };
+    match target {
+        Some(Value::Object(map)) => map.remove(&key).is_some(),
+        _ => false,
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Target {
     Translation,
@@ -361,14 +380,27 @@ impl crate::App {
                 .into_iter()
                 .nth(index)
                 .ok_or("missing component field")?;
-            let (path, replacement) = field
-                .prefab_reset_value(object, &base, &self.authoring.authoring_project.registry)?
-                .ok_or("prefab has no inherited field for this item")?;
-            *object
-                .components
-                .get_mut(&field.schema)
-                .and_then(|value| value.pointer_mut(&path))
-                .ok_or("component field disappeared")? = replacement;
+            match field.prefab_reset_value(
+                object,
+                &base,
+                &self.authoring.authoring_project.registry,
+            )? {
+                Some((path, replacement)) => {
+                    *object
+                        .components
+                        .get_mut(&field.schema)
+                        .and_then(|value| value.pointer_mut(&path))
+                        .ok_or("component field disappeared")? = replacement;
+                }
+                None => {
+                    // An optional field absent from the prefab inherits the
+                    // codec default when its local override is removed.
+                    if !remove_field_pointer(object.components.get_mut(&field.schema), &field.path)
+                    {
+                        return Err("prefab has no inherited field for this item".into());
+                    }
+                }
+            }
         } else {
             built_in_reset(self.inspector, index, object, &base)?;
         }
@@ -1377,6 +1409,45 @@ mod mixer_prefab_tests {
         reset_field(&mut app, 7);
         reset_field(&mut app, 6);
         assert!(overridden(&app).is_empty());
+        finish(app, root);
+    }
+
+    #[test]
+    fn decal_texture_override_resets_to_prefab_texture() {
+        let (mut app, root, _) = prefab_app(
+            "decal-texture",
+            &[(
+                "game.decal-3d.v1",
+                json!({
+                    "size": [1.0, 1.0],
+                    "color": [1.0, 1.0, 1.0, 1.0],
+                    "lifetime": 5.0,
+                    "fade": true,
+                    "texture": "textures/base.png"
+                }),
+            )],
+        );
+        app.inspector = InspectorMode::Components(0);
+        let document = app.authoring_document().unwrap();
+        let fields = crate::component_fields::fields(&document.objects[0]).unwrap();
+        let texture_index = fields
+            .iter()
+            .position(|field| field.schema == "game.decal-3d.v1" && field.path == "/texture")
+            .unwrap();
+        app.edit_component_field(texture_index, "textures/override.png")
+            .unwrap();
+        let edited = app.authoring_document().unwrap();
+        assert_eq!(
+            edited.objects[0].components["game.decal-3d.v1"]["texture"],
+            "textures/override.png"
+        );
+        app.panel_action(Action::ResetField(texture_index)).unwrap();
+        let reset = app.authoring_document().unwrap();
+        assert_eq!(
+            reset.objects[0].components["game.decal-3d.v1"]["texture"],
+            "textures/base.png"
+        );
+        assert!(app.prefab_overridden_fields(&reset).unwrap().is_empty());
         finish(app, root);
     }
 }

@@ -1,17 +1,28 @@
 //! Oriented 3D stepping loop: sequential impulse contacts with world-space
 //! angular terms, friction, position correction, sleeping and continuous
 //! collision advancement.
+//!
+//! The core step advances oriented boxes. [`step_oriented_scene_3d`] extends
+//! the same world with dynamic and static spheres so a box/sphere scene can be
+//! simulated in one pass: sphere-OBB and sphere-sphere contacts share the
+//! sequential-impulse solver and the rolling sphere carries its full angular
+//! state. Sphere sweeps use a conservative closing-rate bound (a sphere's
+//! rotation does not change its shape). The box-only entry points keep their
+//! original behaviour and ordering.
 use super::body::{ObbBody3D, StaticObb3D};
-use super::geometry::{
-    Obb3, pair_contact_tolerance_3d, sat_best_axis, sat_manifold_with_tolerance,
+use super::geometry::Obb3;
+use super::mixed::{
+    OrientedBodies3D, OrientedStatics3D, Shape3, WorldShape3, mixed_closing_bound,
+    near_contact_band, pair_contact_tolerance, pair_gap, pair_manifold, pair_sweep_time,
 };
-use super::quat::{advance_orientation, quat_axes, quat_is_unit};
-use super::queries::{rotation_rate_bound_3d, swept_entry_3d};
+use super::quat::{advance_orientation, quat_is_unit};
+use super::queries::rotation_rate_bound_3d;
 use super::{
     CONTACT_SKIN_FACTOR, CONTACT_TOLERANCE_FACTOR, MAX_BODIES_3D, MAX_CONTACTS_3D, MAX_IMPACTS_3D,
     Oriented3dError, RESTITUTION_VELOCITY_THRESHOLD, SLEEP_LINEAR_VELOCITY_3D, sleep_speed_3d,
 };
 use crate::math::{add, cholesky_solve_in_place, cross, dot, finite3, norm, scale, sub};
+use crate::sphere_3d::{StaticSphere3D, solid_sphere_inertia, solid_sphere_inverse_inertia};
 
 const WORLD: usize = 0;
 
@@ -25,24 +36,6 @@ const WORLD: usize = 0;
 /// half of that bound (`~3.232 * extent`) is enough; `3.25 * extent` keeps every
 /// near-contact pair in the broad phase, including edge-edge-separated pairs.
 const BROADPHASE_MARGIN_FACTOR: f64 = 3.25;
-
-/// Near-contact band for a pair: the smallest half extent of the thinner
-/// participant (the same allowance used to bound in-contact advancement).
-///
-/// Pairs inside this band are advanced with the in-contact substep limit
-/// instead of the conservative swept bound. The sweep bound alone can be very
-/// pessimistic for a fast-spinning box near a thin obstacle (a corner near the
-/// turning point of its projection radius closes much slower than the worst
-/// rate bound); advancing at most the band keeps any penetration below the
-/// thinner half extent, so the near-contact path cannot tunnel either.
-fn near_contact_band(a: Obb3, b: Obb3) -> f64 {
-    a.half_extents[0]
-        .min(a.half_extents[1])
-        .min(a.half_extents[2])
-        .min(b.half_extents[0])
-        .min(b.half_extents[1])
-        .min(b.half_extents[2])
-}
 
 #[derive(Clone, Copy, Debug)]
 struct Motion3 {
@@ -111,7 +104,7 @@ struct Part3 {
     owner: usize,
     /// Static world centre; dynamic parts use their motion centre.
     center: [f64; 3],
-    half_extents: [f64; 3],
+    shape: Shape3,
     /// Static world orientation; dynamic parts use their motion orientation.
     rotation: [f64; 4],
     restitution: f64,
@@ -156,6 +149,8 @@ struct World3 {
     motions: Vec<Motion3>,
     parts: Vec<Part3>,
     tolerance_margin: f64,
+    /// Number of leading dynamic motions that are boxes; the rest are spheres.
+    box_count: usize,
 }
 
 /// Deterministic orthonormal tangent basis `(t1, t2)` perpendicular to a unit
@@ -286,12 +281,18 @@ fn gravity_plane_basis(gravity: [f64; 3]) -> Option<([f64; 3], [f64; 3])> {
 }
 
 impl World3 {
-    fn build(bodies: &[ObbBody3D], statics: &[StaticObb3D]) -> Result<Self, Oriented3dError> {
-        let mut motions = Vec::with_capacity(bodies.len() + 1);
+    #[allow(clippy::too_many_lines)]
+    fn build(
+        bodies: &OrientedBodies3D<'_>,
+        statics: &OrientedStatics3D<'_>,
+    ) -> Result<Self, Oriented3dError> {
+        let dynamic_count = bodies.boxes.len() + bodies.spheres.len();
+        let static_count = statics.boxes.len() + statics.spheres.len();
+        let mut motions = Vec::with_capacity(dynamic_count + 1);
         motions.push(Motion3::default());
-        let mut parts = Vec::with_capacity(bodies.len() + statics.len());
+        let mut parts = Vec::with_capacity(dynamic_count + static_count);
         let mut extent = 0.0_f64;
-        for body in bodies {
+        for body in bodies.boxes.iter() {
             let diagonal = super::geometry::box_inertia_diagonal_3d(body.mass, body.half_extents);
             let inv_mass = body.mass.recip();
             let local_inv_inertia = [
@@ -327,7 +328,9 @@ impl World3 {
             parts.push(Part3 {
                 owner,
                 center: [0.0; 3],
-                half_extents: body.half_extents,
+                shape: Shape3::Obb {
+                    half_extents: body.half_extents,
+                },
                 rotation: [0.0, 0.0, 0.0, 1.0],
                 restitution: body.restitution,
                 friction: body.friction,
@@ -337,11 +340,46 @@ impl World3 {
                 .max(body.half_extents[1])
                 .max(body.half_extents[2]);
         }
-        for fixed in statics {
+        for body in bodies.spheres.iter() {
+            let inertia = solid_sphere_inertia(body.mass, body.radius);
+            let inverse_inertia = solid_sphere_inverse_inertia(body.mass, body.radius);
+            if !inertia.is_finite()
+                || inertia <= 0.0
+                || !inverse_inertia.is_finite()
+                || inverse_inertia <= 0.0
+            {
+                return Err(Oriented3dError::InvalidBody);
+            }
+            let owner = motions.len();
+            motions.push(Motion3 {
+                center: body.center,
+                velocity: body.velocity,
+                orientation: body.orientation,
+                angular_velocity: body.angular_velocity,
+                inv_mass: body.mass.recip(),
+                local_inv_inertia: [inverse_inertia; 3],
+                sleep_radius: body.radius,
+                sleeping: body.sleeping,
+            });
+            parts.push(Part3 {
+                owner,
+                center: [0.0; 3],
+                shape: Shape3::Sphere {
+                    radius: body.radius,
+                },
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                restitution: body.restitution,
+                friction: body.friction,
+            });
+            extent = extent.max(body.radius);
+        }
+        for fixed in statics.boxes {
             parts.push(Part3 {
                 owner: WORLD,
                 center: fixed.center,
-                half_extents: fixed.half_extents,
+                shape: Shape3::Obb {
+                    half_extents: fixed.half_extents,
+                },
                 rotation: fixed.rotation,
                 restitution: fixed.restitution,
                 friction: fixed.friction,
@@ -350,6 +388,19 @@ impl World3 {
                 .max(fixed.half_extents[0])
                 .max(fixed.half_extents[1])
                 .max(fixed.half_extents[2]);
+        }
+        for fixed in statics.spheres {
+            parts.push(Part3 {
+                owner: WORLD,
+                center: fixed.center,
+                shape: Shape3::Sphere {
+                    radius: fixed.radius,
+                },
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                restitution: fixed.restitution,
+                friction: fixed.friction,
+            });
+            extent = extent.max(fixed.radius);
         }
         Ok(Self {
             motions,
@@ -362,29 +413,30 @@ impl World3 {
             // effective band is twice this margin.
             tolerance_margin: ((CONTACT_TOLERANCE_FACTOR + CONTACT_SKIN_FACTOR) * extent)
                 .max(BROADPHASE_MARGIN_FACTOR * extent),
+            box_count: bodies.boxes.len(),
         })
     }
 
-    fn world_obb(&self, part: usize) -> Obb3 {
+    fn world_shape(&self, part: usize) -> WorldShape3 {
         let reference = self.parts[part];
-        if reference.owner == WORLD {
-            Obb3 {
-                center: reference.center,
-                half_extents: reference.half_extents,
-                rotation: reference.rotation,
-            }
+        let (center, rotation) = if reference.owner == WORLD {
+            (reference.center, reference.rotation)
         } else {
             let motion = self.motions[reference.owner];
-            Obb3 {
-                center: motion.center,
-                half_extents: reference.half_extents,
-                rotation: motion.orientation,
-            }
+            (motion.center, motion.orientation)
+        };
+        match reference.shape {
+            Shape3::Obb { half_extents } => WorldShape3::Obb(Obb3 {
+                center,
+                half_extents,
+                rotation,
+            }),
+            Shape3::Sphere { radius } => WorldShape3::Sphere { center, radius },
         }
     }
 
-    /// `(center, velocity, angular_velocity, orientation, half_extents)`.
-    fn part_kinematics(&self, part: usize) -> ([f64; 3], [f64; 3], [f64; 3], [f64; 4], [f64; 3]) {
+    /// `(center, velocity, angular_velocity, orientation, shape)`.
+    fn part_kinematics(&self, part: usize) -> ([f64; 3], [f64; 3], [f64; 3], [f64; 4], Shape3) {
         let reference = self.parts[part];
         if reference.owner == WORLD {
             (
@@ -392,7 +444,7 @@ impl World3 {
                 [0.0; 3],
                 [0.0; 3],
                 reference.rotation,
-                reference.half_extents,
+                reference.shape,
             )
         } else {
             let motion = self.motions[reference.owner];
@@ -401,7 +453,7 @@ impl World3 {
                 motion.velocity,
                 motion.angular_velocity,
                 motion.orientation,
-                reference.half_extents,
+                reference.shape,
             )
         }
     }
@@ -418,16 +470,11 @@ impl World3 {
         let mut min_z = vec![0.0_f64; count];
         let mut max_z = vec![0.0_f64; count];
         for index in 0..count {
-            let (center, velocity, angular_velocity, orientation, half) =
+            let (center, velocity, angular_velocity, orientation, shape) =
                 self.part_kinematics(index);
-            let axes = quat_axes(orientation);
-            let extent = std::array::from_fn::<f64, 3, _>(|axis| {
-                half[0] * axes[0][axis].abs()
-                    + half[1] * axes[1][axis].abs()
-                    + half[2] * axes[2][axis].abs()
-            });
+            let extent = shape.aabb_half(orientation);
             let (sweep_x, sweep_y, sweep_z) = if sweep_time > 0.0 {
-                let radius = norm(half);
+                let radius = shape.sweep_radius();
                 let rotation = norm(angular_velocity) * radius * sweep_time;
                 (
                     velocity[0].abs() * sweep_time + rotation,
@@ -537,10 +584,10 @@ impl World3 {
             let pairs = self.contact_pairs();
             let mut corrected = false;
             for (a, b) in pairs {
-                let obb_a = self.world_obb(a);
-                let obb_b = self.world_obb(b);
-                let tolerance = pair_contact_tolerance_3d(obb_a, obb_b);
-                let Some(manifold) = sat_manifold_with_tolerance(obb_a, obb_b, tolerance) else {
+                let shape_a = self.world_shape(a);
+                let shape_b = self.world_shape(b);
+                let tolerance = pair_contact_tolerance(self.parts[a].shape, self.parts[b].shape);
+                let Some(manifold) = pair_manifold(shape_a, shape_b, tolerance) else {
                     continue;
                 };
                 let penetration = manifold
@@ -586,10 +633,10 @@ impl World3 {
     fn collect_contacts(&self) -> Result<Vec<Constraint>, Oriented3dError> {
         let mut constraints = Vec::new();
         for (a, b) in self.contact_pairs() {
-            let obb_a = self.world_obb(a);
-            let obb_b = self.world_obb(b);
-            let tolerance = pair_contact_tolerance_3d(obb_a, obb_b);
-            let Some(manifold) = sat_manifold_with_tolerance(obb_a, obb_b, tolerance) else {
+            let shape_a = self.world_shape(a);
+            let shape_b = self.world_shape(b);
+            let tolerance = pair_contact_tolerance(self.parts[a].shape, self.parts[b].shape);
+            let Some(manifold) = pair_manifold(shape_a, shape_b, tolerance) else {
                 continue;
             };
             let owner_a = self.parts[a].owner;
@@ -987,17 +1034,17 @@ impl World3 {
     fn earliest_impact(&self, remaining: f64) -> Option<f64> {
         let mut earliest: Option<f64> = None;
         for (a, b) in self.broadphase(remaining, self.tolerance_margin) {
-            let obb_a = self.world_obb(a);
-            let obb_b = self.world_obb(b);
-            let gap = sat_best_axis(obb_a, obb_b).gap();
-            let band = near_contact_band(obb_a, obb_b);
+            let shape_a = self.world_shape(a);
+            let shape_b = self.world_shape(b);
+            let gap = pair_gap(shape_a, shape_b);
+            let band = near_contact_band(self.parts[a].shape, self.parts[b].shape);
             if gap <= band {
                 continue;
             }
             let (_, velocity_a, omega_a, _, _) = self.part_kinematics(a);
             let (_, velocity_b, omega_b, _, _) = self.part_kinematics(b);
-            if let Some((time, _)) = swept_entry_3d(
-                obb_a, velocity_a, omega_a, obb_b, velocity_b, omega_b, remaining,
+            if let Some(time) = pair_sweep_time(
+                shape_a, velocity_a, omega_a, shape_b, velocity_b, omega_b, gap, remaining,
             ) && time > 0.0
                 && time <= remaining
                 && earliest.is_none_or(|current| time < current)
@@ -1016,28 +1063,38 @@ impl World3 {
     fn contact_advance_limit(&self, remaining: f64) -> f64 {
         let mut limit = remaining;
         for (a, b) in self.broadphase(0.0, self.tolerance_margin) {
-            let obb_a = self.world_obb(a);
-            let obb_b = self.world_obb(b);
-            let allowance = near_contact_band(obb_a, obb_b);
-            if sat_best_axis(obb_a, obb_b).gap() > allowance {
+            let shape_a = self.parts[a].shape;
+            let shape_b = self.parts[b].shape;
+            let allowance = near_contact_band(shape_a, shape_b);
+            let world_a = self.world_shape(a);
+            let world_b = self.world_shape(b);
+            if pair_gap(world_a, world_b) > allowance {
                 continue;
             }
             let (_, velocity_a, omega_a, _, half_a) = self.part_kinematics(a);
             let (_, velocity_b, omega_b, _, half_b) = self.part_kinematics(b);
-            let relative_velocity = sub(velocity_a, velocity_b);
-            let delta = sub(obb_b.center, obb_a.center);
-            let rotation_rate =
-                rotation_rate_bound_3d(half_a, omega_a) + rotation_rate_bound_3d(half_b, omega_b);
-            let a_axes = obb_a.axes();
-            let b_axes = obb_b.axes();
-            let mut closing = 0.0_f64;
-            for axis in super::geometry::candidate_axes_3d(&a_axes, &b_axes) {
-                let offset = dot(delta, axis);
-                let speed = dot(relative_velocity, axis);
-                let sign = if offset >= 0.0 { 1.0 } else { -1.0 };
-                let linear = (sign * speed).max(0.0);
-                closing = closing.max(linear + rotation_rate);
-            }
+            let closing = match (world_a, world_b) {
+                (WorldShape3::Obb(obb_a), WorldShape3::Obb(obb_b)) => {
+                    let relative_velocity = sub(velocity_a, velocity_b);
+                    let delta = sub(obb_b.center, obb_a.center);
+                    let rotation_rate = rotation_rate_bound_3d(half_a.rotation_half(), omega_a)
+                        + rotation_rate_bound_3d(half_b.rotation_half(), omega_b);
+                    let a_axes = obb_a.axes();
+                    let b_axes = obb_b.axes();
+                    let mut closing = 0.0_f64;
+                    for axis in super::geometry::candidate_axes_3d(&a_axes, &b_axes) {
+                        let offset = dot(delta, axis);
+                        let speed = dot(relative_velocity, axis);
+                        let sign = if offset >= 0.0 { 1.0 } else { -1.0 };
+                        let linear = (sign * speed).max(0.0);
+                        closing = closing.max(linear + rotation_rate);
+                    }
+                    closing
+                }
+                _ => {
+                    mixed_closing_bound(shape_a, velocity_a, omega_a, shape_b, velocity_b, omega_b)
+                }
+            };
             if closing <= 0.0 || !closing.is_finite() {
                 continue;
             }
@@ -1088,11 +1145,22 @@ impl World3 {
         Err(Oriented3dError::Capacity)
     }
 
-    fn publish(&self, bodies: &mut [ObbBody3D]) -> Result<(), Oriented3dError> {
+    fn publish(&self, bodies: &mut OrientedBodies3D<'_>) -> Result<(), Oriented3dError> {
         if self.motions[1..].iter().any(|motion| !motion.valid()) {
             return Err(Oriented3dError::InvalidBody);
         }
-        for (body, motion) in bodies.iter_mut().zip(&self.motions[1..]) {
+        let (box_motions, sphere_motions) = self.motions[1..].split_at(self.box_count);
+        if box_motions.len() != bodies.boxes.len() || sphere_motions.len() != bodies.spheres.len() {
+            return Err(Oriented3dError::InvalidBody);
+        }
+        for (body, motion) in bodies.boxes.iter_mut().zip(box_motions) {
+            body.center = motion.center;
+            body.velocity = motion.velocity;
+            body.orientation = motion.orientation;
+            body.angular_velocity = motion.angular_velocity;
+            body.sleeping = motion.sleeping;
+        }
+        for (body, motion) in bodies.spheres.iter_mut().zip(sphere_motions) {
             body.center = motion.center;
             body.velocity = motion.velocity;
             body.orientation = motion.orientation;
@@ -1101,6 +1169,45 @@ impl World3 {
         }
         Ok(())
     }
+}
+
+fn static_sphere_valid(fixed: &StaticSphere3D) -> bool {
+    fixed.center.iter().all(|value| value.is_finite())
+        && fixed.radius.is_finite()
+        && fixed.radius > 0.0
+        && fixed.restitution.is_finite()
+        && (0.0..=1.0).contains(&fixed.restitution)
+        && fixed.friction.is_finite()
+        && fixed.friction >= 0.0
+}
+
+fn step_world(
+    bodies: &mut OrientedBodies3D<'_>,
+    statics: &OrientedStatics3D<'_>,
+    gravity: [f64; 3],
+    dt: f64,
+    iterations: usize,
+    continuous: bool,
+) -> Result<(), Oriented3dError> {
+    let dynamic_count = bodies.boxes.len() + bodies.spheres.len();
+    let static_count = statics.boxes.len() + statics.spheres.len();
+    if dynamic_count > MAX_BODIES_3D || static_count > MAX_BODIES_3D {
+        return Err(Oriented3dError::Capacity);
+    }
+    if bodies.boxes.iter().any(|body| !body.valid())
+        || bodies.spheres.iter().any(|body| !body.valid())
+        || statics.boxes.iter().any(|fixed| !fixed.valid())
+        || statics
+            .spheres
+            .iter()
+            .any(|fixed| !static_sphere_valid(fixed))
+    {
+        return Err(Oriented3dError::InvalidBody);
+    }
+    let mut world = World3::build(bodies, statics)?;
+    world.prepare(gravity, dt, iterations)?;
+    world.run(gravity, dt, iterations, continuous)?;
+    world.publish(bodies)
 }
 
 /// Advances oriented 3D boxes with angular dynamics, SAT contacts, friction,
@@ -1125,16 +1232,64 @@ pub fn step_oriented_3d(
     iterations: usize,
     continuous: bool,
 ) -> Result<(), Oriented3dError> {
-    if bodies.len() > MAX_BODIES_3D || statics.len() > MAX_BODIES_3D {
-        return Err(Oriented3dError::Capacity);
-    }
-    if bodies.iter().any(|body| !body.valid()) || statics.iter().any(|fixed| !fixed.valid()) {
-        return Err(Oriented3dError::InvalidBody);
-    }
-    let mut world = World3::build(bodies, statics)?;
-    world.prepare(gravity, dt, iterations)?;
-    world.run(gravity, dt, iterations, continuous)?;
-    world.publish(bodies)
+    let mut scene_bodies = OrientedBodies3D {
+        boxes: bodies,
+        spheres: &mut [],
+    };
+    let scene_statics = OrientedStatics3D {
+        boxes: statics,
+        spheres: &[],
+    };
+    step_world(
+        &mut scene_bodies,
+        &scene_statics,
+        gravity,
+        dt,
+        iterations,
+        continuous,
+    )
+}
+
+/// Advances an oriented box/sphere scene: dynamic boxes in `bodies.boxes`,
+/// dynamic spheres in `bodies.spheres`, static boxes in `statics.boxes` and
+/// static spheres in `statics.spheres`. Boxes and spheres share one contact
+/// solve (box-box SAT manifolds, sphere-box and sphere-sphere contacts), one
+/// sleep pass and one continuous-advance timeline.
+///
+/// `continuous = false` integrates the whole tick and resolves the contacts
+/// found at the end pose. `continuous = true` advances to each earliest impact
+/// (exact SAT sweep for box pairs, conservative closing bound for sphere
+/// pairs), resolves it and continues with the remaining time. Inputs are
+/// validated before any body is modified; an error leaves the input unchanged.
+///
+/// # Errors
+/// Returns [`Oriented3dError::Capacity`] when the dynamic/static/contact/impact
+/// budget is exceeded, [`Oriented3dError::InvalidBody`] for malformed bodies,
+/// statics or non-finite motion, and [`Oriented3dError::InvalidConfig`] for a
+/// bad timestep, gravity or iteration count.
+pub fn step_oriented_scene_3d(
+    bodies: &mut OrientedBodies3D<'_>,
+    statics: &OrientedStatics3D<'_>,
+    gravity: [f64; 3],
+    dt: f64,
+    iterations: usize,
+    continuous: bool,
+) -> Result<(), Oriented3dError> {
+    step_world(bodies, statics, gravity, dt, iterations, continuous)
+}
+
+/// Continuous oriented box/sphere scene step; see [`step_oriented_scene_3d`].
+///
+/// # Errors
+/// Same validation and capacity errors as [`step_oriented_scene_3d`].
+pub fn step_oriented_scene_3d_ccd(
+    bodies: &mut OrientedBodies3D<'_>,
+    statics: &OrientedStatics3D<'_>,
+    gravity: [f64; 3],
+    dt: f64,
+    iterations: usize,
+) -> Result<(), Oriented3dError> {
+    step_world(bodies, statics, gravity, dt, iterations, true)
 }
 
 /// Discrete step: integrates the whole tick, then resolves SAT contacts.

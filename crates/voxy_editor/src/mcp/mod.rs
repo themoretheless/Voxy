@@ -489,6 +489,9 @@ mod tests {
         ));
         std::fs::create_dir_all(&dir).unwrap();
         let proj_dir = dir.join("proj");
+        let schema = super::schemas::find_schema("game.decal-3d.v1").unwrap();
+        assert_eq!(schema.sample["texture"], "decal");
+        assert!(schema.summary.contains("texture"));
         let server = Arc::new(EngineMcpServer::new(None, None).unwrap());
         let router = Router::new(server);
         let _ = router.dispatch_sync(&json!({
@@ -737,6 +740,21 @@ mod tests {
                 json!({"game.nav-polygon.v1": {"vertices": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]]}}),
                 "game.nav-polygon.v1",
             ),
+            (
+                20,
+                json!({"game.decal-3d.v1": {"size": [1.0, 1.0], "color": [1.0, 1.0, 1.0, 1.0], "lifetime": 5.0, "fade": true, "texture": ""}}),
+                "game.decal-3d.v1",
+            ),
+            (
+                21,
+                json!({"game.decal-3d.v1": {"size": [1.0, 1.0], "color": [1.0, 1.0, 1.0, 1.0], "lifetime": 5.0, "fade": true, "texture": "bad\nkey"}}),
+                "game.decal-3d.v1",
+            ),
+            (
+                22,
+                json!({"game.trigger-decal-3d.v1": {"decal": {"size": [1.0, 1.0], "color": [1.0, 1.0, 1.0, 1.0], "lifetime": 5.0, "fade": true, "texture": ""}, "despawn_on_exit": true}}),
+                "game.trigger-decal-3d.v1",
+            ),
         ] {
             let rejected = apply(id, 0, json!([object(&format!("bad-{id}"), components)]));
             assert_eq!(rejected["result"]["isError"], true, "{rejected:?}");
@@ -760,7 +778,8 @@ mod tests {
             "size": [1.0, 2.0],
             "color": [0.5, 0.25, 0.75, 1.0],
             "lifetime": 2.0,
-            "fade": true
+            "fade": true,
+            "texture": "decals/burn"
         });
         let accepted = apply(
             9,
@@ -787,6 +806,11 @@ mod tests {
                 12,
                 json!({"op": "component_set", "node_id": "good", "schema": "game.trigger-decal-3d.v1", "value": {"decal": {"size": [1.0, 1.0], "color": [1.0, 1.0, 1.0, 1.5], "lifetime": 5.0, "fade": true}, "despawn_on_exit": true}}),
                 "game.trigger-decal-3d.v1",
+            ),
+            (
+                23,
+                json!({"op": "component_patch", "node_id": "good", "schema": "game.decal-3d.v1", "patch": {"texture": "bad\nkey"}}),
+                "game.decal-3d.v1",
             ),
         ] {
             let rejected = apply(id, 1, json!([edit]));

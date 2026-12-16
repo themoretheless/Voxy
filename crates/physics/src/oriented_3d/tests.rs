@@ -5,6 +5,7 @@ use crate::rigid_3d::{Aabb3, Body3D, StaticBox3D};
 
 mod dynamics;
 mod randomized;
+mod scene;
 
 fn floor(restitution: f64, friction: f64) -> StaticObb3D {
     StaticObb3D::new([0.0, -0.5, 0.0], [20.0, 0.5, 20.0], restitution, friction).unwrap()

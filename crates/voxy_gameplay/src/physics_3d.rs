@@ -1,19 +1,36 @@
 //! Scene binding for the bounded 3D rigid-body solver.
 //!
 //! A body is a root node; its local translation is the body centre and its
-//! X/Y/Z scale multiplies the configured size. Dynamic spheres also carry
-//! angular state: their local rotation is the published unit orientation and
-//! is written back after a tick when it changed. Axis-aligned boxes, vertical
-//! capsules and rigid composites remain translation-only: their local rotation
-//! must be identity because their contacts stay axis-aligned, and angular
-//! commands do not apply to them. Inactive nodes are excluded at build time;
-//! rebuild after changing activity or topology.
+//! X/Y/Z scale multiplies the configured size. Dynamic spheres and oriented
+//! boxes carry angular state: their local rotation is the published unit
+//! orientation and is written back after a tick when it changed. A box reads
+//! its root rotation as the initial orientation and may receive torque,
+//! angular impulses, off-centre impulses and orientation commands.
+//!
+//! Boxes and spheres share one oriented solver pass when a scene consists only
+//! of boxes (dynamic or static), spheres (dynamic or static) and static box
+//! composites and oriented mode is active: the scene already ran an oriented
+//! tick, accepted a box angular command (including an orientation reset back to
+//! identity) or restored a v4 checkpoint, or a box carries orientation/angular
+//! velocity, or a static box is rotated. Oriented mode is sticky, so resetting
+//! the last rotated box to identity still publishes the scene rotation and
+//! keeps the v4 checkpoint layout. Otherwise the legacy mixed solver runs: it covers
+//! vertical capsules, rigid composites, static triangle meshes and joints, and
+//! treats boxes as axis-aligned using their conservative world AABB when they
+//! are rotated. In such mixed scenes box angular state is not integrated;
+//! vertical capsules and rigid composites remain translation-only everywhere.
+//! Inactive nodes are excluded at build time; rebuild after changing activity
+//! or topology.
 mod angular;
+mod build;
 mod constraints;
+mod oriented;
+mod overlap;
 use crate::{GameplayError, body_checkpoint};
 use glam::{Quat, Vec3};
 use physics::capsule_3d::{CapsuleBody3D, StaticCapsule3D as PhysicsStaticCapsule3D};
 use physics::linear_3d;
+use physics::oriented_3d::{ObbBody3D, QUAT_IDENTITY, StaticObb3D, quat_angle_between};
 use physics::rigid_3d::{Body3D, StaticBox3D};
 use physics::sphere_3d::{SphereBody3D, StaticSphere3D as PhysicsStaticSphere3D};
 use physics::triangle_3d::StaticTriangle3D;
@@ -25,6 +42,10 @@ mod continuation;
 pub(crate) mod cross;
 
 pub const MAX_3D_BODIES: usize = physics::rigid_3d::MAX_BODIES_3D;
+
+/// Largest orientation difference between the solver and the published f32
+/// scene rotation accepted when a save is validated.
+const SCENE_ROTATION_TOLERANCE: f64 = 1e-4;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -290,7 +311,7 @@ pub struct Scene3dPhysicsCheckpoint {
 #[derive(Debug)]
 struct SceneBody3 {
     owner: NodeId,
-    body: Body3D,
+    body: ObbBody3D,
 }
 
 #[derive(Debug)]
@@ -316,7 +337,7 @@ struct CompositeGroup {
 #[derive(Debug)]
 pub struct Scene3dPhysics {
     bodies: Vec<SceneBody3>,
-    statics: Vec<StaticBox3D>,
+    statics: Vec<StaticObb3D>,
     static_owners: Vec<NodeId>,
     spheres: Vec<SceneSphere3>,
     sphere_statics: Vec<PhysicsStaticSphere3D>,
@@ -328,6 +349,15 @@ pub struct Scene3dPhysics {
     triangle_owners: Vec<NodeId>,
     groups: Vec<CompositeGroup>,
     joints: Vec<constraints::Joint>,
+    /// True when the scene contains only boxes, spheres and static box
+    /// composites, so the oriented box/sphere solver can own a tick.
+    oriented_capable: bool,
+    /// True once the oriented box/sphere solver has run, a box angular command
+    /// succeeded, or a v4 checkpoint was restored. Oriented mode is sticky: an
+    /// identity reset still publishes through the oriented path and checkpoints
+    /// keep the exact v4 box angular layout even when the current state is
+    /// axis-aligned. Carried across rebinds.
+    oriented_ever: bool,
     scene: voxy_scene::SceneId,
     bindings: crate::body_bindings::Bindings,
 }
@@ -337,8 +367,9 @@ impl Scene3dPhysics {
     /// Rebuild after changing the scene topology, activity or authored body sizes.
     /// # Errors
     /// Rejects malformed descriptors, non-root boxes/capsules/composites,
-    /// rotated boxes/capsules/composites, capacity overflow and non-finite
-    /// transforms. A dynamic sphere's local rotation is read as its orientation.
+    /// rotated capsules/composites, capacity overflow, non-finite transforms
+    /// and non-finite or zero rotations. A box or sphere reads its root
+    /// rotation as its initial orientation.
     pub fn build(scene: &SceneGraph, max_bodies: usize) -> Result<Self, GameplayError> {
         Self::build_with_joints(scene, max_bodies, |_| None)
     }
@@ -354,7 +385,7 @@ impl Scene3dPhysics {
         resolve: impl FnMut(&ObjectId) -> Option<NodeId>,
     ) -> Result<Self, GameplayError> {
         crate::body_ownership::validate(scene)?;
-        let mut bodies = dynamic_boxes(scene, max_bodies)?;
+        let mut bodies = build::dynamic_boxes(scene, max_bodies)?;
         let (mut statics, mut static_owners) = (Vec::new(), Vec::new());
         let mut spheres = Vec::new();
         let (mut sphere_statics, mut sphere_static_owners) = (Vec::new(), Vec::new());
@@ -362,7 +393,7 @@ impl Scene3dPhysics {
         let (mut capsule_statics, mut capsule_static_owners) = (Vec::new(), Vec::new());
         let (mut triangles, mut triangle_owners) = (Vec::new(), Vec::new());
         let mut groups = Vec::new();
-        collect_spheres(
+        build::collect_spheres(
             scene,
             max_bodies,
             bodies.len() + statics.len(),
@@ -370,7 +401,7 @@ impl Scene3dPhysics {
             &mut sphere_statics,
             &mut sphere_static_owners,
         )?;
-        collect_capsules(
+        build::collect_capsules(
             scene,
             max_bodies,
             bodies.len() + statics.len() + spheres.len() + sphere_statics.len(),
@@ -381,32 +412,16 @@ impl Scene3dPhysics {
         let round_bodies =
             spheres.len() + sphere_statics.len() + capsules.len() + capsule_statics.len();
         let box_limit = max_bodies.min(MAX_3D_BODIES).saturating_sub(round_bodies);
-        collect_rigid_composites(scene, box_limit, &mut bodies, &mut groups)?;
+        build::collect_rigid_composites(scene, box_limit, &mut bodies, &mut groups)?;
         cross::collect_triangles(scene, &mut triangles, &mut triangle_owners)?;
-        for (owner, body) in scene.components::<StaticBody3D>() {
-            if !body.valid() {
-                return Err("invalid game.static-body-3d.v1 descriptor".into());
-            }
-            if !scene.active_in_hierarchy(owner)? {
-                continue;
-            }
-            if bodies.len() + statics.len() >= box_limit {
-                return Err("3D physics capacity exceeded".into());
-            }
-            let local = scene.local(owner)?;
-            let (center, half_extents) = body_geometry(scene, owner, local, body.size)?;
-            statics.push(
-                StaticBox3D::new(
-                    center,
-                    half_extents,
-                    f64::from(body.restitution),
-                    f64::from(body.friction),
-                )
-                .map_err(|error| error.to_string())?,
-            );
-            static_owners.push(owner);
-        }
-        collect_composite_statics(
+        build::static_boxes(
+            scene,
+            box_limit,
+            bodies.len(),
+            &mut statics,
+            &mut static_owners,
+        )?;
+        build::collect_composite_statics(
             scene,
             box_limit,
             bodies.len(),
@@ -427,10 +442,17 @@ impl Scene3dPhysics {
             triangle_owners,
             groups,
             joints: Vec::new(),
+            oriented_capable: false,
+            oriented_ever: false,
             scene: scene.identity(),
             bindings: crate::body_bindings::Bindings::spatial(scene, max_bodies)?,
         };
         state.bind(scene, resolve)?;
+        state.oriented_capable = state.capsules.is_empty()
+            && state.capsule_statics.is_empty()
+            && state.groups.is_empty()
+            && state.triangles.is_empty()
+            && state.joints.is_empty();
         Ok(state)
     }
 
@@ -505,33 +527,58 @@ impl Scene3dPhysics {
                 .iter_mut()
                 .map(|entry| (entry.owner, &mut entry.body)),
         );
+        // Oriented mode and the v4 checkpoint layout are solver-lifetime
+        // properties, not scene properties: keep them across a topology rebind
+        // so an identity-box scene that already ran oriented ticks does not
+        // silently drop to the v2/v3 layout.
+        next.oriented_ever = self.oriented_ever;
         Ok(Some(next))
     }
 
-    /// Preserve exact centres, velocities, sphere angular state, sleep, mass and
-    /// material by owner. Checkpoints containing dynamic spheres are written as
-    /// version 3; box-only or capsule-only checkpoints stay version 2. Old
-    /// version 1 and 2 saves are still accepted by [`Scene3dPhysics::restore`].
+    /// Preserve exact centres, velocities, angular state, sleep, mass and
+    /// material by owner. A checkpoint of a scene that entered oriented mode
+    /// (ran the oriented solver, accepted a box angular command or restored a
+    /// v4 save) or carries an oriented/spinning dynamic box is written as
+    /// version 4, carrying each box's angular velocity and exact orientation
+    /// bits.
+    /// Otherwise checkpoints containing dynamic spheres are version 3; box-only
+    /// or capsule-only checkpoints stay version 2; empty physics is version 1.
+    /// Legacy versions 1-3 are still accepted by [`Scene3dPhysics::restore`].
     /// # Errors
     /// Rejects unidentifiable bodies and invalid solver state.
     pub fn checkpoint(
         &self,
         identify: impl Fn(NodeId) -> Option<ObjectId>,
     ) -> Result<Scene3dPhysicsCheckpoint, GameplayError> {
-        let bodies =
-            body_checkpoint::capture(self.bodies.iter().map(|b| (b.owner, b.body)), &identify)?;
-        let spheres =
-            body_checkpoint::capture(self.spheres.iter().map(|b| (b.owner, b.body)), &identify)?;
-        let capsules =
-            body_checkpoint::capture(self.capsules.iter().map(|b| (b.owner, b.body)), &identify)?;
-
-        let version = if bodies.is_empty() && spheres.is_empty() && capsules.is_empty() {
-            1
-        } else if spheres.is_empty() {
-            2
-        } else {
-            3
-        };
+        let box_angular = self.oriented_ever
+            || self.bodies.iter().any(|entry| {
+                entry.body.orientation != QUAT_IDENTITY || entry.body.angular_velocity != [0.0; 3]
+            });
+        let version =
+            if self.bodies.is_empty() && self.spheres.is_empty() && self.capsules.is_empty() {
+                1
+            } else if box_angular {
+                4
+            } else if self.spheres.is_empty() {
+                2
+            } else {
+                3
+            };
+        let bodies = body_checkpoint::capture(
+            version,
+            self.bodies.iter().map(|b| (b.owner, b.body)),
+            &identify,
+        )?;
+        let spheres = body_checkpoint::capture(
+            version,
+            self.spheres.iter().map(|b| (b.owner, b.body)),
+            &identify,
+        )?;
+        let capsules = body_checkpoint::capture(
+            version,
+            self.capsules.iter().map(|b| (b.owner, b.body)),
+            &identify,
+        )?;
         Ok(Scene3dPhysicsCheckpoint {
             version,
             bodies,
@@ -545,6 +592,9 @@ impl Scene3dPhysics {
     /// Version 2 exact saves omit angular state and restore spheres with zero
     /// angular velocity and identity orientation. Version 3 restores the exact
     /// angular velocity and orientation bits of every dynamic sphere.
+    /// Version 4 additionally restores exact angular velocity and orientation
+    /// bits for every dynamic box; v1-v3 records restore boxes with zero
+    /// angular velocity and the orientation read from the rebuilt scene.
     /// # Errors
     /// Rejects invalid versions, values, identities and shape counts.
     pub fn restore(
@@ -582,21 +632,33 @@ impl Scene3dPhysics {
         for (target, body) in self.capsules.iter_mut().zip(capsules) {
             target.body = body;
         }
+        // Keep a v4 decoding idempotent: restoring a v4 save means the box
+        // angular layout is part of this solver's checkpoint contract even when
+        // the encoded state is axis-aligned and at rest.
+        self.oriented_ever = checkpoint.version >= 4;
         Ok(())
     }
 
     /// Verify both participants of a scene save after staging solver state.
     /// Standalone solver rollback may legitimately precede a scene rewind.
+    /// Box orientations must match the published scene rotation within f32
+    /// publishing precision.
     /// # Errors
-    /// Rejects a missing owner, foreign scene or different published centre.
+    /// Rejects a missing owner, foreign scene, different published centre or a
+    /// box orientation that does not match the published scene rotation.
     pub fn validate_scene_positions(&self, scene: &SceneGraph) -> Result<(), GameplayError> {
         self.ensure_scene(scene)?;
-        let singles = self.bodies[..self.single_boxes()]
-            .iter()
-            .map(|b| (b.owner, b.body.center));
+        let singles = &self.bodies[..self.single_boxes()];
+        for entry in singles {
+            body_checkpoint::check_position(scene, entry.owner, entry.body.center)?;
+            let expected = build::orientation_3d(scene.local(entry.owner)?.rotation)?;
+            if quat_angle_between(entry.body.orientation, expected) > SCENE_ROTATION_TOLERANCE {
+                return Err("saved body orientation differs from the scene transform".into());
+            }
+        }
         let spheres = self.spheres.iter().map(|s| (s.owner, s.body.center));
         let capsules = self.capsules.iter().map(|c| (c.owner, c.body.center));
-        for (owner, center) in singles.chain(spheres).chain(capsules) {
+        for (owner, center) in spheres.chain(capsules) {
             body_checkpoint::check_position(scene, owner, center)?;
         }
         for group in &self.groups {
@@ -666,22 +728,40 @@ impl Scene3dPhysics {
             })
     }
 
-    /// Copies authored/edited root translations into the solver before a step.
-    /// Sphere angular state is owned by the solver and is not read from the
-    /// scene here; use the angular commands to change it.
+    /// Copies authored/edited root translations into the solver before a step
+    /// and re-reads each box's authored rotation as its orientation while
+    /// keeping its angular velocity. Sphere angular state is owned by the
+    /// solver and is not read from the scene here; use the angular commands to
+    /// change it.
     /// # Errors
     /// Rejects a scene-generation mismatch, missing owners or non-finite transforms.
     pub fn sync_from_scene(&mut self, scene: &SceneGraph) -> Result<(), GameplayError> {
         self.ensure_scene(scene)?;
         let mut centers =
             Vec::with_capacity(self.bodies.len() + self.spheres.len() + self.capsules.len());
-        for owner in self.owners() {
-            centers.push(scene.local_translation_f64(owner)?);
+        let mut box_orientations = Vec::with_capacity(self.single_boxes());
+        for entry in &self.bodies[..self.single_boxes()] {
+            centers.push(scene.local_translation_f64(entry.owner)?);
+            box_orientations.push(build::orientation_3d(scene.local(entry.owner)?.rotation)?);
+        }
+        for group in &self.groups {
+            centers.push(scene.local_translation_f64(group.owner)?);
+        }
+        for entry in &self.spheres {
+            centers.push(scene.local_translation_f64(entry.owner)?);
+        }
+        for entry in &self.capsules {
+            centers.push(scene.local_translation_f64(entry.owner)?);
         }
         let singles = self.single_boxes();
         let mut positions = centers.into_iter();
-        for (entry, pos) in self.bodies[..singles].iter_mut().zip(positions.by_ref()) {
+        for ((entry, pos), orientation) in self.bodies[..singles]
+            .iter_mut()
+            .zip(positions.by_ref())
+            .zip(box_orientations)
+        {
             entry.body.center = pos.to_array();
+            entry.body.orientation = orientation;
         }
         for (group, pos) in self.groups.iter().zip(positions.by_ref()) {
             for (&i, &offset) in group.body_indices.iter().zip(&group.offsets) {
@@ -734,9 +814,32 @@ impl Scene3dPhysics {
         platform: Option<&crate::PlatformMotion>,
     ) -> Result<(), GameplayError> {
         self.ensure_scene(scene)?;
-        let mut bodies: Vec<Body3D> = self.bodies.iter().map(|body| body.body).collect();
+        if self.use_oriented_step() {
+            return self.step_oriented(scene, gravity, dt, iterations);
+        }
+        self.step_legacy(scene, gravity, dt, iterations, platform)
+    }
+
+    /// Runs the legacy mixed solver: boxes as axis-aligned bodies (conservative
+    /// world AABB when rotated), spheres with angular state, vertical capsules,
+    /// rigid composites, static triangles and joints. Box orientation and
+    /// angular velocity are preserved but not integrated in this path.
+    fn step_legacy(
+        &mut self,
+        scene: &mut SceneGraph,
+        gravity: [f64; 3],
+        dt: f64,
+        iterations: usize,
+        platform: Option<&crate::PlatformMotion>,
+    ) -> Result<(), GameplayError> {
+        let mut bodies: Vec<Body3D> = self
+            .bodies
+            .iter()
+            .map(|entry| build::legacy_box(&entry.body))
+            .collect();
         let mut spheres: Vec<_> = self.spheres.iter().map(|entry| entry.body).collect();
         let mut capsules: Vec<_> = self.capsules.iter().map(|entry| entry.body).collect();
+        let statics: Vec<StaticBox3D> = self.statics.iter().map(build::legacy_static).collect();
         let compounds: Vec<_> = self
             .groups
             .iter()
@@ -754,7 +857,7 @@ impl Scene3dPhysics {
                 compounds: &compounds,
             },
             linear_3d::Statics {
-                boxes: &self.statics,
+                boxes: &statics,
                 spheres: &self.sphere_statics,
                 capsules: &self.capsule_statics,
                 triangles: &self.triangles,
@@ -765,10 +868,10 @@ impl Scene3dPhysics {
             &links,
         )
         .map_err(|e| e.to_string())?;
-        self.publish(scene, bodies, spheres, capsules)
+        self.publish_legacy(scene, bodies, spheres, capsules)
     }
 
-    fn publish(
+    fn publish_legacy(
         &mut self,
         scene: &mut SceneGraph,
         bodies: Vec<Body3D>,
@@ -790,9 +893,9 @@ impl Scene3dPhysics {
             .iter()
             .zip(&spheres)
             .map(|(entry, body)| {
-                let target = sphere_rotation(body.orientation)?;
+                let target = body_rotation(body.orientation)?;
                 let local = scene.local(entry.owner)?;
-                Ok((!same_sphere_rotation(body.orientation, local.rotation)).then_some(target))
+                Ok((!same_body_rotation(body.orientation, local.rotation)).then_some(target))
             })
             .collect::<Result<Vec<_>, GameplayError>>()?;
         // The builder appends each compound's parts after the individual boxes.
@@ -801,7 +904,7 @@ impl Scene3dPhysics {
             stage(entry.owner, b.center, b.velocity)?;
         }
         for group in &self.groups {
-            let (center, velocity, _) = group.state(|i| bodies[i]);
+            let (center, velocity, _) = group.legacy_state(|i| bodies[i]);
             stage(group.owner, center, velocity)?;
         }
         for (entry, b) in self.spheres.iter().zip(&spheres) {
@@ -828,7 +931,14 @@ impl Scene3dPhysics {
         }
         self.bindings.published(scene)?;
         for (entry, b) in self.bodies.iter_mut().zip(bodies) {
-            entry.body = b;
+            // Legacy boxes are translation-only: keep the stored orientation
+            // and angular velocity (identity/zero on the historical path).
+            entry.body.center = b.center;
+            entry.body.velocity = b.velocity;
+            entry.body.mass = b.mass;
+            entry.body.friction = b.friction;
+            entry.body.restitution = b.restitution;
+            entry.body.sleeping = b.sleeping;
         }
         for (entry, b) in self.spheres.iter_mut().zip(spheres) {
             entry.body = b;
@@ -848,7 +958,7 @@ impl Scene3dPhysics {
 }
 
 impl CompositeGroup {
-    fn validate_parts(&self, bodies: &[Body3D]) -> Result<(), GameplayError> {
+    fn validate_parts(&self, bodies: &[ObbBody3D]) -> Result<(), GameplayError> {
         let first = bodies[self.body_indices[0]];
         let (origin, _, _) = self.state(|i| bodies[i]);
         for (&index, offset) in self.body_indices.iter().zip(&self.offsets) {
@@ -860,6 +970,9 @@ impl CompositeGroup {
                 || b.restitution != first.restitution
             {
                 return Err("inconsistent rigid compound state".into());
+            }
+            if b.orientation != QUAT_IDENTITY || b.angular_velocity != [0.0; 3] {
+                return Err("unsupported rigid compound rotation".into());
             }
             for i in 0..3 {
                 let scale = origin[i]
@@ -879,17 +992,35 @@ impl CompositeGroup {
     /// Project each member back to the authored root before averaging.
     /// The arithmetic mean of the child centres is not the root of an
     /// asymmetric compound.
-    fn state(&self, at: impl Fn(usize) -> Body3D) -> ([f64; 3], [f64; 3], bool) {
+    fn state(&self, at: impl Fn(usize) -> ObbBody3D) -> ([f64; 3], [f64; 3], bool) {
+        self.aggregate(|index| {
+            let body = at(index);
+            (body.center, body.velocity, body.sleeping)
+        })
+    }
+
+    /// Oriented-agnostic aggregate used by the legacy solver's box view.
+    fn legacy_state(&self, at: impl Fn(usize) -> Body3D) -> ([f64; 3], [f64; 3], bool) {
+        self.aggregate(|index| {
+            let body = at(index);
+            (body.center, body.velocity, body.sleeping)
+        })
+    }
+
+    fn aggregate(
+        &self,
+        at: impl Fn(usize) -> ([f64; 3], [f64; 3], bool),
+    ) -> ([f64; 3], [f64; 3], bool) {
         let mut center = [0.; 3];
         let mut velocity = [0.; 3];
         let mut sleeping = true;
         for (&index, offset) in self.body_indices.iter().zip(&self.offsets) {
-            let b = at(index);
+            let (body_center, body_velocity, body_sleeping) = at(index);
             for axis in 0..3 {
-                center[axis] += b.center[axis] - offset[axis];
-                velocity[axis] += b.velocity[axis];
+                center[axis] += body_center[axis] - offset[axis];
+                velocity[axis] += body_velocity[axis];
             }
-            sleeping &= b.sleeping;
+            sleeping &= body_sleeping;
         }
         let count = self.body_indices.len() as f64;
         (
@@ -904,7 +1035,9 @@ fn vec3_f32(value: [f64; 3]) -> Vec3 {
     Vec3::new(value[0] as f32, value[1] as f32, value[2] as f32)
 }
 
-fn sphere_rotation(orientation: [f64; 4]) -> Result<Quat, GameplayError> {
+/// Converts a solver orientation to the scene rotation, rejecting non-finite
+/// or zero quaternions after the f32 cast.
+fn body_rotation(orientation: [f64; 4]) -> Result<Quat, GameplayError> {
     let raw = Quat::from_xyzw(
         orientation[0] as f32,
         orientation[1] as f32,
@@ -912,339 +1045,33 @@ fn sphere_rotation(orientation: [f64; 4]) -> Result<Quat, GameplayError> {
         orientation[3] as f32,
     );
     if !raw.is_finite() || raw.length_squared() == 0.0 {
-        return Err("invalid 3D sphere orientation".into());
+        return Err("invalid 3D body orientation".into());
     }
     Ok(raw.normalize())
 }
 
 /// f32 scene rotations cannot represent every f64 orientation bit. Treat a
-/// difference below the published precision as unchanged so a resting sphere
+/// difference below the published precision as unchanged so a resting body
 /// does not rewrite its scene node every tick.
-fn same_sphere_rotation(orientation: [f64; 4], local: Quat) -> bool {
-    let dot = orientation[0] * f64::from(local.x)
-        + orientation[1] * f64::from(local.y)
-        + orientation[2] * f64::from(local.z)
-        + orientation[3] * f64::from(local.w);
-    (1.0 - dot.abs()) <= 1e-12
-}
-
-fn dynamic_boxes(scene: &SceneGraph, max_bodies: usize) -> Result<Vec<SceneBody3>, GameplayError> {
-    let mut bodies = Vec::new();
-    for (owner, body) in scene.components::<RigidBody3D>() {
-        if !body.valid() {
-            return Err("invalid game.rigid-body-3d.v1 descriptor".into());
-        }
-        if !scene.active_in_hierarchy(owner)? {
-            continue;
-        }
-        if bodies.len() >= max_bodies.min(MAX_3D_BODIES) {
-            return Err("3D physics capacity exceeded".into());
-        }
-        let local = scene.local(owner)?;
-        let (center, half_extents) = body_geometry(scene, owner, local, body.size)?;
-        let body = Body3D::new(
-            center,
-            half_extents,
-            f64::from(body.mass),
-            f64::from(body.restitution),
-            f64::from(body.friction),
-        )
-        .map_err(|error| error.to_string())?;
-        bodies.push(SceneBody3 { owner, body });
+fn same_body_rotation(orientation: [f64; 4], local: Quat) -> bool {
+    // Normalize the scene quaternion in f64: an authored f32 rotation whose
+    // squared length is not exactly one must still compare equal to its
+    // normalized solver orientation, or a resting body would rewrite its
+    // rotation bits. The dot product is taken in f64 because the f32 length can
+    // differ from one by an ULP, which would otherwise mask a real rotation.
+    let (x, y, z, w) = (
+        f64::from(local.x),
+        f64::from(local.y),
+        f64::from(local.z),
+        f64::from(local.w),
+    );
+    let length = (x * x + y * y + z * z + w * w).sqrt();
+    if !length.is_finite() || length <= 0.0 {
+        return false;
     }
-    Ok(bodies)
-}
-
-fn collect_spheres(
-    scene: &SceneGraph,
-    max_bodies: usize,
-    used: usize,
-    spheres: &mut Vec<SceneSphere3>,
-    sphere_statics: &mut Vec<PhysicsStaticSphere3D>,
-    owners: &mut Vec<NodeId>,
-) -> Result<(), GameplayError> {
-    for (owner, body) in scene.components::<RigidSphere3D>() {
-        if !body.valid() {
-            return Err("invalid game.rigid-sphere-3d.v1 descriptor".into());
-        }
-        if !scene.active_in_hierarchy(owner)? {
-            continue;
-        }
-        if used + spheres.len() + sphere_statics.len() >= max_bodies.min(MAX_3D_BODIES) {
-            return Err("3D physics capacity exceeded".into());
-        }
-        let local = scene.local(owner)?;
-        let center = sphere_center(scene, owner, local)?;
-        let mut body = SphereBody3D::new(
-            center,
-            f64::from(body.radius) * f64::from(local.scale.x),
-            f64::from(body.mass),
-            f64::from(body.restitution),
-            f64::from(body.friction),
-        )
-        .map_err(|error| error.to_string())?;
-        body.set_orientation(local.rotation.to_array().map(f64::from))
-            .map_err(|error| error.to_string())?;
-        spheres.push(SceneSphere3 { owner, body });
-    }
-    for (owner, body) in scene.components::<StaticSphere3D>() {
-        if !body.valid() {
-            return Err("invalid game.static-sphere-3d.v1 descriptor".into());
-        }
-        if !scene.active_in_hierarchy(owner)? {
-            continue;
-        }
-        if used + spheres.len() + sphere_statics.len() >= max_bodies.min(MAX_3D_BODIES) {
-            return Err("3D physics capacity exceeded".into());
-        }
-        let local = scene.local(owner)?;
-        let center = sphere_center(scene, owner, local)?;
-        sphere_statics.push(
-            PhysicsStaticSphere3D::new(
-                center,
-                f64::from(body.radius) * f64::from(local.scale.x),
-                f64::from(body.restitution),
-                f64::from(body.friction),
-            )
-            .map_err(|error| error.to_string())?,
-        );
-        owners.push(owner);
-    }
-    Ok(())
-}
-
-fn collect_rigid_composites(
-    scene: &SceneGraph,
-    max_bodies: usize,
-    bodies: &mut Vec<SceneBody3>,
-    groups: &mut Vec<CompositeGroup>,
-) -> Result<(), GameplayError> {
-    for (owner, composite) in scene.components::<RigidComposite3D>() {
-        if !composite.valid() {
-            return Err("invalid game.rigid-composite-3d.v1 descriptor".into());
-        }
-        if !scene.active_in_hierarchy(owner)? {
-            continue;
-        }
-        let local = scene.local(owner)?;
-        if local.rotation.angle_between(Quat::IDENTITY).abs() > 1e-3 {
-            return Err("3D rigid composites must not be rotated".into());
-        }
-        if scene.parent(owner)?.is_some()
-            || !local.translation.is_finite()
-            || !local.scale.is_finite()
-            || local.scale.min_element() <= 0.
-        {
-            return Err("invalid 3D rigid composite transform".into());
-        }
-        if bodies.len() + composite.parts.len() > max_bodies.min(MAX_3D_BODIES) {
-            return Err("3D physics capacity exceeded".into());
-        }
-        let mut body_indices = Vec::with_capacity(composite.parts.len());
-        let mut offsets = Vec::with_capacity(composite.parts.len());
-        let origin = scene.local_translation_f64(owner)?.to_array();
-        let part_mass = f64::from(composite.mass) / composite.parts.len() as f64;
-        for part in &composite.parts {
-            let offset = [
-                f64::from(part.center[0] * local.scale.x),
-                f64::from(part.center[1] * local.scale.y),
-                f64::from(part.center[2] * local.scale.z),
-            ];
-            let center = std::array::from_fn(|i| origin[i] + offset[i]);
-            let half = [
-                f64::from(part.size[0] * local.scale.x) * 0.5,
-                f64::from(part.size[1] * local.scale.y) * 0.5,
-                f64::from(part.size[2] * local.scale.z) * 0.5,
-            ];
-            let body = Body3D::new(
-                center,
-                half,
-                part_mass,
-                f64::from(composite.restitution),
-                f64::from(composite.friction),
-            )
-            .map_err(|error| error.to_string())?;
-            body_indices.push(bodies.len());
-            offsets.push(offset);
-            bodies.push(SceneBody3 { owner, body });
-        }
-        groups.push(CompositeGroup {
-            owner,
-            body_indices,
-            offsets,
-        });
-    }
-    Ok(())
-}
-
-fn collect_composite_statics(
-    scene: &SceneGraph,
-    max_bodies: usize,
-    used: usize,
-    statics: &mut Vec<StaticBox3D>,
-    owners: &mut Vec<NodeId>,
-) -> Result<(), GameplayError> {
-    for (owner, composite) in scene.components::<CompositeCollider3D>() {
-        if !composite.valid() {
-            return Err("invalid game.composite-collider-3d.v1 descriptor".into());
-        }
-        if !scene.active_in_hierarchy(owner)? {
-            continue;
-        }
-        let world = scene.precise_world_matrix(owner)?;
-        let scale = glam::DVec3::new(world.x_axis.x, world.y_axis.y, world.z_axis.z);
-        if world.x_axis.truncate() != glam::DVec3::X * scale.x
-            || world.y_axis.truncate() != glam::DVec3::Y * scale.y
-            || world.z_axis.truncate() != glam::DVec3::Z * scale.z
-            || !world.is_finite()
-            || scale.min_element() <= 0.
-        {
-            return Err("a static composite requires axis-aligned positive world scale".into());
-        }
-        for part in &composite.parts {
-            if used + statics.len() >= max_bodies.min(MAX_3D_BODIES) {
-                return Err("3D physics capacity exceeded".into());
-            }
-            let center = world
-                .transform_point3(Vec3::from_array(part.center).as_dvec3())
-                .to_array();
-            let half = (Vec3::from_array(part.size).as_dvec3() * scale * 0.5).to_array();
-            statics
-                .push(StaticBox3D::new(center, half, 0.0, 0.7).map_err(|error| error.to_string())?);
-            owners.push(owner);
-        }
-    }
-    Ok(())
-}
-
-fn collect_capsules(
-    scene: &SceneGraph,
-    max_bodies: usize,
-    used: usize,
-    capsules: &mut Vec<SceneCapsule3>,
-    capsule_statics: &mut Vec<PhysicsStaticCapsule3D>,
-    owners: &mut Vec<NodeId>,
-) -> Result<(), GameplayError> {
-    for (owner, body) in scene.components::<RigidCapsule3D>() {
-        if !body.valid() {
-            return Err("invalid game.rigid-capsule-3d.v1 descriptor".into());
-        }
-        if !scene.active_in_hierarchy(owner)? {
-            continue;
-        }
-        if used + capsules.len() + capsule_statics.len() >= max_bodies.min(MAX_3D_BODIES) {
-            return Err("3D physics capacity exceeded".into());
-        }
-        let local = scene.local(owner)?;
-        let center = capsule_center(scene, owner, local)?;
-        capsules.push(SceneCapsule3 {
-            owner,
-            body: CapsuleBody3D::new(
-                center,
-                f64::from(body.radius) * f64::from(local.scale.x),
-                f64::from(body.half_height) * f64::from(local.scale.y),
-                f64::from(body.mass),
-                f64::from(body.restitution),
-                f64::from(body.friction),
-            )
-            .map_err(|error| error.to_string())?,
-        });
-    }
-    for (owner, body) in scene.components::<StaticCapsule3D>() {
-        if !body.valid() {
-            return Err("invalid game.static-capsule-3d.v1 descriptor".into());
-        }
-        if !scene.active_in_hierarchy(owner)? {
-            continue;
-        }
-        if used + capsules.len() + capsule_statics.len() >= max_bodies.min(MAX_3D_BODIES) {
-            return Err("3D physics capacity exceeded".into());
-        }
-        let local = scene.local(owner)?;
-        let center = capsule_center(scene, owner, local)?;
-        capsule_statics.push(
-            PhysicsStaticCapsule3D::new(
-                center,
-                f64::from(body.radius) * f64::from(local.scale.x),
-                f64::from(body.half_height) * f64::from(local.scale.y),
-                f64::from(body.restitution),
-                f64::from(body.friction),
-            )
-            .map_err(|error| error.to_string())?,
-        );
-        owners.push(owner);
-    }
-    Ok(())
-}
-
-fn sphere_center(
-    scene: &SceneGraph,
-    owner: NodeId,
-    local: voxy_scene::Transform,
-) -> Result<[f64; 3], GameplayError> {
-    if scene.parent(owner)?.is_some() {
-        return Err("3D physics spheres must be root nodes".into());
-    }
-    if !local.translation.is_finite() {
-        return Err("invalid 3D sphere transform".into());
-    }
-    if !local.rotation.is_finite() {
-        return Err("invalid 3D sphere rotation".into());
-    }
-    if !local.scale.is_finite()
-        || local.scale.x <= 0.0
-        || local.scale.x != local.scale.y
-        || local.scale.x != local.scale.z
-    {
-        return Err("spheres and capsules require positive uniform scale".into());
-    }
-    Ok(scene.local_translation_f64(owner)?.to_array())
-}
-
-fn capsule_center(
-    scene: &SceneGraph,
-    owner: NodeId,
-    local: voxy_scene::Transform,
-) -> Result<[f64; 3], GameplayError> {
-    if local.rotation.angle_between(Quat::IDENTITY).abs() > 1e-3 {
-        return Err("3D physics capsules must not be rotated".into());
-    }
-    sphere_center(scene, owner, local)
-}
-
-fn body_geometry(
-    scene: &SceneGraph,
-    owner: NodeId,
-    local: voxy_scene::Transform,
-    size: [f32; 3],
-) -> Result<([f64; 3], [f64; 3]), GameplayError> {
-    if scene.parent(owner)?.is_some() {
-        return Err("3D physics bodies must be root nodes".into());
-    }
-    if local.rotation.angle_between(Quat::IDENTITY).abs() > 1e-3 {
-        return Err("3D physics bodies must not be rotated".into());
-    }
-    if !local.translation.is_finite()
-        || !local.scale.is_finite()
-        || local.scale.x <= 0.0
-        || local.scale.y <= 0.0
-        || local.scale.z <= 0.0
-    {
-        return Err("invalid 3D physics transform".into());
-    }
-    let center = scene.local_translation_f64(owner)?.to_array();
-    let half_extents = [
-        f64::from(size[0] * local.scale.x) * 0.5,
-        f64::from(size[1] * local.scale.y) * 0.5,
-        f64::from(size[2] * local.scale.z) * 0.5,
-    ];
-    if !half_extents
-        .iter()
-        .all(|value| value.is_finite() && *value > 0.0)
-    {
-        return Err("invalid 3D physics extents".into());
-    }
-    Ok((center, half_extents))
+    let dot = (orientation[0] * x + orientation[1] * y + orientation[2] * z + orientation[3] * w)
+        / length;
+    (1.0 - dot.abs()).abs() <= 1e-12
 }
 
 /// Builds a root transform for an axis-aligned 3D body centre.
@@ -1258,6 +1085,9 @@ pub fn body_transform_3d(center: [f32; 3]) -> voxy_scene::Transform {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod oriented_tests;
 
 #[cfg(test)]
 mod overlap_tests;

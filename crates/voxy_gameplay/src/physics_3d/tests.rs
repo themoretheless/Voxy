@@ -613,18 +613,33 @@ fn dynamic_box_and_sphere_push_apart() {
 }
 
 #[test]
-fn rejects_rotated_parented_or_capacity() {
+fn rejects_parented_and_capacity_but_accepts_rotated_box() {
     let mut scene = SceneGraph::new(3);
     let parent = scene.spawn(None, Transform::default()).unwrap();
     let child = scene.spawn(Some(parent), Transform::default()).unwrap();
     scene.insert_component(child, body()).unwrap();
     assert!(Scene3dPhysics::build(&scene, 8).is_err());
+
+    let mut scene = SceneGraph::new(2);
     let root = scene.spawn(None, Transform::default()).unwrap();
     let mut local = body_transform_3d([0.0; 3]);
     local.rotation = Quat::from_rotation_y(0.5);
     scene.set_local(root, local).unwrap();
     scene.insert_component(root, body()).unwrap();
-    assert!(Scene3dPhysics::build(&scene, 8).is_err());
+    let physics = Scene3dPhysics::build(&scene, 8).unwrap();
+    assert_eq!(physics.body_count(), 1);
+    let (omega, orientation) = physics.angular_state(root).unwrap();
+    assert_eq!(omega, [0.0; 3]);
+    assert!(
+        (orientation[3] - 0.25_f64.cos()).abs() < 1e-6,
+        "{orientation:?}"
+    );
+
+    let extra = scene
+        .spawn(None, body_transform_3d([2.0, 0.0, 0.0]))
+        .unwrap();
+    scene.insert_component(extra, body()).unwrap();
+    assert!(Scene3dPhysics::build(&scene, 1).is_err());
 }
 
 #[test]

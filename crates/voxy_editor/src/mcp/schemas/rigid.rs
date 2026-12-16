@@ -43,7 +43,7 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
         entry(
             "game.rigid-body-3d.v1",
             "physics",
-            "Dynamic axis-aligned box.",
+            "Dynamic box; the root rotation is its initial orientation.",
             &RigidBody3D {
                 size: [1.; 3],
                 mass,
@@ -54,7 +54,7 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
         entry(
             "game.static-body-3d.v1",
             "physics",
-            "Static axis-aligned box.",
+            "Static box; the root rotation orients the obstacle.",
             &StaticBody3D {
                 size: [1.; 3],
                 restitution,

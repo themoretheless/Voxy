@@ -241,8 +241,12 @@ impl Scene2dPhysics {
         &self,
         identify: impl Fn(NodeId) -> Option<ObjectId>,
     ) -> Result<Scene2dPhysicsCheckpoint, GameplayError> {
-        let bodies =
-            body_checkpoint::capture(self.bodies.iter().map(|b| (b.owner, b.body)), &identify)?;
+        let version = if self.bodies.is_empty() { 1 } else { 3 };
+        let bodies = body_checkpoint::capture(
+            version,
+            self.bodies.iter().map(|b| (b.owner, b.body)),
+            &identify,
+        )?;
         if bodies.is_empty() {
             return Ok(Scene2dPhysicsCheckpoint {
                 version: 1,

@@ -10,9 +10,9 @@ use voxy_gameplay::{
 use voxy_input::InputMap;
 use voxy_model::{ModelAnimation, ModelAsset, ModelRetarget};
 use voxy_render::{
-    OrbitView, PreparedSkinnedLod, SceneCamera, SceneGeometry, SceneLodHistory, SceneProjection,
-    SceneRenderer, SceneSkinInstance, SceneSkinLodLevel, SceneSkinSource, SceneSkinner,
-    SceneTexture, SceneTransform, SkinnedMesh,
+    OrbitView, PreparedSkinnedLod, SceneCamera, SceneDepthMode, SceneDraw, SceneGeometry,
+    SceneLodHistory, SceneProjection, SceneRenderer, SceneSkinInstance, SceneSkinLodLevel,
+    SceneSkinSource, SceneSkinner, SceneTexture, SceneTransform, SkinnedMesh,
 };
 use voxy_scene::{
     ComponentRegistry, DocumentError, LoadedScene, NodeId, RenderWorldCache, SceneSimulation,
@@ -21,6 +21,7 @@ use voxy_scene::{
 use wasm_bindgen::JsValue;
 mod bindings;
 mod clip_transition;
+mod decal;
 mod frame;
 mod game_ui;
 mod model_upload;
@@ -134,6 +135,7 @@ pub(crate) struct ProjectGraphics {
     display: game_ui::Display,
     lighting: shadows::Lighting,
     texture: SceneTexture,
+    decal: decal::DecalGraphics,
     models: BTreeMap<AssetId, ProjectModel>,
     instances: Vec<ProjectInstance>,
     lod_histories: BTreeMap<NodeId, SceneLodHistory>,
@@ -470,6 +472,12 @@ fn project_registry() -> Result<ComponentRegistry, JsValue> {
     voxy_gameplay::register_physics_joint(&mut registry).map_err(document_error)?;
     voxy_gameplay::register_rigid_bodies(&mut registry).map_err(document_error)?;
     registry
+        .register::<voxy_gameplay::Decal3D>("game.decal-3d.v1")
+        .map_err(document_error)?;
+    registry
+        .register::<voxy_gameplay::TriggerDecal3D>("game.trigger-decal-3d.v1")
+        .map_err(document_error)?;
+    registry
         .register::<ModelAnimation>("editor.model-animation.v1")
         .map_err(document_error)?;
     registry
@@ -736,6 +744,54 @@ impl ProjectGame {
         Ok(())
     }
 
+    /// Promotes trigger-spawned runtime decal nodes to deterministic durable
+    /// identities before any scene capture or state observation.
+    fn identify_runtime_decals(&mut self) -> Result<(), JsValue> {
+        let unmapped: Vec<NodeId> = self
+            .loaded
+            .graph
+            .nodes()
+            .filter_map(|(node, _, _)| {
+                let is_decal = matches!(
+                    self.loaded.graph.component::<voxy_gameplay::Decal3D>(node),
+                    Ok(Some(_))
+                );
+                (is_decal && self.loaded.identity(node).is_none()).then_some(node)
+            })
+            .collect();
+        for node in unmapped {
+            let mut index = 0usize;
+            let id = loop {
+                let candidate = voxy_scene::ObjectId(format!("runtime-decal-{index:06}"));
+                if self.loaded.reserved_node(&candidate).is_none() {
+                    break candidate;
+                }
+                index = index
+                    .checked_add(1)
+                    .ok_or_else(|| error("runtime decal identity exhausted"))?;
+            };
+            self.loaded.identify(node, id).map_err(document_error)?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn navigation_status(&self) -> serde_json::Value {
+        let status = self.navigation.status();
+        serde_json::json!({
+            "revision": status.revision,
+            "refresh_attempts": status.refresh_attempts,
+            "rejected_refreshes": status.rejected_refreshes,
+            "route_count": status.route_count,
+            "grid_count": status.grid_count,
+            "has_navmesh": status.has_navmesh,
+            "preserved_routes": status.preserved_routes,
+            "recomputed_routes": status.recomputed_routes,
+            "removed_routes": status.removed_routes,
+            "unreachable_routes": status.unreachable_routes,
+            "last_error": status.last_error,
+        })
+    }
+
     fn step_simulation(&mut self, elapsed: f64) -> Result<u32, JsValue> {
         let frame = self
             .simulation
@@ -794,6 +850,7 @@ impl ProjectGame {
         for cmd in frame.commands {
             cmd.map_err(error)?;
         }
+        self.identify_runtime_decals()?;
         self.render_worlds.clear();
         self.dynamics.sync(&self.loaded.graph)?;
         if let Some(follow) = &mut self.follow {
@@ -1062,7 +1119,41 @@ impl ProjectGame {
             let model = &self.graphics.models[&instance.asset];
             frame.add(&mut batch, instance, model, world, queue, encoder)?;
         }
+        let decal_eye = camera.map(|camera| camera.eye);
+        let decal_groups = decal::build_meshes(graph, self.dynamics.decals(), decal_eye)?;
+        let mut decal_geometries = Vec::with_capacity(decal_groups.len());
+        let mut decal_transforms = Vec::with_capacity(decal_groups.len());
+        for group in decal_groups {
+            let mut geometry = gpu
+                .renderer
+                .upload_mesh(gpu.device, &group.mesh)
+                .map_err(error)?;
+            geometry.set_depth_mode(SceneDepthMode::Transparent);
+            let transform = gpu
+                .renderer
+                .create_transform(gpu.device, Mat4::IDENTITY)
+                .map_err(error)?;
+            decal_geometries.push((group.texture, geometry));
+            decal_transforms.push(transform);
+        }
         let (camera, mut draws) = batch.prepare(camera, shadow, queue, encoder)?;
+        let decal_vp = camera
+            .map_or(Ok(Mat4::IDENTITY), SceneCamera::view_projection)
+            .map_err(error)?;
+        for transform in &decal_transforms {
+            transform.update(queue, decal_vp).map_err(error)?;
+        }
+        for ((texture, geometry), transform) in decal_geometries.iter().zip(&decal_transforms) {
+            draws.push(SceneDraw {
+                geometry,
+                texture: self
+                    .graphics
+                    .decal
+                    .texture(texture.as_deref(), &self.graphics.texture),
+                transform,
+                overlay: false,
+            });
+        }
         let world_count = draws.len();
         self.graphics
             .display
@@ -1215,6 +1306,7 @@ impl ProjectGraphics {
         }
         let remaining_geometry = bindings.remaining_geometry;
         let event_sources = bindings.event_sources;
+        let decal = decal::DecalGraphics::build(package, assets, graph, renderer, device, queue)?;
         Ok(Self {
             display: game_ui::Display::new(Gpu {
                 renderer,
@@ -1224,6 +1316,7 @@ impl ProjectGraphics {
             texture: renderer
                 .upload_texture(device, queue, 1, 1, &[255; 4])
                 .map_err(error)?,
+            decal,
             models,
             instances,
             lod_histories: BTreeMap::new(),

@@ -1067,7 +1067,7 @@ impl StandaloneRuntime {
                                         rotation,
                                         scale,
                                     },
-                                    trigger_decal.decal,
+                                    trigger_decal.decal.clone(),
                                 )
                                 .map_err(|e| e.to_string())?;
                         }
