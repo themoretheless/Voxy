@@ -6,11 +6,12 @@ mod ui;
 use serde::Serialize;
 use serde_json::{Value, json};
 use voxy_gameplay::{
-    AngularMotion, AudioBus, AudioCone, AudioListener, AudioRange, AudioReverb, AudioSource,
+    AngularMotion, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter, AudioEchoFilter,
+    AudioHighPassFilter, AudioListener, AudioLowPassFilter, AudioRange, AudioReverb, AudioSource,
     BoxCollider, BoxTrigger, CharacterBody, CollisionLayers, FollowCamera, KinematicBody,
-    LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource, NavMeshLinkElement,
-    NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute, PhysicsJoint,
-    PhysicsJointKind, RigidPointForce, RigidPointLoads, UiElement,
+    LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource, NavAreaElement,
+    NavMeshLinkElement, NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute,
+    PhysicsJoint, PhysicsJointKind, RigidPointForce, RigidPointLoads, UiElement,
 };
 use voxy_scene::ObjectId;
 
@@ -289,6 +290,7 @@ fn gameplay_motion_and_nav_schemas() -> Vec<SchemaEntry> {
                 min_clearance: 0.4,
                 goal: [1.0, 1.0],
                 group: None,
+                area_filter: None,
             },
         ),
         entry(
@@ -322,6 +324,18 @@ fn gameplay_motion_and_nav_schemas() -> Vec<SchemaEntry> {
             "World-space destination inside the scene polygon navigation mesh for a CharacterBody owner.",
             &NpcNavMeshDestination {
                 goal: [1.0, 0.0, 1.0],
+                area_filter: None,
+            },
+        ),
+        entry(
+            "game.nav-area.v1",
+            "navigation",
+            "Named world-space axis-aligned navigation area with a traversal cost multiplier.",
+            &NavAreaElement {
+                name: "road".into(),
+                cost: 0.5,
+                min: [-4.0, -1.0, -4.0],
+                max: [4.0, 3.0, 4.0],
             },
         ),
         entry(
@@ -388,6 +402,36 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
             },
         ),
         entry(
+            "game.audio-lowpass.v1",
+            "audio",
+            "Authored source low-pass biquad: cutoff 10..20000 Hz and resonance Q 1..5; processed after distortion and before high-pass/chorus/echo and the spatial chain.",
+            &AudioLowPassFilter::default(),
+        ),
+        entry(
+            "game.audio-highpass.v1",
+            "audio",
+            "Authored source high-pass biquad: cutoff 10..20000 Hz and resonance Q 1..5.",
+            &AudioHighPassFilter::default(),
+        ),
+        entry(
+            "game.audio-distortion.v1",
+            "audio",
+            "Memoryless normalized tanh distortion mixed by distortion_level 0..1 (0 is bypass).",
+            &AudioDistortionFilter::default(),
+        ),
+        entry(
+            "game.audio-echo.v1",
+            "audio",
+            "Bounded feedback echo: delay_ms 10..1000, decay_ratio 0..0.99, wet_mix/dry_mix 0..1; non-looping voices drain a bounded <=4 s echo tail.",
+            &AudioEchoFilter::default(),
+        ),
+        entry(
+            "game.audio-chorus.v1",
+            "audio",
+            "Bounded modulated delay chorus: delay_ms 5..100, rate_hz 0..20, depth 0..1, wet/dry 0..1, spread_degrees 0..180 (omitted JSON defaults to 0).",
+            &AudioChorusFilter::default(),
+        ),
+        entry(
             "game.ui-element.v1",
             "ui",
             "UI rectangle relative to its parent or the game viewport. Origin and size are fractions. Optional text and action ID.",
@@ -424,7 +468,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 80);
+        assert_eq!(schemas.len(), 86);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),

@@ -24,10 +24,10 @@
 //! same rules as route preparation.
 
 use super::{
-    NavBoundsElement, NavGroupElement, NavLinkElement, NavMeshLinkElement, NavPolygonElement,
-    NpcDestination, NpcNavMeshDestination, NpcRoute, ResolvedGridSettings, SceneNavMesh,
-    SceneNavigationError, SceneNavigationGrid, SupportQueryBudget, bounds, cached_grid,
-    is_static_box, navmesh,
+    NavAreaElement, NavBoundsElement, NavGroupElement, NavLinkElement, NavMeshLinkElement,
+    NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute, ResolvedGridSettings,
+    SceneNavMesh, SceneNavigationError, SceneNavigationGrid, SupportQueryBudget, area, bounds,
+    cached_grid, is_static_box, navmesh,
 };
 use crate::{CharacterBody, PhysicsError};
 use glam::DVec3;
@@ -48,6 +48,7 @@ const GRID_DESTINATION_TAG: &[u8] = b"grid-destinations";
 const GRID_LINK_TAG: &[u8] = b"grid-links";
 const NAV_GROUP_TAG: &[u8] = b"nav-groups";
 const NAV_BOUNDS_TAG: &[u8] = b"nav-bounds";
+const NAV_AREA_TAG: &[u8] = b"nav-areas";
 const RESOLVED_LINK_TAG: &[u8] = b"resolved-links";
 const WAYPOINT_EPSILON: f64 = 1e-4;
 
@@ -176,6 +177,7 @@ enum RouteSource {
         destination: NpcDestination,
         settings: super::SceneNavigationSettings,
         agent_radius: f32,
+        area_filter: area::AreaFilter,
     },
     NavMesh(NpcNavMeshDestination),
 }
@@ -352,7 +354,7 @@ impl NavigationRuntime {
             let grid = staged
                 .grids
                 .iter()
-                .find(|grid| grid.matches(*resolved))
+                .find(|grid| grid.matches(resolved))
                 .expect("staged grid exists for every active destination");
             let position = crate::character_world::translation(scene, *owner)?.as_dvec3();
             let valid = if grid_route_matches_destination(route, destination) {
@@ -373,6 +375,7 @@ impl NavigationRuntime {
                         destination: destination.clone(),
                         settings: resolved.settings,
                         agent_radius: resolved.agent_radius,
+                        area_filter: resolved.area_filter.clone(),
                     },
                 );
             }
@@ -391,8 +394,8 @@ impl NavigationRuntime {
                 .as_ref()
                 .expect("staged navmesh exists for every active navmesh destination");
             let position = crate::character_world::translation(scene, *owner)?.as_dvec3();
-            let valid = if navmesh_route_matches_destination(route, *destination) {
-                match plan_navmesh_route(mesh, position, *destination)? {
+            let valid = if navmesh_route_matches_destination(route, destination) {
+                match plan_navmesh_route(mesh, position, destination)? {
                     PlannedRoute::Route(candidate) => {
                         route_suffix_matches(route, position, &candidate)
                     }
@@ -403,7 +406,7 @@ impl NavigationRuntime {
             };
             complete &= valid;
             if valid {
-                sources.insert(*owner, RouteSource::NavMesh(*destination));
+                sources.insert(*owner, RouteSource::NavMesh(destination.clone()));
             }
         }
         *budget = staged_budget;
@@ -549,7 +552,7 @@ impl NavigationRuntime {
             let grid = staged
                 .grids
                 .iter()
-                .find(|grid| grid.matches(*resolved))
+                .find(|grid| grid.matches(resolved))
                 .expect("staged grid exists for every active destination");
             let position = crate::character_world::translation(scene, *owner)?.as_dvec3();
             let old_route = prior_routes.get(owner);
@@ -558,10 +561,12 @@ impl NavigationRuntime {
                     destination: old_destination,
                     settings: old_settings,
                     agent_radius: old_agent_radius,
+                    area_filter: old_area_filter,
                 }) => {
                     old_destination != destination
                         || old_settings != &resolved.settings
                         || old_agent_radius != &resolved.agent_radius
+                        || old_area_filter != &resolved.area_filter
                 }
                 Some(RouteSource::NavMesh(_)) => true,
                 // Only routes whose destination was validated by a previous
@@ -604,6 +609,7 @@ impl NavigationRuntime {
                     destination: destination.clone(),
                     settings: resolved.settings,
                     agent_radius: resolved.agent_radius,
+                    area_filter: resolved.area_filter.clone(),
                 },
             );
         }
@@ -635,7 +641,7 @@ impl NavigationRuntime {
                 preserved_routes += 1;
                 Some(route)
             } else {
-                match plan_navmesh_route(mesh, position, *destination)? {
+                match plan_navmesh_route(mesh, position, destination)? {
                     PlannedRoute::Route(candidate) => {
                         let keep_old = old_route.is_some_and(|old| {
                             !destination_changed && route_suffix_matches(old, position, &candidate)
@@ -657,7 +663,7 @@ impl NavigationRuntime {
             if let Some(route) = route {
                 new_routes.insert(*owner, route);
             }
-            new_sources.insert(*owner, RouteSource::NavMesh(*destination));
+            new_sources.insert(*owner, RouteSource::NavMesh(destination.clone()));
         }
 
         let removed_routes = prior_routes
@@ -726,7 +732,7 @@ fn stage_state(
         .collect();
     let navmesh_destinations: Vec<(NodeId, NpcNavMeshDestination)> = scene
         .active_components::<NpcNavMeshDestination>()
-        .map(|(owner, destination)| (owner, *destination))
+        .map(|(owner, destination)| (owner, destination.clone()))
         .collect();
     if raw_grid_destinations
         .len()
@@ -785,7 +791,7 @@ fn stage_state(
         if cancelled() {
             return Err(NavigationRuntimeError::Cancelled);
         }
-        let _ = cached_grid(&mut grids, scene, *resolved, collider_capacity, budget)?;
+        let _ = cached_grid(&mut grids, scene, resolved, collider_capacity, budget)?;
     }
     Ok(StagedState {
         grids,
@@ -834,12 +840,13 @@ fn plan_grid_route(
 fn plan_navmesh_route(
     mesh: &SceneNavMesh,
     position: DVec3,
-    destination: NpcNavMeshDestination,
+    destination: &NpcNavMeshDestination,
 ) -> Result<PlannedRoute, NavigationRuntimeError> {
-    match mesh.waypoints(
+    match mesh.waypoints_filtered(
         position.as_vec3().to_array(),
         destination.goal,
         SceneNavMesh::MAX_EXPANDED,
+        destination.area_filter.as_deref(),
     ) {
         Ok(points) => NpcRoute::new(points)
             .map(PlannedRoute::Route)
@@ -864,7 +871,10 @@ fn grid_route_matches_destination(route: &NpcRoute, destination: &NpcDestination
     goal_cell == last_cell
 }
 
-fn navmesh_route_matches_destination(route: &NpcRoute, destination: NpcNavMeshDestination) -> bool {
+fn navmesh_route_matches_destination(
+    route: &NpcRoute,
+    destination: &NpcNavMeshDestination,
+) -> bool {
     route.waypoints.last().is_some_and(|last| {
         last.iter()
             .zip(destination.goal)
@@ -948,7 +958,7 @@ fn compute_fingerprint(
     resolve: &impl Fn(&ObjectId) -> Option<NodeId>,
 ) -> NavigationFingerprint {
     let mut hasher = blake3::Hasher::new();
-    hasher.update(b"voxy.navigation.fingerprint.v2");
+    hasher.update(b"voxy.navigation.fingerprint.v3");
     let mut boxes = Vec::new();
     for (node, collider) in scene.components::<crate::BoxCollider>() {
         if !scene.active_in_hierarchy(node).unwrap_or(false) || !is_static_box(scene, node) {
@@ -1007,6 +1017,7 @@ fn compute_fingerprint(
             for value in destination.goal {
                 hash_f32(hasher, value);
             }
+            hash_area_filter(hasher, destination.area_filter.as_deref());
         },
     );
     hash_components::<NpcDestination>(
@@ -1063,6 +1074,16 @@ fn hash_navigation_metadata(hasher: &mut blake3::Hasher, scene: &SceneGraph) {
             hash_f32(hasher, value);
         }
     });
+    hash_components::<NavAreaElement>(hasher, scene, NAV_AREA_TAG, |hasher, area| {
+        hash_str(hasher, &area.name);
+        hash_f32(hasher, area.cost);
+        for value in area.min {
+            hash_f32(hasher, value);
+        }
+        for value in area.max {
+            hash_f32(hasher, value);
+        }
+    });
 }
 
 fn hash_grid_destination(hasher: &mut blake3::Hasher, destination: &NpcDestination) {
@@ -1089,6 +1110,21 @@ fn hash_grid_destination(hasher: &mut blake3::Hasher, destination: &NpcDestinati
         None => {
             hasher.update(&[0]);
         }
+    }
+    hash_area_filter(hasher, destination.area_filter.as_deref());
+}
+
+fn hash_area_filter(hasher: &mut blake3::Hasher, filter: Option<&[String]>) {
+    let Some(names) = filter.filter(|names| !names.is_empty()) else {
+        hasher.update(&[0]);
+        return;
+    };
+    let mut names: Vec<&str> = names.iter().map(String::as_str).collect();
+    names.sort_unstable();
+    hasher.update(&[1]);
+    hash_usize(hasher, names.len());
+    for name in names {
+        hash_str(hasher, name);
     }
 }
 
@@ -1178,6 +1214,7 @@ mod tests {
             min_clearance: 0.4,
             goal,
             group: None,
+            area_filter: None,
         }
     }
 
@@ -1608,6 +1645,7 @@ mod tests {
             owner,
             NpcNavMeshDestination {
                 goal: [2.5, 0.1, 0.5],
+                area_filter: None,
             },
         )?;
         let resolve = |id: &ObjectId| match id.0.as_str() {
@@ -2113,6 +2151,7 @@ mod tests {
             owner,
             NpcNavMeshDestination {
                 goal: [1.5, 0.0, 0.5],
+                area_filter: None,
             },
         )?;
         let resolve = |id: &ObjectId| match id.0.as_str() {
@@ -2158,6 +2197,272 @@ mod tests {
         assert_eq!(
             points(runtime.route(owner).expect("retained route")),
             first_route
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn grid_area_cost_change_changes_fingerprint_and_replans_detour() -> TestResult {
+        let (mut scene, owner) = grid_scene(5, 3)?;
+        let area = scene.spawn(None, Transform::default())?;
+        scene.insert_component(
+            area,
+            NavAreaElement {
+                name: "mud".into(),
+                cost: 1.0,
+                min: [2.0, -1.0, 0.0],
+                max: [3.0, 1.0, 1.0],
+            },
+        )?;
+        let mut runtime = NavigationRuntime::new();
+        let first = refresh(&mut runtime, &scene)?;
+        assert_eq!(first.state, NavigationRefreshState::Rebuilt);
+        assert_eq!(first.recomputed_routes, 1);
+        let baseline = points(runtime.route(owner).expect("baseline route"));
+        assert!(baseline.contains(&[2.5, 0.0, 0.5]));
+        let first_fingerprint = runtime.fingerprint().expect("fingerprint");
+
+        scene
+            .component_mut::<NavAreaElement>(area)?
+            .expect("area")
+            .cost = 50.0;
+        let replanned = refresh(&mut runtime, &scene)?;
+        assert_eq!(replanned.state, NavigationRefreshState::Rebuilt);
+        assert_eq!(replanned.revision, 2);
+        assert_eq!(replanned.recomputed_routes, 1);
+        assert_ne!(runtime.fingerprint(), Some(first_fingerprint));
+        let updated = points(runtime.route(owner).expect("replanned route"));
+        assert_ne!(updated, baseline);
+        assert!(
+            !updated
+                .iter()
+                .any(|point| point[0] == 2.5 && point[2] == 0.5)
+        );
+        assert_eq!(updated.last().copied(), Some([4.5, 0.0, 0.5]));
+        let updated_fingerprint = runtime.fingerprint();
+
+        scene
+            .component_mut::<NavAreaElement>(area)?
+            .expect("area")
+            .cost = 0.0;
+        let mut budget = SupportQueryBudget::new(65_536)?;
+        assert!(matches!(
+            runtime.refresh(&scene, |_| None, &mut budget),
+            Err(NavigationRuntimeError::Scene(
+                SceneNavigationError::AuthoredNavArea
+            ))
+        ));
+        assert_eq!(runtime.fingerprint(), updated_fingerprint);
+        assert_eq!(runtime.revision(), 2);
+        assert_eq!(
+            points(runtime.route(owner).expect("retained route")),
+            updated
+        );
+        assert_eq!(runtime.status().rejected_refreshes, 1);
+        assert!(runtime.status().last_error.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn grid_area_filter_change_changes_fingerprint_and_unknown_filter_keeps_state() -> TestResult {
+        let (mut scene, owner) = grid_scene(5, 3)?;
+        let safe = scene.spawn(None, Transform::default())?;
+        scene.insert_component(
+            safe,
+            NavAreaElement {
+                name: "safe".into(),
+                cost: 1.0,
+                min: [0.0, -1.0, 0.0],
+                max: [5.0, 1.0, 3.0],
+            },
+        )?;
+        let hazard = scene.spawn(None, Transform::default())?;
+        scene.insert_component(
+            hazard,
+            NavAreaElement {
+                name: "hazard".into(),
+                cost: 1.0,
+                min: [2.0, -1.0, 0.0],
+                max: [3.0, 1.0, 1.0],
+            },
+        )?;
+        let mut runtime = NavigationRuntime::new();
+        let first = refresh(&mut runtime, &scene)?;
+        assert_eq!(first.state, NavigationRefreshState::Rebuilt);
+        let direct = points(runtime.route(owner).expect("direct route"));
+        assert!(direct.contains(&[2.5, 0.0, 0.5]));
+        let first_fingerprint = runtime.fingerprint().expect("fingerprint");
+
+        scene
+            .component_mut::<NpcDestination>(owner)?
+            .expect("destination")
+            .area_filter = Some(vec!["safe".into()]);
+        let filtered = refresh(&mut runtime, &scene)?;
+        assert_eq!(filtered.state, NavigationRefreshState::Rebuilt);
+        assert_eq!(filtered.revision, 2);
+        assert_eq!(filtered.recomputed_routes, 1);
+        assert_ne!(runtime.fingerprint(), Some(first_fingerprint));
+        let detoured = points(runtime.route(owner).expect("filtered route"));
+        assert!(
+            !detoured
+                .iter()
+                .any(|point| point[0] == 2.5 && point[2] == 0.5)
+        );
+        let retained_fingerprint = runtime.fingerprint();
+
+        scene
+            .component_mut::<NpcDestination>(owner)?
+            .expect("destination")
+            .area_filter = Some(vec!["ghost".into()]);
+        let mut budget = SupportQueryBudget::new(65_536)?;
+        assert!(matches!(
+            runtime.refresh(&scene, |_| None, &mut budget),
+            Err(NavigationRuntimeError::Scene(
+                SceneNavigationError::UnknownNavArea
+            ))
+        ));
+        assert_eq!(runtime.fingerprint(), retained_fingerprint);
+        assert_eq!(runtime.revision(), 2);
+        assert_eq!(
+            points(runtime.route(owner).expect("retained route")),
+            detoured
+        );
+        assert_eq!(runtime.status().rejected_refreshes, 1);
+        Ok(())
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers polygon area costs, filter switches and rejected excluded goals in one scene"
+    )]
+    #[test]
+    fn navmesh_area_cost_and_filter_changes_replan_and_reject_excluded_goal() -> TestResult {
+        let mut scene = SceneGraph::new(32);
+        for (x0, x1, z0, z1) in [
+            (0.0, 1.0, 0.0, 1.0),
+            (1.0, 2.0, 0.0, 1.0),
+            (2.0, 3.0, 0.0, 1.0),
+            (0.0, 1.0, 1.0, 2.0),
+            (1.0, 2.0, 1.0, 2.0),
+            (2.0, 3.0, 1.0, 2.0),
+        ] {
+            let polygon = scene.spawn(None, Transform::default())?;
+            scene.insert_component(polygon, quad(x0, x1, z0, z1, 0.0))?;
+        }
+        let owner = scene.spawn(
+            None,
+            Transform {
+                translation: Vec3::new(0.5, 0.0, 0.5),
+                ..Default::default()
+            },
+        )?;
+        scene.insert_component(
+            owner,
+            CharacterBody {
+                half_extents: [0.1; 3],
+                speed: 3.0,
+                ..Default::default()
+            },
+        )?;
+        scene.insert_component(
+            owner,
+            NpcNavMeshDestination {
+                goal: [2.5, 0.0, 0.5],
+                area_filter: None,
+            },
+        )?;
+        let hazard = scene.spawn(None, Transform::default())?;
+        scene.insert_component(
+            hazard,
+            NavAreaElement {
+                name: "hazard".into(),
+                cost: 1.0,
+                min: [1.0, -1.0, 0.0],
+                max: [2.0, 1.0, 1.0],
+            },
+        )?;
+        let mut runtime = NavigationRuntime::new();
+        let first = refresh(&mut runtime, &scene)?;
+        assert_eq!(first.state, NavigationRefreshState::Rebuilt);
+        assert_eq!(first.recomputed_routes, 1);
+        let direct = points(runtime.route(owner).expect("direct route"));
+        assert_eq!(direct.len(), 4);
+        let first_fingerprint = runtime.fingerprint().expect("fingerprint");
+
+        scene
+            .component_mut::<NavAreaElement>(hazard)?
+            .expect("area")
+            .cost = 50.0;
+        let replanned = refresh(&mut runtime, &scene)?;
+        assert_eq!(replanned.state, NavigationRefreshState::Rebuilt);
+        assert_eq!(replanned.revision, 2);
+        assert_eq!(replanned.recomputed_routes, 1);
+        assert_ne!(runtime.fingerprint(), Some(first_fingerprint));
+        let detour = points(runtime.route(owner).expect("detour route"));
+        assert_eq!(detour.len(), 6);
+        assert!(detour.contains(&[0.5, 0.0, 1.0]));
+        assert!(!detour.contains(&[1.5, 0.0, 0.5]));
+        let detour_fingerprint = runtime.fingerprint();
+
+        let safe = scene.spawn(None, Transform::default())?;
+        scene.insert_component(
+            safe,
+            NavAreaElement {
+                name: "safe".into(),
+                cost: 1.0,
+                min: [0.0, -1.0, 0.0],
+                max: [3.0, 1.0, 2.0],
+            },
+        )?;
+        scene
+            .component_mut::<NpcNavMeshDestination>(owner)?
+            .expect("destination")
+            .area_filter = Some(vec!["safe".into()]);
+        let filtered = refresh(&mut runtime, &scene)?;
+        assert_eq!(filtered.state, NavigationRefreshState::Rebuilt);
+        assert_eq!(filtered.revision, 3);
+        assert_eq!(filtered.recomputed_routes, 1);
+        assert_ne!(runtime.fingerprint(), detour_fingerprint);
+        let filtered_route = points(runtime.route(owner).expect("filtered route"));
+        assert_eq!(filtered_route.len(), 6);
+        assert!(!filtered_route.contains(&[1.5, 0.0, 0.5]));
+        let filtered_fingerprint = runtime.fingerprint();
+
+        scene
+            .component_mut::<NpcNavMeshDestination>(owner)?
+            .expect("destination")
+            .area_filter = Some(vec!["ghost".into()]);
+        let mut budget = SupportQueryBudget::new(65_536)?;
+        assert!(matches!(
+            runtime.refresh(&scene, |_| None, &mut budget),
+            Err(NavigationRuntimeError::Scene(
+                SceneNavigationError::UnknownNavArea
+            ))
+        ));
+        assert_eq!(runtime.fingerprint(), filtered_fingerprint);
+        assert_eq!(
+            points(runtime.route(owner).expect("retained route")),
+            filtered_route
+        );
+
+        scene
+            .component_mut::<NpcNavMeshDestination>(owner)?
+            .expect("destination")
+            .goal = [1.5, 0.0, 0.5];
+        scene
+            .component_mut::<NpcNavMeshDestination>(owner)?
+            .expect("destination")
+            .area_filter = Some(vec!["safe".into()]);
+        assert!(matches!(
+            runtime.refresh(&scene, |_| None, &mut budget),
+            Err(NavigationRuntimeError::Scene(
+                SceneNavigationError::ExcludedNavDestination
+            ))
+        ));
+        assert_eq!(runtime.fingerprint(), filtered_fingerprint);
+        assert_eq!(
+            points(runtime.route(owner).expect("retained route")),
+            filtered_route
         );
         Ok(())
     }

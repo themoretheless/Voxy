@@ -848,7 +848,7 @@ fn particle_sprites(
     particles: &[voxy_gameplay::Particle3D],
     view_projection: Mat4,
     viewport: Vec2,
-) -> Vec<([f32; 4], [f32; 4])> {
+) -> Vec<voxy_render::UiQuad> {
     let mut keyed = Vec::with_capacity(particles.len());
     for particle in particles {
         let clip = view_projection
@@ -877,20 +877,20 @@ fn particle_sprites(
             (particle.color[3] + (particle.end_color[3] - particle.color[3]) * progress) * fade;
         keyed.push((
             ndc.z,
-            [
-                (ndc.x * 0.5 + 0.5) * viewport.x - size * 0.5,
-                (0.5 - ndc.y * 0.5) * viewport.y - size * 0.5,
-                size,
-                size,
-            ],
-            color,
+            voxy_render::UiQuad {
+                rect: [
+                    (ndc.x * 0.5 + 0.5) * viewport.x - size * 0.5,
+                    (0.5 - ndc.y * 0.5) * viewport.y - size * 0.5,
+                    size,
+                    size,
+                ],
+                color,
+                rotation: particle.rotation,
+            },
         ));
     }
     keyed.sort_by(|left, right| right.0.total_cmp(&left.0));
-    keyed
-        .into_iter()
-        .map(|(_, rect, color)| (rect, color))
-        .collect()
+    keyed.into_iter().map(|(_, quad)| quad).collect()
 }
 
 fn model_part(graph: &voxy_scene::SceneGraph, owner: NodeId) -> Option<u32> {
@@ -2450,6 +2450,8 @@ mod control_tests {
             size: 10.0,
             end_size: 10.0,
             damping: 0.0,
+            rotation: 0.0,
+            angular_velocity: 0.0,
         };
         let sprites = particle_sprites(
             &[
@@ -2461,10 +2463,11 @@ mod control_tests {
             Vec2::new(100.0, 100.0),
         );
         assert_eq!(sprites.len(), 2);
-        assert_eq!(sprites[0].0, [45.0, 45.0, 10.0, 10.0]);
-        assert_eq!(sprites[0].1[3], 1.0);
-        assert_eq!(sprites[1].0, [45.0, 45.0, 10.0, 10.0]);
-        assert!((sprites[1].1[3] - 0.5).abs() < 1e-6);
+        assert_eq!(sprites[0].rect, [45.0, 45.0, 10.0, 10.0]);
+        assert_eq!(sprites[0].color[3], 1.0);
+        assert_eq!(sprites[1].rect, [45.0, 45.0, 10.0, 10.0]);
+        assert!((sprites[1].color[3] - 0.5).abs() < 1e-6);
+        assert_eq!(sprites[0].rotation, 0.0);
     }
     #[test]
     fn particle_sprites_interpolate_color_and_size() {
@@ -2478,13 +2481,35 @@ mod control_tests {
             size: 10.0,
             end_size: 20.0,
             damping: 0.0,
+            rotation: 0.0,
+            angular_velocity: 0.0,
         };
         let sprites = particle_sprites(&[particle], Mat4::IDENTITY, Vec2::new(100.0, 100.0));
         assert_eq!(sprites.len(), 1);
-        assert_eq!(sprites[0].0, [42.5, 42.5, 15.0, 15.0]);
-        assert!((sprites[0].1[0] - 0.5).abs() < 1e-6);
-        assert!((sprites[0].1[2] - 0.5).abs() < 1e-6);
-        assert!((sprites[0].1[3] - 0.5).abs() < 1e-6);
+        assert_eq!(sprites[0].rect, [42.5, 42.5, 15.0, 15.0]);
+        assert!((sprites[0].color[0] - 0.5).abs() < 1e-6);
+        assert!((sprites[0].color[2] - 0.5).abs() < 1e-6);
+        assert!((sprites[0].color[3] - 0.5).abs() < 1e-6);
+    }
+    #[test]
+    fn particle_sprites_preserve_billboard_rotation() {
+        let particle = voxy_gameplay::Particle3D {
+            position: [0.0, 0.0, 0.5],
+            velocity: [0.0; 3],
+            age: 0.0,
+            lifetime: 1.0,
+            color: [1.0; 4],
+            end_color: [1.0; 4],
+            size: 10.0,
+            end_size: 10.0,
+            damping: 0.0,
+            rotation: 1.25,
+            angular_velocity: 2.5,
+        };
+        let sprites = particle_sprites(&[particle], Mat4::IDENTITY, Vec2::new(100.0, 100.0));
+        assert_eq!(sprites.len(), 1);
+        assert_eq!(sprites[0].rect, [45.0, 45.0, 10.0, 10.0]);
+        assert_eq!(sprites[0].rotation, 1.25);
     }
     #[test]
     fn tooltip_rect_clamps_inside_the_viewport() {

@@ -4,9 +4,17 @@
 use super::*;
 
 use voxy_gameplay::{SceneUiSnapshot, UiTooltipView};
-use voxy_render::upload_ui_rects;
+use voxy_render::{UiQuad, upload_ui_quads, upload_ui_rects};
 
 type UiRect = ([f32; 4], [f32; 4]);
+
+fn flat_quad(rect: UiRect) -> UiQuad {
+    UiQuad {
+        rect: rect.0,
+        color: rect.1,
+        rotation: 0.0,
+    }
+}
 
 #[derive(PartialEq)]
 struct Labels {
@@ -43,7 +51,7 @@ impl Labels {
 pub(super) struct UiCache {
     labels: Option<Labels>,
     caret: Option<text_overlay::CaretLayout>,
-    geometry: Option<(Vec2, Vec<UiRect>)>,
+    geometry: Option<(Vec2, Vec<UiQuad>)>,
     /// Cached textured 9-slice UI image draws keyed by viewport and snapshot.
     pub(super) images: Option<(Vec2, SceneUiSnapshot, Vec<ui_images::UploadedUiImage>)>,
     // Draw above all game labels and below player notices.
@@ -172,7 +180,7 @@ impl StandaloneGraphics {
             overlay_rects(runtime, viewport, self.ui_cache.caret.as_ref())?,
         );
         if self.ui_cache.geometry.as_ref() != Some(&batch) {
-            self.ui_geometry = upload_ui_rects(&self.renderer, device, viewport, &batch.1)?;
+            self.ui_geometry = upload_ui_quads(&self.renderer, device, viewport, &batch.1)?;
             self.ui_cache.geometry = Some(batch);
         }
         Ok(())
@@ -320,12 +328,18 @@ fn overlay_rects(
     runtime: &StandaloneRuntime,
     viewport: Vec2,
     caret: Option<&text_overlay::CaretLayout>,
-) -> Result<Vec<UiRect>, String> {
+) -> Result<Vec<UiQuad>, String> {
     if let Some(overlay) = &runtime.rebind_overlay {
         return Ok(overlay
             .elements
             .iter()
-            .filter_map(|e| Some((e.clip?, e.descriptor.color)))
+            .filter_map(|e| {
+                Some(UiQuad {
+                    rect: e.clip?,
+                    color: e.descriptor.color,
+                    rotation: 0.0,
+                })
+            })
             .collect());
     }
     let Some(snap) = runtime.ui.snapshot() else {
@@ -336,20 +350,26 @@ fn overlay_rects(
     for elem in &snap.elements {
         if let Some(clip) = elem.clip {
             if elem.descriptor.color[3] > 0.0 {
-                rects.push((clip, elem.descriptor.color));
+                rects.push(UiQuad {
+                    rect: clip,
+                    color: elem.descriptor.color,
+                    rotation: 0.0,
+                });
             }
             if let Ok(Some(control)) = graph.component::<UiControl>(elem.owner) {
                 let state = runtime
                     .ui
                     .control_value(elem.owner)
                     .unwrap_or((control.value, control.checked));
+                let mut control_rects = Vec::new();
                 append_control_rects(
-                    &mut rects,
+                    &mut control_rects,
                     control,
                     state,
                     elem.indicator_clip(clip),
                     elem.enabled,
                 );
+                rects.extend(control_rects.into_iter().map(flat_quad));
             }
         }
     }
@@ -365,13 +385,17 @@ fn overlay_rects(
         && let Some(element) = snap.elements.iter().find(|element| element.owner == owner)
         && let Some(clip) = element.clip
     {
-        append_focus_ring(&mut rects, clip);
+        let mut focus = Vec::new();
+        append_focus_ring(&mut focus, clip);
+        rects.extend(focus.into_iter().map(flat_quad));
     }
     if let Some(caret) = caret {
-        caret.append(&mut rects, &runtime.ui);
+        let mut caret_rects = Vec::new();
+        caret.append(&mut caret_rects, &runtime.ui);
+        rects.extend(caret_rects.into_iter().map(flat_quad));
     }
     for (_, rect, color) in voxy_gameplay::scrollbar_rects(snap, &runtime.project.loaded.graph) {
-        rects.push((rect, color));
+        rects.push(flat_quad((rect, color)));
     }
     Ok(rects)
 }

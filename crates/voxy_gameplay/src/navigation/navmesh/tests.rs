@@ -1,6 +1,6 @@
 use super::*;
 use crate::navigation::{
-    NavBoundsElement, NpcDestination, NpcRoute, prepare_npc_routes,
+    NavAreaElement, NavBoundsElement, NpcDestination, NpcRoute, prepare_npc_routes,
     prepare_npc_routes_with_resolver,
 };
 use crate::{BoxCollider, CharacterBody, PhysicsError, SupportQueryBudget};
@@ -164,6 +164,7 @@ fn adjacent_polygons_route_and_prepare_a_character_route() {
             owner,
             NpcNavMeshDestination {
                 goal: [1.5, 0.0, 0.5],
+                area_filter: None,
             },
         )
         .unwrap();
@@ -227,6 +228,7 @@ fn navmesh_links_connect_islands_and_need_a_durable_resolver() {
             owner,
             NpcNavMeshDestination {
                 goal: [3.5, 0., 0.5],
+                area_filter: None,
             },
         )
         .unwrap();
@@ -470,6 +472,7 @@ fn inactive_polygon_nodes_are_excluded_from_mesh_and_routes() {
             owner,
             NpcNavMeshDestination {
                 goal: [1.5, 0., 0.5],
+                area_filter: None,
             },
         )
         .unwrap();
@@ -682,6 +685,7 @@ fn prepare_routes_enforces_owner_contracts_conflicts_and_grid_compatibility() {
             owner,
             NpcNavMeshDestination {
                 goal: [0.5, 0.0, 0.5],
+                area_filter: None,
             },
         )
         .unwrap();
@@ -721,6 +725,7 @@ fn prepare_routes_enforces_owner_contracts_conflicts_and_grid_compatibility() {
         min_clearance: 0.4,
         goal: [0.25, 0.25],
         group: None,
+        area_filter: None,
     };
     fixture
         .scene
@@ -896,6 +901,7 @@ fn bounds_validate_links_destinations_inactive_and_conflicts() {
             owner,
             NpcNavMeshDestination {
                 goal: [2.5, 0.0, 0.5],
+                area_filter: None,
             },
         )
         .unwrap();
@@ -992,4 +998,264 @@ fn bounds_validate_links_destinations_inactive_and_conflicts() {
         fixture.build(),
         Err(SceneNavigationError::ConflictingNavBounds)
     ));
+}
+
+fn add_area(
+    fixture: &mut Fixture,
+    id: &str,
+    name: &str,
+    cost: f32,
+    min: [f32; 3],
+    max: [f32; 3],
+) -> NodeId {
+    let node = fixture.spawn(id, [0.0; 3]);
+    fixture
+        .scene
+        .insert_component(
+            node,
+            NavAreaElement {
+                name: name.into(),
+                cost,
+                min,
+                max,
+            },
+        )
+        .unwrap();
+    node
+}
+
+fn two_row_fixture() -> Fixture {
+    let mut fixture = Fixture::new(32);
+    for (id, x0, x1, z0, z1) in [
+        ("a", 0.0, 1.0, 0.0, 1.0),
+        ("b", 1.0, 2.0, 0.0, 1.0),
+        ("c", 2.0, 3.0, 0.0, 1.0),
+        ("d", 0.0, 1.0, 1.0, 2.0),
+        ("e", 1.0, 2.0, 1.0, 2.0),
+        ("f", 2.0, 3.0, 1.0, 2.0),
+    ] {
+        add_polygon(&mut fixture, id, x0, x1, z0, z1, 0.0);
+    }
+    fixture
+}
+
+#[test]
+fn polygon_area_assignment_uses_smallest_centroid_volume_and_area_cost_picks_cheaper_detour()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut fixture = two_row_fixture();
+    let plain = fixture.build()?;
+    assert_eq!(
+        plain
+            .find_path([0.5, 0.0, 0.5], [2.5, 0.0, 0.5], 64)?
+            .polygons,
+        vec![0, 1, 2]
+    );
+
+    let expensive = add_area(
+        &mut fixture,
+        "expensive",
+        "expensive",
+        50.0,
+        [1.0, -1.0, 0.0],
+        [2.0, 1.0, 1.0],
+    );
+    let ceiling = add_area(
+        &mut fixture,
+        "ceiling",
+        "ceiling",
+        99.0,
+        [1.0, 10.0, 0.0],
+        [2.0, 12.0, 1.0],
+    );
+    let inactive = add_area(
+        &mut fixture,
+        "inactive",
+        "inactive",
+        0.5,
+        [1.0, -1.0, 0.0],
+        [2.0, 1.0, 1.0],
+    );
+    fixture.scene.set_active(inactive, false)?;
+    let all = add_area(
+        &mut fixture,
+        "all",
+        "all",
+        0.3,
+        [0.0, -1.0, 0.0],
+        [3.0, 1.0, 2.0],
+    );
+    let _ = (ceiling, expensive);
+
+    let mesh = fixture.build()?;
+    assert_eq!(mesh.polygon_area(0), Some("all"));
+    assert_eq!(mesh.polygon_area(1), Some("expensive"));
+    assert_eq!(mesh.polygon_area(2), Some("all"));
+    assert_eq!(mesh.polygon_cost(0), 0.3);
+    assert_eq!(mesh.polygon_cost(1), 50.0);
+    assert_eq!(mesh.polygon_cost(5), 0.3);
+    assert_eq!(mesh.polygon_cost(99), 1.0);
+    assert_eq!(mesh.polygon_area(99), None);
+
+    let path = mesh.find_path([0.5, 0.0, 0.5], [2.5, 0.0, 0.5], 64)?;
+    assert_eq!(path.polygons, vec![0, 3, 4, 5, 2]);
+    assert_eq!(path.points.len(), 6);
+
+    fixture.scene.set_active(all, false)?;
+    let mesh = fixture.build()?;
+    assert_eq!(mesh.polygon_area(0), None);
+    assert_eq!(mesh.polygon_cost(0), 1.0);
+    assert_eq!(mesh.polygon_area(1), Some("expensive"));
+    let owner = add_character(&mut fixture, "npc", [0.625, 0.0, 0.375]);
+    fixture
+        .scene
+        .insert_component(
+            owner,
+            NpcNavMeshDestination {
+                goal: [2.5, 0.0, 0.5],
+                area_filter: None,
+            },
+        )
+        .unwrap();
+    let routes = fixture.prepare(64)?;
+    let expected = mesh.waypoints([0.625, 0.0, 0.375], [2.5, 0.0, 0.5], 64)?;
+    assert_eq!(route_waypoints(&routes[0].1), expected);
+    assert!(
+        !route_waypoints(&routes[0].1)
+            .iter()
+            .any(|point| point[0] == 1.5 && point[2] == 0.5)
+    );
+    Ok(())
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "covers filtered paths, endpoint blocking, excluded goals and unknown/inactive names"
+)]
+#[test]
+fn polygon_area_filter_blocks_excluded_area_and_rejects_excluded_goal()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut fixture = two_row_fixture();
+    add_area(
+        &mut fixture,
+        "safe",
+        "safe",
+        1.0,
+        [0.0, -1.0, 0.0],
+        [3.0, 1.0, 2.0],
+    );
+    add_area(
+        &mut fixture,
+        "hazard",
+        "hazard",
+        1.0,
+        [1.0, -1.0, 0.0],
+        [2.0, 1.0, 1.0],
+    );
+    let mesh = fixture.build()?;
+    assert_eq!(mesh.polygon_area(1), Some("hazard"));
+
+    let unfiltered = mesh.find_path([0.5, 0.0, 0.5], [2.5, 0.0, 0.5], 64)?;
+    assert_eq!(unfiltered.polygons, vec![0, 1, 2]);
+    let filter = vec!["safe".to_string()];
+    let filtered = mesh.find_path_filtered([0.5, 0.0, 0.5], [2.5, 0.0, 0.5], 64, Some(&filter))?;
+    assert_eq!(filtered.polygons, vec![0, 3, 4, 5, 2]);
+    let empty: Vec<String> = Vec::new();
+    assert_eq!(
+        mesh.find_path_filtered([0.5, 0.0, 0.5], [2.5, 0.0, 0.5], 64, Some(&empty))?,
+        unfiltered
+    );
+    assert_eq!(
+        mesh.find_path_filtered([0.5, 0.0, 0.5], [2.5, 0.0, 0.5], 64, None)?,
+        unfiltered
+    );
+    assert_eq!(
+        mesh.find_path_filtered([1.5, 0.0, 0.5], [2.5, 0.0, 0.5], 64, Some(&filter)),
+        Err(NavigationError::BlockedEndpoint)
+    );
+    assert_eq!(
+        mesh.find_path_filtered([0.5, 0.0, 0.5], [1.5, 0.0, 0.5], 64, Some(&filter)),
+        Err(NavigationError::BlockedEndpoint)
+    );
+    let both = vec!["safe".to_string(), "hazard".to_string()];
+    assert_eq!(
+        mesh.find_path_filtered([0.5, 0.0, 0.5], [2.5, 0.0, 0.5], 64, Some(&both))?
+            .polygons,
+        vec![0, 1, 2]
+    );
+
+    let owner = add_character(&mut fixture, "npc", [0.625, 0.0, 0.375]);
+    fixture
+        .scene
+        .insert_component(
+            owner,
+            NpcNavMeshDestination {
+                goal: [2.5, 0.0, 0.5],
+                area_filter: Some(filter.clone()),
+            },
+        )
+        .unwrap();
+    let routes = fixture.prepare(64)?;
+    assert_eq!(
+        route_waypoints(&routes[0].1),
+        mesh.waypoints_filtered([0.625, 0.0, 0.375], [2.5, 0.0, 0.5], 64, Some(&filter),)?
+    );
+
+    fixture
+        .scene
+        .insert_component(
+            owner,
+            NpcNavMeshDestination {
+                goal: [1.5, 0.0, 0.5],
+                area_filter: Some(filter.clone()),
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        fixture.build(),
+        Err(SceneNavigationError::ExcludedNavDestination)
+    ));
+    assert!(matches!(
+        fixture.prepare(64),
+        Err(SceneNavigationError::ExcludedNavDestination)
+    ));
+
+    fixture
+        .scene
+        .insert_component(
+            owner,
+            NpcNavMeshDestination {
+                goal: [2.5, 0.0, 0.5],
+                area_filter: Some(vec!["ghost".into()]),
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        fixture.build(),
+        Err(SceneNavigationError::UnknownNavArea)
+    ));
+
+    let hidden = add_area(
+        &mut fixture,
+        "hidden-area",
+        "hidden",
+        1.0,
+        [0.0, -1.0, 0.0],
+        [3.0, 1.0, 2.0],
+    );
+    fixture.scene.set_active(hidden, false)?;
+    fixture
+        .scene
+        .insert_component(
+            owner,
+            NpcNavMeshDestination {
+                goal: [2.5, 0.0, 0.5],
+                area_filter: Some(vec!["hidden".into()]),
+            },
+        )
+        .unwrap();
+    assert!(matches!(
+        fixture.build(),
+        Err(SceneNavigationError::UnknownNavArea)
+    ));
+    Ok(())
 }

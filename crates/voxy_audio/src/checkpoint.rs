@@ -10,11 +10,20 @@
 //! Optional playable sub-range frame bounds (`range_start_frame`,
 //! `range_end_frame`) travel with the voice; legacy/normal voices without a
 //! range carry `None` for both and restore as unrestricted full-clip voices.
-//! The bounded drain counter covers ITD delay taps only (`ceil(d)`, extended to
-//! `max(remaining, ceil(new d))` by retunes during drain); far-ear head-shadow
-//! and pinna IIR residue are processed during those frames and truncated at
-//! release, so checkpoints preserve them only while the voice remains alive.
+//! The optional authored filter chain (`filters`) travels per voice as f32
+//! parameter bits plus bounded base64 echo/chorus delay-line history, biquad
+//! state and the chorus LFO phase. `filter_tail_frames` is the authored-filter
+//! portion of `tail_frames` (echo/chorus drain after a non-looping voice ends).
+//! Legacy wires without these fields restore the exact bypass path; corrupt
+//! bounds, lengths, ring indices, nonfinite samples and inconsistent tails are
+//! rejected before a mixer is returned.
+//! The bounded drain counter covers the ITD delay taps (`ceil(d)`, extended to
+//! `max(remaining, filter_tail + ceil(new d))` by retunes during drain) plus the
+//! authored filter tail (`filter_tail_frames`); far-ear head-shadow and pinna
+//! IIR residue are processed during those frames and truncated at release, so
+//! checkpoints preserve them only while the voice remains alive.
 use super::*;
+use crate::filters::max_filter_tail_frames;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -87,6 +96,84 @@ impl LowPassCheckpoint {
         Ok(lowpass)
     }
 }
+/// Serialized authored low-pass/high-pass biquad: cutoff/resonance f32 bits
+/// and per-ear transposed direct-form-II state (`[z1, z2]`, f64 bits).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FilterBiquadCheckpoint {
+    /// Cutoff frequency encoded with `f32::to_bits`.
+    pub cutoff_hz: u32,
+    /// Resonance Q encoded with `f32::to_bits`.
+    pub resonance: u32,
+    /// Per-ear filter memory encoded with `f64::to_bits`; `prepare` rejects
+    /// nonfinite values and finite magnitudes above `1e6`.
+    pub state: [[u64; 2]; 2],
+}
+/// Serialized authored distortion settings (memoryless, so no DSP state).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DistortionFilterCheckpoint {
+    /// Distortion level `[0, 1]` encoded with `f32::to_bits`.
+    pub distortion_level: u32,
+}
+/// Serialized authored echo settings plus bounded base64 stereo delay-line
+/// history (little-endian interleaved `[left, right]` f32 frames in ring order).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EchoFilterCheckpoint {
+    /// Delay in milliseconds encoded with `f32::to_bits`.
+    pub delay_ms: u32,
+    /// Feedback decay ratio encoded with `f32::to_bits`.
+    pub decay_ratio: u32,
+    /// Wet gain encoded with `f32::to_bits`.
+    pub wet_mix: u32,
+    /// Dry gain encoded with `f32::to_bits`.
+    pub dry_mix: u32,
+    /// Next write position; must be inside the delay-line frame count derived
+    /// from `delay_ms` and the mixer rate.
+    pub index: usize,
+    /// Canonical base64 of exactly `delay_frames * 2` little-endian f32 samples
+    /// in ring order; `prepare` rejects wrong lengths, nonfinite values and
+    /// magnitudes above `1e6`.
+    pub state: String,
+}
+/// Serialized authored chorus settings plus bounded base64 stereo delay-line
+/// history and the shared LFO phase.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChorusFilterCheckpoint {
+    /// Base delay in milliseconds encoded with `f32::to_bits`.
+    pub delay_ms: u32,
+    /// LFO rate in Hz encoded with `f32::to_bits`.
+    pub rate_hz: u32,
+    /// Normalized depth encoded with `f32::to_bits`.
+    pub depth: u32,
+    /// Wet gain encoded with `f32::to_bits`.
+    pub wet_mix: u32,
+    /// Dry gain encoded with `f32::to_bits`.
+    pub dry_mix: u32,
+    /// Stereo LFO spread in degrees encoded with `f32::to_bits`.
+    pub spread_degrees: u32,
+    /// LFO phase in turns (`[0, 1)`) encoded with `f64::to_bits`.
+    pub phase: u64,
+    /// Newest written frame index inside the derived delay-line length.
+    pub index: usize,
+    /// Canonical base64 of exactly `delay_frames * 2` little-endian f32 samples
+    /// in ring order; `prepare` rejects wrong lengths, nonfinite values and
+    /// magnitudes above `1e6`.
+    pub state: String,
+}
+/// Optional per-voice authored filter chain checkpoint. Every field `None`
+/// (and a legacy wire without the chain) restores the exact bypass path.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VoiceFilterCheckpoint {
+    /// Authored low-pass biquad, params and state.
+    pub low_pass: Option<FilterBiquadCheckpoint>,
+    /// Authored high-pass biquad, params and state.
+    pub high_pass: Option<FilterBiquadCheckpoint>,
+    /// Distortion setting.
+    pub distortion: Option<DistortionFilterCheckpoint>,
+    /// Echo params and delay-line history.
+    pub echo: Option<EchoFilterCheckpoint>,
+    /// Chorus params, phase and delay-line history.
+    pub chorus: Option<ChorusFilterCheckpoint>,
+}
 /// Serialized mixer reverb settings plus bounded base64 delay/pre-delay and
 /// HF-damping filter history.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -148,6 +235,12 @@ pub struct VoiceCheckpoint {
     /// IIR state at the end of the tail is truncated when the voice releases
     /// (looping voices retain filter memory indefinitely).
     pub tail_frames: u32,
+    /// Portion of `tail_frames` during which the authored filter chain (plus
+    /// the spatial low-pass) still drains its echo/chorus tail. `0` for legacy
+    /// ITD-only drains and active voices; bounded by the derived filter tail
+    /// for the saved settings at the mixer rate and requires an ended
+    /// non-looping voice (`cursor == clip end`, `tail_frames >= this value`).
+    pub filter_tail_frames: u32,
     /// Head-shadow strength `[0, 1]` encoded with `f32::to_bits`; legacy wires
     /// without it restore `0.0` (exact bypass).
     pub head_shadow: u32,
@@ -179,6 +272,10 @@ pub struct VoiceCheckpoint {
     pub looping: bool,
     pub paused: bool,
     pub lowpass: Option<LowPassCheckpoint>,
+    /// Optional authored filter chain (settings + delay-line/biquad state).
+    /// `None` is the exact legacy bypass; old wires without it restore no
+    /// authored filters.
+    pub filters: Option<VoiceFilterCheckpoint>,
     /// First playable frame of an optional sub-range; `None` (with
     /// `range_end_frame == None`) is unrestricted full-clip playback and the
     /// legacy wire shape. Both fields must be present together with
@@ -191,8 +288,13 @@ pub struct VoiceCheckpoint {
 }
 /// Validates a voice's cursor/tail-frame invariant plus ITD range and delay
 /// memory, returning `(itd, delay, tail_remaining)` for voice restoration. The
-/// tail bound is the ITD delay ceiling only (`ceil(d)`); head-shadow IIR
-/// residue is not part of `tail_frames` and is truncated at release.
+/// `tail_frames` counter covers the ITD delay ceiling (`ceil(d)`) plus the
+/// bounded authored echo/chorus filter tail (`filter_tail_frames`); head-shadow
+/// and pinna IIR residue are not part of it and are truncated at release.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "validates cursor/tail geometry plus ITD settings and delay memory in one pass"
+)]
 fn prepare_voice_itd(
     rate: u32,
     cursor: usize,
@@ -201,6 +303,7 @@ fn prepare_voice_itd(
     play_end: usize,
     looping: bool,
     saved: &VoiceCheckpoint,
+    filter_tail_limit: usize,
 ) -> Result<(f32, Option<ItdDelay>, usize), AudioError> {
     let tail_frames = saved.tail_frames;
     if play_start >= play_end
@@ -208,8 +311,9 @@ fn prepare_voice_itd(
         || cursor < play_start
         || cursor > play_end
         || (cursor == play_end && tail_frames == 0)
-        || tail_frames as usize > itd_max_delay_samples(rate)
+        || tail_frames as usize > itd_max_delay_samples(rate).saturating_add(filter_tail_limit)
         || (tail_frames > 0 && (cursor != play_end || looping))
+        || saved.filter_tail_frames > tail_frames
     {
         return Err(AudioError::InvalidFormat);
     }
@@ -235,10 +339,41 @@ fn prepare_voice_itd(
             .ok_or(AudioError::InvalidFormat)?;
         Some(ItdDelay::prepare(rate, itd, state)?)
     };
-    if tail_frames > 0 && itd_delay.is_none() {
+    if tail_frames > 0 && itd_delay.is_none() && saved.filter_tail_frames == 0 {
         return Err(AudioError::InvalidFormat);
     }
     Ok((itd, itd_delay, tail_frames as usize))
+}
+/// Validates the authored-filter part of the drain counter: nonzero only for
+/// an ended non-looping voice with an actual echo/chorus tail in its saved
+/// filter chain, never larger than `tail_frames` or the derived filter tail for
+/// the saved settings.
+fn prepare_voice_filter_tail(
+    rate: u32,
+    saved: &VoiceCheckpoint,
+    filters: Option<&FilterChain>,
+    cursor: usize,
+    play_end: usize,
+    looping: bool,
+) -> Result<usize, AudioError> {
+    let frames = saved.filter_tail_frames;
+    if frames == 0 {
+        return Ok(0);
+    }
+    if cursor != play_end
+        || looping
+        || frames > saved.tail_frames
+        || frames as usize > max_filter_tail_frames(rate)
+    {
+        return Err(AudioError::InvalidFormat);
+    }
+    let Some(filters) = filters else {
+        return Err(AudioError::InvalidFormat);
+    };
+    if frames as usize > filters.settings.tail_frames(rate) {
+        return Err(AudioError::InvalidFormat);
+    }
+    Ok(frames as usize)
 }
 /// Validates head-shadow strength, far-ear side and filter memory against the
 /// saved ITD sign. Strength 0 is the exact legacy bypass; a nonzero strength
@@ -402,6 +537,7 @@ impl Mixer {
                     itd: v.itd.to_bits(),
                     itd_delay: v.itd_delay.as_ref().map(ItdDelay::checkpoint).transpose()?,
                     tail_frames: v.tail_remaining as u32,
+                    filter_tail_frames: v.filter_tail_remaining as u32,
                     head_shadow: v.head_shadow.to_bits(),
                     head_shadow_side: v.head_shadow_filter.as_ref().map(|filter| filter.side),
                     head_shadow_state: v
@@ -431,6 +567,7 @@ impl Mixer {
                         cutoff_hz: lowpass.cutoff_hz.to_bits(),
                         state: lowpass.state.map(|channel| channel.map(f64::to_bits)),
                     }),
+                    filters: v.filters.as_ref().map(FilterChain::checkpoint),
                     range_start_frame: v.range.map(|range| range.start),
                     range_end_frame: v.range.map(|range| range.end),
                 })
@@ -570,6 +707,15 @@ impl MixerCheckpoint {
                 };
                 let (play_start, play_end) =
                     range.map_or((0, clip.frames.len()), |range| (range.start, range.end));
+                let filters = v
+                    .filters
+                    .as_ref()
+                    .map(|saved| FilterChain::from_checkpoint(saved, self.rate))
+                    .transpose()?
+                    .flatten();
+                let filter_tail_limit = filters
+                    .as_ref()
+                    .map_or(0, |chain| chain.settings.tail_frames(self.rate));
                 let (itd, itd_delay, tail_remaining) = prepare_voice_itd(
                     self.rate,
                     v.cursor,
@@ -578,6 +724,7 @@ impl MixerCheckpoint {
                     play_end,
                     v.looping,
                     v,
+                    filter_tail_limit,
                 )?;
                 let (head_shadow, head_shadow_filter) =
                     prepare_voice_head_shadow(self.rate, itd, v)?;
@@ -587,6 +734,14 @@ impl MixerCheckpoint {
                     .as_ref()
                     .map(|saved| saved.prepare(self.rate))
                     .transpose()?;
+                let filter_tail_remaining = prepare_voice_filter_tail(
+                    self.rate,
+                    v,
+                    filters.as_ref(),
+                    v.cursor,
+                    play_end,
+                    v.looping,
+                )?;
                 Some(Voice {
                     id: VoiceId {
                         owner: 0,
@@ -605,6 +760,8 @@ impl MixerCheckpoint {
                     pinna,
                     pinna_notch,
                     tail_remaining,
+                    filters,
+                    filter_tail_remaining,
                     bus: v.bus,
                     gain: v.gain.prepare()?,
                     channels: [v.channels[0].prepare()?, v.channels[1].prepare()?],
@@ -1959,5 +2116,261 @@ mod tests {
         drain_tamper(&|v| v.range_start_frame = None);
         drain_tamper(&|v| v.cursor = 3);
         drain_tamper(&|v| v.looping = true);
+    }
+
+    #[test]
+    fn authored_filter_checkpoint_continues_bit_exactly_and_legacy_strips() {
+        let clip = Clip::new(
+            48_000,
+            (0..4_800)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 440.0 / 48_000.0).sin() * 0.4
+                        + if i == 0 { 0.4 } else { 0.0 };
+                    [x, -x * 0.7]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let settings = AudioFilterSettings {
+            low_pass: Some(LowPassFilterSettings {
+                cutoff_hz: 1_500.0,
+                resonance: 1.5,
+            }),
+            high_pass: Some(HighPassFilterSettings {
+                cutoff_hz: 80.0,
+                resonance: 1.0,
+            }),
+            distortion: Some(DistortionFilterSettings {
+                distortion_level: 0.4,
+            }),
+            chorus: Some(ChorusFilterSettings {
+                delay_ms: 12.0,
+                rate_hz: 1.7,
+                depth: 0.4,
+                wet_mix: 0.5,
+                dry_mix: 0.7,
+                spread_degrees: 90.0,
+            }),
+            echo: Some(EchoFilterSettings {
+                delay_ms: 20.0,
+                decay_ratio: 0.45,
+                wet_mix: 0.5,
+                dry_mix: 0.9,
+            }),
+        };
+        let bits = |frames: &[[f32; 2]]| -> Vec<u32> {
+            frames.iter().flatten().map(|v| v.to_bits()).collect()
+        };
+        let mut original = Mixer::new(48_000, 2, 1).unwrap();
+        let id = original.play(clip.clone(), 0, 1.0, true).unwrap();
+        original.set_voice_filters(id, settings).unwrap();
+        original.render(&mut [[0.0; 2]; 777]);
+        let saved = original.checkpoint(|_| Some("pcm-filters".into())).unwrap();
+        let voice = saved.voices[0].as_ref().unwrap();
+        assert!(voice.filters.is_some());
+        assert!(voice.filters.as_ref().unwrap().low_pass.is_some());
+        assert!(voice.filters.as_ref().unwrap().chorus.is_some());
+        assert!(voice.filters.as_ref().unwrap().echo.is_some());
+        assert_eq!(voice.filter_tail_frames, 0);
+        let serial = original.voice_checkpoint_key(id).unwrap();
+        let mut restored = saved.clone().prepare(|_| Some(clip.clone()), 4, 2).unwrap();
+        let restored_id = restored.restored_voice(serial).unwrap();
+        assert_eq!(restored.voice_filters(restored_id), Some(settings));
+        for block in 0..120 {
+            let mut a = vec![[0.0; 2]; [1, 7, 31, 0][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(bits(&a), bits(&b), "block {block}");
+            assert_eq!(
+                original.checkpoint(|_| Some("pcm-filters".into())).unwrap(),
+                restored.checkpoint(|_| Some("pcm-filters".into())).unwrap()
+            );
+        }
+        // An old wire without filters restores the exact bypass path.
+        let mut legacy = saved.clone();
+        legacy.voices[0].as_mut().unwrap().filters = None;
+        legacy.voices[0].as_mut().unwrap().filter_tail_frames = 0;
+        let mut legacy_restored = legacy.prepare(|_| Some(clip.clone()), 4, 2).unwrap();
+        assert_eq!(
+            legacy_restored.voice_filters(legacy_restored.restored_voice(serial).unwrap()),
+            Some(AudioFilterSettings::default())
+        );
+        let mut legacy_out = vec![[0.0; 2]; 128];
+        legacy_restored.render(&mut legacy_out);
+        assert!(legacy_out.iter().flatten().all(|value| value.is_finite()));
+        // A voice without authored filters emits no optional filter/tail fields.
+        let mut plain = Mixer::new(48_000, 1, 1).unwrap();
+        let plain_id = plain.play(clip.clone(), 0, 1.0, true).unwrap();
+        plain.render(&mut [[0.0; 2]; 10]);
+        let plain_saved = plain.checkpoint(|_| Some("pcm-filters".into())).unwrap();
+        let plain_voice = plain_saved.voices[0].as_ref().unwrap();
+        assert_eq!(plain_voice.filters, None);
+        assert_eq!(plain_voice.filter_tail_frames, 0);
+        let plain_serial = plain.voice_checkpoint_key(plain_id).unwrap();
+        let plain_restored = plain_saved.prepare(|_| Some(clip.clone()), 4, 2).unwrap();
+        assert_eq!(
+            plain_restored.voice_filters(plain_restored.restored_voice(plain_serial).unwrap()),
+            Some(AudioFilterSettings::default())
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers draining authored-filter checkpoints and corrupt filter/tail state rejection"
+    )]
+    fn authored_filter_checkpoint_preserves_draining_tail_and_rejects_tamper() {
+        let rate = 48_000;
+        let mut frames = vec![[0.0; 2]; 480];
+        frames[0] = [0.6, -0.4];
+        let clip = Clip::new(rate, frames).unwrap();
+        let settings = AudioFilterSettings {
+            low_pass: Some(LowPassFilterSettings {
+                cutoff_hz: 1_200.0,
+                resonance: 1.0,
+            }),
+            distortion: Some(DistortionFilterSettings {
+                distortion_level: 0.3,
+            }),
+            chorus: Some(ChorusFilterSettings {
+                delay_ms: 8.0,
+                rate_hz: 3.0,
+                depth: 0.4,
+                wet_mix: 0.6,
+                dry_mix: 0.8,
+                spread_degrees: 45.0,
+            }),
+            echo: Some(EchoFilterSettings {
+                delay_ms: 10.0,
+                decay_ratio: 0.5,
+                wet_mix: 1.0,
+                dry_mix: 1.0,
+            }),
+            high_pass: None,
+        };
+        let bits = |frames: &[[f32; 2]]| -> Vec<u32> {
+            frames.iter().flatten().map(|v| v.to_bits()).collect()
+        };
+        let mut original = Mixer::new(rate, 1, 1).unwrap();
+        let id = original.play(clip.clone(), 0, 1.0, false).unwrap();
+        original.set_voice_filters(id, settings).unwrap();
+        let mut prefix = vec![[0.0; 2]; 600];
+        original.render(&mut prefix);
+        let saved = original.checkpoint(|_| Some("pcm-filters".into())).unwrap();
+        let voice = saved.voices[0].as_ref().unwrap();
+        assert_eq!(voice.tail_frames as usize, settings.tail_frames(rate) - 120);
+        assert!(voice.filter_tail_frames > 0);
+        assert_eq!(voice.filter_tail_frames, voice.tail_frames);
+        assert!(voice.filters.as_ref().unwrap().echo.is_some());
+        let serial = original.voice_checkpoint_key(id).unwrap();
+        let mut restored = saved.clone().prepare(|_| Some(clip.clone()), 4, 2).unwrap();
+        let restored_id = restored.restored_voice(serial).unwrap();
+        for block in 0..80 {
+            let mut a = vec![[0.0; 2]; [257, 31, 7, 1][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(bits(&a), bits(&b), "block {block}");
+            assert_eq!(
+                original.checkpoint(|_| Some("pcm-filters".into())).unwrap(),
+                restored.checkpoint(|_| Some("pcm-filters".into())).unwrap()
+            );
+        }
+        assert_eq!(original.voice_time(id), None);
+        assert_eq!(restored.voice_time(restored_id), None);
+
+        let prepare = |value: &MixerCheckpoint| {
+            value
+                .clone()
+                .prepare(|_| Some(clip.clone()), 4, 2)
+                .map(|_| ())
+        };
+        assert!(prepare(&saved).is_ok());
+        let tamper = |mutate: &dyn Fn(&mut VoiceCheckpoint)| {
+            let mut bad = saved.clone();
+            mutate(bad.voices[0].as_mut().unwrap());
+            assert!(prepare(&bad).is_err(), "tamper was accepted");
+        };
+        tamper(&|v| v.filter_tail_frames = 0);
+        tamper(&|v| v.filter_tail_frames = v.tail_frames + 1);
+        let max_tail = itd_max_delay_samples(rate) as u32 + settings.tail_frames(rate) as u32;
+        tamper(&|v| v.tail_frames = max_tail + 1);
+        tamper(&|v| v.tail_frames = 0);
+        tamper(&|v| v.filters = None);
+        tamper(&|v| v.cursor = 0);
+        tamper(&|v| v.looping = true);
+        tamper(&|v| {
+            v.filters.as_mut().unwrap().echo.as_mut().unwrap().index = 1_000_000;
+        });
+        tamper(&|v| {
+            v.filters.as_mut().unwrap().chorus.as_mut().unwrap().index = 1_000_000;
+        });
+        tamper(&|v| {
+            v.filters.as_mut().unwrap().chorus.as_mut().unwrap().phase = 1.0_f64.to_bits();
+        });
+        tamper(&|v| {
+            v.filters.as_mut().unwrap().chorus.as_mut().unwrap().phase = f64::NAN.to_bits();
+        });
+        tamper(&|v| {
+            v.filters.as_mut().unwrap().echo.as_mut().unwrap().state = "AAAA".into();
+        });
+        tamper(&|v| {
+            v.filters.as_mut().unwrap().echo.as_mut().unwrap().delay_ms = f32::NAN.to_bits();
+        });
+        tamper(&|v| {
+            v.filters
+                .as_mut()
+                .unwrap()
+                .low_pass
+                .as_mut()
+                .unwrap()
+                .cutoff_hz = f32::NEG_INFINITY.to_bits();
+        });
+        tamper(&|v| {
+            v.filters.as_mut().unwrap().low_pass.as_mut().unwrap().state[0][0] =
+                f64::INFINITY.to_bits();
+        });
+        tamper(&|v| {
+            v.filters
+                .as_mut()
+                .unwrap()
+                .distortion
+                .as_mut()
+                .unwrap()
+                .distortion_level = 1.5_f32.to_bits();
+        });
+        {
+            let mut bad = saved.clone();
+            let echo = bad.voices[0]
+                .as_mut()
+                .unwrap()
+                .filters
+                .as_mut()
+                .unwrap()
+                .echo
+                .as_mut()
+                .unwrap();
+            let mut bytes = crate::reverb::base64_decode(&echo.state).unwrap();
+            bytes[0..4].copy_from_slice(&f32::NAN.to_le_bytes());
+            echo.state = crate::reverb::base64_encode(&bytes);
+            assert!(prepare(&bad).is_err(), "nonfinite echo state accepted");
+        }
+        {
+            let mut bad = saved.clone();
+            let echo = bad.voices[0]
+                .as_mut()
+                .unwrap()
+                .filters
+                .as_mut()
+                .unwrap()
+                .echo
+                .as_mut()
+                .unwrap();
+            let mut bytes = crate::reverb::base64_decode(&echo.state).unwrap();
+            bytes.pop();
+            echo.state = crate::reverb::base64_encode(&bytes);
+            assert!(prepare(&bad).is_err(), "short echo state accepted");
+        }
     }
 }

@@ -1619,6 +1619,17 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   checkpoint-поля с legacy-совместимостью, runtime spatial/Doppler/pause).
   MCP-каталог расширен до 80 схем; подробности и ограничения —
   [stride-parity-2026-12-16.md](stride-parity-2026-12-16.md).
+- Сверка 17 декабря 2026 года, Unity parity (частицы, аудиофильтры, области
+  навигации): `Particle3D.rotation/angular_velocity` + диапазоны эмиттера,
+  `ParticleModule3D::Noise`, `ParticleSubEmitter3D` по имени эмиттера с
+  depth/birth/death caps и вращаемыми билбордами native/editor;
+  `AudioLowPass/HighPass/Distortion/Echo/Chorus` компоненты
+  (`game.audio-*.v1`) с DSP-цепочкой distortion→lowpass→highpass→chorus→echo
+  до пространственной обработки, ограниченными хвостами и checkpoint-полями;
+  `NavAreaElement` (`game.nav-area.v1`, cost 0.1..100, AABB, до 32 областей)
+  и `area_filter` на NPC-назначениях, стоимость в grid/polygon маршрутах,
+  `find_path_filtered`, fingerprint v3 и replan. MCP-каталог расширен до
+  86 схем; подробности и ограничения — [unity-parity-2026-12-17.md](unity-parity-2026-12-17.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

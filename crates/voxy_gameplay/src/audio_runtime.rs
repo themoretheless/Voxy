@@ -83,6 +83,21 @@
 //! apply loop succeeds: preflight failures leave state untouched, while
 //! post-preflight mixer errors may leave earlier apply steps applied without
 //! advancing the baseline.
+//! Per-source authored filter chains from `AudioSourceSnapshot::filters`
+//! (Unity-style low-pass, high-pass, distortion, echo and chorus) are applied
+//! to the same mixer voice through `Mixer::set_voice_filters`. The fixed order
+//! is distortion → low-pass → high-pass → chorus → echo on the resampled source
+//! sample, **before** the spatial propagation chain (air-absorption/occlusion
+//! low-pass, ITD, head shadow, pinna low-pass/notch) and before gain/bus/reverb
+//! routing, so spatial and non-spatial voices share the same source timbre.
+//! Snapshot preflight rejects any invalid filter chain (or rate-dependent
+//! delay-line bound) before changing state; an identical chain is a no-op that
+//! preserves delay-line history, while parameter changes retune the existing
+//! voice without restarting it. Pausing the source freezes filter state;
+//! seeking and range relocation reset it. Non-looping one-shots drain their
+//! bounded echo/chorus tail before releasing capacity (looping voices carry
+//! history across the loop point); the mixer checkpoint carries the optional
+//! filter params/state and legacy wires restore the exact bypass.
 use crate::GameplayError;
 use crate::audio_scene::AudioRange;
 use crate::{
@@ -467,6 +482,9 @@ impl SceneAudioRuntime {
             if source.range.is_some_and(|range| !range.valid()) {
                 return Err("invalid scene audio range".into());
             }
+            if !source.filters.valid_for_rate(self.rate) {
+                return Err("invalid scene audio filters".into());
+            }
             let (gains, lowpass, cone_gain, itd, head_shadow, pinna) =
                 spatial_route(SpatialRouteInput {
                     listener: snapshot.listener,
@@ -647,6 +665,15 @@ impl SceneAudioRuntime {
                                 Err(AudioError::InvalidVoice) => entry.voice = None,
                                 Err(e) => return Err(e.into()),
                                 Ok(()) => entry.range = desired_range,
+                            }
+                        }
+                        if entry.voice.is_some()
+                            && self.mixer.voice_filters(voice) != Some(source.filters)
+                        {
+                            match self.mixer.set_voice_filters(voice, source.filters) {
+                                Err(AudioError::InvalidVoice) => entry.voice = None,
+                                Err(e) => return Err(e.into()),
+                                Ok(()) => {}
                             }
                         }
                     }
@@ -861,6 +888,16 @@ impl SceneAudioRuntime {
         self.sources
             .get(&owner)
             .map(|entry| entry.descriptor.reverb_send)
+    }
+
+    /// Applied authored source filter chain of one active source: distortion →
+    /// low-pass → high-pass → chorus → echo, with the default empty chain
+    /// reported when no filter component is authored. `None` when the owner or
+    /// its mixer voice is absent.
+    #[must_use]
+    pub fn source_filters(&self, owner: NodeId) -> Option<voxy_audio::AudioFilterSettings> {
+        let voice = self.sources.get(&owner)?.voice?;
+        self.mixer.voice_filters(voice)
     }
 
     /// Derived signed Woodworth ITD seconds for one active source, or `None`
@@ -5937,6 +5974,158 @@ mod tests {
         runtime.render(&mut out);
         let time = runtime.source_time(owner).unwrap();
         assert!(time >= 2.0 * rate_seconds && time < 5.0 * rate_seconds);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers spatial and non-spatial filter application, resync, validation and pause/resume"
+    )]
+    fn authored_filters_apply_to_spatial_and_non_spatial_and_resync_without_restart() {
+        use crate::audio_scene::{AudioEchoFilter, AudioLowPassFilter};
+        let mut scene = SceneGraph::new(3);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let spatial = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(0.0, 0.0, -2.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let flat = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(0.0, 0.0, -4.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let mut spatial_source = doppler_source(true);
+        spatial_source.gain = 1.0;
+        let mut flat_source = doppler_source(false);
+        flat_source.gain = 1.0;
+        scene.insert_component(spatial, spatial_source).unwrap();
+        scene.insert_component(flat, flat_source).unwrap();
+        let low = AudioLowPassFilter {
+            cutoff_hz: 800.0,
+            resonance: 1.0,
+        };
+        scene.insert_component(spatial, low).unwrap();
+        scene.insert_component(flat, low).unwrap();
+        let clip = spatial_sine_clip(300.0, 4_800);
+        let mut runtime = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 2).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        let expected = voxy_audio::AudioFilterSettings {
+            low_pass: Some(low.settings()),
+            ..voxy_audio::AudioFilterSettings::default()
+        };
+        assert_eq!(runtime.source_filters(spatial), Some(expected));
+        assert_eq!(runtime.source_filters(flat), Some(expected));
+        let mut before = vec![[0.0; 2]; 200];
+        runtime.render(&mut before);
+        assert!(before.iter().flatten().all(|value| value.is_finite()));
+        assert!(before.iter().flatten().any(|value| *value != 0.0));
+        let spatial_time = runtime.source_time(spatial).unwrap();
+        let flat_time = runtime.source_time(flat).unwrap();
+        assert!(spatial_time > 0.0 && flat_time > 0.0);
+
+        // Scene resync parameter change: retune the spatial source's cutoff;
+        // neither voice restarts and the non-spatial source keeps its filter.
+        let retuned = AudioLowPassFilter {
+            cutoff_hz: 1_500.0,
+            resonance: 2.0,
+        };
+        *scene
+            .component_mut::<AudioLowPassFilter>(spatial)
+            .unwrap()
+            .unwrap() = retuned;
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(
+            runtime.source_filters(spatial).unwrap().low_pass,
+            Some(retuned.settings())
+        );
+        assert_eq!(
+            runtime.source_filters(flat).unwrap().low_pass,
+            Some(low.settings())
+        );
+        let mut after_resync = vec![[0.0; 2]; 30];
+        runtime.render(&mut after_resync);
+        assert!(runtime.source_time(spatial).unwrap() > spatial_time);
+        assert!(runtime.source_time(flat).unwrap() > flat_time);
+        // Re-synchronizing an identical snapshot is a no-op for the filter chain.
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(
+            runtime.source_filters(spatial).unwrap().low_pass,
+            Some(retuned.settings())
+        );
+
+        // Adding an echo component on the non-spatial owner applies in place.
+        let echo = AudioEchoFilter {
+            delay_ms: 20.0,
+            decay_ratio: 0.4,
+            wet_mix: 0.6,
+            dry_mix: 0.9,
+        };
+        scene.insert_component(flat, echo).unwrap();
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(
+            runtime.source_filters(flat).unwrap().echo,
+            Some(echo.settings())
+        );
+        assert!(runtime.source_filters(flat).unwrap().low_pass.is_some());
+        assert!(runtime.source_filters(spatial).unwrap().echo.is_none());
+
+        // An invalid filter chain is rejected by snapshot preflight without
+        // changing the live voice or its applied filters.
+        let mut bad = snapshot.clone();
+        bad.sources
+            .iter_mut()
+            .find(|source| source.owner == spatial)
+            .unwrap()
+            .filters
+            .low_pass = Some(voxy_audio::LowPassFilterSettings {
+            cutoff_hz: 0.0,
+            resonance: 1.0,
+        });
+        let time = runtime.source_time(spatial).unwrap();
+        let error = runtime.synchronize(&bad, |_| Ok(clip.clone())).unwrap_err();
+        assert!(error.to_string().contains("audio filters"), "{error}");
+        assert_eq!(runtime.source_time(spatial), Some(time));
+        assert_eq!(
+            runtime.source_filters(spatial).unwrap().low_pass,
+            Some(retuned.settings())
+        );
+
+        // Pause freezes filter state and the cursor; resume continues.
+        runtime.set_source_paused(flat, true).unwrap();
+        let paused_time = runtime.source_time(flat).unwrap();
+        let mut while_paused = vec![[0.0; 2]; 100];
+        runtime.render(&mut while_paused);
+        assert!(while_paused.iter().flatten().all(|value| value.is_finite()));
+        assert_eq!(runtime.source_time(flat), Some(paused_time));
+        runtime.set_source_paused(flat, false).unwrap();
+        let mut resumed = vec![[0.0; 2]; 100];
+        runtime.render(&mut resumed);
+        assert!(resumed.iter().flatten().all(|value| value.is_finite()));
+        assert!(runtime.source_time(flat).unwrap() > paused_time);
     }
 }
 

@@ -129,15 +129,52 @@ pub fn upload_ui_rects(
     if rects.is_empty() {
         return Ok(None);
     }
-    let mut batch = SpriteBatch::new(rects.len());
-    for &(clip, color) in rects {
-        let sprite = Sprite::from_logical_rect(
-            Vec2::new(clip[0], clip[1]),
-            Vec2::new(clip[2], clip[3]),
-            viewport,
+    let quads: Vec<UiQuad> = rects
+        .iter()
+        .map(|&(rect, color)| UiQuad {
+            rect,
             color,
+            rotation: 0.0,
+        })
+        .collect();
+    upload_ui_quads(renderer, device, viewport, &quads)
+}
+
+/// One untextured logical-pixel quad in painter order.
+///
+/// `rect` is `[x, y, width, height]` in the same top-left logical pixels as
+/// [`Sprite::from_logical_rect`]. `rotation` is in radians around the quad
+/// centre; zero keeps the legacy axis-aligned geometry bit-for-bit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct UiQuad {
+    pub rect: [f32; 4],
+    pub color: [f32; 4],
+    pub rotation: f32,
+}
+
+/// Upload a painter-ordered batch of logical-pixel quads with optional
+/// per-quad rotation (used by rotated particle billboards).
+/// # Errors
+/// Rejects invalid rectangles, colors, rotations, dimensions or uploads.
+pub fn upload_ui_quads(
+    renderer: &SceneRenderer,
+    device: &wgpu::Device,
+    viewport: Vec2,
+    quads: &[UiQuad],
+) -> Result<Option<SceneGeometry>, String> {
+    if quads.is_empty() {
+        return Ok(None);
+    }
+    let mut batch = SpriteBatch::new(quads.len());
+    for quad in quads {
+        let mut sprite = Sprite::from_logical_rect(
+            Vec2::new(quad.rect[0], quad.rect[1]),
+            Vec2::new(quad.rect[2], quad.rect[3]),
+            viewport,
+            quad.color,
         )
         .map_err(|e| e.to_string())?;
+        sprite.rotation = quad.rotation;
         batch.push(sprite).map_err(|e| e.to_string())?;
     }
     let mesh = batch.mesh().map_err(|e| e.to_string())?;

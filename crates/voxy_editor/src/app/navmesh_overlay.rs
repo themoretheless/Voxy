@@ -624,7 +624,7 @@ fn selected_route(
         .component::<NpcNavMeshDestination>(owner)
         .ok()
         .flatten()
-        .copied();
+        .cloned();
     let route = graph.component::<NpcRoute>(owner).ok().flatten();
     let grid = graph
         .component::<NpcDestination>(owner)
@@ -659,7 +659,12 @@ fn selected_route(
             return Some(unavailable_route());
         }
         return Some(
-            match mesh.find_path(start, destination.goal, SceneNavMesh::MAX_EXPANDED) {
+            match mesh.find_path_filtered(
+                start,
+                destination.goal,
+                SceneNavMesh::MAX_EXPANDED,
+                destination.area_filter.as_deref(),
+            ) {
                 Ok(path) => NavMeshRoutePreview {
                     status: NavMeshRouteStatus::Planned,
                     waypoints: path.points,
@@ -1511,6 +1516,7 @@ mod tests {
                 owner,
                 NpcNavMeshDestination {
                     goal: [3.5, 0.1, 0.5],
+                    area_filter: None,
                 },
             )
             .unwrap();
@@ -1580,6 +1586,7 @@ mod tests {
                     min_clearance: 0.4,
                     goal: [1.0, 0.5],
                     group: None,
+                    area_filter: None,
                 },
             )
             .unwrap();
@@ -1647,6 +1654,7 @@ mod tests {
                 bad_target,
                 NpcNavMeshDestination {
                     goal: [f32::NAN, 0.0, 0.0],
+                    area_filter: None,
                 },
             )
             .unwrap();
@@ -1752,6 +1760,7 @@ mod tests {
                 b,
                 NpcNavMeshDestination {
                     goal: [3.5, 0.1, 0.5],
+                    area_filter: None,
                 },
             )
             .unwrap();
@@ -1803,6 +1812,7 @@ mod tests {
             min_clearance: 0.4,
             goal,
             group: None,
+            area_filter: None,
         }
     }
 
@@ -2590,6 +2600,7 @@ mod tests {
                 owner,
                 NpcNavMeshDestination {
                     goal: [0.5, 0.1, 0.5],
+                    area_filter: None,
                 },
             )
             .unwrap();
@@ -2700,6 +2711,7 @@ mod tests {
                 polygon_owner,
                 NpcNavMeshDestination {
                     goal: [3.5, 0.1, 0.5],
+                    area_filter: None,
                 },
             )
             .unwrap();

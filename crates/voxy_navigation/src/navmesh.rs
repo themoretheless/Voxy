@@ -411,16 +411,71 @@ impl NavMesh {
         goal: [f32; 3],
         max_expanded: usize,
     ) -> Result<NavPath, NavigationError> {
+        self.search(start, goal, max_expanded, &[], None, true)
+    }
+
+    /// Finds a path with per-polygon traversal cost multipliers and an
+    /// optional allow-list mask.
+    ///
+    /// `polygon_costs` must have one finite positive multiplier per polygon;
+    /// `allowed`, when present, must have one boolean per polygon and `false`
+    /// excludes that polygon from endpoints and traversal. Traversing a shared
+    /// portal or an off-mesh link is multiplied by the destination polygon's
+    /// cost multiplier. When every cost is `1.0` and no polygon is excluded the
+    /// query is exactly [`Self::find_path`]. Costed queries order expansion by
+    /// cost (Dijkstra) because the portal-centroid heuristic is not admissible
+    /// for arbitrary multipliers.
+    /// # Errors
+    /// Rejects malformed cost/mask slices, nonfinite/outside/excluded endpoints,
+    /// budget exhaustion and unreachable goals.
+    pub fn find_path_with_costs(
+        &self,
+        start: [f32; 3],
+        goal: [f32; 3],
+        max_expanded: usize,
+        polygon_costs: &[f32],
+        allowed: Option<&[bool]>,
+    ) -> Result<NavPath, NavigationError> {
+        let count = self.polygons.len();
+        if polygon_costs.len() != count
+            || polygon_costs
+                .iter()
+                .any(|cost| !cost.is_finite() || *cost <= 0.0)
+            || allowed.is_some_and(|mask| mask.len() != count)
+        {
+            return Err(NavigationError::InvalidCell);
+        }
+        let legacy_costs = polygon_costs.iter().all(|cost| *cost == 1.0);
+        let legacy_allowed = allowed.is_none_or(|mask| mask.iter().all(|allowed| *allowed));
+        if legacy_costs && legacy_allowed {
+            return self.search(start, goal, max_expanded, &[], None, true);
+        }
+        self.search(start, goal, max_expanded, polygon_costs, allowed, false)
+    }
+
+    fn search(
+        &self,
+        start: [f32; 3],
+        goal: [f32; 3],
+        max_expanded: usize,
+        polygon_costs: &[f32],
+        allowed: Option<&[bool]>,
+        heuristic: bool,
+    ) -> Result<NavPath, NavigationError> {
         if !start.iter().all(|value| value.is_finite())
             || !goal.iter().all(|value| value.is_finite())
         {
             return Err(NavigationError::InvalidCell);
         }
+        let is_allowed = |index: usize| allowed.is_none_or(|mask| mask[index]);
+        let cost_of = |index: usize| polygon_costs.get(index).copied().unwrap_or(1.0);
         let start_polygon = self
             .polygon_at(start)
+            .filter(|index| is_allowed(*index))
             .ok_or(NavigationError::BlockedEndpoint)?;
         let goal_polygon = self
             .polygon_at(goal)
+            .filter(|index| is_allowed(*index))
             .ok_or(NavigationError::BlockedEndpoint)?;
         if start_polygon == goal_polygon {
             return Ok(NavPath {
@@ -435,7 +490,11 @@ impl NavMesh {
         dist[start_polygon] = 0.0;
         parents[start_polygon] = start_polygon;
         queue.push(QueueEntry {
-            estimated: distance(start, self.polygons[goal_polygon].centroid),
+            estimated: if heuristic {
+                distance(start, self.polygons[goal_polygon].centroid)
+            } else {
+                0.0
+            },
             cost: 0.0,
             index: start_polygon,
         });
@@ -456,13 +515,20 @@ impl NavMesh {
             }
             expanded += 1;
             for portal in &self.adjacency[entry.index] {
-                let next = entry.cost + portal.cost;
+                if !is_allowed(portal.to) {
+                    continue;
+                }
+                let next = entry.cost + portal.cost * cost_of(portal.to);
                 if next + EPSILON < dist[portal.to] {
                     dist[portal.to] = next;
                     parents[portal.to] = entry.index;
                     portals[portal.to] = Some(portal.midpoint);
                     queue.push(QueueEntry {
-                        estimated: next + distance(portal.midpoint, goal),
+                        estimated: if heuristic {
+                            next + distance(portal.midpoint, goal)
+                        } else {
+                            next
+                        },
                         cost: next,
                         index: portal.to,
                     });
@@ -881,6 +947,81 @@ mod tests {
         assert_eq!(
             bounds.clip_polygon(&vertices),
             Err(NavigationError::Capacity)
+        );
+    }
+
+    fn two_row_mesh() -> NavMesh {
+        NavMesh::new(
+            vec![
+                quad([0.0, 0.0, 0.0], [1.0, 0.0, 1.0]),
+                quad([1.0, 0.0, 0.0], [2.0, 0.0, 1.0]),
+                quad([2.0, 0.0, 0.0], [3.0, 0.0, 1.0]),
+                quad([0.0, 0.0, 1.0], [1.0, 0.0, 2.0]),
+                quad([1.0, 0.0, 1.0], [2.0, 0.0, 2.0]),
+                quad([2.0, 0.0, 1.0], [3.0, 0.0, 2.0]),
+            ],
+            8,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn cost_weighted_search_prefers_cheaper_detour_and_honors_allowlist() {
+        let mesh = two_row_mesh();
+        let start = [0.5, 0.0, 0.5];
+        let goal = [2.5, 0.0, 0.5];
+        let plain = mesh.find_path(start, goal, 64).unwrap();
+        assert_eq!(plain.polygons, vec![0, 1, 2]);
+
+        let all_ones = [1.0_f32; 6];
+        assert_eq!(
+            mesh.find_path_with_costs(start, goal, 64, &all_ones, None)
+                .unwrap(),
+            plain
+        );
+
+        let mut costs = all_ones;
+        costs[1] = 50.0;
+        let detour = mesh
+            .find_path_with_costs(start, goal, 64, &costs, None)
+            .unwrap();
+        assert_eq!(detour.polygons, vec![0, 3, 4, 5, 2]);
+        assert_eq!(detour.points.len(), 6);
+
+        let allowed = [true, true, true, true, false, true];
+        let forced_through_b = mesh
+            .find_path_with_costs(start, goal, 64, &all_ones, Some(&allowed))
+            .unwrap();
+        assert_eq!(forced_through_b.polygons, vec![0, 1, 2]);
+
+        let blocked_middle = [true, false, true, true, false, true];
+        assert_eq!(
+            mesh.find_path_with_costs(start, goal, 64, &all_ones, Some(&blocked_middle)),
+            Err(NavigationError::Unreachable)
+        );
+        let blocked_start = [false, true, true, true, true, true];
+        assert_eq!(
+            mesh.find_path_with_costs(start, goal, 64, &all_ones, Some(&blocked_start)),
+            Err(NavigationError::BlockedEndpoint)
+        );
+        let blocked_goal = [true, true, false, true, true, true];
+        assert_eq!(
+            mesh.find_path_with_costs(start, goal, 64, &all_ones, Some(&blocked_goal)),
+            Err(NavigationError::BlockedEndpoint)
+        );
+        assert_eq!(
+            mesh.find_path_with_costs(start, goal, 64, &[1.0; 5], None),
+            Err(NavigationError::InvalidCell)
+        );
+        let mut invalid_costs = all_ones;
+        invalid_costs[2] = 0.0;
+        assert_eq!(
+            mesh.find_path_with_costs(start, goal, 64, &invalid_costs, None),
+            Err(NavigationError::InvalidCell)
+        );
+        assert_eq!(
+            mesh.find_path_with_costs(start, goal, 64, &all_ones, Some(&[true; 5])),
+            Err(NavigationError::InvalidCell)
         );
     }
 }

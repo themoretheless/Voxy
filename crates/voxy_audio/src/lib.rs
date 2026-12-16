@@ -1,11 +1,27 @@
 //! Owner-thread PCM mixer with per-voice low-pass, signed fractional Woodworth
 //! ITD delay lines, azimuth-driven far-ear head-shadow filtering, a bounded
 //! front/back + elevation pinna low-pass, reverb send and post-mix stereo
-//! reverb. Device I/O and decoding belong to separate adapters.
+//! reverb. Voices may also opt into a bounded authored filter chain (distortion
+//! → low-pass → high-pass → chorus → echo) processed before the spatial
+//! propagation chain. Device I/O and decoding belong to separate adapters.
 mod checkpoint;
 mod pcm_archive;
 pub use checkpoint::{
-    GainCheckpoint, LowPassCheckpoint, MixerCheckpoint, ReverbCheckpoint, VoiceCheckpoint,
+    ChorusFilterCheckpoint, DistortionFilterCheckpoint, EchoFilterCheckpoint,
+    FilterBiquadCheckpoint, GainCheckpoint, LowPassCheckpoint, MixerCheckpoint, ReverbCheckpoint,
+    VoiceCheckpoint, VoiceFilterCheckpoint,
+};
+mod filters;
+use filters::FilterChain;
+pub use filters::{
+    AUDIO_CHORUS_DELAY_MAX_MS, AUDIO_CHORUS_DELAY_MIN_MS, AUDIO_CHORUS_DEPTH_MAX,
+    AUDIO_CHORUS_RATE_MAX_HZ, AUDIO_CHORUS_SPREAD_MAX_DEGREES, AUDIO_DISTORTION_LEVEL_MAX,
+    AUDIO_ECHO_DECAY_RATIO_MAX, AUDIO_ECHO_DELAY_MAX_MS, AUDIO_ECHO_DELAY_MIN_MS,
+    AUDIO_ECHO_MAX_TAIL_SECONDS, AUDIO_ECHO_TAIL_FLOOR, AUDIO_FILTER_CUTOFF_MAX_HZ,
+    AUDIO_FILTER_CUTOFF_MIN_HZ, AUDIO_FILTER_MAX_DELAY_SAMPLES, AUDIO_FILTER_MAX_TAIL_FRAMES,
+    AUDIO_FILTER_RESONANCE_MAX, AUDIO_FILTER_RESONANCE_MIN, AUDIO_FILTER_STATE_LIMIT,
+    AudioFilterSettings, ChorusFilterSettings, DistortionFilterSettings, EchoFilterSettings,
+    HighPassFilterSettings, LowPassFilterSettings,
 };
 mod reverb;
 use reverb::Reverb;
@@ -397,6 +413,15 @@ struct Voice {
     /// when the voice releases (looping voices keep it).
     tail_remaining: usize,
     lowpass: Option<LowPass>,
+    /// Optional authored filter chain (distortion → low-pass → high-pass →
+    /// chorus → echo), present only while at least one authored filter is
+    /// configured. `None` is the exact legacy sample path.
+    filters: Option<FilterChain>,
+    /// Remaining zero-input drain frames during which the authored filter
+    /// chain (and the spatial low-pass) still emits its echo/chorus tail.
+    /// Counted inside `tail_remaining` and bounded by
+    /// [`AUDIO_FILTER_MAX_TAIL_FRAMES`].
+    filter_tail_remaining: usize,
 }
 impl Voice {
     /// Effective absolute frame bounds `[start, end)` for this voice. Unrestricted
@@ -439,27 +464,43 @@ fn sync_head_shadow(voice: &mut Voice, rate: u32) {
     }
 }
 
-/// Advances one voice by one output frame and returns its ITD/head-shadow
-/// spatialized stereo sample plus whether the voice releases capacity after
-/// this frame. Active voices read/resample the clip, run the optional low-pass,
-/// then per-ear fractional ITD, then the optional far-ear head-shadow one-pole,
-/// then the optional pinna cue on both ears; the head-shadow near ear stays
-/// untouched. Non-looping voices with active ITD stay alive to drain pending
-/// lagging-ear history with zero input (the head-shadow and pinna filters
-/// process that delayed tail too), while zero-ITD voices release exactly at the
-/// clip end (legacy path). Draining always implies `looping == false`;
-/// `set_looping(true)` cancels the tail and restarts at cursor 0. The drain
-/// length comes from ITD alone (`ceil(d)`): when it ends the voice releases and
-/// any residual far-ear head-shadow or pinna IIR state is discarded rather than
-/// drained further.
+/// Advances one voice by one output frame and returns its spatialized stereo
+/// sample plus whether the voice releases capacity after this frame. Active
+/// voices read/resample the clip, run the optional authored filter chain
+/// (distortion → low-pass → high-pass → chorus → echo), then the optional
+/// spatial low-pass, then per-ear fractional ITD, then the optional far-ear
+/// head-shadow one-pole, then the optional pinna low-pass/notch on both ears;
+/// the head-shadow near ear stays untouched. Non-looping voices with active ITD
+/// or an echo/chorus wet tail stay alive to drain with zero input: the authored
+/// filter chain and spatial low-pass run while `filter_tail_remaining > 0`, then
+/// ITD/head-shadow/pinna (and any ITD flush frames) continue. Without authored
+/// filters or echo/chorus tail the drain length is ITD-only (`ceil(d)`), the
+/// legacy path. Draining always implies `looping == false`; `set_looping(true)`
+/// cancels the tail and restarts at cursor 0. When the drain ends the voice
+/// releases and any residual IIR state is discarded rather than drained further.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one frame through the authored filter chain, spatial chain and filter/ITD drain"
+)]
 fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
     if voice.tail_remaining > 0 {
-        // Drain a one-shot voice's lagging-ear tail with zero input. The
-        // low-pass is not advanced: only already-scheduled delayed output is
-        // emitted; the leading ear emits zeros.
+        // Drain a one-shot voice's tail with zero input. While the authored
+        // filter chain still has an echo/chorus tail to emit, feed the zeros
+        // through the chain and the spatial low-pass; once that tail is done
+        // only already-scheduled ITD/head-shadow/pinna output remains.
+        let mut input = [0.0, 0.0];
+        if voice.filter_tail_remaining > 0 {
+            if let Some(filters) = voice.filters.as_mut() {
+                input = filters.process(input, rate);
+            }
+            if let Some(lowpass) = voice.lowpass.as_mut() {
+                input = [lowpass.process(0, input[0]), lowpass.process(1, input[1])];
+            }
+            voice.filter_tail_remaining -= 1;
+        }
         let delayed = match voice.itd_delay.as_mut() {
-            Some(delay) => delay.process([0.0, 0.0]),
-            None => [0.0, 0.0],
+            Some(delay) => delay.process(input),
+            None => input,
         };
         let shadowed = match voice.head_shadow_filter.as_mut() {
             Some(filter) => filter.process(delayed),
@@ -489,10 +530,20 @@ fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
         current[0] + (next[0] - current[0]) * voice.fraction,
         current[1] + (next[1] - current[1]) * voice.fraction,
     ];
+    // Authored filters run on the resampled source sample before the spatial
+    // propagation chain; `None` is an exact copy so legacy voices stay
+    // bit-identical.
+    let filtered = match voice.filters.as_mut() {
+        Some(filters) => filters.process(sample, rate),
+        None => sample,
+    };
     // Bypass is an exact copy so unfiltered voices keep bit-identical output.
     let filtered = match voice.lowpass.as_mut() {
-        Some(lowpass) => [lowpass.process(0, sample[0]), lowpass.process(1, sample[1])],
-        None => sample,
+        Some(lowpass) => [
+            lowpass.process(0, filtered[0]),
+            lowpass.process(1, filtered[1]),
+        ],
+        None => filtered,
     };
     let delayed = match voice.itd_delay.as_mut() {
         Some(delay) => delay.process(filtered),
@@ -524,18 +575,24 @@ fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
                 voice.cursor = play_start;
             } else {
                 // Keep the voice alive just long enough to emit the lagging
-                // ear's delayed tail: ceil(fractional delay) frames, bounded by
-                // the ring's max delay; exact integer/zero delays need no extra
-                // interpolation tap.
-                let tail = if voice.itd_delay.is_some() {
+                // ear's delayed tail (ceil(fractional delay), bounded by the
+                // ring's max delay) plus the authored echo/chorus tail. The
+                // legacy zero-filter path keeps exactly the ITD-only count.
+                let itd_tail = if voice.itd_delay.is_some() {
                     itd_tail_samples(voice.itd, rate)
                 } else {
                     0
                 };
+                let filter_tail = voice
+                    .filters
+                    .as_ref()
+                    .map_or(0, |filters| filters.settings.tail_frames(rate));
+                let tail = filter_tail.saturating_add(itd_tail);
                 if tail > 0 {
                     voice.cursor = play_end;
                     voice.fraction = 0.0;
                     voice.tail_remaining = tail;
+                    voice.filter_tail_remaining = filter_tail;
                 } else {
                     release = true;
                 }
@@ -546,12 +603,16 @@ fn next_voice_sample(voice: &mut Voice, rate: u32) -> ([f32; 2], bool) {
     (spatialized, release)
 }
 
-/// Discards per-voice low-pass, ITD delay, head-shadow, pinna and notch history
-/// and cancels any pending ITD drain tail. Used by seeks and by range updates
-/// that relocate the cursor (playback discontinuities).
+/// Discards per-voice low-pass, ITD delay, head-shadow, pinna and notch history,
+/// resets the authored filter chain (delay lines cleared, chorus phase zero) and
+/// cancels any pending drain tail. Used by seeks and by range updates that
+/// relocate the cursor (playback discontinuities).
 fn reset_voice_filters(voice: &mut Voice) {
     if let Some(lowpass) = voice.lowpass.as_mut() {
         lowpass.reset();
+    }
+    if let Some(filters) = voice.filters.as_mut() {
+        filters.reset();
     }
     if let Some(delay) = voice.itd_delay.as_mut() {
         delay.reset();
@@ -566,6 +627,7 @@ fn reset_voice_filters(voice: &mut Voice) {
         notch.reset();
     }
     voice.tail_remaining = 0;
+    voice.filter_tail_remaining = 0;
 }
 
 /// Fixed voice capacity and fixed bus count. Render performs no allocations.
@@ -683,6 +745,8 @@ impl Mixer {
             pinna_notch: None,
             tail_remaining: 0,
             lowpass: None,
+            filters: None,
+            filter_tail_remaining: 0,
         });
         Ok(id)
     }
@@ -699,9 +763,10 @@ impl Mixer {
     }
     /// Moves a voice cursor to an absolute clip position in seconds. A seek is a
     /// discontinuity: low-pass, ITD delay, far-ear head-shadow, pinna and notch
-    /// filter memory are reset, any pending ITD drain tail is cancelled, and the
-    /// cursor jumps to the new frame while strength/side/cutoff/range settings
-    /// are preserved.
+    /// filter memory plus the authored filter chain (delay lines cleared, chorus
+    /// phase zero) are reset, any pending drain tail is cancelled, and the
+    /// cursor jumps to the new frame while strength/side/cutoff/range/filter
+    /// settings are preserved.
     ///
     /// Seeks are always relative to the absolute clip start, never the range
     /// start. For a voice with a playable sub-range `[start, end)`, a target
@@ -781,11 +846,12 @@ impl Mixer {
     /// recording whether the range is explicit. When the frame bounds change:
     /// - a cursor already inside the new range keeps its cursor, fraction and
     ///   filter/delay history;
-    /// - a one-shot ITD drain whose end still equals the new range end keeps the
-    ///   pending drain;
+    /// - a one-shot filter/ITD drain whose end still equals the new range end
+    ///   keeps the pending drain;
     /// - otherwise the cursor relocates to the new range start, the fraction is
-    ///   cleared, any pending ITD drain tail is cancelled and low-pass/ITD/head-
-    ///   shadow/pinna/notch histories are reset as a playback discontinuity.
+    ///   cleared, any pending drain tail is cancelled and low-pass/ITD/head-
+    ///   shadow/pinna/notch plus authored filter histories are reset as a
+    ///   playback discontinuity.
     ///
     /// Malformed, reversed or out-of-clip ranges leave the voice unchanged.
     /// # Errors
@@ -885,6 +951,7 @@ impl Mixer {
             voice.cursor = voice.range.map_or(0, |range| range.start);
             voice.fraction = 0.0;
             voice.tail_remaining = 0;
+            voice.filter_tail_remaining = 0;
         }
         voice.looping = looping;
         Ok(())
@@ -944,13 +1011,17 @@ impl Mixer {
     /// `ceil(d)` zero-input drain frames (bounded by `round(0.001 * rate)`; `0`
     /// ITD keeps the legacy immediate release) so the lagging ear's scheduled
     /// history, including a fractional second tap, is emitted before capacity is
-    /// released. Calling with `0.0` while a one-shot is in that drain tail
-    /// cancels the remaining silent drain and releases the voice immediately,
-    /// since no delayed history remains to emit. Enabling looping during drain
+    /// released. The same drain carries any authored echo/chorus tail (see
+    /// [`Self::set_voice_filters`]); with filters active these ITD flush frames
+    /// follow the filter tail. Calling with `0.0` while a one-shot is in that
+    /// drain tail cancels the remaining ITD-only silent drain and releases the
+    /// voice immediately, since no delayed history remains to emit; if an
+    /// authored filter tail is still pending only the ITD flush is dropped and
+    /// the echo/chorus tail continues. Enabling looping during drain
     /// instead restarts at cursor 0 and retains history. Retuning during drain
-    /// to another nonzero ITD keeps `max(remaining, ceil(new d))` drain frames so
-    /// the ring history can serve the new delay; the drain count is ITD-only,
-    /// and any residual far-ear head-shadow IIR state is truncated at release.
+    /// to another nonzero ITD keeps `max(remaining, filter_tail + ceil(new d))`
+    /// drain frames so the ring history can serve the new delay; any residual
+    /// far-ear head-shadow IIR state is truncated at release.
     /// Head-shadow far-ear state follows the ITD sign (side flip resets filter
     /// memory; zero ITD drops the filter).
     /// # Errors
@@ -968,21 +1039,30 @@ impl Mixer {
             .ok_or(AudioError::InvalidVoice)?;
         let voice = slot.as_mut().ok_or(AudioError::InvalidVoice)?;
         if seconds == 0.0 {
-            if voice.tail_remaining > 0 {
-                // No delayed history remains to emit: cancel silent drain frames
-                // and release capacity immediately.
+            if voice.tail_remaining > 0 && voice.filter_tail_remaining == 0 {
+                // No delayed or authored-filter history remains to emit: cancel
+                // silent drain frames and release capacity immediately.
                 *slot = None;
                 return Ok(());
             }
             voice.itd = 0.0;
             voice.itd_delay = None;
+            if voice.tail_remaining > 0 {
+                // Only the echo/chorus filter tail remains; ITD's flush frames
+                // are no longer needed.
+                voice.tail_remaining = voice.filter_tail_remaining;
+            }
         } else {
             match voice.itd_delay.as_mut() {
                 Some(delay) => delay.retune(rate, seconds),
                 None => voice.itd_delay = Some(ItdDelay::new(rate, seconds)),
             }
             if voice.tail_remaining > 0 {
-                voice.tail_remaining = voice.tail_remaining.max(itd_tail_samples(seconds, rate));
+                voice.tail_remaining = voice.tail_remaining.max(
+                    voice
+                        .filter_tail_remaining
+                        .saturating_add(itd_tail_samples(seconds, rate)),
+                );
             }
             voice.itd = seconds;
         }
@@ -1306,6 +1386,91 @@ impl Mixer {
             .and_then(|v| v.lowpass.as_ref().map(|lowpass| lowpass.cutoff_hz))
     }
 
+    /// Replaces one voice's authored Unity-style filter chain: distortion →
+    /// low-pass → high-pass → chorus → echo.
+    ///
+    /// The chain is evaluated on the resampled source sample **before** the
+    /// existing spatial propagation chain (air-absorption/occlusion low-pass,
+    /// signed ITD, far-ear head shadow, pinna low-pass, pinna notch) and before
+    /// gain/bus/channel and dry/wet routing. [`AudioFilterSettings::default`]
+    /// removes all authored filters and restores the bit-identical legacy
+    /// bypass. Calling with the current settings is a no-op. Parameter changes
+    /// preserve state for retuned biquads, echo feedback and chorus modulation;
+    /// a changed echo delay or chorus delay/depth layout rebuilds only that
+    /// filter's delay line (cleared). Invalid settings, including delay lines
+    /// over the bounded per-voice allocation, leave the voice unchanged.
+    ///
+    /// A non-looping voice at its clip/range end drains the authored echo/chorus
+    /// wet tail with zero input for a finite bound before releasing (see
+    /// [`AudioFilterSettings::tail_frames`]); looped voices keep their history
+    /// across the loop point. Pausing freezes filter state. Seeking and range
+    /// relocations reset it. A change while a voice is already draining re-arms
+    /// the filter part of the drain from the new settings and releases the
+    /// voice if no tail remains. Checkpoints persist settings and filter state;
+    /// legacy checkpoints without them restore the bypass path.
+    /// # Errors
+    /// Rejects nonfinite/out-of-range settings, rate-dependent delay-line
+    /// bounds, or foreign, stopped or finished voices.
+    pub fn set_voice_filters(
+        &mut self,
+        id: VoiceId,
+        settings: AudioFilterSettings,
+    ) -> Result<(), AudioError> {
+        if !settings.valid_for_rate(self.rate) {
+            return Err(AudioError::InvalidFormat);
+        }
+        let rate = self.rate;
+        let slot = self
+            .voices
+            .iter_mut()
+            .find(|slot| slot.as_ref().is_some_and(|v| v.id == id))
+            .ok_or(AudioError::InvalidVoice)?;
+        let voice = slot.as_mut().ok_or(AudioError::InvalidVoice)?;
+        let current = voice
+            .filters
+            .as_ref()
+            .map_or(AudioFilterSettings::default(), |chain| chain.settings);
+        if current == settings {
+            return Ok(());
+        }
+        if settings.is_bypass() {
+            voice.filters = None;
+        } else if let Some(chain) = voice.filters.as_mut() {
+            chain.update(settings, rate);
+        } else {
+            voice.filters = FilterChain::new(settings, rate);
+        }
+        if voice.tail_remaining > 0 {
+            let itd_flush = if voice.itd_delay.is_some() {
+                itd_tail_samples(voice.itd, rate)
+            } else {
+                0
+            };
+            let filter_tail = voice
+                .filters
+                .as_ref()
+                .map_or(0, |chain| chain.settings.tail_frames(rate));
+            voice.filter_tail_remaining = filter_tail;
+            voice.tail_remaining = filter_tail.saturating_add(itd_flush);
+            if voice.tail_remaining == 0 {
+                *slot = None;
+            }
+        }
+        Ok(())
+    }
+
+    /// Complete authored filter chain of a playing voice. A voice with no
+    /// authored filters reports `Some(AudioFilterSettings::default())`; `None`
+    /// means the voice is unknown, stopped or finished.
+    #[must_use]
+    pub fn voice_filters(&self, id: VoiceId) -> Option<AudioFilterSettings> {
+        self.voices.iter().flatten().find(|v| v.id == id).map(|v| {
+            v.filters
+                .as_ref()
+                .map_or(AudioFilterSettings::default(), |chain| chain.settings)
+        })
+    }
+
     /// Sets or clears the post-mix stereo reverb.
     ///
     /// `None` or `Some` with `wet == 0.0` is an exact dry-only bypass. Changing
@@ -1344,10 +1509,11 @@ impl Mixer {
 
     /// Overwrites caller-owned stereo output. Muted voices still advance;
     /// paused voices preserve their cursor. Finished voices release capacity
-    /// after a bounded trailing-ear ITD drain when ITD is active; that drain is
-    /// `ceil(d)` frames from ITD alone, so at release any residual far-ear
-    /// head-shadow IIR state is truncated. The first output frame applies the
-    /// first step of each active gain ramp.
+    /// after a bounded drain: `ceil(d)` trailing-ear ITD flush frames when ITD
+    /// is active plus the authored echo/chorus filter tail (see
+    /// [`AudioFilterSettings::tail_frames`]). At release any residual far-ear
+    /// head-shadow/pinna IIR state is truncated. The first output frame applies
+    /// the first step of each active gain ramp.
     pub fn render(&mut self, output: &mut [[f32; 2]]) {
         for frame in output {
             for bus in &mut self.buses {
@@ -4607,5 +4773,490 @@ mod tests {
         let itd_right = woodworth_itd_seconds(std::f32::consts::FRAC_PI_2, 0.0875, 343.0);
         let itd_left = woodworth_itd_seconds(-std::f32::consts::FRAC_PI_2, 0.0875, 343.0);
         assert!(itd_right > 0.0006 && (itd_right + itd_left).abs() < 1e-7);
+    }
+
+    #[test]
+    fn authored_filters_attenuate_shape_distort_and_bypass_is_bit_identical() {
+        let low = sine_clip(300.0, 9_600);
+        let high = sine_clip(6_000.0, 9_600);
+        let render = |clip: Clip, settings: AudioFilterSettings| {
+            let mut mixer = Mixer::new(48_000, 1, 1).unwrap();
+            let id = mixer.play(clip, 0, 1.0, true).unwrap();
+            mixer.set_voice_filters(id, settings).unwrap();
+            let mut out = vec![[0.0; 2]; 9_600];
+            mixer.render(&mut out);
+            out
+        };
+        let low_pass = AudioFilterSettings {
+            low_pass: Some(LowPassFilterSettings {
+                cutoff_hz: 500.0,
+                resonance: 1.0,
+            }),
+            ..AudioFilterSettings::default()
+        };
+        let low_wet = render(low.clone(), low_pass);
+        let high_wet = render(high.clone(), low_pass);
+        let low_dry = render(low.clone(), AudioFilterSettings::default());
+        let high_dry = render(high.clone(), AudioFilterSettings::default());
+        assert!(channel_rms(&high_wet, 0, 1_000) < channel_rms(&high_dry, 0, 1_000) * 0.2);
+        assert!(channel_rms(&low_wet, 0, 1_000) > channel_rms(&low_dry, 0, 1_000) * 0.7);
+
+        let high_pass = AudioFilterSettings {
+            high_pass: Some(HighPassFilterSettings {
+                cutoff_hz: 2_000.0,
+                resonance: 1.0,
+            }),
+            ..AudioFilterSettings::default()
+        };
+        let low_hp = render(low.clone(), high_pass);
+        let high_hp = render(high.clone(), high_pass);
+        assert!(channel_rms(&low_hp, 0, 1_000) < channel_rms(&low_dry, 0, 1_000) * 0.2);
+        assert!(channel_rms(&high_hp, 0, 1_000) > channel_rms(&high_dry, 0, 1_000) * 0.7);
+
+        let wet = render(
+            sine_clip(1_000.0, 4_096),
+            AudioFilterSettings {
+                distortion: Some(DistortionFilterSettings {
+                    distortion_level: 1.0,
+                }),
+                ..AudioFilterSettings::default()
+            },
+        );
+        assert!(
+            wet.iter()
+                .flatten()
+                .all(|value| value.is_finite() && value.abs() <= 1.0)
+        );
+        let energy = |samples: &[[f32; 2]], frequency: f32| {
+            let mut re = 0.0_f64;
+            let mut im = 0.0_f64;
+            for (i, frame) in samples.iter().enumerate() {
+                let angle = std::f64::consts::TAU * f64::from(frequency) * i as f64 / 48_000.0;
+                re += f64::from(frame[0]) * angle.cos();
+                im -= f64::from(frame[0]) * angle.sin();
+            }
+            (re * re + im * im).sqrt()
+        };
+        let third = energy(&wet, 3_000.0);
+        let dry_input = render(sine_clip(1_000.0, 4_096), AudioFilterSettings::default());
+        assert!(third > energy(&dry_input, 3_000.0) * 100.0 + 1.0);
+
+        // Distortion level 0, and an explicitly empty chain, are exact bypasses.
+        let zero = render(
+            sine_clip(1_000.0, 4_096),
+            AudioFilterSettings {
+                distortion: Some(DistortionFilterSettings {
+                    distortion_level: 0.0,
+                }),
+                ..AudioFilterSettings::default()
+            },
+        );
+        assert_eq!(
+            zero.iter()
+                .flatten()
+                .map(|v| v.to_bits())
+                .collect::<Vec<_>>(),
+            dry_input
+                .iter()
+                .flatten()
+                .map(|v| v.to_bits())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers exact echo timing/tail, pause/seek, speed and range interaction"
+    )]
+    fn echo_tail_drains_exactly_pauses_seeks_and_respects_speed_and_range() {
+        let rate = 48_000;
+        let mut frames = vec![[0.0; 2]; 480];
+        frames[0] = [0.5, 0.25];
+        let clip = Clip::new(rate, frames).unwrap();
+        let echo = EchoFilterSettings {
+            delay_ms: 10.0,
+            decay_ratio: 0.5,
+            wet_mix: 1.0,
+            dry_mix: 1.0,
+        };
+        let settings = AudioFilterSettings {
+            echo: Some(echo),
+            ..AudioFilterSettings::default()
+        };
+        let tail = settings.tail_frames(rate);
+        assert_eq!(tail, 480 * 11);
+        let total = 480 + tail;
+
+        let mut mixer = Mixer::new(rate, 1, 1).unwrap();
+        let id = mixer.play(clip.clone(), 0, 1.0, false).unwrap();
+        mixer.set_voice_filters(id, settings).unwrap();
+        assert_eq!(mixer.voice_filters(id), Some(settings));
+        let mut out = vec![[0.0; 2]; total];
+        mixer.render(&mut out);
+        assert!(
+            out.iter()
+                .flatten()
+                .all(|value| value.is_finite() && value.abs() <= 1.0)
+        );
+        assert_eq!(out[0], [0.5, 0.25]);
+        assert!(out[1..480].iter().all(|frame| *frame == [0.0; 2]));
+        assert!((out[480][0] - 0.5).abs() < 1e-6, "{:?}", out[480]);
+        assert!((out[960][0] - 0.25).abs() < 1e-6, "{:?}", out[960]);
+        assert!((out[1_440][0] - 0.125).abs() < 1e-6, "{:?}", out[1_440]);
+        // Voice was alive through the echo tail (not released at clip end) and
+        // released after exactly clip length + bounded tail.
+        assert_eq!(mixer.voice_time(id), None);
+        assert_eq!(mixer.voice_filters(id), None);
+
+        let mut alive = Mixer::new(rate, 1, 1).unwrap();
+        let alive_id = alive.play(clip.clone(), 0, 1.0, false).unwrap();
+        alive.set_voice_filters(alive_id, settings).unwrap();
+        let mut probe = vec![[0.0; 2]; total - 1];
+        alive.render(&mut probe);
+        assert!(alive.voice_time(alive_id).is_some());
+        let mut last = [[0.0; 2]; 1];
+        alive.render(&mut last);
+        assert_eq!(alive.voice_time(alive_id), None);
+
+        // A dry-only echo has no tail and releases at the clip end.
+        let dry_only = AudioFilterSettings {
+            echo: Some(EchoFilterSettings {
+                wet_mix: 0.0,
+                ..echo
+            }),
+            ..AudioFilterSettings::default()
+        };
+        assert_eq!(dry_only.tail_frames(rate), 0);
+        let mut dry = Mixer::new(rate, 1, 1).unwrap();
+        let dry_id = dry.play(clip.clone(), 0, 1.0, false).unwrap();
+        dry.set_voice_filters(dry_id, dry_only).unwrap();
+        let mut dry_out = vec![[0.0; 2]; 480];
+        dry.render(&mut dry_out);
+        assert_eq!(dry.voice_time(dry_id), None);
+
+        // Pause freezes the filter state; unpausing continues bit-identically.
+        for pause_after in [100_usize, 700] {
+            let mut free = Mixer::new(rate, 1, 1).unwrap();
+            let free_id = free.play(clip.clone(), 0, 1.0, false).unwrap();
+            free.set_voice_filters(free_id, settings).unwrap();
+            let mut paused = Mixer::new(rate, 1, 1).unwrap();
+            let paused_id = paused.play(clip.clone(), 0, 1.0, false).unwrap();
+            paused.set_voice_filters(paused_id, settings).unwrap();
+            let mut a = vec![[0.0; 2]; pause_after];
+            let mut b = a.clone();
+            free.render(&mut a);
+            paused.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+            paused.pause(paused_id, true).unwrap();
+            let mut frozen = [[0.0; 2]; 333];
+            paused.render(&mut frozen);
+            assert_eq!(frozen, [[0.0; 2]; 333]);
+            paused.pause(paused_id, false).unwrap();
+            let mut a = vec![[0.0; 2]; 1_000];
+            let mut b = a.clone();
+            free.render(&mut a);
+            paused.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "pause at {pause_after}"
+            );
+        }
+
+        // Seek resets the echo buffer and restarts playback from the target.
+        let mut seek = Mixer::new(rate, 1, 1).unwrap();
+        let seek_id = seek.play(clip.clone(), 0, 1.0, false).unwrap();
+        seek.set_voice_filters(seek_id, settings).unwrap();
+        let mut pre = vec![[0.0; 2]; 700];
+        seek.render(&mut pre);
+        assert_eq!(seek.seek_seconds(seek_id, 0.0).unwrap(), 0.0);
+        let mut after = vec![[0.0; 2]; 481];
+        seek.render(&mut after);
+        assert_eq!(after[0], [0.5, 0.25]);
+        // 480 frames after the seek the *new* impulse's echo arrives; the old
+        // echo history is gone.
+        assert!((after[480][0] - 0.5).abs() < 1e-6);
+
+        // Speed changes only source resampling; echo delay stays in output frames.
+        let mut fast_frames = vec![[0.0; 2]; 960];
+        fast_frames[0] = [0.5, 0.5];
+        let fast_clip = Clip::new(rate, fast_frames).unwrap();
+        let mut fast = Mixer::new(rate, 1, 1).unwrap();
+        let fast_id = fast.play(fast_clip, 0, 1.0, false).unwrap();
+        fast.set_speed(fast_id, 2.0).unwrap();
+        fast.set_voice_filters(fast_id, settings).unwrap();
+        let mut fast_out = vec![[0.0; 2]; 481];
+        fast.render(&mut fast_out);
+        assert!((fast_out[480][0] - 0.5).abs() < 1e-6);
+
+        // Range end drains the same bounded echo tail; enabling looping during
+        // the drain restarts at the range start and retains filter history.
+        let range = VoiceRange {
+            start_seconds: 0.0,
+            end_seconds: 480.0 / rate as f32,
+        };
+        let mut ranged = Mixer::new(rate, 1, 1).unwrap();
+        let ranged_id = ranged
+            .play_with_range(clip.clone(), 0, 1.0, false, Some(range))
+            .unwrap();
+        ranged.set_voice_filters(ranged_id, settings).unwrap();
+        let mut range_out = vec![[0.0; 2]; 490];
+        ranged.render(&mut range_out);
+        assert!((range_out[480][0] - 0.5).abs() < 1e-6, "range echo tail");
+        assert!(ranged.voice_time(ranged_id).is_some());
+        ranged.set_looping(ranged_id, true).unwrap();
+        assert_eq!(ranged.voice_time(ranged_id).unwrap(), range.start_seconds);
+        let mut replayed = [[0.0; 2]; 1];
+        ranged.render(&mut replayed);
+        assert_eq!(replayed[0], [0.5, 0.25]);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers bounded chorus tail drain plus invalid filter settings and delay-line limits"
+    )]
+    fn chorus_tail_is_bounded_drains_and_validation_rejects_bad_requests() {
+        let rate = 48_000;
+        let mut frames = vec![[0.0; 2]; 480];
+        frames[0] = [0.5, 0.25];
+        let clip = Clip::new(rate, frames).unwrap();
+        let chorus = ChorusFilterSettings {
+            delay_ms: 20.0,
+            rate_hz: 4.0,
+            depth: 0.5,
+            wet_mix: 1.0,
+            dry_mix: 1.0,
+            spread_degrees: 90.0,
+        };
+        let settings = AudioFilterSettings {
+            chorus: Some(chorus),
+            ..AudioFilterSettings::default()
+        };
+        let tail = settings.tail_frames(rate);
+        // base 960 frames, max delay 960 * 1.25 = 1200, + 2 interpolation frames
+        assert_eq!(tail, 1_202);
+        let mut mixer = Mixer::new(rate, 1, 1).unwrap();
+        let id = mixer.play(clip.clone(), 0, 1.0, false).unwrap();
+        mixer.set_voice_filters(id, settings).unwrap();
+        let mut out = vec![[0.0; 2]; 480 + tail];
+        mixer.render(&mut out);
+        assert!(
+            out.iter()
+                .flatten()
+                .all(|value| value.is_finite() && value.abs() <= 1.0)
+        );
+        assert!(out[480..].iter().any(|frame| *frame != [0.0; 2]));
+        assert_eq!(
+            mixer.voice_time(id),
+            None,
+            "voice released after chorus tail"
+        );
+
+        // Legacy one-shot without filters still releases exactly at clip end.
+        let mut legacy = Mixer::new(rate, 1, 1).unwrap();
+        let legacy_id = legacy.play(clip.clone(), 0, 1.0, false).unwrap();
+        let mut legacy_out = vec![[0.0; 2]; 480];
+        legacy.render(&mut legacy_out);
+        assert_eq!(legacy.voice_time(legacy_id), None);
+
+        // Validation: invalid fields, rate-dependent delay bounds and unknown voices.
+        let mut guarded = Mixer::new(rate, 1, 1).unwrap();
+        let guarded_id = guarded.play(clip.clone(), 0, 1.0, false).unwrap();
+        for invalid in [
+            AudioFilterSettings {
+                low_pass: Some(LowPassFilterSettings {
+                    cutoff_hz: 0.0,
+                    resonance: 1.0,
+                }),
+                ..AudioFilterSettings::default()
+            },
+            AudioFilterSettings {
+                distortion: Some(DistortionFilterSettings {
+                    distortion_level: 1.5,
+                }),
+                ..AudioFilterSettings::default()
+            },
+            AudioFilterSettings {
+                chorus: Some(ChorusFilterSettings {
+                    depth: f32::NAN,
+                    ..chorus
+                }),
+                ..AudioFilterSettings::default()
+            },
+            settings,
+        ] {
+            let before = guarded.voice_filters(guarded_id);
+            // The final valid one is rejected only on a rate whose delay line
+            // exceeds the bounded allocation.
+            let result = guarded.set_voice_filters(guarded_id, invalid);
+            if invalid == settings {
+                assert!(result.is_ok());
+            } else {
+                assert_eq!(result, Err(AudioError::InvalidFormat));
+                assert_eq!(guarded.voice_filters(guarded_id), before);
+            }
+        }
+        let mut small = Mixer::new(1_000, 1, 1).unwrap();
+        let small_id = small
+            .play(Clip::new(1_000, vec![[0.0; 2]]).unwrap(), 0, 1.0, false)
+            .unwrap();
+        let too_long = AudioFilterSettings {
+            echo: Some(EchoFilterSettings {
+                delay_ms: 1000.0,
+                ..EchoFilterSettings::default()
+            }),
+            ..AudioFilterSettings::default()
+        };
+        // 1 s at 1 kHz is only 1000 samples: valid. A 2 MHz mixer rate would
+        // need two million samples, over the 1<<20 sample allocation bound.
+        assert!(small.set_voice_filters(small_id, too_long).is_ok());
+        let high_rate = 2_000_000;
+        let mut tiny = Mixer::new(high_rate, 1, 1).unwrap();
+        let tiny_id = tiny
+            .play(Clip::new(high_rate, vec![[0.0; 2]]).unwrap(), 0, 1.0, false)
+            .unwrap();
+        assert_eq!(
+            tiny.set_voice_filters(tiny_id, too_long),
+            Err(AudioError::InvalidFormat)
+        );
+        assert_eq!(
+            guarded.set_voice_filters(
+                VoiceId {
+                    owner: u64::MAX,
+                    serial: 1
+                },
+                settings
+            ),
+            Err(AudioError::InvalidVoice)
+        );
+        assert_eq!(
+            guarded.voice_filters(VoiceId {
+                owner: u64::MAX,
+                serial: 1
+            }),
+            None
+        );
+    }
+
+    #[test]
+    fn echo_tail_caps_at_four_seconds_at_small_rate_and_itd_extends_drain() {
+        let rate = 1_000;
+        let clip = Clip::new(rate, vec![[0.5, 0.5]]).unwrap();
+        let settings = AudioFilterSettings {
+            echo: Some(EchoFilterSettings {
+                delay_ms: 1000.0,
+                decay_ratio: 0.99,
+                wet_mix: 1.0,
+                dry_mix: 1.0,
+            }),
+            ..AudioFilterSettings::default()
+        };
+        assert_eq!(settings.tail_frames(rate), 4_000);
+        let mut mixer = Mixer::new(rate, 1, 1).unwrap();
+        let id = mixer.play(clip.clone(), 0, 1.0, false).unwrap();
+        mixer.set_voice_filters(id, settings).unwrap();
+        let mut out = vec![[0.0; 2]; 1 + 4_000];
+        mixer.render(&mut out);
+        assert!(out.iter().flatten().all(|value| value.is_finite()));
+        assert_eq!(mixer.voice_time(id), None);
+        // The echo truncation is documented: the last emitted sample is at
+        // exactly the bounded 4 s tail (no unbounded growth).
+        assert!(out[4_000][0] != 0.0);
+
+        // Active ITD adds its ceil(d) flush after the filter tail.
+        let itd = 1.0 / rate as f32; // one-sample ITD
+        let mut spatial = Mixer::new(rate, 1, 1).unwrap();
+        let spatial_id = spatial.play(clip, 0, 1.0, false).unwrap();
+        spatial.set_voice_filters(spatial_id, settings).unwrap();
+        spatial.set_voice_itd(spatial_id, itd).unwrap();
+        let mut spatial_out = vec![[0.0; 2]; 1 + 4_000 + 1];
+        spatial.render(&mut spatial_out);
+        assert!(spatial_out.iter().flatten().all(|value| value.is_finite()));
+        assert_eq!(spatial.voice_time(spatial_id), None);
+    }
+
+    #[test]
+    fn authored_filter_tail_lifecycle_edges_zero_itd_retune_and_release() {
+        let rate = 48_000;
+        let mut frames = vec![[0.0; 2]; 480];
+        frames[0] = [0.5, 0.5];
+        let clip = Clip::new(rate, frames).unwrap();
+        let settings = AudioFilterSettings {
+            echo: Some(EchoFilterSettings {
+                delay_ms: 10.0,
+                decay_ratio: 0.5,
+                wet_mix: 1.0,
+                dry_mix: 1.0,
+            }),
+            ..AudioFilterSettings::default()
+        };
+        // Echo + ITD drain: clearing ITD keeps the echo tail draining instead
+        // of releasing the voice, and the tail still finishes and releases.
+        let mut mixer = Mixer::new(rate, 1, 1).unwrap();
+        let id = mixer.play(clip.clone(), 0, 1.0, false).unwrap();
+        mixer.set_voice_filters(id, settings).unwrap();
+        mixer.set_voice_itd(id, 0.001).unwrap();
+        let mut out = vec![[0.0; 2]; 500];
+        mixer.render(&mut out);
+        assert!(mixer.voice_time(id).is_some());
+        mixer.set_voice_itd(id, 0.0).unwrap();
+        assert!(
+            mixer.voice_time(id).is_some(),
+            "filter tail survives ITD clearing"
+        );
+        let mut rest = vec![[0.0; 2]; 6_000];
+        mixer.render(&mut rest);
+        assert_eq!(mixer.voice_time(id), None);
+
+        // A legacy ITD-only drain still releases immediately when ITD is zeroed.
+        let mut legacy = Mixer::new(rate, 1, 1).unwrap();
+        let legacy_id = legacy.play(clip.clone(), 0, 1.0, false).unwrap();
+        legacy.set_voice_itd(legacy_id, 0.001).unwrap();
+        let mut legacy_out = vec![[0.0; 2]; 500];
+        legacy.render(&mut legacy_out);
+        assert!(legacy.voice_time(legacy_id).is_some());
+        legacy.set_voice_itd(legacy_id, 0.0).unwrap();
+        assert_eq!(legacy.voice_time(legacy_id), None);
+
+        // Clearing the filter chain during its drain releases when no ITD flush
+        // remains, and a delay change during drain re-arms the larger tail.
+        let mut cleared = Mixer::new(rate, 1, 1).unwrap();
+        let cleared_id = cleared.play(clip.clone(), 0, 1.0, false).unwrap();
+        cleared.set_voice_filters(cleared_id, settings).unwrap();
+        let mut prefix = vec![[0.0; 2]; 500];
+        cleared.render(&mut prefix);
+        assert!(cleared.voice_time(cleared_id).is_some());
+        cleared
+            .set_voice_filters(cleared_id, AudioFilterSettings::default())
+            .unwrap();
+        assert_eq!(cleared.voice_time(cleared_id), None);
+
+        let retuned = AudioFilterSettings {
+            echo: Some(EchoFilterSettings {
+                delay_ms: 20.0,
+                ..EchoFilterSettings::default()
+            }),
+            ..AudioFilterSettings::default()
+        };
+        let mut changed = Mixer::new(rate, 1, 1).unwrap();
+        let changed_id = changed.play(clip.clone(), 0, 1.0, false).unwrap();
+        changed.set_voice_filters(changed_id, settings).unwrap();
+        let mut prefix = vec![[0.0; 2]; 500];
+        changed.render(&mut prefix);
+        changed.set_voice_filters(changed_id, retuned).unwrap();
+        let mut old_tail = vec![[0.0; 2]; 5_300];
+        changed.render(&mut old_tail);
+        assert!(
+            changed.voice_time(changed_id).is_some(),
+            "retuned echo delay re-arms a larger tail"
+        );
+        let mut more = vec![[0.0; 2]; 6_000];
+        changed.render(&mut more);
+        assert_eq!(changed.voice_time(changed_id), None);
     }
 }

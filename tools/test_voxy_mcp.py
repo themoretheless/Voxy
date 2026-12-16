@@ -266,7 +266,7 @@ def test_stdio_full_suite(binary: Path, scratch: Path):
 
         # 4. Component schemas (all built-ins), resources, templates, completions, prompts
         schemas = client.call("component_schemas")["structuredContent"]
-        assert schemas["count"] == 80, schemas
+        assert schemas["count"] == 86, schemas
         tpl_read = client.request("resources/read", {"uri": "voxy://schemas/component/game.character.v1"})["result"]
         assert "game.character.v1" in tpl_read["contents"][0]["text"]
         comp = client.request("completion/complete", {
@@ -631,7 +631,7 @@ def test_codemode_and_opencli_suite(binary: Path, scratch: Path):
                 return { name: info.name, count: schemas.count };
             """,
         })["structuredContent"]
-        assert exec_ts["result"]["name"] == "CodeMode E2E" and exec_ts["result"]["count"] == 80, exec_ts
+        assert exec_ts["result"]["name"] == "CodeMode E2E" and exec_ts["result"]["count"] == 86, exec_ts
 
         exec_rush = client.call("voxy_code_execute", {
             "language": "rush",

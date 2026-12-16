@@ -22,6 +22,14 @@
 //! `VoxelCell` owners, so unchanged scenes reuse the built world across ticks
 //! while any cell edit/activation/insertion/removal invalidates it; external
 //! hosts can use the bounded [`voxel_world_occlusion_gain`] adapter.
+//! Optional authored Unity-style filter components (`game.audio-lowpass.v1`,
+//! `game.audio-highpass.v1`, `game.audio-distortion.v1`, `game.audio-echo.v1`,
+//! `game.audio-chorus.v1`) are validated for every owner (an orphan on a node
+//! without an `AudioSource` is rejected), converted to bounded
+//! [`voxy_audio::AudioFilterSettings`] and carried in
+//! [`AudioSourceSnapshot::filters`]. Missing components keep the exact default
+//! bypass; the fixed processing order is distortion → low-pass → high-pass →
+//! chorus → echo, before the spatial propagation chain.
 use crate::support::{MAX_COLLIDERS, MAX_QUERIES};
 use crate::{
     AngularMotion, BoxCollider, CharacterBody, GameplayError, KinematicBody, LiquidBody,
@@ -35,7 +43,7 @@ use std::sync::Arc;
 use voxy_audio::{
     AIR_ABSORPTION_REFERENCE_PRESSURE_KPA, AIR_ABSORPTION_REFERENCE_RH_PCT,
     AIR_ABSORPTION_REFERENCE_TEMP_C, ATMOSPHERE_MAX_TEMPERATURE_C, ATMOSPHERE_MIN_TEMPERATURE_C,
-    REVERB_MAX_DAMPING, REVERB_MAX_PRE_DELAY_SECONDS, REVERB_MAX_RT60_SECONDS,
+    AudioFilterSettings, REVERB_MAX_DAMPING, REVERB_MAX_PRE_DELAY_SECONDS, REVERB_MAX_RT60_SECONDS,
     REVERB_MIN_RT60_SECONDS, ReverbSettings, atmosphere_valid, sabine_eyring_rt60,
     trace_voxel_occlusion_gain,
 };
@@ -44,10 +52,15 @@ use voxy_scene::{NodeId, SceneGraph};
 use voxy_world::{CollisionShape, Sample, VoxelView, World};
 
 mod external_cache;
+mod filters;
 mod pinna;
 mod range;
 pub use external_cache::{
     EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats, ExternalVoxelOcclusionCache,
+};
+pub use filters::{
+    AudioChorusFilter, AudioDistortionFilter, AudioEchoFilter, AudioHighPassFilter,
+    AudioLowPassFilter,
 };
 pub use pinna::{PinnaCue, source_pinna_cue, source_pinna_cutoff_hz};
 pub use range::AudioRange;
@@ -597,6 +610,11 @@ pub struct AudioSourceSnapshot {
     /// extraction; the runtime additionally checks it against the resolved clip
     /// duration and clamps with the same frame-rounding rules as the mixer.
     pub range: Option<AudioRange>,
+    /// Authored Unity-style source filter chain on the same owner, processed
+    /// before the spatial propagation chain in the fixed order distortion →
+    /// low-pass → high-pass → chorus → echo. Default (all `None`) is the exact
+    /// legacy bypass for sources without filter components.
+    pub filters: AudioFilterSettings,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AudioListenerSnapshot {
@@ -957,6 +975,7 @@ fn extract_scene_audio_impl(
             .into());
         }
     }
+    filters::validate_filter_descriptors(scene)?;
     validate_listener_descriptors(scene)?;
     let mut listeners = scene.active_components::<AudioListener>();
     let mut listener_owner = None;
@@ -1019,6 +1038,7 @@ fn extract_scene_audio_impl(
             .map(|forward| forward.to_array());
         let cone = scene.component::<AudioCone>(owner)?.copied();
         let range = scene.component::<AudioRange>(owner)?.copied();
+        let filters = filters::source_filter_settings(scene, owner)?;
         let position_array = position.to_array();
         let active = scene.active_in_hierarchy(owner)?;
         let pinna_cue = (descriptor.spatial && active)
@@ -1049,6 +1069,7 @@ fn extract_scene_audio_impl(
             pinna_elevation_ild_db: pinna_cue.map_or(0.0, |cue| cue.elevation_ild_db),
             reverb_send: descriptor.reverb_send,
             range,
+            filters,
         });
     }
     sources.sort_by_key(|source| source.owner);
@@ -4121,5 +4142,212 @@ mod tests {
             .unwrap();
         let error = crate::validate_game_descriptors(&scene, 4).unwrap_err();
         assert!(error.to_string().contains("game.audio-range.v1"), "{error}");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers extraction, serde shape, validation and orphan rejection for five filter components"
+    )]
+    fn authored_filter_components_validate_extract_and_reject_orphans() {
+        let mut scene = SceneGraph::new(3);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let source = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(source, audio_source(false)).unwrap();
+        let low_pass = AudioLowPassFilter {
+            cutoff_hz: 1_200.0,
+            resonance: 2.0,
+        };
+        let high_pass = AudioHighPassFilter {
+            cutoff_hz: 200.0,
+            resonance: 1.0,
+        };
+        let distortion = AudioDistortionFilter {
+            distortion_level: 0.4,
+        };
+        let echo = AudioEchoFilter {
+            delay_ms: 25.0,
+            decay_ratio: 0.3,
+            wet_mix: 0.6,
+            dry_mix: 0.8,
+        };
+        let chorus = AudioChorusFilter {
+            delay_ms: 12.0,
+            rate_hz: 1.2,
+            depth: 0.2,
+            wet_mix: 0.4,
+            dry_mix: 0.9,
+            spread_degrees: 60.0,
+        };
+        scene.insert_component(source, low_pass).unwrap();
+        scene.insert_component(source, high_pass).unwrap();
+        scene.insert_component(source, distortion).unwrap();
+        scene.insert_component(source, echo).unwrap();
+        scene.insert_component(source, chorus).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        let filters = snapshot.sources[0].filters;
+        assert_eq!(filters.low_pass, Some(low_pass.settings()));
+        assert_eq!(filters.high_pass, Some(high_pass.settings()));
+        assert_eq!(filters.distortion, Some(distortion.settings()));
+        assert_eq!(filters.echo, Some(echo.settings()));
+        assert_eq!(filters.chorus, Some(chorus.settings()));
+        let value = serde_json::to_value(chorus).unwrap();
+        assert_eq!(value["delay_ms"], 12.0);
+        assert_eq!(value["spread_degrees"], 60.0);
+        let omitted_spread: AudioChorusFilter = serde_json::from_str(
+            r#"{"delay_ms":12,"rate_hz":1.2,"depth":0.2,"wet_mix":0.4,"dry_mix":0.9}"#,
+        )
+        .unwrap();
+        assert_eq!(omitted_spread.spread_degrees, 0.0);
+        // Undeclared fields are rejected like for every other audio component.
+        assert!(
+            serde_json::from_str::<AudioLowPassFilter>(
+                r#"{"cutoff_hz":1000,"resonance":1,"extra":true}"#
+            )
+            .is_err()
+        );
+
+        // Removing every filter component restores the legacy bypass exactly.
+        scene
+            .remove_component::<AudioLowPassFilter>(source)
+            .unwrap();
+        scene
+            .remove_component::<AudioHighPassFilter>(source)
+            .unwrap();
+        scene
+            .remove_component::<AudioDistortionFilter>(source)
+            .unwrap();
+        scene.remove_component::<AudioEchoFilter>(source).unwrap();
+        scene.remove_component::<AudioChorusFilter>(source).unwrap();
+        assert!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0]
+                .filters
+                .is_bypass()
+        );
+
+        // Invalid descriptors are rejected by both extraction and authoring
+        // validation, not silently clamped or dropped.
+        scene
+            .insert_component(
+                source,
+                AudioLowPassFilter {
+                    cutoff_hz: f32::NAN,
+                    resonance: 1.0,
+                },
+            )
+            .unwrap();
+        let error = extract_scene_audio(&scene, 1).unwrap_err();
+        assert!(
+            error.to_string().contains("game.audio-lowpass.v1"),
+            "{error}"
+        );
+        let error = crate::validate_game_descriptors(&scene, 4).unwrap_err();
+        assert!(
+            error.to_string().contains("game.audio-lowpass.v1"),
+            "{error}"
+        );
+        scene
+            .remove_component::<AudioLowPassFilter>(source)
+            .unwrap();
+        for bad in [
+            AudioEchoFilter {
+                delay_ms: 1_001.0,
+                ..AudioEchoFilter::default()
+            },
+            AudioEchoFilter {
+                decay_ratio: 0.995,
+                ..AudioEchoFilter::default()
+            },
+            AudioEchoFilter {
+                wet_mix: -0.1,
+                ..AudioEchoFilter::default()
+            },
+        ] {
+            scene.insert_component(source, bad).unwrap();
+            assert!(extract_scene_audio(&scene, 1).is_err(), "{bad:?}");
+            scene.remove_component::<AudioEchoFilter>(source).unwrap();
+        }
+        for bad in [
+            AudioChorusFilter {
+                delay_ms: 5.0,
+                rate_hz: 0.5,
+                depth: f32::INFINITY,
+                ..AudioChorusFilter::default()
+            },
+            AudioChorusFilter {
+                spread_degrees: 181.0,
+                ..AudioChorusFilter::default()
+            },
+        ] {
+            scene.insert_component(source, bad).unwrap();
+            assert!(extract_scene_audio(&scene, 1).is_err(), "{bad:?}");
+            scene.remove_component::<AudioChorusFilter>(source).unwrap();
+        }
+        for bad in [
+            AudioDistortionFilter {
+                distortion_level: 1.5,
+            },
+            AudioDistortionFilter {
+                distortion_level: f32::NAN,
+            },
+        ] {
+            scene.insert_component(source, bad).unwrap();
+            assert!(extract_scene_audio(&scene, 1).is_err(), "{bad:?}");
+            scene
+                .remove_component::<AudioDistortionFilter>(source)
+                .unwrap();
+        }
+        scene
+            .insert_component(
+                source,
+                AudioHighPassFilter {
+                    cutoff_hz: 5.0,
+                    resonance: 1.0,
+                },
+            )
+            .unwrap();
+        let error = crate::validate_game_descriptors(&scene, 4).unwrap_err();
+        assert!(
+            error.to_string().contains("game.audio-highpass.v1"),
+            "{error}"
+        );
+        scene
+            .remove_component::<AudioHighPassFilter>(source)
+            .unwrap();
+
+        // An orphan filter without a same-owner AudioSource is rejected even
+        // when the descriptor itself is valid or malformed.
+        let orphan = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(orphan, echo).unwrap();
+        let error = extract_scene_audio(&scene, 2).unwrap_err();
+        assert!(error.to_string().contains("game.audio-echo.v1"), "{error}");
+        let error = crate::validate_game_descriptors(&scene, 4).unwrap_err();
+        assert!(error.to_string().contains("game.audio-echo.v1"), "{error}");
+        scene
+            .insert_component(
+                orphan,
+                AudioDistortionFilter {
+                    distortion_level: 0.3,
+                },
+            )
+            .unwrap();
+        assert!(extract_scene_audio(&scene, 2).is_err());
+        scene.remove_component::<AudioEchoFilter>(orphan).unwrap();
+        scene
+            .remove_component::<AudioDistortionFilter>(orphan)
+            .unwrap();
+        // Restoring a valid filter on the real source extracts it again.
+        scene.insert_component(source, echo).unwrap();
+        let extracted = extract_scene_audio(&scene, 2).unwrap();
+        let source = extracted
+            .sources
+            .iter()
+            .find(|snapshot| snapshot.owner == source)
+            .unwrap();
+        assert_eq!(source.filters.echo, Some(echo.settings()));
+        assert!(source.filters.low_pass.is_none());
     }
 }

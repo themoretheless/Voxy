@@ -1244,6 +1244,7 @@ mod navigation_tests {
                 min_clearance: 0.4,
                 group: None,
                 goal: [50.0, 50.0],
+                area_filter: None,
             },
         )?;
         advance(&mut app, 1)?;

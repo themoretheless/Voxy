@@ -3,6 +3,7 @@
 //! Polygon vertices, link midpoints and destinations are authored in world space.
 //! Polygon nodes and link endpoints are identified by durable `ObjectId` values;
 //! hosts translate those identities to runtime [`NodeId`] handles when building.
+use super::area;
 use super::{SceneNavigationError, bounds};
 use std::collections::{BTreeMap, BTreeSet};
 use voxy_navigation::navmesh::{NavBounds, NavMesh, NavMeshLink, NavPath, NavPolygon};
@@ -57,11 +58,17 @@ impl NavMeshLinkElement {
 }
 
 /// Authored goal for a `CharacterBody` owner routed over the scene polygon mesh.
-#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NpcNavMeshDestination {
     /// World-space goal inside an active navigation polygon.
     pub goal: [f32; 3],
+    /// Optional allow-list of active [`NavAreaElement`](super::NavAreaElement)
+    /// names. Absent/empty allows every area (legacy behavior); a non-empty
+    /// list allows only polygons assigned to a listed area and rejects a goal
+    /// inside an excluded polygon.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub area_filter: Option<Vec<String>>,
 }
 
 impl NpcNavMeshDestination {
@@ -84,12 +91,21 @@ impl NpcNavMeshDestination {
 /// or degenerate after clipping are omitted), links must reference kept polygons
 /// and have midpoints inside bounds, active navmesh destinations must be inside
 /// bounds, and queries reject endpoints outside bounds.
+///
+/// Each active polygon is assigned to the most specific active
+/// [`NavAreaElement`](super::NavAreaElement) whose box contains its centroid
+/// (smallest volume, then lowest cost, then name); unassigned polygons use the
+/// default area cost `1.0`. Path cost multiplies every shared-edge portal and
+/// off-mesh link traversal by the destination polygon's area cost; a link's
+/// midpoint is only a waypoint and does not determine area assignment.
 #[derive(Debug)]
 pub struct SceneNavMesh {
     mesh: NavMesh,
     polygon_count: usize,
     link_count: usize,
     bounds: Option<NavBounds>,
+    polygon_areas: Vec<Option<String>>,
+    polygon_costs: Vec<f32>,
 }
 
 impl SceneNavMesh {
@@ -119,6 +135,7 @@ impl SceneNavMesh {
     ) -> Result<Self, SceneNavigationError> {
         validate_descriptors(scene)?;
         let active_bounds = bounds::active(scene)?;
+        let active_areas = area::active_sorted(scene)?;
         if let Some(active) = &active_bounds {
             for (_, destination) in scene.active_components::<NpcNavMeshDestination>() {
                 if !active.contains(destination.goal) {
@@ -129,6 +146,8 @@ impl SceneNavMesh {
         let mut polygon_index = BTreeMap::new();
         let mut clipped_out = BTreeSet::new();
         let mut polygons = Vec::new();
+        let mut polygon_areas = Vec::new();
+        let mut polygon_costs = Vec::new();
         for (node, polygon) in scene.active_components::<NavPolygonElement>() {
             let vertices = if let Some(active) = &active_bounds {
                 match bounds::clip_polygon(&polygon.vertices, active)? {
@@ -142,6 +161,10 @@ impl SceneNavMesh {
                 polygon.vertices.clone()
             };
             polygon_index.insert(node, polygons.len());
+            let centroid = polygon_centroid(&vertices);
+            let assigned = area::containing(&active_areas, centroid);
+            polygon_areas.push(assigned.map(|area| area.name.clone()));
+            polygon_costs.push(assigned.map_or(1.0, |area| area.cost));
             polygons.push(NavPolygon { vertices });
         }
         let mut seen_pairs = BTreeSet::new();
@@ -184,11 +207,21 @@ impl SceneNavMesh {
                 bidirectional: link.bidirectional,
             })?;
         }
+        for (_, destination) in scene.active_components::<NpcNavMeshDestination>() {
+            let filter = area::AreaFilter::resolve(scene, destination.area_filter.as_deref())?;
+            if let Some(index) = mesh.polygon_at(destination.goal)
+                && !filter.allows(polygon_areas[index].as_deref())
+            {
+                return Err(SceneNavigationError::ExcludedNavDestination);
+            }
+        }
         Ok(Self {
             polygon_count: mesh.polygon_count(),
             link_count: mesh.link_count(),
             mesh,
             bounds: active_bounds,
+            polygon_areas,
+            polygon_costs,
         })
     }
 
@@ -208,6 +241,20 @@ impl SceneNavMesh {
     #[must_use]
     pub fn bounds(&self) -> Option<NavBounds> {
         self.bounds
+    }
+
+    /// Active area name assigned to polygon `index` in active-polygon order;
+    /// `None` for the default area or an out-of-range index.
+    #[must_use]
+    pub fn polygon_area(&self, index: usize) -> Option<&str> {
+        self.polygon_areas.get(index).and_then(Option::as_deref)
+    }
+
+    /// Area cost multiplier assigned to polygon `index` (`1.0` for the default
+    /// area or an out-of-range index).
+    #[must_use]
+    pub fn polygon_cost(&self, index: usize) -> f32 {
+        self.polygon_costs.get(index).copied().unwrap_or(1.0)
     }
 
     /// Finds a path of world-space waypoints between two mesh points.
@@ -231,8 +278,61 @@ impl SceneNavMesh {
         {
             return Err(voxy_navigation::NavigationError::BlockedEndpoint);
         }
-        self.mesh
-            .find_path(start, goal, max_expanded.min(Self::MAX_EXPANDED))
+        self.mesh.find_path_with_costs(
+            start,
+            goal,
+            max_expanded.min(Self::MAX_EXPANDED),
+            &self.polygon_costs,
+            None,
+        )
+    }
+
+    /// Finds a path restricted to the destination's area allow-list.
+    ///
+    /// `area_filter` follows the destination semantics: `None`/empty allows all
+    /// polygons, otherwise only polygons assigned to a listed area are
+    /// traversable. Costs are the same active-area multipliers as
+    /// [`Self::find_path`]. An excluded start or goal polygon is rejected with
+    /// [`voxy_navigation::NavigationError::BlockedEndpoint`].
+    /// # Errors
+    /// Same as [`Self::find_path`].
+    pub fn find_path_filtered(
+        &self,
+        start: [f32; 3],
+        goal: [f32; 3],
+        max_expanded: usize,
+        area_filter: Option<&[String]>,
+    ) -> Result<NavPath, voxy_navigation::NavigationError> {
+        let allowed = self.allowed_mask(area_filter);
+        let finite = |point: [f32; 3]| point.iter().all(|value| value.is_finite());
+        if finite(start)
+            && finite(goal)
+            && self
+                .bounds
+                .is_some_and(|bounds| !bounds.contains(start) || !bounds.contains(goal))
+        {
+            return Err(voxy_navigation::NavigationError::BlockedEndpoint);
+        }
+        self.mesh.find_path_with_costs(
+            start,
+            goal,
+            max_expanded.min(Self::MAX_EXPANDED),
+            &self.polygon_costs,
+            Some(&allowed),
+        )
+    }
+
+    fn allowed_mask(&self, area_filter: Option<&[String]>) -> Vec<bool> {
+        match area_filter {
+            Some(names) if !names.is_empty() => {
+                let names: BTreeSet<&str> = names.iter().map(String::as_str).collect();
+                self.polygon_areas
+                    .iter()
+                    .map(|area| area.as_deref().is_some_and(|name| names.contains(name)))
+                    .collect()
+            }
+            _ => vec![true; self.polygon_areas.len()],
+        }
     }
 
     /// Finds world-space waypoints including both endpoints.
@@ -246,6 +346,25 @@ impl SceneNavMesh {
     ) -> Result<Vec<[f64; 3]>, voxy_navigation::NavigationError> {
         Ok(self
             .find_path(start, goal, max_expanded)?
+            .points
+            .into_iter()
+            .map(|point| point.map(f64::from))
+            .collect())
+    }
+
+    /// Finds world-space waypoints including both endpoints, restricted to an
+    /// optional area allow-list (see [`Self::find_path_filtered`]).
+    /// # Errors
+    /// Same as [`Self::find_path`].
+    pub fn waypoints_filtered(
+        &self,
+        start: [f32; 3],
+        goal: [f32; 3],
+        max_expanded: usize,
+        area_filter: Option<&[String]>,
+    ) -> Result<Vec<[f64; 3]>, voxy_navigation::NavigationError> {
+        Ok(self
+            .find_path_filtered(start, goal, max_expanded, area_filter)?
             .points
             .into_iter()
             .map(|point| point.map(f64::from))
@@ -306,6 +425,17 @@ fn bounded(point: [f32; 3]) -> bool {
     point
         .iter()
         .all(|value| value.is_finite() && value.abs() <= MAX_COORDINATE)
+}
+
+fn polygon_centroid(vertices: &[[f32; 3]]) -> [f32; 3] {
+    let mut sum = [0.0_f64; 3];
+    for vertex in vertices {
+        for (axis, value) in vertex.iter().enumerate() {
+            sum[axis] += f64::from(*value);
+        }
+    }
+    let count = vertices.len() as f64;
+    [0_usize, 1, 2].map(|axis| (sum[axis] / count) as f32)
 }
 
 #[cfg(test)]

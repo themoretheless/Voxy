@@ -457,6 +457,11 @@ impl PartialOrd for QueueEntry {
 
 /// 2.5D/3D heightfield navigation grid supporting step-height climbing, maximum walkable slope,
 /// and overhead clearance checks on multi-elevation terrain.
+///
+/// Each cell carries a positive traversal cost multiplier (1.0 by default).
+/// Entering a cell multiplies the step cost (and any off-mesh link's cost) by
+/// the destination cell's multiplier; the A* heuristic is scaled by the
+/// smallest multiplier in the grid so it remains admissible.
 #[derive(Debug)]
 pub struct HeightfieldNavGrid {
     width: usize,
@@ -469,7 +474,11 @@ pub struct HeightfieldNavGrid {
     ceiling_clearances: Vec<f32>,
     blocked: Vec<bool>,
     links: Vec<NavLink>,
+    cost_multipliers: Vec<f32>,
 }
+
+/// Inclusive upper bound for a per-cell traversal cost multiplier.
+pub const MAX_TRAVERSAL_COST_MULTIPLIER: f32 = 1_000_000.0;
 
 impl HeightfieldNavGrid {
     /// Creates a flat heightfield navigation grid with uniform `cell_size`, `max_step_height`,
@@ -515,6 +524,7 @@ impl HeightfieldNavGrid {
             ceiling_clearances: vec![f32::INFINITY; count],
             blocked: vec![false; count],
             links: Vec::new(),
+            cost_multipliers: vec![1.0; count],
         })
     }
 
@@ -548,6 +558,47 @@ impl HeightfieldNavGrid {
         let idx = self.index(cell)?;
         self.elevations[idx] = elevation;
         self.ceiling_clearances[idx] = clearance;
+        self.blocked[idx] = blocked;
+        Ok(())
+    }
+
+    /// Sets the traversal cost multiplier applied when entering `cell`.
+    ///
+    /// Multipliers are finite and strictly positive (at most
+    /// [`MAX_TRAVERSAL_COST_MULTIPLIER`]). The default is `1.0`, which keeps
+    /// legacy route costs and tie-breaking unchanged.
+    /// # Errors
+    /// Rejects out-of-bounds cells and invalid multipliers.
+    pub fn set_cost_multiplier(
+        &mut self,
+        cell: Cell,
+        multiplier: f32,
+    ) -> Result<(), NavigationError> {
+        let idx = self.index(cell)?;
+        if !multiplier.is_finite()
+            || multiplier <= 0.0
+            || multiplier > MAX_TRAVERSAL_COST_MULTIPLIER
+        {
+            return Err(NavigationError::InvalidCell);
+        }
+        self.cost_multipliers[idx] = multiplier;
+        Ok(())
+    }
+
+    /// Returns the traversal cost multiplier applied when entering `cell`.
+    /// # Errors
+    /// Rejects cells outside the grid.
+    pub fn cost_multiplier(&self, cell: Cell) -> Result<f32, NavigationError> {
+        let idx = self.index(cell)?;
+        Ok(self.cost_multipliers[idx])
+    }
+
+    /// Sets the explicit blocked flag without changing sampled elevation or
+    /// clearance. Used to apply navigation area filters after obstacle inflation.
+    /// # Errors
+    /// Rejects cells outside the grid.
+    pub fn set_blocked(&mut self, cell: Cell, blocked: bool) -> Result<(), NavigationError> {
+        let idx = self.index(cell)?;
         self.blocked[idx] = blocked;
         Ok(())
     }
@@ -647,13 +698,18 @@ impl HeightfieldNavGrid {
         if !self.is_standable(start_idx) || !self.is_standable(goal_idx) {
             return Err(NavigationError::BlockedEndpoint);
         }
+        let min_cost = self
+            .cost_multipliers
+            .iter()
+            .copied()
+            .fold(f32::INFINITY, f32::min);
         let mut dist = vec![f32::INFINITY; self.blocked.len()];
         let mut parents = vec![usize::MAX; self.blocked.len()];
         let mut queue = BinaryHeap::new();
         dist[start_idx] = 0.0;
         parents[start_idx] = start_idx;
         queue.push(QueueEntry {
-            estimated: self.heuristic(start, goal, start),
+            estimated: self.heuristic(start, goal, start) * min_cost,
             cost: 0.0,
             index: start_idx,
         });
@@ -681,6 +737,7 @@ impl HeightfieldNavGrid {
                 &mut parents,
                 &mut queue,
                 goal,
+                min_cost,
             );
             let directions = [
                 (-1_i32, 0_i32, 1.0_f32),
@@ -721,12 +778,12 @@ impl HeightfieldNavGrid {
                         continue;
                     }
                 }
-                let cost = entry.cost + step;
+                let cost = entry.cost + step * self.cost_multipliers[next_idx];
                 if cost + 1e-5 < dist[next_idx] {
                     dist[next_idx] = cost;
                     parents[next_idx] = entry.index;
                     queue.push(QueueEntry {
-                        estimated: cost + self.heuristic(next, goal, start),
+                        estimated: cost + self.heuristic(next, goal, start) * min_cost,
                         cost,
                         index: next_idx,
                     });
@@ -736,6 +793,10 @@ impl HeightfieldNavGrid {
         Err(NavigationError::Unreachable)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "link relaxation shares the search scratch and heuristic scale without allocating"
+    )]
     fn relax_links(
         &self,
         current: Cell,
@@ -744,6 +805,7 @@ impl HeightfieldNavGrid {
         parents: &mut [usize],
         queue: &mut BinaryHeap<QueueEntry>,
         goal: Cell,
+        min_cost: f32,
     ) {
         for link in &self.links {
             let (target, link_cost) = if link.from == current {
@@ -759,12 +821,12 @@ impl HeightfieldNavGrid {
             if !self.is_standable(target_idx) {
                 continue;
             }
-            let next = cost + link_cost;
+            let next = cost + link_cost * self.cost_multipliers[target_idx];
             if next + 1e-5 < dist[target_idx] {
                 dist[target_idx] = next;
                 parents[target_idx] = self.index(current).unwrap_or(usize::MAX);
                 queue.push(QueueEntry {
-                    estimated: next + self.heuristic(target, goal, target),
+                    estimated: next + self.heuristic(target, goal, target) * min_cost,
                     cost: next,
                     index: target_idx,
                 });
@@ -1055,5 +1117,48 @@ mod tests {
             Err(NavigationError::BlockedEndpoint)
         );
         assert_eq!(grid.inflate_obstacles(4), Err(NavigationError::InvalidCell));
+    }
+
+    #[test]
+    fn heightfield_cost_multiplier_prefers_cheaper_detour_and_legacy_default_is_unchanged() {
+        let mut grid = HeightfieldNavGrid::new(5, 3, 15, 1.0, 0.45, 0.6, 1.8).unwrap();
+        assert_eq!(grid.cost_multiplier(cell(2, 1)).unwrap(), 1.0);
+        let baseline = grid.find_path_3d(cell(0, 1), cell(4, 1), 64).unwrap();
+        assert_eq!(
+            baseline.cells,
+            vec![cell(0, 1), cell(1, 1), cell(2, 1), cell(3, 1), cell(4, 1)]
+        );
+        grid.set_cost_multiplier(cell(2, 1), 50.0).unwrap();
+        let detoured = grid.find_path_3d(cell(0, 1), cell(4, 1), 64).unwrap();
+        assert!(!detoured.cells.contains(&cell(2, 1)));
+        assert!(detoured.cells.contains(&cell(2, 0)) || detoured.cells.contains(&cell(2, 2)));
+        assert_eq!(grid.cost_multiplier(cell(2, 1)).unwrap(), 50.0);
+
+        for invalid in [0.0, -1.0, f32::NAN, f32::INFINITY, 2_000_000.0] {
+            assert_eq!(
+                grid.set_cost_multiplier(cell(2, 1), invalid),
+                Err(NavigationError::InvalidCell)
+            );
+        }
+        assert_eq!(
+            grid.set_cost_multiplier(cell(5, 0), 2.0),
+            Err(NavigationError::InvalidCell)
+        );
+        assert_eq!(
+            grid.cost_multiplier(cell(5, 0)),
+            Err(NavigationError::InvalidCell)
+        );
+
+        grid.set_cost_multiplier(cell(2, 1), 1.0).unwrap();
+        assert_eq!(
+            grid.find_path_3d(cell(0, 1), cell(4, 1), 64).unwrap(),
+            baseline
+        );
+
+        grid.set_span(cell(2, 1), 2.5, 4.0, false).unwrap();
+        grid.set_blocked(cell(2, 1), true).unwrap();
+        assert_eq!(grid.walkable_elevation(cell(2, 1)).unwrap(), None);
+        grid.set_blocked(cell(2, 1), false).unwrap();
+        assert_eq!(grid.walkable_elevation(cell(2, 1)).unwrap(), Some(2.5));
     }
 }

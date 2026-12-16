@@ -139,7 +139,7 @@ fn effects() -> Vec<SchemaEntry> {
         entry(
             "game.particle-emitter-3d.v1",
             "effects",
-            "Particle source with rate, lifetime, shape, color and optional force-field/collider modules.",
+            "Particle source with rate, lifetime, shape, color, rotation, noise, sub-emitters and optional force-field/collider modules.",
             &ParticleEmitter3D {
                 rate: 8.,
                 lifetime: 1.,
@@ -158,6 +158,11 @@ fn effects() -> Vec<SchemaEntry> {
                 damping: 0.,
                 color_jitter: 0.,
                 size_jitter: 0.,
+                name: Some("embers".into()),
+                rotation_min: -0.5,
+                rotation_max: 0.5,
+                angular_velocity_min: -1.,
+                angular_velocity_max: 1.,
                 modules: vec![
                     voxy_gameplay::ParticleModule3D::ForceField {
                         shape: voxy_gameplay::ParticleFieldShape3D::Sphere { radius: 1. },
@@ -182,7 +187,22 @@ fn effects() -> Vec<SchemaEntry> {
                         restitution: 0.5,
                         friction: 0.1,
                     },
+                    voxy_gameplay::ParticleModule3D::Noise {
+                        strength: 1.,
+                        frequency: 1.,
+                        scroll: [0.; 3],
+                        seed: 0,
+                        octaves: 1,
+                    },
                 ],
+                sub_emitters: vec![voxy_gameplay::ParticleSubEmitter3D {
+                    target: "embers".into(),
+                    on_birth: false,
+                    on_death: true,
+                    count: 1,
+                    max_depth: 1,
+                    inherit_velocity: 0.,
+                }],
             },
         ),
         entry(

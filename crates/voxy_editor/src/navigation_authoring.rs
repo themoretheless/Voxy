@@ -19,6 +19,7 @@ pub(crate) fn field_label(path: &str) -> &str {
         "/max_slope_tan" => "Max slope tangent",
         "/min_clearance" => "Headroom (m)",
         "/group" => "Group",
+        path if path.starts_with("/area_filter/") => "Area filter",
         _ => path,
     }
 }
@@ -33,6 +34,7 @@ pub(crate) fn schema_field_label<'a>(schema: &str, path: &'a str) -> Option<&'a 
         "game.npc-nav-mesh-destination.v1" => nav_destination_field_label(path),
         "game.nav-group.v1" => nav_group_field_label(path),
         "game.nav-bounds.v1" => nav_bounds_field_label(path),
+        "game.nav-area.v1" => nav_area_field_label(path),
         _ => None,
     }
 }
@@ -66,6 +68,12 @@ fn nav_mesh_link_field_label(path: &str) -> Option<&'static str> {
 }
 
 fn nav_destination_field_label(path: &str) -> Option<&'static str> {
+    if path
+        .strip_prefix("/area_filter/")
+        .is_some_and(|index| index.parse::<usize>().is_ok())
+    {
+        return Some("Area filter");
+    }
     Some(match path {
         "/goal/0" => "Goal X",
         "/goal/1" => "Goal Y",
@@ -93,6 +101,20 @@ fn nav_bounds_field_label(path: &str) -> Option<&'static str> {
         "/max/0" => "Bounds max X",
         "/max/1" => "Bounds max Y",
         "/max/2" => "Bounds max Z",
+        _ => return None,
+    })
+}
+
+fn nav_area_field_label(path: &str) -> Option<&'static str> {
+    Some(match path {
+        "/name" => "Area name",
+        "/cost" => "Area cost multiplier",
+        "/min/0" => "Area min X",
+        "/min/1" => "Area min Y",
+        "/min/2" => "Area min Z",
+        "/max/0" => "Area max X",
+        "/max/1" => "Area max Y",
+        "/max/2" => "Area max Z",
         _ => return None,
     })
 }
@@ -138,6 +160,7 @@ impl App {
                 min_clearance: 2. * half_y,
                 goal: [position.x, position.z],
                 group: None,
+                area_filter: None,
             };
             object
                 .components
@@ -222,6 +245,27 @@ mod tests {
         }
         assert_eq!(
             schema_field_label("game.npc-nav-mesh-destination.v1", "/goal/3"),
+            None
+        );
+        assert_eq!(
+            schema_field_label("game.npc-nav-mesh-destination.v1", "/area_filter/0"),
+            Some("Area filter")
+        );
+        assert_eq!(field_label("/area_filter/0"), "Area filter");
+        for (path, label) in [
+            ("/name", "Area name"),
+            ("/cost", "Area cost multiplier"),
+            ("/min/0", "Area min X"),
+            ("/min/1", "Area min Y"),
+            ("/min/2", "Area min Z"),
+            ("/max/0", "Area max X"),
+            ("/max/1", "Area max Y"),
+            ("/max/2", "Area max Z"),
+        ] {
+            assert_eq!(schema_field_label("game.nav-area.v1", path), Some(label));
+        }
+        assert_eq!(
+            schema_field_label("game.nav-area.v1", "/area_filter/0"),
             None
         );
         assert_eq!(schema_field_label("game.character.v1", "/goal/0"), None);
