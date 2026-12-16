@@ -1,122 +1,17 @@
-//! Debugger actions, session wiring and the bounded debug panel for the Rust
-//! game workspace. Kept separate from `view.rs` so the editor layout file stays
-//! focused on the source/browser chrome.
-use super::super::view::{BORDER, MINT, MUTED, PANEL, TEXT};
+//! Debugger actions, session wiring and bounded stop/start orchestration for
+//! the Rust game workspace. Panel rendering lives in `debug_panel.rs`; the
+//! crate-level scriptable facade lives in `debugger_api.rs`.
 use super::debug::{
-    self, Breakpoint, DebugBackend, DebugCommand, DebugOutput, DebugSession, DebugState, DebugStop,
-    LaunchSpec, MAX_BREAKPOINTS,
+    self, DebugBackend, DebugCommand, DebugOutput, DebugSession, DebugState, LaunchSpec, STOP_GRACE,
 };
+use super::debug_panel;
 use super::{Action, Result, RustGame, cargo};
-use egui::{Color32, Key, Rect, RichText, ScrollArea, TextEdit, Ui, UiBuilder, vec2};
 use std::path::PathBuf;
 
-pub(super) const PANEL_WIDTH: f32 = 360.;
-const ERROR: Color32 = Color32::from_rgb(255, 159, 146);
-const BREAKPOINT: Color32 = Color32::from_rgb(255, 121, 108);
-const OUTPUT_DISPLAY_CHARS: usize = 4096;
-
-/// Stable id of the breakpoint entry field so global editor shortcuts can
-/// avoid stealing Delete from text input.
-pub(super) fn input_id(editor_id: u64) -> egui::Id {
-    egui::Id::new(("rust-debug-breakpoint-input", editor_id))
-}
-
-/// Screen rectangle of the debug panel for a given window width, file count and
-/// cargo-pane top edge. Mirrors the layout in `view::editor`.
-pub(super) fn panel_rect(width: f32, files: usize, top: f32) -> Rect {
-    Rect::from_min_max(
-        egui::pos2(width - 8. - PANEL_WIDTH, super::view::code_top(files)),
-        egui::pos2(width - 8., top - 7.),
-    )
-}
-
-enum PanelAction {
-    None,
-    Start,
-    Stop,
-    Continue,
-    Pause,
-    StepOver,
-    StepInto,
-    StepOut,
-    AddCursor,
-    AddInput,
-    Remove(u64),
-}
-
-struct PanelFlags {
-    session_active: bool,
-    building: bool,
-    locked: bool,
-    can_start: bool,
-}
-
-fn tail_chars(text: &str, limit: usize) -> &str {
-    let count = text.chars().count();
-    if count <= limit {
-        return text;
-    }
-    let skip = count - limit;
-    let mut index = 0;
-    for (seen, (byte, _)) in text.char_indices().enumerate() {
-        if seen == skip {
-            index = byte;
-            break;
-        }
-    }
-    &text[index..]
-}
-
-fn debug_button(ui: &mut Ui, text: &str, enabled: bool) -> bool {
-    ui.add_enabled(
-        enabled,
-        egui::Button::new(
-            RichText::new(text)
-                .size(13.)
-                .color(if enabled { TEXT } else { MUTED }),
-        )
-        .fill(PANEL)
-        .stroke(egui::Stroke::new(1., BORDER))
-        .corner_radius(5),
-    )
-    .clicked()
-}
-
-fn state_color(state: &DebugState) -> Color32 {
-    match state {
-        DebugState::Stopped(_) => MINT,
-        DebugState::Running | DebugState::Starting => TEXT,
-        DebugState::Error(_) | DebugState::Crashed(_) => ERROR,
-        _ => MUTED,
-    }
-}
-
-fn state_label(state: &DebugState) -> String {
-    match state {
-        DebugState::Idle => "Idle".into(),
-        DebugState::Building => "Building debug host-game…".into(),
-        DebugState::Starting => "Starting debugger…".into(),
-        DebugState::Running => "Running".into(),
-        DebugState::Stopped(stop) => match stop.location() {
-            Some(location) => format!("{} at {location}", stop.reason.label()),
-            None => stop.reason.label().to_owned(),
-        },
-        DebugState::Crashed(stop) => match stop.location() {
-            Some(location) => format!("crashed at {location}"),
-            None => "crashed".into(),
-        },
-        DebugState::Exited { code, success } => {
-            let status = code.map_or_else(|| "no status".to_owned(), |code| format!("code {code}"));
-            if *success {
-                format!("Exited ({status})")
-            } else {
-                format!("Exited with error ({status})")
-            }
-        }
-        DebugState::Terminated => "Terminated".into(),
-        DebugState::Error(error) => format!("Error: {error}"),
-    }
-}
+pub(super) const PANEL_WIDTH: f32 = debug_panel::PANEL_WIDTH;
+#[cfg(test)]
+pub(super) use debug_panel::input_id;
+pub(super) use debug_panel::{panel_input_focused, panel_rect};
 
 impl RustGame {
     pub(super) fn debug_session_active(&self) -> bool {
@@ -128,23 +23,32 @@ impl RustGame {
     }
 
     pub(super) fn debug_active(&self) -> bool {
-        self.debug_session_active() || self.debug_build_active()
+        self.debug.worker_active() || self.debug_build_active()
     }
 
-    /// Terminates the debuggee (if any) and joins the session worker. Safe to
-    /// call from Close/Back/drop paths.
+    /// Terminates the debuggee without ever blocking the UI for more than
+    /// `STOP_GRACE`. Fast backends join normally; a hung worker is detached
+    /// after killing the registered debugger/inferior PIDs and reaped in the
+    /// background while the panel shows "Stopping…".
     pub(super) fn stop_debug(&mut self) {
-        if let Some(mut session) = self.debug.session.take() {
-            let snapshot = session.terminate_and_join();
+        let Some(mut session) = self.debug.session.take() else {
+            return;
+        };
+        self.debug.state = DebugState::Stopping;
+        self.error = None;
+        self.message = "Stopping debugger…".into();
+        session.request_terminate();
+        if session.wait_inactive(STOP_GRACE) {
+            session.finish();
+            let snapshot = session.snapshot();
             self.debug.output = snapshot.output;
-            if !matches!(
-                self.debug.state,
-                DebugState::Exited { .. } | DebugState::Crashed(_)
-            ) {
-                self.debug.state = DebugState::Terminated;
-            }
-            self.error = None;
+            self.debug.notice = snapshot.notice.map(|notice| notice.message);
+            self.debug.state = DebugState::Terminated;
             self.message = "Debug session terminated.".into();
+        } else {
+            session.kill_now();
+            self.debug.stopping = Some(session.detach());
+            self.message = "Stopping debugger…".into();
         }
     }
 
@@ -178,6 +82,9 @@ impl RustGame {
         if self.child.is_some() {
             return Err("Close the running game editor before debugging.".into());
         }
+        if self.debug.stopping_active() {
+            return Err("The debugger is still stopping. Wait for it to finish.".into());
+        }
         if self.debug.session_active() {
             return Err("Stop the current debug session before starting another.".into());
         }
@@ -194,6 +101,9 @@ impl RustGame {
         if self.build.is_some() || self.child.is_some() || self.debug.session_active() {
             return Err("A Rust game editor, build or debug session is already running.".into());
         }
+        if self.debug.stopping_active() {
+            return Err("The debugger is still stopping. Wait for it to finish.".into());
+        }
         let source = self.source.as_ref().ok_or("Choose a Rust game.")?;
         let revision = source.revision()?;
         self.stop_debug();
@@ -202,6 +112,12 @@ impl RustGame {
         self.debug.stale = false;
         self.debug.output = DebugOutput::default();
         self.debug.input_error = None;
+        self.debug.watch_error = None;
+        self.debug.inspect_error = None;
+        self.debug.notice = None;
+        self.debug.inspect = None;
+        self.debug.watchpoints.clear();
+        self.debug.watch_next_id = 0;
         match cargo::Build::start_debug(revision, self.offline) {
             Ok(build) => self.build = Some(build),
             Err(error) => {
@@ -215,31 +131,45 @@ impl RustGame {
         Ok(())
     }
 
-    /// Starts a debug session for an already-built program. `backend` is
-    /// injected by tests/automation; production selects LLDB or GDB.
+    /// Starts a debug session. Backends supplied by tests/automation are used
+    /// directly; production builds LLDB/GDB inside the worker thread via
+    /// `start_lazy`, so startup never blocks the UI thread.
     pub(super) fn debug_start_session(
         &mut self,
         spec: LaunchSpec,
         backend: Option<Box<dyn DebugBackend>>,
     ) -> std::result::Result<(), String> {
         self.stop_debug();
-        let backend = match backend {
-            Some(backend) => backend,
-            None => debug::open_backend(&spec.program, &spec.cwd)?,
+        self.debug.stopping = None;
+        let breakpoints = self.debug.breakpoints.clone();
+        let session = match backend {
+            Some(backend) => DebugSession::start(spec, breakpoints, backend),
+            None => {
+                let program = spec.program.clone();
+                let cwd = spec.cwd.clone();
+                DebugSession::start_lazy(spec, breakpoints, move |kill| {
+                    debug::open_backend(&program, &cwd, kill)
+                })
+            }
         };
-        let session = DebugSession::start(spec, self.debug.breakpoints.clone(), backend);
         self.debug.session = Some(session);
         self.debug.state = DebugState::Starting;
         self.debug.output = DebugOutput::default();
         self.debug.stale = false;
         self.debug.open = true;
         self.debug.input_error = None;
-        self.notify("Debugging host-game…");
+        self.debug.watch_error = None;
+        self.debug.inspect_error = None;
+        self.debug.notice = None;
+        self.debug.inspect = None;
+        self.debug.watchpoints.clear();
+        self.debug.watch_next_id = 0;
+        self.notify("Starting debugger…");
         Ok(())
     }
 
     /// Called when a debug-profile Cargo build completes; verifies the source
-    /// revision and launches the built executable under the debugger.
+    /// revision and spawns the debugger worker asynchronously.
     pub(super) fn finish_debug_build(&mut self, program: PathBuf) -> Result<()> {
         let result = (|| -> std::result::Result<(), String> {
             let source = self.source.as_ref().ok_or("Choose a Rust game.")?;
@@ -272,12 +202,35 @@ impl RustGame {
         let previous = self.debug.state.clone();
         if let Some(session) = &self.debug.session {
             let snapshot = session.snapshot();
-            self.debug.state = snapshot.state;
-            self.debug.output = snapshot.output;
+            self.debug.state = snapshot.state.clone();
+            self.debug.output = snapshot.output.clone();
+            self.debug.notice = snapshot
+                .notice
+                .as_ref()
+                .map(|notice| notice.message.clone());
+            if let Some(id) = snapshot
+                .notice
+                .as_ref()
+                .and_then(|notice| notice.watchpoint)
+            {
+                self.debug
+                    .watchpoints
+                    .retain(|watchpoint| watchpoint.id != id);
+            }
+            self.debug.inspect.clone_from(&snapshot.inspect);
             if !snapshot.active
                 && let Some(mut session) = self.debug.session.take()
             {
                 session.finish();
+            }
+        }
+        if let Some(stopping) = &self.debug.stopping {
+            let snapshot = stopping.snapshot();
+            if !snapshot.active {
+                self.debug.stopping = None;
+                self.debug.output = snapshot.output;
+                self.debug.notice = snapshot.notice.map(|notice| notice.message);
+                self.debug.state = DebugState::Terminated;
             }
         }
         if self.debug.state != previous {
@@ -286,9 +239,16 @@ impl RustGame {
                     self.error = None;
                     self.message = "Debugging host-game…".into();
                 }
-                DebugState::Stopped(stop) => {
+                DebugState::Stopping => {
                     self.error = None;
+                    self.message = "Stopping debugger…".into();
+                }
+                DebugState::Stopped(stop) => {
                     self.message = format!("Paused: {}", stop.summary());
+                    self.error = stop
+                        .condition_error
+                        .as_ref()
+                        .map(|error| format!("Breakpoint condition error: {error}"));
                 }
                 DebugState::Crashed(stop) => {
                     self.error = Some(format!("Debugged game crashed: {}", stop.summary()));
@@ -314,45 +274,163 @@ impl RustGame {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn debug_add_breakpoint(
         &mut self,
         rel: &str,
         line: u32,
     ) -> std::result::Result<u64, String> {
-        let Some(source) = self.source.as_ref() else {
-            return Err("Choose a Rust game first.".into());
-        };
-        let id = self.debug.add_breakpoint(source, rel, line);
-        if id.is_ok() {
-            self.debug.input_error = None;
-        }
-        id
+        self.debug_add_breakpoint_with_condition(rel, line, None)
     }
 
-    pub(super) fn debug_add_breakpoint_spec(
+    pub(super) fn debug_add_breakpoint_with_condition(
         &mut self,
-        spec: &str,
+        rel: &str,
+        line: u32,
+        condition: Option<&str>,
     ) -> std::result::Result<u64, String> {
         let Some(source) = self.source.as_ref() else {
             return Err("Choose a Rust game first.".into());
         };
-        let id = self.debug.add_breakpoint_spec(source, spec);
+        let id = self
+            .debug
+            .add_breakpoint_with_condition(source, rel, line, condition);
         if id.is_ok() {
             self.debug.input_error = None;
+            self.debug.notice = None;
         }
         id
     }
 
+    pub(super) fn debug_add_breakpoint_spec_with_condition(
+        &mut self,
+        spec: &str,
+        condition: Option<&str>,
+    ) -> std::result::Result<u64, String> {
+        let Some(source) = self.source.as_ref() else {
+            return Err("Choose a Rust game first.".into());
+        };
+        let id = self
+            .debug
+            .add_breakpoint_spec_with_condition(source, spec, condition);
+        if id.is_ok() {
+            self.debug.input_error = None;
+            self.debug.notice = None;
+        }
+        id
+    }
+
+    #[cfg(test)]
     pub(super) fn debug_add_breakpoint_at_cursor(&mut self) -> std::result::Result<u64, String> {
+        self.debug_add_breakpoint_at_cursor_with_condition(None)
+    }
+
+    pub(super) fn debug_add_breakpoint_at_cursor_with_condition(
+        &mut self,
+        condition: Option<&str>,
+    ) -> std::result::Result<u64, String> {
         let (rel, line) = match self.source.as_ref() {
             Some(source) => (source.active().rel.clone(), self.debug.cursor_line.max(1)),
             None => return Err("Choose a Rust game first.".into()),
         };
-        self.debug_add_breakpoint(&rel, line)
+        self.debug_add_breakpoint_with_condition(&rel, line, condition)
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "called by the crate-level scriptable debugger API"
+        )
+    )]
+    pub(super) fn debug_set_breakpoint_condition(
+        &mut self,
+        id: u64,
+        condition: Option<&str>,
+    ) -> std::result::Result<bool, String> {
+        let result = self.debug.set_breakpoint_condition(id, condition);
+        if result.is_ok() {
+            self.debug.notice = None;
+        }
+        result
     }
 
     pub(super) fn debug_remove_breakpoint(&mut self, id: u64) -> bool {
         self.debug.remove_breakpoint(id)
+    }
+
+    pub(super) fn debug_add_watchpoint(
+        &mut self,
+        target: &str,
+        size: u8,
+    ) -> std::result::Result<u64, String> {
+        if !self.debug.session_active() || !self.debug.state.is_stopped() {
+            return Err("Stop the debuggee before adding a watchpoint.".into());
+        }
+        let id = self.debug.add_watchpoint(target, size)?;
+        self.debug.watch_error = None;
+        self.debug.notice = None;
+        Ok(id)
+    }
+
+    pub(super) fn debug_remove_watchpoint(&mut self, id: u64) -> bool {
+        self.debug.remove_watchpoint(id)
+    }
+
+    pub(super) fn debug_evaluate(&mut self, expression: &str) -> std::result::Result<(), String> {
+        let expression = debug::inspect::validate_expression(expression)?;
+        let Some(session) = &self.debug.session else {
+            return Err("Stop the debuggee before evaluating expressions.".into());
+        };
+        if !session.active() || !self.debug.state.is_stopped() {
+            return Err("Stop the debuggee before evaluating expressions.".into());
+        }
+        if !session.evaluate(expression) {
+            return Err("The debug session is not running.".into());
+        }
+        self.debug.inspect_error = None;
+        Ok(())
+    }
+
+    pub(super) fn debug_read_memory(
+        &mut self,
+        target: &str,
+        bytes: usize,
+    ) -> std::result::Result<(), String> {
+        let target = debug::inspect::validate_memory_target(target)?;
+        let bytes = debug::inspect::validate_memory_bytes(bytes)?;
+        let Some(session) = &self.debug.session else {
+            return Err("Stop the debuggee before reading memory.".into());
+        };
+        if !session.active() || !self.debug.state.is_stopped() {
+            return Err("Stop the debuggee before reading memory.".into());
+        }
+        if !session.read_memory(target, bytes) {
+            return Err("The debug session is not running.".into());
+        }
+        self.debug.inspect_error = None;
+        Ok(())
+    }
+
+    pub(super) fn debug_select_thread(&mut self, thread_id: u32) -> bool {
+        let Some(session) = &self.debug.session else {
+            return false;
+        };
+        if !session.active() || !self.debug.state.is_stopped() {
+            return false;
+        }
+        session.select_location(thread_id, 0)
+    }
+
+    pub(super) fn debug_select_frame(&mut self, frame_index: usize) -> bool {
+        let Some(session) = &self.debug.session else {
+            return false;
+        };
+        if !session.active() || !self.debug.state.is_stopped() {
+            return false;
+        }
+        let thread_id = self.debug.state.stop().map_or(0, |stop| stop.thread.id);
+        session.select_location(thread_id, frame_index)
     }
 
     /// Scriptable command entry used by the panel and tests. Commands that do
@@ -399,362 +477,8 @@ impl RustGame {
         }
     }
 
-    pub(super) fn draw_debug_panel(&mut self, ui: &mut Ui, rect: Rect) {
-        ui.painter().rect_filled(rect, 0, PANEL);
-        ui.painter().rect_stroke(
-            rect,
-            0,
-            egui::Stroke::new(1., BORDER),
-            egui::StrokeKind::Inside,
-        );
-        let inner = rect.shrink2(vec2(10., 8.));
-        let mut child = ui.new_child(UiBuilder::new().id_salt("debug-panel").max_rect(inner));
-        child.set_clip_rect(inner);
-        ScrollArea::vertical()
-            .id_salt("debug-panel-scroll")
-            .auto_shrink([false, false])
-            .show(&mut child, |ui| self.debug_panel_contents(ui));
-    }
-
-    fn debug_panel_contents(&mut self, ui: &mut Ui) {
-        let state = self.debug.state.clone();
-        let output = self.debug.output.clone();
-        let breakpoints = self.debug.breakpoints.clone();
-        let stale = self.debug.stale;
-        let session_active = self.debug.session_active();
-        let building = self.build.as_ref().is_some_and(cargo::Build::is_debug);
-        let active_rel = self
-            .source
-            .as_ref()
-            .map(|source| source.active().rel.clone())
-            .unwrap_or_default();
-        let cursor_line = self.debug.cursor_line.max(1);
-        let locked = self.prompt.is_some();
-        let flags = PanelFlags {
-            session_active,
-            building,
-            locked,
-            can_start: !locked && self.build.is_none(),
-        };
-        let mut action = PanelAction::None;
-
-        ui.set_width((PANEL_WIDTH - 24.).max(120.));
-        ui.spacing_mut().item_spacing = vec2(6., 6.);
-        panel_header(ui, &state);
-        panel_controls(ui, &state, &flags, &mut action);
-        if stale && session_active {
-            ui.label(
-                RichText::new(
-                    "Source changed since this debug build; stop and start debugging to rebuild.",
-                )
-                .size(12.)
-                .color(ERROR),
-            );
-        }
-        if building {
-            ui.label(
-                RichText::new("Debug build running; Cargo output appears in the panel below.")
-                    .size(12.)
-                    .color(MUTED),
-            );
-        }
-        if let Some(stop) = state.stop() {
-            panel_stop_section(ui, stop);
-        }
-        ui.separator();
-        self.debug_breakpoints_section(
-            ui,
-            &breakpoints,
-            &active_rel,
-            cursor_line,
-            locked,
-            &mut action,
-        );
-        ui.separator();
-        panel_output_section(ui, &output);
-        if !locked {
-            self.apply_panel_action(action);
-        }
-    }
-
-    fn debug_breakpoints_section(
-        &mut self,
-        ui: &mut Ui,
-        breakpoints: &[Breakpoint],
-        active_rel: &str,
-        cursor_line: u32,
-        locked: bool,
-        action: &mut PanelAction,
-    ) {
-        let input_error = self.debug.input_error.clone();
-        ui.horizontal(|ui| {
-            ui.label(RichText::new("BREAKPOINTS").size(12.).color(MUTED));
-            ui.label(
-                RichText::new(format!(
-                    "{}/{}  (click a line number to add at cursor)",
-                    breakpoints.len(),
-                    MAX_BREAKPOINTS
-                ))
-                .size(11.)
-                .color(MUTED),
-            );
-        });
-        if breakpoints.is_empty() {
-            ui.label(
-                RichText::new("No breakpoints. Use the cursor or file:line input below.")
-                    .size(12.)
-                    .color(MUTED),
-            );
-        }
-        for breakpoint in breakpoints {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(format!("● {}", breakpoint.label()))
-                        .monospace()
-                        .size(12.)
-                        .color(BREAKPOINT),
-                );
-                if debug_button(ui, "Remove", !locked) {
-                    *action = PanelAction::Remove(breakpoint.id);
-                }
-            });
-        }
-        ui.label(
-            RichText::new(format!("Cursor: {active_rel}:{cursor_line}"))
-                .monospace()
-                .size(12.)
-                .color(MUTED),
-        );
-        ui.horizontal_wrapped(|ui| {
-            if debug_button(ui, "Add at cursor", !locked && !active_rel.is_empty()) {
-                *action = PanelAction::AddCursor;
-            }
-        });
-        ui.horizontal(|ui| {
-            let field = ui.add(
-                TextEdit::singleline(&mut self.debug.input)
-                    .id(input_id(self.editor_id))
-                    .hint_text("src/main.rs:42")
-                    .desired_width(190.)
-                    .char_limit(200)
-                    .interactive(!locked),
-            );
-            let enter =
-                !locked && field.lost_focus() && ui.input(|input| input.key_pressed(Key::Enter));
-            if debug_button(ui, "Add", !locked) || enter {
-                *action = PanelAction::AddInput;
-            }
-        });
-        if let Some(error) = &input_error {
-            ui.label(RichText::new(error).size(12.).color(ERROR));
-        }
-    }
-
-    fn apply_panel_action(&mut self, action: PanelAction) {
-        match action {
-            PanelAction::None => {}
-            PanelAction::Start => {
-                if let Err(error) = self.request(Action::Debug) {
-                    self.report(error.to_string());
-                }
-            }
-            PanelAction::Stop => {
-                if self.build.as_ref().is_some_and(cargo::Build::is_debug) {
-                    if let Some(build) = &self.build {
-                        build.cancel();
-                    }
-                    self.debug.state = DebugState::Idle;
-                    self.notify("Cancelling Cargo…");
-                } else {
-                    self.stop_debug();
-                }
-            }
-            PanelAction::Continue
-            | PanelAction::Pause
-            | PanelAction::StepOver
-            | PanelAction::StepInto
-            | PanelAction::StepOut => {
-                let command = match action {
-                    PanelAction::Continue => DebugCommand::Continue,
-                    PanelAction::Pause => DebugCommand::Pause,
-                    PanelAction::StepOver => DebugCommand::StepOver,
-                    PanelAction::StepInto => DebugCommand::StepInto,
-                    _ => DebugCommand::StepOut,
-                };
-                if !self.debug_command(command) {
-                    self.report("The debug session is not ready for that command.".into());
-                }
-            }
-            PanelAction::AddCursor => {
-                if let Err(error) = self.debug_add_breakpoint_at_cursor() {
-                    self.debug.input_error = Some(error);
-                }
-            }
-            PanelAction::AddInput => {
-                let spec = self.debug.input.clone();
-                match self.debug_add_breakpoint_spec(&spec) {
-                    Ok(_) => self.debug.input.clear(),
-                    Err(error) => self.debug.input_error = Some(error),
-                }
-            }
-            PanelAction::Remove(id) => {
-                self.debug_remove_breakpoint(id);
-            }
-        }
-    }
-}
-
-fn panel_header(ui: &mut Ui, state: &DebugState) {
-    ui.horizontal(|ui| {
-        ui.label(RichText::new("DEBUG").size(13.).color(MUTED));
-        ui.label(
-            RichText::new(state_label(state))
-                .size(13.)
-                .color(state_color(state)),
-        );
-    });
-}
-
-fn panel_controls(ui: &mut Ui, state: &DebugState, flags: &PanelFlags, action: &mut PanelAction) {
-    let stopped = state.is_stopped();
-    let running = state.is_running();
-    ui.horizontal_wrapped(|ui| {
-        if flags.session_active || flags.building {
-            if debug_button(ui, "Stop", !flags.locked) {
-                *action = PanelAction::Stop;
-            }
-        } else if debug_button(ui, "Start debugging", flags.can_start) {
-            *action = PanelAction::Start;
-        }
-        if debug_button(
-            ui,
-            "Continue",
-            !flags.locked && flags.session_active && stopped,
-        ) {
-            *action = PanelAction::Continue;
-        }
-        if debug_button(
-            ui,
-            "Pause",
-            !flags.locked && flags.session_active && running,
-        ) {
-            *action = PanelAction::Pause;
-        }
-        if debug_button(
-            ui,
-            "Step over",
-            !flags.locked && flags.session_active && stopped,
-        ) {
-            *action = PanelAction::StepOver;
-        }
-        if debug_button(
-            ui,
-            "Step into",
-            !flags.locked && flags.session_active && stopped,
-        ) {
-            *action = PanelAction::StepInto;
-        }
-        if debug_button(
-            ui,
-            "Step out",
-            !flags.locked && flags.session_active && stopped,
-        ) {
-            *action = PanelAction::StepOut;
-        }
-    });
-}
-
-fn panel_stop_section(ui: &mut Ui, stop: &DebugStop) {
-    let location = stop
-        .location()
-        .unwrap_or_else(|| "no project source location".into());
-    ui.label(
-        RichText::new(format!("Stopped: {} at {location}", stop.reason.label()))
-            .size(13.)
-            .color(MINT),
-    );
-    if !stop.thread.name.is_empty() {
-        ui.label(
-            RichText::new(format!("Thread {}: {}", stop.thread.id, stop.thread.name))
-                .size(12.)
-                .color(MUTED),
-        );
-    }
-    ui.label(RichText::new("BACKTRACE").size(12.).color(MUTED));
-    if stop.frames.is_empty() {
-        ui.label(RichText::new("(no frames)").size(12.).color(MUTED));
-    }
-    for frame in &stop.frames {
-        let location = frame.location().unwrap_or_else(|| "<unknown>".into());
-        let color = if frame.index == 0 { MINT } else { TEXT };
-        ui.label(
-            RichText::new(format!("#{} {}  {}", frame.index, location, frame.function))
-                .monospace()
-                .size(12.)
-                .color(color),
-        );
-    }
-    if stop.frames_truncated {
-        ui.label(
-            RichText::new(format!("(first {} frames shown)", stop.frames.len()))
-                .size(11.)
-                .color(MUTED),
-        );
-    }
-    ui.label(RichText::new("LOCALS").size(12.).color(MUTED));
-    if stop.locals.is_empty() {
-        ui.label(RichText::new("(no locals)").size(12.).color(MUTED));
-    }
-    for local in &stop.locals {
-        let kind = if local.argument { "arg" } else { "let" };
-        let type_name = if local.type_name.is_empty() {
-            String::new()
-        } else {
-            format!(": {}", local.type_name)
-        };
-        ui.label(
-            RichText::new(format!(
-                "{kind} {}{} = {}",
-                local.name, type_name, local.value
-            ))
-            .monospace()
-            .size(12.)
-            .color(TEXT),
-        );
-    }
-    if stop.locals_truncated {
-        ui.label(
-            RichText::new(format!("(first {} values shown)", stop.locals.len()))
-                .size(11.)
-                .color(MUTED),
-        );
-    }
-}
-
-fn panel_output_section(ui: &mut Ui, output: &DebugOutput) {
-    ui.label(RichText::new("OUTPUT").size(12.).color(MUTED));
-    let mut any_output = false;
-    for (title, text, truncated) in [
-        ("stdout", output.stdout.as_str(), output.stdout_truncated),
-        ("stderr", output.stderr.as_str(), output.stderr_truncated),
-    ] {
-        if text.is_empty() && !truncated {
-            continue;
-        }
-        any_output = true;
-        ui.label(RichText::new(title).size(11.).color(MUTED));
-        let tail = tail_chars(text, OUTPUT_DISPLAY_CHARS);
-        ui.label(RichText::new(tail).monospace().size(12.).color(TEXT));
-        if truncated || tail.len() < text.len() {
-            ui.label(RichText::new("(bounded tail)").size(11.).color(MUTED));
-        }
-    }
-    if !any_output {
-        ui.label(
-            RichText::new("(no program output yet)")
-                .size(12.)
-                .color(MUTED),
-        );
+    pub(super) fn draw_debug_panel(&mut self, ui: &mut egui::Ui, rect: egui::Rect) {
+        debug_panel::draw(self, ui, rect);
     }
 }
 

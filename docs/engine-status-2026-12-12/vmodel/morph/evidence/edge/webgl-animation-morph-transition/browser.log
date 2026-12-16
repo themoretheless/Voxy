@@ -1,23 +1,23 @@
-[1216/121405.467299:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Microsoft Edge/Crashpad/throttle_store.dat: Operation not permitted (1)
-[1216/121405.468999:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Microsoft Edge/Crashpad/throttle_store.dat: Operation not permitted (1)
-[43862:3281841:1216/121405.517551:ERROR:components/crash/core/app/crashpad.cc:658] Could not update Watson retry experiment state
+[1216/140136.320667:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Microsoft Edge/Crashpad/throttle_store.dat: Operation not permitted (1)
+[1216/140136.322305:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Microsoft Edge/Crashpad/throttle_store.dat: Operation not permitted (1)
+[34176:3898945:1216/140136.367116:ERROR:components/crash/core/app/crashpad.cc:658] Could not update Watson retry experiment state
 
-DevTools listening on ws://127.0.0.1:54527/devtools/browser/3329b4de-43ae-4291-9b4a-9ccbcf807990
-[43868:3281887:1216/121405.774192:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
-[43868:3281969:1216/121405.774497:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
-[43868:3281887:1216/121405.774777:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
-[43868:3281969:1216/121405.774819:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
-[43868:3281887:1216/121405.774922:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
-[43868:3281969:1216/121405.774963:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
-[43868:3281887:1216/121405.816282:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
-[43868:3281969:1216/121405.816370:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
-[43868:3281887:1216/121405.816766:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
-[43868:3281969:1216/121405.816824:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
-[43868:3281887:1216/121405.816948:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
-[43868:3281969:1216/121405.816993:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
-[43868:3281887:1216/121405.817171:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
-[43868:3281969:1216/121405.817239:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
-[43862:3281841:1216/121405.847490:ERROR:base/mac/launchd.cc:81] PIDForJob: error 1
-2026-12-16 12:14:06.112 Microsoft Edge[43862:3281848] Error: stepSQLStatement:toCompletionWithRetry - stepping returned unhandled result=8, DB=/Users/themoretheless/Library/Caches/com.microsoft.edgemac/Cache.db
-2026-12-16 12:14:06.534 Microsoft Edge[43862:3281847] Error: stepSQLStatement:toCompletionWithRetry - stepping returned unhandled result=8, DB=/Users/themoretheless/Library/Caches/com.microsoft.edgemac/Cache.db
-2026-12-16 12:14:06.535 Microsoft Edge[43862:3281848] Error: stepSQLStatement:toCompletionWithRetry - stepping returned unhandled result=8, DB=/Users/themoretheless/Library/Caches/com.microsoft.edgemac/Cache.db
+DevTools listening on ws://127.0.0.1:55795/devtools/browser/990c4988-ee15-405f-918a-93ce571e9427
+[34180:3898982:1216/140136.585683:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[34180:3899055:1216/140136.588347:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[34180:3898982:1216/140136.588579:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[34180:3899055:1216/140136.588624:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[34180:3898982:1216/140136.588713:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[34180:3899055:1216/140136.588751:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[34180:3898982:1216/140136.623481:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[34180:3899055:1216/140136.623542:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[34180:3898982:1216/140136.624049:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[34180:3899055:1216/140136.624103:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[34180:3898982:1216/140136.624373:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[34180:3899055:1216/140136.624426:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[34180:3898982:1216/140136.624741:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[34180:3899055:1216/140136.624827:ERROR:ui/display/mac/cv_display_link_mac.mm:221] CVDisplayLinkCreateWithCGDisplay failed. CVReturn: -6670
+[34176:3898945:1216/140136.651781:ERROR:base/mac/launchd.cc:81] PIDForJob: error 1
+2026-12-16 14:01:36.909 Microsoft Edge[34176:3898948] Error: stepSQLStatement:toCompletionWithRetry - stepping returned unhandled result=8, DB=/Users/themoretheless/Library/Caches/com.microsoft.edgemac/Cache.db
+2026-12-16 14:01:37.343 Microsoft Edge[34176:3898947] Error: stepSQLStatement:toCompletionWithRetry - stepping returned unhandled result=8, DB=/Users/themoretheless/Library/Caches/com.microsoft.edgemac/Cache.db
+2026-12-16 14:01:37.343 Microsoft Edge[34176:3898949] Error: stepSQLStatement:toCompletionWithRetry - stepping returned unhandled result=8, DB=/Users/themoretheless/Library/Caches/com.microsoft.edgemac/Cache.db

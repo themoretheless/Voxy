@@ -105,6 +105,8 @@ pub struct Renderer {
     depth_view: wgpu::TextureView,
     native_vegetation: Option<crate::NativeVegetation>,
     bodycam_enabled: bool,
+    /// Opt-in far photoreal detail LOD (`--far-photoreal-fast`); false keeps full detail.
+    far_photoreal_fast: bool,
     bodycam_rig: BodycamRig,
     bodycam_flashlight_pos: Vec3,
     bodycam_flashlight_dir: Vec3,
@@ -439,6 +441,7 @@ impl Renderer {
             depth_view,
             native_vegetation: None,
             bodycam_enabled: false,
+            far_photoreal_fast: false,
             bodycam_rig,
             bodycam_flashlight_pos,
             bodycam_flashlight_dir,

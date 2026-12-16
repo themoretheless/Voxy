@@ -24,6 +24,10 @@ def make_run(
     far_refresh=None,
     extra_args=None,
     stage_far_refresh=None,
+    present_requested="auto",
+    present_mode="fifo",
+    scenario=None,
+    display_refresh_hz=120.0,
 ):
     """Write synthetic frames.csv/json/gpu.csv/log matching voxy_shell profile output."""
     samples = []
@@ -68,8 +72,17 @@ def make_run(
     rows = qws.parse_csv(csv_path)
     presented = qws.presented_intervals(rows)
     stats = qws.stats(presented)
+    resolved_scenario = scenario or ("far-edit" if far_refresh else "terrain")
     report = {
-        "scenario": "far-edit" if far_refresh else "terrain",
+        "scenario": resolved_scenario,
+        "present_mode_requested": present_requested,
+        "present_mode": present_mode,
+        "display": {
+            "monitor": "test-monitor",
+            "refresh_hz": display_refresh_hz,
+            "window_position": [100, 50],
+            "window_size": [1920, 1080],
+        },
         "adapter": 'AdapterInfo { name: "Test GPU", backend: Metal }',
         "frames": len(rows),
         "presented_frames": sum(1 for row in rows if row["presented"]),
@@ -166,7 +179,8 @@ def make_run(
         arm=arm,
         app="test",
         extra_args=extra_args if extra_args is not None else ["--stream-terrain"],
-        profile_scenario="far-edit" if far_refresh else "terrain",
+        profile_scenario=resolved_scenario,
+        present_mode=present_requested,
         warmup=1.0,
         seconds=1.0,
     )
@@ -422,11 +436,193 @@ class OutputDirTest(unittest.TestCase):
 
 
 class FarEditTest(unittest.TestCase):
+    def test_present_mode_recorded_with_non_vsync_and_fallback_notes(self):
+        parser = qws.build_parser()
+        self.assertEqual(parser.parse_args(["--present-mode", "immediate"]).present_mode, "immediate")
+        self.assertIsNone(parser.parse_args([]).present_mode)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            immediate_dir = root / "immediate"
+            immediate_dir.mkdir()
+            meta = make_run(
+                immediate_dir,
+                [4.0, 4.2, 5.0],
+                far=True,
+                arm="far-async",
+                present_requested="immediate",
+                present_mode="immediate",
+            )
+            run = qws.summarize_run(immediate_dir, meta)
+            self.assertEqual(run["present_mode_requested"], "immediate")
+            self.assertEqual(run["present_mode"], "immediate")
+            self.assertFalse(run["present_fallback"])
+            summary = qws.aggregate_arm([run])
+            self.assertEqual(summary["far-async"]["present_mode"], "immediate")
+            readme = qws.format_readme(
+                {
+                    "generated_at": "now",
+                    "host": "test",
+                    "app": "app",
+                    "app_sha256": "0" * 64,
+                    "output": str(root),
+                    "profile_scenario": "terrain",
+                    "present_mode_requested": "immediate",
+                    "pairs": 1,
+                    "runs": 1,
+                    "arm_order": ["far-async"],
+                    "orders": [["far-async"]],
+                    "arms": summary,
+                    "run_details": [run],
+                }
+            )
+            self.assertIn("Presentation: requested `immediate`; effective `immediate`", readme)
+            self.assertIn("**Non-vsync presentation:**", readme)
+            self.assertIn("not display scanout", readme)
+            self.assertIn("Display/window: monitor `test-monitor` refresh 120 Hz", readme)
+            # A 160 Hz secondary display changes the FIFO pacing quantum; the README must
+            # record the actual display instead of assuming 120 Hz.
+            hz_dir = root / "hz160"
+            hz_dir.mkdir()
+            meta = make_run(
+                hz_dir,
+                [6.2, 6.3, 6.4],
+                far=True,
+                arm="far-async",
+                present_requested="fifo",
+                present_mode="fifo",
+                display_refresh_hz=160.0,
+            )
+            run160 = qws.summarize_run(hz_dir, meta)
+            self.assertEqual(run160["display"]["refresh_hz"], 160.0)
+            summary160 = qws.aggregate_arm([run160])
+            readme160 = qws.format_readme(
+                {
+                    "generated_at": "now",
+                    "host": "test",
+                    "app": "app",
+                    "app_sha256": "0" * 64,
+                    "output": str(root),
+                    "profile_scenario": "terrain",
+                    "present_mode_requested": "fifo",
+                    "window_monitor_requested": "refresh:160",
+                    "pairs": 1,
+                    "runs": 1,
+                    "arm_order": ["far-async"],
+                    "orders": [["far-async"]],
+                    "arms": summary160,
+                    "run_details": [run160],
+                }
+            )
+            self.assertIn("recorded a 160 Hz display", readme160)
+            self.assertIn("requested via `--window-monitor refresh:160`", readme160)
+            # Mailbox is not advertised on Metal: effective FIFO is flagged as fallback.
+            fallback_dir = root / "fallback"
+            fallback_dir.mkdir()
+            meta = make_run(
+                fallback_dir,
+                [8.0, 8.2, 8.4],
+                far=True,
+                arm="far-async",
+                present_requested="mailbox",
+                present_mode="fifo",
+            )
+            run = qws.summarize_run(fallback_dir, meta)
+            self.assertTrue(run["present_fallback"])
+            summary = qws.aggregate_arm([run])
+            self.assertTrue(summary["far-async"]["present_fallback"])
+            readme = qws.format_readme(
+                {
+                    "generated_at": "now",
+                    "host": "test",
+                    "app": "app",
+                    "app_sha256": "0" * 64,
+                    "output": str(root),
+                    "profile_scenario": "terrain",
+                    "present_mode_requested": "mailbox",
+                    "pairs": 1,
+                    "runs": 1,
+                    "arm_order": ["far-async"],
+                    "orders": [["far-async"]],
+                    "arms": summary,
+                    "run_details": [run],
+                }
+            )
+            self.assertIn("Present-mode fallback", readme)
+            self.assertNotIn("**Non-vsync presentation:**", readme)
+
+    def test_far_edit_race_requires_cancelled_counter_and_readme_note(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            counters = {
+                "sync": False,
+                "edit_commits": 500,
+                "started": 190,
+                "completed": 60,
+                "uploads": 55,
+                "stale_discarded": 200,
+                "cancelled": 2,
+                "coalesced": 300,
+            }
+            meta = make_run(
+                root,
+                [8.0, 8.2, 8.4],
+                transitions=2,
+                far=2,
+                far_refresh=counters,
+                scenario="far-edit-race",
+            )
+            run = qws.summarize_run(root, meta)
+            self.assertEqual(run["profile_scenario"], "far-edit-race")
+            self.assertEqual(run["workload"]["far_refresh"]["cancelled"], 2)
+            summary = qws.aggregate_arm([run])
+            readme = qws.format_readme(
+                {
+                    "generated_at": "now",
+                    "host": "test",
+                    "app": "app",
+                    "app_sha256": "0" * 64,
+                    "output": str(root),
+                    "profile_scenario": "far-edit-race",
+                    "pairs": 1,
+                    "runs": 1,
+                    "arm_order": ["far-async"],
+                    "orders": [["far-async"]],
+                    "arms": summary,
+                    "run_details": [run],
+                }
+            )
+            self.assertIn("`far-edit-race` scenario", readme)
+            # cancelled==0 and missing transitions must both be rejected for this scenario.
+            no_cancel = dict(counters, cancelled=0)
+            meta = make_run(
+                root,
+                [8.0, 8.2, 8.4],
+                transitions=2,
+                far=2,
+                far_refresh=no_cancel,
+                scenario="far-edit-race",
+            )
+            with self.assertRaises(ValueError):
+                qws.summarize_run(root, meta)
+            meta = make_run(
+                root,
+                [8.0, 8.2, 8.4],
+                transitions=0,
+                far=2,
+                far_refresh=counters,
+                scenario="far-edit-race",
+            )
+            with self.assertRaises(ValueError):
+                qws.summarize_run(root, meta)
+
     def test_bodycam_arm_requires_far_edit_scenario(self):
         qws.validate_arm_scenario(["far-async", "far-sync"], "terrain")
         qws.validate_arm_scenario(["far-lod", "bodycam"], "far-edit")
+        qws.validate_arm_scenario(["bodycam", "bodycam-fast"], "far-edit")
         with self.assertRaises(ValueError):
             qws.validate_arm_scenario(["bodycam"], "terrain")
+        with self.assertRaises(ValueError):
+            qws.validate_arm_scenario(["bodycam-fast"], "terrain")
         with self.assertRaises(ValueError):
             qws.validate_arm_scenario(["far-async", "bodycam"], "terrain")
         self.assertIn("--profile-scenario far-edit --arms far-lod,bodycam", qws.__doc__)

@@ -1,27 +1,32 @@
 //! Oriented rigid-composite scene integration.
 //!
 //! A dynamic [`RigidComposite3D`] is a rigid assembly of local boxes sharing
-//! one root transform. In oriented-capable scenes (no joints with a
-//! representable triangle mesh, or a mesh-free scene, or mesh-free joint scenes
-//! in oriented joint mode) it is integrated by
-//! [`physics::oriented_composite_3d::step_oriented_composites_3d_ccd`] or, when
-//! a static triangle mesh is present,
-//! [`physics::oriented_composite_3d::step_oriented_scene_with_mesh_3d_ccd`]:
-//! composites, single boxes, capsules and spheres share one scene world with
-//! exact composite-vs-box/capsule/sphere/composite/static contacts, mass
-//! properties about the centre of mass (parallel-axis inertia, full 3x3
-//! inverse inertia) and conservative CCD. The root rotation orients the
-//! assembly; the root translation is the body-frame origin, while dynamics
+//! one root transform. In oriented-capable scenes (a mesh-free scene, a
+//! representable triangle mesh with or without joints, or joint scenes in
+//! oriented joint mode) it is integrated by
+//! [`physics::oriented_composite_3d::step_oriented_composites_3d_ccd`] (no mesh,
+//! no joints), by
+//! [`physics::oriented_composite_3d::step_oriented_scene_with_mesh_3d_ccd`] (a
+//! representable static triangle mesh, no joints), or by the joint-capable
+//! solver in `physics::oriented_joints_3d` (joint scenes, with or without a
+//! mesh). Composites, single boxes, capsules and spheres then share one scene
+//! world with exact composite-vs-box/capsule/sphere/composite/static/mesh
+//! contacts, mass properties about the centre of mass (parallel-axis inertia,
+//! full 3x3 inverse inertia) and conservative CCD. The root rotation orients
+//! the assembly; the root translation is the body-frame origin, while dynamics
 //! track the centre of mass.
 //!
 //! Internally each composite's parts are stored as oriented part boxes (so the
 //! existing query paths see exact part OBBs) that mirror the composite body
 //! state: every part shares the body orientation, angular velocity, centre-of-
 //! mass velocity and sleeping flag, and its centre is
-//! `root + R * local_offset`. Legacy mixed scenes (a mesh scene with joints, or
-//! a triangle mesh that cannot form a valid bounded mesh) keep identity
-//! composites on the historical compound path; rotated dynamic composites are
-//! rejected there because that solver cannot rotate a compound.
+//! `root + R * local_offset`. Oriented joint scenes (mesh-free or joint+mesh)
+//! are integrated by the joint-capable solver in `physics::oriented_joints_3d`
+//! instead. Legacy mixed scenes (identity/rest joint scenes with
+//! legacy-compatible joints, or a triangle mesh that cannot form a valid
+//! bounded mesh) keep identity composites on the historical compound path;
+//! rotated dynamic composites are rejected there because that solver cannot
+//! rotate a compound.
 use super::*;
 use physics::oriented_3d::quat_rotate;
 use physics::oriented_composite_3d::{
@@ -334,8 +339,10 @@ impl Scene3dPhysics {
         Ok(true)
     }
 
-    /// Rejects rotated dynamic composites in legacy-only scenes (triangle
-    /// meshes or joints), whose compound solver cannot rotate a rigid assembly.
+    /// Rejects rotated dynamic composites in legacy-only scenes (an
+    /// unconvertible triangle mesh), whose compound solver cannot rotate a
+    /// rigid assembly. Scenes with no mesh or a representable mesh (including
+    /// mesh+joint scenes) are oriented-capable and accept rotated composites.
     pub(super) fn check_rotated_composites_supported(&self) -> Result<(), GameplayError> {
         if self.oriented_capable {
             return Ok(());
@@ -346,7 +353,7 @@ impl Scene3dPhysics {
             .any(|group| group.has_orientation(&self.bodies))
         {
             return Err(
-                "rotated 3D rigid composites require an oriented scene (a mesh-free scene or a representable triangle mesh without joints)"
+                "rotated 3D rigid composites require an oriented scene (a mesh-free scene or a representable triangle mesh)"
                     .into(),
             );
         }

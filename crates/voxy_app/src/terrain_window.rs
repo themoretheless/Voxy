@@ -1134,4 +1134,123 @@ mod tests {
         assert!(!app.far_lod_dirty);
         assert_eq!(app.far_lod_fingerprint, Some(expected_fingerprint));
     }
+
+    fn far_refresh_test_app() -> (VoxyApp, ChunkPos, Arc<voxy_runtime::BootstrapTerrainSource>) {
+        let (scene, source) =
+            crate::bootstrap::build_startup_scene(voxy_render::GraphicsOptions::default(), 0, 2)
+                .unwrap();
+        let anchor = scene.anchor;
+        let config = voxy_runtime::FarLodConfig::single(1, 1).unwrap();
+        let source = Arc::new(source);
+        let app = VoxyApp {
+            world: Some(scene.world),
+            far_lod: Some(config),
+            far_lod_cache: Some(Arc::new(std::sync::Mutex::new(
+                voxy_runtime::FarLodCache::default(),
+            ))),
+            far_lod_source: Some(Arc::clone(&source)),
+            terrain_center: anchor,
+            terrain_radius: 0,
+            terrain_layers: 2,
+            ..Default::default()
+        };
+        (app, anchor, source)
+    }
+
+    fn wait_far_refresh_finished(app: &mut VoxyApp) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while app
+            .pending_far_refresh
+            .as_ref()
+            .is_some_and(|pending| !pending.worker.is_finished())
+        {
+            assert!(
+                Instant::now() < deadline,
+                "far refresh worker did not finish"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn far_refresh_cancellation_discards_pending_build_on_terrain_publish() {
+        let (mut app, _, _) = far_refresh_test_app();
+        app.far_lod_dirty = true;
+        app.refresh_far_lod_after_edits().unwrap();
+        assert_eq!(app.far_refresh_started, 1);
+        assert!(app.pending_far_refresh.is_some());
+        // The terrain request/publish paths call `cancel_pending_far_refresh` before the
+        // worker result is polled; even if the worker already finished, the cancel token
+        // must make the result get discarded and counted as cancelled (no apply/upload).
+        app.cancel_pending_far_refresh();
+        wait_far_refresh_finished(&mut app);
+        app.refresh_far_lod_after_edits().unwrap();
+        assert!(app.pending_far_refresh.is_none());
+        assert_eq!(app.far_refresh_cancelled, 1);
+        assert_eq!(app.far_refresh_completed, 0);
+        assert_eq!(app.far_refresh_uploads, 0);
+        assert_eq!(app.far_refresh_stale, 0);
+        assert_eq!(app.far_refresh_started, 1);
+        assert_eq!(app.far_lod_fingerprint, None);
+        assert!(!app.far_lod_dirty);
+    }
+
+    #[test]
+    fn far_refresh_stale_center_discards_old_build_and_rebuilds_at_new_center() {
+        let (mut app, anchor, source) = far_refresh_test_app();
+        let next_center = ChunkPos {
+            x: anchor.x + 1,
+            ..anchor
+        };
+        let world = app.world.as_ref().unwrap();
+        let config = app.far_lod.as_ref().unwrap();
+        let expected_next = voxy_runtime::build_far_lod_window_layered(
+            &source,
+            world,
+            next_center,
+            0,
+            2,
+            config,
+            &voxy_core::CancelToken::new(),
+        )
+        .unwrap()
+        .fingerprint();
+        app.far_lod_dirty = true;
+        app.refresh_far_lod_after_edits().unwrap();
+        assert_eq!(app.far_refresh_started, 1);
+        assert_eq!(
+            app.pending_far_refresh
+                .as_ref()
+                .map(|pending| pending.center),
+            Some(anchor)
+        );
+        // A terrain window replacement moved the center while the old build was running.
+        // The finished-but-stale build must be discarded, counted as cancelled, and the
+        // still-dirty flag must schedule one follow-up build for the new center.
+        app.terrain_center = next_center;
+        app.far_lod_dirty = true;
+        wait_far_refresh_finished(&mut app);
+        app.refresh_far_lod_after_edits().unwrap();
+        assert_eq!(app.far_refresh_cancelled, 1);
+        assert_eq!(app.far_refresh_completed, 0);
+        assert_eq!(app.far_refresh_uploads, 0);
+        assert_eq!(app.far_refresh_started, 2);
+        assert_eq!(
+            app.pending_far_refresh
+                .as_ref()
+                .map(|pending| pending.center),
+            Some(next_center)
+        );
+        // Pretend the renderer already holds the next-center far layer so the follow-up
+        // takes the fingerprint-skip path without needing a GPU renderer in this unit test.
+        app.far_lod_fingerprint = Some(expected_next);
+        wait_far_refresh_finished(&mut app);
+        app.refresh_far_lod_after_edits().unwrap();
+        assert!(app.pending_far_refresh.is_none());
+        assert_eq!(app.far_refresh_cancelled, 1);
+        assert_eq!(app.far_refresh_completed, 1);
+        assert_eq!(app.far_refresh_uploads, 0);
+        assert_eq!(app.far_lod_fingerprint, Some(expected_next));
+        assert!(!app.far_lod_dirty);
+    }
 }

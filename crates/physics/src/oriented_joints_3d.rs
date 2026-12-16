@@ -10,6 +10,24 @@
 //!
 //! # Joint matrix
 //!
+//! Jointed bodies can also collide with a static triangle mesh through
+//! [`step_oriented_scene_with_mesh_and_joints_3d`] and its CCD variant
+//! (`TriangleMesh3D` from [`crate::oriented_triangle_3d`]): every dynamic part
+//! (composite parts included) resolves exact triangle contacts in the same
+//! sequential-impulse pass as pair contacts and joints, using the triangle
+//! core's per-shape manifolds, tolerances and material-less mesh rules (each
+//! part's own friction and restitution). Mesh contacts participate in the
+//! support-graph/hull sleep test and mesh scenes use the triangle core's
+//! slope-sleep speed limit; jointed bodies still never sleep. The CCD variant
+//! shares the bounded adaptive movement limit (linear and rotational rim
+//! displacement, including joint anchor arms) with mesh contacts: crossing a
+//! thin triangle, wall or floor cannot skip from one side to the other without
+//! an overlapping substep endpoint, so no separate mesh sweep is needed. The
+//! joint-only entry points above pass no mesh and keep their exact behaviour.
+//! Joint endpoints remain fixed in world space (world/static/body anchors);
+//! moving kinematic supports are a scene-level concern documented in
+//! `voxy_gameplay`'s oriented joint path.
+//!
 //! Every joint connects two [`JointEndpoint`]s. An endpoint is either a fixed
 //! world anchor ([`JointEndpoint::World`]), an anchor rigidly attached to a
 //! dynamic body ([`JointEndpoint::Dynamic`]) or an anchor attached to a static
@@ -127,7 +145,13 @@ mod solver;
 mod types;
 mod world;
 
-pub use solver::{step_oriented_bodies_with_joints_3d, step_oriented_bodies_with_joints_3d_ccd};
+#[cfg(test)]
+mod mesh_tests;
+
+pub use solver::{
+    step_oriented_bodies_with_joints_3d, step_oriented_bodies_with_joints_3d_ccd,
+    step_oriented_scene_with_mesh_and_joints_3d, step_oriented_scene_with_mesh_and_joints_3d_ccd,
+};
 pub use types::{
     DistanceJoint3D, FixedJoint3D, HingeJoint3D, HingeLimits, HingeMotor, JointBodyHandle,
     JointEndpoint, JointStaticHandle, OrientedJoint3D,

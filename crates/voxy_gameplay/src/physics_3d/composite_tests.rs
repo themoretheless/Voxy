@@ -1379,7 +1379,7 @@ fn composite_checkpoint_v6_roundtrip_legacy_tamper_and_continuation() {
 
     // Future versions are rejected; v1-v5 must not carry composite_roots.
     let mut future = wire.clone();
-    future["version"] = 9.into();
+    future["version"] = 10.into();
     reject(&mut restored, future, "future version");
     let mut stray = wire.clone();
     stray["version"] = 5.into();
@@ -2059,8 +2059,8 @@ fn composite_mixed_scene_fallback_and_rotated_rejection() {
         "AABB-only overlap would hit; true OBB must not"
     );
 
-    // A rotated dynamic composite is rejected in a legacy-only scene (joints or
-    // an unconvertible mesh).
+    // A rotated dynamic composite is rejected in a legacy-only scene (an
+    // unconvertible mesh).
     let mut scene = SceneGraph::new(2);
     let _mesh = legacy_triangle_mesh(&mut scene, [100.0, 0.0, 0.0]);
     let _composite = bar(

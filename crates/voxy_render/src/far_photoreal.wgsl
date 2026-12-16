@@ -246,7 +246,7 @@ fn evaluate_flashlight(
     return (diffuse + spec + clearcoat_spec) * led_radiance * n_dot_l;
 }
 
-fn flashlight_dust(ray_origin: vec3<f32>, surface_pos: vec3<f32>) -> vec3<f32> {
+fn flashlight_dust(ray_origin: vec3<f32>, surface_pos: vec3<f32>, steps: i32) -> vec3<f32> {
     if (camera.flashlight_pos.w < 0.5) {
         return vec3<f32>(0.0);
     }
@@ -258,7 +258,6 @@ fn flashlight_dust(ray_origin: vec3<f32>, surface_pos: vec3<f32>) -> vec3<f32> {
     let ray_dir = to_surface / max(length(to_surface), 1e-4);
     let light_dir = normalize(camera.flashlight_dir.xyz);
     var accum = vec3<f32>(0.0);
-    let steps = 8;
     let start_dist = 0.65;
     let step_len = (max_dist - start_dist) / f32(steps);
     for (var i: i32 = 0; i < steps; i = i + 1) {
@@ -287,19 +286,42 @@ fn shade_far(input: VertexOutput) -> vec4<f32> {
     let raw_ao = clamp(input.ao, 0.0, 1.0);
 
     // Multi-scale world-space FBM detail (same palette/relief calibration as near).
+    // `camera.viewport.z > 0.5` selects the opt-in far-detail LOD (`--far-photoreal-fast`):
+    // single-octave macro/fine noise, a one-octave analytic normal gradient, no mineral
+    // stain and a 2-step dust cone instead of 4-octave FBM + 3x finite differences + 8
+    // dust steps. Palette, puddles/clearcoat, reflection, flashlight and fog stay shared.
+    let fast = camera.viewport.z > 0.5;
     let p_fine = input.world_pos * 6.5;
-    let detail_fine = fbm3(p_fine);
-    let detail_micro = value_noise_3d(input.world_pos * 26.0);
-    let detail_macro = fbm3(input.world_pos * 0.42);
-    let detail_stain = fbm3(input.world_pos * vec3<f32>(0.85, 2.2, 0.85));
-    let eps = 0.035;
-    let df_dx = (fbm3(p_fine + vec3<f32>(eps, 0.0, 0.0)) - detail_fine)
-        + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(eps * 0.25, 0.0, 0.0)) * 26.0) - detail_micro);
-    let df_dy = (fbm3(p_fine + vec3<f32>(0.0, eps, 0.0)) - detail_fine)
-        + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(0.0, eps * 0.25, 0.0)) * 26.0) - detail_micro);
-    let df_dz = (fbm3(p_fine + vec3<f32>(0.0, 0.0, eps)) - detail_fine)
-        + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(0.0, 0.0, eps * 0.25)) * 26.0) - detail_micro);
-    var fbm_grad = vec3<f32>(df_dx, df_dy, df_dz) / eps;
+    var detail_fine = 0.0;
+    var detail_micro = 0.5;
+    var detail_macro = 0.0;
+    var detail_stain = 0.5;
+    var fbm_grad = vec3<f32>(0.0);
+    if (fast) {
+        detail_macro = value_noise_3d(input.world_pos * 0.42);
+        detail_fine = value_noise_3d(p_fine * 0.62);
+        let lp = input.world_pos * 3.4;
+        let ln0 = value_noise_3d(lp);
+        let leps = 0.09;
+        fbm_grad = vec3<f32>(
+            value_noise_3d(lp + vec3<f32>(leps, 0.0, 0.0)) - ln0,
+            value_noise_3d(lp + vec3<f32>(0.0, leps, 0.0)) - ln0,
+            value_noise_3d(lp + vec3<f32>(0.0, 0.0, leps)) - ln0
+        ) / leps * 0.55;
+    } else {
+        detail_fine = fbm3(p_fine);
+        detail_micro = value_noise_3d(input.world_pos * 26.0);
+        detail_macro = fbm3(input.world_pos * 0.42);
+        detail_stain = fbm3(input.world_pos * vec3<f32>(0.85, 2.2, 0.85));
+        let eps = 0.035;
+        let df_dx = (fbm3(p_fine + vec3<f32>(eps, 0.0, 0.0)) - detail_fine)
+            + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(eps * 0.25, 0.0, 0.0)) * 26.0) - detail_micro);
+        let df_dy = (fbm3(p_fine + vec3<f32>(0.0, eps, 0.0)) - detail_fine)
+            + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(0.0, eps * 0.25, 0.0)) * 26.0) - detail_micro);
+        let df_dz = (fbm3(p_fine + vec3<f32>(0.0, 0.0, eps)) - detail_fine)
+            + 0.32 * (value_noise_3d((input.world_pos + vec3<f32>(0.0, 0.0, eps * 0.25)) * 26.0) - detail_micro);
+        fbm_grad = vec3<f32>(df_dx, df_dy, df_dz) / eps;
+    }
 
     let tex_luma = dot(tex_sample.rgb, vec3<f32>(0.299, 0.587, 0.114));
     let tex_mod = clamp(0.78 + 0.35 * (tex_luma - 0.5), 0.55, 1.25);
@@ -343,7 +365,7 @@ fn shade_far(input: VertexOutput) -> vec4<f32> {
     let surface_wetness = clamp(wetness * 0.40 + puddle_mask * 0.90, 0.0, 1.0);
 
     // Concentric capillary raindrop ripples on standing water / puddles.
-    if (puddle_mask > 0.15 || input.material == 4u) {
+    if (!fast && (puddle_mask > 0.15 || input.material == 4u)) {
         let ripple_cell = floor(input.world_pos.xz * 1.8);
         let ripple_center = (ripple_cell + vec2<f32>(0.5, 0.5)) / 1.8;
         let ripple_dist = length(input.world_pos.xz - ripple_center);
@@ -363,7 +385,10 @@ fn shade_far(input: VertexOutput) -> vec4<f32> {
     let porous_albedo = pow(max(base_albedo, vec3<f32>(0.001)), vec3<f32>(1.38)) * 0.54;
     let albedo = mix(base_albedo, porous_albedo, surface_wetness);
     let raw_roughness = mix(base_roughness, 0.030, puddle_mask);
-    let roughness = geometric_specular_aa(n, raw_roughness);
+    var roughness = raw_roughness;
+    if (!fast) {
+        roughness = geometric_specular_aa(n, raw_roughness);
+    }
     let clearcoat_weight = smoothstep(0.20, 0.80, surface_wetness);
 
     let to_cam = camera.camera_eye.xyz - input.world_pos;
@@ -405,7 +430,8 @@ fn shade_far(input: VertexOutput) -> vec4<f32> {
     let flashlight_direct = evaluate_flashlight(
         input.world_pos, n, view_dir, albedo, roughness, f0, clearcoat_weight)
         * mix(0.42, 1.0, raw_ao);
-    let volumetric_beam = flashlight_dust(camera.camera_eye.xyz, input.world_pos);
+    let dust_steps = select(8, 2, fast);
+    let volumetric_beam = flashlight_dust(camera.camera_eye.xyz, input.world_pos, dust_steps);
 
     // No block-light term (far macros carry no per-voxel light volume).
     var hdr_color = albedo * sky_irradiance * multibounce_ao

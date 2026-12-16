@@ -194,7 +194,7 @@ Measured output (2026-12-16):
 
 - `cargo test --locked -p voxy_world -p voxy_mesher -p voxy_runtime -p voxy_render --lib`
   → world 39, mesher 19, runtime 60, render 417 passed / 76 ignored.
-- `cargo test --locked -p voxy_app --bin voxy_app` → 57 passed / 3 ignored;
+- `cargo test --locked -p voxy_app --bin voxy_app` → 60 passed / 3 ignored;
   `-p voxy_shell --lib` → 33 passed.
 - `cargo test --locked -p voxy_render --lib metal_offscreen_draws_far_and_near_to_far_handoff`
   and `metal_offscreen_bodycam_photoreal_pass_draws_far_and_near_occludes_handoff` → ok
@@ -211,12 +211,19 @@ Measured output (2026-12-16):
   `physics_3d/*` submodules) and depgraph passes cleanly — the earlier 1600-line
   oversized note is obsolete.
 - rustfmt check on changed files → clean; `git diff --check` → 0;
-  `python3 -m unittest tools/test_qualify_window_stress.py` → **17** tests OK (includes
-  far-edit scenario/counters, bodycam flag/scenario validation, `--clean` and README
-  coverage). Full `cargo fmt --all -- --check` is clean; workspace clippy and depgraph are
-  clean in the current tree. Evidence binaries `e1d29a45…` / `3a264b25…` predate the verbatim
-  `app_tick/far_edit.rs` extraction; the final rebuild is `3d9c1a86…` and a 1-pair
-  far-edit smoke on it reproduced the A/B.
+  `python3 -m unittest tools/test_qualify_window_stress.py` → **19** tests OK (includes
+  far-edit/far-edit-race counters, bodycam/bodycam-fast validation, present-mode
+  recording/fallback, window-monitor display recording, `--clean` and README coverage).
+  Full `cargo fmt --all -- --check` is clean; **workspace clippy** and **depgraph** are
+  clean in the current tree (all production files <1500 lines; `main.rs` helpers moved to
+  `app_tick/present_pacing.rs`). Evidence binaries: `e1d29a45…` / `3a264b25…` /
+  `3d9c1a86…` (round 21/22), `570d1113…` (round 23: built 12:48:43 from baseline
+  `e242cb92` + round-23 working-tree changes as of 12:48); final rebuild `c30b10cb…`
+  (13:11:31) also includes later physics/gameplay edits (editor edits do not link into
+  `voxy_app`) and the app helper/clippy changes. A short final-binary confirmation pair on
+  the M27P6 160 Hz display is archived under `window-stress/final-binary-confirmation/`
+  (far-edit far-sync p99 51.52/max 58.92 ms vs far-async p99 11.65/max 12.87 ms; bodycam
+  GPU p50 7.10/p95 12.10/p99 13.54 ms, fast GPU p50 7.47/p95 11.86/p99 14.61 ms).
 
 ## Windowed 1920x1080 stress qualification (round 21)
 
@@ -244,9 +251,9 @@ are documented in [`window-stress.md`](../window-stress.md) with raw artifacts u
   `far_refresh` stage max median 56.66 ms → 0.42 ms; far-async counters: edits 710,
   started 318, completed 65, uploads 60, stale_discarded 253, coalesced 645, cancelled 0.
   This closes the round-21 residual where genuine far refreshes were not exercised.
-  **Cancellation is untested**: `cancelled=0` in every run because there is no terrain
-  publication/center change; `cancel_pending_far_refresh` has no dedicated unit test.
-  Coalescing, stale-revision discard and fingerprint-skip apply are the tested paths.
+  Cancellation/stale-center are now covered by dedicated unit tests and `far-edit-race`
+  (`cancelled=2` per run); continuous race edits keep completed/uploads 0, so a
+  post-cancel upload in the same race run is not shown (far-edit async covers uploads).
 - **Round-22 windowed bodycam stress** (`window-stress/bodycam`, 3 pairs,
   binary `3a264b25…`): same far-edit stress with `--bodycam`; primary `far-async` holds
   p99 8.78 ms / 120.0 FPS (0 >12 ms except one 13.6 ms frame), while bodycam at
@@ -254,6 +261,55 @@ are documented in [`window-stress.md`](../window-stress.md) with raw artifacts u
   (max ~16–17 ms), frame p95/p99 16.61/16.73 ms, mixed 111.95 FPS, 555 >12 ms intervals
   across 3 runs; foreground far refresh ≤0.39 ms and coalesces. Strict 8.33 ms fails for
   bodycam (and 120 Hz pacing cannot meet 8.33 ms anyway).
+
+## Round-23: 160 Hz/intermediate presentation, cancellation, culling and far-detail LOD
+
+- **Non-main-display runs:** all round-23 windowed runs used the secondary M27P6 display
+  at 160 Hz via `--window-monitor refresh:160` (hidden window moved by winit position
+  probe until `current_monitor()` reports 160 Hz, resized to 1920x1080, then shown;
+  report records monitor/refresh/size/position). Built-in 120 Hz main display was not
+  used after steering; earlier evidence remains 120 Hz FIFO. Caveats: the hidden window is
+  briefly created on the default display before the move; warm-up monitor names are generic
+  so refresh/size matching can pick the wrong display if two monitors share it; the tool
+  records the actual display but does not fail on placement fallback — verify
+  `display.refresh_hz` in each summary (all round-23 runs report 160 Hz on `Monitor #10100`).
+- **Baseline/binary relation:** round-23 baseline commit is **`e242cb92`** (round 22);
+  main evidence binary `570d1113…` was built 12:48:43 from `e242cb92` + round-23 changes
+  as of 12:48, before later physics/gameplay (12:54–13:01), editor (13:03) and app
+  helper/clippy (13:02–13:07) edits. Final rebuild `c30b10cb…` includes those later
+  changes; renderer/far-LOD shaders and `terrain_window`/`far_edit` logic are unchanged
+  after the evidence build, and the final-binary confirmation pair is archived under
+  `window-stress/final-binary-confirmation/`.
+- **Present-mode / strict budget:** 160 Hz FIFO terrain p99 = 11.81 (baseline) / 9.03
+  (layered) / 8.98 ms (far-lod), far-edit far-async p99 8.80 ms; immediate (`--present-mode
+  immediate`, winit `ControlFlow::Poll`) p99 = 12.9–13.1 (terrain), 14.71 (far-async),
+  53.96 ms (far-sync) with 650–820 >12 ms intervals/run. **Strict 8.33 ms is not met**;
+  immediate/uncapped is a diagnostic mode (tearing/backpressure), not a gate path.
+- **Cancellation/stale-center:** dedicated tests
+  `far_refresh_cancellation_discards_pending_build_on_terrain_publish` and
+  `far_refresh_stale_center_discards_old_build_and_rebuilds_at_new_center` plus
+  `--profile-scenario far-edit-race` (corner-halo edit every tick; character teleported
+  +1 chunk at ticks 300/900 → two real window replacements) give `transitions=2,
+  cancelled=2` per run with far_refresh stage max ~0.18 ms. Continuous edits leave
+  completed/uploads 0 in race; far-edit async uploads cover that path.
+- **Culling audit/measurement:** near/far chunks are clip-space frustum-culled per camera;
+  vegetation instances are culled by camera clip, light clip and shadow-receiver band
+  proof (pixel+shadow equivalence proven by ignored GPU test
+  `clipped_vegetation_matches_full_draw_pixels`, passing). The culling OFF vs ON bodycam
+  measurement is a **loose, non-alternating before/after** (OFF separate 3-run summary vs
+  ON `bodycam` arm from a 5-run mixed summary; not paired): GPU p50 6.97 vs 7.64, p95
+  10.91 vs 12.19, p99 12.82 vs 14.48 ms; only 13 plants, GPU clock/order variance; OFF
+  even looked faster; inconclusive. Remaining unculled: combined skinned actor+animals draw
+  (small; camera at actor), full-screen shadow receiver/post (cannot cull), unused indirect
+  mesh; decals/overlays/water/medium absent in profile app. Distance/Hi-Z culling is not
+  pixel-safe.
+- **Far-detail LOD:** `--far-photoreal-fast`/`bodycam-fast` (single-octave macro/fine noise
+  and one-octave normal gradient; disables mineral stain, micro noise, specular AA and
+  puddle/water ripples; 2-step dust; palette/puddle mask/clearcoat/reflection/flashlight/
+  fog shared) reduced GPU p50 7.64→7.11 ms (−7%) but p95/p99/frame tail were flat/worse;
+  visual delta 406,734 px / mean RGB 0.02244 at 1080p. Bodycam remains GPU/frame-bound
+  (p95/p99 ~15.1/18.8 ms; far upload spikes up to 8.2 ms foreground); no attempt to weaken
+  the gate.
 
 ## Gaps / residuals
 

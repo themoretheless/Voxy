@@ -16,17 +16,26 @@ use std::{
         mpsc::{self, Receiver, Sender, TryRecvError},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[cfg(test)]
 pub(crate) mod fake;
 mod gdb;
-mod lldb;
+pub(crate) mod inspect;
+mod kill;
+pub(super) mod lldb;
+
+pub(crate) use inspect::{
+    DebuggerBreakpoint, DebuggerFrame, DebuggerSnapshot, DebuggerThread, DebuggerWatchpoint,
+};
+pub(super) use inspect::{InspectResult, InspectValue, MemoryDump, Notice, Watchpoint};
+pub(super) use kill::{KillSwitch, kill_group, kill_pid};
 
 pub(super) const MAX_BREAKPOINTS: usize = 32;
 pub(super) const MAX_FRAMES: usize = 32;
 pub(super) const MAX_LOCALS: usize = 32;
+pub(super) const MAX_THREADS: usize = 32;
 pub(super) const MAX_TEXT_CHARS: usize = 200;
 pub(super) const MAX_FUNCTION_CHARS: usize = 160;
 pub(super) const MAX_LOG_BYTES: usize = 64 * 1024;
@@ -35,6 +44,7 @@ pub(super) const MAX_WIRE_LINE: usize = 1024 * 1024;
 pub(super) const WORKER_TICK: Duration = Duration::from_millis(20);
 pub(super) const COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 pub(super) const LAUNCH_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const STOP_GRACE: Duration = Duration::from_millis(80);
 
 /// Truncates user-visible text to `max_chars` characters and replaces control
 /// characters so terminal-style debugger output cannot corrupt the panel.
@@ -59,11 +69,19 @@ pub(super) struct Breakpoint {
     pub id: u64,
     pub rel: String,
     pub line: u32,
+    pub condition: Option<String>,
 }
 
 impl Breakpoint {
     pub(super) fn label(&self) -> String {
         format!("{}:{}", self.rel, self.line)
+    }
+
+    pub(super) fn describe(&self) -> String {
+        match &self.condition {
+            Some(condition) => format!("{} if {}", self.label(), bound_text(condition, 100)),
+            None => self.label(),
+        }
     }
 }
 
@@ -137,6 +155,7 @@ pub(super) fn parse_breakpoint_spec(source: &Source, spec: &str) -> Result<(Stri
 pub(super) enum StopReason {
     Entry,
     Breakpoint,
+    Watchpoint,
     Step,
     Pause,
     Signal,
@@ -150,6 +169,7 @@ impl StopReason {
         match text {
             "entry" => Self::Entry,
             "breakpoint" => Self::Breakpoint,
+            "watchpoint" => Self::Watchpoint,
             "step" => Self::Step,
             "pause" => Self::Pause,
             "signal" => Self::Signal,
@@ -162,6 +182,7 @@ impl StopReason {
         match self {
             Self::Entry => "entry",
             Self::Breakpoint => "breakpoint",
+            Self::Watchpoint => "watchpoint",
             Self::Step => "step",
             Self::Pause => "paused",
             Self::Signal => "signal",
@@ -207,16 +228,34 @@ pub(super) struct DebugValue {
 pub(super) struct DebugStop {
     pub reason: StopReason,
     pub thread: ThreadInfo,
+    pub threads: Vec<ThreadInfo>,
+    pub threads_truncated: bool,
+    pub selected_frame: usize,
     pub frames: Vec<StackFrame>,
     pub locals: Vec<DebugValue>,
     pub frames_truncated: bool,
     pub locals_truncated: bool,
     pub breakpoint: Option<u64>,
+    pub watchpoint: Option<u64>,
+    pub watch_value: Option<String>,
+    pub condition_error: Option<String>,
 }
 
 impl DebugStop {
     pub(super) fn location(&self) -> Option<String> {
-        self.frames.first().and_then(StackFrame::location)
+        self.frames
+            .get(self.selected_frame.min(self.frames.len().saturating_sub(1)))
+            .and_then(StackFrame::location)
+    }
+
+    pub(super) fn thread_list(&self) -> Vec<ThreadInfo> {
+        if self.threads.is_empty() {
+            if self.thread.id == 0 && self.thread.name.is_empty() {
+                return Vec::new();
+            }
+            return vec![self.thread.clone()];
+        }
+        self.threads.clone()
     }
 
     pub(super) fn summary(&self) -> String {
@@ -360,6 +399,7 @@ pub(super) enum DebugState {
     Building,
     Starting,
     Running,
+    Stopping,
     Stopped(DebugStop),
     Crashed(DebugStop),
     Exited {
@@ -385,6 +425,35 @@ impl DebugState {
             _ => None,
         }
     }
+
+    pub(super) fn label(&self) -> String {
+        match self {
+            Self::Idle => "Idle".into(),
+            Self::Building => "Building debug host-game…".into(),
+            Self::Starting => "Starting debugger…".into(),
+            Self::Running => "Running".into(),
+            Self::Stopping => "Stopping debugger…".into(),
+            Self::Stopped(stop) => match stop.location() {
+                Some(location) => format!("{} at {location}", stop.reason.label()),
+                None => stop.reason.label().to_owned(),
+            },
+            Self::Crashed(stop) => match stop.location() {
+                Some(location) => format!("crashed at {location}"),
+                None => "crashed".into(),
+            },
+            Self::Exited { code, success } => {
+                let status =
+                    code.map_or_else(|| "no status".to_owned(), |code| format!("code {code}"));
+                if *success {
+                    format!("Exited ({status})")
+                } else {
+                    format!("Exited with error ({status})")
+                }
+            }
+            Self::Terminated => "Terminated".into(),
+            Self::Error(error) => format!("Error: {error}"),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -392,6 +461,8 @@ pub(super) struct DebugSnapshot {
     pub state: DebugState,
     pub output: DebugOutput,
     pub active: bool,
+    pub notice: Option<Notice>,
+    pub inspect: Option<InspectResult>,
 }
 
 #[derive(Clone, Debug)]
@@ -418,6 +489,7 @@ pub(super) enum BackendEvent {
     Stopped(DebugStop),
     Crashed(DebugStop),
     Exited { code: Option<i32>, success: bool },
+    Notice(String),
     Error(String),
 }
 
@@ -431,26 +503,56 @@ pub(super) trait DebugBackend: Send {
     fn poll(&mut self, timeout: Duration) -> Result<Option<BackendEvent>, String>;
     fn drain_output(&mut self) -> DebugOutput;
     fn shutdown(&mut self);
+
+    fn attach_kill_switch(&mut self, _switch: Arc<KillSwitch>) {}
+
+    fn add_watchpoint(&mut self, _watchpoint: &Watchpoint) -> Result<(), String> {
+        Err("Data watchpoints are not supported by this debugger.".into())
+    }
+
+    fn remove_watchpoint(&mut self, _id: u64) -> Result<(), String> {
+        Err("Data watchpoints are not supported by this debugger.".into())
+    }
+
+    fn evaluate(&mut self, _expression: &str) -> Result<InspectValue, String> {
+        Err("Expression evaluation is not supported by this debugger.".into())
+    }
+
+    fn read_memory(&mut self, _target: &str, _bytes: usize) -> Result<MemoryDump, String> {
+        Err("Memory reads are not supported by this debugger.".into())
+    }
+
+    fn select_location(
+        &mut self,
+        _thread_id: u32,
+        _frame_index: usize,
+    ) -> Result<DebugStop, String> {
+        Err("Thread/frame selection is not supported by this debugger.".into())
+    }
 }
 
-fn platform_backend(program: &Path, root: &Path) -> Result<Box<dyn DebugBackend>, String> {
+fn platform_backend(
+    program: &Path,
+    root: &Path,
+    kill: Arc<KillSwitch>,
+) -> Result<Box<dyn DebugBackend>, String> {
     let prefer_gdb = std::env::var_os("VOXY_DEBUG_BACKEND").is_some_and(|value| value == "gdb");
     if prefer_gdb && gdb::available() {
-        return gdb::GdbBackend::new(program, root)
+        return gdb::GdbBackend::new_with_kill(program, root, kill)
             .map(|backend| Box::new(backend) as Box<dyn DebugBackend>);
     }
     #[cfg(target_os = "macos")]
     {
-        lldb::LldbBackend::new(program, root)
+        lldb::LldbBackend::new_with_kill(program, root, kill)
             .map(|backend| Box::new(backend) as Box<dyn DebugBackend>)
     }
     #[cfg(not(target_os = "macos"))]
     {
         if gdb::available() {
-            gdb::GdbBackend::new(program, root)
+            gdb::GdbBackend::new_with_kill(program, root, kill)
                 .map(|backend| Box::new(backend) as Box<dyn DebugBackend>)
         } else {
-            lldb::LldbBackend::new(program, root)
+            lldb::LldbBackend::new_with_kill(program, root, kill)
                 .map(|backend| Box::new(backend) as Box<dyn DebugBackend>)
         }
     }
@@ -458,23 +560,59 @@ fn platform_backend(program: &Path, root: &Path) -> Result<Box<dyn DebugBackend>
 
 /// Open a debugger backend for the current platform (LLDB on macOS; GDB/MI on
 /// Linux when `gdb` is installed, otherwise LLDB if present).
-pub(super) fn open_backend(program: &Path, root: &Path) -> Result<Box<dyn DebugBackend>, String> {
+pub(super) fn open_backend(
+    program: &Path,
+    root: &Path,
+    kill: Arc<KillSwitch>,
+) -> Result<Box<dyn DebugBackend>, String> {
     if !program.is_file() {
         return Err(format!("Debug executable not found: {}", program.display()));
     }
-    platform_backend(program, root)
+    platform_backend(program, root, kill)
 }
 
 enum DebugRequest {
     SetBreakpoints(Vec<Breakpoint>),
     Command(DebugCommand),
     Terminate,
+    AddWatchpoint(Watchpoint),
+    RemoveWatchpoint(u64),
+    Evaluate(String),
+    ReadMemory { target: String, bytes: usize },
+    SelectLocation { thread_id: u32, frame_index: usize },
 }
 
 struct Shared {
     state: DebugState,
     output: DebugOutput,
     active: bool,
+    notice: Option<Notice>,
+    inspect: Option<InspectResult>,
+}
+
+fn snapshot_of(shared: &Arc<Mutex<Shared>>) -> DebugSnapshot {
+    let state = shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    DebugSnapshot {
+        state: state.state.clone(),
+        output: state.output.clone(),
+        active: state.active,
+        notice: state.notice.clone(),
+        inspect: state.inspect.clone(),
+    }
+}
+
+/// Handle to a detached session worker after a bounded stop timed out; a
+/// reaper thread joins the worker while the UI keeps polling this handle.
+pub(super) struct DetachedSession {
+    shared: Arc<Mutex<Shared>>,
+}
+
+impl DetachedSession {
+    pub(super) fn snapshot(&self) -> DebugSnapshot {
+        snapshot_of(&self.shared)
+    }
 }
 
 /// UI-facing handle to a running debug session worker.
@@ -482,6 +620,7 @@ pub(super) struct DebugSession {
     shared: Arc<Mutex<Shared>>,
     requests: Sender<DebugRequest>,
     worker: Option<JoinHandle<()>>,
+    kill: Arc<KillSwitch>,
 }
 
 impl DebugSession {
@@ -490,16 +629,50 @@ impl DebugSession {
         breakpoints: Vec<Breakpoint>,
         backend: Box<dyn DebugBackend>,
     ) -> Self {
+        Self::spawn(spec, breakpoints, move |_kill| Ok(backend))
+    }
+
+    /// Spawns the worker without creating the backend on the caller's thread.
+    /// Startup (LLDB/GDB process creation and handshake) happens off the UI
+    /// thread; failures surface as the session's `Error` state. The factory
+    /// receives the kill switch so a hung startup process can be cancelled by
+    /// `stop_debug` after the bounded grace period.
+    pub(super) fn start_lazy(
+        spec: LaunchSpec,
+        breakpoints: Vec<Breakpoint>,
+        factory: impl FnOnce(Arc<KillSwitch>) -> Result<Box<dyn DebugBackend>, String> + Send + 'static,
+    ) -> Self {
+        Self::spawn(spec, breakpoints, factory)
+    }
+
+    fn spawn(
+        spec: LaunchSpec,
+        breakpoints: Vec<Breakpoint>,
+        factory: impl FnOnce(Arc<KillSwitch>) -> Result<Box<dyn DebugBackend>, String> + Send + 'static,
+    ) -> Self {
         let shared = Arc::new(Mutex::new(Shared {
             state: DebugState::Starting,
             output: DebugOutput::default(),
             active: true,
+            notice: None,
+            inspect: None,
         }));
         let (requests, receiver) = mpsc::channel();
         let worker_shared = Arc::clone(&shared);
+        let kill = Arc::new(KillSwitch::default());
+        let worker_kill = Arc::clone(&kill);
         let worker = thread::Builder::new()
             .name("voxy-rust-debug".into())
-            .spawn(move || run_worker(backend, spec, breakpoints, receiver, worker_shared))
+            .spawn(move || {
+                run_worker(
+                    factory,
+                    spec,
+                    breakpoints,
+                    receiver,
+                    worker_shared,
+                    worker_kill,
+                );
+            })
             .ok();
         if worker.is_none() {
             let mut state = shared
@@ -512,19 +685,12 @@ impl DebugSession {
             shared,
             requests,
             worker,
+            kill,
         }
     }
 
     pub(super) fn snapshot(&self) -> DebugSnapshot {
-        let state = self
-            .shared
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        DebugSnapshot {
-            state: state.state.clone(),
-            output: state.output.clone(),
-            active: state.active,
-        }
+        snapshot_of(&self.shared)
     }
 
     pub(super) fn active(&self) -> bool {
@@ -544,13 +710,87 @@ impl DebugSession {
         self.requests.send(DebugRequest::Command(command)).is_ok()
     }
 
+    pub(super) fn add_watchpoint(&self, watchpoint: Watchpoint) -> bool {
+        self.requests
+            .send(DebugRequest::AddWatchpoint(watchpoint))
+            .is_ok()
+    }
+
+    pub(super) fn remove_watchpoint(&self, id: u64) -> bool {
+        self.requests
+            .send(DebugRequest::RemoveWatchpoint(id))
+            .is_ok()
+    }
+
+    pub(super) fn evaluate(&self, expression: String) -> bool {
+        self.requests
+            .send(DebugRequest::Evaluate(expression))
+            .is_ok()
+    }
+
+    pub(super) fn read_memory(&self, target: String, bytes: usize) -> bool {
+        self.requests
+            .send(DebugRequest::ReadMemory { target, bytes })
+            .is_ok()
+    }
+
+    pub(super) fn select_location(&self, thread_id: u32, frame_index: usize) -> bool {
+        self.requests
+            .send(DebugRequest::SelectLocation {
+                thread_id,
+                frame_index,
+            })
+            .is_ok()
+    }
+
     pub(super) fn finish(&mut self) {
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
     }
 
+    pub(super) fn request_terminate(&self) -> bool {
+        self.requests.send(DebugRequest::Terminate).is_ok()
+    }
+
+    /// Waits up to `timeout` for the worker to finish. UI stop paths use a
+    /// short grace period and detach on timeout so a hung debugger cannot
+    /// freeze the window.
+    pub(super) fn wait_inactive(&self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if !self.active() {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(4));
+        }
+    }
+
+    pub(super) fn kill_now(&self) {
+        self.kill.kill_now();
+    }
+
+    /// Kills the debugged processes immediately, moves the join handle to a
+    /// background reaper and returns a handle for polling the final state.
+    pub(super) fn detach(mut self) -> DetachedSession {
+        self.kill.kill_now();
+        if let Some(worker) = self.worker.take() {
+            let _ = thread::Builder::new()
+                .name("voxy-rust-debug-reap".into())
+                .spawn(move || {
+                    let _ = worker.join();
+                });
+        }
+        DetachedSession {
+            shared: Arc::clone(&self.shared),
+        }
+    }
+
     /// Terminates the debuggee, joins the worker and returns the final state.
+    #[cfg(test)]
     pub(super) fn terminate_and_join(&mut self) -> DebugSnapshot {
         let _ = self.requests.send(DebugRequest::Terminate);
         self.finish();
@@ -568,21 +808,27 @@ impl Drop for DebugSession {
 }
 
 fn run_worker(
-    mut backend: Box<dyn DebugBackend>,
+    factory: impl FnOnce(Arc<KillSwitch>) -> Result<Box<dyn DebugBackend>, String>,
     spec: LaunchSpec,
     breakpoints: Vec<Breakpoint>,
     receiver: Receiver<DebugRequest>,
     shared: Arc<Mutex<Shared>>,
+    kill: Arc<KillSwitch>,
 ) {
     let mut terminate_requested = false;
+    let mut backend: Option<Box<dyn DebugBackend>> = None;
     let outcome = (|| -> Result<(), String> {
+        let mut created = factory(Arc::clone(&kill))?;
+        created.attach_kill_switch(Arc::clone(&kill));
+        backend = Some(created);
+        let backend = backend.as_mut().expect("backend created above");
         backend.set_breakpoints(&breakpoints)?;
         set_state(&shared, DebugState::Starting);
         backend.launch(&spec)?;
         loop {
             match receiver.try_recv() {
                 Ok(request) => {
-                    if handle_request(&mut *backend, request, &shared, &mut terminate_requested) {
+                    if handle_request(&mut **backend, request, &shared, &mut terminate_requested) {
                         break;
                     }
                 }
@@ -600,12 +846,12 @@ fn run_worker(
             match backend.poll(WORKER_TICK) {
                 Ok(Some(event)) => {
                     let done = apply_event(&shared, event);
-                    refresh_output(&mut *backend, &shared);
+                    refresh_output(&mut **backend, &shared);
                     if done {
                         break;
                     }
                 }
-                Ok(None) => refresh_output(&mut *backend, &shared),
+                Ok(None) => refresh_output(&mut **backend, &shared),
                 Err(error) => {
                     set_state(&shared, DebugState::Error(bound_log(&error)));
                     break;
@@ -614,16 +860,29 @@ fn run_worker(
         }
         Ok(())
     })();
-    let output = backend.drain_output();
-    backend.shutdown();
+    while let Ok(request) = receiver.try_recv() {
+        if matches!(
+            request,
+            DebugRequest::Terminate | DebugRequest::Command(DebugCommand::Terminate)
+        ) {
+            terminate_requested = true;
+        }
+    }
+    let output = backend
+        .as_mut()
+        .map_or_else(DebugOutput::default, |backend| backend.drain_output());
+    if let Some(backend) = backend.as_mut() {
+        backend.shutdown();
+    }
+    kill.clear();
     let mut state = shared
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     state.output = output;
-    if let Err(error) = outcome {
-        state.state = DebugState::Error(bound_log(&error));
-    } else if terminate_requested {
+    if terminate_requested {
         state.state = DebugState::Terminated;
+    } else if let Err(error) = outcome {
+        state.state = DebugState::Error(bound_log(&error));
     }
     state.active = false;
 }
@@ -635,30 +894,82 @@ fn handle_request(
     terminate_requested: &mut bool,
 ) -> bool {
     match request {
-        DebugRequest::SetBreakpoints(breakpoints) => {
-            if let Err(error) = backend.set_breakpoints(&breakpoints) {
-                set_state(shared, DebugState::Error(bound_log(&error)));
-                return true;
-            }
-        }
+        DebugRequest::SetBreakpoints(breakpoints) => match backend.set_breakpoints(&breakpoints) {
+            Ok(()) => clear_notice(shared),
+            Err(error) => set_notice(shared, bound_log(&error), None),
+        },
         DebugRequest::Command(DebugCommand::Terminate) => {
             *terminate_requested = true;
             let _ = backend.command(DebugCommand::Terminate);
             return true;
         }
-        DebugRequest::Command(command) => {
-            if let Err(error) = backend.command(command) {
-                set_state(shared, DebugState::Error(bound_log(&error)));
-                return true;
-            }
-        }
+        DebugRequest::Command(command) => match backend.command(command) {
+            Ok(()) => clear_notice(shared),
+            Err(error) => set_notice(shared, bound_log(&error), None),
+        },
         DebugRequest::Terminate => {
             *terminate_requested = true;
             let _ = backend.command(DebugCommand::Terminate);
             return true;
         }
+        DebugRequest::AddWatchpoint(watchpoint) => match backend.add_watchpoint(&watchpoint) {
+            Ok(()) => clear_notice(shared),
+            Err(error) => set_notice(shared, bound_log(&error), Some(watchpoint.id)),
+        },
+        DebugRequest::RemoveWatchpoint(id) => match backend.remove_watchpoint(id) {
+            Ok(()) => clear_notice(shared),
+            Err(error) => set_notice(shared, bound_log(&error), None),
+        },
+        DebugRequest::Evaluate(expression) => match backend.evaluate(&expression) {
+            Ok(value) => {
+                set_inspect(shared, InspectResult::Value { expression, value });
+                clear_notice(shared);
+            }
+            Err(error) => set_notice(shared, bound_log(&error), None),
+        },
+        DebugRequest::ReadMemory { target, bytes } => match backend.read_memory(&target, bytes) {
+            Ok(dump) => {
+                set_inspect(shared, InspectResult::Memory { target, dump });
+                clear_notice(shared);
+            }
+            Err(error) => set_notice(shared, bound_log(&error), None),
+        },
+        DebugRequest::SelectLocation {
+            thread_id,
+            frame_index,
+        } => {
+            let current = shared
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .state
+                .clone();
+            let DebugState::Stopped(old) = current else {
+                set_notice(
+                    shared,
+                    "The debuggee is not stopped, so frames cannot be selected.".into(),
+                    None,
+                );
+                return false;
+            };
+            match backend.select_location(thread_id, frame_index) {
+                Ok(mut stop) => {
+                    preserve_stop_metadata(&old, &mut stop);
+                    set_state(shared, DebugState::Stopped(stop));
+                    clear_notice(shared);
+                }
+                Err(error) => set_notice(shared, bound_log(&error), None),
+            }
+        }
     }
     false
+}
+
+fn preserve_stop_metadata(old: &DebugStop, new: &mut DebugStop) {
+    new.reason = old.reason;
+    new.breakpoint = old.breakpoint;
+    new.watchpoint = old.watchpoint;
+    new.watch_value.clone_from(&old.watch_value);
+    new.condition_error.clone_from(&old.condition_error);
 }
 
 fn apply_event(shared: &Arc<Mutex<Shared>>, event: BackendEvent) -> bool {
@@ -679,6 +990,10 @@ fn apply_event(shared: &Arc<Mutex<Shared>>, event: BackendEvent) -> bool {
             set_state(shared, DebugState::Exited { code, success });
             true
         }
+        BackendEvent::Notice(message) => {
+            set_notice(shared, bound_log(&message), None);
+            false
+        }
         BackendEvent::Error(message) => {
             set_state(shared, DebugState::Error(bound_log(&message)));
             true
@@ -691,6 +1006,30 @@ fn set_state(shared: &Arc<Mutex<Shared>>, state: DebugState) {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .state = state;
+}
+
+fn set_notice(shared: &Arc<Mutex<Shared>>, message: String, watchpoint: Option<u64>) {
+    shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .notice = Some(Notice {
+        message,
+        watchpoint,
+    });
+}
+
+fn clear_notice(shared: &Arc<Mutex<Shared>>) {
+    shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .notice = None;
+}
+
+fn set_inspect(shared: &Arc<Mutex<Shared>>, inspect: InspectResult) {
+    shared
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .inspect = Some(inspect);
 }
 
 fn refresh_output(backend: &mut dyn DebugBackend, shared: &Arc<Mutex<Shared>>) {
@@ -721,11 +1060,16 @@ pub(super) struct RawStop {
     pub reason: StopReason,
     pub thread_id: u32,
     pub thread_name: String,
+    pub threads: Vec<ThreadInfo>,
+    pub threads_truncated: bool,
+    pub selected_frame: usize,
     pub frames: Vec<RawFrame>,
     pub locals: Vec<RawLocal>,
     pub frames_truncated: bool,
     pub locals_truncated: bool,
     pub breakpoint: Option<u64>,
+    pub watchpoint: Option<u64>,
+    pub watch_value: Option<String>,
 }
 
 /// Maps a debugger-reported absolute path back to a project-relative source
@@ -757,11 +1101,63 @@ pub(super) fn map_source_file(root: &Path, raw: &str) -> String {
         .unwrap_or_else(|| trimmed.to_owned())
 }
 
+fn normalize_threads(
+    raw_threads: Vec<ThreadInfo>,
+    raw_truncated: bool,
+    thread: &ThreadInfo,
+) -> (Vec<ThreadInfo>, bool) {
+    let mut truncated = raw_truncated || raw_threads.len() > MAX_THREADS;
+    let mut threads: Vec<ThreadInfo> = raw_threads
+        .into_iter()
+        .take(MAX_THREADS)
+        .map(|item| ThreadInfo {
+            id: item.id,
+            name: bound_text(&item.name, 80),
+        })
+        .collect();
+    if thread.id != 0 || !thread.name.is_empty() {
+        if threads.is_empty() {
+            threads.push(thread.clone());
+        } else if !threads.iter().any(|item| item.id == thread.id) {
+            if threads.len() >= MAX_THREADS {
+                threads.pop();
+                truncated = true;
+            }
+            threads.insert(0, thread.clone());
+        }
+    }
+    if threads.is_empty() {
+        truncated = false;
+    }
+    (threads, truncated)
+}
+
 /// Converts raw debugger data into a bounded, deterministic `DebugStop`.
 pub(super) fn normalize_stop(root: &Path, raw: RawStop) -> DebugStop {
+    let RawStop {
+        reason,
+        thread_id,
+        thread_name,
+        threads: raw_threads,
+        threads_truncated: raw_threads_truncated,
+        selected_frame: raw_selected_frame,
+        frames: raw_frames,
+        locals: raw_locals,
+        frames_truncated: raw_frames_truncated,
+        locals_truncated: raw_locals_truncated,
+        breakpoint,
+        watchpoint,
+        watch_value,
+    } = raw;
+    let thread = ThreadInfo {
+        id: thread_id,
+        name: bound_text(&thread_name, 80),
+    };
+    let (threads, threads_truncated) =
+        normalize_threads(raw_threads, raw_threads_truncated, &thread);
     let mut frames = Vec::new();
-    let mut frames_truncated = raw.frames_truncated || raw.frames.len() > MAX_FRAMES;
-    for (index, frame) in raw.frames.into_iter().take(MAX_FRAMES).enumerate() {
+    let mut frames_truncated = raw_frames_truncated || raw_frames.len() > MAX_FRAMES;
+    for (index, frame) in raw_frames.into_iter().take(MAX_FRAMES).enumerate() {
         let file = frame
             .file
             .as_deref()
@@ -777,10 +1173,15 @@ pub(super) fn normalize_stop(root: &Path, raw: RawStop) -> DebugStop {
     if frames.is_empty() {
         frames_truncated = false;
     }
+    let selected_frame = if frames.is_empty() {
+        0
+    } else {
+        raw_selected_frame.min(frames.len() - 1)
+    };
     let mut locals = Vec::new();
-    let mut locals_truncated = raw.locals_truncated || raw.locals.len() > MAX_LOCALS;
+    let mut locals_truncated = raw_locals_truncated || raw_locals.len() > MAX_LOCALS;
     let mut seen = std::collections::BTreeSet::new();
-    for local in raw.locals.into_iter().take(MAX_LOCALS) {
+    for local in raw_locals.into_iter().take(MAX_LOCALS) {
         let name = bound_text(local.name.trim(), MAX_TEXT_CHARS);
         if name.is_empty() || !seen.insert((local.argument, name.clone())) {
             continue;
@@ -801,35 +1202,85 @@ pub(super) fn normalize_stop(root: &Path, raw: RawStop) -> DebugStop {
         locals_truncated = false;
     }
     DebugStop {
-        reason: raw.reason,
-        thread: ThreadInfo {
-            id: raw.thread_id,
-            name: bound_text(&raw.thread_name, 80),
-        },
+        reason,
+        thread,
+        threads,
+        threads_truncated,
+        selected_frame,
         frames,
         locals,
         frames_truncated,
         locals_truncated,
-        breakpoint: raw.breakpoint,
+        breakpoint,
+        watchpoint,
+        watch_value: watch_value.map(|value| bound_text(value.trim(), MAX_TEXT_CHARS)),
+        condition_error: None,
     }
 }
 
 /// UI and automation state for the debugger inside the Rust game window.
-#[derive(Default)]
 pub(super) struct DebugUi {
     pub open: bool,
     pub session: Option<DebugSession>,
+    /// Set when a bounded stop detached from a slow/hung worker; `poll_debug`
+    /// reaps it once the reaper reports the worker inactive.
+    pub stopping: Option<DetachedSession>,
     pub state: DebugState,
     pub output: DebugOutput,
     pub breakpoints: Vec<Breakpoint>,
     pub next_id: u64,
     pub input: String,
+    pub condition_input: String,
     pub input_error: Option<String>,
     pub stale: bool,
     pub cursor_line: u32,
     /// Optional launch arguments override (defaults to `--editor project.voxy`).
     pub launch_args: Option<Vec<String>>,
     pub stop_at_entry: bool,
+    pub watchpoints: Vec<Watchpoint>,
+    pub watch_next_id: u64,
+    pub watch_input: String,
+    pub watch_size: u8,
+    pub expr_input: String,
+    pub memory_input: String,
+    pub inspect: Option<InspectResult>,
+    /// Backend-side operation error (condition/watchpoint/memory/frame sync).
+    pub notice: Option<String>,
+    /// Client-side validation error for watchpoint inputs.
+    pub watch_error: Option<String>,
+    /// Client-side validation error for expression/memory inputs.
+    pub inspect_error: Option<String>,
+}
+
+impl Default for DebugUi {
+    fn default() -> Self {
+        Self {
+            open: false,
+            session: None,
+            stopping: None,
+            state: DebugState::Idle,
+            output: DebugOutput::default(),
+            breakpoints: Vec::new(),
+            next_id: 0,
+            input: String::new(),
+            condition_input: String::new(),
+            input_error: None,
+            stale: false,
+            cursor_line: 0,
+            launch_args: None,
+            stop_at_entry: false,
+            watchpoints: Vec::new(),
+            watch_next_id: 0,
+            watch_input: String::new(),
+            watch_size: 4,
+            expr_input: String::new(),
+            memory_input: String::new(),
+            inspect: None,
+            notice: None,
+            watch_error: None,
+            inspect_error: None,
+        }
+    }
 }
 
 impl DebugUi {
@@ -837,12 +1288,32 @@ impl DebugUi {
         self.session.as_ref().is_some_and(DebugSession::active)
     }
 
+    pub(super) fn stopping_active(&self) -> bool {
+        self.stopping.is_some()
+    }
+
+    pub(super) fn worker_active(&self) -> bool {
+        self.session_active() || self.stopping_active()
+    }
+
+    #[cfg(test)]
     pub(super) fn add_breakpoint(
         &mut self,
         source: &Source,
         file: &str,
         line: u32,
     ) -> Result<u64, String> {
+        self.add_breakpoint_with_condition(source, file, line, None)
+    }
+
+    pub(super) fn add_breakpoint_with_condition(
+        &mut self,
+        source: &Source,
+        file: &str,
+        line: u32,
+        condition: Option<&str>,
+    ) -> Result<u64, String> {
+        let condition = inspect::validate_condition(condition)?;
         let (rel, line) = validate_breakpoint(source, file, line)?;
         if self.breakpoints.len() >= MAX_BREAKPOINTS {
             return Err(format!(
@@ -858,19 +1329,50 @@ impl DebugUi {
         }
         let id = self.next_id.max(1);
         self.next_id = id.wrapping_add(1);
-        self.breakpoints.push(Breakpoint { id, rel, line });
+        self.breakpoints.push(Breakpoint {
+            id,
+            rel,
+            line,
+            condition,
+        });
         self.sort_breakpoints();
         self.sync_breakpoints();
         Ok(id)
     }
 
-    pub(super) fn add_breakpoint_spec(
+    pub(super) fn add_breakpoint_spec_with_condition(
         &mut self,
         source: &Source,
         spec: &str,
+        condition: Option<&str>,
     ) -> Result<u64, String> {
         let (rel, line) = parse_breakpoint_spec(source, spec)?;
-        self.add_breakpoint(source, &rel, line)
+        self.add_breakpoint_with_condition(source, &rel, line, condition)
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "called by the crate-level scriptable debugger API"
+        )
+    )]
+    pub(super) fn set_breakpoint_condition(
+        &mut self,
+        id: u64,
+        condition: Option<&str>,
+    ) -> Result<bool, String> {
+        let condition = inspect::validate_condition(condition)?;
+        let Some(breakpoint) = self
+            .breakpoints
+            .iter_mut()
+            .find(|breakpoint| breakpoint.id == id)
+        else {
+            return Ok(false);
+        };
+        breakpoint.condition = condition;
+        self.sync_breakpoints();
+        Ok(true)
     }
 
     pub(super) fn remove_breakpoint(&mut self, id: u64) -> bool {
@@ -897,6 +1399,42 @@ impl DebugUi {
         removed
     }
 
+    pub(super) fn add_watchpoint(&mut self, target: &str, size: u8) -> Result<u64, String> {
+        let target = inspect::validate_watch_target(target)?;
+        let size = inspect::validate_watch_size(size)?;
+        if self.watchpoints.len() >= inspect::MAX_WATCHPOINTS {
+            return Err(format!(
+                "At most {} watchpoints are supported.",
+                inspect::MAX_WATCHPOINTS
+            ));
+        }
+        if self
+            .watchpoints
+            .iter()
+            .any(|watchpoint| watchpoint.target == target)
+        {
+            return Err(format!("{target} is already watched."));
+        }
+        let id = self.watch_next_id.max(1);
+        self.watch_next_id = id.wrapping_add(1);
+        let watchpoint = Watchpoint { id, target, size };
+        self.watchpoints.push(watchpoint.clone());
+        if let Some(session) = &self.session {
+            let _ = session.add_watchpoint(watchpoint);
+        }
+        Ok(id)
+    }
+
+    pub(super) fn remove_watchpoint(&mut self, id: u64) -> bool {
+        let before = self.watchpoints.len();
+        self.watchpoints.retain(|watchpoint| watchpoint.id != id);
+        let removed = self.watchpoints.len() != before;
+        if removed && let Some(session) = &self.session {
+            let _ = session.remove_watchpoint(id);
+        }
+        removed
+    }
+
     fn sort_breakpoints(&mut self) {
         self.breakpoints.sort_by(|a, b| {
             a.rel
@@ -914,15 +1452,27 @@ impl DebugUi {
 
     pub(super) fn reset(&mut self) {
         self.session = None;
+        self.stopping = None;
         self.state = DebugState::Idle;
         self.output = DebugOutput::default();
         self.breakpoints.clear();
         self.next_id = 0;
         self.input.clear();
+        self.condition_input.clear();
         self.input_error = None;
         self.stale = false;
         self.open = false;
         self.cursor_line = 0;
+        self.watchpoints.clear();
+        self.watch_next_id = 0;
+        self.watch_input.clear();
+        self.watch_size = 4;
+        self.expr_input.clear();
+        self.memory_input.clear();
+        self.inspect = None;
+        self.notice = None;
+        self.watch_error = None;
+        self.inspect_error = None;
     }
 }
 
@@ -969,6 +1519,7 @@ mod tests {
             id: 1,
             rel: "src/main.rs".into(),
             line: 12,
+            condition: None,
         }
     }
 
@@ -1114,6 +1665,7 @@ mod tests {
             id: 2,
             rel: "src/player/mod.rs".into(),
             line: 5,
+            condition: None,
         };
         assert!(session.set_breakpoints(vec![replacement.clone()]));
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
@@ -1273,6 +1825,9 @@ mod tests {
             reason: StopReason::Breakpoint,
             thread_id: 7,
             thread_name: "thread\tname".into(),
+            threads: Vec::new(),
+            threads_truncated: false,
+            selected_frame: 0,
             frames: vec![
                 RawFrame {
                     function: "game::add".into(),
@@ -1314,6 +1869,8 @@ mod tests {
             frames_truncated: false,
             locals_truncated: false,
             breakpoint: Some(3),
+            watchpoint: None,
+            watch_value: None,
         };
         let stop = normalize_stop(&root, raw);
         assert_eq!(stop.reason, StopReason::Breakpoint);

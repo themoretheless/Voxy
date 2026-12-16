@@ -1,6 +1,32 @@
 //! Validate native graphics selection before creating a window or driver.
 use voxy_render::{GraphicsBackend, GraphicsOptions, PresentPreference};
 
+/// Human-readable requested presentation preference for profile/evidence reports.
+#[allow(dead_code)]
+#[must_use]
+pub const fn present_preference_name(present: PresentPreference) -> &'static str {
+    match present {
+        PresentPreference::Default => "auto",
+        PresentPreference::Fifo => "fifo",
+        PresentPreference::Mailbox => "mailbox",
+        PresentPreference::Immediate => "immediate",
+    }
+}
+
+/// Human-readable effective surface present mode after capability fallback.
+#[allow(dead_code)]
+#[must_use]
+pub const fn present_mode_name(mode: wgpu::PresentMode) -> &'static str {
+    match mode {
+        wgpu::PresentMode::Fifo => "fifo",
+        wgpu::PresentMode::Mailbox => "mailbox",
+        wgpu::PresentMode::Immediate => "immediate",
+        wgpu::PresentMode::AutoVsync => "auto_vsync",
+        wgpu::PresentMode::AutoNoVsync => "auto_no_vsync",
+        wgpu::PresentMode::FifoRelaxed => "fifo_relaxed",
+    }
+}
+
 pub fn parse(args: impl IntoIterator<Item = String>) -> Result<GraphicsOptions, String> {
     let mut args = args.into_iter();
     let mut options = GraphicsOptions::default();
@@ -109,5 +135,29 @@ mod tests {
         assert_eq!(recommend_graphics_tier_for_vram_mb(8_192, true), "high");
         assert_eq!(recommend_graphics_tier_for_vram_mb(8_192, false), "medium");
         assert_eq!(recommend_graphics_tier_for_vram_mb(2_048, false), "low");
+    }
+    #[test]
+    fn present_names_cover_requested_and_effective_modes() {
+        assert_eq!(present_preference_name(PresentPreference::Default), "auto");
+        assert_eq!(present_preference_name(PresentPreference::Fifo), "fifo");
+        assert_eq!(
+            present_preference_name(PresentPreference::Mailbox),
+            "mailbox"
+        );
+        assert_eq!(
+            present_preference_name(PresentPreference::Immediate),
+            "immediate"
+        );
+        assert_eq!(present_mode_name(wgpu::PresentMode::Fifo), "fifo");
+        assert_eq!(present_mode_name(wgpu::PresentMode::Mailbox), "mailbox");
+        assert_eq!(present_mode_name(wgpu::PresentMode::Immediate), "immediate");
+        assert_eq!(
+            present_mode_name(wgpu::PresentMode::AutoVsync),
+            "auto_vsync"
+        );
+        assert_eq!(
+            present_mode_name(wgpu::PresentMode::AutoNoVsync),
+            "auto_no_vsync"
+        );
     }
 }

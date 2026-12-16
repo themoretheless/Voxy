@@ -6,8 +6,9 @@
 //! Verified against recorded MI transcripts in unit tests; a live Linux GDB
 //! run is an explicit residual (macOS LLDB is the verified path).
 use super::{
-    BackendEvent, Breakpoint, DebugBackend, DebugCommand, DebugOutput, LaunchSpec, MAX_FRAMES,
-    MAX_LINE, MAX_LOCALS, MAX_WIRE_LINE, RawFrame, RawLocal, RawStop, StopReason, bound_text,
+    BackendEvent, Breakpoint, DebugBackend, DebugCommand, DebugOutput, InspectValue, KillSwitch,
+    LaunchSpec, MAX_FRAMES, MAX_LINE, MAX_LOCALS, MAX_THREADS, MAX_WIRE_LINE, MemoryDump, RawFrame,
+    RawLocal, RawStop, StopReason, ThreadInfo, Watchpoint, bound_text, kill_group, kill_pid,
     normalize_stop,
 };
 use std::{
@@ -497,48 +498,139 @@ fn exit_code(fields: &[(String, MiValue)]) -> Option<i32> {
         .or_else(|| raw.parse::<i32>().ok())
 }
 
+fn parse_threads(value: Option<&MiValue>) -> (Vec<ThreadInfo>, bool) {
+    let Some(MiValue::List(items)) = value else {
+        return (Vec::new(), false);
+    };
+    let mut threads = Vec::new();
+    let mut truncated = items.len() > MAX_THREADS;
+    for item in items.iter().take(MAX_THREADS) {
+        let id = item
+            .get("id")
+            .and_then(MiValue::as_str)
+            .and_then(|value| value.parse::<u32>().ok())
+            .unwrap_or(0);
+        let name = item
+            .get("name")
+            .and_then(MiValue::as_str)
+            .or_else(|| item.get("target-id").and_then(MiValue::as_str))
+            .unwrap_or("")
+            .to_owned();
+        threads.push(ThreadInfo { id, name });
+    }
+    if threads.is_empty() {
+        truncated = false;
+    }
+    (threads, truncated)
+}
+
+fn parse_memory_bytes(value: Option<&MiValue>) -> Vec<u8> {
+    let Some(MiValue::List(blocks)) = value else {
+        return Vec::new();
+    };
+    let mut bytes = Vec::new();
+    for block in blocks {
+        let Some(contents) = block.get("contents").and_then(MiValue::as_str) else {
+            continue;
+        };
+        let cleaned: String = contents.chars().filter(char::is_ascii_hexdigit).collect();
+        let mut index = 0;
+        while index + 1 < cleaned.len() {
+            if bytes.len() >= super::inspect::MAX_MEMORY_BYTES {
+                return bytes;
+            }
+            let Some(byte) = u8::from_str_radix(&cleaned[index..index + 2], 16).ok() else {
+                return bytes;
+            };
+            bytes.push(byte);
+            index += 2;
+        }
+    }
+    bytes
+}
+
+fn parse_gdb_address(text: &str) -> Option<u64> {
+    let trimmed = text.trim();
+    if let Some(position) = trimmed.find("0x").or_else(|| trimmed.find("0X")) {
+        let digits: String = trimmed[position + 2..]
+            .chars()
+            .take_while(char::is_ascii_hexdigit)
+            .collect();
+        if !digits.is_empty() {
+            return u64::from_str_radix(&digits, 16).ok();
+        }
+    }
+    None
+}
+
+fn gdb_watch_type(size: u8) -> Result<&'static str, String> {
+    match size {
+        1 => Ok("unsigned char"),
+        2 => Ok("unsigned short"),
+        4 => Ok("unsigned int"),
+        8 => Ok("unsigned long long"),
+        _ => Err("GDB watchpoint size must be 1, 2, 4 or 8 bytes.".into()),
+    }
+}
+
+/// Translates the editor's watchpoint target into a GDB `watch` expression.
+/// `&var`/`var` are expression watchpoints (GDB chooses the watched size from
+/// the expression type); a `0x...` address becomes a typed dereference using
+/// the requested 1/2/4/8-byte size so GDB watches memory instead of a constant.
+fn gdb_watch_expression(target: &str, size: u8) -> Result<String, String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() {
+        return Err("Watchpoint target cannot be empty.".into());
+    }
+    let type_name = gdb_watch_type(size)?;
+    if let Some(hex) = trimmed
+        .strip_prefix("0x")
+        .or_else(|| trimmed.strip_prefix("0X"))
+    {
+        if hex.is_empty() || !hex.chars().all(|character| character.is_ascii_hexdigit()) {
+            return Err(format!(
+                "Invalid GDB watchpoint address {trimmed:?}; expected 0x followed by hex digits."
+            ));
+        }
+        let address = u64::from_str_radix(hex, 16)
+            .map_err(|_| format!("Invalid GDB watchpoint address {trimmed:?}."))?;
+        return Ok(format!("*({type_name} *)0x{address:x}"));
+    }
+    let expression = trimmed.trim_start_matches('&');
+    if expression.is_empty() {
+        return Err("Watchpoint target cannot be empty.".into());
+    }
+    Ok(expression.to_owned())
+}
+
+fn parse_watchpoint_number(fields: &[(String, MiValue)]) -> Option<u64> {
+    let wpt = field_value(fields, "wpt")?;
+    wpt.get("number")
+        .and_then(MiValue::as_str)
+        .and_then(|value| value.parse::<u64>().ok())
+}
+
+fn parse_watch_value(fields: &[(String, MiValue)]) -> Option<String> {
+    let value = field_value(fields, "value")?;
+    let new = value.get("new").and_then(MiValue::as_str).unwrap_or("");
+    let old = value.get("old").and_then(MiValue::as_str).unwrap_or("");
+    match (old.is_empty(), new.is_empty()) {
+        (true, true) => None,
+        (true, false) => Some(bound_text(new, super::inspect::MAX_CAPTURE_TEXT)),
+        (false, true) => Some(bound_text(old, super::inspect::MAX_CAPTURE_TEXT)),
+        (false, false) => Some(bound_text(
+            &format!("{old} → {new}"),
+            super::inspect::MAX_CAPTURE_TEXT,
+        )),
+    }
+}
+
 fn fatal_signal(name: &str) -> bool {
     matches!(
         name,
         "SIGSEGV" | "SIGABRT" | "SIGBUS" | "SIGILL" | "SIGFPE" | "SIGSYS" | "SIGTRAP"
     )
 }
-
-#[cfg(unix)]
-fn kill_pid(pid: u32) {
-    let _ = Command::new("sh")
-        .args([
-            "-c",
-            "kill -KILL \"$1\" 2>/dev/null",
-            "sh",
-            &pid.to_string(),
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-#[cfg(unix)]
-fn kill_group(pid: u32) {
-    let _ = Command::new("sh")
-        .args([
-            "-c",
-            "kill -KILL -- \"$1\" 2>/dev/null",
-            "sh",
-            &format!("-{pid}"),
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-#[cfg(not(unix))]
-fn kill_pid(_pid: u32) {}
-
-#[cfg(not(unix))]
-fn kill_group(_pid: u32) {}
 
 fn spawn_stderr(
     stderr: std::process::ChildStderr,
@@ -611,6 +703,8 @@ pub(super) struct GdbBackend {
     pid: Option<u32>,
     inferior_pid: Option<u32>,
     breakpoints: Vec<(u64, u64)>,
+    watchpoints: Vec<(u64, u64)>,
+    kill: Option<Arc<KillSwitch>>,
     interrupted: bool,
     entry_expected: bool,
     launched: bool,
@@ -619,15 +713,33 @@ pub(super) struct GdbBackend {
 }
 
 impl GdbBackend {
-    pub(super) fn new(program: &Path, root: &Path) -> Result<Self, String> {
+    /// Creates the backend and registers its process group in `kill` as soon
+    /// as GDB is spawned, so a hung startup can be cancelled from the UI.
+    pub(super) fn new_with_kill(
+        program: &Path,
+        root: &Path,
+        kill: Arc<KillSwitch>,
+    ) -> Result<Self, String> {
+        Self::new_impl(program, root, Some(kill))
+    }
+
+    fn new_impl(
+        program: &Path,
+        root: &Path,
+        kill: Option<Arc<KillSwitch>>,
+    ) -> Result<Self, String> {
         let mut command = Command::new("gdb");
         command
             .args(["--interpreter=mi3", "--quiet", "--nx", "--args"])
             .arg(program);
-        Self::spawn(command, root)
+        Self::spawn(command, root, kill)
     }
 
-    fn spawn(mut command: Command, root: &Path) -> Result<Self, String> {
+    fn spawn(
+        mut command: Command,
+        root: &Path,
+        kill: Option<Arc<KillSwitch>>,
+    ) -> Result<Self, String> {
         command
             .current_dir(root)
             .env("LC_ALL", "C")
@@ -645,6 +757,9 @@ impl GdbBackend {
             format!("Cannot start GDB. Install gdb to debug on this platform. {error}")
         })?;
         let pid = child.id();
+        if let Some(switch) = &kill {
+            switch.set_debugger(pid);
+        }
         let stdin = child.stdin.take();
         let Some(stdout) = child.stdout.take() else {
             kill_group(pid);
@@ -681,6 +796,8 @@ impl GdbBackend {
             pid: Some(pid),
             inferior_pid: None,
             breakpoints: Vec::new(),
+            watchpoints: Vec::new(),
+            kill,
             interrupted: false,
             entry_expected: false,
             launched: false,
@@ -706,7 +823,7 @@ impl GdbBackend {
 
     #[cfg(test)]
     pub(super) fn with_command(command: Command, root: &Path) -> Result<Self, String> {
-        Self::spawn(command, root)
+        Self::spawn(command, root, None)
     }
 
     fn eof_error(&self) -> String {
@@ -817,28 +934,52 @@ impl GdbBackend {
         self.wait_for_result(self.command_timeout, |class| classes.contains(&class))
     }
 
-    fn parse_stop_report(
+    fn thread_info(&mut self) -> Result<(Vec<ThreadInfo>, bool, u32), String> {
+        let result = self.command_and_wait("-thread-info", &["done"])?;
+        let (threads, truncated) = parse_threads(field_value(&result, "threads"));
+        let current = field_str(&result, "current-thread-id")
+            .and_then(|value| value.parse::<u32>().ok())
+            .or_else(|| field_str(&result, "thread-id").and_then(|value| value.parse::<u32>().ok()))
+            .unwrap_or_else(|| threads.first().map_or(0, |thread| thread.id));
+        Ok((threads, truncated, current))
+    }
+
+    fn gather_stop(
         &mut self,
         reason: StopReason,
         fields: &[(String, MiValue)],
+        frame_index: usize,
         breakpoint: Option<u64>,
+        watchpoint: Option<u64>,
+        watch_value: Option<String>,
     ) -> super::DebugStop {
+        let (threads, threads_truncated, mut thread_id) = self.thread_info().unwrap_or_default();
+        if thread_id == 0 {
+            thread_id = field_str(fields, "thread-id")
+                .and_then(|value| value.parse::<u32>().ok())
+                .unwrap_or(0);
+        }
+        let thread_name = threads
+            .iter()
+            .find(|thread| thread.id == thread_id)
+            .map_or_else(
+                || field_str(fields, "thread-name").unwrap_or("").to_owned(),
+                |thread| thread.name.clone(),
+            );
         let mut frames = Vec::new();
         if let Ok(result) = self.command_and_wait("-stack-list-frames 0 32", &["done"]) {
             frames = parse_frames(field_value(&result, "stack"));
         }
         let mut locals = Vec::new();
-        if let Ok(result) =
-            self.command_and_wait("-stack-list-arguments --simple-values 0 0", &["done"])
-        {
+        if let Ok(result) = self.command_and_wait(
+            &format!("-stack-list-arguments --simple-values {frame_index} {frame_index}"),
+            &["done"],
+        ) {
             locals.extend(parse_arguments(field_value(&result, "stack-args")));
         }
         if let Ok(result) = self.command_and_wait("-stack-list-locals --simple-values", &["done"]) {
             locals.extend(parse_simple_vars(field_value(&result, "locals"), false));
         }
-        let thread_id = field_str(fields, "thread-id")
-            .and_then(|value| value.parse::<u32>().ok())
-            .unwrap_or(0);
         let frames_truncated = frames.len() > MAX_FRAMES;
         let locals_truncated = locals.len() > MAX_LOCALS;
         normalize_stop(
@@ -846,14 +987,30 @@ impl GdbBackend {
             RawStop {
                 reason,
                 thread_id,
-                thread_name: String::new(),
+                thread_name,
+                threads,
+                threads_truncated,
+                selected_frame: frame_index,
                 frames,
                 locals,
                 frames_truncated,
                 locals_truncated,
                 breakpoint,
+                watchpoint,
+                watch_value,
             },
         )
+    }
+
+    fn parse_stop_report(
+        &mut self,
+        reason: StopReason,
+        fields: &[(String, MiValue)],
+        breakpoint: Option<u64>,
+        watchpoint: Option<u64>,
+        watch_value: Option<String>,
+    ) -> super::DebugStop {
+        self.gather_stop(reason, fields, 0, breakpoint, watchpoint, watch_value)
     }
 
     fn stopped_event(&mut self, fields: &[(String, MiValue)]) -> Result<BackendEvent, String> {
@@ -862,12 +1019,14 @@ impl GdbBackend {
         let interrupted = std::mem::take(&mut self.interrupted);
         match reason_text {
             "exited-normally" => {
+                self.clear_inferior();
                 return Ok(BackendEvent::Exited {
                     code: Some(0),
                     success: true,
                 });
             }
             "exited" => {
+                self.clear_inferior();
                 let code = exit_code(fields);
                 return Ok(BackendEvent::Exited {
                     code,
@@ -875,6 +1034,7 @@ impl GdbBackend {
                 });
             }
             "exited-signalled" => {
+                self.clear_inferior();
                 return Ok(BackendEvent::Exited {
                     code: None,
                     success: false,
@@ -882,6 +1042,10 @@ impl GdbBackend {
             }
             _ => {}
         }
+        let watch_trigger = matches!(
+            reason_text,
+            "watchpoint-trigger" | "read-watchpoint-trigger" | "access-watchpoint-trigger"
+        );
         let breakpoint = if reason_text == "breakpoint-hit" {
             let number = field_str(fields, "bkptno").and_then(|value| value.parse::<u64>().ok());
             number.and_then(|number| {
@@ -893,9 +1057,26 @@ impl GdbBackend {
         } else {
             None
         };
+        let watchpoint = if watch_trigger {
+            parse_watchpoint_number(fields).and_then(|number| {
+                self.watchpoints
+                    .iter()
+                    .find(|(_, gdb)| *gdb == number)
+                    .map(|(ours, _)| *ours)
+            })
+        } else {
+            None
+        };
+        let watch_value = if watch_trigger {
+            parse_watch_value(fields)
+        } else {
+            None
+        };
         let signal_name = field_str(fields, "signal-name").unwrap_or("");
         let reason = if entry {
             StopReason::Entry
+        } else if watch_trigger {
+            StopReason::Watchpoint
         } else {
             match reason_text {
                 "breakpoint-hit" => StopReason::Breakpoint,
@@ -913,21 +1094,82 @@ impl GdbBackend {
                 _ => StopReason::Other,
             }
         };
-        let stop = self.parse_stop_report(reason, fields, breakpoint);
+        let stop = self.parse_stop_report(reason, fields, breakpoint, watchpoint, watch_value);
         if signal_name != "SIGINT" && fatal_signal(signal_name) && !entry {
+            self.clear_inferior();
             Ok(BackendEvent::Crashed(stop))
         } else {
             Ok(BackendEvent::Stopped(stop))
         }
     }
 
+    fn set_inferior(&mut self, pid: u32) {
+        self.inferior_pid = (pid > 0).then_some(pid);
+        if let (Some(kill), true) = (&self.kill, pid > 0) {
+            kill.set_inferior(pid);
+        }
+    }
+
+    fn clear_inferior(&mut self) {
+        self.inferior_pid = None;
+        if let Some(kill) = &self.kill {
+            kill.clear_inferior();
+        }
+    }
+
+    fn data_evaluate(&mut self, expression: &str) -> Result<String, String> {
+        let result = self.command_and_wait(
+            &format!("-data-evaluate-expression {}", mi_quote(expression)),
+            &["done"],
+        )?;
+        field_str(&result, "value")
+            .map(str::to_owned)
+            .ok_or_else(|| "GDB returned no expression value.".into())
+    }
+
+    fn resolve_address(&mut self, target: &str) -> Result<u64, String> {
+        let trimmed = target.trim();
+        if let Some(address) = parse_gdb_address(trimmed) {
+            return Ok(address);
+        }
+        if !trimmed.is_empty()
+            && trimmed.chars().all(|c| c.is_ascii_digit())
+            && let Ok(address) = trimmed.parse::<u64>()
+            && address > 0xFFFF
+        {
+            return Ok(address);
+        }
+        let mut last_error = None;
+        for expression in [trimmed.to_owned(), format!("&({trimmed})")] {
+            match self.data_evaluate(&expression) {
+                Ok(value) => {
+                    if let Some(address) = parse_gdb_address(&value) {
+                        return Ok(address);
+                    }
+                }
+                Err(error) => {
+                    if last_error.is_none() {
+                        last_error = Some(error);
+                    }
+                }
+            }
+        }
+        Err(last_error.unwrap_or_else(|| format!("Cannot resolve an address for {trimmed}.")))
+    }
+
     fn force_kill(&mut self) {
         self.stdin.take();
-        if let Some(pid) = self.inferior_pid.take() {
-            kill_pid(pid);
-        }
-        if let Some(pid) = self.pid.take() {
-            kill_group(pid);
+        if let Some(kill) = &self.kill {
+            kill.kill_now();
+            self.inferior_pid = None;
+            self.pid = None;
+        } else {
+            if let Some(pid) = self.inferior_pid.take() {
+                kill_pid(pid);
+            }
+            if let Some(pid) = self.pid.take() {
+                kill_group(pid);
+            }
         }
         if let Some(child) = &mut self.child {
             let _ = child.kill();
@@ -964,6 +1206,15 @@ impl DebugBackend for GdbBackend {
                     "GDB did not report a breakpoint number for {location}."
                 ));
             };
+            if let Some(condition) = &breakpoint.condition {
+                let quoted = mi_quote(condition);
+                if let Err(error) =
+                    self.command_and_wait(&format!("-break-condition {number} {quoted}"), &["done"])
+                {
+                    let _ = self.command_and_wait(&format!("-break-delete {number}"), &["done"]);
+                    return Err(error);
+                }
+            }
             self.breakpoints.push((breakpoint.id, number));
         }
         Ok(())
@@ -999,7 +1250,12 @@ impl DebugBackend for GdbBackend {
         match self.wait_for_result(self.launch_timeout, |class| {
             class == "running" || class == "done"
         }) {
-            Ok(_) => {
+            Ok(fields) => {
+                if let Some(pid) =
+                    field_str(&fields, "pid").and_then(|value| value.parse::<u32>().ok())
+                {
+                    self.set_inferior(pid);
+                }
                 self.launched = true;
                 Ok(())
             }
@@ -1035,6 +1291,76 @@ impl DebugBackend for GdbBackend {
         Ok(())
     }
 
+    fn attach_kill_switch(&mut self, switch: Arc<KillSwitch>) {
+        if let Some(pid) = self.pid {
+            switch.set_debugger(pid);
+        }
+        if let Some(pid) = self.inferior_pid {
+            switch.set_inferior(pid);
+        }
+        self.kill = Some(switch);
+    }
+
+    fn add_watchpoint(&mut self, watchpoint: &Watchpoint) -> Result<(), String> {
+        let expression = gdb_watch_expression(&watchpoint.target, watchpoint.size)?;
+        let result = self.command_and_wait(
+            &format!("-break-watch {}", mi_quote(&expression)),
+            &["done"],
+        )?;
+        let Some(number) = parse_watchpoint_number(&result) else {
+            return Err(format!(
+                "GDB did not report a watchpoint number for {}.",
+                watchpoint.target
+            ));
+        };
+        self.watchpoints.push((watchpoint.id, number));
+        Ok(())
+    }
+
+    fn remove_watchpoint(&mut self, id: u64) -> Result<(), String> {
+        let Some(position) = self.watchpoints.iter().position(|(ours, _)| *ours == id) else {
+            return Err("GDB watchpoint not found.".into());
+        };
+        let (_, number) = self.watchpoints.remove(position);
+        self.command_and_wait(&format!("-break-delete {number}"), &["done"])?;
+        Ok(())
+    }
+
+    fn evaluate(&mut self, expression: &str) -> Result<InspectValue, String> {
+        let value = self.data_evaluate(expression)?;
+        Ok(InspectValue {
+            type_name: String::new(),
+            value: bound_text(value.trim(), super::inspect::MAX_CAPTURE_TEXT),
+        })
+    }
+
+    fn read_memory(&mut self, target: &str, bytes: usize) -> Result<MemoryDump, String> {
+        let bytes = bytes.min(super::inspect::MAX_MEMORY_BYTES);
+        let address = self.resolve_address(target)?;
+        let result = self.command_and_wait(
+            &format!("-data-read-memory-bytes 0x{address:x} {bytes}"),
+            &["done"],
+        )?;
+        let data = parse_memory_bytes(field_value(&result, "memory"));
+        if data.is_empty() {
+            return Err("GDB returned no memory bytes.".into());
+        }
+        Ok(MemoryDump {
+            address,
+            bytes: data,
+        })
+    }
+
+    fn select_location(
+        &mut self,
+        thread_id: u32,
+        frame_index: usize,
+    ) -> Result<super::DebugStop, String> {
+        self.command_and_wait(&format!("-thread-select {thread_id}"), &["done"])?;
+        self.command_and_wait(&format!("-stack-select-frame {frame_index}"), &["done"])?;
+        Ok(self.gather_stop(StopReason::Other, &[], frame_index, None, None, None))
+    }
+
     fn poll(&mut self, timeout: Duration) -> Result<Option<BackendEvent>, String> {
         if let Some(event) = self.pending.pop_front() {
             return Ok(Some(event));
@@ -1055,7 +1381,14 @@ impl DebugBackend for GdbBackend {
                     let before = self.pending.len();
                     self.queue_record(record)?;
                     if self.pending.len() > before {
-                        return Ok(self.pending.pop_front());
+                        let event = self.pending.pop_front();
+                        if matches!(
+                            event,
+                            Some(BackendEvent::Exited { .. } | BackendEvent::Crashed(_))
+                        ) {
+                            self.clear_inferior();
+                        }
+                        return Ok(event);
                     }
                     if Instant::now() >= deadline {
                         return Ok(None);
@@ -1104,6 +1437,9 @@ impl DebugBackend for GdbBackend {
         }
         if let Some(stderr) = self.stderr_reader.take() {
             let _ = stderr.join();
+        }
+        if let Some(kill) = &self.kill {
+            kill.clear();
         }
     }
 }
@@ -1272,6 +1608,12 @@ def out(line):
 def done(extra=""):
     out("^done" + ("," + extra if extra else ""))
 out('=thread-group-added,id="i1"')
+watching = False
+on_main = False
+
+def threads():
+    return 'threads=[{id="1",target-id="Thread 0x1",name="main",state="stopped"},{id="2",target-id="Thread 0x2",name="worker",state="running"}],current-thread-id="1"'
+
 for line in sys.stdin:
     line = line.strip()
     if not line:
@@ -1280,24 +1622,71 @@ for line in sys.stdin:
         done()
     elif line.startswith("-break-insert"):
         done('bkpt={number="1",type="breakpoint",file="src/main.rs",line="3"}')
-    elif line.startswith("-break-delete"):
+    elif line.startswith("-break-condition"):
         done()
-    elif line.startswith("-exec-arguments"):
+    elif line.startswith("-break-watch"):
+        watching = True
+        if "0x1000" in line:
+            if "(unsigned int *)" not in line:
+                out('^error,msg="address watchpoint must use typed dereference"')
+            else:
+                done('wpt={number="3",exp="*(unsigned int *)0x1000"}')
+        elif "0x2000" in line:
+            if "(unsigned char *)" not in line:
+                out('^error,msg="address watchpoint must use typed dereference"')
+            else:
+                done('wpt={number="4",exp="*(unsigned char *)0x2000"}')
+        elif "0x3000" in line:
+            if "(unsigned long long *)" not in line:
+                out('^error,msg="address watchpoint must use typed dereference"')
+            else:
+                done('wpt={number="5",exp="*(unsigned long long *)0x3000"}')
+        else:
+            done('wpt={number="2",exp="total"}')
+    elif line.startswith("-break-delete"):
+        watching = False
+        done()
+    elif line == "-thread-info":
+        done(threads())
+    elif line.startswith("-thread-select") or line.startswith("-stack-select-frame"):
+        done()
+    elif line == "-exec-arguments":
         done()
     elif line == "-exec-run":
         out("^running")
         out('*running,thread-id="all"')
         out('*stopped,reason="breakpoint-hit",bkptno="1",thread-id="1",frame={level="0",func="main::add",fullname="%s/src/main.rs",line="3"}' % root)
     elif line.startswith("-stack-list-frames"):
-        done('stack=[frame={level="0",func="main::add",fullname="%s/src/main.rs",line="3"},frame={level="1",func="main::compute",file="src/main.rs",line="8"}]' % root)
+        if on_main:
+            done('stack=[frame={level="0",func="main::main",fullname="%s/src/main.rs",line="31"},frame={level="1",func="main",file="src/main.rs",line="40"}]' % root)
+        else:
+            done('stack=[frame={level="0",func="main::add",fullname="%s/src/main.rs",line="3"},frame={level="1",func="main::compute",file="src/main.rs",line="8"}]' % root)
     elif line.startswith("-stack-list-arguments"):
         done('stack-args=[frame={level="0",args=[{name="a",type="i32",value="5"},{name="b",type="i32",value="0"}]}]')
     elif line.startswith("-stack-list-locals"):
         done('locals=[{name="sum",type="i32",value="5"}]')
+    elif line.startswith("-data-evaluate-expression"):
+        if '"a + 1"' in line:
+            done('value="6"')
+        elif '"&total"' in line:
+            done('value="0x1000"')
+        elif '"&a"' in line:
+            done('value="0x2000"')
+        elif '"total"' in line:
+            done('value="18"')
+        else:
+            out('^error,msg="Cannot evaluate expression"')
+    elif line.startswith("-data-read-memory-bytes"):
+        done('memory=[{begin="0x1000",offset="0x0",contents="12000000"},{begin="0x1004",offset="0x4",contents="0102"}]')
     elif line == "-exec-continue":
         out("^running")
         out('*running,thread-id="all"')
-        out('*stopped,reason="exited-normally"')
+        if watching:
+            watching = False
+            on_main = True
+            out('*stopped,reason="watchpoint-trigger",wpt={number="2",exp="total"},value={old="18",new="25"},thread-id="1",frame={level="0",func="main::main",file="src/main.rs",line="31"}')
+        else:
+            out('*stopped,reason="exited-normally"')
     elif line == "-gdb-exit":
         out("^exit")
         break
@@ -1348,6 +1737,7 @@ for line in sys.stdin:
                 id: 4,
                 rel: "src/main.rs".into(),
                 line: 3,
+                condition: None,
             }])
             .unwrap();
         backend
@@ -1379,6 +1769,241 @@ for line in sys.stdin:
                 .any(|local| local.name == "sum" && local.value == "5")
         );
 
+        backend.command(DebugCommand::Continue).unwrap();
+        let event = pump_gdb_until(&mut backend, |event| {
+            matches!(event, BackendEvent::Exited { .. })
+        });
+        assert!(matches!(
+            event,
+            BackendEvent::Exited {
+                code: Some(0),
+                success: true
+            }
+        ));
+        backend.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn gdb_watch_expressions_use_typed_address_deref() {
+        assert_eq!(
+            gdb_watch_expression("0x1000", 4).unwrap(),
+            "*(unsigned int *)0x1000"
+        );
+        assert_eq!(
+            gdb_watch_expression("0X2000", 1).unwrap(),
+            "*(unsigned char *)0x2000"
+        );
+        assert_eq!(
+            gdb_watch_expression("0x3000", 8).unwrap(),
+            "*(unsigned long long *)0x3000"
+        );
+        assert_eq!(
+            gdb_watch_expression("0x4000", 2).unwrap(),
+            "*(unsigned short *)0x4000"
+        );
+        assert_eq!(gdb_watch_expression("&total", 4).unwrap(), "total");
+        assert_eq!(gdb_watch_expression(" total ", 8).unwrap(), "total");
+        assert!(
+            gdb_watch_expression("0xzz", 4)
+                .unwrap_err()
+                .contains("Invalid GDB watchpoint address")
+        );
+        assert!(
+            gdb_watch_expression("0x", 4)
+                .unwrap_err()
+                .contains("Invalid GDB watchpoint address")
+        );
+        assert!(
+            gdb_watch_expression("&", 4)
+                .unwrap_err()
+                .contains("cannot be empty")
+        );
+        assert!(
+            gdb_watch_expression("&total", 3)
+                .unwrap_err()
+                .contains("1, 2, 4 or 8")
+        );
+    }
+
+    #[test]
+    fn mi_phase2_parsers_cover_threads_memory_and_watchpoints() {
+        let MiRecord::Result { fields, .. } = parse_mi_line(
+            r#"^done,threads=[{id="1",target-id="Thread 0x1",name="main",state="stopped"},{id="2",target-id="Thread 0x2",name="worker",state="running"}],current-thread-id="1""#,
+        ) else {
+            panic!("expected thread-info result");
+        };
+        let (threads, truncated) = parse_threads(field_value(&fields, "threads"));
+        assert!(!truncated);
+        assert_eq!(threads.len(), 2);
+        assert_eq!(threads[0].id, 1);
+        assert_eq!(threads[0].name, "main");
+        assert_eq!(threads[1].id, 2);
+        assert_eq!(threads[1].name, "worker");
+        assert_eq!(field_str(&fields, "current-thread-id"), Some("1"));
+
+        let MiRecord::Result { fields, .. } = parse_mi_line(
+            r#"^done,memory=[{begin="0x1000",offset="0x0",contents="19000000"},{begin="0x1004",offset="0x4",contents="0102"}]"#,
+        ) else {
+            panic!("expected memory result");
+        };
+        assert_eq!(
+            parse_memory_bytes(field_value(&fields, "memory")),
+            vec![0x19, 0, 0, 0, 1, 2]
+        );
+
+        let MiRecord::ExecAsync { fields, .. } = parse_mi_line(
+            r#"*stopped,reason="watchpoint-trigger",wpt={number="2",exp="total"},value={old="18",new="25"},thread-id="1",frame={func="main::main",file="src/main.rs",line="31"}"#,
+        ) else {
+            panic!("expected watchpoint stop");
+        };
+        assert_eq!(field_str(&fields, "reason"), Some("watchpoint-trigger"));
+        assert_eq!(parse_watchpoint_number(&fields), Some(2));
+        assert_eq!(parse_watch_value(&fields).as_deref(), Some("18 → 25"));
+
+        assert_eq!(
+            parse_gdb_address("0x0000000000001000 <total>"),
+            Some(0x1000)
+        );
+        assert_eq!(parse_gdb_address("18"), None);
+        assert_eq!(parse_gdb_address("(int *) 0x2000"), Some(0x2000));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "single MI stub scenario covering condition, expression/address watchpoint, inspection and selection"
+    )]
+    fn gdb_backend_phase2_condition_watchpoint_inspection_and_selection() {
+        let dir = std::env::temp_dir().join(format!(
+            "voxy-gdb-p2-stub-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stub = install_gdb_stub(&dir);
+        let mut command = Command::new("python3");
+        command.arg(&stub);
+        let mut backend = GdbBackend::with_command(command, &dir).expect("GDB MI stub backend");
+        backend
+            .set_breakpoints(&[Breakpoint {
+                id: 4,
+                rel: "src/main.rs".into(),
+                line: 3,
+                condition: Some("a > 2".into()),
+            }])
+            .unwrap();
+        backend
+            .launch(&LaunchSpec {
+                program: PathBuf::from("/tmp/voxy-fake-host-game"),
+                args: Vec::new(),
+                cwd: dir.clone(),
+                stop_at_entry: false,
+            })
+            .unwrap();
+        let event = pump_gdb_until(&mut backend, |event| {
+            matches!(event, BackendEvent::Stopped(_))
+        });
+        let BackendEvent::Stopped(stop) = event else {
+            panic!("expected stop");
+        };
+        assert_eq!(stop.threads.len(), 2);
+        assert_eq!(stop.threads[1].name, "worker");
+        assert_eq!(stop.thread.id, 1);
+        assert_eq!(stop.selected_frame, 0);
+
+        let value = backend.evaluate("a + 1").expect("evaluate");
+        assert_eq!(value.value, "6");
+        assert!(backend.evaluate("unknown").is_err());
+        let dump = backend.read_memory("&total", 6).expect("memory");
+        assert_eq!(dump.address, 0x1000);
+        assert_eq!(dump.bytes, vec![0x12, 0, 0, 0, 1, 2]);
+
+        let selected = backend.select_location(1, 1).expect("select frame");
+        assert_eq!(selected.selected_frame, 1);
+        assert_eq!(selected.thread.id, 1);
+        assert_eq!(selected.frames.len(), 2);
+        assert!(selected.locals.iter().any(|local| local.name == "sum"));
+
+        backend
+            .add_watchpoint(&Watchpoint {
+                id: 7,
+                target: "&total".into(),
+                size: 4,
+            })
+            .expect("add watchpoint");
+        backend.command(DebugCommand::Continue).unwrap();
+        let event = pump_gdb_until(&mut backend, |event| {
+            matches!(
+                event,
+                BackendEvent::Stopped(_) | BackendEvent::Exited { .. }
+            )
+        });
+        let BackendEvent::Stopped(stop) = event else {
+            panic!("expected watchpoint stop, got {event:?}");
+        };
+        assert_eq!(stop.reason, StopReason::Watchpoint);
+        assert_eq!(stop.watchpoint, Some(7));
+        assert_eq!(stop.watch_value.as_deref(), Some("18 → 25"));
+        assert_eq!(stop.frames[0].function, "main::main");
+        assert_eq!(stop.frames[0].line, Some(31));
+
+        backend.remove_watchpoint(7).expect("remove watchpoint");
+        // Address watchpoints use a typed dereference sized 1/2/4/8; the stub
+        // rejects any bare-address expression.
+        backend
+            .add_watchpoint(&Watchpoint {
+                id: 8,
+                target: "0x1000".into(),
+                size: 4,
+            })
+            .expect("typed 4-byte address watchpoint");
+        backend
+            .remove_watchpoint(8)
+            .expect("remove 4-byte watchpoint");
+        backend
+            .add_watchpoint(&Watchpoint {
+                id: 9,
+                target: "0X2000".into(),
+                size: 1,
+            })
+            .expect("typed 1-byte address watchpoint");
+        backend
+            .remove_watchpoint(9)
+            .expect("remove 1-byte watchpoint");
+        backend
+            .add_watchpoint(&Watchpoint {
+                id: 10,
+                target: "0x3000".into(),
+                size: 8,
+            })
+            .expect("typed 8-byte address watchpoint");
+        backend
+            .remove_watchpoint(10)
+            .expect("remove 8-byte watchpoint");
+        assert!(
+            backend
+                .add_watchpoint(&Watchpoint {
+                    id: 11,
+                    target: "0xzz".into(),
+                    size: 4,
+                })
+                .unwrap_err()
+                .contains("Invalid GDB watchpoint address")
+        );
+        assert!(
+            backend
+                .add_watchpoint(&Watchpoint {
+                    id: 12,
+                    target: "0x1000".into(),
+                    size: 3,
+                })
+                .unwrap_err()
+                .contains("1, 2, 4 or 8")
+        );
         backend.command(DebugCommand::Continue).unwrap();
         let event = pump_gdb_until(&mut backend, |event| {
             matches!(event, BackendEvent::Exited { .. })

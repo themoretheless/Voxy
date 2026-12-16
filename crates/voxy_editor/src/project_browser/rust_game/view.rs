@@ -548,8 +548,7 @@ impl RustGame {
             build.cancel();
             self.notify("Cancelling Cargo…");
         }
-        let panel_focused =
-            ui.memory(|memory| memory.has_focus(debug_view::input_id(self.editor_id)));
+        let panel_focused = debug_view::panel_input_focused(ui, self.editor_id);
         let switch_key = if self.prompt.is_none()
             && !panel_focused
             && self.source.as_ref().is_some_and(|doc| doc.files.len() > 1)

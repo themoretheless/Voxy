@@ -1,55 +1,6 @@
-[1216/121300.556585:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
-[1216/121300.556862:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
-[42715:3269298:1216/121300.632531:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[1216/140048.812528:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[1216/140048.812827:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
+[32985:3887911:1216/140048.876010:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:209] open /Users/themoretheless/Library/Application Support/Google/Chrome Canary/Crashpad/settings.dat: Operation not permitted (1)
 
-DevTools listening on ws://127.0.0.1:54285/devtools/browser/bf106a5d-53ea-4ab8-8ea8-4f1a020af15a
+DevTools listening on ws://127.0.0.1:55625/devtools/browser/b9869bf1-cf24-488d-af2e-7216fbdd1432
 Trying to load the allocator multiple times. This is *not* supported.
-[43109:3272569:1216/121324.606939:VERBOSE1:chrome/updater/updater.cc:380] Version: 160.0.8193.0, opt, ARM_64, command line: /Users/themoretheless/Library/Application Support/Google/GoogleUpdater/160.0.8193.0/GoogleUpdater.app/Contents/MacOS/GoogleUpdater --wake-all --enable-logging --vmodule=*/components/update_client/*=2,*/chrome/enterprise_companion/*=2,*/chrome/updater/*=2
-[43109:3272569:1216/121324.608078:VERBOSE1:chrome/updater/updater.cc:383] OS version: 27.3.0, arch: arm64, System uptime (seconds): 56580, parent pid: 42715
-[43109:3272569:1216/121324.613308:VERBOSE1:chrome/updater/updater.cc:388] Available disk space in install directory (/Users/themoretheless/Library/Application Support/Google/GoogleUpdater): 859820625920B (800.770GiB) / 3996329328640B (3.635TiB)
-[43109:3272569:1216/121324.613362:VERBOSE1:chrome/updater/updater.cc:392] Available disk space in temporary directory (/var/folders/jx/ps1h62vx3gdgly_ddwly4mqr0000gn/T/): 859820625920B (800.770GiB) / 3996329328640B (3.635TiB)
-[43109:3272569:1216/121324.613475:VERBOSE1:chrome/updater/event_history.cc:239] Failed to write history event: logging not initialized
-[43114:3272580:1216/121324.631932:VERBOSE1:chrome/updater/updater.cc:380] Version: 160.0.8193.0, opt, ARM_64, command line: /Users/themoretheless/Library/Application Support/Google/GoogleUpdater/160.0.8193.0/GoogleUpdater.app/Contents/MacOS/GoogleUpdater --crash-handler --database=/Users/themoretheless/Library/Application Support/Google/GoogleUpdater/160.0.8193.0/Crashpad --url=https://clients2.google.com/cr/report --annotation=prod=Update4 --annotation=ver=160.0.8193.0 --attachment=/Users/themoretheless/Library/Application Support/Google/GoogleUpdater/updater.log --attachment=/Users/themoretheless/Library/Application Support/Google/GoogleUpdater/updater_history.jsonl --handshake-fd=4 --enable-logging --vmodule=*/components/update_client/*=2,*/chrome/enterprise_companion/*=2,*/chrome/updater/*=2
-[43114:3272580:1216/121324.633056:VERBOSE1:chrome/updater/updater.cc:383] OS version: 27.3.0, arch: arm64, System uptime (seconds): 56580, parent pid: 1
-[43114:3272580:1216/121324.636462:VERBOSE1:chrome/updater/updater.cc:388] Available disk space in install directory (/Users/themoretheless/Library/Application Support/Google/GoogleUpdater): 859820621824B (800.770GiB) / 3996329328640B (3.635TiB)
-[43114:3272580:1216/121324.636510:VERBOSE1:chrome/updater/updater.cc:392] Available disk space in temporary directory (/var/folders/jx/ps1h62vx3gdgly_ddwly4mqr0000gn/T/): 859820621824B (800.770GiB) / 3996329328640B (3.635TiB)
-[43114:3272580:1216/121324.636622:VERBOSE1:chrome/updater/event_history.cc:239] Failed to write history event: logging not initialized
-[43109:3272569:1216/121324.637675:VERBOSE1:chrome/updater/crash_reporter.cc:121] Crash handler launched and ready.
-[43109:3272569:1216/121324.639062:VERBOSE1:chrome/updater/crash_client.cc:109] Found 0 completed crash reports
-[43109:3272569:1216/121324.639242:VERBOSE1:chrome/updater/crash_client.cc:132] Found 0 pending crash reports
-[43109:3272569:1216/121324.639608:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:146] open /Users/themoretheless/Library/Application Support/Google/RLZ/Crashpad/settings.dat: No such file or directory (2)
-[43109:3272569:1216/121324.639778:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:146] open /Users/themoretheless/Library/Application Support/Google/Chrome/Crashpad/settings.dat: No such file or directory (2)
-[43109:3272569:1216/121324.639847:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:146] open /Users/themoretheless/Library/Application Support/Google/ChromeForTesting/Crashpad/settings.dat: No such file or directory (2)
-[43109:3272569:1216/121324.639922:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:146] open /Users/themoretheless/Library/Application Support/Google/Endpoint Verification/Crashpad/settings.dat: No such file or directory (2)
-[43109:3272569:1216/121324.639963:VERBOSE1:chrome/updater/updater.cc:107] Crash reporting initialized.
-[43109:3272588:1216/121324.640482:VERBOSE1:chrome/updater/app/app_wakeall.cc:58] Launching `/Users/themoretheless/Library/Application Support/Google/GoogleUpdater/160.0.8193.0/GoogleUpdater.app/Contents/MacOS/GoogleUpdater --wake`
-[43115:3272594:1216/121324.653063:VERBOSE1:chrome/updater/updater.cc:380] Version: 160.0.8193.0, opt, ARM_64, command line: /Users/themoretheless/Library/Application Support/Google/GoogleUpdater/160.0.8193.0/GoogleUpdater.app/Contents/MacOS/GoogleUpdater --wake --enable-logging --vmodule=*/components/update_client/*=2,*/chrome/enterprise_companion/*=2,*/chrome/updater/*=2
-[43115:3272594:1216/121324.654430:VERBOSE1:chrome/updater/updater.cc:383] OS version: 27.3.0, arch: arm64, System uptime (seconds): 56580, parent pid: 43109
-[43115:3272594:1216/121324.659269:VERBOSE1:chrome/updater/updater.cc:388] Available disk space in install directory (/Users/themoretheless/Library/Application Support/Google/GoogleUpdater): 859820617728B (800.770GiB) / 3996329328640B (3.635TiB)
-[43115:3272594:1216/121324.659317:VERBOSE1:chrome/updater/updater.cc:392] Available disk space in temporary directory (/var/folders/jx/ps1h62vx3gdgly_ddwly4mqr0000gn/T/): 859820617728B (800.770GiB) / 3996329328640B (3.635TiB)
-[43115:3272594:1216/121324.659432:VERBOSE1:chrome/updater/event_history.cc:239] Failed to write history event: logging not initialized
-[43117:3272598:1216/121324.674169:VERBOSE1:chrome/updater/updater.cc:380] Version: 160.0.8193.0, opt, ARM_64, command line: /Users/themoretheless/Library/Application Support/Google/GoogleUpdater/160.0.8193.0/GoogleUpdater.app/Contents/MacOS/GoogleUpdater --crash-handler --database=/Users/themoretheless/Library/Application Support/Google/GoogleUpdater/160.0.8193.0/Crashpad --url=https://clients2.google.com/cr/report --annotation=prod=Update4 --annotation=ver=160.0.8193.0 --attachment=/Users/themoretheless/Library/Application Support/Google/GoogleUpdater/updater.log --attachment=/Users/themoretheless/Library/Application Support/Google/GoogleUpdater/updater_history.jsonl --handshake-fd=4 --enable-logging --vmodule=*/components/update_client/*=2,*/chrome/enterprise_companion/*=2,*/chrome/updater/*=2
-[43117:3272598:1216/121324.675279:VERBOSE1:chrome/updater/updater.cc:383] OS version: 27.3.0, arch: arm64, System uptime (seconds): 56580, parent pid: 1
-[43117:3272598:1216/121324.678711:VERBOSE1:chrome/updater/updater.cc:388] Available disk space in install directory (/Users/themoretheless/Library/Application Support/Google/GoogleUpdater): 859820617728B (800.770GiB) / 3996329328640B (3.635TiB)
-[43117:3272598:1216/121324.678782:VERBOSE1:chrome/updater/updater.cc:392] Available disk space in temporary directory (/var/folders/jx/ps1h62vx3gdgly_ddwly4mqr0000gn/T/): 859820617728B (800.770GiB) / 3996329328640B (3.635TiB)
-[43117:3272598:1216/121324.678968:VERBOSE1:chrome/updater/event_history.cc:239] Failed to write history event: logging not initialized
-[43115:3272594:1216/121324.679999:VERBOSE1:chrome/updater/crash_reporter.cc:121] Crash handler launched and ready.
-[43115:3272594:1216/121324.681506:VERBOSE1:chrome/updater/crash_client.cc:109] Found 0 completed crash reports
-[43115:3272594:1216/121324.681807:VERBOSE1:chrome/updater/crash_client.cc:132] Found 0 pending crash reports
-[43115:3272594:1216/121324.682114:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:146] open /Users/themoretheless/Library/Application Support/Google/RLZ/Crashpad/settings.dat: No such file or directory (2)
-[43115:3272594:1216/121324.682230:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:146] open /Users/themoretheless/Library/Application Support/Google/Chrome/Crashpad/settings.dat: No such file or directory (2)
-[43115:3272594:1216/121324.682270:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:146] open /Users/themoretheless/Library/Application Support/Google/ChromeForTesting/Crashpad/settings.dat: No such file or directory (2)
-[43115:3272594:1216/121324.682327:ERROR:third_party/crashpad/crashpad/util/file/file_io_posix.cc:146] open /Users/themoretheless/Library/Application Support/Google/Endpoint Verification/Crashpad/settings.dat: No such file or directory (2)
-[43115:3272594:1216/121324.682367:VERBOSE1:chrome/updater/updater.cc:107] Crash reporting initialized.
-[43115:3272594:1216/121324.682701:VERBOSE1:chrome/updater/ipc/update_service_internal_proxy_mojo.cc:64] Run
-[43115:3272594:1216/121340.274717:VERBOSE1:chrome/updater/app/app.cc:52] Shutdown: 0
-[43115:3272594:1216/121340.283724:VERBOSE1:chrome/updater/event_history.cc:239] Failed to write history event: logging not initialized
-[43115:3272594:1216/121340.287541:VERBOSE1:chrome/updater/updater.cc:425] UpdaterMain (--wake) returned 0.
-[43109:3272588:1216/121340.477652:VERBOSE1:chrome/updater/app/app_wakeall.cc:68] `/Users/themoretheless/Library/Application Support/Google/GoogleUpdater/160.0.8193.0/GoogleUpdater.app/Contents/MacOS/GoogleUpdater --wake` exited 0
-[43109:3272569:1216/121340.486819:VERBOSE1:chrome/updater/app/app.cc:52] Shutdown: 0
-[43109:3272569:1216/121340.491370:VERBOSE1:chrome/updater/event_history.cc:239] Failed to write history event: logging not initialized
-[43109:3272569:1216/121340.495487:VERBOSE1:chrome/updater/updater.cc:425] UpdaterMain (--wake-all) returned 0.
-[43117:3272598:1216/121350.281327:VERBOSE1:chrome/updater/event_history.cc:239] Failed to write history event: logging not initialized
-[43117:3272598:1216/121350.281394:VERBOSE1:chrome/updater/updater.cc:425] UpdaterMain (--crash-handler) returned 0.
-[43114:3272580:1216/121350.282686:VERBOSE1:chrome/updater/event_history.cc:239] Failed to write history event: logging not initialized
-[43114:3272580:1216/121350.282738:VERBOSE1:chrome/updater/updater.cc:425] UpdaterMain (--crash-handler) returned 0.

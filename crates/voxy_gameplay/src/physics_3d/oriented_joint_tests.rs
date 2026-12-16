@@ -1731,12 +1731,20 @@ fn oriented_joint_checkpoint_v8_roundtrip_tamper_and_continuation()
     );
     // Version/layout mismatches.
     let mut future = wire.clone();
-    future["version"] = 9.into();
+    future["version"] = 10.into();
     reject_contains(
         &mut restored,
         future,
         "unsupported rigid body checkpoint version",
-        "v9 future",
+        "v10 future",
+    );
+    let mut v9 = wire.clone();
+    v9["version"] = 9.into();
+    reject_contains(
+        &mut restored,
+        v9,
+        "oriented joint mesh checkpoint requires an oriented joint+mesh scene",
+        "v9 joint+mesh layout on mesh-free joint scene",
     );
     let mut v7 = wire.clone();
     v7["version"] = 7.into();
@@ -1814,6 +1822,9 @@ fn legacy_joint_scene(
         Quat::IDENTITY,
     );
     if valid_mesh {
+        // An unconvertible (degenerate) triangle mesh: scenes with this mesh
+        // stay on the historical legacy-mixed path, which is how old joint
+        // saves of mesh scenes were produced before oriented joint+mesh support.
         let mesh = scene
             .spawn(None, body_transform_3d([100.0, 0.0, 0.0]))
             .unwrap();
@@ -1821,10 +1832,7 @@ fn legacy_joint_scene(
             .insert_component(
                 mesh,
                 crate::TriangleMesh3D {
-                    triangles: vec![
-                        [[-1.0, 0.0, -1.0], [1.0, 0.0, -1.0], [1.0, 0.0, 1.0]],
-                        [[-1.0, 0.0, -1.0], [1.0, 0.0, 1.0], [-1.0, 0.0, 1.0]],
-                    ],
+                    triangles: vec![[[-1.0, 0.0, -1.0], [0.0, 0.0, -1.0], [1.0, 0.0, -1.0]]],
                 },
             )
             .unwrap();
@@ -1872,9 +1880,10 @@ fn legacy_joint_scene(
 fn oriented_joint_legacy_v1_to_v6_saves_restore_on_legacy_path()
 -> Result<(), Box<dyn std::error::Error>> {
     // Legacy joint saves were written while joint scenes ran the legacy mixed
-    // solver. A mesh+joint scene reproduces those wires; restoring them into
-    // the same transforms as a mesh-free joint scene must stay legacy,
-    // validate, round-trip idempotently and continue identically.
+    // solver. A mesh+joint scene with an unconvertible mesh reproduces those
+    // wires; restoring them into the same transforms as a mesh-free joint scene
+    // must stay legacy, validate, round-trip idempotently and continue
+    // identically.
     let make_wire = |valid_mesh: bool, with_box: bool, with_capsule: bool, with_sphere: bool| {
         let (scene, anchor, composite, box_owner, capsule, ball, physics) =
             match legacy_joint_scene(valid_mesh, with_box, with_capsule, with_sphere) {
@@ -2894,15 +2903,20 @@ fn oriented_joint_weld_respects_non_unit_owner_and_target_scale()
 
 #[test]
 #[allow(clippy::too_many_lines)]
-fn moving_platform_joint_support_falls_back_to_legacy_for_moving_ticks()
+fn moving_platform_oriented_joint_does_not_degrade_rotated_bystander()
 -> Result<(), Box<dyn std::error::Error>> {
-    // An axis-aligned weld-jointed box follows a kinematic platform marker.
-    // A separate rotated (unqueued) box puts the joint scene into oriented
-    // joint mode, so stationary ticks use the oriented joint solver while the
-    // moving-platform tick falls back to the legacy link solver (which carries
-    // the support velocity). The axis-aligned owner keeps both paths' anchors
-    // consistent across the fallback boundary.
-    let mut scene = SceneGraph::new(3);
+    // Regression (P2): a scene oriented only through an unrelated tilted box
+    // must not fall back to the legacy link tick on moving-platform ticks. The
+    // bystander box would otherwise freeze at its authored rotation and rest
+    // at the conservative AABB height (0.6785) instead of falling flat to
+    // 0.5; the welded owner keeps following the platform pose.
+    let mut scene = SceneGraph::new(5);
+    let _floor = static_box_at(
+        &mut scene,
+        [0.0, -0.5, 0.0],
+        [20.0, 1.0, 20.0],
+        Quat::IDENTITY,
+    );
     let platform = scene
         .spawn(None, body_transform_3d([0.0, 3.0, 0.0]))
         .unwrap();
@@ -2939,30 +2953,138 @@ fn moving_platform_joint_support_falls_back_to_legacy_for_moving_ticks()
             Quat::IDENTITY,
         ),
     )?;
-    // Unjointed rotated box: authored oriented state enters oriented joint mode.
-    let _trigger = box_at(
+    let bystander = box_at(
         &mut scene,
-        [5.0, 1.0, 0.0],
+        [4.0, 1.5, 0.0],
         [1.0; 3],
-        axis_angle([0.0, 0.0, 1.0], 0.4),
+        axis_angle([0.0, 0.0, 1.0], 0.5),
         1.0,
         0.6,
     );
     let resolve = |id: &ObjectId| (id.0 == "platform").then_some(platform);
-    let mut physics = Scene3dPhysics::build_with_joints(&scene, 4, resolve)?;
+    let mut physics = Scene3dPhysics::build_with_joints(&scene, 6, resolve)?;
     assert!(physics.use_oriented_step());
+    assert!(
+        !physics.legacy_safe_for_moving_support(&scene)?,
+        "a rotated non-jointed bystander must keep the oriented joint tick"
+    );
     let dt = 1.0 / 60.0;
-    // A default (empty) platform phase has no moving support.
     let still = crate::PlatformMotion::default();
     assert!(!physics.has_moving_support(&scene, Some(&still))?);
+    let mut last_dx = 0.0_f32;
+    for _ in 0..90 {
+        let motion = crate::step_kinematic_bodies(&mut scene, None, dt)?;
+        let dx = scene.local(platform)?.translation.x;
+        assert!(physics.has_moving_support(&scene, Some(&motion))?);
+        assert!(!physics.legacy_safe_for_moving_support(&scene)?);
+        physics.step_with_platform(&mut scene, [0.0, -9.81, 0.0], dt, 8, Some(&motion))?;
+        last_dx = dx;
+    }
+    physics.validate_scene_positions(&scene)?;
+    // Welded owner follows the platform pose, but does not inherit its velocity
+    // (oriented joint ticks use fixed world anchors).
+    let (center, velocity, _) = physics.body_state(owner).unwrap();
+    assert!(
+        (center[0] - f64::from(last_dx)).abs() < 0.06,
+        "welded owner should follow the platform: center={center:?} dx={last_dx}"
+    );
+    assert!(
+        (center[1] - 2.0).abs() < 0.06,
+        "welded owner height should be preserved: {center:?}"
+    );
+    assert!(
+        velocity[0].abs() < 0.15,
+        "oriented moving-platform tick must not carry the platform velocity: velocity={velocity:?}"
+    );
+    // The bystander falls and settles flat on the floor at y ~ 0.5 (not the
+    // legacy AABB rest 0.6785 with the authored 0.5 rad rotation frozen).
+    let (bystander_center, bystander_velocity, _) = physics.body_state(bystander).unwrap();
+    let (_, bystander_orientation) = physics.angular_state(bystander).unwrap();
+    let bystander_angle = quat_angle_between(bystander_orientation, [0.0, 0.0, 0.0, 1.0]);
+    assert!(
+        bystander_center[1] > 0.42 && bystander_center[1] < 0.60,
+        "tilted bystander was degraded by a legacy tick: center={bystander_center:?}"
+    );
+    assert!(
+        bystander_center[1] < 0.6,
+        "bystander rested at the legacy AABB height 0.6785: {bystander_center:?}"
+    );
+    assert!(
+        bystander_angle < 0.2,
+        "bystander orientation stayed frozen at the authored 0.5 rad: angle={bystander_angle}"
+    );
+    assert!(
+        bystander_velocity[1].abs() < 0.1,
+        "bystander should be at rest on the floor: velocity={bystander_velocity:?}"
+    );
+    let identify = |node: NodeId| match node {
+        n if n == owner => Some(ObjectId("box".into())),
+        n if n == bystander => Some(ObjectId("bystander".into())),
+        _ => None,
+    };
+    assert_eq!(checkpoint_version(&physics.checkpoint(identify)?), 8);
+    Ok(())
+}
 
-    // Move the kinematic platform: the joint's support anchor moves this tick.
+#[test]
+#[allow(clippy::too_many_lines)]
+fn moving_platform_legacy_fallback_requires_legacy_safe_state()
+-> Result<(), Box<dyn std::error::Error>> {
+    // A sticky-oriented but fully legacy-safe joint scene (axis-aligned owner,
+    // identity weld/target, no oriented bystanders or statics) keeps the
+    // round-22 moving-support legacy fallback, which carries the platform
+    // velocity; stationary ticks use oriented joints and hold the weld.
+    let mut scene = SceneGraph::new(4);
+    let platform = scene
+        .spawn(None, body_transform_3d([0.0, 3.0, 0.0]))
+        .unwrap();
+    scene
+        .insert_component(
+            platform,
+            crate::BoxCollider {
+                half_extents: [0.5, 0.25, 0.5],
+            },
+        )
+        .unwrap();
+    scene
+        .insert_component(
+            platform,
+            crate::KinematicBody {
+                velocity_m_s: [0.6, 0.0, 0.0],
+            },
+        )
+        .unwrap();
+    let owner = box_at(
+        &mut scene,
+        [0.0, 2.0, 0.0],
+        [1.0; 3],
+        Quat::IDENTITY,
+        1.0,
+        0.6,
+    );
+    scene.insert_component(
+        owner,
+        weld(
+            ObjectId("platform".into()),
+            [0.0; 3],
+            [0.0, 1.0, 0.0],
+            Quat::IDENTITY,
+        ),
+    )?;
+    let resolve = |id: &ObjectId| (id.0 == "platform").then_some(platform);
+    let mut physics = Scene3dPhysics::build_with_joints(&scene, 4, resolve)?;
+    assert!(!physics.use_oriented_step());
+    assert!(physics.legacy_safe_for_moving_support(&scene)?);
+    let dt = 1.0 / 60.0;
+    // Enter sticky oriented joint mode, then reset the angular state so the
+    // scene is legacy-safe again while the sticky flag remains set.
+    assert!(physics.apply_torque(owner, [0.0, 0.0, 1.0], dt)?);
+    assert!(physics.set_angular_velocity(owner, [0.0; 3])?);
+    assert!(physics.use_oriented_step());
+    assert!(physics.legacy_safe_for_moving_support(&scene)?);
     let motion = crate::step_kinematic_bodies(&mut scene, None, dt)?;
     let dx = scene.local(platform)?.translation.x;
-    assert!(
-        (dx - 0.6 * dt as f32).abs() < 1e-4,
-        "kinematic platform should move by 0.6*dt: dx={dx}"
-    );
+    assert!((dx - 0.6 * dt as f32).abs() < 1e-4, "platform dx={dx}");
     assert!(physics.has_moving_support(&scene, Some(&motion))?);
     let before = physics.body_state(owner).unwrap();
     physics.step_with_platform(&mut scene, [0.0; 3], dt, 8, Some(&motion))?;
@@ -2980,6 +3102,8 @@ fn moving_platform_joint_support_falls_back_to_legacy_for_moving_ticks()
         (velocity[0] - 0.6).abs() < 0.15,
         "legacy support fallback should carry the platform velocity: velocity={velocity:?}"
     );
+    let identify = |node: NodeId| (node == owner).then(|| ObjectId("box".into()));
+    assert_eq!(checkpoint_version(&physics.checkpoint(identify)?), 8);
 
     // Stop the platform: the next tick has no moving support and runs oriented
     // joints, which hold the weld without inheriting the platform velocity.
@@ -3002,5 +3126,459 @@ fn moving_platform_joint_support_falls_back_to_legacy_for_moving_ticks()
         velocity[0].abs() < 0.15,
         "oriented joint path must not inherit the platform velocity: velocity={velocity:?}"
     );
+    Ok(())
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn legacy_safe_for_moving_support_rejects_bystanders_and_rotated_targets()
+-> Result<(), Box<dyn std::error::Error>> {
+    // Build a baseline welded scene: axis-aligned identity owner, axis-aligned
+    // floor + kinematic platform anchor, no oriented bystanders.
+    let make_scene = |variant: &str| -> Result<
+        (SceneGraph, NodeId, NodeId, Scene3dPhysics),
+        Box<dyn std::error::Error>,
+    > {
+        let mut scene = SceneGraph::new(6);
+        let _floor = static_box_at(
+            &mut scene,
+            [0.0, -0.5, 0.0],
+            [20.0, 1.0, 20.0],
+            Quat::IDENTITY,
+        );
+        let mut platform_local = body_transform_3d([0.0, 3.0, 0.0]);
+        let rotated_platform = matches!(
+            variant,
+            "rotated-target" | "rotated-platform" | "weld-rotated-target"
+        );
+        if rotated_platform {
+            platform_local.rotation = axis_angle([0.0, 0.0, 1.0], 0.4);
+        }
+        let platform = scene.spawn(None, platform_local).unwrap();
+        scene
+            .insert_component(
+                platform,
+                crate::BoxCollider {
+                    half_extents: [0.5, 0.25, 0.5],
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                platform,
+                crate::KinematicBody {
+                    velocity_m_s: [0.6, 0.0, 0.0],
+                },
+            )
+            .unwrap();
+        let target = if variant == "rotated-parent" {
+            let mut parent_local = body_transform_3d([0.0, 3.0, 0.0]);
+            parent_local.rotation = axis_angle([0.0, 0.0, 1.0], 0.4);
+            let parent = scene.spawn(None, parent_local).unwrap();
+            scene
+                .spawn(Some(parent), body_transform_3d([0.0; 3]))
+                .unwrap()
+        } else {
+            platform
+        };
+        let owner = box_at(
+            &mut scene,
+            [0.0, 2.0, 0.0],
+            [1.0; 3],
+            Quat::IDENTITY,
+            1.0,
+            0.6,
+        );
+        let joint = if variant == "weld-rotated-target" {
+            // Weld whose authored relative rotation compensates the rotated
+            // target, so the constrained world rotation is identity (the joint
+            // itself is legacy-compatible); only the target frame rotation
+            // makes the legacy fallback unsafe.
+            weld(
+                ObjectId("target".into()),
+                [0.0; 3],
+                [0.0, 1.0, 0.0],
+                axis_angle([0.0, 0.0, 1.0], -0.4),
+            )
+        } else if matches!(
+            variant,
+            "rotated-target" | "rotated-parent" | "rotated-platform"
+        ) {
+            spring(ObjectId("target".into()), [0.0; 3], [0.0, 1.0, 0.0], 1.0)
+        } else {
+            weld(
+                ObjectId("target".into()),
+                [0.0; 3],
+                [0.0, 1.0, 0.0],
+                Quat::IDENTITY,
+            )
+        };
+        scene.insert_component(owner, joint)?;
+        if variant == "spinning-sphere" {
+            let sphere = sphere_at(&mut scene, [4.0, 1.5, 0.0], 0.3, 1.0);
+            let _ = sphere;
+        }
+        let resolve = |id: &ObjectId| (id.0 == "target").then_some(target);
+        let physics = Scene3dPhysics::build_with_joints(&scene, 8, resolve)?;
+        Ok((scene, platform, owner, physics))
+    };
+
+    // Baseline: legacy-safe.
+    let (scene, _platform, _owner, physics) = make_scene("baseline")?;
+    assert!(physics.legacy_safe_for_moving_support(&scene)?);
+
+    // Non-jointed rotated/angular dynamic bystanders disable the fallback.
+    for (variant, prepare) in [
+        ("bystander-box", 0u8),
+        ("bystander-capsule", 0),
+        ("bystander-sphere", 1),
+        ("spinning-sphere", 2),
+    ] {
+        let mut scene = SceneGraph::new(8);
+        let _floor = static_box_at(
+            &mut scene,
+            [0.0, -0.5, 0.0],
+            [20.0, 1.0, 20.0],
+            Quat::IDENTITY,
+        );
+        let platform = scene
+            .spawn(None, body_transform_3d([0.0, 3.0, 0.0]))
+            .unwrap();
+        scene
+            .insert_component(
+                platform,
+                crate::BoxCollider {
+                    half_extents: [0.5, 0.25, 0.5],
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                platform,
+                crate::KinematicBody {
+                    velocity_m_s: [0.6, 0.0, 0.0],
+                },
+            )
+            .unwrap();
+        let owner = box_at(
+            &mut scene,
+            [0.0, 2.0, 0.0],
+            [1.0; 3],
+            Quat::IDENTITY,
+            1.0,
+            0.6,
+        );
+        scene.insert_component(
+            owner,
+            weld(
+                ObjectId("target".into()),
+                [0.0; 3],
+                [0.0, 1.0, 0.0],
+                Quat::IDENTITY,
+            ),
+        )?;
+        let bystander = match variant {
+            "bystander-box" => box_at(
+                &mut scene,
+                [4.0, 1.5, 0.0],
+                [1.0; 3],
+                axis_angle([0.0, 0.0, 1.0], 0.5),
+                1.0,
+                0.6,
+            ),
+            "bystander-capsule" => capsule_at(
+                &mut scene,
+                [4.0, 1.5, 0.0],
+                axis_angle([0.0, 1.0, 0.0], 0.5),
+                0.25,
+                0.5,
+                1.0,
+                0.6,
+            ),
+            _ => sphere_at(&mut scene, [4.0, 1.5, 0.0], 0.3, 1.0),
+        };
+        let resolve = |id: &ObjectId| (id.0 == "target").then_some(platform);
+        let mut physics = Scene3dPhysics::build_with_joints(&scene, 8, resolve)?;
+        if variant == "spinning-sphere" {
+            assert!(physics.apply_torque(bystander, [0.0, 0.0, 4.0], 0.1)?);
+        }
+        if variant == "bystander-sphere" {
+            // An identity, non-spinning sphere is translation-only in both
+            // paths and stays legacy-safe.
+            assert!(physics.legacy_safe_for_moving_support(&scene)?);
+        } else {
+            assert!(
+                !physics.legacy_safe_for_moving_support(&scene)?,
+                "{variant}: oriented bystander must disable the legacy moving-support fallback"
+            );
+        }
+        let _ = prepare;
+    }
+
+    // Rotated target frame, rotated parent and rotated kinematic anchor with a
+    // legacy-compatible spring joint disable the fallback.
+    for variant in ["rotated-target", "rotated-parent", "rotated-platform"] {
+        let (scene, _platform, _owner, physics) = make_scene(variant)?;
+        assert!(
+            !physics.legacy_safe_for_moving_support(&scene)?,
+            "{variant}: rotated target/parent/anchor must disable the legacy fallback"
+        );
+    }
+
+    // End-to-end: a legacy-compatible compensating weld to a rotated kinematic
+    // anchor (target frame rotation is the only oriented property) enters
+    // sticky oriented mode and on a moving tick follows the platform pose
+    // without inheriting its velocity.
+    let (mut scene, platform, owner, mut physics) = make_scene("weld-rotated-target")?;
+    assert!(
+        !physics.legacy_safe_for_moving_support(&scene)?,
+        "rotated target frame must disable the legacy fallback"
+    );
+    let dt = 1.0 / 60.0;
+    // Build is legacy (compensating weld constrained rotation is identity);
+    // force sticky oriented mode then reset the angular state.
+    assert!(!physics.use_oriented_step());
+    assert!(physics.apply_torque(owner, [0.0, 0.0, 1.0], dt)?);
+    assert!(physics.set_angular_velocity(owner, [0.0; 3])?);
+    assert!(physics.use_oriented_step());
+    assert!(!physics.legacy_safe_for_moving_support(&scene)?);
+    let motion = crate::step_kinematic_bodies(&mut scene, None, dt)?;
+    let dx = scene.local(platform)?.translation.x;
+    assert!(physics.has_moving_support(&scene, Some(&motion))?);
+    let before = physics.body_state(owner).unwrap();
+    physics.step_with_platform(&mut scene, [0.0; 3], dt, 12, Some(&motion))?;
+    physics.validate_scene_positions(&scene)?;
+    let (center, velocity, _) = physics.body_state(owner).unwrap();
+    let (_, orientation) = physics.angular_state(owner).unwrap();
+    assert!(
+        (center[0] - f64::from(dx)).abs() < 0.05,
+        "compensating weld should follow the rotated target anchor: center={center:?} dx={dx}"
+    );
+    assert!(
+        (center[1] - before.0[1]).abs() < 0.08,
+        "compensating weld should preserve height: before={before:?} center={center:?}"
+    );
+    assert!(
+        velocity[0].abs() < 0.15,
+        "oriented tick must not inherit the platform velocity: velocity={velocity:?}"
+    );
+    assert!(
+        quat_angle_between(orientation, [0.0, 0.0, 0.0, 1.0]) < 0.08,
+        "compensating weld should keep the owner world-identity: {orientation:?}"
+    );
+    Ok(())
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn rotated_target_free_hinge_runs_oriented_and_matches_static_target()
+-> Result<(), Box<dyn std::error::Error>> {
+    // A free hinge whose target frame is rotated is not an axis-aligned legacy
+    // point-link: the authored target-space axis is rotated into world space
+    // (and even a rotation about the axis itself makes the free twist differ
+    // from the legacy frozen-rotation fallback). It must enter oriented joint
+    // mode (v8), simulate the hinge, and match the same pose authored as a
+    // rotated static target; an unconvertible mesh must reject it.
+    let build = |target_rot: Quat,
+                 static_target: bool,
+                 parented: bool,
+                 mesh: Option<bool>|
+     -> Result<
+        (SceneGraph, NodeId, NodeId, Scene3dPhysics),
+        Box<dyn std::error::Error>,
+    > {
+        let mut scene = SceneGraph::new(5);
+        if let Some(valid) = mesh {
+            let mesh_node = scene
+                .spawn(None, body_transform_3d([100.0, 0.0, 0.0]))
+                .unwrap();
+            let triangles = if valid {
+                vec![
+                    [[-1.0, 0.0, -1.0], [1.0, 0.0, -1.0], [1.0, 0.0, 1.0]],
+                    [[-1.0, 0.0, -1.0], [1.0, 0.0, 1.0], [-1.0, 0.0, 1.0]],
+                ]
+            } else {
+                vec![[[-1.0, 0.0, -1.0], [0.0, 0.0, -1.0], [1.0, 0.0, -1.0]]]
+            };
+            scene
+                .insert_component(mesh_node, crate::TriangleMesh3D { triangles })
+                .unwrap();
+        }
+        let target = if static_target {
+            static_box_at(&mut scene, [0.0, 3.0, 0.0], [0.5; 3], target_rot)
+        } else if parented {
+            let mut parent_local = body_transform_3d([0.0, 3.0, 0.0]);
+            parent_local.rotation = target_rot;
+            let parent = scene.spawn(None, parent_local).unwrap();
+            scene
+                .spawn(Some(parent), body_transform_3d([0.0; 3]))
+                .unwrap()
+        } else {
+            plain_target(&mut scene, [0.0, 3.0, 0.0], target_rot)
+        };
+        let owner = box_at(
+            &mut scene,
+            [0.0, 2.0, 0.0],
+            [1.0; 3],
+            Quat::IDENTITY,
+            1.0,
+            0.6,
+        );
+        scene.insert_component(
+            owner,
+            hinge(
+                ObjectId("target".into()),
+                [0.0; 3],
+                [0.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                -std::f32::consts::PI,
+                std::f32::consts::PI,
+                0.0,
+                0.0,
+            ),
+        )?;
+        let resolve = |id: &ObjectId| (id.0 == "target").then_some(target);
+        let physics = Scene3dPhysics::build_with_joints(&scene, 6, resolve)?;
+        Ok((scene, target, owner, physics))
+    };
+
+    for (label, target_rot) in [
+        ("tilted about Z", axis_angle([0.0, 0.0, 1.0], 0.5)),
+        (
+            "rotated about the hinge axis Y",
+            axis_angle([0.0, 1.0, 0.0], 0.5),
+        ),
+        ("tilted about X", axis_angle([1.0, 0.0, 0.0], 0.4)),
+    ] {
+        // Marker, rotated parent and rotated static target all reach the same
+        // oriented v8 trajectory.
+        let (mut marker_scene, _m, marker_owner, mut marker) =
+            build(target_rot, false, false, None)?;
+        assert!(
+            marker.use_oriented_step(),
+            "{label}: rotated-target free hinge must enter oriented joint mode"
+        );
+        let (mut parent_scene, _p, parent_owner, mut parented) =
+            build(target_rot, false, true, None)?;
+        assert!(parented.use_oriented_step(), "{label}: parented target");
+        let (mut static_scene, _s, static_owner, mut static_physics) =
+            build(target_rot, true, false, None)?;
+        assert!(static_physics.use_oriented_step(), "{label}: static target");
+        for _ in 0..90 {
+            marker.step(&mut marker_scene, [0.0, -9.81, 0.0], 1.0 / 60.0, 12)?;
+            parented.step(&mut parent_scene, [0.0, -9.81, 0.0], 1.0 / 60.0, 12)?;
+            static_physics.step(&mut static_scene, [0.0, -9.81, 0.0], 1.0 / 60.0, 12)?;
+        }
+        marker.validate_scene_positions(&marker_scene)?;
+        parented.validate_scene_positions(&parent_scene)?;
+        static_physics.validate_scene_positions(&static_scene)?;
+        let identify =
+            |owner: NodeId| move |node: NodeId| (node == owner).then(|| ObjectId("box".into()));
+        let marker_saved = marker.checkpoint(identify(marker_owner))?;
+        let parented_saved = parented.checkpoint(identify(parent_owner))?;
+        let static_saved = static_physics.checkpoint(identify(static_owner))?;
+        assert_eq!(
+            checkpoint_version(&marker_saved),
+            8,
+            "{label}: marker layout"
+        );
+        assert_eq!(
+            marker_saved, parented_saved,
+            "{label}: parented target must match marker"
+        );
+        assert_eq!(
+            marker_saved, static_saved,
+            "{label}: static target must match marker"
+        );
+        let (center, _, _) = marker.body_state(marker_owner).unwrap();
+        let (_, orientation) = marker.angular_state(marker_owner).unwrap();
+        let anchor = anchor_world(center, orientation, [0.0, 1.0, 0.0]);
+        assert_vec_close(
+            anchor,
+            [0.0, 3.0, 0.0],
+            0.08,
+            &format!("{label}: hinge anchor"),
+        );
+        // Tilted targets: not the frozen legacy fallback — the owner aligns to
+        // the tilted hinge axis/target frame (at least 0.1 rad away from
+        // identity). A rotation about the vertical hinge axis leaves the
+        // hanging body symmetric under gravity, so it stays at identity while
+        // still running the oriented v8 hinge (checked above and against the
+        // static target).
+        let angle = quat_angle_between(orientation, [0.0, 0.0, 0.0, 1.0]);
+        if label != "rotated about the hinge axis Y" {
+            assert!(
+                angle > 0.1,
+                "{label}: rotated-target free hinge must simulate alignment, not freeze: angle={angle}"
+            );
+        }
+    }
+
+    // Identity target + free vertical hinge stays on the legacy v2 layout.
+    let (scene, _target, owner, physics) = build(Quat::IDENTITY, false, false, None)?;
+    assert!(!physics.use_oriented_step());
+    assert_eq!(
+        checkpoint_version(&physics.checkpoint(|n| (n == owner).then(|| ObjectId("box".into())))?),
+        2
+    );
+    let _ = scene;
+
+    // Unconvertible mesh: a rotated-target free hinge is an oriented feature
+    // and is rejected by preflight and build instead of silently running the
+    // frozen legacy point-link.
+    for (label, target_rot) in [
+        ("tilted about Z", axis_angle([0.0, 0.0, 1.0], 0.5)),
+        ("rotated about Y", axis_angle([0.0, 1.0, 0.0], 0.5)),
+    ] {
+        let mut scene = SceneGraph::new(4);
+        let mesh_node = scene
+            .spawn(None, body_transform_3d([100.0, 0.0, 0.0]))
+            .unwrap();
+        scene
+            .insert_component(
+                mesh_node,
+                crate::TriangleMesh3D {
+                    triangles: vec![[[-1.0, 0.0, -1.0], [0.0, 0.0, -1.0], [1.0, 0.0, -1.0]]],
+                },
+            )
+            .unwrap();
+        let target = plain_target(&mut scene, [0.0, 3.0, 0.0], target_rot);
+        let owner = box_at(
+            &mut scene,
+            [0.0, 2.0, 0.0],
+            [1.0; 3],
+            Quat::IDENTITY,
+            1.0,
+            0.6,
+        );
+        scene.insert_component(
+            owner,
+            hinge(
+                ObjectId("target".into()),
+                [0.0; 3],
+                [0.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+                -std::f32::consts::PI,
+                std::f32::consts::PI,
+                0.0,
+                0.0,
+            ),
+        )?;
+        let resolve = |id: &ObjectId| (id.0 == "target").then_some(target);
+        let preflight = crate::validate_physics_joints(&scene, resolve)
+            .expect_err("rotated-target hinge on unconvertible mesh must be rejected");
+        assert!(
+            preflight.contains("oriented joint features require a convertible triangle mesh"),
+            "{label} preflight: {preflight}"
+        );
+        let error = Scene3dPhysics::build_with_joints(&scene, 4, resolve)
+            .expect_err("rotated-target hinge on unconvertible mesh must be rejected");
+        assert!(
+            error
+                .to_string()
+                .contains("oriented joint features require a convertible triangle mesh"),
+            "{label} build: {error}"
+        );
+    }
     Ok(())
 }

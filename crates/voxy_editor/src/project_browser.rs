@@ -24,7 +24,7 @@ mod animation_graph;
 mod rust_game;
 mod view;
 use animation_graph::Graph;
-use rust_game::RustGame;
+pub(crate) use rust_game::RustGame;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

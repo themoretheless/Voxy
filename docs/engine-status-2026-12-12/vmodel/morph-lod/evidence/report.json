@@ -6,7 +6,7 @@
   },
   "mode": "morph-lod",
   "runtime": {
-    "wasm_sha256": "9ee795e6325878d557e3905c5dea76bc88b9ce98f5f44dfa5e5d30da38f4c664",
+    "wasm_sha256": "de35553fdd332b325b935336402aebae3d91140fa0eb955812b23a8cd73d4a24",
     "bindings_sha256": "d4e53454fde933b0a26b1d6ba342fe3b38e7cf3dfa89e67e236c60822ded4f9b",
     "loader_sha256": "96d1ee9642ecf4d88237412a69d635603ede757d152130266dd5f07fc2988df4",
     "audio_sha256": "384c721bcad2e219efe1aea8ec8346d114fe6e39a6563acb55339b869084658d",

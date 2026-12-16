@@ -1,0 +1,232 @@
+{
+  "adapter": "AdapterInfo { name: \"Apple M4 Max\", vendor: 0, device: 0, device_type: IntegratedGpu, device_pci_bus_id: \"\", driver: \"\", driver_info: \"\", backend: Metal, subgroup_min_size: 4, subgroup_max_size: 64, transient_saves_memory: Some(true), limit_bucket: None }",
+  "attempt_p99_ms": 18.893209000000002,
+  "cpu_stages": {
+    "actor_animation": {
+      "max_ms": 0.11175,
+      "p50_ms": 0.049458,
+      "p95_ms": 0.06275,
+      "p99_ms": 0.06883299999999999,
+      "samples": 1632
+    },
+    "far_refresh": {
+      "max_ms": 0.46679099999999996,
+      "p50_ms": 0.000375,
+      "p95_ms": 0.00075,
+      "p99_ms": 0.048,
+      "samples": 1632
+    },
+    "pose_admission": {
+      "max_ms": 0.07241600000000001,
+      "p50_ms": 0.040707999999999994,
+      "p95_ms": 0.048583,
+      "p99_ms": 0.051458000000000004,
+      "samples": 896
+    },
+    "pose_caller_cpu": {
+      "max_ms": 0.07483300000000001,
+      "p50_ms": 0.043542,
+      "p95_ms": 0.051625000000000004,
+      "p99_ms": 0.056958,
+      "samples": 896
+    },
+    "pose_family_certificate": {
+      "max_ms": 0.07241600000000001,
+      "p50_ms": 0.040707999999999994,
+      "p95_ms": 0.048583,
+      "p99_ms": 0.051458000000000004,
+      "samples": 896
+    },
+    "pose_join_cpu": {
+      "max_ms": 0.0,
+      "p50_ms": 0.0,
+      "p95_ms": 0.0,
+      "p99_ms": 0.0,
+      "samples": 896
+    },
+    "pose_join_wall": {
+      "max_ms": 0.0,
+      "p50_ms": 0.0,
+      "p95_ms": 0.0,
+      "p99_ms": 0.0,
+      "samples": 896
+    },
+    "pose_publication": {
+      "max_ms": 0.124833,
+      "p50_ms": 0.062959,
+      "p95_ms": 0.08270799999999999,
+      "p99_ms": 0.09691699999999999,
+      "samples": 1632
+    },
+    "pose_queue_writes": {
+      "max_ms": 0.07075,
+      "p50_ms": 0.023291000000000003,
+      "p95_ms": 0.035250000000000004,
+      "p99_ms": 0.054334,
+      "samples": 896
+    },
+    "pose_spawn_wall": {
+      "max_ms": 0.0,
+      "p50_ms": 0.0,
+      "p95_ms": 0.0,
+      "p99_ms": 0.0,
+      "samples": 896
+    },
+    "pose_worker_cpu_sum": {
+      "max_ms": 0.0,
+      "p50_ms": 0.0,
+      "p95_ms": 0.0,
+      "p99_ms": 0.0,
+      "samples": 896
+    },
+    "pose_worker_launch_max": {
+      "max_ms": 0.0,
+      "p50_ms": 0.0,
+      "p95_ms": 0.0,
+      "p99_ms": 0.0,
+      "samples": 896
+    },
+    "rebuild_poll": {
+      "max_ms": 0.010458,
+      "p50_ms": 0.000875,
+      "p95_ms": 0.0012920000000000002,
+      "p99_ms": 0.0018750000000000001,
+      "samples": 1632
+    },
+    "terrain_window": {
+      "max_ms": 0.009667,
+      "p50_ms": 0.00020800000000000001,
+      "p95_ms": 0.000417,
+      "p99_ms": 0.000542,
+      "samples": 1632
+    },
+    "vegetation_sync": {
+      "max_ms": 0.010416,
+      "p50_ms": 0.001833,
+      "p95_ms": 0.003,
+      "p99_ms": 0.0037500000000000003,
+      "samples": 1632
+    },
+    "water": {
+      "max_ms": 0.000917,
+      "p50_ms": 0.000125,
+      "p95_ms": 0.00041600000000000003,
+      "p99_ms": 0.000583,
+      "samples": 1632
+    }
+  },
+  "display": {
+    "monitor": "Monitor #10100",
+    "refresh_hz": 160.0,
+    "window_position": [
+      160,
+      -2130
+    ],
+    "window_size": [
+      1920,
+      1080
+    ]
+  },
+  "frame_budget_met": false,
+  "frames": 1631,
+  "gpu_ms": null,
+  "gpu_pass_statistics": [
+    {
+      "max_ms": 15.598666,
+      "p50_ms": 7.602666,
+      "p95_ms": 12.442667,
+      "p99_ms": 14.242292,
+      "samples": 565
+    },
+    null,
+    null
+  ],
+  "gpu_samples": 565,
+  "gpu_scope": "primary resident voxel pass only",
+  "limitations": [
+    "Frame intervals use successful application presents and include intervening skips",
+    "CPU render includes submission/presentation; not GPU execution time",
+    "Presentation completion is not display scanout",
+    "GPU scene span excludes external postprocessing; delayed samples may cross warmup boundary",
+    "Upload/memory counters unavailable"
+  ],
+  "max_ms": 21.569291,
+  "mean_presented_fps": 108.67016004399278,
+  "measurement_seconds": 15.0,
+  "over_120hz": 830,
+  "over_60hz": 25,
+  "p50_ms": 8.374833,
+  "p95_ms": 15.254999999999999,
+  "p99_ms": 18.893209000000002,
+  "peak_memory_bytes": null,
+  "present_mode": "fifo",
+  "present_mode_requested": "auto",
+  "presented_frames": 1631,
+  "presented_intervals": 1630,
+  "sampled_seconds": 15.008719959000011,
+  "scenario": "far-edit",
+  "skipped_frames": 0,
+  "upload_bytes": null,
+  "vegetation_gpu_stages": {
+    "plant_surfaces": {
+      "p50_ms": 5.296708,
+      "p95_ms": 10.003042,
+      "p99_ms": 11.262584,
+      "samples": 137
+    },
+    "shadow_casters": {
+      "p50_ms": 6.86025,
+      "p95_ms": 10.518833,
+      "p99_ms": 12.378209,
+      "samples": 565
+    },
+    "shadow_receivers": {
+      "p50_ms": 5.403,
+      "p95_ms": 9.786209,
+      "p99_ms": 11.612083,
+      "samples": 565
+    }
+  },
+  "voxel_workload": {
+    "destruction_commits": 0,
+    "far_lod": {
+      "cache_bytes": 298100,
+      "cache_entries": 45,
+      "cache_hits": 21,
+      "cache_misses": 24,
+      "cache_volume_bytes": 6422528,
+      "cache_volume_entries": 49,
+      "cutout_quads": 0,
+      "elided_macro_chunks": 4,
+      "layers": 2,
+      "macro_candidates": 49,
+      "macro_chunks": 45,
+      "masked_cells": 27825,
+      "opaque_quads": 19735,
+      "quads": 20470,
+      "source_chunks_generated": 181,
+      "source_chunks_resident": 75,
+      "translucent_quads": 735
+    },
+    "far_refresh": {
+      "cancelled": 0,
+      "coalesced": 98,
+      "completed": 10,
+      "edit_commits": 109,
+      "stale_discarded": 36,
+      "started": 46,
+      "sync": false,
+      "uploads": 9
+    },
+    "full_publications": 0,
+    "includes_warmup": true,
+    "near_layers": 2,
+    "near_quads": 2000,
+    "partial_publications": 0,
+    "resident_chunks": 18,
+    "simulation_ticks": 1142,
+    "terrain_transitions": 0,
+    "water_commits": 0
+  },
+  "warmup_seconds": 4.0
+}

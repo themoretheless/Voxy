@@ -11,7 +11,11 @@ use std::{
 mod cargo;
 mod code;
 mod debug;
+mod debug_panel;
+#[cfg(test)]
+mod debug_phase2_tests;
 mod debug_view;
+mod debugger_api;
 mod source;
 #[cfg(test)]
 mod tests;
@@ -29,7 +33,7 @@ enum Action {
     Delete(usize),
 }
 
-pub(super) struct RustGame {
+pub(crate) struct RustGame {
     source: Option<Source>,
     editor_id: u64,
     parent: PathBuf,

@@ -5,6 +5,18 @@
 use super::*;
 
 impl VoxyApp {
+    /// Moves the character one chunk in +X for `--profile-scenario far-edit-race` so the
+    /// normal terrain-window follower starts a real replacement while far edits continue.
+    pub(super) fn profile_far_edit_teleport(&mut self) {
+        let Some(character) = self.character.as_mut() else {
+            return;
+        };
+        character.body.anchor.x += 32;
+        character.velocity = [0.0; 3];
+        self.pending_character = None;
+        self.pending_character_intent = None;
+    }
+
     /// Deterministic far-affecting edit batch for `--profile-scenario far-edit`.
     ///
     /// Four corner halo chunks at distance `terrain_radius + 1` from the window center are

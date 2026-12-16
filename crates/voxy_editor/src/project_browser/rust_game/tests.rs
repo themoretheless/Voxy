@@ -2520,3 +2520,305 @@ fn debug_real_lldb_session_runs_through_rust_game_and_panel() -> Result<()> {
     assert!(game.debug.output.stdout.contains("smoke-result=8"));
     Ok(())
 }
+
+fn phase2_stop(condition_error: Option<&str>) -> DebugStop {
+    DebugStop {
+        reason: StopReason::Breakpoint,
+        thread: ThreadInfo {
+            id: 1,
+            name: "main".into(),
+        },
+        threads: vec![
+            ThreadInfo {
+                id: 1,
+                name: "main".into(),
+            },
+            ThreadInfo {
+                id: 2,
+                name: "worker".into(),
+            },
+        ],
+        frames: vec![
+            StackFrame {
+                index: 0,
+                function: "main::add".into(),
+                file: Some("src/main.rs".into()),
+                line: Some(12),
+            },
+            StackFrame {
+                index: 1,
+                function: "main::compute".into(),
+                file: Some("src/main.rs".into()),
+                line: Some(8),
+            },
+        ],
+        locals: vec![
+            DebugValue {
+                name: "a".into(),
+                type_name: "i32".into(),
+                value: "5".into(),
+                argument: true,
+            },
+            DebugValue {
+                name: "total".into(),
+                type_name: "i32".into(),
+                value: "18".into(),
+                argument: false,
+            },
+        ],
+        breakpoint: Some(1),
+        condition_error: condition_error.map(str::to_owned),
+        ..Default::default()
+    }
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "single UI scenario covering condition, watchpoint, inspection and selection panel inputs"
+)]
+fn phase2_panel_handles_conditions_watchpoints_inspection_frames_and_threads() -> Result<()> {
+    let temp = Temp::new();
+    let root = template(&temp, "Rust")?;
+    let mut game = RustGame::new(Some(&root))?;
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut game, vec![]);
+    click(&ctx, &mut game, view::debug_button_rect(976.).center());
+    assert!(game.debug.open);
+    frame(&ctx, &mut game, vec![]);
+
+    // Breakpoint + condition through the panel inputs.
+    let spec = ctx
+        .read_response(debug_panel::input_id(game.editor_id))
+        .ok_or("missing breakpoint input")?;
+    click(&ctx, &mut game, spec.rect.center());
+    frame(&ctx, &mut game, vec![Event::Text("src/main.rs:12".into())]);
+    let condition = ctx
+        .read_response(debug_panel::condition_input_id(game.editor_id))
+        .ok_or("missing condition input")?;
+    click(&ctx, &mut game, condition.rect.center());
+    frame(&ctx, &mut game, vec![Event::Text("a > 2".into())]);
+    frame(
+        &ctx,
+        &mut game,
+        vec![key_event(Key::Enter, Modifiers::NONE)],
+    );
+    assert_eq!(game.debug.breakpoints.len(), 1);
+    assert_eq!(
+        game.debug.breakpoints[0].condition.as_deref(),
+        Some("a > 2")
+    );
+    assert!(game.debug.input.is_empty());
+    assert!(game.debug.condition_input.is_empty());
+
+    // Keyboard shortcuts do not steal Delete/Ctrl+N from panel text fields.
+    let condition = ctx
+        .read_response(debug_panel::condition_input_id(game.editor_id))
+        .ok_or("missing condition input")?;
+    click(&ctx, &mut game, condition.rect.center());
+    frame(
+        &ctx,
+        &mut game,
+        vec![key_event(Key::Delete, Modifiers::NONE)],
+    );
+    frame(&ctx, &mut game, vec![key_event(Key::N, Modifiers::COMMAND)]);
+    assert!(game.prompt.is_none());
+    assert_eq!(game.source.as_ref().unwrap().files.len(), 1);
+
+    // A stopped fake session exposes threads, frames, watchpoints and
+    // expression/memory inspection in the panel.
+    let stop = phase2_stop(None);
+    let worker_top = DebugStop {
+        reason: StopReason::Other,
+        thread: ThreadInfo {
+            id: 2,
+            name: "worker".into(),
+        },
+        selected_frame: 0,
+        locals: Vec::new(),
+        ..phase2_stop(None)
+    };
+    let worker_frame = DebugStop {
+        reason: StopReason::Other,
+        thread: ThreadInfo {
+            id: 2,
+            name: "worker".into(),
+        },
+        selected_frame: 1,
+        locals: vec![DebugValue {
+            name: "spin".into(),
+            type_name: "u64".into(),
+            value: "42".into(),
+            argument: false,
+        }],
+        ..phase2_stop(None)
+    };
+    let fake = FakeBackend::new()
+        .events([BackendEvent::Running, BackendEvent::Stopped(stop)])
+        .eval_value(super::debug::InspectValue {
+            type_name: "int".into(),
+            value: "6".into(),
+        })
+        .memory_dump(super::debug::MemoryDump {
+            address: 0x1000,
+            bytes: vec![5, 0, 0, 0, 1, 2, 3, 4],
+        })
+        .select_stops([worker_top, worker_frame]);
+    let log = fake.log();
+    game.debug_start_session(debug_spec(&root), Some(Box::new(fake)))
+        .unwrap();
+    assert!(debug_view::wait_until(|| {
+        game.poll_debug();
+        game.debug.state.is_stopped()
+    }));
+    frame(&ctx, &mut game, vec![]);
+    assert!(game.message.contains("Paused"), "{}", game.message);
+
+    // Thread/frame selection through the panel API: first the fake selects the
+    // worker thread at frame 0, then frame 1 on that thread.
+    assert!(game.debug_select_thread(2));
+    assert!(debug_view::wait_until(|| {
+        game.poll_debug();
+        log.lock().unwrap().selections == vec![(2, 0)]
+            && matches!(
+                &game.debug.state,
+                DebugState::Stopped(stop) if stop.thread.id == 2 && stop.selected_frame == 0
+            )
+    }));
+    frame(&ctx, &mut game, vec![]);
+    assert!(game.debug_select_frame(1));
+    assert!(debug_view::wait_until(|| {
+        game.poll_debug();
+        log.lock().unwrap().selections == vec![(2, 0), (2, 1)]
+            && matches!(
+                &game.debug.state,
+                DebugState::Stopped(stop) if stop.thread.id == 2 && stop.selected_frame == 1
+            )
+    }));
+    frame(&ctx, &mut game, vec![]);
+
+    // Watchpoint through the panel watch input (Enter submits). The section
+    // is below the fold of the bounded panel, so focus it programmatically.
+    ctx.memory_mut(|memory| memory.request_focus(debug_panel::watch_input_id(game.editor_id)));
+    frame(&ctx, &mut game, vec![]);
+    frame(&ctx, &mut game, vec![Event::Text("&total".into())]);
+    frame(
+        &ctx,
+        &mut game,
+        vec![key_event(Key::Enter, Modifiers::NONE)],
+    );
+    assert_eq!(game.debug.watchpoints.len(), 1);
+    assert_eq!(game.debug.watchpoints[0].target, "&total");
+    assert_eq!(game.debug.watchpoints[0].size, 4);
+    assert!(game.debug.watch_input.is_empty());
+    assert!(debug_view::wait_until(|| {
+        log.lock().unwrap().watchpoints_added.len() == 1
+    }));
+    frame(&ctx, &mut game, vec![]);
+
+    // Expression evaluation through the panel.
+    ctx.memory_mut(|memory| memory.request_focus(debug_panel::expr_input_id(game.editor_id)));
+    frame(&ctx, &mut game, vec![]);
+    frame(&ctx, &mut game, vec![Event::Text("a + 1".into())]);
+    frame(
+        &ctx,
+        &mut game,
+        vec![key_event(Key::Enter, Modifiers::NONE)],
+    );
+    assert!(debug_view::wait_until(|| {
+        game.poll_debug();
+        matches!(&game.debug.inspect, Some(super::debug::InspectResult::Value { value, .. }) if value.value == "6")
+    }));
+    frame(&ctx, &mut game, vec![]);
+
+    // Memory read through the panel.
+    ctx.memory_mut(|memory| memory.request_focus(debug_panel::memory_input_id(game.editor_id)));
+    frame(&ctx, &mut game, vec![]);
+    frame(&ctx, &mut game, vec![Event::Text("&a".into())]);
+    frame(
+        &ctx,
+        &mut game,
+        vec![key_event(Key::Enter, Modifiers::NONE)],
+    );
+    assert!(debug_view::wait_until(|| {
+        game.poll_debug();
+        matches!(&game.debug.inspect, Some(super::debug::InspectResult::Memory { dump, .. }) if dump.bytes == vec![5, 0, 0, 0, 1, 2, 3, 4])
+    }));
+    frame(&ctx, &mut game, vec![]);
+    {
+        let log_guard = log.lock().unwrap();
+        assert_eq!(log_guard.evaluations, vec!["a + 1"]);
+        assert_eq!(log_guard.memory_reads, vec![("&a".into(), 32)]);
+    }
+
+    // Watchpoint removal and a backend notice render without panicking.
+    let watch_id = game.debug.watchpoints[0].id;
+    assert!(game.debug_remove_watchpoint(watch_id));
+    assert!(debug_view::wait_until(|| {
+        log.lock().unwrap().watchpoints_removed == vec![watch_id]
+    }));
+    game.debug.notice = Some("backend notice while stopped".into());
+    frame(&ctx, &mut game, vec![]);
+    game.stop_debug();
+    Ok(())
+}
+
+#[test]
+fn phase2_panel_renders_condition_errors_and_watchpoint_rollback() -> Result<()> {
+    let temp = Temp::new();
+    let root = template(&temp, "Rust")?;
+    let mut game = RustGame::new(Some(&root))?;
+    let ctx = egui::Context::default();
+    frame(&ctx, &mut game, vec![]);
+    click(&ctx, &mut game, view::debug_button_rect(976.).center());
+    frame(&ctx, &mut game, vec![]);
+    let fake = FakeBackend::new().events([BackendEvent::Stopped(phase2_stop(Some(
+        "error evaluating breakpoint condition: expected expression",
+    )))]);
+    game.debug_start_session(debug_spec(&root), Some(Box::new(fake)))
+        .unwrap();
+    assert!(debug_view::wait_until(|| {
+        game.poll_debug();
+        game.debug.state.is_stopped()
+    }));
+    frame(&ctx, &mut game, vec![]);
+    assert!(
+        game.error
+            .as_deref()
+            .is_some_and(|error| error.contains("Breakpoint condition error")),
+        "{:?}",
+        game.error
+    );
+    game.stop_debug();
+    frame(&ctx, &mut game, vec![]);
+
+    // Failed watchpoint: optimistic registration is rolled back and the
+    // backend notice is rendered in the panel.
+    let mut game = RustGame::new(Some(&root))?;
+    frame(&ctx, &mut game, vec![]);
+    click(&ctx, &mut game, view::debug_button_rect(976.).center());
+    let fake = FakeBackend::new()
+        .events([BackendEvent::Stopped(phase2_stop(None))])
+        .watchpoint_error("watchpoint failed: cannot resolve address");
+    game.debug_start_session(debug_spec(&root), Some(Box::new(fake)))
+        .unwrap();
+    assert!(debug_view::wait_until(|| {
+        game.poll_debug();
+        game.debug.state.is_stopped()
+    }));
+    assert!(game.debug_add_watchpoint("&total", 4).is_ok());
+    assert!(debug_view::wait_until(|| {
+        game.poll_debug();
+        game.debug.notice.is_some() && game.debug.watchpoints.is_empty()
+    }));
+    assert!(
+        game.debug
+            .notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("watchpoint failed"))
+    );
+    assert!(game.debug.state.is_stopped());
+    frame(&ctx, &mut game, vec![]);
+    game.stop_debug();
+    Ok(())
+}

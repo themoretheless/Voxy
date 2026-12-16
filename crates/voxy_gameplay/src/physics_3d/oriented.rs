@@ -1,14 +1,16 @@
 //! Oriented 3D stepping: boxes, spheres, capsules, rigid composites and static
 //! triangle meshes.
 //!
-//! A scene without joints and with boxes, spheres, capsules, composites
-//! (dynamic or static) and optionally a representable static triangle mesh is
+//! A scene with boxes, spheres, capsules, composites (dynamic or static),
+//! optionally a representable static triangle mesh and optionally joints is
 //! simulated by the oriented solver once oriented mode is active: it already
 //! ran an oriented tick, a box, capsule or composite angular command succeeded
 //! (including `set_orientation` resetting the last rotated body back to
-//! identity), a v4/v5/v6/v7 checkpoint was restored, or a box, capsule or
-//! composite carries orientation/angular velocity, or a static box, capsule,
-//! static composite or static triangle mesh is oriented.
+//! identity), a v4/v5/v6/v7/v8/v9 checkpoint was restored, a joint frame or
+//! hinge feature requires oriented stepping, or a box, capsule or composite
+//! carries orientation/angular velocity, or a static box, capsule, static
+//! composite or static triangle mesh is oriented. Identity/rest joint scenes
+//! with legacy-compatible joints keep the legacy mixed path until then.
 //!
 //! Composite-free scenes without triangles use
 //! [`physics::oriented_3d::step_oriented_scene_with_capsules_3d_ccd`] with the
@@ -29,15 +31,27 @@
 //! an identity reset still publishes the scene rotation and keeps the checkpoint
 //! layout (v4/v5/v6, or v7 for oriented triangle-mesh scenes).
 //!
+//! Joint scenes with a representable triangle mesh also run through this
+//! module when oriented joint mode is active: `step_oriented_joints` calls
+//! `physics::oriented_joints_3d::step_oriented_scene_with_mesh_and_joints_3d_ccd`
+//! so joints, pair contacts and exact static triangle-mesh contacts share one
+//! bounded step (checkpoint v9).
+//!
 //! Scenes with no oriented state keep the historical legacy path (and
-//! checkpoint versions) bit for bit: identity bodies on a triangle mesh still
-//! run the legacy mixed solver. Scenes mixing oriented bodies with joints, or
-//! with a triangle mesh whose descriptors cannot form a valid bounded mesh
-//! (degenerate triangles or coordinates/extent beyond the mesh limits), also run
-//! the legacy path: boxes participate as conservative world AABBs, tilted
-//! capsules as conservative vertical bounding capsules, identity composites as
-//! compounds, and angular state is held without integration (documented
-//! residual). Rotated dynamic composites are rejected in legacy-only scenes.
+//! checkpoint versions) bit for bit: identity bodies on a triangle mesh and
+//! identity/rest mesh+joint scenes with legacy-compatible joints still run the
+//! legacy mixed solver. Scenes with a triangle mesh whose descriptors cannot
+//! form a valid bounded mesh (degenerate triangles or coordinates/extent beyond
+//! the mesh limits) also run the legacy path: boxes participate as conservative
+//! world AABBs, tilted capsules as conservative vertical bounding capsules,
+//! identity composites as compounds, and angular state is held without
+//! integration (documented residual). Rotated dynamic composites are rejected
+//! in legacy-only scenes. Moving-support ticks of fully legacy-safe joint
+//! scenes fall back to the legacy link solver even in oriented joint mode;
+//! scenes with any oriented state (rotated/spinning dynamic bystanders,
+//! composites, statics, joint features or rotated target frames) keep the
+//! oriented solver and follow the platform's current pose as a fixed world
+//! anchor (documented in `step_with_platform`).
 use super::*;
 use physics::oriented_3d::quat_rotate as composite_rotate;
 use physics::oriented_3d::{
@@ -77,58 +91,60 @@ impl Scene3dPhysics {
                 .any(|group| group.has_orientation(&self.bodies))
     }
 
-    /// Enters the sticky oriented mode(s) available to the scene: oriented mesh
-    /// mode when a usable triangle mesh exists, oriented joint mode for a
-    /// mesh-free joint scene. Called by angular/orientation commands; a no-op
-    /// for legacy-only scenes (mesh+joints, unconvertible mesh).
+    /// Enters the sticky oriented mode available to the scene: oriented joint
+    /// mode for a joint scene (with or without a triangle mesh), else oriented
+    /// mesh mode when a usable triangle mesh exists. Called by
+    /// angular/orientation commands; a no-op for legacy-only scenes
+    /// (unconvertible mesh).
     pub(super) fn enter_oriented_mode(&mut self) {
         if !self.oriented_capable {
             return;
         }
-        if self.mesh_available() {
-            self.mesh_oriented_ever = true;
-        }
-        if !self.joints.is_empty() && self.triangles.is_empty() {
+        if !self.joints.is_empty() {
             self.joint_oriented_ever = true;
+        } else if self.mesh_available() {
+            self.mesh_oriented_ever = true;
         }
     }
 
     /// Whether this tick is owned by the oriented solver.
     ///
-    /// A mesh-free scene switches to the oriented solver when it has entered
-    /// oriented mode (it already ran an oriented tick, accepted a
-    /// box/capsule/composite angular command or restored a v4/v5/v6/v7/v8
-    /// checkpoint), when any dynamic box, capsule or composite carries
-    /// non-identity orientation/axis or nonzero angular velocity, when any
-    /// static box is rotated, when any static capsule is tilted off the vertical
-    /// axis, or when any static composite part is rotated. A mesh-free joint
-    /// scene only enters the oriented path through its sticky oriented-joint
-    /// flag (authored oriented state, a non-identity weld frame or non-vertical
-    /// hinge axis/restrictive limits/active motor, an oriented joint tick, an
-    /// angular/orientation command, or a v8 restore). Triangle-mesh scenes only
+    /// A scene switches to the oriented solver when it has entered oriented mode
+    /// (it already ran an oriented tick, accepted a box/capsule/composite angular
+    /// command or restored a v4/v5/v6/v7/v8/v9 checkpoint), when any dynamic
+    /// box, capsule or composite carries non-identity orientation/axis or
+    /// nonzero angular velocity, when any static box is rotated, when any static
+    /// capsule is tilted off the vertical axis, or when any static composite
+    /// part is rotated. A joint scene (mesh-free or mesh+joint) only enters the
+    /// oriented path through its sticky oriented-joint flag: authored oriented
+    /// state, a non-identity weld frame or non-vertical hinge axis/restrictive
+    /// limits/active motor, an oriented joint tick, an angular/orientation
+    /// command, or a v8/v9 restore. Identity/rest joint scenes (including
+    /// mesh+joint scenes with legacy-compatible joints and no oriented state)
+    /// stay on the historical legacy path. Non-joint triangle-mesh scenes only
     /// enter the oriented path through the sticky oriented-mesh flag (authored/
     /// applied oriented state, an oriented mesh tick or a v7 restore); legacy
-    /// v1-v5 mesh saves stay on the legacy path. Mesh+joint scenes never enter
-    /// an oriented path (legacy fallback). Oriented mode stays sticky: resetting
-    /// the last rotated body back to identity with zero angular velocity still
-    /// runs one oriented tick so the reset orientation is published to the
-    /// scene, and the checkpoint stays on its layout. Otherwise the historical
-    /// legacy path runs unchanged, so axis-aligned scenes keep their exact
-    /// behaviour and checkpoint versions.
+    /// v1-v5 mesh saves stay on the legacy path. Oriented mode stays sticky:
+    /// resetting the last rotated body back to identity with zero angular
+    /// velocity still runs one oriented tick so the reset orientation is
+    /// published to the scene, and the checkpoint stays on its layout.
+    /// Otherwise the historical legacy path runs unchanged, so axis-aligned
+    /// scenes keep their exact behaviour and checkpoint versions.
     pub(super) fn use_oriented_step(&self) -> bool {
         if !self.oriented_capable {
             return false;
         }
-        // Mesh scenes only enter the oriented path through explicit oriented
-        // mesh mode: an oriented tick/command, authored oriented state or a v7
-        // restore. Legacy v1-v5 mesh saves stay on the historical mixed path.
-        if !self.triangles.is_empty() {
-            return self.mesh_oriented_ever;
-        }
-        // Mesh-free joint scenes only enter the oriented path through sticky
-        // oriented joint mode; legacy joint saves stay on the legacy path.
+        // Joint scenes (mesh-free or mesh+joint) only enter the oriented path
+        // through sticky oriented joint mode; legacy joint saves and identity/
+        // rest mesh+joint scenes stay on the legacy path.
         if !self.joints.is_empty() {
             return self.joint_oriented_ever;
+        }
+        // Non-joint mesh scenes only enter the oriented path through explicit
+        // oriented mesh mode: an oriented tick/command, authored oriented state
+        // or a v7 restore. Legacy v1-v5 mesh saves stay on the historical path.
+        if !self.triangles.is_empty() {
+            return self.mesh_oriented_ever;
         }
         self.oriented_ever
             || self.capsule_oriented_ever

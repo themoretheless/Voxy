@@ -1,5 +1,5 @@
 //! Checkpoint capture, restore and scene-position validation for
-//! `Scene3dPhysics`: exact f64 dynamic state, versioned layouts (v1-v8),
+//! `Scene3dPhysics`: exact f64 dynamic state, versioned layouts (v1-v9),
 //! composite roots, joint/mesh layout gating and tamper rejection.
 use super::*;
 
@@ -7,6 +7,16 @@ impl Scene3dPhysics {
     /// Preserve exact centres, velocities, angular state, sleep, mass and
     /// material by owner.
     ///
+    /// Version 9 is written for a mesh scene with joints that entered oriented
+    /// joint+mesh mode (an oriented joint tick ran, an angular/orientation
+    /// command succeeded, a weld/hinge frame or authored oriented state required
+    /// it, or a v9 save was restored). It stores the same dynamic records as
+    /// v6-v8 (angular velocity and exact orientation bits for boxes, spheres,
+    /// capsules and composite parts plus exact `composite_roots`); the static
+    /// triangle mesh and the joint descriptors are scene data, not checkpoint
+    /// records. Legacy v1-v5 saves of mesh+joint scenes restore on the
+    /// historical legacy-mixed layout; v8 requires a mesh-free joint scene and
+    /// v7 requires a jointless mesh scene.
     /// Version 8 is written for a mesh-free scene with joints that entered
     /// oriented joint mode (an oriented-joint tick ran, an angular/orientation
     /// command succeeded, a weld/hinge frame or authored oriented state
@@ -67,15 +77,18 @@ impl Scene3dPhysics {
                     .groups
                     .iter()
                     .any(|group| group.has_orientation(&self.bodies)));
-        let mesh_oriented = self.mesh_available() && self.mesh_oriented_ever;
-        let joint_oriented = self.oriented_capable
-            && !self.joints.is_empty()
-            && self.triangles.is_empty()
-            && self.joint_oriented_ever;
+        let mesh_oriented =
+            self.mesh_available() && self.mesh_oriented_ever && self.joints.is_empty();
+        let joint_oriented =
+            self.oriented_capable && !self.joints.is_empty() && self.joint_oriented_ever;
+        let joint_mesh_oriented = joint_oriented && self.mesh_available();
+        let joint_mesh_free = joint_oriented && self.triangles.is_empty();
         let version =
             if self.bodies.is_empty() && self.spheres.is_empty() && self.capsules.is_empty() {
                 1
-            } else if joint_oriented {
+            } else if joint_mesh_oriented {
+                9
+            } else if joint_mesh_free {
                 8
             } else if mesh_oriented {
                 7
@@ -106,7 +119,7 @@ impl Scene3dPhysics {
             &identify,
         )?;
         let mut composite_roots = Vec::new();
-        if matches!(version, 6..=8) {
+        if matches!(version, 6..=9) {
             // Composite part centres are `root + R * offset`; storing the exact
             // root bits keeps precise f64 roots and deterministic continuation
             // free of reconstruction roundoff.
@@ -160,22 +173,35 @@ impl Scene3dPhysics {
     /// composites), and enters sticky oriented-mesh mode. v1-v5 saves of mesh
     /// scenes restore on the historical legacy-mixed layout (v6 is rejected for
     /// mesh scenes because round-20 mesh scenes were legacy-mixed and could
-    /// never produce v6). Version 8 is the oriented joint layout: it requires a
-    /// mesh-free oriented-capable scene with at least one joint, carries the
-    /// same dynamic records and `composite_roots` rules as v7 (empty composite
-    /// roots allowed), and enters sticky oriented-joint mode; v8 is rejected on
-    /// mesh-free jointless scenes and on mesh+joint scenes. v1-v6 saves of joint
-    /// scenes restore on the historical legacy-mixed layout; a v6 wire on a
+    /// never produce v6). Version 8 is the mesh-free oriented joint layout: it
+    /// requires a mesh-free oriented-capable scene with at least one joint,
+    /// carries the same dynamic records and `composite_roots` rules as v7
+    /// (empty composite roots allowed), and enters sticky oriented-joint mode;
+    /// v8 is rejected on mesh-free jointless scenes and on mesh scenes. Version
+    /// 9 is the oriented joint+mesh layout: it requires an oriented-capable
+    /// scene with a convertible triangle mesh and at least one joint, carries
+    /// the same dynamic records/`composite_roots` rules as v8, and enters
+    /// sticky oriented-joint mode; v9 is rejected on mesh-free scenes and on
+    /// jointless mesh scenes. v1-v6 saves of joint scenes restore on the
+    /// historical legacy-mixed layout (the documented upgrade route from
+    /// legacy saves; oriented joint features are not simulated until an
+    /// angular command or oriented tick upgrades the layout); a v6 wire on a
     /// joint scene is accepted only when all dynamic records are identity/rest
     /// (the only v6 layout a legacy joint scene can produce) so the restore
-    /// stays legacy and idempotent. Rotated dynamic composites are rejected
-    /// when the rebuilt scene is legacy-only (a mesh scene with joints, or an
-    /// unconvertible triangle mesh).
+    /// stays legacy and idempotent. Rotated dynamic composites are rejected when the rebuilt
+    /// scene is legacy-only (a mesh scene with an unconvertible triangle mesh,
+    /// or an unconvertible mesh scene).
     /// # Errors
     /// Rejects invalid versions, values, identities and shape counts.
-    /// Version/layout mismatches (v8 without an oriented joint scene, v7
-    /// without an oriented mesh scene, v6 with a triangle-mesh scene, oriented
-    /// v6 on a joint scene) are rejected before owner resolution.
+    /// Version/layout mismatches (v9 without an oriented joint+mesh scene, v8
+    /// without a mesh-free oriented joint scene, v7 without a jointless oriented
+    /// mesh scene, v6 with a triangle-mesh scene, oriented v6 on a joint scene)
+    /// are rejected before owner resolution. Historical v1-v5 joint saves
+    /// restore on the legacy layout even when the current scene's joints carry
+    /// oriented features (weld frames, hinge limits/motors); that migration
+    /// path is the documented upgrade route from legacy saves and continues on
+    /// the legacy v3-v5 layout until an angular command or oriented tick
+    /// upgrades it.
     #[allow(clippy::too_many_lines)]
     pub fn restore(
         &mut self,
@@ -189,10 +215,15 @@ impl Scene3dPhysics {
         let version = checkpoint.version;
         let has_mesh = !self.triangles.is_empty();
         let has_joints = !self.joints.is_empty();
+        if version == 9 && (!self.oriented_capable || !self.mesh_available() || !has_joints) {
+            return Err(
+                "oriented joint mesh checkpoint requires an oriented joint+mesh scene".into(),
+            );
+        }
         if version == 8 && (!self.oriented_capable || has_mesh || !has_joints) {
             return Err("oriented joint checkpoint requires an oriented joint scene".into());
         }
-        if version == 7 && (!self.oriented_capable || !self.mesh_available()) {
+        if version == 7 && (!self.oriented_capable || !self.mesh_available() || has_joints) {
             return Err("oriented triangle-mesh checkpoint requires an oriented mesh scene".into());
         }
         if version == 6 && has_mesh {
@@ -246,14 +277,14 @@ impl Scene3dPhysics {
             })
         {
             return Err(
-                "rotated 3D rigid composites require an oriented scene (a mesh-free scene or a representable triangle mesh without joints)"
+                "rotated 3D rigid composites require an oriented scene (a mesh-free scene or a representable triangle mesh)"
                     .into(),
             );
         }
-        // Versions 6, 7 and 8 store the exact composite root origin; versions
+        // Versions 6, 7, 8 and 9 store the exact composite root origin; versions
         // 1-5 keep the historical reconstruction from part centres.
         let mut restored_roots: Vec<[f64; 3]> = Vec::with_capacity(self.groups.len());
-        if matches!(version, 6..=8) {
+        if matches!(version, 6..=9) {
             if version == 6 && self.groups.is_empty() {
                 return Err("rigid body checkpoint layout mismatch".into());
             }
@@ -313,7 +344,7 @@ impl Scene3dPhysics {
         // Keep v4/v5 decoding idempotent: restoring a v4/v5 save means that
         // angular layout is part of this solver's checkpoint contract even when
         // the encoded state is axis-aligned and at rest.
-        if matches!(version, 6..=8) {
+        if matches!(version, 6..=9) {
             for (group, root) in self.groups.iter_mut().zip(restored_roots) {
                 group.root = root;
             }
@@ -328,11 +359,11 @@ impl Scene3dPhysics {
             }
         }
         self.oriented_ever = checkpoint.version >= 4;
-        if version == 8 {
-            // v8 enters sticky oriented-joint mode. Only families present in
-            // the save keep their sticky layout flags, so removing the joints
-            // on a later rebind does not invent an empty capsule/composite
-            // layout.
+        if version == 8 || version == 9 {
+            // v8/v9 enter sticky oriented-joint mode (mesh-free / joint+mesh).
+            // Only families present in the save keep their sticky layout flags,
+            // so removing the joints on a later rebind does not invent an empty
+            // capsule/composite layout.
             self.capsule_oriented_ever = !self.capsules.is_empty();
             self.composite_oriented_ever = !self.groups.is_empty();
             self.mesh_oriented_ever = false;
@@ -486,9 +517,10 @@ impl Scene3dPhysics {
     /// rotation as its orientation (and a capsule's symmetry axis from that
     /// rotation) while keeping angular velocity. Composite part centres follow
     /// the new root rotation and offsets; rotating a composite in a legacy-only
-    /// scene (joint, or unconvertible triangle mesh) is rejected because that
-    /// solver cannot rotate a compound. In a mesh scene a non-identity authored
-    /// orientation enters sticky oriented-mesh mode. Sphere angular state is
+    /// scene (an unconvertible triangle mesh) is rejected because that solver
+    /// cannot rotate a compound. In a mesh or joint scene a non-identity
+    /// authored orientation enters sticky oriented (joint+)mesh mode. Sphere
+    /// angular state is
     /// owned by the solver and is not read from the scene here; use the angular
     /// commands to change it.
     /// # Errors
@@ -512,7 +544,7 @@ impl Scene3dPhysics {
             let orientation = build::orientation_3d(scene.local(group.owner)?.rotation)?;
             if !self.oriented_capable && orientation != QUAT_IDENTITY {
                 return Err(
-                    "rotated 3D rigid composites require an oriented scene (no joints and a representable triangle mesh)"
+                    "rotated 3D rigid composites require an oriented scene (a mesh-free scene or a representable triangle mesh)"
                         .into(),
                 );
             }

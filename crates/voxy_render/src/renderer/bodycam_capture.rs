@@ -52,6 +52,7 @@ impl Renderer {
             self.bodycam_flashlight_dir,
             self.bodycam_wetness,
         );
+        uniform.viewport[2] = if self.far_photoreal_fast { 1.0 } else { 0.0 };
         uniform.subject_spheres = self.bodycam_subject_spheres;
         let camera_group = if let Some(shared) = &self.shared_photoreal_camera {
             shared.select(
@@ -226,6 +227,14 @@ impl Renderer {
             self.bodycam_enabled = enabled;
             self.reset_skinned_motion();
         }
+    }
+
+    /// Selects the opt-in far photoreal detail LOD: single-octave macro/fine FBM and
+    /// one-octave normal gradient, no mineral stain/micro noise/specular AA, no puddle or
+    /// water ripples, and a 2-step dust cone; palette, puddle mask/porous wetness, wet
+    /// clearcoat, sky reflection, flashlight and fog stay shared.
+    pub fn set_far_photoreal_fast(&mut self, fast: bool) {
+        self.far_photoreal_fast = fast;
     }
 
     #[must_use]
@@ -673,6 +682,12 @@ impl Renderer {
     #[must_use]
     pub const fn surface_state(&self) -> SurfaceState {
         self.state
+    }
+
+    /// Effective surface present mode after driver capability fallback.
+    #[must_use]
+    pub const fn configured_present_mode(&self) -> wgpu::PresentMode {
+        self.config.present_mode
     }
 
     pub fn set_native_vegetation(&mut self, plants: Option<crate::NativeVegetation>) {

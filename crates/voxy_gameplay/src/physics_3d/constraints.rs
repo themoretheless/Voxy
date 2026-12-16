@@ -4,7 +4,7 @@ use super::{CompositeGroup, GameplayError, NodeId, ObjectId, Scene3dPhysics, Sce
 use crate::{PhysicsJoint, PhysicsJointKind, PlatformMotion, joints};
 use glam::{DVec3, Quat, Vec3};
 use physics::linear_3d::{Handle, Link, Spring, Target};
-use physics::oriented_3d::{quat_mul, quat_normalize, quat_rotate};
+use physics::oriented_3d::{QUAT_IDENTITY, quat_mul, quat_normalize, quat_rotate};
 use physics::oriented_joints_3d::{
     DistanceJoint3D, FixedJoint3D, HingeJoint3D, JointBodyHandle, JointEndpoint, OrientedJoint3D,
 };
@@ -171,9 +171,16 @@ impl Scene3dPhysics {
     }
 
     /// True when any active joint follows a support whose anchor moves in this
-    /// platform tick. Oriented joints attach to fixed world anchors, so such a
-    /// tick falls back to the legacy link solver that carries the platform
-    /// velocity (a documented residual for moving-platform joint scenes).
+    /// platform tick. A fully legacy-safe joint scene (see
+    /// [`Self::legacy_safe_for_moving_support`]: axis-aligned jointed owners,
+    /// legacy-compatible joints, no rotated/spinning dynamic bystanders,
+    /// composites or statics, identity target world frames) then falls back to
+    /// the legacy link solver, which carries the platform velocity. Oriented
+    /// joint scenes keep the oriented joint(+mesh) solver and treat the moved
+    /// anchor as a fixed world anchor for the tick: the joint follows the
+    /// platform's current pose but does not inherit its velocity (a documented
+    /// residual, tested in `oriented_joint_tests` and
+    /// `oriented_joint_mesh_tests`).
     pub(super) fn has_moving_support(
         &self,
         scene: &SceneGraph,
@@ -202,6 +209,109 @@ impl Scene3dPhysics {
             }
         }
         Ok(false)
+    }
+
+    /// True when every active joint and every dynamic/static body is
+    /// representable by the legacy link solver, so a moving-support tick may
+    /// use the round-22 legacy fallback (which carries the platform anchor
+    /// velocity) without silently degrading oriented state.
+    ///
+    /// The legacy link tick treats boxes/capsules/composites as
+    /// translation-only, capsules as vertical bounding capsules, static boxes
+    /// as conservative AABBs and hinges/welds as axis-aligned point links.
+    /// Accordingly this predicate requires:
+    /// - every static box/composite part axis-aligned and every static capsule
+    ///   vertical (no rotated statics);
+    /// - every dynamic box, capsule, sphere and composite particle
+    ///   orientation-free with zero angular velocity (including non-jointed
+    ///   bodies: a rotated or spinning bystander would be frozen/AABB-degraded
+    ///   by a legacy tick);
+    /// - every active joint to be legacy-compatible (no oriented weld/hinge
+    ///   frame, limits, motor or non-vertical/rotated hinge frame);
+    /// - every jointed owner/target slot axis-aligned and unrotated;
+    /// - every active joint target's world rotation (including parent and
+    ///   kinematic/anchor transforms) to be identity, because the legacy link
+    ///   ignores target frames while the oriented solver honours them.
+    ///
+    /// Any violation keeps the oriented joint(+mesh) tick, with fixed world
+    /// anchors at the platform's current pose (documented moving-platform
+    /// residual: position follows, velocity is not inherited).
+    pub(super) fn legacy_safe_for_moving_support(
+        &self,
+        scene: &SceneGraph,
+    ) -> Result<bool, GameplayError> {
+        if self
+            .statics
+            .iter()
+            .any(|fixed| fixed.rotation != QUAT_IDENTITY)
+            || self
+                .capsule_statics
+                .iter()
+                .any(|fixed| fixed.axis != [0.0, 1.0, 0.0])
+            || self
+                .groups
+                .iter()
+                .any(|group| group.has_orientation(&self.bodies))
+            || self.bodies[..self.single_boxes()].iter().any(|entry| {
+                entry.body.orientation != QUAT_IDENTITY || entry.body.angular_velocity != [0.0; 3]
+            })
+            || self.capsules.iter().any(|entry| {
+                entry.body.orientation != QUAT_IDENTITY
+                    || entry.body.angular_velocity != [0.0; 3]
+                    || entry.body.axis != [0.0, 1.0, 0.0]
+            })
+            || self.spheres.iter().any(|entry| {
+                entry.body.orientation != QUAT_IDENTITY || entry.body.angular_velocity != [0.0; 3]
+            })
+        {
+            return Ok(false);
+        }
+        for joint in &self.joints {
+            if !scene.active_in_hierarchy(joint.owner)?
+                || !scene.active_in_hierarchy(joint.target)?
+            {
+                continue;
+            }
+            if joint.requires_oriented(scene)? {
+                return Ok(false);
+            }
+            let target_rotation =
+                joints::world_rotation(scene, joint.target).map_err(GameplayError::from)?;
+            if target_rotation.angle_between(Quat::IDENTITY).abs() > 1e-3 {
+                return Ok(false);
+            }
+            if !self.legacy_slot_axis_aligned(joint.source) {
+                return Ok(false);
+            }
+            if let Some(slot) = joint.other
+                && !self.legacy_slot_axis_aligned(slot)
+            {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    fn legacy_slot_axis_aligned(&self, slot: Slot) -> bool {
+        match slot {
+            Slot::Box(index) => {
+                let body = self.bodies[index].body;
+                body.orientation == QUAT_IDENTITY && body.angular_velocity == [0.0; 3]
+            }
+            Slot::Capsule(index) => {
+                let body = self.capsules[index].body;
+                body.orientation == QUAT_IDENTITY
+                    && body.angular_velocity == [0.0; 3]
+                    && body.axis == [0.0, 1.0, 0.0]
+            }
+            Slot::Sphere(index) => {
+                let body = self.spheres[index].body;
+                body.orientation == QUAT_IDENTITY && body.angular_velocity == [0.0; 3]
+            }
+            // Composite links are not legacy-representable on a moving-support
+            // fallback tick (their anchors/COM live in the composite frame).
+            Slot::Compound(_) => false,
+        }
     }
 
     /// Converts every active joint whose owner and target are active into an

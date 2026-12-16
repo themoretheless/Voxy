@@ -8,24 +8,36 @@
 //! centre of mass (the root rotation orients the assembly and off-centre
 //! impulses act through the full 3x3 inverse inertia), and spheres through the
 //! shared angular pipeline. Static bodies and boxes/capsules/composites in
-//! legacy-only scenes (mesh+joint scenes and triangle meshes that cannot form
-//! a valid bounded mesh) stay translation-only: angular commands return
-//! `Ok(false)` for them and [`Scene3dPhysics::angular_state`] returns `None`.
+//! legacy-only scenes (a triangle mesh that cannot form a valid bounded mesh)
+//! stay translation-only: angular commands return `Ok(false)` for them and
+//! [`Scene3dPhysics::angular_state`] returns `None`. Any scene with no mesh or
+//! a convertible mesh is oriented-capable (including identity/rest legacy joint
+//! scenes): angular queries report the stored (identity/zero) angular state and
+//! a successful angular command enters sticky oriented mode (oriented joint
+//! mode for joint scenes), upgrading the next tick and checkpoint. Restored
+//! legacy v1-v6 joint saves on a convertible mesh keep their stored
+//! translation-only state and checkpoint layout until an angular command or
+//! oriented tick upgrades them.
 //! Commands validate their inputs before checking the owner and wake a sleeping
 //! body. A successful box, capsule or composite angular command enters sticky
 //! oriented mode for the solver lifetime: the next tick uses the oriented solver
 //! (so an orientation reset back to identity is published to the scene) and
 //! checkpoints keep the v4/v5/v6 layout (v7 when a representable triangle mesh
-//! is present, v8 for mesh-free oriented joint scenes).
+//! is present, v8 for mesh-free oriented joint scenes, v9 for oriented
+//! joint+mesh scenes).
 //!
-//! Joint scenes differ by path: a mesh-free joint scene runs the oriented joint
-//! solver, where box/capsule/composite angular commands are accepted (entering
+//! Joint scenes differ by path: any joint scene with a convertible triangle
+//! mesh (or no mesh) runs the oriented joint solver once oriented joint mode is
+//! active, where box/capsule/composite angular commands are accepted (entering
 //! oriented joint mode) and a weld (`Fixed`) locks the relative orientation of
 //! its endpoints, including a merged sphere. In the legacy mixed path (old
-//! identity/rest joint saves and mesh+joint scenes) boxes, capsules and
-//! composites stay translation-only, a sphere merged into a spring-free rigid
-//! link stays rotation-locked, and mesh+joint scenes reject non-axis-aligned
-//! weld frames and hinge limits/motors instead of silently ignoring them.
+//! identity/rest joint saves and identity/rest mesh+joint scenes with
+//! legacy-compatible joints) boxes, capsules and composites stay
+//! translation-only and a sphere merged into a spring-free rigid link stays
+//! rotation-locked. Oriented joint features (non-axis-aligned weld frames,
+//! hinge limits/motors/non-vertical axes) are simulated against mesh contacts
+//! on a convertible mesh; only an unconvertible mesh scene rejects them, at
+//! preflight/build, instead of silently ignoring them.
 
 use super::Scene3dPhysics;
 use crate::GameplayError;

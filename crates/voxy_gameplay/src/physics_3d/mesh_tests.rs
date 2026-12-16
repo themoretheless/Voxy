@@ -1178,22 +1178,40 @@ fn mesh_checkpoint_v7_tamper_is_atomic() {
     bad["composite_roots"][0]["owner"] = "box".into();
     reject(&mut restored, bad, "missing composite owner root");
 
-    // Version/layout mismatches: v9 future, v8 (oriented joint layout) on a
-    // mesh scene, v6 on a mesh scene, v7 on a mesh-free scene. Layout gating
-    // runs before owner resolution, so each case must report its intended reason
-    // even when the resolve mapping is stale or empty.
+    // Version/layout mismatches: v10 future, v9 (joint+mesh layout) and v8
+    // (mesh-free joint layout) on a jointless mesh scene, v6 on a mesh scene,
+    // v7 on a mesh-free scene. Layout gating runs before owner resolution, so
+    // each case must report its intended reason even when the resolve mapping is
+    // stale or empty.
     let mut future = wire.clone();
-    future["version"] = 9.into();
+    future["version"] = 10.into();
     reject(&mut restored, future, "future version");
     let mut future = wire.clone();
-    future["version"] = 9.into();
+    future["version"] = 10.into();
     let parsed: Scene3dPhysicsCheckpoint = serde_json::from_value(future).unwrap();
     let error = restored.restore(&parsed, resolve).unwrap_err();
     assert!(
         error
             .to_string()
             .contains("unsupported rigid body checkpoint version"),
-        "v9 future must fail for unsupported version, got: {error}"
+        "v10 future must fail for unsupported version, got: {error}"
+    );
+    let mut v9 = wire.clone();
+    v9["version"] = 9.into();
+    reject(
+        &mut restored,
+        v9,
+        "v9 joint+mesh layout on jointless mesh scene",
+    );
+    let mut v9 = wire.clone();
+    v9["version"] = 9.into();
+    let parsed: Scene3dPhysicsCheckpoint = serde_json::from_value(v9).unwrap();
+    let error = restored.restore(&parsed, resolve).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("oriented joint mesh checkpoint requires an oriented joint+mesh scene"),
+        "v9 on jointless mesh scene must fail for the joint+mesh layout reason, got: {error}"
     );
     let mut v8 = wire.clone();
     v8["version"] = 8.into();
@@ -1754,7 +1772,11 @@ fn mesh_queries_include_triangle_targets_and_owners() {
 
 #[test]
 #[allow(clippy::too_many_lines)]
-fn mesh_scene_joint_fallback_stays_legacy_conservative_and_restores() {
+fn mesh_scene_joint_fallback_with_unconvertible_mesh_stays_legacy_conservative_and_restores() {
+    // An unconvertible (degenerate) triangle mesh keeps the scene legacy-only:
+    // a rotated box and a tilted capsule stay conservative, an identity
+    // composite keeps the compound path, and the DistanceSpring joint runs on
+    // the legacy link solver. Queries still use the true oriented geometry.
     let mut scene = SceneGraph::new(7);
     let _ground = static_box_at(
         &mut scene,
@@ -1762,10 +1784,7 @@ fn mesh_scene_joint_fallback_stays_legacy_conservative_and_restores() {
         [20.0, 1.0, 20.0],
         Quat::IDENTITY,
     );
-    let _mesh = add_mesh_node(&mut scene, true);
-    // A dummy jointed body far away keeps the scene legacy-mixed while the
-    // rotated box, tilted capsule and identity composite fall on the static
-    // floor with conservative bounds.
+    let _mesh = add_mesh_node(&mut scene, false);
     let dummy = box_at(
         &mut scene,
         [100.0, 2.0, 0.0],
@@ -1810,7 +1829,7 @@ fn mesh_scene_joint_fallback_stays_legacy_conservative_and_restores() {
     );
     let resolve = |id: &ObjectId| (id.0 == "anchor").then_some(anchor);
     let mut physics = Scene3dPhysics::build_with_joints(&scene, 10, resolve).unwrap();
-    assert!(physics.mesh_available());
+    assert!(!physics.mesh_available());
     assert!(!physics.use_oriented_step());
     for owner in [body, capsule, composite, dummy] {
         assert!(physics.angular_state(owner).is_none(), "owner {owner:?}");
@@ -1871,35 +1890,56 @@ fn mesh_scene_joint_fallback_stays_legacy_conservative_and_restores() {
     restored.validate_scene_positions(&scene).unwrap();
     assert_eq!(restored.checkpoint(identify).unwrap(), saved);
 
-    // A rotated dynamic composite is still rejected in a joint-mixed scene even
-    // when a valid triangle mesh exists.
-    let mut scene = SceneGraph::new(4);
-    let _mesh = add_mesh_node(&mut scene, true);
-    let _anchor = static_box_at(&mut scene, [0.0, 0.0, 0.0], [0.5; 3], Quat::IDENTITY);
-    let composite = bar(
-        &mut scene,
-        [0.0, 3.0, 0.0],
-        Quat::from_rotation_x(0.4),
-        2.0,
-        0.6,
-    );
-    scene
-        .insert_component(
-            composite,
-            crate::PhysicsJoint {
-                target: ObjectId("anchor".into()),
-                target_anchor: [0.0; 3],
-                local_anchor: [0.0; 3],
-                kind: crate::PhysicsJointKind::DistanceSpring {
-                    rest_length: 3.0,
-                    stiffness: 20.0,
-                    damping: 2.0,
+    // A rotated dynamic composite with a joint now runs the oriented joint+mesh
+    // path on a valid triangle mesh (v9); the same scene with an unconvertible
+    // mesh stays legacy-only and rejects the rotated composite.
+    let make_composite_joint_scene = |valid_mesh: bool| {
+        let mut scene = SceneGraph::new(4);
+        let _mesh = add_mesh_node(&mut scene, valid_mesh);
+        let anchor = static_box_at(&mut scene, [0.0, 0.0, 0.0], [0.5; 3], Quat::IDENTITY);
+        let composite = bar(
+            &mut scene,
+            [0.0, 3.0, 0.0],
+            Quat::from_rotation_x(0.4),
+            2.0,
+            0.6,
+        );
+        scene
+            .insert_component(
+                composite,
+                crate::PhysicsJoint {
+                    target: ObjectId("anchor".into()),
+                    target_anchor: [0.0; 3],
+                    local_anchor: [0.0; 3],
+                    kind: crate::PhysicsJointKind::DistanceSpring {
+                        rest_length: 3.0,
+                        stiffness: 20.0,
+                        damping: 2.0,
+                    },
                 },
-            },
-        )
-        .unwrap();
-    let resolve = |id: &ObjectId| (id.0 == "anchor").then_some(_anchor);
-    assert!(Scene3dPhysics::build_with_joints(&scene, 4, resolve).is_err());
+            )
+            .unwrap();
+        (scene, anchor, composite)
+    };
+    let (mut scene, anchor, composite) = make_composite_joint_scene(true);
+    let resolve = |id: &ObjectId| (id.0 == "anchor").then_some(anchor);
+    let mut physics = Scene3dPhysics::build_with_joints(&scene, 4, resolve).unwrap();
+    assert!(physics.mesh_available());
+    assert!(physics.use_oriented_step());
+    for _ in 0..60 {
+        physics
+            .step(&mut scene, [0.0, 0.0, 0.0], 1.0 / 60.0, 8)
+            .unwrap();
+    }
+    physics.validate_scene_positions(&scene).unwrap();
+    let identify = |node: NodeId| (node == composite).then(|| ObjectId("frame".into()));
+    assert_eq!(
+        serde_json::to_value(physics.checkpoint(identify).unwrap()).unwrap()["version"],
+        9
+    );
+    let (scene_bad, anchor_bad, _composite_bad) = make_composite_joint_scene(false);
+    let resolve_bad = |id: &ObjectId| (id.0 == "anchor").then_some(anchor_bad);
+    assert!(Scene3dPhysics::build_with_joints(&scene_bad, 4, resolve_bad).is_err());
 }
 
 #[test]
@@ -2676,16 +2716,18 @@ fn randomized_combined_mesh_scene_ccd_and_floor_gaps_stay_bounded() {
 
 #[test]
 #[allow(clippy::too_many_lines)]
-fn mesh_joint_hinges_reject_oriented_features_and_keep_free_vertical_fallback()
+fn mesh_joint_oriented_features_run_on_valid_mesh_and_reject_unconvertible_mesh()
 -> Result<(), Box<dyn std::error::Error>> {
     use crate::joints::{PhysicsJoint, PhysicsJointKind};
 
-    let build = |kind: PhysicsJointKind| -> Result<
+    let make_scene = |valid_mesh: bool,
+                      kind: PhysicsJointKind|
+     -> Result<
         (SceneGraph, NodeId, NodeId, Scene3dPhysics),
         Box<dyn std::error::Error>,
     > {
         let mut scene = SceneGraph::new(4);
-        let _mesh = add_mesh_node(&mut scene, true);
+        let _mesh = add_mesh_node(&mut scene, valid_mesh);
         let anchor = static_box_at(&mut scene, [0.0, 3.0, 0.0], [0.5; 3], Quat::IDENTITY);
         let owner = box_at(
             &mut scene,
@@ -2708,11 +2750,7 @@ fn mesh_joint_hinges_reject_oriented_features_and_keep_free_vertical_fallback()
         let physics = Scene3dPhysics::build_with_joints(&scene, 4, resolve)?;
         Ok((scene, anchor, owner, physics))
     };
-
-    // Mesh+joint fallback cannot simulate hinge axes, limits or motors; those
-    // features must be rejected by both preflight and the physics build instead
-    // of being silently ignored by the legacy point-link.
-    for (label, kind) in [
+    let oriented_hinges = [
         (
             "limits",
             PhysicsJointKind::Hinge {
@@ -2743,9 +2781,47 @@ fn mesh_joint_hinges_reject_oriented_features_and_keep_free_vertical_fallback()
                 motor_max_torque: 0.0,
             },
         ),
-    ] {
+    ];
+
+    // Valid mesh + oriented hinge feature: preflight and build accept, the
+    // joint+mesh oriented path runs, and checkpoints use the v9 layout.
+    let (mut scene, anchor, owner, mut physics) = make_scene(
+        true,
+        PhysicsJointKind::Hinge {
+            axis: [0.0, 0.0, 1.0],
+            min_angle_rad: -0.5,
+            max_angle_rad: 0.5,
+            motor_target_velocity: 2.0,
+            motor_max_torque: 2.0,
+        },
+    )?;
+    assert!(physics.use_oriented_step());
+    assert!(physics.mesh_available());
+    assert!(
+        crate::validate_physics_joints(&scene, |id| (id.0 == "anchor").then_some(anchor)).is_ok()
+    );
+    for _ in 0..60 {
+        physics.step(&mut scene, [0.0, 0.0, 0.0], 1.0 / 60.0, 12)?;
+    }
+    physics.validate_scene_positions(&scene)?;
+    let (_, orientation) = physics.angular_state(owner).unwrap();
+    let twist = physics::oriented_3d::quat_angle_between(orientation, [0.0, 0.0, 0.0, 1.0]);
+    assert!(
+        twist > 0.2 && twist <= 0.55,
+        "mesh+joint hinge motor/limits must be simulated (not ignored): twist={twist}"
+    );
+    let identify = |node: NodeId| (node == owner).then(|| ObjectId("box".into()));
+    assert_eq!(
+        serde_json::to_value(physics.checkpoint(identify)?)?["version"],
+        9
+    );
+
+    // Unconvertible (degenerate) mesh + oriented hinge feature: rejected by
+    // both preflight and build instead of falling back to a point-link that
+    // ignores the hinge parameters.
+    for (label, kind) in oriented_hinges {
         let mut scene = SceneGraph::new(4);
-        let _mesh = add_mesh_node(&mut scene, true);
+        let _mesh = add_mesh_node(&mut scene, false);
         let anchor = static_box_at(&mut scene, [0.0, 3.0, 0.0], [0.5; 3], Quat::IDENTITY);
         let owner = box_at(
             &mut scene,
@@ -2766,30 +2842,33 @@ fn mesh_joint_hinges_reject_oriented_features_and_keep_free_vertical_fallback()
         )?;
         let resolve = |id: &ObjectId| (id.0 == "anchor").then_some(anchor);
         let preflight = crate::validate_physics_joints(&scene, resolve)
-            .expect_err("mesh+joint hinge preflight must reject oriented features");
+            .expect_err("oriented hinge on unconvertible mesh must be rejected");
         assert!(
-            preflight.contains("mesh+joint scenes cannot simulate oriented hinge features"),
+            preflight.contains("oriented joint features require a convertible triangle mesh"),
             "{label} preflight: {preflight}"
         );
         let error = Scene3dPhysics::build_with_joints(&scene, 4, resolve)
-            .expect_err("mesh+joint hinge build must reject oriented features");
+            .expect_err("oriented hinge on unconvertible mesh must be rejected");
         assert!(
             error
                 .to_string()
-                .contains("mesh+joint scenes cannot simulate oriented hinge features"),
+                .contains("oriented joint features require a convertible triangle mesh"),
             "{label} build: {error}"
         );
     }
 
-    // A free vertical-axis hinge without limits or motor keeps the legacy
-    // point-link fallback (old mesh+joint content still builds and holds).
-    let (mut scene, _anchor, owner, mut physics) = build(PhysicsJointKind::Hinge {
-        axis: [0.0, 1.0, 0.0],
-        min_angle_rad: -std::f32::consts::PI,
-        max_angle_rad: std::f32::consts::PI,
-        motor_target_velocity: 0.0,
-        motor_max_torque: 0.0,
-    })?;
+    // Free vertical-axis hinge without limits or motor on a valid mesh keeps
+    // the historical legacy point-link fallback (no oriented state).
+    let (mut scene, _anchor, owner, mut physics) = make_scene(
+        true,
+        PhysicsJointKind::Hinge {
+            axis: [0.0, 1.0, 0.0],
+            min_angle_rad: -std::f32::consts::PI,
+            max_angle_rad: std::f32::consts::PI,
+            motor_target_velocity: 0.0,
+            motor_max_torque: 0.0,
+        },
+    )?;
     assert_eq!(physics.joint_count(), 1);
     assert!(!physics.use_oriented_step());
     assert!(physics.mesh_available());
@@ -2803,45 +2882,68 @@ fn mesh_joint_hinges_reject_oriented_features_and_keep_free_vertical_fallback()
     );
     physics.validate_scene_positions(&scene)?;
     let identify = |node: NodeId| (node == owner).then(|| ObjectId("box".into()));
-    let wire = serde_json::to_value(physics.checkpoint(identify)?).unwrap();
+    let wire = serde_json::to_value(physics.checkpoint(identify)?)?;
     assert_eq!(
         wire["version"], 2,
-        "free vertical hinge fallback stays on the legacy layout, not v8"
+        "free vertical hinge fallback stays on the legacy layout, not v9"
     );
     assert!(wire.get("composite_roots").is_none());
 
-    // Non-axis-aligned weld frames on mesh+joint scenes keep their existing
-    // rejection (legacy rigid links cannot rotate an axis-aligned body).
-    let mut scene = SceneGraph::new(4);
-    let _mesh = add_mesh_node(&mut scene, true);
-    let anchor = static_box_at(&mut scene, [0.0, 3.0, 0.0], [0.5; 3], Quat::IDENTITY);
-    let owner = box_at(
-        &mut scene,
-        [0.0, 2.0, 0.0],
-        [1.0; 3],
-        Quat::IDENTITY,
-        1.0,
-        0.6,
-    );
-    scene.insert_component(
-        owner,
-        PhysicsJoint {
-            target: ObjectId("anchor".into()),
-            target_anchor: [0.0; 3],
-            local_anchor: [0.0, 1.0, 0.0],
-            kind: PhysicsJointKind::Fixed {
-                relative_rotation: Quat::from_rotation_z(0.2).to_array(),
+    // Rotated weld frames on a valid mesh run oriented joints (v9); the same
+    // weld on an unconvertible mesh is rejected by preflight and build.
+    for valid_mesh in [true, false] {
+        let mut scene = SceneGraph::new(4);
+        let _mesh = add_mesh_node(&mut scene, valid_mesh);
+        let anchor = static_box_at(&mut scene, [0.0, 3.0, 0.0], [0.5; 3], Quat::IDENTITY);
+        let owner = box_at(
+            &mut scene,
+            [0.0, 2.0, 0.0],
+            [1.0; 3],
+            Quat::IDENTITY,
+            1.0,
+            0.6,
+        );
+        scene.insert_component(
+            owner,
+            PhysicsJoint {
+                target: ObjectId("anchor".into()),
+                target_anchor: [0.0; 3],
+                local_anchor: [0.0, 1.0, 0.0],
+                kind: PhysicsJointKind::Fixed {
+                    relative_rotation: Quat::from_rotation_z(0.2).to_array(),
+                },
             },
-        },
-    )?;
-    let resolve = |id: &ObjectId| (id.0 == "anchor").then_some(anchor);
-    let error = Scene3dPhysics::build_with_joints(&scene, 4, resolve)
-        .expect_err("mesh+joint weld rotation");
-    assert!(
-        error
-            .to_string()
-            .contains("joint would rotate an axis-aligned rigid body"),
-        "mesh+joint weld rotation: {error}"
-    );
+        )?;
+        let resolve = |id: &ObjectId| (id.0 == "anchor").then_some(anchor);
+        if valid_mesh {
+            crate::validate_physics_joints(&scene, resolve)?;
+            let mut physics = Scene3dPhysics::build_with_joints(&scene, 4, resolve)?;
+            assert!(physics.use_oriented_step());
+            for _ in 0..20 {
+                physics.step(&mut scene, [0.0; 3], 1.0 / 60.0, 10)?;
+            }
+            let (_, orientation) = physics.angular_state(owner).unwrap();
+            assert!(
+                physics::oriented_3d::quat_angle_between(
+                    orientation,
+                    [0.0, 0.0, 0.09801714, 0.9951847]
+                ) < 0.05,
+                "mesh+joint weld should rotate the owner to Z 0.2: {orientation:?}"
+            );
+            physics.validate_scene_positions(&scene)?;
+            assert_eq!(
+                serde_json::to_value(
+                    physics.checkpoint(|n| (n == owner).then(|| ObjectId("box".into())))?
+                )?["version"],
+                9
+            );
+        } else {
+            assert!(
+                crate::validate_physics_joints(&scene, resolve).is_err(),
+                "rotated weld on unconvertible mesh must be rejected"
+            );
+            assert!(Scene3dPhysics::build_with_joints(&scene, 4, resolve).is_err());
+        }
+    }
     Ok(())
 }

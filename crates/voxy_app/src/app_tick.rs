@@ -3,6 +3,7 @@ use super::*;
 use voxy_world::VoxelView;
 
 mod far_edit;
+pub(crate) mod present_pacing;
 
 impl VoxyApp {
     #[expect(
@@ -32,11 +33,24 @@ impl VoxyApp {
                 self.profile_tick += 1;
                 self.input.cancel_all();
                 let tick = self.profile_tick;
-                if scenario == frame_profile::Scenario::FarEdit {
-                    if tick % 120 < 11 {
-                        self.profile_far_edit(event_loop);
-                    }
-                } else if scenario == frame_profile::Scenario::Terrain {
+                let far_edit = matches!(
+                    scenario,
+                    frame_profile::Scenario::FarEdit | frame_profile::Scenario::FarEditRace
+                );
+                let walking = scenario == frame_profile::Scenario::Terrain;
+                // `far-edit-race` issues a far-affecting edit every tick and teleports the
+                // character one chunk (+X) at ticks 300 and 900, triggering two real terrain
+                // window replacements while a far refresh is pending: the window request
+                // cancels it (`cancel_pending_far_refresh`), and the publish changes the
+                // center (stale-center discard).
+                if far_edit && (scenario == frame_profile::Scenario::FarEditRace || tick % 120 < 11)
+                {
+                    self.profile_far_edit(event_loop);
+                }
+                if scenario == frame_profile::Scenario::FarEditRace && matches!(tick, 300 | 900) {
+                    self.profile_far_edit_teleport();
+                }
+                if walking {
                     if let Some(character) = self.character
                         && let Some(key) = terrain_profile_direction(
                             self.profile_terrain_transitions,
@@ -45,7 +59,7 @@ impl VoxyApp {
                     {
                         self.input.key(key, ElementState::Pressed, false);
                     }
-                } else if scenario != frame_profile::Scenario::Idle {
+                } else if !far_edit && scenario != frame_profile::Scenario::Idle {
                     self.input.key(
                         KeyCode::KeyW,
                         if tick % 1200 < 600 {

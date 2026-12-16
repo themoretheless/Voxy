@@ -50,6 +50,14 @@ ARM_ARGS = {
         "--far-refresh-sync",
     ],
     "bodycam": ["--stream-terrain", "--far-lod", "--terrain-layers", "2", "--bodycam"],
+    "bodycam-fast": [
+        "--stream-terrain",
+        "--far-lod",
+        "--terrain-layers",
+        "2",
+        "--bodycam",
+        "--far-photoreal-fast",
+    ],
 }
 
 
@@ -61,7 +69,7 @@ def validate_arm_scenario(arms, profile_scenario):
     (profile walking follows the primary camera basis, not the bodycam rig) and
     the app rejects terrain profiles with fewer than two window transitions.
     """
-    if "bodycam" in arms and profile_scenario != "far-edit":
+    if any(arm in ("bodycam", "bodycam-fast") for arm in arms) and profile_scenario != "far-edit":
         raise ValueError(
             "bodycam arm requires --profile-scenario far-edit: terrain bodycam "
             "profiles observe 0 window transitions and are rejected by the app"
@@ -184,10 +192,14 @@ def summarize_run(run_dir, args):
         raise ValueError(f"{run_dir.name}: no measured presented frames")
     workload = report.get("voxel_workload") or {}
     far_refresh = workload.get("far_refresh") or {}
+    present_requested = report.get("present_mode_requested") or args.get("present_mode") or "auto"
+    present_mode = report.get("present_mode") or "unknown"
+    display = report.get("display") or {}
+    present_fallback = present_requested not in ("auto", "default") and present_mode != present_requested
     transitions = workload.get("terrain_transitions", 0)
-    if expected_scenario == "terrain" and transitions < 2:
+    if expected_scenario in ("terrain", "far-edit-race") and transitions < 2:
         raise ValueError(
-            f"{run_dir.name}: terrain profile observed {transitions} window transitions (<2); "
+            f"{run_dir.name}: {expected_scenario} profile observed {transitions} window transitions (<2); "
             "increase --warmup/--seconds or check startup"
         )
     if expected_scenario == "far-edit" and (
@@ -196,6 +208,16 @@ def summarize_run(run_dir, args):
         raise ValueError(
             f"{run_dir.name}: far-edit profile observed no far edits/refreshes "
             f"(commits={far_refresh.get('edit_commits', 0)}, started={far_refresh.get('started', 0)})"
+        )
+    if expected_scenario == "far-edit-race" and (
+        far_refresh.get("edit_commits", 0) <= 0
+        or far_refresh.get("started", 0) <= 0
+        or far_refresh.get("cancelled", 0) <= 0
+    ):
+        raise ValueError(
+            f"{run_dir.name}: far-edit-race expected far edits, refreshes and cancelled>0; "
+            f"commits={far_refresh.get('edit_commits', 0)} started={far_refresh.get('started', 0)} "
+            f"cancelled={far_refresh.get('cancelled', 0)}"
         )
     intervals = presented_intervals(rows)
     interval_stats = stats(intervals)
@@ -278,6 +300,10 @@ def summarize_run(run_dir, args):
         "profile_scenario": expected_scenario,
         "bodycam": "--bodycam" in args["extra_args"],
         "sync": bool(far_refresh.get("sync", False)),
+        "present_mode_requested": present_requested,
+        "present_mode": present_mode,
+        "present_fallback": present_fallback,
+        "display": display,
         "warmup_seconds": args["warmup"],
         "seconds": args["seconds"],
         "adapter": report.get("adapter"),
@@ -488,6 +514,18 @@ def aggregate_arm(runs):
             "stage_max_ms": (stages.get("far_refresh") or {}).get("max_ms"),
         }
         summary[arm]["bodycam"] = any(run.get("bodycam") for run in arm_runs)
+        displays = [run.get("display") or {} for run in arm_runs]
+        summary[arm]["display"] = displays[0] if displays and displays[0] else None
+        present_modes = {run.get("present_mode", "unknown") for run in arm_runs}
+        summary[arm]["present_mode"] = (
+            next(iter(present_modes)) if len(present_modes) == 1 else sorted(present_modes)
+        )
+        summary[arm]["present_mode_requested"] = arm_runs[0].get(
+            "present_mode_requested", "auto"
+        )
+        summary[arm]["present_fallback"] = any(
+            run.get("present_fallback", False) for run in arm_runs
+        )
         gpu_runs = [run["gpu_primary"] for run in arm_runs if run.get("gpu_primary")]
         summary[arm]["gpu_primary"] = (
             {
@@ -627,6 +665,34 @@ def format_readme(summary, compare=None):
         "physical window; not offscreen)."
     )
     lines.append(f"- Runs: {summary['runs']} ({summary['pairs']} alternating A/B pairs)")
+    requested_present = summary.get("present_mode_requested", "auto")
+    effective_present = sorted(
+        {str(run.get("present_mode", "unknown")) for run in summary.get("run_details", [])}
+    )
+    lines.append(
+        f"- Presentation: requested `{requested_present}`; effective "
+        f"{', '.join(f'`{mode}`' for mode in effective_present) or '`unknown`'}"
+    )
+    first_display = next(
+        (run.get("display") for run in summary.get("run_details", []) if run.get("display")),
+        None,
+    )
+    if first_display:
+        lines.append(
+            "- Display/window: monitor `{monitor}` refresh {refresh:g} Hz, window {w}x{h} at ({x}, {y})".format(
+                monitor=first_display.get("monitor", "unknown"),
+                refresh=float(first_display.get("refresh_hz") or 0.0),
+                w=(first_display.get("window_size") or [0, 0])[0],
+                h=(first_display.get("window_size") or [0, 0])[1],
+                x=(first_display.get("window_position") or [0, 0])[0],
+                y=(first_display.get("window_position") or [0, 0])[1],
+            )
+            + (
+                f" (requested via `--window-monitor {summary['window_monitor_requested']}`)"
+                if summary.get("window_monitor_requested") not in (None, "default")
+                else ""
+            )
+        )
     if summary.get("extra_args"):
         lines.append(f"- Extra app arguments: `{' '.join(summary['extra_args'])}`")
     provenance = summary.get("provenance") or []
@@ -646,6 +712,31 @@ def format_readme(summary, compare=None):
         "p99/max and long-stall counts (>10/12/15/20/30 ms)."
     )
     lines.append("")
+    display_refresh = float(first_display.get("refresh_hz") or 0.0) if first_display else 0.0
+    if display_refresh > 0.0 and abs(display_refresh - REFRESH_HZ) > 0.5:
+        lines.append(
+            f"**Display pacing:** the profile report recorded a {display_refresh:g} Hz display "
+            f"(not {REFRESH_HZ:.0f} Hz); FIFO intervals are paced by that refresh quantum "
+            f"({1000.0 / display_refresh:.4f} ms). The strict target remains the absolute "
+            f"{STRICT_TARGET_MS:.2f} ms budget; compare against the recorded display, not the "
+            "120 Hz assumption."
+        )
+        lines.append("")
+    non_vsync_effective = any(
+        run.get("present_mode") in ("immediate", "mailbox")
+        for run in summary.get("run_details", [])
+    )
+    if non_vsync_effective:
+        lines.append(
+            "**Non-vsync presentation:** at least one arm ran with effective "
+            "`immediate`/`mailbox`; intervals are no longer quantized by the 120 Hz "
+            "vsync/compositor quantum and may exceed the display refresh (tearing / "
+            "uncapped pacing). The strict <=8.33 ms target then measures application "
+            "frame cost, not display scanout; intervals still end at application "
+            "present and are not scanout timestamps. A FIFO run remains the display-"
+            "paced evidence."
+        )
+        lines.append("")
     lines.append("| arm | strict pass | refresh budget pass | p50 ms | p95 ms | p99 ms | median max ms | worst max ms | >8.3333 ms | >8.33 ms | >10 ms | >12 ms | >15 ms | >20 ms | >30 ms | FPS |")
     lines.append("|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for arm in summary["arm_order"]:
@@ -848,11 +939,33 @@ def format_readme(summary, compare=None):
     lines.append("- GPU timestamps are delayed samples of the primary resident voxel pass only; vegetation stages are separate.")
     lines.append("- Far edit refreshes run on a coalesced background worker; the main loop only polls and uploads the finished layer. Only edited chunks outside the near cutout columns trigger a refresh; near-cutout-only and neighbor-only invalidations are filtered to avoid a rebuild.")
     lines.append("- `far-edit` scenario: an 11-tick (odd) burst every 120 ticks toggles stone/air at fixed positions in the four corner halo chunks at distance `terrain_radius + 1` (one chunk outside the near cutout in both X and Z), committing four far-affecting block edits per edit tick without invalidating near resident chunks.")
+    if summary.get("profile_scenario") == "far-edit-race":
+        lines.append("- `far-edit-race` scenario: same corner-halo far edits issued every tick; the character is teleported one chunk (+X) at ticks 300 and 900 to trigger two real terrain-window replacements while continuous edits keep a `PendingFarRefresh` in flight. The window request cancels it via `cancel_pending_far_refresh` (the same call terrain request/publish makes), so `cancelled > 0` is stress-verified; continuous dirty edits keep intermediate builds stale (completed/uploads may stay 0).")
     lines.append("- `far-sync` arm forces synchronous main-loop far rebuilds (`--far-refresh-sync`) as the A/B baseline; `far-async` uses the coalesced `PendingFarRefresh` worker.")
     if any(run.get("bodycam") for run in summary["run_details"]):
         lines.append("- Bodycam arm requires `--profile-scenario far-edit` and adds `--bodycam` (photoreal HDR pass with the far photoreal shader + CMOS/ISP post). When GPU timestamp samples are present in a bodycam run they come from the HDR photoreal scene pass timestamp slot (pre-CMOS/ISP post), while the profile's generic `gpu_scope` label still reads 'primary resident voxel pass only'; frame intervals/CPU stages remain the foreground metrics.")
+        lines.append("- `bodycam-fast` adds `--far-photoreal-fast` (far-detail LOD: single-octave macro/fine noise and one-octave normal gradient; disables mineral stain, micro noise, specular AA and puddle/water ripples; 2-step dust instead of 8; palette, puddle mask/porous wetness, wet clearcoat, sky reflection, flashlight and fog stay shared). Default `bodycam` keeps full multi-octave detail, specular AA, ripples and 8-step dust.")
     if summary.get("profile_scenario") == "far-edit":
         lines.append("- In far-edit arms `far-sync` produces fewer presented intervals because every edit burst stalls frames; compare p99/max and long-stall counts/FPS rather than raw >8.33 ms miss totals alone.")
+    fallback_arms = [
+        arm
+        for arm in summary["arm_order"]
+        if (summary["arms"].get(arm) or {}).get("present_fallback")
+    ]
+    if fallback_arms:
+        lines.append(
+            f"- Present-mode fallback: requested `{requested_present}` was not available "
+            f"on this surface for {', '.join(fallback_arms)}; the effective mode stayed "
+            "`fifo` (vsync), so those rows remain display-paced."
+        )
+    if non_vsync_effective:
+        lines.append(
+            "- Non-vsync arms (`immediate`/`mailbox` effective) bypass the swapchain "
+            "display-sync wait; expect tearing/uncapped pacing (FPS above the display "
+            "refresh), not scanout-verified frames. `--present-mode mailbox` falls back "
+            "to FIFO on Metal (Mailbox is not advertised); `immediate` is available via "
+            "`CAMetalLayer.displaySyncEnabled = false`."
+        )
     lines.append("")
     return "\n".join(lines) + "\n"
 
@@ -921,6 +1034,8 @@ def run_one(app, arm, run_dir, extra_args, warmup, seconds, timeout, profile_sce
 
 
 def execute(args):
+    present_args = ["--present-mode", args.present_mode] if args.present_mode else []
+    monitor_args = ["--window-monitor", args.window_monitor] if args.window_monitor else []
     if args.compare_before and args.compare_after:
         before = json.loads(Path(args.compare_before).read_text(encoding="utf-8"))
         after = json.loads(Path(args.compare_after).read_text(encoding="utf-8"))
@@ -941,8 +1056,14 @@ def execute(args):
         arms = ["before", "after"]
         extra = shlex.split(args.extra_args) if args.extra_args else []
         app_config = {
-            "before": (args.before_app.resolve(), [*ARM_ARGS[args.compare_arm], *extra]),
-            "after": (args.after_app.resolve(), [*ARM_ARGS[args.compare_arm], *extra]),
+            "before": (
+                args.before_app.resolve(),
+                [*ARM_ARGS[args.compare_arm], *extra, *present_args, *monitor_args],
+            ),
+            "after": (
+                args.after_app.resolve(),
+                [*ARM_ARGS[args.compare_arm], *extra, *present_args, *monitor_args],
+            ),
         }
     else:
         app = args.app.resolve()
@@ -961,7 +1082,10 @@ def execute(args):
         except ValueError as error:
             raise SystemExit(str(error)) from error
         extra = shlex.split(args.extra_args) if args.extra_args else []
-        app_config = {arm: (app, [*ARM_ARGS[arm], *extra]) for arm in arms}
+        app_config = {
+            arm: (app, [*ARM_ARGS[arm], *extra, *present_args, *monitor_args])
+            for arm in arms
+        }
     if len(arms) < 1:
         raise SystemExit("choose at least one arm")
     for arm in arms:
@@ -1028,6 +1152,8 @@ def execute(args):
         "app_sha256": app_hashes,
         "output": str(output),
         "profile_scenario": args.profile_scenario,
+        "present_mode_requested": args.present_mode or "auto",
+        "window_monitor_requested": args.window_monitor or "default",
         "pairs": args.pairs,
         "runs": len(run_details),
         "arm_order": arms,
@@ -1115,7 +1241,7 @@ def build_parser():
     parser.add_argument(
         "--arms",
         default=",".join(DEFAULT_ARMS),
-        help="comma list from baseline,layered,far-lod,far-async,far-sync,bodycam (default baseline,far-lod); far-sync/far-async A/B and bodycam need --profile-scenario far-edit (bodycam rejects terrain)",
+        help="comma list from baseline,layered,far-lod,far-async,far-sync,bodycam,bodycam-fast (default baseline,far-lod); far-sync/far-async A/B and bodycam/bodycam-fast need --profile-scenario far-edit (bodycam rejects terrain)",
     )
     parser.add_argument("--pairs", type=int, default=3, help="alternating A/B pairs (default 3)")
     parser.add_argument("--warmup", type=float, default=5.0, help="profile warmup seconds")
@@ -1129,8 +1255,19 @@ def build_parser():
     parser.add_argument(
         "--profile-scenario",
         default="terrain",
-        choices=("terrain", "far-edit"),
-        help="profile scenario (terrain: walking + >=2 window transitions; far-edit: deterministic far-affecting edit bursts for far-sync/far-async/bodycam arms)",
+        choices=("terrain", "far-edit", "far-edit-race"),
+        help="profile scenario (terrain: walking + >=2 window transitions; far-edit: deterministic far-affecting edit bursts for far-sync/far-async/bodycam arms; far-edit-race: walking transitions + continuous far edits so a pending refresh is cancelled, cancelling>0)",
+    )
+    parser.add_argument(
+        "--window-monitor",
+        default=None,
+        help="pass --window-monitor <name|refresh:MHZ|size:WxH> to voxy_app so stress windows open on a secondary display instead of the main screen (report records actual monitor/refresh/window size)",
+    )
+    parser.add_argument(
+        "--present-mode",
+        choices=("auto", "fifo", "mailbox", "immediate"),
+        default=None,
+        help="pass --present-mode to voxy_app for every arm (default: app default = FIFO/vsync); immediate/mailbox are non-vsync experiments, effective mode is reported and fallback is flagged",
     )
     parser.add_argument(
         "--clean",

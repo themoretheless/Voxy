@@ -19,6 +19,10 @@ use crate::oriented_capsule_3d::{
     capsule_obb_contact_with_tolerance, capsule_sphere_contact_with_tolerance,
 };
 use crate::oriented_composite_3d::CompositeWorldShape;
+use crate::oriented_triangle_3d::{
+    MAX_BROADPHASE_CANDIDATES_3D, TriangleMesh3D, shape_mesh_nearest,
+    shape_triangle_contact_with_tolerance, triangle_contact_tolerance,
+};
 
 /// One world-space contact point and its penetration depth (negative inside
 /// the tolerance band).
@@ -260,10 +264,15 @@ fn clamp_disk(vector: [f64; 2], limit: f64) -> [f64; 2] {
     }
 }
 
-/// Collects and precomputes all contact constraints at the current poses.
+/// Collects and precomputes all contact constraints at the current poses:
+/// sorted part-pair contacts first, then per-part static-mesh contacts in part
+/// index and candidate-triangle order. Mesh contacts are material-less and use
+/// the dynamic part's own friction/restitution, matching the mesh path of
+/// [`crate::oriented_composite_3d`].
 #[allow(clippy::too_many_lines)]
 pub(crate) fn collect_contacts(
     world: &World,
+    mesh: Option<&TriangleMesh3D>,
 ) -> Result<Vec<ContactConstraint>, OrientedJoints3dError> {
     let mut constraints = Vec::new();
     for (a, b) in world.contact_pairs() {
@@ -381,7 +390,176 @@ pub(crate) fn collect_contacts(
             count,
         });
     }
+    if let Some(mesh) = mesh {
+        collect_mesh_contacts(world, mesh, &mut constraints)?;
+    }
     Ok(constraints)
+}
+
+/// Appends one contact constraint per dynamic part/triangle manifold against
+/// the static mesh. The normal points from the part toward the triangle (the
+/// same convention as pair contacts) and the world slot is `b`, so restitution,
+/// friction, support-graph sleeping and contact-hull tests see mesh contacts as
+/// ordinary fixed-surface constraints.
+#[allow(clippy::too_many_lines)]
+fn collect_mesh_contacts(
+    world: &World,
+    mesh: &TriangleMesh3D,
+    constraints: &mut Vec<ContactConstraint>,
+) -> Result<(), OrientedJoints3dError> {
+    if mesh.is_empty() {
+        return Ok(());
+    }
+    let mut examined = 0usize;
+    let mut candidates: Vec<u32> = Vec::new();
+    for part_index in 0..world.parts.len() {
+        let part = world.parts[part_index];
+        let owner_a = part.owner;
+        if owner_a == WORLD {
+            continue;
+        }
+        let shape = world.world_shape(part_index);
+        let aabb = shape.aabb();
+        let margin = world.tolerance_margin;
+        let min = [
+            aabb.center[0] - aabb.half_extents[0] - margin,
+            aabb.center[1] - aabb.half_extents[1] - margin,
+            aabb.center[2] - aabb.half_extents[2] - margin,
+        ];
+        let max = [
+            aabb.center[0] + aabb.half_extents[0] + margin,
+            aabb.center[1] + aabb.half_extents[1] + margin,
+            aabb.center[2] + aabb.half_extents[2] + margin,
+        ];
+        mesh.query_aabb_raw(min, max, &mut candidates);
+        examined += candidates.len();
+        if examined > MAX_BROADPHASE_CANDIDATES_3D {
+            return Err(OrientedJoints3dError::Capacity);
+        }
+        let motion_a = world.motions[owner_a];
+        for &triangle_raw in &candidates {
+            let triangle = mesh.triangle(triangle_raw as usize);
+            let tolerance = triangle_contact_tolerance(shape, &triangle);
+            let Some(manifold) = shape_triangle_contact_with_tolerance(shape, &triangle, tolerance)
+            else {
+                continue;
+            };
+            if constraints.len() >= MAX_CONTACTS_3D {
+                return Err(OrientedJoints3dError::Capacity);
+            }
+            let normal = manifold.normal;
+            if !finite3(normal) || (norm(normal) - 1.0).abs() > 1e-6 {
+                return Err(OrientedJoints3dError::InvalidBody);
+            }
+            let (t1, t2) = tangent_basis(normal);
+            let mut points = [ContactPointState::default(); 4];
+            let mut count = 0usize;
+            for index in 0..manifold.count {
+                let contact = manifold.points[index];
+                if !finite3(contact.position) || !contact.penetration.is_finite() {
+                    return Err(OrientedJoints3dError::InvalidBody);
+                }
+                let arm_a = sub(contact.position, motion_a.com);
+                let a_cross_n = cross(arm_a, normal);
+                let a_n = motion_a.apply_inverse_inertia(a_cross_n);
+                let a_cross_t1 = cross(arm_a, t1);
+                let a_cross_t2 = cross(arm_a, t2);
+                let a_t1 = motion_a.apply_inverse_inertia(a_cross_t1);
+                let a_t2 = motion_a.apply_inverse_inertia(a_cross_t2);
+                let k_n = motion_a.inv_mass + dot(a_cross_n, a_n);
+                let k_t11 = motion_a.inv_mass + dot(a_cross_t1, a_t1);
+                let k_t12 = dot(a_cross_t1, a_t2);
+                let k_t22 = motion_a.inv_mass + dot(a_cross_t2, a_t2);
+                if !k_n.is_finite()
+                    || k_n <= 0.0
+                    || !k_t11.is_finite()
+                    || k_t11 <= 0.0
+                    || !k_t12.is_finite()
+                    || !k_t22.is_finite()
+                    || k_t22 <= 0.0
+                {
+                    return Err(OrientedJoints3dError::InvalidBody);
+                }
+                let normal_speed = dot(motion_a.point_velocity(arm_a), normal);
+                let target_vn = if normal_speed > RESTITUTION_VELOCITY_THRESHOLD {
+                    -part.restitution * normal_speed
+                } else {
+                    0.0
+                };
+                points[count] = ContactPointState {
+                    position: contact.position,
+                    r_a: arm_a,
+                    r_b: [0.0; 3],
+                    a_cross_n,
+                    b_cross_n: [0.0; 3],
+                    a_n,
+                    b_n: [0.0; 3],
+                    a_t1,
+                    b_t1: [0.0; 3],
+                    a_t2,
+                    b_t2: [0.0; 3],
+                    k_n,
+                    k_t11,
+                    k_t12,
+                    k_t22,
+                    target_vn,
+                    jn: 0.0,
+                    jt: [0.0; 2],
+                };
+                count += 1;
+            }
+            if count == 0 {
+                continue;
+            }
+            constraints.push(ContactConstraint {
+                a: owner_a,
+                b: WORLD,
+                normal,
+                t1,
+                t2,
+                friction: part.friction,
+                points,
+                count,
+            });
+        }
+    }
+    Ok(())
+}
+
+/// One mesh position-projection pass: pushes each penetrating dynamic part out
+/// of the static triangle mesh along the nearest-triangle normal (same policy
+/// as the composite mesh path).
+pub(crate) fn project_mesh_once(
+    world: &mut World,
+    mesh: &TriangleMesh3D,
+) -> Result<bool, OrientedJoints3dError> {
+    if mesh.is_empty() {
+        return Ok(false);
+    }
+    let mut corrected = false;
+    for part_index in 0..world.parts.len() {
+        let owner = world.parts[part_index].owner;
+        if owner == WORLD {
+            continue;
+        }
+        let shape = world.world_shape(part_index);
+        let Some((gap, normal, _)) = shape_mesh_nearest(shape, mesh) else {
+            continue;
+        };
+        if !gap.is_finite() || !finite3(normal) {
+            return Err(OrientedJoints3dError::InvalidBody);
+        }
+        if gap >= 0.0 {
+            continue;
+        }
+        let penetration = -gap;
+        let motion = &mut world.motions[owner];
+        let shift = scale(normal, penetration);
+        motion.center = sub(motion.center, shift);
+        motion.com = sub(motion.com, shift);
+        corrected = true;
+    }
+    Ok(corrected)
 }
 
 fn normal_velocity(motions: &[Motion3], constraint: &ContactConstraint, index: usize) -> f64 {

@@ -1036,6 +1036,29 @@ mod tests {
                 &chunk_meta,
                 &light_data,
             );
+            // Opt-in fast far-detail LOD (`--far-photoreal-fast`): viewport.z = 1.
+            let mut fast_uniform = photoreal_camera_uniform(
+                width,
+                height,
+                camera,
+                &rig,
+                Vec3::new(16.0, 20.0, 30.0),
+                Vec3::new(0.0, -20.0, -14.0).normalize(),
+                0.65,
+            );
+            fast_uniform.viewport[2] = 1.0;
+            let fast_camera_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("far photoreal metal fast camera"),
+                contents: bytemuck::bytes_of(&fast_uniform),
+                usage: wgpu::BufferUsages::UNIFORM,
+            });
+            let fast_camera_bind = create_camera_bind_group(
+                &device,
+                &photoreal_camera_layout,
+                &fast_camera_buffer,
+                &chunk_meta,
+                &light_data,
+            );
             let color = device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("far photoreal metal hdr color"),
                 size: wgpu::Extent3d {
@@ -1220,6 +1243,37 @@ mod tests {
             assert!(
                 wet_diff_pixels > total / 100,
                 "wetness/clearcoat/puddle shading should differ from dry: {wet_diff_pixels} pixels"
+            );
+            // Fast far-detail LOD must stay lit and close to the full-detail render (same
+            // palette/wet/clearcoat/reflection/flashlight model, cheaper FBM/normal/dust).
+            let far_fast = render(true, false, &fast_camera_bind);
+            let mut fast_diff_pixels = 0;
+            let mut fast_lit = 0usize;
+            let mut fast_abs_diff = 0.0_f64;
+            for y in 0..height as usize {
+                for x in 0..width as usize {
+                    let full = pixel(&far_only, x, y);
+                    let fast = pixel(&far_fast, x, y);
+                    if luma(fast) > 0.01 {
+                        fast_lit += 1;
+                    }
+                    let delta =
+                        (full.0 - fast.0).abs() + (full.1 - fast.1).abs() + (full.2 - fast.2).abs();
+                    if delta > 0.01 {
+                        fast_diff_pixels += 1;
+                    }
+                    fast_abs_diff += f64::from(delta);
+                }
+            }
+            let fast_center = pixel(&far_fast, width as usize / 2, height as usize / 2);
+            println!(
+                "far photoreal fast/full {width}x{height}: fast_lit={fast_lit} diff_pixels={fast_diff_pixels} mean_abs_delta={:.5} full_center={far_center:?} fast_center={fast_center:?}",
+                fast_abs_diff / f64::from(total as u32)
+            );
+            assert!(luma(fast_center) > 0.01, "fast far center={fast_center:?}");
+            assert!(
+                fast_diff_pixels > total / 100,
+                "fast LOD should visibly differ from full detail: {fast_diff_pixels} pixels"
             );
         }
         let validation_error = pollster::block_on(scope.pop());

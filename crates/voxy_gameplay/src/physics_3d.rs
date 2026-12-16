@@ -27,8 +27,9 @@
 //! rotated. Composite-free oriented scenes keep the box/sphere/capsule solver;
 //! scenes with a dynamic composite use the composite-inclusive oriented solver.
 //! Oriented mode is sticky, so resetting the last rotated body to identity
-//! still publishes the scene rotation and keeps the v4/v5/v6/v7 checkpoint
-//! layout. Triangle-mesh scenes use the mesh-inclusive oriented path (see
+//! still publishes the scene rotation and keeps the v4/v5/v6/v7 (or v8/v9
+//! for joint scenes) checkpoint layout. Triangle-mesh scenes use the
+//! mesh-inclusive oriented path (see
 //! below); identity mesh scenes without any oriented state keep the historical
 //! legacy path bit for bit.
 //!
@@ -45,29 +46,39 @@
 //! bounded mesh (degenerate triangles, or coordinates/extent beyond the mesh
 //! limits) keeps the scene on the legacy path.
 //!
-//! Mesh-free scenes with `game.physics-joint.v1` components run the oriented
-//! joint path once oriented joint mode is active: dynamic boxes, capsules,
-//! spheres and composites, static boxes/capsules/spheres and expanded static
-//! composite parts share one bounded step with pair contacts, distance/spring,
-//! weld and hinge joints (anchors, limits, motor), friction/restitution,
-//! sleeping and adaptive CCD (`physics::oriented_joints_3d`). Oriented joint
-//! mode is sticky and checkpoints use version 8; legacy v1-v6 saves of joint
-//! scenes restore on the historical legacy-mixed layout and v6 is accepted on a
-//! joint scene only with an identity/rest layout. Mesh+joint scenes stay on the
-//! legacy mixed path (documented residual; no oriented joints against mesh):
-//! their hinges must be free vertical-axis hinges without limits or motor and
-//! their welds must keep axis-aligned rigid bodies; oriented hinge features and
-//! rotated weld frames are rejected at build/preflight rather than silently
-//! dropped by the legacy point-link.
+//! Scenes with `game.physics-joint.v1` components run the oriented joint path
+//! once oriented joint mode is active: dynamic boxes, capsules, spheres and
+//! composites, static boxes/capsules/spheres, expanded static composite parts
+//! and (when the scene has a representable static triangle mesh) exact
+//! per-part mesh contacts share one bounded step with distance/spring, weld and
+//! hinge joints (anchors, limits, motor), friction/restitution, sleeping and
+//! adaptive CCD (`physics::oriented_joints_3d`). Oriented joint mode is sticky:
+//! mesh-free joint scenes checkpoint version 8, joint+mesh scenes version 9.
+//! Legacy v1-v6 saves of joint scenes restore on the historical legacy-mixed
+//! layout (the documented migration route; oriented weld/hinge features are not
+//! simulated until an angular command or oriented tick upgrades the layout);
+//! v6 on a joint scene is accepted only with an identity/rest layout.
+//! A mesh+joint scene enters oriented joint mode when the authored state, a
+//! weld frame or a hinge feature requires it (including limits, motors and
+//! non-vertical axes, which are now simulated against mesh contacts); an
+//! identity/rest mesh+joint scene with legacy-compatible joints keeps the
+//! historical legacy-mixed path bit for bit. A mesh whose triangles cannot form
+//! a valid bounded mesh stays legacy-only: oriented joint features are rejected
+//! at preflight/build there rather than dropped by the legacy point-link.
 //!
 //! Otherwise the legacy mixed solver runs: it covers joint scenes that have not
-//! entered oriented joint mode (and unconvertible triangle meshes, and
-//! mesh+joint scenes), and treats rotated boxes as their conservative world AABB
-//! and tilted capsules as a conservative vertical bounding capsule with angular
-//! disabled there. Identity composites keep the historical compound path; a
-//! rotated dynamic composite is rejected in a legacy-only scene because that
-//! solver cannot rotate a compound. Inactive nodes are excluded at build time;
-//! rebuild after changing activity or topology.
+//! entered oriented joint mode (identity/rest legacy-compatible joints,
+//! including mesh+joint scenes), unconvertible triangle meshes, and moving-
+//! support ticks of legacy-safe joint scenes (see `step_with_platform`: also
+//! requiring unrotated/non-spinning dynamic bystanders and unrotated joint
+//! targets/parents/kinematic anchors, so no oriented state is silently
+//! degraded). It
+//! treats rotated boxes as their conservative world AABB and tilted capsules as
+//! a conservative vertical bounding capsule with angular disabled there.
+//! Identity composites keep the historical compound path; a rotated dynamic
+//! composite is rejected in a legacy-only scene because that solver cannot
+//! rotate a compound. Inactive nodes are excluded at build time; rebuild after
+//! changing activity or topology.
 mod angular;
 mod build;
 mod checkpoint;
@@ -99,6 +110,17 @@ pub const MAX_3D_BODIES: usize = physics::rigid_3d::MAX_BODIES_3D;
 /// Largest orientation difference between the solver and the published f32
 /// scene rotation accepted when a save is validated.
 const SCENE_ROTATION_TOLERANCE: f64 = 1e-4;
+
+/// True when the scene has no active static triangle mesh, or its active
+/// triangles form a valid bounded oriented mesh. Oriented joint features
+/// (non-identity weld frames, non-vertical hinges, limits, motors) require the
+/// oriented joint+mesh path in mesh scenes; preflight uses this check so it
+/// rejects the same unconvertible-mesh combinations as [`Scene3dPhysics::build`].
+pub(crate) fn mesh_supports_oriented_joints(scene: &SceneGraph) -> Result<bool, GameplayError> {
+    let (mut triangles, mut owners) = (Vec::new(), Vec::new());
+    cross::collect_triangles(scene, &mut triangles, &mut owners)?;
+    Ok(triangles.is_empty() || build::oriented_triangle_mesh(&triangles).is_some())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -445,12 +467,12 @@ pub struct Scene3dPhysics {
     oriented_mesh: Option<OrientedTriangleMesh3D>,
     groups: Vec<CompositeGroup>,
     joints: Vec<constraints::Joint>,
-    /// True when the scene has no joints and either no triangle mesh or a
-    /// representable one, or when it has joints and no triangle mesh, so an
-    /// oriented solver (box/sphere/capsule, composite-inclusive, mesh-inclusive
-    /// when a representable mesh exists, or joint-inclusive for mesh-free joint
-    /// scenes) can own a tick. Mesh+joint scenes and unconvertible meshes keep
-    /// the legacy mixed fallback.
+    /// True when the scene has no triangle mesh or its triangles form a
+    /// representable oriented mesh (with or without joints), so an oriented
+    /// solver (box/sphere/capsule, composite-inclusive, mesh-inclusive, or
+    /// joint-inclusive including joint+mesh) can own a tick. Unconvertible
+    /// meshes keep the legacy mixed fallback; identity/rest joint scenes keep
+    /// it until oriented joint mode becomes active.
     oriented_capable: bool,
     /// True once the oriented solver has run, a box angular command succeeded,
     /// or a v4/v5/v6 checkpoint was restored. Oriented mode is sticky: an
@@ -476,14 +498,14 @@ pub struct Scene3dPhysics {
     /// layout. Legacy v1-v5 saves of mesh scenes restore on the historical
     /// legacy-mixed path and leave this false. Carried across rebinds.
     mesh_oriented_ever: bool,
-    /// True when a mesh-free joint scene entered oriented joint mode: an
-    /// oriented-joint tick ran, a box/capsule/composite angular or orientation
-    /// command was accepted, the authored state or joint frames require
-    /// oriented stepping, or a v8 checkpoint was restored. Sticky so an
-    /// identity reset still publishes through the oriented joint solver and
-    /// keeps the v8 layout. Legacy v1-v6 saves of joint scenes restore on the
-    /// historical legacy-mixed path and leave this false. Mesh+joint scenes
-    /// never enter it (they keep the legacy fallback). Carried across rebinds.
+    /// True when a joint scene (mesh-free or mesh+joint) entered oriented
+    /// joint mode: an oriented-joint tick ran, a box/capsule/composite angular
+    /// or orientation command was accepted, the authored state or joint frames
+    /// require oriented stepping, or a v8/v9 checkpoint was restored. Sticky so
+    /// an identity reset still publishes through the oriented joint solver and
+    /// keeps the v8/v9 layout. Legacy v1-v6 saves of joint scenes restore on
+    /// the historical legacy-mixed path and leave this false. Carried across
+    /// rebinds; mesh-free scenes checkpoint v8, joint+mesh scenes v9.
     joint_oriented_ever: bool,
     scene: voxy_scene::SceneId,
     bindings: crate::body_bindings::Bindings,
@@ -494,19 +516,21 @@ impl Scene3dPhysics {
     /// Rebuild after changing the scene topology, activity or authored body sizes.
     /// # Errors
     /// Rejects malformed descriptors, non-root boxes/capsules/composites,
-    /// rotated dynamic composites in a legacy-only scene (a mesh scene with
-    /// joints, or a triangle mesh that cannot form a valid bounded mesh),
-    /// capacity overflow, non-finite transforms, non-finite or zero rotations
-    /// and (for mesh-free joint scenes) invalid oriented joint endpoints,
-    /// frames, anchors or near-antiparallel hinge axes. A box, sphere or
-    /// capsule reads its root rotation as its initial orientation (a capsule's
-    /// axis is rotated local `+Y`); a dynamic composite reads its root rotation
-    /// as the assembly orientation and a static composite's world transform
-    /// places and rotates its parts. Static triangle meshes are converted to a
-    /// bounded oriented mesh (in component/triangle order); scenes with a valid
-    /// mesh and any authored oriented state start in oriented mesh mode, and
-    /// mesh-free joint scenes start in oriented joint mode when the authored
-    /// state or a weld/hinge frame requires oriented stepping.
+    /// rotated dynamic composites in a legacy-only scene (a triangle mesh that
+    /// cannot form a valid bounded mesh), capacity overflow, non-finite
+    /// transforms, non-finite or zero rotations and (for oriented-capable joint
+    /// scenes) invalid oriented joint endpoints, frames, anchors or
+    /// near-antiparallel hinge axes. A box, sphere or capsule reads its root
+    /// rotation as its initial orientation (a capsule's axis is rotated local
+    /// `+Y`); a dynamic composite reads its root rotation as the assembly
+    /// orientation and a static composite's world transform places and rotates
+    /// its parts. Static triangle meshes are converted to a bounded oriented
+    /// mesh (in component/triangle order); scenes with a valid mesh and any
+    /// authored oriented state start in oriented mesh mode (or oriented
+    /// joint+mesh mode when joints are present), and mesh-free joint scenes
+    /// start in oriented joint mode when the authored state or a weld/hinge
+    /// frame requires oriented stepping. Oriented joint features in a scene
+    /// with an unconvertible mesh are rejected.
     pub fn build(scene: &SceneGraph, max_bodies: usize) -> Result<Self, GameplayError> {
         Self::build_with_joints(scene, max_bodies, |_| None)
     }
@@ -591,19 +615,34 @@ impl Scene3dPhysics {
             bindings: crate::body_bindings::Bindings::spatial(scene, max_bodies)?,
         };
         state.bind(scene, resolve)?;
-        // Mesh scenes with joints stay on the legacy mixed path; unconvertible
-        // meshes also stay legacy. Mesh-free joint scenes become oriented-capable
-        // and enter oriented joint mode when the authored state or a joint frame
-        // requires it.
-        state.oriented_capable = (state.triangles.is_empty() || state.oriented_mesh.is_some())
-            && (state.joints.is_empty() || state.triangles.is_empty());
-        state.mesh_oriented_ever =
-            state.oriented_capable && state.mesh_available() && state.has_initial_oriented_state();
-        state.joint_oriented_ever = state.oriented_capable
-            && !state.joints.is_empty()
-            && state.triangles.is_empty()
-            && (state.has_initial_oriented_state() || state.joints_need_oriented(scene)?);
-        if state.triangles.is_empty() && !state.joints.is_empty() {
+        // A scene is oriented-capable when it has no triangle mesh or its
+        // static triangles form a valid bounded mesh — with or without joints.
+        // Mesh+joint scenes enter the joint+mesh oriented path when the authored
+        // state or a joint frame/feature requires oriented stepping; identity/
+        // rest mesh+joint scenes keep the historical legacy-mixed path bit for
+        // bit. Unconvertible meshes stay legacy-only.
+        state.oriented_capable = state.triangles.is_empty() || state.oriented_mesh.is_some();
+        let joint_features_oriented =
+            !state.joints.is_empty() && state.joints_need_oriented(scene)?;
+        let joints_want_oriented = joint_features_oriented
+            || (!state.joints.is_empty() && state.has_initial_oriented_state());
+        state.mesh_oriented_ever = state.oriented_capable
+            && state.joints.is_empty()
+            && state.mesh_available()
+            && state.has_initial_oriented_state();
+        state.joint_oriented_ever =
+            state.oriented_capable && !state.joints.is_empty() && joints_want_oriented;
+        // Oriented joint features need the oriented joint solver; an
+        // unconvertible mesh scene can only run the legacy point-link, which
+        // would silently ignore them. Legacy-compatible joints with rotated
+        // unqueued bodies keep the historical conservative mesh fallback.
+        if joint_features_oriented && !state.oriented_capable {
+            return Err(
+                "oriented joint features require a convertible triangle mesh in a mesh scene"
+                    .into(),
+            );
+        }
+        if state.oriented_capable && !state.joints.is_empty() {
             // Validate the oriented joint conversion (anchors, world frames,
             // handles, near-antiparallel hinge axes) before accepting the scene.
             state.validate_oriented_joints(scene)?;
@@ -715,12 +754,12 @@ impl Scene3dPhysics {
         next.capsule_oriented_ever = self.capsule_oriented_ever;
         next.composite_oriented_ever = self.composite_oriented_ever;
         next.mesh_oriented_ever = next.mesh_oriented_ever
-            || (self.mesh_oriented_ever && next.oriented_capable && next.mesh_available());
-        next.joint_oriented_ever = next.joint_oriented_ever
-            || (self.joint_oriented_ever
+            || (self.mesh_oriented_ever
                 && next.oriented_capable
-                && !next.joints.is_empty()
-                && next.triangles.is_empty());
+                && next.joints.is_empty()
+                && next.mesh_available());
+        next.joint_oriented_ever = next.joint_oriented_ever
+            || (self.joint_oriented_ever && next.oriented_capable && !next.joints.is_empty());
         Ok(Some(next))
     }
 
@@ -747,10 +786,19 @@ impl Scene3dPhysics {
     ) -> Result<(), GameplayError> {
         self.ensure_scene(scene)?;
         if self.use_oriented_step() {
-            // Oriented joints attach to fixed world anchors; a joint following a
-            // platform that moves in this tick keeps the legacy link solver,
-            // which carries the platform anchor velocity.
-            if !self.joints.is_empty() && self.has_moving_support(scene, platform)? {
+            // Moving kinematic supports: a fully legacy-safe joint scene
+            // (axis-aligned jointed owners/targets, legacy-compatible joints,
+            // no rotated/spinning dynamic bodies, composites or statics, and
+            // identity joint-target world frames including parents/kinematic
+            // anchors) keeps the round-22 legacy link fallback, which carries
+            // the platform anchor velocity. Any oriented state or feature keeps
+            // the oriented joint(+mesh) solver, with fixed world anchors at the
+            // platform's current pose (follows position, does not inherit the
+            // platform velocity — documented residual).
+            if !self.joints.is_empty()
+                && self.has_moving_support(scene, platform)?
+                && self.legacy_safe_for_moving_support(scene)?
+            {
                 return self.step_legacy(scene, gravity, dt, iterations, platform);
             }
             return self.step_oriented(scene, gravity, dt, iterations);
@@ -991,6 +1039,9 @@ mod composite_tests;
 
 #[cfg(test)]
 mod mesh_tests;
+
+#[cfg(test)]
+mod oriented_joint_mesh_tests;
 
 #[cfg(test)]
 mod oriented_joint_tests;

@@ -859,7 +859,7 @@ fn checkpoint_v5_roundtrip_legacy_tamper_and_continuation() {
         );
     }
     let mut future = wire.clone();
-    future["version"] = 9.into();
+    future["version"] = 10.into();
     assert!(
         restored_v4
             .restore(&serde_json::from_value(future).unwrap(), resolve)

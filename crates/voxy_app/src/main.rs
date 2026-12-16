@@ -176,6 +176,7 @@ struct VoxyApp {
     pet_ui_elapsed: f32,
     load_time_seconds: f32,
     bodycam_mode: bool,
+    far_photoreal_fast: bool,
     clean_cam_mode: bool,
     camcorder_mode: bool,
     was_grounded: bool,
@@ -204,22 +205,16 @@ impl ApplicationHandler for VoxyApp {
             return;
         }
         let loading_started = Instant::now();
-        let attributes = Window::default_attributes()
-            .with_title(loading_title(0, "STARTING"))
-            .with_visible(false)
-            .with_inner_size(winit::dpi::LogicalSize::new(1280, 720));
-        let attributes = if self.profile.is_some() {
-            attributes
-                .with_inner_size(winit::dpi::PhysicalSize::new(1920, 1080))
-                .with_resizable(false)
-        } else {
-            attributes
-        };
+        let attributes = app_tick::present_pacing::window_attributes(
+            self.profile.is_some(),
+            loading_title(0, "STARTING"),
+        );
         let Ok(window) = event_loop.create_window(attributes).map(Arc::new) else {
             eprintln!("Voxy could not create a desktop window");
             event_loop.exit();
             return;
         };
+        self.place_window_on_monitor_if_requested(window.as_ref(), event_loop);
         let size = window.inner_size();
         window.set_title(&loading_title(10, "GPU"));
         let instance = self
@@ -418,6 +413,7 @@ impl ApplicationHandler for VoxyApp {
                     );
                 }
                 renderer.set_bodycam_enabled(self.bodycam_mode);
+                renderer.set_far_photoreal_fast(self.far_photoreal_fast);
                 if self.camcorder_mode {
                     renderer
                         .bodycam_rig_mut()
@@ -718,6 +714,7 @@ impl ApplicationHandler for VoxyApp {
                     event_loop.exit();
                     return;
                 }
+                self.record_profile_display();
                 self.profile_water = Duration::ZERO;
                 self.profile_animation = Duration::ZERO;
                 self.profile_pose = Duration::ZERO;
@@ -1097,6 +1094,14 @@ impl ApplicationHandler for VoxyApp {
                                 cancelled: self.far_refresh_cancelled,
                                 coalesced: self.far_refresh_coalesced,
                             },
+                            present_requested: graphics_options::present_preference_name(
+                                self.graphics.present,
+                            ),
+                            present_mode: self.renderer.as_ref().map_or("unknown", |renderer| {
+                                graphics_options::present_mode_name(
+                                    renderer.configured_present_mode(),
+                                )
+                            }),
                             far_lod: self.far_lod_metrics.map(|metrics| {
                                 frame_profile::FarWorkload {
                                     layers: metrics.layers,
@@ -1136,6 +1141,19 @@ impl ApplicationHandler for VoxyApp {
                                 "far-edit profile expected far edits and refreshes, observed commits={} started={}",
                                 workload.far_refresh.edit_commits, workload.far_refresh.started
                             ));
+                        } else if profile.scenario == frame_profile::Scenario::FarEditRace
+                            && (workload.terrain_transitions < 2
+                                || workload.far_refresh.edit_commits == 0
+                                || workload.far_refresh.started == 0
+                                || workload.far_refresh.cancelled == 0)
+                        {
+                            self.startup_failure = Some(format!(
+                                "far-edit-race profile expected 2 window transitions, far edits/refreshes and a cancelled pending refresh; observed transitions={} commits={} started={} cancelled={}",
+                                workload.terrain_transitions,
+                                workload.far_refresh.edit_commits,
+                                workload.far_refresh.started,
+                                workload.far_refresh.cancelled
+                            ));
                         }
                         event_loop.exit();
                     }
@@ -1159,17 +1177,7 @@ impl ApplicationHandler for VoxyApp {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        if let Some(deadline) = self
-            .surface_retry_at
-            .filter(|deadline| *deadline > Instant::now())
-        {
-            event_loop.set_control_flow(ControlFlow::WaitUntil(deadline));
-            return;
-        }
-        event_loop.set_control_flow(ControlFlow::Wait);
-        if let Some(window) = &self.window {
-            window.request_redraw();
-        }
+        self.drive_presentation(event_loop);
     }
 }
 
@@ -1392,17 +1400,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Wait);
-    let camcorder_mode = std::env::args()
-        .any(|arg| matches!(arg.as_str(), "--camcorder" | "--videocam" | "--video"))
-        || std::env::var("VOXY_CAMCORDER").is_ok_and(|value| value == "1");
-    let clean_cam_mode = !camcorder_mode
-        && (animals::check_requested()
-            || std::env::args().any(|arg| matches!(arg.as_str(), "--cam" | "--clean-cam"))
-            || std::env::var("VOXY_CAM").is_ok_and(|value| value == "1"));
-    let bodycam_mode = camcorder_mode
-        || clean_cam_mode
-        || std::env::args().any(|arg| matches!(arg.as_str(), "--bodycam" | "--photoreal"))
-        || std::env::var("VOXY_BODYCAM").is_ok_and(|value| value == "1");
+    let app_tick::present_pacing::WindowModes {
+        bodycam: bodycam_mode,
+        clean_cam: clean_cam_mode,
+        camcorder: camcorder_mode,
+        far_photoreal_fast,
+    } = app_tick::present_pacing::parse_window_modes();
     let profile = frame_profile::Profile::parse(std::env::args().skip(1), false)
         .map_err(std::io::Error::other)?;
     if let Some(p) = &profile {
@@ -1414,18 +1417,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if profile.as_ref().is_some_and(|p| {
         matches!(
             p.scenario,
-            frame_profile::Scenario::Terrain | frame_profile::Scenario::FarEdit
+            frame_profile::Scenario::Terrain
+                | frame_profile::Scenario::FarEdit
+                | frame_profile::Scenario::FarEditRace
         )
     }) && !std::env::args().any(|arg| arg == "--stream-terrain")
     {
         return Err("terrain/far-edit profile requires --stream-terrain".into());
     }
-    if profile
-        .as_ref()
-        .is_some_and(|p| p.scenario == frame_profile::Scenario::FarEdit)
-        && far_lod.is_none()
+    if profile.as_ref().is_some_and(|p| {
+        matches!(
+            p.scenario,
+            frame_profile::Scenario::FarEdit | frame_profile::Scenario::FarEditRace
+        )
+    }) && far_lod.is_none()
     {
-        return Err("far-edit profile requires --far-lod".into());
+        return Err("far-edit/far-edit-race profile requires --far-lod".into());
     }
     let shadow_audit = std::env::var("VOXY_VEGETATION_SHADOW_ROUTE_AUDIT").as_deref() == Ok("1");
     if shadow_audit
@@ -1452,6 +1459,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cuda_collisions: std::env::args().any(|arg| arg == "--cuda-collisions"),
         cuda_vehicle_motion: std::env::args().any(|arg| arg == "--cuda-vehicle-motion"),
         bodycam_mode,
+        far_photoreal_fast,
         clean_cam_mode,
         camcorder_mode,
         ..VoxyApp::default()

@@ -14,6 +14,7 @@ pub enum Scenario {
     Water,
     Terrain,
     FarEdit,
+    FarEditRace,
     Street,
 }
 impl Scenario {
@@ -24,6 +25,7 @@ impl Scenario {
             Self::Water => "water",
             Self::Terrain => "terrain",
             Self::FarEdit => "far-edit",
+            Self::FarEditRace => "far-edit-race",
             Self::Street => "street",
         }
     }
@@ -88,6 +90,10 @@ pub struct VoxelWorkload {
     pub far_lod: Option<FarWorkload>,
     /// Far edit-refresh scenario/coalescing counters.
     pub far_refresh: FarRefreshWorkload,
+    /// Requested presentation preference (`auto|fifo|mailbox|immediate`).
+    pub present_requested: &'static str,
+    /// Effective surface present mode after capability fallback (`fifo|immediate|...`).
+    pub present_mode: &'static str,
 }
 
 #[derive(Debug)]
@@ -103,6 +109,15 @@ pub struct Profile {
     vegetation_gpu_samples: Vec<[Option<f64>; 3]>,
     completed: std::cell::Cell<bool>,
     cpu_stages: std::collections::BTreeMap<&'static str, Vec<f64>>,
+    display: std::cell::RefCell<Option<DisplayInfo>>,
+}
+/// Monitor/window placement recorded for a windowed profile run.
+#[derive(Clone, Debug)]
+pub struct DisplayInfo {
+    pub monitor: String,
+    pub refresh_mhz: u32,
+    pub window_position: [i32; 2],
+    pub window_size: [u32; 2],
 }
 #[derive(Debug)]
 struct Sample {
@@ -114,6 +129,11 @@ struct Sample {
     presented: bool,
 }
 impl Profile {
+    /// Records the monitor and window placement used by this profile run.
+    pub fn set_display_info(&self, info: DisplayInfo) {
+        *self.display.borrow_mut() = Some(info);
+    }
+
     pub fn parse(
         args: impl IntoIterator<Item = String>,
         street: bool,
@@ -146,10 +166,11 @@ impl Profile {
                         Some("water") => Scenario::Water,
                         Some("terrain") => Scenario::Terrain,
                         Some("far-edit") => Scenario::FarEdit,
+                        Some("far-edit-race") => Scenario::FarEditRace,
                         Some("street") => Scenario::Street,
                         _ => {
                             return Err(
-                                "--profile-scenario expects idle|motion|water|terrain|far-edit|street"
+                                "--profile-scenario expects idle|motion|water|terrain|far-edit|far-edit-race|street"
                                     .into(),
                             );
                         }
@@ -203,6 +224,7 @@ impl Profile {
             vegetation_gpu_samples: Vec::new(),
             completed: std::cell::Cell::new(false),
             cpu_stages: std::collections::BTreeMap::new(),
+            display: std::cell::RefCell::new(None),
         }))
     }
     /// Call once per attempted frame, including surface skips. Returns true when done.
@@ -373,6 +395,14 @@ impl Profile {
                 "Upload/memory counters unavailable"
             ]
         });
+        if let Some(display) = self.display.borrow().as_ref() {
+            report["display"] = serde_json::json!({
+                "monitor": display.monitor,
+                "refresh_hz": f64::from(display.refresh_mhz) / 1000.0,
+                "window_position": display.window_position,
+                "window_size": display.window_size,
+            });
+        }
         if !self.vegetation_gpu_samples.is_empty() {
             let stages = ["shadow_casters", "shadow_receivers", "plant_surfaces"];
             report["vegetation_gpu_stages"] = serde_json::Value::Object(
@@ -402,6 +432,8 @@ impl Profile {
             );
         }
         if let Some(workload) = workload {
+            report["present_mode_requested"] = serde_json::json!(workload.present_requested);
+            report["present_mode"] = serde_json::json!(workload.present_mode);
             report["voxel_workload"] = serde_json::json!({
                 "includes_warmup": true,
                 "simulation_ticks": workload.simulation_ticks,
@@ -526,6 +558,16 @@ mod tests {
             .unwrap();
         assert_eq!(profile.scenario, Scenario::FarEdit);
         assert_eq!(profile.scenario.name(), "far-edit");
+        let race = parse(&[
+            "--profile",
+            "out.csv",
+            "--profile-scenario",
+            "far-edit-race",
+        ])
+        .unwrap()
+        .unwrap();
+        assert_eq!(race.scenario, Scenario::FarEditRace);
+        assert_eq!(race.scenario.name(), "far-edit-race");
         assert!(parse(&["--profile", "out.csv", "--profile-scenario", "far-edits"]).is_err());
     }
     #[test]

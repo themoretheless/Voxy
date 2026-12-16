@@ -2,7 +2,8 @@
 //! contacts, joints, position projection, sequential impulse solving, sleeping
 //! and bounded adaptive-substep CCD.
 use super::contacts::{
-    ContactConstraint, collect_contacts, project_contacts_once, solve_contacts_once,
+    ContactConstraint, collect_contacts, project_contacts_once, project_mesh_once,
+    solve_contacts_once,
 };
 use super::joints::{
     apply_spring_forces, build_velocity_constraints, project_joints_once, solve_joints_once,
@@ -14,6 +15,7 @@ use super::{
 };
 use crate::math::{cross, dot, finite3, norm, scale, sub};
 use crate::oriented_3d::{advance_orientation, quat_rotate};
+use crate::oriented_triangle_3d::TriangleMesh3D;
 
 /// Velocity/awake state saved before a CCD substep probe so the probe's
 /// `prepare` can be rolled back and re-run for the chosen substep duration.
@@ -120,9 +122,16 @@ impl World {
     /// the iteration bound. Contacts are projected first, then joints, so
     /// joint anchors end each pass as close to exact as the iteration budget
     /// allows.
-    fn project_positions(&mut self, iterations: usize) -> Result<(), OrientedJoints3dError> {
+    fn project_positions(
+        &mut self,
+        iterations: usize,
+        mesh: Option<&TriangleMesh3D>,
+    ) -> Result<(), OrientedJoints3dError> {
         for _ in 0..iterations {
             let mut changed = project_contacts_once(self);
+            if let Some(mesh) = mesh {
+                changed |= project_mesh_once(self, mesh)?;
+            }
             changed |= project_joints_once(self)?;
             if !changed {
                 break;
@@ -138,8 +147,9 @@ impl World {
         &mut self,
         dt: f64,
         iterations: usize,
+        mesh: Option<&TriangleMesh3D>,
     ) -> Result<Vec<ContactConstraint>, OrientedJoints3dError> {
-        let mut contacts = collect_contacts(self)?;
+        let mut contacts = collect_contacts(self, mesh)?;
         let mut joints = build_velocity_constraints(self, dt);
         for _ in 0..iterations {
             let mut changed = solve_contacts_once(self, &mut contacts);
@@ -154,7 +164,13 @@ impl World {
     /// Support-graph sleeping with a contact-hull balance test around the
     /// centre of mass, mirroring the composite core. Jointed bodies never
     /// sleep.
-    fn settle(&mut self, constraints: &[ContactConstraint], gravity: [f64; 3]) {
+    fn settle(
+        &mut self,
+        constraints: &[ContactConstraint],
+        gravity: [f64; 3],
+        dt: f64,
+        mesh_contacts: bool,
+    ) {
         let count = self.motions.len();
         if constraints.is_empty() {
             for motion in &mut self.motions[1..] {
@@ -203,6 +219,21 @@ impl World {
         } else {
             gravity_plane_basis(gravity)
         };
+        // Mesh scenes use the triangle core's slope-sleep safeguard: a supported
+        // body may only sleep when its post-solve residual speed is at most 5%
+        // of this tick's gravity impulse (or the usual linear threshold). This
+        // keeps low-friction bodies sliding on mesh slopes awake while leaving
+        // the joint-only sleep model bit-for-bit unchanged.
+        let equilibrium_limit = if mesh_contacts {
+            let gravity_impulse = norm(gravity) * dt;
+            if gravity_impulse > 0.0 {
+                (0.05 * gravity_impulse).min(SLEEP_LINEAR_VELOCITY_3D)
+            } else {
+                SLEEP_LINEAR_VELOCITY_3D
+            }
+        } else {
+            SLEEP_LINEAR_VELOCITY_3D
+        };
         for (index, (motion, rest)) in self.motions.iter_mut().zip(supported).enumerate().skip(1) {
             if self.jointed.get(index).copied().unwrap_or(false) {
                 motion.sleeping = false;
@@ -232,7 +263,7 @@ impl World {
                     motion.velocity,
                     motion.angular_velocity,
                     motion.sleep_radius,
-                ) <= SLEEP_LINEAR_VELOCITY_3D;
+                ) <= equilibrium_limit;
             if motion.sleeping {
                 motion.velocity = [0.0; 3];
                 motion.angular_velocity = [0.0; 3];
@@ -247,13 +278,60 @@ impl World {
         gravity: [f64; 3],
         dt: f64,
         iterations: usize,
+        mesh: Option<&TriangleMesh3D>,
     ) -> Result<(), OrientedJoints3dError> {
         self.prepare(gravity, dt)?;
         self.advance(dt)?;
-        self.project_positions(iterations)?;
-        let contacts = self.solve_velocities(dt, iterations)?;
-        self.settle(&contacts, gravity);
+        self.project_positions(iterations, mesh)?;
+        let contacts = self.solve_velocities(dt, iterations, mesh)?;
+        let mesh_contacts = mesh.is_some_and(|mesh| !mesh.is_empty());
+        self.settle(&contacts, gravity, dt, mesh_contacts);
         Ok(())
+    }
+
+    /// Per-motion CCD displacement limit.
+    ///
+    /// Each dynamic body may move at most
+    /// `CCD_MOTION_FRACTION * (min_feature + 2 * body_min_feature)` linear or
+    /// rotational rim displacement per substep, where `min_feature` is the
+    /// world's global smallest feature (dynamic, static or composite part) and
+    /// `body_min_feature` is the smallest feature of that motion's own parts.
+    /// The global term keeps the bound conservative against every static or
+    /// dynamic obstacle; the body term scales the allowance with the moving
+    /// body so a large body cannot be forced to substep by an unrelated small
+    /// body's accelerate-and-stop motion. Safety: to pass from disjoint on one
+    /// side of a static obstacle to disjoint on the other side, the centre of
+    /// mass must move at least `2 * (E_body + E_obstacle)` where each `E` is the
+    /// shape's smallest half extent, which is at least its `min_feature`; for a
+    /// zero-thickness mesh triangle `E_obstacle = 0`. Since
+    /// `limit <= 0.25 * min_feature + 0.5 * body_min_feature < 2 * body_min_feature`,
+    /// and for two dynamic bodies the combined movement is
+    /// `<= 0.75 * (min_feature_i + min_feature_j) < 2 * (E_i + E_j)`, no body can
+    /// jump across a thin obstacle or another body without an overlapping
+    /// substep endpoint. Joint anchors are included in the rotational rim
+    /// radius below, so anchor arms are covered as well.
+    fn motion_limits(&self) -> Vec<f64> {
+        let mut features = vec![f64::INFINITY; self.motions.len()];
+        for part in &self.parts {
+            if part.owner != WORLD {
+                features[part.owner] = features[part.owner].min(part.shape.min_feature());
+            }
+        }
+        features
+            .into_iter()
+            .enumerate()
+            .map(|(index, feature)| {
+                if index == WORLD {
+                    return f64::INFINITY;
+                }
+                let body_feature = if feature.is_finite() && feature > 0.0 {
+                    feature
+                } else {
+                    self.min_feature
+                };
+                CCD_MOTION_FRACTION * (self.min_feature + 2.0 * body_feature)
+            })
+            .collect()
     }
 
     /// Per-motion radius used by the CCD movement bound: the larger of the
@@ -280,17 +358,25 @@ impl World {
         radii
     }
 
-    /// Maximum body-side motion over `dt` from the current velocities: linear
-    /// displacement and rotational rim displacement of parts and joint anchors.
-    fn motion_bound_with(&self, radii: &[f64], dt: f64) -> f64 {
-        let mut bound = 0.0_f64;
+    /// Worst per-body motion ratio over `dt` from the current velocities:
+    /// linear displacement and rotational rim displacement of parts and joint
+    /// anchors, each divided by that body's own CCD displacement limit. A ratio
+    /// at most 1.0 means every body respects its limit; larger values drive the
+    /// substep shrink.
+    fn motion_ratio_with(&self, radii: &[f64], limits: &[f64], dt: f64) -> f64 {
+        let mut worst = 0.0_f64;
         for (index, motion) in self.motions.iter().enumerate().skip(1) {
             let linear = norm(motion.velocity) * dt;
             let radius = radii.get(index).copied().unwrap_or(0.0);
             let angular = norm(motion.angular_velocity) * dt * radius;
-            bound = bound.max(linear).max(angular);
+            let bound = linear.max(angular);
+            let limit = limits.get(index).copied().unwrap_or(0.0);
+            if !(limit.is_finite() && limit > 0.0) {
+                return f64::INFINITY;
+            }
+            worst = worst.max(bound / limit);
         }
-        bound
+        worst
     }
 
     fn velocity_snapshot(&self) -> Vec<VelocityState> {
@@ -320,11 +406,12 @@ impl World {
         dt: f64,
         iterations: usize,
         continuous: bool,
+        mesh: Option<&TriangleMesh3D>,
     ) -> Result<(), OrientedJoints3dError> {
         if !continuous {
-            return self.step_substep(gravity, dt, iterations);
+            return self.step_substep(gravity, dt, iterations, mesh);
         }
-        self.run_continuous(gravity, dt, iterations)
+        self.run_continuous(gravity, dt, iterations, mesh)
     }
 
     /// Continuous tick with acceleration-inclusive adaptive substepping.
@@ -337,10 +424,14 @@ impl World {
     ///
     /// The substep duration is chosen from the current velocities and their
     /// acceleration so that each body's linear and rotational rim displacement
-    /// stays within `CCD_MOTION_FRACTION * min_feature`; the actual motion bound
-    /// after preparing that substep is verified and the substep shrunk if a
-    /// nonlinear (for example multi-spring damping) term exceeded the estimate.
-    /// Total work is bounded by [`MAX_SUBSTEPS_3D`]: if the acceleration-inclusive
+    /// stays within its own CCD limit
+    /// `CCD_MOTION_FRACTION * (min_feature + 2 * body_min_feature)` (see
+    /// [`Self::motion_limits`]); the actual motion ratio after preparing a
+    /// substep is verified and the substep shrunk if a nonlinear (for example
+    /// multi-spring damping) term exceeded the estimate. A body therefore
+    /// substeps only for its own motion and the shared-parameter constraints on
+    /// it, never merely because an unrelated body is accelerating. Total work
+    /// is bounded by [`MAX_SUBSTEPS_3D`]: if the acceleration-inclusive
     /// full-tick estimate or the adaptive loop needs more substeps, the tick
     /// fails with [`OrientedJoints3dError::Capacity`] and publishes nothing.
     #[allow(clippy::too_many_lines)]
@@ -349,9 +440,13 @@ impl World {
         gravity: [f64; 3],
         dt: f64,
         iterations: usize,
+        mesh: Option<&TriangleMesh3D>,
     ) -> Result<(), OrientedJoints3dError> {
-        let limit = CCD_MOTION_FRACTION * self.min_feature;
-        if !(limit.is_finite() && limit > 0.0) {
+        let limits = self.motion_limits();
+        if limits[1..]
+            .iter()
+            .any(|limit| !(limit.is_finite() && *limit > 0.0))
+        {
             return Err(OrientedJoints3dError::InvalidBody);
         }
         let radii = self.motion_radii();
@@ -382,7 +477,7 @@ impl World {
         // Reject an excessive acceleration-driven motion budget before advancing
         // any body: the estimate is the displacement of a body accelerating
         // uniformly over the whole tick (velocity plus half the acceleration
-        // term) divided by the per-substep motion limit.
+        // term) divided by its own per-substep motion limit.
         let mut required_estimate = 1.0_f64;
         for index in 1..self.motions.len() {
             let state = initial[index - 1];
@@ -391,7 +486,7 @@ impl World {
             let angular = norm(state.angular_velocity) * dt * radii[index]
                 + 0.5 * norm(angular_acceleration[index]) * dt * dt * radii[index];
             let motion = linear.max(angular);
-            let needed = (motion / limit).ceil();
+            let needed = (motion / limits[index]).ceil();
             if !needed.is_finite() {
                 // Overflowing acceleration-inclusive displacement is an
                 // excessive work budget, not a malformed body.
@@ -423,12 +518,15 @@ impl World {
                     sub(probe[index - 1].angular_velocity, state.angular_velocity),
                     dt.recip(),
                 );
-                let linear_dt =
-                    max_substep_duration(norm(state.velocity), norm(linear_acceleration), limit);
+                let linear_dt = max_substep_duration(
+                    norm(state.velocity),
+                    norm(linear_acceleration),
+                    limits[index],
+                );
                 let angular_dt = max_substep_duration(
                     norm(state.angular_velocity) * radii[index],
                     norm(angular_acceleration) * radii[index],
-                    limit,
+                    limits[index],
                 );
                 candidate = candidate.min(linear_dt).min(angular_dt);
             }
@@ -440,18 +538,23 @@ impl World {
             }
             self.restore_velocities(&snapshot);
 
-            // Prepare the candidate substep and verify the actual motion bound;
-            // shrink and retry if a nonlinear spring term exceeded the estimate.
+            // Prepare the candidate substep and verify every body's actual
+            // motion ratio; shrink and retry if a nonlinear spring term
+            // exceeded the estimate.
             let mut accepted = false;
             for _ in 0..16 {
                 self.restore_velocities(&snapshot);
                 self.prepare(gravity, candidate)?;
-                let bound = self.motion_bound_with(&radii, candidate);
-                if bound <= limit {
+                let ratio = self.motion_ratio_with(&radii, &limits, candidate);
+                if ratio <= 1.0 {
                     accepted = true;
                     break;
                 }
-                let shrink = (limit / bound).clamp(0.05, 0.95);
+                let shrink = if ratio.is_finite() {
+                    ratio.recip().clamp(0.05, 0.95)
+                } else {
+                    0.5
+                };
                 candidate *= shrink;
                 if !(candidate.is_finite() && candidate > 0.0) {
                     break;
@@ -462,9 +565,10 @@ impl World {
             }
 
             self.advance(candidate)?;
-            self.project_positions(iterations)?;
-            let contacts = self.solve_velocities(candidate, iterations)?;
-            self.settle(&contacts, gravity);
+            self.project_positions(iterations, mesh)?;
+            let contacts = self.solve_velocities(candidate, iterations, mesh)?;
+            let mesh_contacts = mesh.is_some_and(|mesh| !mesh.is_empty());
+            self.settle(&contacts, gravity, candidate, mesh_contacts);
             used += 1;
             remaining = (remaining - candidate).max(0.0);
         }
@@ -655,10 +759,12 @@ fn validate_config(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn step_world(
     bodies: &mut JointBodies3D<'_>,
     statics: &JointStatics3D<'_>,
     joints: &[super::OrientedJoint3D],
+    mesh: Option<&TriangleMesh3D>,
     gravity: [f64; 3],
     dt: f64,
     iterations: usize,
@@ -666,7 +772,7 @@ fn step_world(
 ) -> Result<(), OrientedJoints3dError> {
     validate_config(gravity, dt, iterations)?;
     let mut world = World::build(bodies, statics, joints)?;
-    world.run(gravity, dt, iterations, continuous)?;
+    world.run(gravity, dt, iterations, continuous, mesh)?;
     world.publish(bodies)
 }
 
@@ -701,7 +807,9 @@ pub fn step_oriented_bodies_with_joints_3d(
     dt: f64,
     iterations: usize,
 ) -> Result<(), OrientedJoints3dError> {
-    step_world(bodies, statics, joints, gravity, dt, iterations, false)
+    step_world(
+        bodies, statics, joints, None, gravity, dt, iterations, false,
+    )
 }
 
 /// Continuous joint-enabled oriented body step using bounded adaptive
@@ -731,5 +839,86 @@ pub fn step_oriented_bodies_with_joints_3d_ccd(
     dt: f64,
     iterations: usize,
 ) -> Result<(), OrientedJoints3dError> {
-    step_world(bodies, statics, joints, gravity, dt, iterations, true)
+    step_world(bodies, statics, joints, None, gravity, dt, iterations, true)
+}
+
+/// Advances jointed oriented bodies against static triangle-mesh geometry in
+/// one bounded step: part-pair contacts, static-body contacts, per-part
+/// triangle-mesh contacts and the rigid joints in `joints`, with friction,
+/// restitution, sleeping and optional bounded adaptive CCD.
+///
+/// Mesh contacts use the same exact per-shape triangle manifolds, tolerances
+/// and slope-sleep speed limit as the composite mesh path, and are
+/// material-less (each dynamic part uses its own friction and restitution).
+/// Contact candidates are queried per dynamic part with the world's
+/// broad-phase margin; contacts are appended after pair contacts in part index
+/// and candidate-triangle order. Jointed bodies still never sleep; unjointed
+/// bodies resting on the mesh sleep with the support-graph/contact-hull rule.
+///
+/// This is the joint-enabled counterpart of
+/// [`crate::oriented_composite_3d::step_oriented_scene_with_mesh_3d`]. The
+/// joint-only entry points ([`step_oriented_bodies_with_joints_3d`] /
+/// [`step_oriented_bodies_with_joints_3d_ccd`]) are unchanged and pass no mesh.
+///
+/// # Errors
+/// Same validation and capacity errors as
+/// [`step_oriented_bodies_with_joints_3d`], plus mesh contact/candidate budget
+/// exhaustion and non-finite mesh contact data.
+#[allow(clippy::too_many_arguments)]
+pub fn step_oriented_scene_with_mesh_and_joints_3d(
+    bodies: &mut JointBodies3D<'_>,
+    statics: &JointStatics3D<'_>,
+    mesh: &TriangleMesh3D,
+    joints: &[super::OrientedJoint3D],
+    gravity: [f64; 3],
+    dt: f64,
+    iterations: usize,
+) -> Result<(), OrientedJoints3dError> {
+    step_world(
+        bodies,
+        statics,
+        joints,
+        Some(mesh),
+        gravity,
+        dt,
+        iterations,
+        false,
+    )
+}
+
+/// Continuous variant of [`step_oriented_scene_with_mesh_and_joints_3d`]:
+/// jointed bodies, joints and static triangle-mesh contacts share the bounded
+/// adaptive-substep CCD loop. Each body's movement limit per substep is
+/// `0.25 * (min_feature + 2 * body_min_feature)` (linear and rotational rim
+/// displacement, including joint anchor arms), so a body crossing a thin mesh
+/// triangle, wall or floor cannot skip from one side to the other without an
+/// overlapping substep endpoint while an unrelated small body no longer forces
+/// a large body to substep; excessive acceleration or motion still returns
+/// [`OrientedJoints3dError::Capacity`] atomically.
+///
+/// # Errors
+/// Same validation and capacity errors as
+/// [`step_oriented_scene_with_mesh_and_joints_3d`], plus
+/// [`OrientedJoints3dError::Capacity`] when safe CCD would require more than
+/// [`MAX_SUBSTEPS_3D`] substeps.
+#[allow(clippy::too_many_arguments)]
+pub fn step_oriented_scene_with_mesh_and_joints_3d_ccd(
+    bodies: &mut JointBodies3D<'_>,
+    statics: &JointStatics3D<'_>,
+    mesh: &TriangleMesh3D,
+    joints: &[super::OrientedJoint3D],
+    gravity: [f64; 3],
+    dt: f64,
+    iterations: usize,
+) -> Result<(), OrientedJoints3dError> {
+    step_world(
+        bodies,
+        statics,
+        joints,
+        Some(mesh),
+        gravity,
+        dt,
+        iterations,
+        true,
+    )
 }

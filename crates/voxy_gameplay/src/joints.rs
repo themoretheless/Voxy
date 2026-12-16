@@ -222,7 +222,7 @@ fn hinge_twist(relative: Quat, axis: Vec3) -> f32 {
 
 // A non-uniform scale followed by rotation introduces shear. Compose the authored
 // rotations independently and use the full affine transform for point positions.
-fn world_rotation(scene: &SceneGraph, mut node: NodeId) -> Result<Quat, String> {
+pub(crate) fn world_rotation(scene: &SceneGraph, mut node: NodeId) -> Result<Quat, String> {
     let mut rotation = Quat::IDENTITY;
     loop {
         rotation = (scene.local(node).map_err(|e| e.to_string())?.rotation * rotation).normalize();
@@ -233,72 +233,64 @@ fn world_rotation(scene: &SceneGraph, mut node: NodeId) -> Result<Quat, String> 
     }
 }
 
-/// True when the scene has an active triangle mesh. Joint scenes with a mesh
-/// stay on the legacy mixed path, where a rigid link can only keep an
-/// axis-aligned body unrotated; mesh-free joint scenes run the oriented joint
-/// solver and support arbitrary weld frames and hinge axes.
-fn has_active_triangle_mesh(scene: &SceneGraph) -> bool {
-    scene
-        .active_components::<crate::TriangleMesh3D>()
-        .next()
-        .is_some()
-}
-
 /// Whether a hinge carries features the legacy rigid-link fallback cannot
-/// simulate: a non-vertical axis (the fallback only point-locks translation and
-/// locks sphere rotation), restrictive angular limits, or an authored motor.
-/// Free vertical-axis hinges without limits or motor keep the legacy point-link
-/// behavior.
+/// simulate: a non-vertical world hinge axis (the fallback only point-locks
+/// translation and locks sphere rotation), a rotated owner or target frame
+/// (world axes and the free twist differ from the axis-aligned point-link),
+/// restrictive angular limits, or an authored motor. The authored axis is in
+/// target space, so it is rotated by the target's world rotation before the
+/// vertical check; the owner's world rotation is applied to its local copy as
+/// well. Free vertical-axis hinges with identity owner/target frames, no limits
+/// and no motor keep the legacy point-link behavior in identity/rest scenes and
+/// the legacy mesh fallback.
 fn hinge_needs_oriented(
     axis: [f32; 3],
+    target_rotation: Quat,
+    owner_rotation: Quat,
     min_angle_rad: f32,
     max_angle_rad: f32,
     motor_target_velocity: f32,
     motor_max_torque: f32,
 ) -> bool {
     let axis = Vec3::from_array(axis).normalize();
-    let non_vertical = (axis - Vec3::Y).length() > 1e-3 && (axis + Vec3::Y).length() > 1e-3;
+    let target_axis = target_rotation * axis;
+    let owner_axis = owner_rotation * axis;
+    let non_vertical = (target_axis - Vec3::Y).length() > 1e-3
+        && (target_axis + Vec3::Y).length() > 1e-3
+        || (owner_axis - Vec3::Y).length() > 1e-3 && (owner_axis + Vec3::Y).length() > 1e-3;
+    let rotated_frame = target_rotation.angle_between(Quat::IDENTITY).abs() > 1e-3
+        || owner_rotation.angle_between(Quat::IDENTITY).abs() > 1e-3;
     let limited =
         min_angle_rad > -std::f32::consts::PI + 1e-4 || max_angle_rad < std::f32::consts::PI - 1e-4;
     let motor = motor_max_torque > 0.0 || motor_target_velocity != 0.0;
-    non_vertical || limited || motor
+    non_vertical || rotated_frame || limited || motor
 }
 
+/// Validates that a dynamic joint can be simulated by the path its scene will
+/// run. Mesh-free scenes and scenes whose active triangles form a convertible
+/// oriented mesh support every joint form (the oriented joint solver handles
+/// weld frames, hinge axes, limits and motors, with or without triangle-mesh
+/// contacts). A mesh scene whose triangles cannot form a valid bounded mesh
+/// stays on the legacy mixed path, which can only point-lock translation and
+/// would silently ignore oriented weld/hinge features — those are rejected here
+/// at preflight and build time instead.
 pub(crate) fn validate_axis_joint(
     scene: &SceneGraph,
     owner: NodeId,
     target: NodeId,
     kind: PhysicsJointKind,
 ) -> Result<(), String> {
-    // Mesh-free joint scenes are handled by the oriented joint solver, which
-    // supports arbitrary fixed relative rotations and hinge axes, limits and
-    // motors. The legacy mesh+joint fallback only point-locks translation, so
-    // it must reject hinge features it would silently ignore instead of
-    // accepting them and simulating a different joint.
-    if has_active_triangle_mesh(scene) && !matches!(kind, PhysicsJointKind::DistanceSpring { .. }) {
-        if let PhysicsJointKind::Hinge {
-            axis,
-            min_angle_rad,
-            max_angle_rad,
-            motor_target_velocity,
-            motor_max_torque,
-        } = kind
-            && hinge_needs_oriented(
-                axis,
-                min_angle_rad,
-                max_angle_rad,
-                motor_target_velocity,
-                motor_max_torque,
-            )
-        {
+    if matches!(kind, PhysicsJointKind::DistanceSpring { .. }) {
+        return Ok(());
+    }
+    if oriented_joint_required(scene, owner, target, kind)? {
+        let convertible = crate::physics_3d::mesh_supports_oriented_joints(scene)
+            .map_err(|error| error.to_string())?;
+        if !convertible {
             return Err(
-                "mesh+joint scenes cannot simulate oriented hinge features (non-vertical axis, angular limits or motor); remove the triangle mesh or the hinge features"
+                "oriented joint features require a convertible triangle mesh in a mesh scene"
                     .into(),
             );
-        }
-        let rotation = constrained_rotation(scene, owner, target, kind)?;
-        if !rotation.is_finite() || rotation.angle_between(Quat::IDENTITY).abs() > 1e-3 {
-            return Err("joint would rotate an axis-aligned rigid body".into());
         }
     }
     Ok(())
@@ -306,10 +298,12 @@ pub(crate) fn validate_axis_joint(
 
 /// Whether a joint needs the oriented joint solver even when every body is
 /// axis-aligned: a weld whose authored relative rotation is non-identity, a
-/// hinge about a non-vertical axis, restrictive angular limits, or an active
-/// motor. Mesh-free joint scenes can run the oriented solver; a mesh+joint
-/// scene stays on the legacy path and rejects such joints through
-/// [`validate_axis_joint`].
+/// hinge whose world axis (target-space axis rotated by the target's world
+/// rotation) or owner frame is non-vertical/misaligned, restrictive angular
+/// limits, or an active motor. Mesh-free joint scenes and mesh+joint scenes
+/// with a convertible triangle mesh run the oriented solver (the latter through
+/// the oriented joint+mesh path); only an unconvertible mesh scene rejects such
+/// features through [`validate_axis_joint`].
 pub(crate) fn oriented_joint_required(
     scene: &SceneGraph,
     owner: NodeId,
@@ -330,6 +324,8 @@ pub(crate) fn oriented_joint_required(
             motor_max_torque,
         } => hinge_needs_oriented(
             axis,
+            world_rotation(scene, target)?,
+            world_rotation(scene, owner)?,
             min_angle_rad,
             max_angle_rad,
             motor_target_velocity,

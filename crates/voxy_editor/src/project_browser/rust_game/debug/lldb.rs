@@ -7,9 +7,10 @@
 //! debuggee's redirected stdout/stderr and guarantees that LLDB, debugserver
 //! and the debuggee are cleaned up together.
 use super::{
-    BackendEvent, Breakpoint, DebugBackend, DebugCommand, DebugOutput, LaunchSpec, MAX_FRAMES,
-    MAX_LINE, MAX_LOCALS, MAX_WIRE_LINE, OutputFiles, RawFrame, RawLocal, RawStop, StopReason,
-    bound_text, normalize_stop,
+    BackendEvent, Breakpoint, DebugBackend, DebugCommand, DebugOutput, InspectValue, KillSwitch,
+    LaunchSpec, MAX_FRAMES, MAX_LINE, MAX_LOCALS, MAX_THREADS, MAX_WIRE_LINE, MemoryDump,
+    OutputFiles, RawFrame, RawLocal, RawStop, StopReason, ThreadInfo, Watchpoint, bound_text,
+    kill_group, kill_pid, normalize_stop,
 };
 use std::{
     collections::VecDeque,
@@ -147,6 +148,22 @@ enum Wire {
         code: Option<i32>,
         success: bool,
     },
+    Watchpoint {
+        id: u64,
+    },
+    WatchpointRemoved {
+        id: u64,
+    },
+    Evaluation {
+        type_name: String,
+        value: String,
+    },
+    Memory {
+        address: u64,
+        bytes: Vec<u8>,
+    },
+    Selected(super::DebugStop),
+    Notice(String),
     Error(String),
     Eof,
 }
@@ -182,10 +199,33 @@ fn parse_exit_code(value: Option<&serde_json::Value>) -> Option<i32> {
         .filter(|code| *code >= 0)
 }
 
+fn parse_threads(value: &serde_json::Value) -> (Vec<ThreadInfo>, bool) {
+    let threads_value: &[serde_json::Value] = value
+        .get("threads")
+        .and_then(serde_json::Value::as_array)
+        .map_or(&[], Vec::as_slice);
+    let mut truncated =
+        json_bool(value.get("threads_truncated"), false) || threads_value.len() > MAX_THREADS;
+    let threads = threads_value
+        .iter()
+        .take(MAX_THREADS)
+        .map(|item| ThreadInfo {
+            id: u32::try_from(json_u64(item.get("id"), 0)).unwrap_or(u32::MAX),
+            name: json_text(item.get("name"), "").to_owned(),
+        })
+        .collect::<Vec<_>>();
+    if threads.is_empty() {
+        truncated = false;
+    }
+    (threads, truncated)
+}
+
 fn parse_stop(value: &serde_json::Value, root: &Path, reason: StopReason) -> super::DebugStop {
     let thread = value.get("thread");
     let thread_id = json_u64(thread.and_then(|t| t.get("id")), 0);
     let thread_name = json_text(thread.and_then(|t| t.get("name")), "").to_owned();
+    let (threads, threads_truncated) = parse_threads(value);
+    let selected_frame = usize::try_from(json_u64(value.get("selected_frame"), 0)).unwrap_or(0);
     let frames_value: &[serde_json::Value] = value
         .get("frames")
         .and_then(serde_json::Value::as_array)
@@ -240,19 +280,35 @@ fn parse_stop(value: &serde_json::Value, root: &Path, reason: StopReason) -> sup
         locals_truncated = false;
     }
     let breakpoint = value.get("breakpoint").and_then(serde_json::Value::as_u64);
-    normalize_stop(
+    let watchpoint = value.get("watchpoint").and_then(serde_json::Value::as_u64);
+    let watch_value = value
+        .get("watch_value")
+        .and_then(serde_json::Value::as_str)
+        .map(str::to_owned);
+    let condition_error = value
+        .get("condition_error")
+        .and_then(serde_json::Value::as_str)
+        .map(|error| bound_text(error.trim(), super::inspect::MAX_CAPTURE_TEXT));
+    let mut stop = normalize_stop(
         root,
         RawStop {
             reason,
             thread_id: u32::try_from(thread_id).unwrap_or(u32::MAX),
             thread_name,
+            threads,
+            threads_truncated,
+            selected_frame,
             frames,
             locals,
             frames_truncated,
             locals_truncated,
             breakpoint,
+            watchpoint,
+            watch_value,
         },
-    )
+    );
+    stop.condition_error = condition_error;
+    stop
 }
 
 fn parse_wire(payload: &str, root: &Path) -> Option<Wire> {
@@ -275,6 +331,39 @@ fn parse_wire(payload: &str, root: &Path) -> Option<Wire> {
             Wire::Stopped(parse_stop(&value, root, reason))
         }
         "crashed" => Wire::Crashed(parse_stop(&value, root, StopReason::Signal)),
+        "selected" => {
+            let reason = StopReason::parse(json_text(value.get("reason"), "other"));
+            Wire::Selected(parse_stop(&value, root, reason))
+        }
+        "watchpoint" => Wire::Watchpoint {
+            id: json_u64(value.get("id"), 0),
+        },
+        "watchpoint_removed" => Wire::WatchpointRemoved {
+            id: json_u64(value.get("id"), 0),
+        },
+        "evaluation" => Wire::Evaluation {
+            type_name: json_text(value.get("type"), "").to_owned(),
+            value: json_text(value.get("value"), "").to_owned(),
+        },
+        "memory" => Wire::Memory {
+            address: json_u64(value.get("address"), 0),
+            bytes: value
+                .get("bytes")
+                .and_then(serde_json::Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(serde_json::Value::as_u64)
+                        .filter_map(|byte| u8::try_from(byte).ok())
+                        .take(super::inspect::MAX_MEMORY_BYTES)
+                        .collect()
+                })
+                .unwrap_or_default(),
+        },
+        "notice" => Wire::Notice(bound_text(
+            json_text(value.get("message"), "debugger notice"),
+            400,
+        )),
         "exited" => Wire::Exited {
             code: parse_exit_code(value.get("code")),
             success: json_bool(value.get("success"), false),
@@ -293,16 +382,22 @@ fn wire_to_event(wire: Wire) -> Option<BackendEvent> {
         Wire::Stopped(stop) => Some(BackendEvent::Stopped(stop)),
         Wire::Crashed(stop) => Some(BackendEvent::Crashed(stop)),
         Wire::Exited { code, success } => Some(BackendEvent::Exited { code, success }),
+        Wire::Notice(message) => Some(BackendEvent::Notice(message)),
         Wire::Error(message) => Some(BackendEvent::Error(message)),
         Wire::Ready
         | Wire::Breakpoint { .. }
         | Wire::Cleared
         | Wire::Launched { .. }
+        | Wire::Watchpoint { .. }
+        | Wire::WatchpointRemoved { .. }
+        | Wire::Evaluation { .. }
+        | Wire::Memory { .. }
+        | Wire::Selected(_)
         | Wire::Eof => None,
     }
 }
 
-pub(super) struct LldbBackend {
+pub(crate) struct LldbBackend {
     child: Option<Child>,
     stdin: Option<ChildStdin>,
     receiver: Receiver<Wire>,
@@ -317,12 +412,32 @@ pub(super) struct LldbBackend {
     pid: Option<u32>,
     inferior_pid: Option<u32>,
     breakpoints: Arc<Mutex<Vec<(u64, bool, u32)>>>,
+    kill: Option<Arc<KillSwitch>>,
     launched: bool,
     shutdown: bool,
 }
 
 impl LldbBackend {
-    pub(super) fn new(program: &Path, root: &Path) -> Result<Self, String> {
+    #[cfg(test)]
+    pub(crate) fn new(program: &Path, root: &Path) -> Result<Self, String> {
+        Self::new_impl(program, root, None)
+    }
+
+    /// Creates the backend and registers its process group in `kill` as soon
+    /// as LLDB is spawned, so a hung startup can be cancelled from the UI.
+    pub(crate) fn new_with_kill(
+        program: &Path,
+        root: &Path,
+        kill: Arc<KillSwitch>,
+    ) -> Result<Self, String> {
+        Self::new_impl(program, root, Some(kill))
+    }
+
+    fn new_impl(
+        program: &Path,
+        root: &Path,
+        kill: Option<Arc<KillSwitch>>,
+    ) -> Result<Self, String> {
         let temp = unique_temp_dir()?;
         let result = (|| -> Result<Self, String> {
             fs::write(temp.join("voxy_lldb_driver.py"), LLDB_DRIVER)
@@ -339,7 +454,7 @@ impl LldbBackend {
                 .arg(script)
                 .arg("--")
                 .arg(program);
-            Self::spawn(command, root, temp.clone(), output)
+            Self::spawn(command, root, temp.clone(), output, kill)
         })();
         if result.is_err() {
             let _ = fs::remove_dir_all(&temp);
@@ -352,6 +467,7 @@ impl LldbBackend {
         root: &Path,
         temp: PathBuf,
         output: OutputFiles,
+        kill: Option<Arc<KillSwitch>>,
     ) -> Result<Self, String> {
         command
             .current_dir(root)
@@ -372,6 +488,9 @@ impl LldbBackend {
             format!("Cannot start LLDB. Install Xcode Command Line Tools or LLDB. {error}")
         })?;
         let pid = child.id();
+        if let Some(switch) = &kill {
+            switch.set_debugger(pid);
+        }
         let stdin = child.stdin.take();
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
@@ -410,6 +529,7 @@ impl LldbBackend {
             pid: Some(pid),
             inferior_pid: None,
             breakpoints: Arc::new(Mutex::new(Vec::new())),
+            kill,
             launched: false,
             shutdown: false,
         };
@@ -502,9 +622,10 @@ impl LldbBackend {
             match self.receiver.recv_timeout(remaining) {
                 Ok(Wire::Eof) | Err(RecvTimeoutError::Disconnected) => return Err(self.eof_error()),
                 Ok(Wire::Error(message)) => return Err(message),
+                Ok(Wire::Notice(message)) => return Err(message),
                 Ok(wire) if predicate(&wire) => return Ok(wire),
                 Ok(wire) => {
-                    if let Some(event) = wire_to_event(wire) {
+                    if let Some(event) = self.take_event(wire) {
                         self.pending.push_back(event);
                     }
                 }
@@ -513,13 +634,47 @@ impl LldbBackend {
         }
     }
 
+    fn set_inferior(&mut self, pid: u32) {
+        self.inferior_pid = (pid > 0).then_some(pid);
+        if let (Some(kill), true) = (&self.kill, pid > 0) {
+            kill.set_inferior(pid);
+        }
+    }
+
+    fn clear_inferior(&mut self) {
+        self.inferior_pid = None;
+        if let Some(kill) = &self.kill {
+            kill.clear_inferior();
+        }
+    }
+
+    fn take_event(&mut self, wire: Wire) -> Option<BackendEvent> {
+        match wire {
+            Wire::Crashed(stop) => {
+                self.clear_inferior();
+                Some(BackendEvent::Crashed(stop))
+            }
+            Wire::Exited { code, success } => {
+                self.clear_inferior();
+                Some(BackendEvent::Exited { code, success })
+            }
+            other => wire_to_event(other),
+        }
+    }
+
     fn force_kill(&mut self) {
         self.stdin.take();
-        if let Some(pid) = self.inferior_pid.take() {
-            kill_pid(pid);
-        }
-        if let Some(pid) = self.pid.take() {
-            kill_group(pid);
+        if let Some(kill) = &self.kill {
+            kill.kill_now();
+            self.inferior_pid = None;
+            self.pid = None;
+        } else {
+            if let Some(pid) = self.inferior_pid.take() {
+                kill_pid(pid);
+            }
+            if let Some(pid) = self.pid.take() {
+                kill_group(pid);
+            }
         }
         if let Some(child) = &mut self.child {
             let _ = child.kill();
@@ -538,7 +693,7 @@ impl LldbBackend {
     }
 
     #[cfg(test)]
-    pub(super) fn set_launch_timeout(&mut self, timeout: Duration) {
+    pub(crate) fn set_launch_timeout(&mut self, timeout: Duration) {
         self.launch_timeout = timeout;
     }
 }
@@ -556,6 +711,7 @@ impl DebugBackend for LldbBackend {
                 "id": breakpoint.id,
                 "file": breakpoint.rel,
                 "line": breakpoint.line,
+                "condition": breakpoint.condition,
             }))?;
             let wire = self.wait_for_wire(
                 self.command_timeout,
@@ -589,7 +745,7 @@ impl DebugBackend for LldbBackend {
         let timeout = self.launch_timeout;
         match self.wait_for_wire(timeout, |wire| matches!(wire, Wire::Launched { .. })) {
             Ok(Wire::Launched { pid }) => {
-                self.inferior_pid = (pid > 0).then_some(pid);
+                self.set_inferior(pid);
                 self.launched = true;
                 Ok(())
             }
@@ -614,6 +770,80 @@ impl DebugBackend for LldbBackend {
         self.write(&serde_json::json!({"cmd": name}))
     }
 
+    fn attach_kill_switch(&mut self, switch: Arc<KillSwitch>) {
+        if let Some(pid) = self.pid {
+            switch.set_debugger(pid);
+        }
+        if let Some(pid) = self.inferior_pid {
+            switch.set_inferior(pid);
+        }
+        self.kill = Some(switch);
+    }
+
+    fn add_watchpoint(&mut self, watchpoint: &Watchpoint) -> Result<(), String> {
+        self.write(&serde_json::json!({
+            "cmd": "watch_add",
+            "id": watchpoint.id,
+            "target": watchpoint.target,
+            "size": watchpoint.size,
+        }))?;
+        self.wait_for_wire(
+            self.command_timeout,
+            |wire| matches!(wire, Wire::Watchpoint { id, .. } if *id == watchpoint.id),
+        )?;
+        Ok(())
+    }
+
+    fn remove_watchpoint(&mut self, id: u64) -> Result<(), String> {
+        self.write(&serde_json::json!({"cmd": "watch_remove", "id": id}))?;
+        self.wait_for_wire(
+            self.command_timeout,
+            |wire| matches!(wire, Wire::WatchpointRemoved { id: removed } if *removed == id),
+        )?;
+        Ok(())
+    }
+
+    fn evaluate(&mut self, expression: &str) -> Result<InspectValue, String> {
+        self.write(&serde_json::json!({"cmd": "eval", "expression": expression}))?;
+        let wire = self.wait_for_wire(self.command_timeout, |wire| {
+            matches!(wire, Wire::Evaluation { .. })
+        })?;
+        match wire {
+            Wire::Evaluation { type_name, value } => Ok(InspectValue { type_name, value }),
+            _ => Err("Unexpected debugger evaluation response.".into()),
+        }
+    }
+
+    fn read_memory(&mut self, target: &str, bytes: usize) -> Result<MemoryDump, String> {
+        self.write(&serde_json::json!({"cmd": "memory", "target": target, "bytes": bytes}))?;
+        let wire = self.wait_for_wire(self.command_timeout, |wire| {
+            matches!(wire, Wire::Memory { .. })
+        })?;
+        match wire {
+            Wire::Memory { address, bytes } => Ok(MemoryDump { address, bytes }),
+            _ => Err("Unexpected debugger memory response.".into()),
+        }
+    }
+
+    fn select_location(
+        &mut self,
+        thread_id: u32,
+        frame_index: usize,
+    ) -> Result<super::DebugStop, String> {
+        self.write(&serde_json::json!({
+            "cmd": "select",
+            "thread": thread_id,
+            "frame": frame_index,
+        }))?;
+        let wire = self.wait_for_wire(self.command_timeout, |wire| {
+            matches!(wire, Wire::Selected(_))
+        })?;
+        match wire {
+            Wire::Selected(stop) => Ok(stop),
+            _ => Err("Unexpected debugger selection response.".into()),
+        }
+    }
+
     fn poll(&mut self, timeout: Duration) -> Result<Option<BackendEvent>, String> {
         if let Some(event) = self.pending.pop_front() {
             return Ok(Some(event));
@@ -623,7 +853,7 @@ impl DebugBackend for LldbBackend {
         }
         match self.receiver.recv_timeout(timeout) {
             Ok(Wire::Eof) | Err(RecvTimeoutError::Disconnected) => Err(self.eof_error()),
-            Ok(wire) => Ok(wire_to_event(wire)),
+            Ok(wire) => Ok(self.take_event(wire)),
             Err(RecvTimeoutError::Timeout) => Ok(None),
         }
     }
@@ -669,6 +899,9 @@ impl DebugBackend for LldbBackend {
         if let Some(temp) = self.temp.take() {
             let _ = fs::remove_dir_all(temp);
         }
+        if let Some(kill) = &self.kill {
+            kill.clear();
+        }
     }
 }
 
@@ -677,42 +910,6 @@ impl Drop for LldbBackend {
         self.shutdown();
     }
 }
-
-#[cfg(unix)]
-fn kill_pid(pid: u32) {
-    let _ = Command::new("sh")
-        .args([
-            "-c",
-            "kill -KILL \"$1\" 2>/dev/null",
-            "sh",
-            &pid.to_string(),
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-#[cfg(unix)]
-fn kill_group(pid: u32) {
-    let _ = Command::new("sh")
-        .args([
-            "-c",
-            "kill -KILL -- \"$1\" 2>/dev/null",
-            "sh",
-            &format!("-{pid}"),
-        ])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status();
-}
-
-#[cfg(not(unix))]
-fn kill_pid(_pid: u32) {}
-
-#[cfg(not(unix))]
-fn kill_group(_pid: u32) {}
 
 #[cfg(test)]
 mod tests {
@@ -906,12 +1103,13 @@ for line in sys.stdin:
         let output = OutputFiles::new(&output_dir).unwrap();
         let mut command = Command::new("python3");
         command.arg(&stub);
-        let backend = LldbBackend::spawn(command, &root, dir.clone(), output);
+        let backend = LldbBackend::spawn(command, &root, dir.clone(), output, None);
         let mut backend = backend.expect("stub backend");
         let breakpoints = vec![Breakpoint {
             id: 1,
             rel: "src/main.rs".into(),
             line: 3,
+            condition: None,
         }];
         backend.set_breakpoints(&breakpoints).unwrap();
         assert_eq!(backend.breakpoint_states(), vec![(1, true, 1)]);
@@ -940,7 +1138,7 @@ for line in sys.stdin:
         let mut command = Command::new("python3");
         command.arg(&stub);
         let mut backend =
-            LldbBackend::spawn(command, &root, dir.clone(), output).expect("stub backend");
+            LldbBackend::spawn(command, &root, dir.clone(), output, None).expect("stub backend");
         backend.set_launch_timeout(Duration::from_millis(150));
         let spec = LaunchSpec {
             program: PathBuf::from("/nonexistent"),
@@ -970,7 +1168,7 @@ for line in sys.stdin:
         let mut command = Command::new("python3");
         command.arg(&stub);
         let mut backend =
-            LldbBackend::spawn(command, &root(), dir.clone(), output).expect("stub backend");
+            LldbBackend::spawn(command, &root(), dir.clone(), output, None).expect("stub backend");
         let spec = LaunchSpec {
             program: PathBuf::from("/nonexistent"),
             args: Vec::new(),
@@ -1021,6 +1219,7 @@ for line in sys.stdin:
                 id: 7,
                 rel: "src/main.rs".into(),
                 line: 1,
+                condition: None,
             }])
             .expect("resolve breakpoint");
         let states = backend.breakpoint_states();
@@ -1135,6 +1334,7 @@ fn main() {
                 id: 1,
                 rel: "src/main.rs".into(),
                 line: 3,
+                condition: None,
             }])
             .expect("set breakpoint");
         backend
