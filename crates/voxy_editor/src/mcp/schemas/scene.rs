@@ -127,6 +127,10 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
     output
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one built-in catalog function lists effect schemas"
+)]
 fn effects() -> Vec<SchemaEntry> {
     let decal = Decal3D {
         texture: Some("decal".into()),

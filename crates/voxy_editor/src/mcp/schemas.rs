@@ -365,6 +365,10 @@ fn gameplay_motion_and_nav_schemas() -> Vec<SchemaEntry> {
     ]
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one built-in catalog function lists audio and UI schemas"
+)]
 fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
     vec![
         entry(
