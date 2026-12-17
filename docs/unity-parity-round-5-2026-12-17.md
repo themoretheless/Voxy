@@ -112,7 +112,12 @@ in-flight captures сбрасываются на refresh.
 
 ## Проверка
 
-- `cargo test -p voxy_gameplay --lib` — 1066 passed, 0 failed.
+- `cargo test -p voxy_gameplay --lib` — 1067 passed, 0 failed.
 - Editor schemas 8 passed; navigation 10 passed.
 - UI-наборы, particles_3d (80), navigation (85) — см. детали агентских
-  прогонов; финальный чистый worktree — после интеграции.
+  прогонов.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **7062 passed, 0 failed,
+  432 ignored**.
