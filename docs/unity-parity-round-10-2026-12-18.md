@@ -97,6 +97,11 @@ FrameReady только step-driven (manual seek/stop/play эмитит свой
 
 - `cargo test -p voxy_gameplay --lib` — 1260 passed, 0 failed.
 - `cargo test -p voxy_audio --lib` — 109 passed.
-- `cargo test -p voxy_editor --lib mcp::schemas::tests` — 7 passed (108 схем).
-- editor audio_play / portable_play / web wasm check — после интеграции.
-- Финальный чистый worktree — после интеграции.
+- `cargo test -p voxy_editor --lib mcp::schemas::tests` — 7 passed (108 схем);
+  editor audio_play/portable_play-тесты и web wasm проверены в финальном
+  чистом прогоне.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **7281 passed, 0 failed,
+  432 ignored**.
