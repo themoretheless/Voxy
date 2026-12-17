@@ -17,12 +17,13 @@ fn capture_audio(
         // the keys the audio catalog was imported under.
         let snapshot = extract_scene_audio(&app.scene, 128)?;
         for source in &snapshot.sources {
-            let asset_key = &source.descriptor.asset;
-            if let Some(imported) = play
-                .catalog
-                .snapshot(&voxy_assets::AssetId(asset_key.clone()))
-            {
-                clips.insert(asset_key.clone(), imported);
+            for asset_key in &source.playback_assets {
+                if let Some(imported) = play
+                    .catalog
+                    .snapshot(&voxy_assets::AssetId(asset_key.clone()))
+                {
+                    clips.insert(asset_key.clone(), imported);
+                }
             }
         }
         &play.runtime

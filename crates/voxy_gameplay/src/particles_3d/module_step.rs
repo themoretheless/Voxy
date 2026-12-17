@@ -6,15 +6,16 @@
 //! 1. velocity modules (`VelocityOverLifetime`)
 //! 2. `ForceOverLifetime`
 //! 3. legacy `ForceField`/`Noise`
-//! 4. `LimitVelocityOverLifetime`
-//! 5. position integration
-//! 6. `Collider`
-//! 7. `WorldCollision` (scene support geometry segment probes)
-//! 8. `Trigger` (volume containment sampling and event log)
-//! 9. `ColorBySpeed`/`SizeBySpeed`/`RotationBySpeed`
-//! 10. over-lifetime curves: `color_over_lifetime` gradient,
+//! 4. `ExternalForces` (scene external-force volume sampling)
+//! 5. `LimitVelocityOverLifetime`
+//! 6. position integration
+//! 7. `Collider`
+//! 8. `WorldCollision` (scene support geometry segment probes)
+//! 9. `Trigger` (volume containment sampling and event log)
+//! 10. `ColorBySpeed`/`SizeBySpeed`/`RotationBySpeed`
+//! 11. over-lifetime curves: `color_over_lifetime` gradient,
 //!     `size_over_lifetime` and `rotation_over_lifetime` multipliers
-//! 11. billboard rotation integration and trail sampling
+//! 12. billboard rotation integration and trail sampling
 //!
 //! The speed-driven modules synchronise the host-visible `color`, `end_color`,
 //! `size`, `end_size` and `angular_velocity` fields from spawn-time base
@@ -27,6 +28,7 @@
 
 use super::collision_events::CollisionEventStep;
 use super::curves::EmitterCurves3D;
+use super::external_forces::{ExternalForceVolume, sample_force};
 use super::trigger::TriggerStep;
 use super::world_collision::WorldCollisionStep;
 use super::*;
@@ -107,7 +109,7 @@ fn lerp(low: f32, high: f32, amount: f32) -> f32 {
     low + (high - low) * amount
 }
 
-fn speed_range_fraction(speed: f32, range: [f32; 2]) -> f32 {
+pub(super) fn speed_range_fraction(speed: f32, range: [f32; 2]) -> f32 {
     let [min, max] = range;
     if max > min {
         ((speed - min) / (max - min)).clamp(0.0, 1.0)
@@ -231,6 +233,7 @@ pub(super) fn integrate_particle(
     world_step: Option<&mut WorldCollisionStep<'_>>,
     trigger_step: Option<&mut TriggerStep<'_>>,
     mut collision_step: Option<&mut CollisionEventStep<'_>>,
+    external_forces: &[ExternalForceVolume],
 ) {
     particle.age += dt;
     let damping = (-particle.damping * dt).exp();
@@ -313,6 +316,18 @@ pub(super) fn integrate_particle(
                     }
                 }
                 _ => {}
+            }
+        }
+        // Scene external-force volumes: sampled at the same pre-integration
+        // position as ForceField/Noise, after the legacy force stages and
+        // before LimitVelocityOverLifetime. Containing volumes are summed in
+        // scene slot order once per module; a module-free emitter never
+        // reaches this loop.
+        if !external_forces.is_empty() {
+            for module in modules {
+                if let ParticleModule3D::ExternalForces { multiplier } = *module {
+                    velocity += sample_force(external_forces, position) * (multiplier * dt);
+                }
             }
         }
         for module in modules {

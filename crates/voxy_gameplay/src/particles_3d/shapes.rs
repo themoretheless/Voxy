@@ -10,6 +10,9 @@
 //! - `Hemisphere` is the `+Y` half of a solid sphere.
 //! - `Donut` is the solid torus around `+Y` with ring radius `radius` and
 //!   tube radius `tube_radius` (`tube_radius <= radius`).
+//!
+//! [`ParticleFieldShape3D`] (the force-field, collider and external-force
+//! volume shape family) also lives in this module.
 
 use super::*;
 
@@ -171,6 +174,57 @@ impl ParticleSystem {
                     tube_distance * tube_angle.sin(),
                     radial * ring_angle.sin(),
                 )
+            }
+        }
+    }
+}
+
+/// Bounding shape shared by particle force fields and colliders.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ParticleFieldShape3D {
+    Sphere {
+        radius: f32,
+    },
+    Box {
+        half_extents: [f32; 3],
+    },
+    Cylinder {
+        radius: f32,
+        half_height: f32,
+    },
+    Torus {
+        major_radius: f32,
+        minor_radius: f32,
+    },
+}
+
+impl ParticleFieldShape3D {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        match self {
+            Self::Sphere { radius } => radius.is_finite() && (0.001..=1000.0).contains(radius),
+            Self::Box { half_extents } => half_extents
+                .iter()
+                .all(|extent| extent.is_finite() && (0.001..=1000.0).contains(extent)),
+            Self::Cylinder {
+                radius,
+                half_height,
+            } => {
+                radius.is_finite()
+                    && (0.001..=1000.0).contains(radius)
+                    && half_height.is_finite()
+                    && (0.001..=1000.0).contains(half_height)
+            }
+            Self::Torus {
+                major_radius,
+                minor_radius,
+            } => {
+                major_radius.is_finite()
+                    && (0.001..=1000.0).contains(major_radius)
+                    && minor_radius.is_finite()
+                    && (0.001..=1000.0).contains(minor_radius)
+                    && major_radius > minor_radius
             }
         }
     }

@@ -181,6 +181,14 @@
 //! the existing `descriptor` checkpoint JSON (serde defaults on old wires);
 //! saved ITD/head-shadow/pinna/Doppler state is validated against the
 //! effective blend weight and Doppler level on restore.
+//!
+//! `game.audio-random-container.v1` playback lives in
+//! `audio_runtime/variants.rs`: a container source keeps its ordered resolved
+//! variant clips and deterministic selection state, selects only at a new
+//! playback start or loop wrap, installs the next clip at the exact loop
+//! boundary via the mixer wrap counter, and checkpoints its optional
+//! `container` state. Legacy sources without a container keep the original
+//! single-asset path bit-for-bit (`variants: None`).
 use crate::GameplayError;
 use crate::audio_scene::{AudioRange, AudioRolloffMode, validate_snapshot_mixer};
 use crate::{
@@ -197,10 +205,15 @@ use voxy_scene::NodeId;
 
 mod helpers;
 mod introspection;
+mod source_controls;
+mod variants;
 use helpers::*;
+use variants::VariantState;
 
 #[cfg(test)]
 mod mixer_group_tests;
+#[cfg(test)]
+mod variant_tests;
 #[cfg(test)]
 mod voice_stealing_tests;
 
@@ -259,6 +272,10 @@ struct SourceVoice {
     /// first. Persisted by checkpoints only when stealing/deferral is active,
     /// so legacy no-steal checkpoint JSON stays byte-identical.
     admission_order: u64,
+    /// AudioRandomContainer playback state (resolved variant clips, selected
+    /// index, seeded RNG, consumed loop wraps); `None` for legacy single-asset
+    /// sources so their playback path stays bit-identical.
+    variants: Option<VariantState>,
 }
 
 #[derive(Debug)]
@@ -448,7 +465,7 @@ impl SceneAudioRuntime {
         };
         let mut owners = HashSet::new();
         let mut prepared = Vec::with_capacity(snapshot.sources.len());
-        for source in &snapshot.sources {
+        for (ordinal, source) in snapshot.sources.iter().enumerate() {
             let d = &source.descriptor;
             if !owners.insert(source.owner)
                 || !d.valid()
@@ -470,6 +487,20 @@ impl SceneAudioRuntime {
             if !source.filters.valid_for_rate(self.rate) {
                 return Err("invalid scene audio filters".into());
             }
+            let playback_assets = variants::playback_assets_for(source)?;
+            let container = source.random_container.as_ref();
+            let old_entry = self.sources.get(&source.owner);
+            // A container's playback identity is its asset list and seed (the
+            // authored AudioSource.asset is replaced by variant selection); a
+            // legacy source's identity stays its single authored asset.
+            let identity_changed =
+                old_entry.is_some_and(|old| match (old.variants.as_ref(), container) {
+                    (Some(state), Some(container)) => {
+                        state.assets != container.assets || state.seed != container.seed
+                    }
+                    (None, None) => old.descriptor.asset != d.asset,
+                    _ => true,
+                });
             let (gains, lowpass, cone_gain, itd, head_shadow, pinna) =
                 spatial_route(SpatialRouteInput {
                     listener: snapshot.listener,
@@ -507,26 +538,49 @@ impl SceneAudioRuntime {
             };
             let doppler_pitch =
                 scale_doppler_pitch(raw_doppler, d.doppler_level, d.spatial_weight());
-            let published_revision = revision(&d.asset)?;
+            // Container sources aggregate the publication revision of every
+            // variant, so a new publication of any variant restarts playback;
+            // legacy sources keep the exact single-asset revision call.
+            let published_revision = if container.is_some() {
+                variants::aggregate_revision(&playback_assets, &mut revision)?
+            } else {
+                revision(&d.asset)?
+            };
             // Legacy (ungrouped) authored bus changes keep the historical
             // restart semantics. Group-routed bus changes are re-applied in
             // place via `set_voice_bus` below so a mixer group/snapshot switch
             // never restarts the voice.
-            let replace = self.sources.get(&source.owner).is_none_or(|old| {
+            let replace = old_entry.is_none_or(|old| {
                 old.revision != published_revision
-                    || old.descriptor.asset != d.asset
                     || old.descriptor.looping != d.looping
                     || old.deferred
+                    || identity_changed
                     || (d.mixer_group.is_none()
                         && old.descriptor.mixer_group.is_none()
                         && old.descriptor.bus != d.bus)
             });
+            let mut variant_state = None;
             let clip = if replace {
-                let clip = resolve(&d.asset)?;
-                if clip.sample_rate() != self.rate {
-                    return Err("scene audio clip sample rate mismatch".into());
+                if let Some(container) = container {
+                    let clips = variants::resolve_clips(&playback_assets, &mut resolve, self.rate)?;
+                    let state = match old_entry.and_then(|old| old.variants.as_ref()) {
+                        Some(old_state) if !identity_changed => old_state.restarted(
+                            container,
+                            clips,
+                            !old_entry.is_some_and(|old| old.deferred),
+                        ),
+                        _ => VariantState::start(container, clips, ordinal),
+                    };
+                    let selected = state.clips[state.selected].clone();
+                    variant_state = Some(state);
+                    Some(selected)
+                } else {
+                    let clip = resolve(&d.asset)?;
+                    if clip.sample_rate() != self.rate {
+                        return Err("scene audio clip sample rate mismatch".into());
+                    }
+                    Some(clip)
                 }
-                Some(clip)
             } else {
                 None
             };
@@ -535,14 +589,26 @@ impl SceneAudioRuntime {
                 .get(&source.owner)
                 .map_or(0, |old| old.clip_frames);
             let clip_frames = clip.as_ref().map_or(existing_frames, Clip::frame_count);
-            if let Some(range) = source.range
-                && clip_frames > 0
-                && range
-                    .to_voice_range()
-                    .frame_bounds(self.rate, clip_frames)
-                    .is_err()
-            {
-                return Err("scene audio range exceeds clip duration".into());
+            if let Some(range) = source.range {
+                let voice_range = range.to_voice_range();
+                let range_state = variant_state.as_ref().or_else(|| {
+                    (!replace && container.is_some())
+                        .then(|| old_entry.and_then(|old| old.variants.as_ref()))
+                        .flatten()
+                });
+                let valid = match range_state {
+                    Some(state) => state.clips.iter().all(|clip| {
+                        voice_range
+                            .frame_bounds(self.rate, clip.frame_count())
+                            .is_ok()
+                    }),
+                    None => {
+                        clip_frames == 0 || voice_range.frame_bounds(self.rate, clip_frames).is_ok()
+                    }
+                };
+                if !valid {
+                    return Err("scene audio range exceeds clip duration".into());
+                }
             }
             prepared.push((
                 source,
@@ -556,6 +622,7 @@ impl SceneAudioRuntime {
                 published_revision,
                 source_velocity,
                 doppler_pitch,
+                variant_state,
             ));
         }
         self.apply_buses(snapshot, authored_buses)?;
@@ -665,6 +732,7 @@ impl SceneAudioRuntime {
             published_revision,
             source_velocity,
             doppler_pitch,
+            variant_state,
         ) in prepared
         {
             let inherited = self
@@ -728,6 +796,7 @@ impl SceneAudioRuntime {
                         mixer_gain: source.mixer_gain,
                         output_bus: source.output_bus,
                         voice_gain_target: target_gain,
+                        variants: variant_state,
                     },
                 );
             }
@@ -810,6 +879,13 @@ impl SceneAudioRuntime {
                     }
                 }
             }
+            if let Some(container) = source.random_container.as_ref()
+                && let Some(state) = entry.variants.as_mut()
+            {
+                // Keep an existing voice's selection state; authored option
+                // changes apply at the next playback start or loop wrap.
+                state.reconfigure(container);
+            }
             entry.descriptor = source.descriptor.clone();
             entry.descriptor.reverb_send = source.reverb_send;
             entry.occlusion_gain = source.occlusion_gain;
@@ -890,568 +966,7 @@ impl SceneAudioRuntime {
             Some(Err(e)) => Err(e.into()),
         }
     }
-    /// Changes looping for one active source without restarting it. Enabling
-    /// looping while a non-looping ITD voice is in its drain tail cancels the
-    /// tail, restarts the loop at cursor 0 and keeps ITD delay history; the
-    /// descriptor and mixer looping state agree and checkpoint invariants hold.
-    /// # Errors
-    /// Rejects mixer failures for valid voices.
-    pub fn set_source_looping(
-        &mut self,
-        owner: NodeId,
-        looping: bool,
-    ) -> Result<bool, GameplayError> {
-        let Some(entry) = self.sources.get_mut(&owner) else {
-            return Ok(false);
-        };
-        if let Some(voice) = entry.voice {
-            self.mixer
-                .set_looping(voice, looping)
-                .map_err(|error| error.to_string())?;
-        }
-        entry.descriptor.looping = looping;
-        Ok(true)
-    }
 
-    /// Returns whether one active source loops.
-    #[must_use]
-    pub fn source_looping(&self, owner: NodeId) -> Option<bool> {
-        let voice = self.sources.get(&owner)?.voice?;
-        self.mixer.looping(voice)
-    }
-
-    /// Changes the base/user pitch for one active source.
-    ///
-    /// The base pitch is independent of the Doppler multiplier derived by
-    /// [`Self::synchronize_at`]/[`Self::synchronize_published_at`]. The effective
-    /// mixer speed becomes `clamp(base_pitch * doppler, 0.25..=4.0)`, applied
-    /// without restarting the voice. The base pitch persists while the source
-    /// owner remains active (including across publication replacement), is saved
-    /// in checkpoints, and resets to `1.0` when the source is removed/re-added.
-    ///
-    /// Returns `Ok(false)` without changing the base pitch when the owner is
-    /// absent or has no active mixer voice (for example after
-    /// [`Self::stop_source`], until a publication change creates a new voice).
-    /// The mixer speed is applied before the base pitch is stored, so a mixer
-    /// failure leaves both the base pitch and effective speed unchanged.
-    /// # Errors
-    /// Rejects nonfinite base pitches outside `0.25..=4` or mixer failures.
-    pub fn set_source_pitch(&mut self, owner: NodeId, speed: f32) -> Result<bool, GameplayError> {
-        if !speed.is_finite() || !(0.25..=4.0).contains(&speed) {
-            return Err("source pitch must be within 0.25..=4".into());
-        }
-        let Some(entry) = self.sources.get_mut(&owner) else {
-            return Ok(false);
-        };
-        let Some(voice) = entry.voice else {
-            return Ok(false);
-        };
-        let effective = effective_pitch(speed, entry.doppler_pitch);
-        self.mixer
-            .set_speed(voice, effective)
-            .map_err(|error| error.to_string())?;
-        entry.base_pitch = speed;
-        Ok(true)
-    }
-
-    /// Effective playback speed of one active source: base pitch multiplied by
-    /// the last Doppler multiplier and clamped to `0.25..=4.0`. Without Doppler
-    /// this equals the value set by [`Self::set_source_pitch`] (default `1.0`).
-    /// Use [`Self::source_base_pitch`] for the authored/user pitch and
-    /// [`Self::source_doppler_pitch`] for the Doppler multiplier.
-    #[must_use]
-    pub fn source_pitch(&self, owner: NodeId) -> Option<f32> {
-        let voice = self.sources.get(&owner)?.voice?;
-        self.mixer.speed(voice)
-    }
-
-    /// Authored/user base pitch of one active source (default `1.0`), excluding
-    /// Doppler; this is the value saved by checkpoints.
-    #[must_use]
-    pub fn source_base_pitch(&self, owner: NodeId) -> Option<f32> {
-        self.sources.get(&owner).map(|entry| entry.base_pitch)
-    }
-
-    /// Last Doppler multiplier of one active source (`1.0` before any
-    /// elapsed-time sync, while stationary, or for non-spatial/listenerless
-    /// sources). Includes the `doppler_level` and `spatial_blend` scaling
-    /// (`1 + level * spatial_weight * (raw - 1)`).
-    #[must_use]
-    pub fn source_doppler_pitch(&self, owner: NodeId) -> Option<f32> {
-        self.sources.get(&owner).map(|entry| entry.doppler_pitch)
-    }
-
-    /// Derived world-space velocity of one active source in m/s, as computed by
-    /// the most recent synchronization; zero for the first/spawn/invalid-dt sync.
-    #[must_use]
-    pub fn source_velocity(&self, owner: NodeId) -> Option<[f32; 3]> {
-        self.sources.get(&owner).map(|entry| entry.velocity)
-    }
-
-    /// Derived world-space velocity of the active listener in m/s from the most
-    /// recent synchronization, or `None` when there is no listener. Zero for the
-    /// first sync, invalid elapsed time, or a listener that just appeared.
-    #[must_use]
-    pub fn listener_velocity(&self) -> Option<[f32; 3]> {
-        self.listener.map(|_| self.listener_velocity)
-    }
-
-    /// Authored master volume of the active listener in `[0, 1]`, or `None`
-    /// when there is no active listener. With no listener the runtime uses the
-    /// legacy bypass value `1.0`.
-    #[must_use]
-    pub fn listener_volume(&self) -> Option<f32> {
-        self.listener.map(|listener| listener.volume)
-    }
-
-    /// Sets the active listener's master output volume in `[0, 1]` immediately.
-    /// `1.0` is the exact legacy bypass. Returns `Ok(false)` when no active
-    /// listener exists. The setting lasts until the next `synchronize` re-derives
-    /// the listener from its authored scene descriptor.
-    /// # Errors
-    /// Rejects nonfinite or out-of-range volume.
-    pub fn set_listener_volume(&mut self, volume: f32) -> Result<bool, GameplayError> {
-        if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
-            return Err("audio listener volume must be within 0..=1".into());
-        }
-        let Some(listener) = self.listener.as_mut() else {
-            return Ok(false);
-        };
-        listener.volume = volume;
-        Ok(true)
-    }
-
-    /// Whether the active listener is paused, or `None` when there is no
-    /// active listener. Pausing freezes the entire mixer (cursors, ramps,
-    /// filters and reverb tails) while rendering silence; resuming continues
-    /// the saved timeline bit-exactly.
-    #[must_use]
-    pub fn listener_paused(&self) -> Option<bool> {
-        self.listener.map(|listener| listener.pause)
-    }
-
-    /// Sets the active listener pause flag immediately. Returns `Ok(false)`
-    /// when no active listener exists. Paused renders emit stereo silence and
-    /// do not advance the mixer; unpausing resumes from the same state.
-    pub fn set_listener_paused(&mut self, paused: bool) -> Result<bool, GameplayError> {
-        let Some(listener) = self.listener.as_mut() else {
-            return Ok(false);
-        };
-        listener.pause = paused;
-        Ok(true)
-    }
-
-    /// Alias for [`Self::listener_paused`] matching the authored `pause` field.
-    #[must_use]
-    pub fn listener_pause(&self) -> Option<bool> {
-        self.listener_paused()
-    }
-
-    /// Alias for [`Self::set_listener_paused`].
-    /// # Errors
-    /// Same as [`Self::set_listener_paused`].
-    pub fn set_listener_pause(&mut self, pause: bool) -> Result<bool, GameplayError> {
-        self.set_listener_paused(pause)
-    }
-
-    /// Sets the per-source post-mix reverb send in `[0, 1]` for one active source
-    /// without restarting it. Dry bus output is unaffected; `1.0` is the legacy
-    /// full send and `0.0` removes the source from the wet input (existing shared
-    /// reverb tail is unaffected). Returns `Ok(false)` when the owner is absent.
-    /// # Errors
-    /// Rejects nonfinite/out-of-range sends or mixer failures.
-    pub fn set_source_reverb_send(
-        &mut self,
-        owner: NodeId,
-        send: f32,
-    ) -> Result<bool, GameplayError> {
-        if !send.is_finite() || !(0.0..=1.0).contains(&send) {
-            return Err("audio reverb send must be 0..1".into());
-        }
-        let Some(entry) = self.sources.get_mut(&owner) else {
-            return Ok(false);
-        };
-        if let Some(voice) = entry.voice {
-            self.mixer
-                .set_reverb_send(voice, send)
-                .map_err(|error| error.to_string())?;
-        }
-        entry.descriptor.reverb_send = send;
-        Ok(true)
-    }
-
-    /// Per-source post-mix reverb send, or `None` when the owner is absent.
-    #[must_use]
-    pub fn source_reverb_send(&self, owner: NodeId) -> Option<f32> {
-        self.sources
-            .get(&owner)
-            .map(|entry| entry.descriptor.reverb_send)
-    }
-
-    /// Applied authored source filter chain of one active source: distortion →
-    /// low-pass → high-pass → chorus → echo → per-voice reverb filter, with the
-    /// default empty chain reported when no filter component is authored. `None`
-    /// when the owner or its mixer voice is absent.
-    #[must_use]
-    pub fn source_filters(&self, owner: NodeId) -> Option<voxy_audio::AudioFilterSettings> {
-        let voice = self.sources.get(&owner)?.voice?;
-        self.mixer.voice_filters(voice)
-    }
-
-    /// Applied per-voice reverb filter of one active source, or `None` when the
-    /// owner/voice is absent or has no `AudioReverbFilter` component. The
-    /// descriptor is re-derived from the scene on every sync; parameter-only
-    /// changes retune the restored voice and a `room`/pre-delay change rebuilds
-    /// only the reverb delay lines.
-    #[must_use]
-    pub fn source_reverb_filter(
-        &self,
-        owner: NodeId,
-    ) -> Option<voxy_audio::AudioReverbFilterSettings> {
-        let voice = self.sources.get(&owner)?.voice?;
-        self.mixer.voice_reverb_filter(voice)
-    }
-
-    /// Derived signed Woodworth ITD seconds for one active source, or `None`
-    /// when the owner/voice is absent. Positive means the source is to the
-    /// listener's right (right ear leads, left ear delayed); center/front/back,
-    /// non-spatial and listenerless sources report `0.0`. A partial
-    /// `spatial_blend` scales the combined elevation + Woodworth ITD by its
-    /// effective weight (`source_itd` reports the applied value).
-    #[must_use]
-    pub fn source_itd(&self, owner: NodeId) -> Option<f32> {
-        let entry = self.sources.get(&owner)?;
-        let voice = entry.voice?;
-        self.mixer.voice_itd(voice)
-    }
-
-    /// Derived head-shadow strength in `[0, 1]` for one active source, or `None`
-    /// when the owner/voice is absent. `0` for center/front/back, non-spatial
-    /// and listenerless sources; `1` at ±90°. A partial `spatial_blend` scales
-    /// the applied strength by its effective weight.
-    #[must_use]
-    pub fn source_head_shadow(&self, owner: NodeId) -> Option<f32> {
-        let entry = self.sources.get(&owner)?;
-        let voice = entry.voice?;
-        self.mixer.head_shadow(voice)
-    }
-
-    /// Seeks one active source to a wall-clock time in seconds.
-    ///
-    /// Seeks use absolute clip time (never relative to an `AudioRange` start).
-    /// For a ranged source, targets before the range clamp to the range start
-    /// and targets at/after the range end clamp to the last frame of the range;
-    /// the returned time and [`Self::source_time`] stay absolute clip seconds.
-    /// # Errors
-    /// Rejects invalid times or mixer failures.
-    pub fn seek_source(&mut self, owner: NodeId, seconds: f64) -> Result<bool, GameplayError> {
-        let Some(entry) = self.sources.get_mut(&owner) else {
-            return Ok(false);
-        };
-        let Some(voice) = entry.voice else {
-            return Ok(false);
-        };
-        self.mixer
-            .seek_seconds(voice, seconds)
-            .map_err(|error| error.to_string())?;
-        Ok(true)
-    }
-
-    /// Returns the current cursor time of one active source.
-    #[must_use]
-    pub fn source_time(&self, owner: NodeId) -> Option<f32> {
-        let voice = self.sources.get(&owner)?.voice?;
-        self.mixer.voice_time(voice)
-    }
-
-    /// Whether one active source is paused.
-    #[must_use]
-    pub fn source_paused(&self, owner: NodeId) -> Option<bool> {
-        self.sources.get(&owner).map(|entry| entry.paused_override)
-    }
-
-    /// Authored gain of one active source (local gain overrides included).
-    #[must_use]
-    pub fn source_gain(&self, owner: NodeId) -> Option<f32> {
-        self.sources.get(&owner).map(|entry| entry.descriptor.gain)
-    }
-
-    /// Routes one active source to another mixer bus.
-    /// # Errors
-    /// Rejects invalid buses or mixer failures.
-    pub fn set_source_bus(&mut self, owner: NodeId, bus: usize) -> Result<bool, GameplayError> {
-        if bus >= self.buses {
-            return Err("invalid audio bus".into());
-        }
-        let Some(entry) = self.sources.get_mut(&owner) else {
-            return Ok(false);
-        };
-        if let Some(voice) = entry.voice {
-            self.mixer
-                .set_voice_bus(voice, bus)
-                .map_err(|error| error.to_string())?;
-        }
-        entry.descriptor.bus = u16::try_from(bus).unwrap_or(u16::MAX);
-        Ok(true)
-    }
-
-    /// Current bus of one active source.
-    #[must_use]
-    pub fn source_bus(&self, owner: NodeId) -> Option<usize> {
-        let voice = self.sources.get(&owner)?.voice?;
-        self.mixer.voice_bus(voice)
-    }
-
-    /// Ramps one active source gain over output frames.
-    /// # Errors
-    /// Rejects invalid gains or mixer failures.
-    pub fn ramp_source_gain(
-        &mut self,
-        owner: NodeId,
-        gain: f32,
-        frames: u32,
-    ) -> Result<bool, GameplayError> {
-        if !gain.is_finite() || !(0.0..=1.0).contains(&gain) {
-            return Err("invalid audio source gain".into());
-        }
-        let Some(entry) = self.sources.get_mut(&owner) else {
-            return Ok(false);
-        };
-        let target = if entry.descriptor.mute {
-            0.0
-        } else {
-            gain * entry.mixer_gain
-        };
-        if let Some(voice) = entry.voice {
-            self.mixer
-                .ramp_voice_gain(voice, target, frames)
-                .map_err(|error| error.to_string())?;
-        }
-        entry.descriptor.gain = gain;
-        entry.voice_gain_target = target;
-        Ok(true)
-    }
-
-    /// Ramps one active source gain over wall-clock seconds.
-    /// # Errors
-    /// Rejects invalid gains/times or mixer failures.
-    pub fn fade_source_gain(
-        &mut self,
-        owner: NodeId,
-        gain: f32,
-        seconds: f32,
-    ) -> Result<bool, GameplayError> {
-        if !seconds.is_finite() || seconds < 0.0 {
-            return Err("invalid audio fade duration".into());
-        }
-        let frames = (seconds * self.rate as f32).round().max(0.0) as u32;
-        self.ramp_source_gain(owner, gain, frames)
-    }
-
-    /// Enables or disables spatial routing for one active source, reapplying
-    /// stereo gains, the latest snapshot's cone and occlusion gains, and the
-    /// combined air-absorption/occlusion-muffle low-pass, signed Woodworth ITD,
-    /// head-shadow strength and front/back+elevation pinna cue for the current
-    /// geometry. A locally enabled source uses its stored snapshot forward,
-    /// cone, and occlusion until the next `synchronize` re-derives them; a
-    /// restored checkpoint has no stored forward/cone until that sync, so cone
-    /// gain is `1.0` in the meantime.
-    /// # Errors
-    /// Rejects mixer failures for valid voices.
-    pub fn set_source_spatial(
-        &mut self,
-        owner: NodeId,
-        spatial: bool,
-    ) -> Result<bool, GameplayError> {
-        let Some(entry) = self.sources.get_mut(&owner) else {
-            return Ok(false);
-        };
-        entry.descriptor.spatial = spatial;
-        let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna) =
-            spatial_route(SpatialRouteInput {
-                listener: self.listener,
-                position: self.positions.get(&owner).copied(),
-                forward: entry.forward,
-                cone: entry.cone,
-                spatial,
-                spatial_blend: entry.descriptor.spatial_blend,
-                pan_stereo: entry.descriptor.pan_stereo,
-                near: entry.descriptor.near,
-                far: entry.descriptor.far,
-                rolloff_mode: entry.descriptor.rolloff_mode,
-                occlusion_gain: entry.occlusion_gain,
-                rate: self.rate,
-            })?;
-        entry.cone_gain = cone_gain;
-        entry.pinna = pinna;
-        entry.pinna_extended = pinna.is_some();
-        if let Some(voice) = entry.voice {
-            self.mixer
-                .ramp_channel_gains(voice, channel_gains, 0)
-                .map_err(|error| error.to_string())?;
-            if self.mixer.voice_lowpass(voice) != lowpass {
-                self.mixer.set_voice_lowpass(voice, lowpass)?;
-            }
-            if self.mixer.voice_itd(voice) != Some(itd) {
-                self.mixer.set_voice_itd(voice, itd)?;
-            }
-            if self.mixer.head_shadow(voice) != Some(head_shadow) {
-                self.mixer.set_voice_head_shadow(voice, head_shadow)?;
-            }
-            let pinna_cutoff = pinna.map(|cue| cue.cutoff_hz);
-            if self.mixer.pinna(voice) != pinna_cutoff {
-                self.mixer.set_voice_pinna(voice, pinna_cutoff)?;
-            }
-            let pinna_notch = pinna.map_or(0.0, |cue| cue.notch_depth);
-            if self.mixer.pinna_notch(voice).unwrap_or(0.0) != pinna_notch {
-                self.mixer.set_voice_pinna_notch(voice, pinna_notch)?;
-            }
-        }
-        Ok(true)
-    }
-
-    /// Changes spatial near/far range for one active source and re-applies gains,
-    /// the latest snapshot's cone and occlusion gains, the combined
-    /// air-absorption and occlusion-muffle low-pass, the derived signed
-    /// Woodworth ITD, the head-shadow strength and the pinna cue.
-    /// # Errors
-    /// Rejects invalid ranges or mixer failures.
-    pub fn set_source_range(
-        &mut self,
-        owner: NodeId,
-        near: f32,
-        far: f32,
-    ) -> Result<bool, GameplayError> {
-        if !near.is_finite() || !far.is_finite() || near < 0.0 || far <= near {
-            return Err("invalid audio source range".into());
-        }
-        let Some(entry) = self.sources.get_mut(&owner) else {
-            return Ok(false);
-        };
-        entry.descriptor.near = near;
-        entry.descriptor.far = far;
-        let (channel_gains, lowpass, cone_gain, itd, head_shadow, pinna) =
-            spatial_route(SpatialRouteInput {
-                listener: self.listener,
-                position: self.positions.get(&owner).copied(),
-                forward: entry.forward,
-                cone: entry.cone,
-                spatial: entry.descriptor.spatial,
-                spatial_blend: entry.descriptor.spatial_blend,
-                pan_stereo: entry.descriptor.pan_stereo,
-                near,
-                far,
-                rolloff_mode: entry.descriptor.rolloff_mode,
-                occlusion_gain: entry.occlusion_gain,
-                rate: self.rate,
-            })?;
-        entry.cone_gain = cone_gain;
-        entry.pinna = pinna;
-        entry.pinna_extended = pinna.is_some();
-        if let Some(voice) = entry.voice {
-            self.mixer
-                .ramp_channel_gains(voice, channel_gains, 0)
-                .map_err(|error| error.to_string())?;
-            if self.mixer.voice_lowpass(voice) != lowpass {
-                self.mixer.set_voice_lowpass(voice, lowpass)?;
-            }
-            if self.mixer.voice_itd(voice) != Some(itd) {
-                self.mixer.set_voice_itd(voice, itd)?;
-            }
-            if self.mixer.head_shadow(voice) != Some(head_shadow) {
-                self.mixer.set_voice_head_shadow(voice, head_shadow)?;
-            }
-            let pinna_cutoff = pinna.map(|cue| cue.cutoff_hz);
-            if self.mixer.pinna(voice) != pinna_cutoff {
-                self.mixer.set_voice_pinna(voice, pinna_cutoff)?;
-            }
-            let pinna_notch = pinna.map_or(0.0, |cue| cue.notch_depth);
-            if self.mixer.pinna_notch(voice).unwrap_or(0.0) != pinna_notch {
-                self.mixer.set_voice_pinna_notch(voice, pinna_notch)?;
-            }
-        }
-        Ok(true)
-    }
-
-    /// Changes one active source gain without restarting its voice.
-    /// # Errors
-    /// Rejects gains outside `0..=1` or mixer failures.
-    pub fn set_source_gain(&mut self, owner: NodeId, gain: f32) -> Result<bool, GameplayError> {
-        if !gain.is_finite() || !(0.0..=1.0).contains(&gain) {
-            return Err("invalid audio source gain".into());
-        }
-        let Some(entry) = self.sources.get_mut(&owner) else {
-            return Ok(false);
-        };
-        let target = if entry.descriptor.mute {
-            0.0
-        } else {
-            gain * entry.mixer_gain
-        };
-        if let Some(voice) = entry.voice {
-            self.mixer.ramp_voice_gain(voice, target, 0)?;
-        }
-        entry.descriptor.gain = gain;
-        entry.voice_gain_target = target;
-        Ok(true)
-    }
-
-    /// Pauses or resumes one source without dropping its cursor.
-    /// # Errors
-    /// Rejects mixer failures.
-    pub fn set_source_paused(
-        &mut self,
-        owner: NodeId,
-        paused: bool,
-    ) -> Result<bool, GameplayError> {
-        let Some(entry) = self.sources.get_mut(&owner) else {
-            return Ok(false);
-        };
-        if let Some(voice) = entry.voice {
-            self.mixer.pause(voice, paused)?;
-        }
-        entry.paused_override = paused;
-        Ok(true)
-    }
-
-    /// Stops and drops the voice for one source; the source stays silent until
-    /// its publication identity changes.
-    /// # Errors
-    /// Rejects mixer failures for valid voices.
-    pub fn stop_source(&mut self, owner: NodeId) -> Result<bool, GameplayError> {
-        let voice = {
-            let Some(entry) = self.sources.get_mut(&owner) else {
-                return Ok(false);
-            };
-            entry.paused_override = false;
-            // An explicit stop is not a capacity deferral: stay silent until
-            // the playback identity changes instead of retrying on resync.
-            entry.deferred = false;
-            entry.voice.take()
-        };
-        self.stop_voice(voice)?;
-        Ok(true)
-    }
-
-    pub fn render(&mut self, output: &mut [[f32; 2]]) {
-        let Some(listener) = self.listener else {
-            self.mixer.render(output);
-            return;
-        };
-        if listener.pause {
-            // Pausing does not consume mixer state: cursors, gain ramps,
-            // filters, ITD history and reverb tails all resume unchanged.
-            output.fill([0.0; 2]);
-            return;
-        }
-        self.mixer.render(output);
-        if listener.volume != 1.0 {
-            for frame in output {
-                frame[0] *= listener.volume;
-                frame[1] *= listener.volume;
-            }
-        }
-    }
     /// # Errors
     /// Rejects invalid bus/gain.
     pub fn set_bus_gain(&mut self, bus: usize, gain: f32) -> Result<(), AudioError> {

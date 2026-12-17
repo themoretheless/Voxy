@@ -391,19 +391,20 @@ impl AudioPlay {
         let snapshot = extract_scene_audio(scene, 128)?;
         let mut observations = std::collections::BTreeMap::new();
         for source in &snapshot.sources {
-            let asset = &source.descriptor.asset;
-            let publication = self
-                .catalog
-                .snapshot(&AssetId(asset.clone()))
-                .ok_or("missing packaged audio publication")?;
-            for (id, input) in publication.inputs().observations() {
-                if observations
-                    .get(id)
-                    .is_some_and(|previous| previous != input)
-                {
-                    return Err("inconsistent audio input revisions".into());
+            for asset in &source.playback_assets {
+                let publication = self
+                    .catalog
+                    .snapshot(&AssetId(asset.clone()))
+                    .ok_or("missing packaged audio publication")?;
+                for (id, input) in publication.inputs().observations() {
+                    if observations
+                        .get(id)
+                        .is_some_and(|previous| previous != input)
+                    {
+                        return Err("inconsistent audio input revisions".into());
+                    }
+                    observations.insert(id.clone(), input.clone());
                 }
-                observations.insert(id.clone(), input.clone());
             }
         }
         Ok(observations)

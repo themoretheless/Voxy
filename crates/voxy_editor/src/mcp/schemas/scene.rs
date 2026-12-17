@@ -312,6 +312,11 @@ fn effects() -> Vec<SchemaEntry> {
                         emit_max_depth: 1,
                         emit_inherit_velocity: 0.0,
                     },
+                    voxy_gameplay::ParticleModule3D::ExternalForces { multiplier: 1.0 },
+                    voxy_gameplay::ParticleModule3D::LifetimeByEmitterSpeed {
+                        speed_range: [0.0, 10.0],
+                        lifetime_multiplier: [1.0, 2.0],
+                    },
                 ],
                 sub_emitters: vec![voxy_gameplay::ParticleSubEmitter3D {
                     target: "embers".into(),
@@ -322,6 +327,17 @@ fn effects() -> Vec<SchemaEntry> {
                     inherit_velocity: 0.,
                 }],
                 trail: None,
+            },
+        ),
+        entry(
+            "game.particle-external-force.v1",
+            "effects",
+            "World-space constant force volume for ParticleModule3D::ExternalForces: ParticleFieldShape3D volume at node world translation + world-axis offset (rotation/scale ignored), force acceleration ±10000, enabled.",
+            &voxy_gameplay::ParticleExternalForceElement {
+                shape: voxy_gameplay::ParticleFieldShape3D::Sphere { radius: 2.0 },
+                offset: [0.0, 0.0, 0.0],
+                force: [0.0, 4.0, 0.0],
+                enabled: true,
             },
         ),
         entry(

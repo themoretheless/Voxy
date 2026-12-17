@@ -219,14 +219,13 @@ pub fn synchronize_audio_assets(
     catalog: &AssetCatalog<ImportedAsset<Clip>>,
 ) -> Result<(), GameplayError> {
     let mut publications = HashMap::new();
-    for source in &snapshot.sources {
-        let id = &source.descriptor.asset;
-        if !publications.contains_key(id) {
-            let publication = catalog
-                .snapshot_with_revision(&AssetId(id.clone()))
-                .ok_or_else(|| format!("audio asset {id} has no publication"))?;
-            publications.insert(id.clone(), publication);
-        }
+    // `import_recipes` covers every playback variant (random-container assets
+    // or the legacy authored asset), so every resolved key has a publication.
+    for (id, _) in snapshot.import_recipes()? {
+        let publication = catalog
+            .snapshot_with_revision(&id)
+            .ok_or_else(|| format!("audio asset {} has no publication", id.0))?;
+        publications.insert(id.0, publication);
     }
     runtime.synchronize_published(
         snapshot,
@@ -257,14 +256,13 @@ pub fn synchronize_audio_assets_at(
     elapsed_seconds: f64,
 ) -> Result<(), GameplayError> {
     let mut publications = HashMap::new();
-    for source in &snapshot.sources {
-        let id = &source.descriptor.asset;
-        if !publications.contains_key(id) {
-            let publication = catalog
-                .snapshot_with_revision(&AssetId(id.clone()))
-                .ok_or_else(|| format!("audio asset {id} has no publication"))?;
-            publications.insert(id.clone(), publication);
-        }
+    // `import_recipes` covers every playback variant (random-container assets
+    // or the legacy authored asset), so every resolved key has a publication.
+    for (id, _) in snapshot.import_recipes()? {
+        let publication = catalog
+            .snapshot_with_revision(&id)
+            .ok_or_else(|| format!("audio asset {} has no publication", id.0))?;
+        publications.insert(id.0, publication);
     }
     runtime.synchronize_published_at(
         snapshot,
@@ -602,5 +600,67 @@ mod tests {
             })
             .is_err()
         );
+    }
+
+    #[test]
+    fn synchronize_audio_assets_captures_every_random_container_variant() {
+        let settings = AudioImportSettings {
+            target_rate: 48000,
+            max_input_bytes: 1024,
+            max_frames: 10,
+            max_filter_evaluations: 650,
+        };
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "authored".into(),
+                    import_settings: None,
+                    bus: 0,
+                    gain: 1.0,
+                    looping: true,
+                    spatial: false,
+                    near: 1.0,
+                    far: 5.0,
+                    reverb_send: 1.0,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::audio_scene::AudioRandomContainerElement {
+                    assets: vec!["clip-a".into(), "clip-b".into()],
+                    playback_mode: crate::audio_scene::AudioRandomPlaybackMode::Sequential,
+                    avoid_repeating: false,
+                    start_index: 0,
+                    seed: 0,
+                },
+            )
+            .unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        let mut catalog: AssetCatalog<ImportedAsset<Clip>> = AssetCatalog::new(2, 2).unwrap();
+        for (id, sample) in [("clip-a", 8_192_i16), ("clip-b", 16_384_i16)] {
+            let ticket = catalog.request(AssetId(id.into())).unwrap();
+            catalog
+                .complete(
+                    &ticket,
+                    import_wav_asset(AssetId("tone.wav".into()), settings, |_, _| Ok(wav(sample)))
+                        .map_err(|e| e.to_string()),
+                )
+                .unwrap();
+        }
+        let mut runtime = SceneAudioRuntime::new(48000, 1, 1).unwrap();
+        synchronize_audio_assets(&mut runtime, &snapshot, &catalog).unwrap();
+        assert_eq!(runtime.source_current_asset(owner), Some("clip-a"));
+        let mut out = [[0.0; 2]; 1];
+        runtime.render(&mut out);
+        assert!((out[0][0] - 0.25).abs() < 1e-6);
+        assert_eq!(runtime.source_current_asset(owner), Some("clip-b"));
+        runtime.render(&mut out);
+        assert!((out[0][0] - 0.5).abs() < 1e-6);
     }
 }

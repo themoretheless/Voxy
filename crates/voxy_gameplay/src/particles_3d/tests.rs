@@ -1550,7 +1550,9 @@ fn sub_emitter_missing_target_duplicate_names_and_limits_are_rejected() {
 }
 
 mod curves;
+mod external_forces;
 mod legacy_golden;
+mod lifetime_by_emitter_speed;
 mod modules;
 mod texture_sheet;
 mod trail;

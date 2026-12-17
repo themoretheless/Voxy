@@ -134,6 +134,13 @@
 //! level 1 / weight 1 keeps the historical range check exactly). Changing
 //! `spatial_blend` or `doppler_level` on a wire without the matching saved
 //! voice state is therefore rejected as inconsistent.
+//! Random-container sources add an optional per-source `container` wire with
+//! the authored variant list, playback mode, avoid-repeating flag, start
+//! index, seed, selected variant index and deterministic RNG state. It is
+//! omitted when absent, so legacy checkpoint JSON stays byte-identical;
+//! restore resolves every variant clip and validates the saved container
+//! descriptor and selected index before a runtime is returned.
+use super::variants::ContainerWire;
 use super::*;
 use serde::{Deserialize, Serialize};
 use voxy_audio::{
@@ -219,6 +226,11 @@ struct Source {
     /// priority admission. Only serialized when true (stealing scenarios).
     #[serde(default, skip_serializing_if = "is_false")]
     deferred: bool,
+    /// Optional AudioRandomContainer state: authored container definition,
+    /// selected variant index and deterministic RNG state. Absent for legacy
+    /// single-asset sources so their checkpoint JSON stays byte-identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    container: Option<ContainerWire>,
 }
 #[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
 fn is_false(value: &bool) -> bool {
@@ -893,6 +905,7 @@ impl SceneAudioRuntime {
                 }),
                 admission_order: persist_admission.then_some(source.admission_order),
                 deferred: source.deferred,
+                container: source.variants.as_ref().map(VariantState::to_wire),
             });
         }
         if saw_source_baseline && saw_missing_source_baseline {
@@ -944,7 +957,7 @@ impl SceneAudioCheckpoint {
         &self,
         scene: &SceneGraph,
         resolve: impl Fn(&ObjectId) -> Option<NodeId>,
-        resolve_clip: impl FnMut(&str) -> Option<Clip>,
+        mut resolve_clip: impl FnMut(&str) -> Option<Clip>,
         limits: SceneAudioCheckpointLimits,
     ) -> Result<SceneAudioRuntime, GameplayError> {
         self.to_json(limits.max_bytes)?;
@@ -967,7 +980,9 @@ impl SceneAudioCheckpoint {
             return Err("invalid audio mixer snapshot selection".into());
         }
         let wire: MixerCheckpoint = self.mixer.clone().into();
-        let mut mixer = wire.prepare(resolve_clip, limits.max_sources, limits.max_buses)?;
+        // Borrow (not move) the clip resolver so restored random-container
+        // sources can also resolve every variant clip below.
+        let mut mixer = wire.prepare(&mut resolve_clip, limits.max_sources, limits.max_buses)?;
         let listener_baseline = match &self.listener_motion {
             Some(motion) => {
                 if !valid_motion_position(motion.position)
@@ -1054,6 +1069,22 @@ impl SceneAudioCheckpoint {
             if sources.contains_key(&owner) {
                 return Err("aliased scene audio owner".into());
             }
+            // Restored random-container state resolves every variant clip (the
+            // mixer wire only restores the clip of the current voice).
+            let restored_container = match &saved.container {
+                Some(container) => {
+                    let mut clips = Vec::with_capacity(container.assets.len());
+                    for asset in &container.assets {
+                        let clip = resolve_clip(asset)
+                            .ok_or("missing audio random container checkpoint clip")?;
+                        clips.push(clip);
+                    }
+                    Some(variants::VariantState::from_wire(
+                        container, clips, wire.rate,
+                    )?)
+                }
+                None => None,
+            };
             let raw_voice = saved.voice.and_then(|serial| {
                 self.mixer
                     .voices
@@ -1256,6 +1287,7 @@ impl SceneAudioCheckpoint {
                     mixer_gain,
                     output_bus: u16::try_from(mixer_bus).unwrap_or(u16::MAX),
                     voice_gain_target,
+                    variants: restored_container,
                 },
             );
         }

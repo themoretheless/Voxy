@@ -8,12 +8,13 @@ use serde_json::{Value, json};
 use voxy_gameplay::{
     AngularMotion, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter, AudioEchoFilter,
     AudioHighPassFilter, AudioListener, AudioLocalizedClip, AudioLowPassFilter,
-    AudioMixerGroupElement, AudioMixerSnapshotElement, AudioMixerSnapshotSelector, AudioRange,
-    AudioReverb, AudioReverbFilter, AudioSource, BoxCollider, BoxTrigger, CharacterBody,
-    CollisionLayers, FollowCamera, KinematicBody, LiquidBody, LiquidMassDistribution,
-    LiquidMassPart, LiquidSource, NavAgentElement, NavAreaElement, NavMeshLinkElement,
-    NavObstacleElement, NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute,
-    PhysicsJoint, PhysicsJointKind, RigidPointForce, RigidPointLoads, UiElement,
+    AudioMixerGroupElement, AudioMixerSnapshotElement, AudioMixerSnapshotSelector,
+    AudioRandomContainerElement, AudioRandomPlaybackMode, AudioRange, AudioReverb,
+    AudioReverbFilter, AudioSource, BoxCollider, BoxTrigger, CharacterBody, CollisionLayers,
+    FollowCamera, KinematicBody, LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource,
+    NavAgentElement, NavAreaElement, NavMeshLinkElement, NavObstacleElement, NavPolygonElement,
+    NpcDestination, NpcNavMeshDestination, NpcRoute, PhysicsJoint, PhysicsJointKind,
+    RigidPointForce, RigidPointLoads, UiElement,
 };
 use voxy_scene::ObjectId;
 
@@ -458,6 +459,18 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
             },
         ),
         entry(
+            "game.audio-random-container.v1",
+            "audio",
+            "AudioRandomContainer playlist on a same-owner AudioSource: 1..=32 unique nonempty <=1024-byte clip variant asset keys; playback_mode random (default) or sequential, avoid_repeating (default false), start_index (default 0, addresses assets), seed (default 0). Variants replace AudioSource.asset at playback selection; selection happens only at playback start and loop wrap, with wraps following AudioSource.looping.",
+            &AudioRandomContainerElement {
+                assets: vec!["sound-a".into(), "sound-b".into()],
+                playback_mode: AudioRandomPlaybackMode::Sequential,
+                avoid_repeating: true,
+                start_index: 0,
+                seed: 0,
+            },
+        ),
+        entry(
             "game.audio-localized-clip.v1",
             "audio",
             "Localizes snapshot AudioSourceSnapshot.descriptor.asset on a same-owner AudioSource via the active asset table (selected locale -> fallback -> default); missing key/translation keeps the authored asset and the authored scene stays untouched.",
@@ -538,7 +551,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 106);
+        assert_eq!(schemas.len(), 108);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),

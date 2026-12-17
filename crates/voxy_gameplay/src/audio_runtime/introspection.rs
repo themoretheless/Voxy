@@ -284,4 +284,28 @@ impl SceneAudioRuntime {
     pub fn reverb(&self) -> Option<ReverbSettings> {
         self.mixer.reverb()
     }
+
+    /// Playback asset currently selected for one source, or `None` for an
+    /// unknown owner.
+    ///
+    /// Legacy sources report their authored (or localized snapshot)
+    /// `descriptor.asset`. A `game.audio-random-container.v1` source reports
+    /// the variant selected for the current voice: the first choice after a
+    /// sync and the next sequential/random choice after each loop wrap (a new
+    /// playback start also selects a new variant). Selection state is exposed
+    /// for diagnostics and does not restart or reselect anything.
+    #[must_use]
+    pub fn source_current_asset(&self, owner: NodeId) -> Option<&str> {
+        let entry = self.sources.get(&owner)?;
+        match &entry.variants {
+            Some(state) => state.assets.get(state.selected).map(String::as_str),
+            None => Some(entry.descriptor.asset.as_str()),
+        }
+    }
+
+    /// Alias for [`Self::source_current_asset`].
+    #[must_use]
+    pub fn source_asset(&self, owner: NodeId) -> Option<&str> {
+        self.source_current_asset(owner)
+    }
 }

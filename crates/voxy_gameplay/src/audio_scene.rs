@@ -56,6 +56,18 @@
 //! route by `b`. Snapshot pinna/occlusion geometry is derived only for an
 //! effective weight above zero, so `spatial_blend: Some(0.0)` extracts like a
 //! non-spatial source.
+//!
+//! `game.audio-random-container.v1` (`AudioRandomContainerElement`) on the same
+//! owner as an `AudioSource` supplies `1..=32` unique clip-variant asset keys
+//! (`playback_mode` random default / sequential, `avoid_repeating`,
+//! `start_index`, seeded). The authored `AudioSource.asset` stays required and
+//! validated; extraction snapshots the ordered `playback_assets` list (and the
+//! validated `random_container`) so `import_recipes` plans every variant and
+//! hosts decode all of them. Runtime selection — per-source seeded RNG or
+//! sequential order, avoid-repeating, and exact loop-wrap handoff — is owned by
+//! `SceneAudioRuntime` and happens only at a new playback start or loop wrap.
+//! `AudioLocalizedClip` still localizes only `descriptor.asset`; container
+//! variant keys are used verbatim and are not localized.
 use crate::localization::{AudioLocalizedClip, validate_localization_metadata};
 use crate::support::{MAX_COLLIDERS, MAX_QUERIES};
 use crate::{
@@ -79,6 +91,7 @@ mod external_cache;
 mod filters;
 mod mixer;
 mod pinna;
+mod random_container;
 mod range;
 pub use components::{
     AudioBus, AudioCone, AudioListener, AudioReverb, AudioRolloffMode, AudioSource,
@@ -99,6 +112,10 @@ pub use mixer::{
 };
 pub(crate) use mixer::{valid_mixer_name, validate_snapshot_mixer};
 pub use pinna::{PinnaCue, source_pinna_cue, source_pinna_cutoff_hz};
+pub use random_container::{
+    AUDIO_RANDOM_CONTAINER_MAX_ASSET_BYTES, AUDIO_RANDOM_CONTAINER_MAX_ASSETS,
+    AudioRandomContainerElement, AudioRandomPlaybackMode, valid_container_asset_key,
+};
 pub use range::AudioRange;
 
 /// Gain multiplier applied for each blocking collider surface along the segment.
@@ -392,6 +409,16 @@ pub struct AudioSourceSnapshot {
     /// (all `None`) is the exact legacy bypass for sources without filter
     /// components.
     pub filters: AudioFilterSettings,
+    /// Ordered playback asset keys. Legacy sources without a container carry
+    /// exactly `[descriptor.asset]`; a same-owner
+    /// `game.audio-random-container.v1` carries its authored variant list
+    /// (all of which hosts must decode). Selection replaces the descriptor
+    /// asset at playback time, so `descriptor.asset` is not necessarily part
+    /// of this list for a container source.
+    pub playback_assets: Vec<String>,
+    /// Validated snapshot of the same-owner `game.audio-random-container.v1`
+    /// descriptor, or `None` for legacy single-asset playback.
+    pub random_container: Option<AudioRandomContainerElement>,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AudioListenerSnapshot {
@@ -444,6 +471,9 @@ impl SceneAudioSnapshot {
     pub const MAX_CLIP_FRAMES: usize = 480_000;
 
     /// Plans imports before decoding, including inactive owners that may resume.
+    /// Every entry of [`AudioSourceSnapshot::playback_assets`] is planned (all
+    /// random-container variants, or the legacy single authored asset), so
+    /// hosts decode every clip selection can reach.
     /// # Errors
     /// Rejects unsupported desktop buses and inconsistent settings for a shared clip.
     pub fn import_recipes(
@@ -456,14 +486,23 @@ impl SceneAudioSnapshot {
             if source.output_bus >= 16 {
                 return Err("play audio bus must be below 16".into());
             }
-            if recipes
-                .insert(
-                    voxy_assets::AssetId(descriptor.asset.clone()),
-                    descriptor.import_settings.clone(),
-                )
-                .is_some_and(|previous| previous != descriptor.import_settings)
-            {
-                return Err("conflicting audio settings for one logical asset".into());
+            // Plan every playback variant (random-container assets or the
+            // legacy authored asset) so hosts decode all of them up front.
+            let playback_assets: &[String] = if source.playback_assets.is_empty() {
+                std::slice::from_ref(&descriptor.asset)
+            } else {
+                &source.playback_assets
+            };
+            for asset in playback_assets {
+                if recipes
+                    .insert(
+                        voxy_assets::AssetId(asset.clone()),
+                        descriptor.import_settings.clone(),
+                    )
+                    .is_some_and(|previous| previous != descriptor.import_settings)
+                {
+                    return Err("conflicting audio settings for one logical asset".into());
+                }
             }
         }
         Ok(recipes)
@@ -787,6 +826,19 @@ fn extract_scene_audio_impl(
             .into());
         }
     }
+    for (owner, descriptor) in scene.components::<AudioRandomContainerElement>() {
+        if !descriptor.valid() {
+            return Err(
+                format!("invalid game.audio-random-container.v1 descriptor on {owner:?}").into(),
+            );
+        }
+        if scene.component::<AudioSource>(owner)?.is_none() {
+            return Err(format!(
+                "game.audio-random-container.v1 requires a same-owner game.audio-source.v1 ({owner:?})"
+            )
+            .into());
+        }
+    }
     filters::validate_filter_descriptors(scene)?;
     validate_listener_descriptors(scene)?;
     let mut listeners = scene.active_components::<AudioListener>();
@@ -867,6 +919,15 @@ fn extract_scene_audio_impl(
             .map(|forward| forward.to_array());
         let cone = scene.component::<AudioCone>(owner)?.copied();
         let range = scene.component::<AudioRange>(owner)?.copied();
+        let random_container = scene
+            .component::<AudioRandomContainerElement>(owner)?
+            .cloned();
+        // Container variants replace the authored (possibly localized) asset at
+        // playback selection; legacy sources expose their single asset here.
+        let playback_assets = match &random_container {
+            Some(container) => container.assets.clone(),
+            None => vec![snapshot_descriptor.asset.clone()],
+        };
         let filters = filters::source_filter_settings(scene, owner)?;
         let position_array = position.to_array();
         let active = scene.active_in_hierarchy(owner)?;
@@ -901,6 +962,8 @@ fn extract_scene_audio_impl(
             output_bus,
             range,
             filters,
+            playback_assets,
+            random_container,
         });
     }
     sources.sort_by_key(|source| source.owner);
@@ -5008,5 +5071,173 @@ mod tests {
             .unwrap()
             .key = "hero".into();
         assert!(extract_scene_audio(&scene, 4).is_ok());
+    }
+
+    fn sequential_container(assets: &[&str], start_index: u16) -> AudioRandomContainerElement {
+        AudioRandomContainerElement {
+            assets: assets.iter().map(|asset| (*asset).into()).collect(),
+            playback_mode: AudioRandomPlaybackMode::Sequential,
+            avoid_repeating: false,
+            start_index,
+            seed: 0,
+        }
+    }
+
+    #[test]
+    fn random_container_extracts_variants_and_plans_every_import_recipe() {
+        let mut scene = SceneGraph::new(4);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut source = audio_source(false);
+        source.asset = "authored".into();
+        source.import_settings = Some("audio.settings".into());
+        scene.insert_component(owner, source).unwrap();
+        let container = AudioRandomContainerElement {
+            assets: vec!["clip-a".into(), "clip-b".into(), "clip-c".into()],
+            playback_mode: AudioRandomPlaybackMode::Sequential,
+            avoid_repeating: true,
+            start_index: 1,
+            seed: 7,
+        };
+        scene.insert_component(owner, container.clone()).unwrap();
+        let legacy = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(legacy, audio_source(false)).unwrap();
+        let snapshot = extract_scene_audio(&scene, 4).unwrap();
+        let container_source = snapshot
+            .sources
+            .iter()
+            .find(|source| source.owner == owner)
+            .unwrap();
+        assert_eq!(container_source.descriptor.asset, "authored");
+        assert_eq!(container_source.playback_assets, container.assets);
+        assert_eq!(container_source.random_container.as_ref(), Some(&container));
+        let legacy_source = snapshot
+            .sources
+            .iter()
+            .find(|source| source.owner == legacy)
+            .unwrap();
+        assert_eq!(legacy_source.playback_assets, vec!["sound".to_owned()]);
+        assert_eq!(legacy_source.random_container, None);
+
+        let recipes = snapshot.import_recipes().unwrap();
+        assert_eq!(
+            recipes.keys().map(|id| id.0.as_str()).collect::<Vec<_>>(),
+            ["clip-a", "clip-b", "clip-c", "sound"]
+        );
+        for key in ["clip-a", "clip-b", "clip-c"] {
+            assert_eq!(
+                recipes[&voxy_assets::AssetId(key.into())].as_deref(),
+                Some("audio.settings")
+            );
+        }
+        assert_eq!(recipes[&voxy_assets::AssetId("sound".into())], None);
+
+        // Removing the container returns the source to legacy single-asset
+        // planning: the authored (not a variant) asset is loaded again.
+        scene
+            .remove_component::<AudioRandomContainerElement>(owner)
+            .unwrap();
+        let legacy_snapshot = extract_scene_audio(&scene, 4).unwrap();
+        let reverted = legacy_snapshot
+            .sources
+            .iter()
+            .find(|source| source.owner == owner)
+            .unwrap();
+        assert_eq!(reverted.playback_assets, vec!["authored".to_owned()]);
+        assert_eq!(reverted.random_container, None);
+        assert_eq!(reverted.descriptor.asset, "authored");
+        assert_eq!(legacy_snapshot.import_recipes().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn random_container_validation_rejects_orphans_malformed_and_conflicting_recipes() {
+        let mut scene = SceneGraph::new(8);
+        let orphan = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(orphan, sequential_container(&["clip-a"], 0))
+            .unwrap();
+        let error = extract_scene_audio(&scene, 4).unwrap_err().to_string();
+        assert!(
+            error.contains(
+                "game.audio-random-container.v1 requires a same-owner game.audio-source.v1"
+            ),
+            "{error}"
+        );
+        scene
+            .remove_component::<AudioRandomContainerElement>(orphan)
+            .unwrap();
+
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, audio_source(false)).unwrap();
+        let valid = sequential_container(&["clip-a", "clip-b"], 1);
+        scene.insert_component(owner, valid.clone()).unwrap();
+        assert!(extract_scene_audio(&scene, 4).is_ok());
+        let too_many: Vec<String> = (0..=AUDIO_RANDOM_CONTAINER_MAX_ASSETS)
+            .map(|index| format!("clip-{index}"))
+            .collect();
+        let mut bad_descriptors = vec![
+            AudioRandomContainerElement::default(),
+            sequential_container(&["clip-a", "clip-a"], 0),
+            AudioRandomContainerElement {
+                assets: too_many,
+                ..Default::default()
+            },
+            sequential_container(&[""], 0),
+            sequential_container(&["bad\nkey"], 0),
+            AudioRandomContainerElement {
+                assets: vec!["x".repeat(AUDIO_RANDOM_CONTAINER_MAX_ASSET_BYTES + 1)],
+                ..Default::default()
+            },
+            sequential_container(&["clip-a", "clip-b"], 2),
+        ];
+        for bad in bad_descriptors.drain(..) {
+            scene.insert_component(owner, bad).unwrap();
+            let error = extract_scene_audio(&scene, 4).unwrap_err().to_string();
+            assert!(
+                error.contains("invalid game.audio-random-container.v1 descriptor"),
+                "{error}"
+            );
+            assert!(
+                crate::validate_game_descriptors(&scene, 4)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("game.audio-random-container.v1")
+            );
+        }
+        // Valid containers on inactive sources still extract (and keep their
+        // variants) while malformed ones are validated regardless of activity.
+        scene.insert_component(owner, valid.clone()).unwrap();
+        scene.set_active(owner, false).unwrap();
+        let paused = extract_scene_audio(&scene, 4).unwrap();
+        let paused_source = paused
+            .sources
+            .iter()
+            .find(|source| source.owner == owner)
+            .unwrap();
+        assert!(!paused_source.active);
+        assert_eq!(paused_source.playback_assets, ["clip-a", "clip-b"]);
+        scene
+            .insert_component(owner, sequential_container(&[], 0))
+            .unwrap();
+        let error = extract_scene_audio(&scene, 4).unwrap_err().to_string();
+        assert!(
+            error.contains("invalid game.audio-random-container.v1 descriptor"),
+            "{error}"
+        );
+        scene.insert_component(owner, valid).unwrap();
+        scene.set_active(owner, true).unwrap();
+
+        // A variant shared with another source that declares different import
+        // settings is a conflicting logical asset recipe, like any legacy asset.
+        let mut other = audio_source(false);
+        other.asset = "clip-a".into();
+        other.import_settings = Some("other.settings".into());
+        let other_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(other_owner, other).unwrap();
+        let snapshot = extract_scene_audio(&scene, 4).unwrap();
+        let error = snapshot.import_recipes().unwrap_err().to_string();
+        assert!(
+            error.contains("conflicting audio settings for one logical asset"),
+            "{error}"
+        );
     }
 }

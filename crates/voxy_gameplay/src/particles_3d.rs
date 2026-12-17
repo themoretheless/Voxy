@@ -7,8 +7,10 @@ use voxy_scene::{NodeId, SceneGraph, Transform};
 
 mod collision_events;
 mod curves;
+mod external_forces;
 mod helpers;
 mod lifecycle;
+mod lifetime_speed;
 mod module_step;
 mod modules;
 mod prewarm;
@@ -26,7 +28,7 @@ use helpers::*;
 pub use lifecycle::ParticleBurst3D;
 use module_step::ParticleBase3D;
 pub use modules::{ParticleModule3D, ParticleModuleSpace3D};
-pub use shapes::ParticleShape3D;
+pub use shapes::{ParticleFieldShape3D, ParticleShape3D};
 use texture_sheet::valid_particle_texture_key;
 pub use texture_sheet::{
     MAX_PARTICLE_TEXTURE_FRAMES_PER_SECOND, MAX_PARTICLE_TEXTURE_KEY_BYTES,
@@ -37,54 +39,70 @@ pub use trails::{ParticleTrail3D, ParticleTrailStrip3D, ParticleTrailVertex3D};
 pub use trigger::{MAX_TRIGGER_EVENTS, ParticleTriggerEvent3D, ParticleTriggerKind3D};
 pub use world_collision::WORLD_COLLISION_QUERY_BUDGET;
 
-/// Bounding shape shared by particle force fields and colliders.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ParticleFieldShape3D {
-    Sphere {
-        radius: f32,
-    },
-    Box {
-        half_extents: [f32; 3],
-    },
-    Cylinder {
-        radius: f32,
-        half_height: f32,
-    },
-    Torus {
-        major_radius: f32,
-        minor_radius: f32,
-    },
+/// Validates every `game.particle-external-force.v1` descriptor in `scene`
+/// (including inactive nodes) and enforces the enabled/active volume budget.
+///
+/// This is the scene metadata hook for `validate_common_game_descriptors` and
+/// the same check [`ParticleSystem::build`] and [`ParticleSystem::sync`] run.
+///
+/// # Errors
+/// Rejects invalid external-force descriptors and more than
+/// [`MAX_EXTERNAL_FORCE_VOLUMES`] enabled, effectively active volumes.
+pub fn validate_particle_external_forces(scene: &SceneGraph) -> Result<(), GameplayError> {
+    external_forces::validate(scene)
 }
 
-impl ParticleFieldShape3D {
+/// Largest number of enabled, effectively active external-force volumes
+/// sampled in one `ParticleSystem::step`.
+pub const MAX_EXTERNAL_FORCE_VOLUMES: usize = 32;
+
+fn default_enabled() -> bool {
+    true
+}
+
+/// One world-space constant force volume attached to an active scene node.
+///
+/// A Unity-style external-force volume for
+/// [`ParticleModule3D::ExternalForces`]. The volume is axis-aligned: the
+/// owning node's composed world translation is its origin, `offset` is added
+/// in world axes, and node rotation/scale are ignored (like navigation
+/// obstacles). `force` is a world-space acceleration vector. The volume is
+/// sampled from the live scene on every `ParticleSystem::step`; see the
+/// `external_forces` module documentation for containment, ordering and budget
+/// semantics. Attach it on an effectively active node; components on inactive
+/// nodes and components with `enabled == false` are ignored.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ParticleExternalForceElement {
+    /// World-space volume shape around the node's world translation + `offset`.
+    pub shape: ParticleFieldShape3D,
+    /// World-axis offset added to the node's world translation (`±1000`).
+    #[serde(default)]
+    pub offset: [f32; 3],
+    /// Constant world-space acceleration inside the volume (`±10000`).
+    pub force: [f32; 3],
+    /// Disabled volumes are ignored and do not count toward the volume budget.
+    #[serde(default = "default_enabled")]
+    pub enabled: bool,
+}
+
+impl ParticleExternalForceElement {
+    /// Largest accepted world-space force component (world units/second²).
+    pub const MAX_FORCE_ACCELERATION: f32 = 10_000.0;
+    /// Largest accepted `offset` component in world units.
+    pub const MAX_OFFSET: f32 = 1_000.0;
+
     #[must_use]
     pub fn valid(&self) -> bool {
-        match self {
-            Self::Sphere { radius } => radius.is_finite() && (0.001..=1000.0).contains(radius),
-            Self::Box { half_extents } => half_extents
+        self.shape.valid()
+            && self
+                .offset
                 .iter()
-                .all(|extent| extent.is_finite() && (0.001..=1000.0).contains(extent)),
-            Self::Cylinder {
-                radius,
-                half_height,
-            } => {
-                radius.is_finite()
-                    && (0.001..=1000.0).contains(radius)
-                    && half_height.is_finite()
-                    && (0.001..=1000.0).contains(half_height)
-            }
-            Self::Torus {
-                major_radius,
-                minor_radius,
-            } => {
-                major_radius.is_finite()
-                    && (0.001..=1000.0).contains(major_radius)
-                    && minor_radius.is_finite()
-                    && (0.001..=1000.0).contains(minor_radius)
-                    && major_radius > minor_radius
-            }
-        }
+                .all(|value| value.is_finite() && value.abs() <= Self::MAX_OFFSET)
+            && self
+                .force
+                .iter()
+                .all(|value| value.is_finite() && value.abs() <= Self::MAX_FORCE_ACCELERATION)
     }
 }
 
@@ -266,8 +284,9 @@ pub struct ParticleEmitter3D {
     #[serde(default)]
     pub size_jitter: f32,
     /// Post-spawn modules for this emitter: force fields, noise, colliders and
-    /// the Unity-style lifetime modules (velocity/force/limit/inherit velocity
-    /// and speed-driven colour/size/rotation). At most
+    /// the Unity-style lifetime modules (velocity/force/limit/inherit velocity,
+    /// external scene forces, lifetime-by-emitter-speed and speed-driven
+    /// colour/size/rotation). At most
     /// [`ParticleModule3D::MAX_PER_EMITTER`] entries; evaluation order is
     /// documented on [`ParticleModule3D`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -383,6 +402,11 @@ impl Default for ParticleEmitter3D {
 }
 
 impl ParticleEmitter3D {
+    /// Smallest accepted authored particle lifetime in seconds; also the lower
+    /// clamp for a `LifetimeByEmitterSpeed`-scaled spawn lifetime.
+    pub const MIN_LIFETIME: f32 = 0.01;
+    /// Largest accepted authored particle lifetime in seconds.
+    pub const MAX_LIFETIME: f32 = 60.0;
     /// Largest absolute authored billboard rotation in radians.
     pub const MAX_ROTATION: f32 = 1_000.0;
     /// Largest absolute authored billboard angular velocity in radians/second.
@@ -395,7 +419,7 @@ impl ParticleEmitter3D {
         self.rate.is_finite()
             && (0.0..=1000.0).contains(&self.rate)
             && self.lifetime.is_finite()
-            && (0.01..=60.0).contains(&self.lifetime)
+            && (Self::MIN_LIFETIME..=Self::MAX_LIFETIME).contains(&self.lifetime)
             && self.speed.is_finite()
             && (0.0..=100.0).contains(&self.speed)
             && self.spread.is_finite()
@@ -587,11 +611,13 @@ impl ParticleSystem {
     /// Samples active root emitters.
     /// # Errors
     /// Rejects invalid descriptors, capacity outside `1..=4096`, invalid scene
-    /// world matrices or more than 64 emitters.
+    /// world matrices, more than 64 emitters or an invalid/over-budget
+    /// `game.particle-external-force.v1` volume set.
     pub fn build(scene: &SceneGraph, capacity: usize) -> Result<Self, GameplayError> {
         if capacity == 0 || capacity > 4096 {
             return Err("invalid particle capacity".into());
         }
+        validate_particle_external_forces(scene)?;
         validate_particle_emitter_links(
             scene
                 .active_components::<ParticleEmitter3D>()
@@ -653,14 +679,16 @@ impl ParticleSystem {
             .filter(|state| state.emitter.prewarm)
             .map(|state| state.id)
             .collect();
-        system.prewarm_activated(&prewarm_ids, Some(scene));
+        system.prewarm_activated(&prewarm_ids, Some(scene))?;
         Ok(system)
     }
 
     /// Reconciles with authored components so behavior-spawned emitters are tracked.
     /// # Errors
-    /// Rejects invalid descriptors, nonfinite transforms or more than 64 emitters.
+    /// Rejects invalid descriptors, nonfinite transforms, more than 64 emitters
+    /// or an invalid/over-budget `game.particle-external-force.v1` volume set.
     pub fn sync(&mut self, scene: &SceneGraph) -> Result<(), GameplayError> {
+        validate_particle_external_forces(scene)?;
         validate_particle_emitter_links(
             scene
                 .active_components::<ParticleEmitter3D>()
@@ -747,7 +775,7 @@ impl ParticleSystem {
         for (id, origin, emitter, count) in bursts {
             self.spawn_particles(origin, id, &emitter, count, 0, Vec3::ZERO);
         }
-        self.prewarm_activated(&prewarm_ids, Some(scene));
+        self.prewarm_activated(&prewarm_ids, Some(scene))?;
         Ok(())
     }
 
@@ -796,7 +824,7 @@ impl ParticleSystem {
             self.burst(scene, owner, initial_burst as usize)?;
         }
         if prewarm {
-            self.prewarm_activated(&[id], Some(&*scene));
+            self.prewarm_activated(&[id], Some(&*scene))?;
         }
         Ok(owner)
     }
@@ -851,7 +879,7 @@ impl ParticleSystem {
                 state.world = matrix;
             }
         }
-        self.advance(dt, None, Some(scene));
+        self.advance(dt, None, Some(scene))?;
         Ok(())
     }
 
@@ -863,12 +891,32 @@ impl ParticleSystem {
     /// (and sub-emitter children spawned during the pass) by the supplied
     /// simulation-time `dt`, ignoring `simulation_speed` because prewarm
     /// measures simulation time directly. `scene` supplies the world-collision
-    /// snapshot and is `None` only for the scene-less `clear()` re-prewarm.
+    /// and external-force snapshots and is `None` only for the scene-less
+    /// `clear()` re-prewarm.
     #[expect(
         clippy::too_many_lines,
         reason = "ordered spawn, module and collider integration stays in one deterministic step"
     )]
-    fn advance(&mut self, dt: f32, prewarm: Option<u32>, scene: Option<&SceneGraph>) {
+    fn advance(
+        &mut self,
+        dt: f32,
+        prewarm: Option<u32>,
+        scene: Option<&SceneGraph>,
+    ) -> Result<(), GameplayError> {
+        // Resolve the scene's external-force volumes once per step, and only
+        // when some tracked emitter actually carries the module. A module-free
+        // system never scans for or samples force volumes.
+        let wants_external_forces = self.emitters.iter().any(|state| {
+            state
+                .emitter
+                .modules
+                .iter()
+                .any(|module| matches!(module, ParticleModule3D::ExternalForces { .. }))
+        });
+        let external_forces = match scene {
+            Some(scene) if wants_external_forces => external_forces::collect(scene)?,
+            _ => Vec::new(),
+        };
         let mut spawn_jobs: Vec<(u32, Vec3, ParticleEmitter3D, usize)> = Vec::new();
         for state in &mut self.emitters {
             if !state.active || prewarm.is_some_and(|id| state.id != id) {
@@ -1026,6 +1074,7 @@ impl ParticleSystem {
                 world_step.as_mut(),
                 trigger_step.as_mut(),
                 collision_step.as_mut(),
+                &external_forces,
             );
             if let Some(trail) = particle_trails[index].as_mut() {
                 trail.sample(particle.position, particle.age);
@@ -1066,6 +1115,7 @@ impl ParticleSystem {
         for (particle, emitter_id, depth) in dying {
             self.trigger_sub_emitters(&particle, emitter_id, depth, SubEmitterEvent::Death);
         }
+        Ok(())
     }
 
     /// Emits an immediate burst from one existing emitter. Returns the number
@@ -1135,6 +1185,10 @@ impl ParticleSystem {
         Ok(true)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "spawn loop keeps the legacy RNG draw order and spawn-time module application explicit"
+    )]
     fn spawn_particles(
         &mut self,
         origin: Vec3,
@@ -1148,6 +1202,9 @@ impl ParticleSystem {
         // first step initial/burst spawns inherit zero. Module multipliers sum.
         let state = self.emitters.iter().find(|state| state.id == emitter_id);
         let emitter_velocity = state.map_or(Vec3::ZERO, |state| state.velocity);
+        // `LifetimeByEmitterSpeed` reads the same measured emitter velocity and
+        // only scales the spawn lifetime; existing particles keep theirs.
+        let lifetime = lifetime_speed::spawn_lifetime(emitter, emitter_velocity);
         let trigger_inverse = state.map_or(Mat4::IDENTITY, |state| state.world.inverse());
         let inherit_multiplier: f32 = emitter
             .modules
@@ -1211,7 +1268,7 @@ impl ParticleSystem {
             let mut visible_angular_velocity = angular_velocity;
             curves.apply(
                 0.0,
-                emitter.lifetime,
+                lifetime,
                 &mut visible_color,
                 &mut visible_end_color,
                 &mut visible_size,
@@ -1222,7 +1279,7 @@ impl ParticleSystem {
                 position,
                 velocity: velocity.to_array(),
                 age: 0.0,
-                lifetime: emitter.lifetime,
+                lifetime,
                 color: visible_color,
                 end_color: visible_end_color,
                 size: visible_size,
@@ -1286,7 +1343,10 @@ impl ParticleSystem {
             .filter(|state| state.active && state.emitter.prewarm)
             .map(|state| state.id)
             .collect();
-        self.prewarm_activated(&prewarm_ids, None);
+        // A scene-less re-prewarm cannot sample `ExternalForces` volumes (or
+        // `WorldCollision`), so it cannot fail on them; every other prewarm
+        // path has a scene and propagates the error.
+        let _ = self.prewarm_activated(&prewarm_ids, None);
     }
 
     #[must_use]

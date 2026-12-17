@@ -66,7 +66,8 @@ pub use audio_scene::{
     AUDIO_CONE_DEFAULT_INNER_DEGREES, AUDIO_CONE_DEFAULT_OUTER_DEGREES,
     AUDIO_CONE_DEFAULT_OUTER_GAIN, AUDIO_MIXER_MAX_GROUP_DEPTH, AUDIO_MIXER_MAX_GROUPS,
     AUDIO_MIXER_MAX_NAME_LEN, AUDIO_MIXER_MAX_SNAPSHOT_GROUP_GAINS, AUDIO_MIXER_MAX_SNAPSHOTS,
-    AUDIO_MIXER_MAX_TRANSITION_SECONDS, AUDIO_REVERB_MAX_ABSORPTION, AUDIO_REVERB_MAX_FALLOFF_M,
+    AUDIO_MIXER_MAX_TRANSITION_SECONDS, AUDIO_RANDOM_CONTAINER_MAX_ASSET_BYTES,
+    AUDIO_RANDOM_CONTAINER_MAX_ASSETS, AUDIO_REVERB_MAX_ABSORPTION, AUDIO_REVERB_MAX_FALLOFF_M,
     AUDIO_REVERB_MAX_ROOM_M, AUDIO_REVERB_MIN_ABSORPTION, AUDIO_REVERB_MIN_ROOM_M,
     AUDIO_SOURCE_DOPPLER_LEVEL_MAX, AUDIO_SOURCE_DOPPLER_LEVEL_MIN, AUDIO_SOURCE_PAN_STEREO_MAX,
     AUDIO_SOURCE_PAN_STEREO_MIN, AUDIO_SOURCE_PITCH_MAX, AUDIO_SOURCE_PITCH_MIN,
@@ -74,16 +75,17 @@ pub use audio_scene::{
     AUDIO_SOURCE_SPATIAL_BLEND_MIN, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter,
     AudioEchoFilter, AudioHighPassFilter, AudioListener, AudioListenerSnapshot, AudioLowPassFilter,
     AudioMixerGroupElement, AudioMixerGroupSnapshot, AudioMixerSnapshotDefinition,
-    AudioMixerSnapshotElement, AudioMixerSnapshotSelection, AudioMixerSnapshotSelector, AudioRange,
-    AudioReverb, AudioReverbFilter, AudioRolloffMode, AudioSource, AudioSourceSnapshot,
+    AudioMixerSnapshotElement, AudioMixerSnapshotSelection, AudioMixerSnapshotSelector,
+    AudioRandomContainerElement, AudioRandomPlaybackMode, AudioRange, AudioReverb,
+    AudioReverbFilter, AudioRolloffMode, AudioSource, AudioSourceSnapshot,
     EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats, ExternalVoxelOcclusionCache, PinnaCue,
     SceneAudioSnapshot, VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL, VOXEL_OCCLUSION_MAX_STEPS,
     VOXEL_SNAPSHOT_CACHE_ENTRIES, VoxelSnapshotCacheStats, atmospheric_speed_of_sound_m_s,
     compute_doppler_pitch_shift, extract_scene_audio, extract_scene_audio_with_voxel_world,
     extract_scene_audio_with_voxel_world_cached, head_shadow_strength_for_azimuth,
     inverse_distance_windowed_attenuation, source_azimuth_radians, source_head_shadow_strength,
-    source_itd_seconds, source_pinna_cue, source_pinna_cutoff_hz, voxel_snapshot_cache_stats,
-    voxel_world_occlusion_gain,
+    source_itd_seconds, source_pinna_cue, source_pinna_cutoff_hz, valid_container_asset_key,
+    voxel_snapshot_cache_stats, voxel_world_occlusion_gain,
 };
 pub use behaviors::{
     AngularMotion, AngularMotionBatch, AngularMotionCheckpoint, GameplayFixedError,
@@ -169,13 +171,15 @@ pub use navigation::{
     validate_navigation_metadata,
 };
 pub use particles_3d::{
-    MAX_COLLISION_EVENTS, MAX_PARTICLE_TEXTURE_FRAMES_PER_SECOND, MAX_PARTICLE_TEXTURE_KEY_BYTES,
-    MAX_PARTICLE_TEXTURE_TILES, MAX_TRIGGER_EVENTS, MIN_PARTICLE_TEXTURE_FRAMES_PER_SECOND,
-    Particle3D, ParticleBurst3D, ParticleCollisionEvent3D, ParticleCurve3D, ParticleCurveKey3D,
-    ParticleEmitter3D, ParticleFieldShape3D, ParticleGradient3D, ParticleGradientKey3D,
-    ParticleModule3D, ParticleModuleSpace3D, ParticleShape3D, ParticleSubEmitter3D, ParticleSystem,
+    MAX_COLLISION_EVENTS, MAX_EXTERNAL_FORCE_VOLUMES, MAX_PARTICLE_TEXTURE_FRAMES_PER_SECOND,
+    MAX_PARTICLE_TEXTURE_KEY_BYTES, MAX_PARTICLE_TEXTURE_TILES, MAX_TRIGGER_EVENTS,
+    MIN_PARTICLE_TEXTURE_FRAMES_PER_SECOND, Particle3D, ParticleBurst3D, ParticleCollisionEvent3D,
+    ParticleCurve3D, ParticleCurveKey3D, ParticleEmitter3D, ParticleExternalForceElement,
+    ParticleFieldShape3D, ParticleGradient3D, ParticleGradientKey3D, ParticleModule3D,
+    ParticleModuleSpace3D, ParticleShape3D, ParticleSubEmitter3D, ParticleSystem,
     ParticleTextureSheet3D, ParticleTrail3D, ParticleTrailStrip3D, ParticleTrailVertex3D,
     ParticleTriggerEvent3D, ParticleTriggerKind3D, WORLD_COLLISION_QUERY_BUDGET,
+    validate_particle_external_forces,
 };
 pub use physics_2d::{
     Cast2dHit, Overlap2dHit, Ray2dTarget, Raycast2dHit, RigidBody2D, Scene2dBodyCheckpoint,
@@ -241,10 +245,11 @@ pub use ui_layout::{
     UiLayoutAlign, UiLayoutChild, UiLayoutDirection, UiLayoutGroup, UiLayoutJustify,
 };
 pub use ui_runtime::video::{
-    MAX_VIDEO_FPS, MAX_VIDEO_FRAME_KEY_BYTES, MAX_VIDEO_FRAMES, MAX_VIDEO_NAME_BYTES,
-    MAX_VIDEO_PLAYBACK_SPEED, MAX_VIDEO_PLAYERS, MIN_VIDEO_FPS, MIN_VIDEO_PLAYBACK_SPEED,
-    SceneVideoRuntime, SceneVideoRuntimeCheckpoint, VIDEO_CHECKPOINT_VERSION, VIDEO_PLAYER_SCHEMA,
-    VideoPlaybackStatus, VideoPlayerElement, VideoPlayerState, validate_video_player_descriptors,
+    MAX_VIDEO_EVENTS, MAX_VIDEO_FPS, MAX_VIDEO_FRAME_KEY_BYTES, MAX_VIDEO_FRAMES,
+    MAX_VIDEO_NAME_BYTES, MAX_VIDEO_PLAYBACK_SPEED, MAX_VIDEO_PLAYERS, MIN_VIDEO_FPS,
+    MIN_VIDEO_PLAYBACK_SPEED, SceneVideoRuntime, SceneVideoRuntimeCheckpoint,
+    VIDEO_CHECKPOINT_VERSION, VIDEO_PLAYER_SCHEMA, VideoEventKind, VideoPlaybackStatus,
+    VideoPlayerElement, VideoPlayerEvent, VideoPlayerState, validate_video_player_descriptors,
 };
 pub use ui_runtime::{
     FocusDirection, SceneUiCheckpoint, SceneUiRuntime, SceneUiSnapshotCheckpoint, TextCaretLayout,
@@ -519,6 +524,7 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<AudioCone>("game.audio-cone.v1")?;
     registry.register::<AudioReverb>("game.audio-reverb.v1")?;
     registry.register::<AudioRange>("game.audio-range.v1")?;
+    registry.register::<AudioRandomContainerElement>("game.audio-random-container.v1")?;
     registry.register::<AudioLocalizedClip>("game.audio-localized-clip.v1")?;
     registry.register::<AudioMixerGroupElement>("game.audio-mixer-group.v1")?;
     registry.register::<AudioMixerSnapshotElement>("game.audio-mixer-snapshot.v1")?;
@@ -588,6 +594,7 @@ pub fn register_components(registry: &mut ComponentRegistry) -> Result<(), Docum
     registry.register::<UiLayoutGroup>("game.ui-layout-group.v1")?;
     registry.register::<UiLayoutChild>("game.ui-layout-child.v1")?;
     registry.register::<ParticleEmitter3D>("game.particle-emitter-3d.v1")?;
+    registry.register::<ParticleExternalForceElement>("game.particle-external-force.v1")?;
     registry.register::<Decal3D>("game.decal-3d.v1")?;
     registry.register::<TriggerDecal3D>("game.trigger-decal-3d.v1")?;
     registry.register::<NavLinkElement>("game.nav-link.v1")?;
@@ -814,6 +821,7 @@ fn validate_common_game_descriptors(
     {
         return Err("invalid game.particle-emitter-3d.v1 descriptor".into());
     }
+    validate_particle_external_forces(scene)?;
     if scene
         .components::<Decal3D>()
         .any(|(_, decal)| !decal.valid())

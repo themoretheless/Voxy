@@ -9,21 +9,22 @@
 //! 1. `VelocityOverLifetime` (before position integration)
 //! 2. `ForceOverLifetime`
 //! 3. legacy `ForceField` and `Noise` (their relative order is preserved)
-//! 4. `LimitVelocityOverLifetime`
-//! 5. position integration: `position += velocity * dt + displacement`
-//! 6. `Collider` modules, in authored order (the existing post-move pass)
-//! 7. `WorldCollision` modules, in authored order: bounded segment probes
+//! 4. `ExternalForces` (scene force volumes, in authored order)
+//! 5. `LimitVelocityOverLifetime`
+//! 6. position integration: `position += velocity * dt + displacement`
+//! 7. `Collider` modules, in authored order (the existing post-move pass)
+//! 8. `WorldCollision` modules, in authored order: bounded segment probes
 //!    against the scene's `BoxCollider`/`CharacterBody` support geometry
-//! 8. `Trigger` modules, in authored order: volume containment sampling and
+//! 9. `Trigger` modules, in authored order: volume containment sampling and
 //!    the bounded trigger event log
-//! 9. `ColorBySpeed`, `SizeBySpeed`, `RotationBySpeed` (sample the speed after
-//!    all velocity changes and collisions of this step)
-//! 10. over-lifetime curves (`color_over_lifetime` multiplier gradient,
+//! 10. `ColorBySpeed`, `SizeBySpeed`, `RotationBySpeed` (sample the speed after
+//!     all velocity changes and collisions of this step)
+//! 11. over-lifetime curves (`color_over_lifetime` multiplier gradient,
 //!     `size_over_lifetime` and `rotation_over_lifetime` multipliers) from the
 //!     emitter fields documented in `curves`; they compose after the BySpeed
 //!     stage (`color * tint`, `size * scale`, `angular_velocity` then multiply
 //!     the curve sample)
-//! 11. billboard rotation integration and trail sampling
+//! 12. billboard rotation integration and trail sampling
 //!
 //! Because the stages are fixed, a `LimitVelocityOverLifetime` always sees
 //! the velocity produced by every velocity/force module of the same step, no
@@ -51,16 +52,21 @@
 //! white `ColorBySpeed` tints, unit `SizeBySpeed` scale and zero
 //! `RotationBySpeed` angular velocity. `InheritVelocity` defaults to
 //! `multiplier == 1` and therefore only changes particles spawned while the
-//! emitter is moving.
+//! emitter is moving. `ExternalForces` is a no-op when the scene has no
+//! matching volumes and is never sampled when no tracked emitter carries the
+//! module; `LifetimeByEmitterSpeed` defaults to a neutral `[1, 1]` multiplier.
 //!
 //! # Explicit non-goals
 //!
 //! Over-lifetime curves and gradients are emitter-level fields (see `curves`
 //! and [`ParticleEmitter3D`]), not `ParticleModule3D` variants; they are
 //! evaluated after the BySpeed stage and never consume random numbers.
-//! Separate axis limits, separate axis rotation, `ExternalForces`, `Lights`
-//! and `CustomData` are not part of these modules. Billboard particles only
-//! rotate around the view axis (Z); X/Y rotation is not modelled.
+//! Separate axis limits, separate axis rotation, `Lights`, `CustomData` and
+//! Unity's per-volume external-force falloff, turbulence and influence masks
+//! are not part of these modules. `LifetimeByEmitterSpeed` is a two-point
+//! linear curve over the speed range rather than an arbitrary Unity curve.
+//! Billboard particles only rotate around the view axis (Z); X/Y rotation is
+//! not modelled.
 //! `InheritVelocity` samples the emitter's movement over the simulation step
 //! that spawns the particle (`delta / dt`, bounded to
 //! [`ParticleModule3D::MAX_INHERITED_SPEED`]) and does not support Unity's
@@ -84,6 +90,9 @@ fn default_tint() -> [f32; 4] {
     [1.0; 4]
 }
 fn default_unit_scale() -> [f32; 2] {
+    [1.0, 1.0]
+}
+fn default_lifetime_multiplier() -> [f32; 2] {
     [1.0, 1.0]
 }
 
@@ -330,6 +339,56 @@ pub enum ParticleModuleSpace3D {
 /// consumes no random numbers. `valid()` rejects malformed target names and
 /// out-of-range count/depth/inherit values; build/sync/spawn/set_emitter reject
 /// a target that does not name an active emitter.
+///
+/// ## `ExternalForces`
+///
+/// Unity-style scene force volumes. A `ParticleExternalForceElement` component
+/// (`game.particle-external-force.v1`; see `external_forces`) describes a
+/// constant, world-space, axis-aligned `ParticleFieldShape3D` volume at the
+/// owning node's world translation plus `offset` (node rotation and scale are
+/// ignored, like navigation obstacles) and a world-space `force` acceleration
+/// vector. When any tracked emitter carries this module, each `step` resolves
+/// the scene's enabled, effectively active volumes once into a bounded
+/// snapshot (at most [`MAX_EXTERNAL_FORCE_VOLUMES`] = 32; invalid descriptors
+/// and excess volumes are rejected). A particle whose pre-integration position
+/// is strictly inside a volume receives that volume's `force`; all containing
+/// volumes are summed in scene slot (`NodeId`) order, then scaled by
+/// `multiplier` (`0..=100`, default `1`) and by `dt`:
+/// `velocity += summed_force * multiplier * dt`. The accumulation runs after
+/// the legacy `ForceField`/`Noise` stage and before
+/// `LimitVelocityOverLifetime`. Several `ExternalForces` modules on one
+/// emitter each add the same summed force in authored order. Inactive nodes
+/// and `enabled == false` volumes are ignored; sampling is skipped entirely
+/// when no tracked emitter carries the module. Volumes are read live from the
+/// scene every step, so edits take effect on the next step without `sync`.
+/// The scene-less `clear()` prewarm pass skips the stage, like
+/// `WorldCollision`; all prewarm passes with a scene sample it normally.
+///
+/// ## `LifetimeByEmitterSpeed`
+///
+/// A two-point linear approximation of Unity's `LifetimeByEmitterSpeed` curve.
+/// At spawn only (existing particles keep their lifetime), the emitter's
+/// measured speed `s = |emitter_velocity|` is mapped through
+/// `speed_range = [min, max]` exactly like the BySpeed modules:
+/// `t = clamp((s - min) / (max - min), 0, 1)`; a degenerate range
+/// (`min == max`) returns `1` when `s >= max` and `0` otherwise. The spawn
+/// lifetime becomes `emitter.lifetime * lerp(lifetime_multiplier[0],
+/// lifetime_multiplier[1], t)`. `emitter_velocity` is the same bounded
+/// world-space origin-delta measurement used by `InheritVelocity`
+/// (`(origin_now - origin_previous) / effective_dt`, clamped to
+/// [`ParticleModule3D::MAX_INHERITED_SPEED`], zero before the first step), so
+/// a `speed_range` endpoint above that limit is never reached. `speed_range`
+/// is bounded to `0..=10000` and `lifetime_multiplier` to `0..=16`; their
+/// defaults are `[0, 1]` and `[1, 1]` (a neutral no-op). Multiple modules
+/// compose multiplicatively in authored order and the final lifetime is
+/// clamped to the range from `ParticleEmitter3D::MIN_LIFETIME` up to
+/// `ParticleEmitter3D::MAX_LIFETIME` times
+/// `ParticleModule3D::MAX_LIFETIME_MULTIPLIER` (0.01..=960 seconds). Voxy has
+/// no lifetime jitter, so the multiplier applies directly to the emitter's
+/// `lifetime`. Prewarm holds the emitter at its current transform and measures
+/// zero emitter speed, so prewarmed particles use the `speed = 0` end of the
+/// mapping; sub-emitter and trigger-spawned children use the target emitter's
+/// measured speed.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ParticleModule3D {
@@ -537,6 +596,28 @@ pub enum ParticleModule3D {
         #[serde(default)]
         emit_inherit_velocity: f32,
     },
+    /// Add the summed force of the active scene external-force volumes that
+    /// contain the particle, scaled by `multiplier` and `dt`, to its velocity
+    /// before the limit stage. See the enum-level docs for the volume, order
+    /// and budget semantics.
+    ExternalForces {
+        /// Multiplier on the summed volume force (`0..=100`, default `1.0`).
+        #[serde(default = "default_one")]
+        multiplier: f32,
+    },
+    /// Multiply the particle's spawn lifetime by a two-point linear function
+    /// of the emitter's measured speed. Existing particles keep their lifetime;
+    /// see the enum-level docs for the mapping, clamps and prewarm semantics.
+    LifetimeByEmitterSpeed {
+        /// Measured emitter-speed range `[min, max]` in world units/second
+        /// (`0..=10000`).
+        #[serde(default = "default_speed_range")]
+        speed_range: [f32; 2],
+        /// Lifetime multiplier at `speed_range[0]` and `speed_range[1]`
+        /// (`0..=16`; `[1, 1]` is neutral).
+        #[serde(default = "default_lifetime_multiplier")]
+        lifetime_multiplier: [f32; 2],
+    },
 }
 
 impl ParticleModule3D {
@@ -568,6 +649,10 @@ impl ParticleModule3D {
     pub const MAX_SIZE_SCALE: f32 = 16.0;
     /// Largest accepted `RotationBySpeed::angular_velocity` in radians/second.
     pub const MAX_ROTATION_SPEED: f32 = 1_000.0;
+    /// Largest accepted `ExternalForces::multiplier`.
+    pub const MAX_EXTERNAL_FORCE_MULTIPLIER: f32 = 100.0;
+    /// Largest accepted `LifetimeByEmitterSpeed::lifetime_multiplier` endpoint.
+    pub const MAX_LIFETIME_MULTIPLIER: f32 = 16.0;
     /// Largest accepted `WorldCollision::lifetime_loss` in seconds. It matches
     /// the emitter's maximum `lifetime` (60 s).
     pub const MAX_WORLD_LIFETIME_LOSS: f32 = 60.0;
@@ -725,6 +810,19 @@ impl ParticleModule3D {
                     && (1..=ParticleSubEmitter3D::MAX_DEPTH).contains(emit_max_depth)
                     && emit_inherit_velocity.is_finite()
                     && (0.0..=1.0).contains(emit_inherit_velocity)
+            }
+            Self::ExternalForces { multiplier } => {
+                multiplier.is_finite()
+                    && (0.0..=Self::MAX_EXTERNAL_FORCE_MULTIPLIER).contains(multiplier)
+            }
+            Self::LifetimeByEmitterSpeed {
+                speed_range,
+                lifetime_multiplier,
+            } => {
+                valid_speed_range(*speed_range)
+                    && lifetime_multiplier.iter().all(|value| {
+                        value.is_finite() && (0.0..=Self::MAX_LIFETIME_MULTIPLIER).contains(value)
+                    })
             }
         }
     }

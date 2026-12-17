@@ -171,6 +171,32 @@ pub(super) fn declared_sources(
                     return Err("conflicting audio settings for one logical asset".into());
                 }
             }
+            if let Some(value) = object.components.get("game.audio-random-container.v1") {
+                let container: voxy_gameplay::AudioRandomContainerElement =
+                    serde_json::from_value(value.clone())?;
+                if !container.valid() {
+                    return Err(format!(
+                        "declared prefab {}: object {} invalid audio random container",
+                        asset.0, object.id.0
+                    )
+                    .into());
+                }
+                let settings = object
+                    .components
+                    .get("game.audio-source.v1")
+                    .and_then(|v| {
+                        serde_json::from_value::<voxy_gameplay::AudioSource>(v.clone()).ok()
+                    })
+                    .and_then(|source| source.import_settings);
+                for variant in container.assets {
+                    if audio_recipes
+                        .insert(variant, settings.clone())
+                        .is_some_and(|previous| previous != settings)
+                    {
+                        return Err("conflicting audio settings for one logical asset".into());
+                    }
+                }
+            }
         }
         for (audio, settings) in audio_recipes {
             // Use the native offline mix rate and original decoder/settings caps.

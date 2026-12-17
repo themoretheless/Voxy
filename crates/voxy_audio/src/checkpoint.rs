@@ -812,6 +812,7 @@ impl MixerCheckpoint {
                     tail_remaining,
                     filters,
                     filter_tail_remaining,
+                    loop_wraps: 0,
                     bus: v.bus,
                     gain: v.gain.prepare()?,
                     channels: [v.channels[0].prepare()?, v.channels[1].prepare()?],

@@ -1709,6 +1709,13 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   sub-emitter action (`emit_on_enter/exit`, count/depth/inherit velocity).
   MCP каталог 106 схем; подробности —
   [unity-parity-round-9-2026-12-18.md](unity-parity-round-9-2026-12-18.md).
+- Сверка 18 декабря 2026 года, Unity parity, раунд 10: частицы —
+  `ParticleExternalForceElement` + `ParticleModule3D::ExternalForces`,
+  `LifetimeByEmitterSpeed`; аудио — `AudioRandomContainerElement` (случайные/
+  последовательные варианты, loop-wrap смена клипа, checkpoint state);
+  видео — `VideoEventKind`/`VideoPlayerEvent` log и state getters. MCP каталог
+  108 схем; подробности —
+  [unity-parity-round-10-2026-12-18.md](unity-parity-round-10-2026-12-18.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

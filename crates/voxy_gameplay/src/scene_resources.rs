@@ -332,3 +332,89 @@ mod tests {
         assert!(scene_font_ids(&scene).is_err());
     }
 }
+
+#[cfg(test)]
+mod random_container_resource_tests {
+    use super::*;
+    use crate::AudioSource;
+    use crate::audio_scene::{AudioRandomContainerElement, AudioRandomPlaybackMode};
+    use voxy_assets::SourcePath;
+    use voxy_scene::Transform;
+
+    fn wav(sample: i16) -> Vec<u8> {
+        let mut bytes = b"RIFF\x26\0\0\0WAVEfmt \x10\0\0\0".to_vec();
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&48_000_u32.to_le_bytes());
+        bytes.extend_from_slice(&96_000_u32.to_le_bytes());
+        bytes.extend_from_slice(&2_u16.to_le_bytes());
+        bytes.extend_from_slice(&16_u16.to_le_bytes());
+        bytes.extend_from_slice(b"data\x02\0\0\0");
+        bytes.extend_from_slice(&sample.to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn load_scene_clips_decodes_every_random_container_variant() {
+        let mut scene = SceneGraph::new(4);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioSource {
+                    asset: "authored".into(),
+                    looping: true,
+                    spatial: false,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                AudioRandomContainerElement {
+                    assets: vec!["clip-a".into(), "clip-b".into()],
+                    playback_mode: AudioRandomPlaybackMode::Sequential,
+                    avoid_repeating: false,
+                    start_index: 0,
+                    seed: 0,
+                },
+            )
+            .unwrap();
+        let mut assets = AssetLocations::new(2, 128);
+        for key in ["clip-a", "clip-b"] {
+            assets
+                .bind(
+                    AssetId(key.into()),
+                    SourcePath::new(format!("{key}.wav")).unwrap(),
+                )
+                .unwrap();
+        }
+        let mut reads = 0;
+        let clips = load_scene_clips(&assets, &scene, 48_000, |id, limit| {
+            reads += 1;
+            let sample = if id.0.contains("clip-a") {
+                8_192_i16
+            } else {
+                16_384_i16
+            };
+            let bytes = wav(sample);
+            if bytes.len() > limit {
+                Err("audio input budget".into())
+            } else {
+                Ok(bytes)
+            }
+        })
+        .unwrap();
+        assert!(reads >= 2);
+        assert_eq!(clips.len(), 2);
+        assert!(clips.contains_key("clip-a"));
+        assert!(clips.contains_key("clip-b"));
+        let first_sample = |key: &str| {
+            let bytes = clips[key].to_pcm_bytes().unwrap();
+            f32::from_le_bytes(bytes[16..20].try_into().unwrap())
+        };
+        assert!((first_sample("clip-a") - 0.25).abs() < 1e-4);
+        assert!((first_sample("clip-b") - 0.5).abs() < 1e-4);
+    }
+}

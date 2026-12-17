@@ -23,6 +23,13 @@
 //! prewarm pass re-armed by `clear()` skips world-collision probes (the next
 //! normal `step` uses the scene again). Trigger containment and events work
 //! identically in every prewarm pass because they need no scene snapshot.
+//! `ExternalForces` has the same scene requirement: every prewarm pass with a
+//! scene samples the active external-force volumes exactly like a normal step,
+//! while the scene-less `clear()` re-prewarm skips the stage. `LifetimeBy`
+//! `EmitterSpeed` runs through the normal spawn path, so prewarm-spawned
+//! particles use the `speed = 0` end of the mapping: prewarm holds the emitter
+//! at its current transform and measures zero emitter speed for the whole
+//! pass.
 //!
 //! Prewarm runs once per activation. A plain `sync` of an already-active
 //! emitter and `set_emitter` never re-run it. `clear`, a deactivate/reactivate
@@ -70,23 +77,32 @@ pub(super) fn prewarm_step_dts(emitter: &ParticleEmitter3D) -> Vec<f32> {
 
 impl ParticleSystem {
     /// Runs the prewarm pass for each given emitter id, in order.
-    pub(super) fn prewarm_activated(&mut self, ids: &[u32], scene: Option<&SceneGraph>) {
+    pub(super) fn prewarm_activated(
+        &mut self,
+        ids: &[u32],
+        scene: Option<&SceneGraph>,
+    ) -> Result<(), GameplayError> {
         for id in ids {
-            self.prewarm_emitter(*id, scene);
+            self.prewarm_emitter(*id, scene)?;
         }
+        Ok(())
     }
 
-    fn prewarm_emitter(&mut self, id: u32, scene: Option<&SceneGraph>) {
+    fn prewarm_emitter(
+        &mut self,
+        id: u32,
+        scene: Option<&SceneGraph>,
+    ) -> Result<(), GameplayError> {
         let Some(index) = self
             .emitters
             .iter()
             .position(|state| state.id == id && state.active)
         else {
-            return;
+            return Ok(());
         };
         let emitter = &self.emitters[index].emitter;
         if !emitter.prewarm || emitter.simulation_speed <= 0.0 {
-            return;
+            return Ok(());
         }
         // `valid()` bounds the span to MAX_PREWARM_SECONDS, so this is at most
         // MAX_PREWARM_STEPS deltas; the cap is defensive only.
@@ -99,7 +115,8 @@ impl ParticleSystem {
         self.emitters[index].last_origin = origin;
         self.emitters[index].velocity = Vec3::ZERO;
         for dt in dts {
-            self.advance(dt, Some(id), scene);
+            self.advance(dt, Some(id), scene)?;
         }
+        Ok(())
     }
 }
