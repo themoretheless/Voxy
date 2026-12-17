@@ -115,4 +115,9 @@ endpoints); O(n) сканы без spatial acceleration; max_expanded ≤4096.
 - `cargo test -p voxy_gameplay --lib` — 1141 passed, 0 failed.
 - `cargo test -p voxy_editor --lib mcp::schemas::tests` — 8 passed (102 схемы).
 - `cargo test -p voxy_audio --lib` — 106 passed; `voxy_navigation` — 35.
-- Финальный чистый worktree — после интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **7159 passed, 0 failed,
+  432 ignored**. Audio-модули разбиты под line budget:
+  `audio_runtime/introspection.rs`, `audio_runtime_checkpoint/validation.rs`.
