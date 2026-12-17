@@ -50,7 +50,11 @@ impl SceneUiRuntime {
                     let delta = f32::from(i8::try_from(direction.signum()).unwrap_or(0))
                         * bounds.viewport[1]
                         * 0.5;
-                    return self.scroll_owner(scene, node, [0., delta]);
+                    // Keyboard/gamepad paging follows the focused element, so
+                    // its scroll ancestor is admitted even when only the
+                    // focused subtree escaped a non-interactable parent group
+                    // via `ignore_parent_groups`.
+                    return self.scroll_owner_unchecked(scene, node, [0., delta]);
                 }
             }
             ancestor = scene.parent(node)?;

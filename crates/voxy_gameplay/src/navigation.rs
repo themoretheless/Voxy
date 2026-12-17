@@ -3,19 +3,29 @@ use crate::{
     BoxCollider, CharacterBody, CharacterPhysics, KinematicBody, PhysicsError, RayQuery,
     SceneQueries, SupportQueryBudget,
 };
-use glam::{DVec2, DVec3, Vec3};
+use glam::{DQuat, DVec2, DVec3, Vec3};
 use std::collections::{BTreeMap, HashSet};
 use voxy_input::InputMap;
 use voxy_navigation::navmesh::NavBounds;
 use voxy_navigation::{Cell, HeightfieldNavGrid, NavLink, NavigationError};
 use voxy_scene::{NodeId, ObjectId, SceneGraph, SceneId};
 
+mod agent;
 mod area;
 mod bounds;
 mod dynamic;
 mod group;
 mod navmesh;
 mod obstacle;
+#[allow(
+    unused_imports,
+    reason = "re-exported by voxy_gameplay for authoring and MCP schemas"
+)]
+pub use agent::{
+    MAX_NAV_AGENT_ACCELERATION, MAX_NAV_AGENT_ANGULAR_SPEED, MAX_NAV_AGENT_AVOIDANCE_PRIORITY,
+    MAX_NAV_AGENT_AVOIDANCE_RADIUS, MAX_NAV_AGENT_SPEED, MAX_NAV_AGENT_STOPPING_DISTANCE,
+    MAX_NAV_AGENTS, MIN_NAV_AGENT_AVOIDANCE_RADIUS, MIN_NAV_AGENT_SPEED, NavAgentElement,
+};
 #[allow(
     unused_imports,
     reason = "re-exported by voxy_gameplay for authoring and MCP schemas"
@@ -112,24 +122,29 @@ fn validate_grid_link_descriptors(scene: &SceneGraph) -> Result<(), SceneNavigat
 
 /// Validates scene-wide navigation metadata: [`NavGroupElement`] descriptors,
 /// [`NavAreaElement`] descriptors, [`NavBoundsElement`] descriptors,
-/// [`NavObstacleElement`] descriptors, the single-active-bounds policy and every
-/// `NpcDestination::group`, destination `area_filter` and per-query
-/// `cost_overrides` reference.
+/// [`NavObstacleElement`] descriptors, [`NavAgentElement`] descriptors, the
+/// single-active-bounds policy and every `NpcDestination::group`, destination
+/// `area_filter` and per-query `cost_overrides` reference.
 ///
 /// Navigation planning and dynamic refresh call this implicitly. Authoring
 /// validators can call it directly to reject malformed groups/bounds/obstacles
 /// even when a scene contains no polygon navmesh components. Descriptors are
 /// validated on inactive nodes too; group references and cost override names
-/// must resolve to active groups/areas.
+/// must resolve to active groups/areas. An effectively active
+/// [`NavAgentElement`] must share its owner with a `CharacterBody` and an
+/// `NpcDestination`, and at most [`MAX_NAV_AGENTS`] active agents are allowed.
 /// # Errors
 /// Rejects invalid/duplicate/over-limit groups, areas or active obstacles,
 /// invalid or conflicting bounds, unknown or inactive group/area references,
-/// malformed filters and invalid cost overrides.
+/// malformed filters and invalid cost overrides, malformed agent descriptors,
+/// over-limit active agents and active agents without a same-owner
+/// `CharacterBody` + `NpcDestination`.
 pub fn validate_navigation_metadata(scene: &SceneGraph) -> Result<(), SceneNavigationError> {
     area::validate_descriptors(scene)?;
     group::validate_descriptors(scene)?;
     bounds::validate_descriptors(scene)?;
     obstacle::validate_descriptors(scene)?;
+    agent::validate_descriptors(scene)?;
     for (_, destination) in scene.components::<NpcDestination>() {
         if let Some(name) = &destination.group {
             let _ = group::resolve(scene, name)?;
@@ -186,6 +201,10 @@ pub enum SceneNavigationError {
     AuthoredNavCostOverride,
     #[error("invalid game.nav-obstacle.v1 descriptor")]
     AuthoredNavObstacle,
+    #[error("invalid game.nav-agent.v1 descriptor")]
+    AuthoredNavAgent,
+    #[error("game.nav-agent.v1 requires CharacterBody and NpcDestination on the same active owner")]
+    NavAgentOwner,
     #[error("navigation destination is inside an excluded navigation area")]
     ExcludedNavDestination,
     #[error("navigation polygon clipped by active bounds has unsupported geometry")]
@@ -768,6 +787,7 @@ impl NpcDestination {
         budget: &mut SupportQueryBudget,
     ) -> Result<Vec<DVec3>, SceneNavigationError> {
         navmesh::validate_descriptors(scene)?;
+        agent::validate_descriptors(scene)?;
         if !scene
             .active_in_hierarchy(owner)
             .map_err(PhysicsError::from)?
@@ -917,6 +937,7 @@ pub fn prepare_npc_routes_with_resolver(
     resolve: impl Fn(&ObjectId) -> Option<NodeId>,
 ) -> Result<Vec<(NodeId, NpcRoute)>, SceneNavigationError> {
     navmesh::validate_descriptors(scene)?;
+    agent::validate_descriptors(scene)?;
     let active_bounds = bounds::active(scene)?;
     let mesh = if scene
         .active_components::<NavPolygonElement>()
@@ -1124,6 +1145,11 @@ fn is_static_box(scene: &SceneGraph, owner: NodeId) -> bool {
 }
 
 /// Runtime cursor over an immutable route. Collision rejection cannot advance it.
+///
+/// The optional `agent` field is the per-follower movement state used when the
+/// owner carries an active [`NavAgentElement`]. It is `None` for legacy
+/// followers and is reset to zero when a follower is constructed or when the
+/// component is removed.
 #[derive(Debug)]
 pub struct NavigationFollower {
     scene: SceneId,
@@ -1131,12 +1157,14 @@ pub struct NavigationFollower {
     waypoints: Vec<DVec3>,
     next: usize,
     tolerance: f64,
+    agent: Option<agent::FollowerAgentState>,
 }
 
 impl SceneNavigationGrid {
     /// Plans a route for an active character in the supplied scene.
     /// # Errors
-    /// Rejects invalid character ownership, path endpoints and search budget exhaustion.
+    /// Rejects invalid character ownership, path endpoints, an invalid
+    /// [`NavAgentElement`] on the owner and search budget exhaustion.
     pub fn follower(
         &self,
         scene: &SceneGraph,
@@ -1156,12 +1184,20 @@ impl SceneNavigationGrid {
         {
             return Err(PhysicsError::InvalidMotion.into());
         }
+        if let Some(agent) = scene
+            .component::<NavAgentElement>(owner)
+            .map_err(PhysicsError::from)?
+            && !agent.valid()
+        {
+            return Err(PhysicsError::InvalidMotion.into());
+        }
         Ok(NavigationFollower {
             scene: scene.identity(),
             owner,
             waypoints: self.waypoints(start, goal, max_expanded)?,
             next: 0,
             tolerance: f64::from(self.settings.cell_size) * 1e-5,
+            agent: None,
         })
     }
 }
@@ -1170,6 +1206,25 @@ impl NavigationFollower {
     #[must_use]
     pub fn is_finished(&self) -> bool {
         self.next == self.waypoints.len()
+    }
+
+    /// Current acceleration-ramped speed state in m/s for an agent follower.
+    ///
+    /// Zero for legacy followers (which move directly at `CharacterBody::speed`)
+    /// and for finished agents. The value is the planned scalar speed state;
+    /// collision-limited motion can be slower.
+    #[must_use]
+    pub fn current_speed(&self) -> f64 {
+        self.agent.map_or(0.0, |state| state.speed)
+    }
+
+    /// Planar world velocity (m/s) accepted over the last tick for an agent
+    /// follower, including local avoidance and collision-limited motion.
+    ///
+    /// Zero for legacy followers and finished agents.
+    #[must_use]
+    pub fn current_velocity(&self) -> [f64; 2] {
+        self.agent.map_or([0.0; 2], |state| state.velocity)
     }
 
     fn cursor_at(&self, mut next: usize, position: DVec3) -> usize {
@@ -1189,9 +1244,25 @@ fn planar_delta(target: DVec3, position: DVec3) -> DVec3 {
 /// Advances one shared physics tick and commits all route cursors after collision resolution.
 /// Use a neutral input map for autonomous-only simulation. An input map with active
 /// player actions applies the solver's normal input in addition to the route motion.
+///
+/// Owners without a [`NavAgentElement`] keep the legacy waypoint follower: one
+/// `CharacterBody::speed * dt` step toward the current waypoint. Owners with an
+/// active element use its acceleration-limited speed state, final-goal
+/// `stopping_distance` / `auto_braking` behaviour, `angular_speed` facing and
+/// deterministic local avoidance (see [`NavAgentElement`] and the separation
+/// rule described in `navigation::agent`). Avoidance considers only agent
+/// followers in this slice and is disabled when the slice has fewer than two.
+/// Pairs are summed in `followers` slice order, so the caller's ordering is the
+/// deterministic tie-break for overlapping agents.
+///
 /// # Errors
-/// Rejects duplicate or foreign followers, inactive or detached characters and physics
-/// failures. Rejected physics ticks preserve route cursors.
+/// Rejects duplicate or foreign followers, inactive or detached characters,
+/// malformed agent descriptors and physics failures. Rejected physics ticks
+/// preserve route cursors and per-follower agent state.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one staged tick validates, plans acceleration/avoidance/facing and commits all followers atomically"
+)]
 pub fn step_navigation_followers(
     physics: &mut CharacterPhysics,
     scene: &mut SceneGraph,
@@ -1206,8 +1277,14 @@ pub fn step_navigation_followers(
         return Err(PhysicsError::InvalidMotion);
     }
     let mut owners = HashSet::with_capacity(followers.len());
-    let mut motions = Vec::<(NodeId, Vec3)>::with_capacity(followers.len());
+    let mut positions = Vec::with_capacity(followers.len());
+    let mut orientations = Vec::with_capacity(followers.len());
     let mut cursors = Vec::with_capacity(followers.len());
+    let mut agents = Vec::with_capacity(followers.len());
+    let mut states = Vec::with_capacity(followers.len());
+    let mut displacements = Vec::with_capacity(followers.len());
+    let mut samples = Vec::new();
+    let mut sample_of = Vec::with_capacity(followers.len());
     for follower in followers.iter() {
         let owner = follower.owner;
         if follower.scene != scene.identity()
@@ -1219,31 +1296,163 @@ pub fn step_navigation_followers(
         let body = scene
             .component::<CharacterBody>(owner)?
             .ok_or(PhysicsError::InvalidMotion)?;
-        let position = match physics.accepted_pose(scene, owner)? {
-            Some(pose) => pose.physical_center,
-            None => crate::character_world::translation(scene, owner)?.as_dvec3(),
+        let (position, orientation) = match physics.accepted_pose(scene, owner)? {
+            Some(pose) => (pose.physical_center, pose.physical_rotation),
+            None => {
+                let rotation = scene.local(owner)?.rotation;
+                (
+                    crate::character_world::translation(scene, owner)?.as_dvec3(),
+                    DQuat::from_array(rotation.to_array().map(f64::from)).normalize(),
+                )
+            }
         };
-        let next = follower.cursor_at(follower.next, position);
-        if let Some(target) = follower.waypoints.get(next) {
+        positions.push(position);
+        orientations.push(orientation);
+        let mut cursor = follower.cursor_at(follower.next, position);
+        let agent = scene
+            .component::<NavAgentElement>(owner)
+            .map_err(PhysicsError::from)?
+            .copied();
+        let mut displacement = None;
+        let mut state = None;
+        let mut sample_index = None;
+        if let Some(agent) = agent {
+            if !agent.valid() {
+                return Err(PhysicsError::InvalidMotion);
+            }
+            let step = agent::plan_agent_step(
+                position,
+                &follower.waypoints,
+                cursor,
+                follower.tolerance,
+                &agent,
+                follower.agent.unwrap_or_default(),
+                dt,
+            );
+            cursor = step.next;
+            displacement = step.displacement;
+            state = Some(step.state);
+            sample_index = Some(samples.len());
+            let predicted = displacement.unwrap_or(DVec3::ZERO);
+            samples.push(agent::AvoidanceSample {
+                position: [position.x + predicted.x, position.z + predicted.z],
+                priority: agent.avoidance_priority,
+                radius: f64::from(agent.avoidance_radius),
+            });
+        } else if let Some(target) = follower.waypoints.get(cursor) {
             let max_distance = body.speed * dt;
             if !max_distance.is_finite() || max_distance < 0. {
                 return Err(PhysicsError::InvalidMotion);
             }
-            motions.push((
-                owner,
-                planar_delta(*target, position)
-                    .clamp_length_max(max_distance)
-                    .as_vec3(),
-            ));
+            displacement = Some(planar_delta(*target, position).clamp_length_max(max_distance));
         }
-        cursors.push(next);
+        agents.push(agent);
+        states.push(state);
+        displacements.push(displacement);
+        sample_of.push(sample_index);
+        cursors.push(cursor);
     }
 
-    physics.fixed_step_with_motion(scene, input, dt, &motions)?;
-    for (follower, next) in followers.iter_mut().zip(cursors) {
-        follower.next = physics.states.get(&follower.owner).map_or(next, |body| {
-            follower.cursor_at(next, crate::precise_center(body.state.body))
-        });
+    let separation = agent::separation_displacements(&samples);
+    for (index, sample_index) in sample_of.iter().enumerate() {
+        let (Some(sample_index), Some(displacement), Some(agent)) =
+            (sample_index, displacements[index], agents[index])
+        else {
+            continue;
+        };
+        let separation = separation[*sample_index];
+        if separation == [0.0, 0.0] {
+            continue;
+        }
+        let max_step = f64::from(agent.speed) * dt;
+        let combined = DVec3::new(
+            displacement.x + separation[0],
+            0.0,
+            displacement.z + separation[1],
+        );
+        displacements[index] = Some(combined.clamp_length_max(max_step));
+    }
+
+    let mut rotations = vec![Vec3::ZERO; followers.len()];
+    let mut any_rotation = false;
+    for index in 0..followers.len() {
+        let (Some(agent), Some(displacement)) = (agents[index], displacements[index]) else {
+            continue;
+        };
+        if agent.angular_speed <= 0.0 {
+            continue;
+        }
+        let direction = DVec2::new(displacement.x, displacement.z);
+        if direction.length_squared() <= 1e-18 {
+            continue;
+        }
+        if scene
+            .component::<crate::AngularMotion>(followers[index].owner)
+            .map_err(PhysicsError::from)?
+            .is_some()
+        {
+            continue;
+        }
+        let angular = agent::facing_angular_displacement(
+            orientations[index],
+            direction,
+            agent.angular_speed,
+            dt,
+        );
+        if angular != DVec3::ZERO {
+            rotations[index] = angular.as_vec3();
+            any_rotation = true;
+        }
+    }
+
+    if any_rotation {
+        let motions: Vec<crate::CharacterMotion> = (0..followers.len())
+            .filter_map(|index| {
+                displacements[index].map(|displacement| crate::CharacterMotion {
+                    owner: followers[index].owner,
+                    displacement: displacement.as_vec3(),
+                    angular_displacement: rotations[index],
+                })
+            })
+            .collect();
+        physics.fixed_step_with_rigid_motion(scene, input, dt, &motions)?;
+    } else {
+        let motions: Vec<(NodeId, Vec3)> = (0..followers.len())
+            .filter_map(|index| {
+                displacements[index]
+                    .map(|displacement| (followers[index].owner, displacement.as_vec3()))
+            })
+            .collect();
+        physics.fixed_step_with_motion(scene, input, dt, &motions)?;
+    }
+
+    for (index, follower) in followers.iter_mut().enumerate() {
+        let position_after = physics
+            .states
+            .get(&follower.owner)
+            .map_or(positions[index], |body| {
+                crate::precise_center(body.state.body)
+            });
+        let mut next = follower.cursor_at(cursors[index], position_after);
+        let state = if let (Some(agent), Some(mut state)) = (agents[index], states[index]) {
+            if next + 1 == follower.waypoints.len()
+                && planar_delta(follower.waypoints[next], position_after).length()
+                    <= f64::from(agent.stopping_distance) + follower.tolerance
+            {
+                next = follower.waypoints.len();
+            }
+            if next == follower.waypoints.len() {
+                None
+            } else {
+                let delta = planar_delta(position_after, positions[index]);
+                state.velocity = [delta.x / dt, delta.z / dt];
+                Some(state)
+            }
+        } else {
+            None
+        };
+        follower.next = next;
+        follower.agent = state;
     }
     Ok(())
 }

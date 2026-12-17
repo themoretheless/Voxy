@@ -10,9 +10,9 @@ use voxy_gameplay::{
     AudioHighPassFilter, AudioListener, AudioLowPassFilter, AudioRange, AudioReverb,
     AudioReverbFilter, AudioSource, BoxCollider, BoxTrigger, CharacterBody, CollisionLayers,
     FollowCamera, KinematicBody, LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource,
-    NavAreaElement, NavMeshLinkElement, NavObstacleElement, NavPolygonElement, NpcDestination,
-    NpcNavMeshDestination, NpcRoute, PhysicsJoint, PhysicsJointKind, RigidPointForce,
-    RigidPointLoads, UiElement,
+    NavAgentElement, NavAreaElement, NavMeshLinkElement, NavObstacleElement, NavPolygonElement,
+    NpcDestination, NpcNavMeshDestination, NpcRoute, PhysicsJoint, PhysicsJointKind,
+    RigidPointForce, RigidPointLoads, UiElement,
 };
 use voxy_scene::ObjectId;
 
@@ -354,6 +354,12 @@ fn gameplay_motion_and_nav_schemas() -> Vec<SchemaEntry> {
             },
         ),
         entry(
+            "game.nav-agent.v1",
+            "navigation",
+            "Unity NavMeshAgent-like movement profile for a CharacterBody + NpcDestination follower: acceleration-limited speed, stopping distance, auto braking, deterministic avoidance and facing.",
+            &NavAgentElement::default(),
+        ),
+        entry(
             "game.angular-motion.v1",
             "gameplay",
             "Continuous fixed-step rotation around a local axis.",
@@ -494,7 +500,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 95);
+        assert_eq!(schemas.len(), 97);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),

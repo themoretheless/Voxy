@@ -164,6 +164,9 @@ impl SceneUiRuntime {
 
     /// Sets the range of one live input without moving keyboard focus.
     pub fn set_text_selection(&mut self, owner: NodeId, anchor: usize, cursor: usize) -> bool {
+        if !self.owner_interactive(owner) {
+            return false;
+        }
         self.text_inputs
             .get_mut(&owner)
             .is_some_and(|input| input.set_selection(anchor, cursor))

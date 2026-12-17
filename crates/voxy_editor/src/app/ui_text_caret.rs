@@ -77,6 +77,9 @@ pub(super) fn append(
                 zoom: 1.0,
                 scrollable: false,
                 enabled: true,
+                group_alpha: 1.0,
+                interactable: true,
+                blocks_raycasts: true,
                 selected: None,
             });
         };

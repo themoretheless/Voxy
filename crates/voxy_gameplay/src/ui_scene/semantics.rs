@@ -36,7 +36,8 @@ impl UiElementSnapshot {
 
 impl SceneUiSnapshot {
     /// Visible accessibility nodes in painter order. Hidden nodes, clipped-away
-    /// nodes and disabled ancestry are resolved before publication.
+    /// nodes, disabled ancestry and non-interactable CanvasGroup subtrees are
+    /// resolved before publication.
     #[must_use]
     pub fn accessibility_tree(&self) -> Vec<UiAccessibilityNode> {
         self.elements
@@ -50,7 +51,7 @@ impl SceneUiSnapshot {
                     description: description.to_owned(),
                     rect: element.rect,
                     clip: element.clip,
-                    enabled: element.enabled,
+                    enabled: element.interactive(),
                     checked: element.control_state.map(|(_, checked)| checked),
                     value: element.control_state.map(|(value, _)| value),
                     min_value: element.control.map(|control| control.min),

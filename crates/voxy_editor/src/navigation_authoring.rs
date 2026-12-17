@@ -37,8 +37,23 @@ pub(crate) fn schema_field_label<'a>(schema: &str, path: &'a str) -> Option<&'a 
         "game.nav-bounds.v1" => nav_bounds_field_label(path),
         "game.nav-area.v1" => nav_area_field_label(path),
         "game.nav-obstacle.v1" => nav_obstacle_field_label(path),
+        "game.nav-agent.v1" => nav_agent_field_label(path),
         _ => None,
     }
+}
+
+fn nav_agent_field_label(path: &str) -> Option<&'static str> {
+    Some(match path {
+        "/speed" => "Agent speed (m/s)",
+        "/acceleration" => "Acceleration (m/s²)",
+        "/angular_speed" => "Angular speed (deg/s)",
+        "/stopping_distance" => "Stopping distance (m)",
+        "/auto_braking" => "Auto braking",
+        "/auto_repath" => "Auto repath",
+        "/avoidance_priority" => "Avoidance priority",
+        "/avoidance_radius" => "Avoidance radius (m)",
+        _ => return None,
+    })
 }
 
 fn nav_polygon_field_label(path: &str) -> Option<&'static str> {
@@ -289,6 +304,20 @@ mod tests {
             schema_field_label("game.nav-area.v1", "/area_filter/0"),
             None
         );
+        for (path, label) in [
+            ("/speed", "Agent speed (m/s)"),
+            ("/acceleration", "Acceleration (m/s²)"),
+            ("/angular_speed", "Angular speed (deg/s)"),
+            ("/stopping_distance", "Stopping distance (m)"),
+            ("/auto_braking", "Auto braking"),
+            ("/auto_repath", "Auto repath"),
+            ("/avoidance_priority", "Avoidance priority"),
+            ("/avoidance_radius", "Avoidance radius (m)"),
+        ] {
+            assert_eq!(schema_field_label("game.nav-agent.v1", path), Some(label));
+        }
+        assert_eq!(schema_field_label("game.nav-agent.v1", "/speed/0"), None);
+        assert_eq!(schema_field_label("game.nav-agent.v1", "/unknown"), None);
         assert_eq!(schema_field_label("game.character.v1", "/goal/0"), None);
     }
 }

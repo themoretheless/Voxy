@@ -148,7 +148,7 @@ pub(crate) fn track_at(
         .elements
         .iter()
         .rev()
-        .filter(|e| e.scrollable && e.enabled)
+        .filter(|e| e.scrollable && e.raycast_target())
     {
         let Some(clip) = panel.clip else { continue };
         if !(0..2).all(|i| (clip[i]..=clip[i] + clip[i + 2]).contains(&cursor[i])) {
@@ -182,7 +182,7 @@ pub fn scrollbar_input_rects(
         .elements
         .iter()
         .rev()
-        .filter(|e| e.scrollable && e.enabled)
+        .filter(|e| e.scrollable && e.raycast_target())
     {
         let Some(clip) = panel.clip else { continue };
         let Some(bounds) = bounds_for(snapshot, graph, panel) else {

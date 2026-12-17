@@ -531,10 +531,35 @@ pub struct UiElementSnapshot {
     /// Whether this element owns a `UiScroll` container.
     pub scrollable: bool,
     pub enabled: bool,
+    /// Effective `UiCanvasGroup` alpha multiplier applied to this snapshot's
+    /// `descriptor.color`, text color and image tint (one when unaffected).
+    pub group_alpha: f32,
+    /// Effective `UiCanvasGroup` interactability: `false` removes this element
+    /// from UI input dispatch while its visuals and state remain.
+    pub interactable: bool,
+    /// Effective `UiCanvasGroup` raycast blocking: `false` omits this element
+    /// from pointer hit regions so pointer events pass through to elements
+    /// painted beneath.
+    pub blocks_raycasts: bool,
     /// Selected state for dropdown/tab-bar option elements.
     pub selected: Option<bool>,
 }
 impl UiElementSnapshot {
+    /// Whether this element accepts UI input: authored/inherited `enabled` and
+    /// every affecting `UiCanvasGroup` is interactable.
+    #[must_use]
+    pub fn interactive(&self) -> bool {
+        self.enabled && self.interactable
+    }
+
+    /// Whether pointer hit testing may target this element. A raycast-blocked
+    /// CanvasGroup subtree is skipped by the pointer router so the element
+    /// beneath receives the press.
+    #[must_use]
+    pub fn raycast_target(&self) -> bool {
+        self.interactive() && self.blocks_raycasts
+    }
+
     fn labelled_toggle(&self) -> bool {
         self.control
             .is_some_and(|c| matches!(c.kind, UiControlKind::Checkbox | UiControlKind::RadioButton))
@@ -594,6 +619,8 @@ pub struct SceneUiSnapshot {
 
 mod localization;
 pub use localization::{SceneUiLocalizedExtras, resolve_scene_ui_localized_extras};
+pub mod canvas_group;
+pub use canvas_group::UiCanvasGroup;
 mod semantics;
 
 fn intersection(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 4]> {
@@ -623,6 +650,7 @@ struct UiDescriptors {
     layouts: HashMap<NodeId, UiLayoutGroup>,
     layout_children: HashMap<NodeId, UiLayoutChild>,
     text_alignments: HashMap<NodeId, UiTextAlignment>,
+    canvas_groups: HashMap<NodeId, UiCanvasGroup>,
 }
 
 #[expect(
@@ -634,7 +662,10 @@ fn collect_ui_descriptors(
     capacity: usize,
     viewport: [f32; 2],
 ) -> Result<UiDescriptors, GameplayError> {
-    let mut descriptors = UiDescriptors::default();
+    let mut descriptors = UiDescriptors {
+        canvas_groups: canvas_group::collect_canvas_groups(scene)?,
+        ..UiDescriptors::default()
+    };
     let mut text_bytes = 0_usize;
     let localized_text = localization::resolve_scene_ui_text(scene)?;
     for (owner, authored) in scene.components::<UiElement>() {
@@ -1293,10 +1324,17 @@ pub fn extract_scene_ui(
         }
         let control = descriptors.controls.get(&owner).copied();
         let selected = selected_option(scene, &descriptors, owner)?;
+        let canvas =
+            canvas_group::resolve_canvas_group_effect(scene, &descriptors.canvas_groups, owner)?;
+        // Alpha is applied to the extracted copies only; authored descriptors
+        // and the descriptors map stay untouched.
+        let mut descriptor = (*descriptor).clone();
+        let mut image = descriptors.images.get(&owner).cloned();
+        canvas_group::apply_canvas_alpha(&mut descriptor, image.as_mut(), canvas.alpha);
         elements.push(UiElementSnapshot {
             owner,
-            descriptor: (*descriptor).clone(),
-            image: descriptors.images.get(&owner).cloned(),
+            descriptor,
+            image,
             control,
             control_state: control.map(|control| (control.value, control.checked)),
             accessibility: descriptors.accessibility.get(&owner).cloned(),
@@ -1321,6 +1359,9 @@ pub fn extract_scene_ui(
                 .map_or(1.0, |scroll| scroll.zoom),
             scrollable: descriptors.scrolls.contains_key(&owner),
             enabled,
+            group_alpha: canvas.alpha,
+            interactable: canvas.interactable,
+            blocks_raycasts: canvas.blocks_raycasts,
             selected,
         });
     }

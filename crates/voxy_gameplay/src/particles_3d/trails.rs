@@ -21,6 +21,13 @@
 //! alpha is multiplied by the strip fade (`alpha_start` at the head, `alpha_end`
 //! at the tail). The web client has no particle renderer, so trail snapshots
 //! have no web consumer.
+//!
+//! With `color_over_lifetime` set, `ParticleSystem::step` writes both `color`
+//! and `end_color` to the current gradient sample
+//! (`spawn_color * gradient(progress_now)`), so every vertex of the strip gets
+//! that same current colour before the strip's own alpha fade; per-vertex
+//! gradient sampling is not applied. Emitters without the gradient keep the
+//! legacy per-vertex `color -> end_color` interpolation.
 
 use super::*;
 

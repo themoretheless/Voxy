@@ -729,6 +729,7 @@ fn stage_state(
         return Err(NavigationRuntimeError::Cancelled);
     }
     navmesh::validate_descriptors(scene)?;
+    super::agent::validate_descriptors(scene)?;
     let raw_grid_destinations: Vec<(NodeId, NpcDestination)> = scene
         .active_components::<NpcDestination>()
         .map(|(owner, destination)| (owner, destination.clone()))
@@ -2529,6 +2530,34 @@ mod tests {
             points(runtime.route(owner).expect("retained route")),
             filtered_route
         );
+        Ok(())
+    }
+
+    #[test]
+    fn agent_movement_parameters_do_not_change_fingerprint_or_replan() -> TestResult {
+        let (mut scene, owner) = grid_scene(4, 1)?;
+        scene.insert_component(owner, crate::navigation::NavAgentElement::default())?;
+        let mut runtime = NavigationRuntime::new();
+        let first = refresh(&mut runtime, &scene)?;
+        assert_eq!(first.state, NavigationRefreshState::Rebuilt);
+        let fingerprint = runtime.fingerprint().expect("fingerprint");
+        let route = points(runtime.route(owner).expect("route"));
+        let revision = runtime.revision();
+
+        let agent = scene
+            .component_mut::<crate::navigation::NavAgentElement>(owner)?
+            .expect("agent");
+        agent.speed = 12.0;
+        agent.acceleration = 32.0;
+        agent.angular_speed = 720.0;
+        agent.stopping_distance = 2.5;
+        agent.avoidance_priority = 3;
+        agent.avoidance_radius = 1.5;
+        let second = refresh(&mut runtime, &scene)?;
+        assert_eq!(second.state, NavigationRefreshState::Unchanged);
+        assert_eq!(runtime.fingerprint(), Some(fingerprint));
+        assert_eq!(runtime.revision(), revision);
+        assert_eq!(points(runtime.route(owner).expect("route")), route);
         Ok(())
     }
 }

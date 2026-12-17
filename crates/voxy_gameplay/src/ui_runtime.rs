@@ -175,9 +175,9 @@ impl SceneUiRuntime {
         }
         let track = drag.track;
         if !self.snapshot.as_ref().is_some_and(|s| {
-            s.elements
-                .iter()
-                .any(|e| e.owner == track.owner && e.enabled && e.scrollable && e.clip.is_some())
+            s.elements.iter().any(|e| {
+                e.owner == track.owner && e.raycast_target() && e.scrollable && e.clip.is_some()
+            })
         }) {
             self.end_scrollbar_drag();
             return Ok(false);
@@ -228,10 +228,25 @@ impl SceneUiRuntime {
         self.scroll_owner(scene, owner, delta)
     }
 
-    /// Sets an explicit `UiScroll` owner's offset without pointer input.
+    /// Sets an explicit `UiScroll` owner's offset without pointer input. A
+    /// disabled or non-interactable owner is ignored.
     /// # Errors
     /// Rejects nonfinite offsets or a missing/malformed scroll component.
     pub fn set_scroll_owner(
+        &mut self,
+        scene: &mut SceneGraph,
+        owner: NodeId,
+        offset: [f32; 2],
+    ) -> Result<bool, GameplayError> {
+        if !self.owner_interactive(owner) {
+            return Ok(false);
+        }
+        self.set_scroll_owner_unchecked(scene, owner, offset)
+    }
+
+    /// Applies a scroll offset for an owner the caller already admitted (the
+    /// focused element's scroll ancestors, for example).
+    fn set_scroll_owner_unchecked(
         &mut self,
         scene: &mut SceneGraph,
         owner: NodeId,
@@ -270,6 +285,9 @@ impl SceneUiRuntime {
         scene: &mut SceneGraph,
         owner: NodeId,
     ) -> Result<bool, GameplayError> {
+        if !self.owner_interactive(owner) {
+            return Ok(false);
+        }
         let Some(snapshot) = self.snapshot.as_ref() else {
             return Ok(false);
         };
@@ -324,7 +342,7 @@ impl SceneUiRuntime {
         if delta == [0.0; 2] {
             return Ok(false);
         }
-        if !self.scroll_owner(scene, scroll_owner, delta)? {
+        if !self.scroll_owner_unchecked(scene, scroll_owner, delta)? {
             return Ok(false);
         }
         self.refresh(scene, viewport)?;
@@ -332,9 +350,22 @@ impl SceneUiRuntime {
     }
 
     /// Scrolls an explicit `UiScroll` owner by `delta` without pointer input.
+    /// A disabled or non-interactable owner is ignored.
     /// # Errors
     /// Rejects nonfinite deltas or a missing/malformed scroll component.
     pub fn scroll_owner(
+        &mut self,
+        scene: &mut SceneGraph,
+        owner: NodeId,
+        delta: [f32; 2],
+    ) -> Result<bool, GameplayError> {
+        if !self.owner_interactive(owner) {
+            return Ok(false);
+        }
+        self.scroll_owner_unchecked(scene, owner, delta)
+    }
+
+    fn scroll_owner_unchecked(
         &mut self,
         scene: &mut SceneGraph,
         owner: NodeId,
@@ -346,7 +377,7 @@ impl SceneUiRuntime {
         let Some(scroll) = scene.component::<UiScroll>(owner)?.copied() else {
             return Ok(false);
         };
-        self.set_scroll_owner(
+        self.set_scroll_owner_unchecked(
             scene,
             owner,
             [scroll.offset[0] + delta[0], scroll.offset[1] + delta[1]],
@@ -381,7 +412,7 @@ impl SceneUiRuntime {
         let snapshot = self.snapshot.as_ref()?;
         let mut target: Option<(NodeId, f32)> = None;
         for element in snapshot.elements.iter().rev() {
-            if !element.scrollable || !element.enabled {
+            if !element.scrollable || !element.raycast_target() {
                 continue;
             }
             let Some(rect) = element.clip else { continue };
@@ -419,7 +450,7 @@ impl SceneUiRuntime {
         };
         let mut best: Option<(NodeId, f32, bool)> = None;
         for element in &snapshot.elements {
-            if !element.enabled {
+            if !element.raycast_target() {
                 continue;
             }
             let rect = element.rect;
@@ -522,6 +553,17 @@ impl SceneUiRuntime {
         if !position.iter().all(|value| value.is_finite()) {
             return Ok(false);
         }
+        // A raycast-transparent or deactivated scroll container ends an
+        // in-flight pointer drag instead of continuing to scroll it.
+        if !self.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot
+                .elements
+                .iter()
+                .any(|element| element.owner == owner && element.raycast_target())
+        }) {
+            self.scroll_drag = None;
+            return Ok(false);
+        }
         let delta = [last[0] - position[0], last[1] - position[1]];
         if !self.scroll_owner(scene, owner, delta)? {
             self.scroll_drag = None;
@@ -539,6 +581,18 @@ impl SceneUiRuntime {
     #[must_use]
     pub fn snapshot(&self) -> Option<&SceneUiSnapshot> {
         self.snapshot.as_ref()
+    }
+    /// Whether `owner` is present in the accepted snapshot and accepts UI
+    /// input: authored/inherited `enabled` and every affecting `UiCanvasGroup`
+    /// is interactable. Raycast-transparent groups still count as interactive
+    /// for keyboard and accessibility activation.
+    fn owner_interactive(&self, owner: NodeId) -> bool {
+        self.snapshot.as_ref().is_some_and(|snapshot| {
+            snapshot
+                .elements
+                .iter()
+                .any(|element| element.owner == owner && element.interactive())
+        })
     }
     /// Localized tooltip, dropdown-option and input-hint values resolved for
     /// the latest successful [`Self::refresh`]. Empty before the first refresh
@@ -574,14 +628,15 @@ impl SceneUiRuntime {
         self.pending_control.take()
     }
     /// Moves keyboard focus to the nearest focusable element in `direction`,
-    /// measured from element centers; disabled/clipped elements are skipped.
+    /// measured from element centers; disabled/clipped/non-interactable
+    /// elements are skipped.
     #[must_use]
     pub fn focus_direction(&mut self, direction: FocusDirection) -> bool {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return false;
         };
         let focusable = |element: &crate::UiElementSnapshot| {
-            element.enabled
+            element.interactive()
                 && element.clip.is_some()
                 && (element.descriptor.action.is_some()
                     || element.control.is_some()
@@ -638,6 +693,9 @@ impl SceneUiRuntime {
     /// action buttons.
     #[must_use]
     pub fn activate_control(&mut self, owner: NodeId) -> Option<UiControlEvent> {
+        if !self.owner_interactive(owner) {
+            return None;
+        }
         let binding = self
             .controls
             .values()
@@ -666,7 +724,7 @@ impl SceneUiRuntime {
     /// clamp/quantize to their authored step; dropdown/tab-bar values round to
     /// the nearest option index.
     pub fn set_control_value(&mut self, owner: NodeId, value: f32) -> Option<UiControlEvent> {
-        if !value.is_finite() {
+        if !value.is_finite() || !self.owner_interactive(owner) {
             return None;
         }
         let binding = self
@@ -714,7 +772,7 @@ impl SceneUiRuntime {
     /// Adjusts the requested control without changing keyboard focus.
     #[must_use]
     pub fn adjust_control(&mut self, owner: NodeId, direction: f32) -> Option<UiControlEvent> {
-        if !direction.is_finite() || direction == 0.0 {
+        if !direction.is_finite() || direction == 0.0 || !self.owner_interactive(owner) {
             return None;
         }
         let binding = self
@@ -823,9 +881,9 @@ impl SceneUiRuntime {
             }
             if let Some(descriptor) = &element.text_input {
                 let mut input = self.text_state(element.owner, descriptor);
-                input.set_enabled(element.enabled && element.clip.is_some());
+                input.set_enabled(element.interactive() && element.clip.is_some());
                 text_inputs.insert(element.owner, input);
-                if element.clip.is_some() && element.enabled {
+                if element.clip.is_some() && element.interactive() {
                     visible_text.insert(element.owner);
                 }
             }
@@ -833,19 +891,24 @@ impl SceneUiRuntime {
                 let is_dropdown_option = scene
                     .component::<crate::UiDropdownOption>(element.owner)?
                     .is_some();
-                let enabled = element.enabled
+                let enabled = element.interactive()
                     && (element.descriptor.action.is_some()
                         || has_control
                         || element.text_input.is_some()
                         || element.scrollable
                         || is_dropdown_option);
                 geometry.insert(id, clip);
-                regions.push(HitRegion {
-                    id,
-                    origin: [clip[0], clip[1]],
-                    size: [clip[2], clip[3]],
-                    enabled,
-                });
+                // A raycast-transparent CanvasGroup subtree has no pointer
+                // region at all, so the router sees the next element painted
+                // beneath it. Interactable=false keeps a disabled occluder.
+                if element.blocks_raycasts {
+                    regions.push(HitRegion {
+                        id,
+                        origin: [clip[0], clip[1]],
+                        size: [clip[2], clip[3]],
+                        enabled,
+                    });
+                }
                 if enabled {
                     order.push(id);
                 }
@@ -864,16 +927,46 @@ impl SceneUiRuntime {
         self.text_caret_layouts.clear();
         self.pending_text = None;
         self.geometry = geometry;
-        self.dragging = self.dragging.filter(|id| {
-            self.controls
-                .get(id)
-                .is_some_and(|binding| binding.descriptor.kind == UiControlKind::Slider)
-        });
+        self.reconcile_pointer_drag(&snapshot);
         self.pending_control = None;
         self.next = next;
         self.snapshot = Some(snapshot);
         self.localized = localized;
         Ok(())
+    }
+
+    /// Drops pointer drag state whose accepted element no longer qualifies:
+    /// a slider that became non-interactable, or a scroll container that
+    /// became disabled, non-interactable or raycast-transparent.
+    fn reconcile_pointer_drag(&mut self, snapshot: &SceneUiSnapshot) {
+        let interactive = |owner: NodeId| {
+            snapshot
+                .elements
+                .iter()
+                .any(|element| element.owner == owner && element.interactive())
+        };
+        self.dragging = self.dragging.filter(|id| {
+            self.controls
+                .get(id)
+                .is_some_and(|binding| binding.descriptor.kind == UiControlKind::Slider)
+                && self
+                    .bindings
+                    .get(id)
+                    .is_some_and(|(owner, _)| interactive(*owner))
+        });
+        self.scroll_drag = self.scroll_drag.filter(|(owner, _)| {
+            snapshot.elements.iter().any(|element| {
+                element.owner == *owner && element.raycast_target() && element.scrollable
+            })
+        });
+        self.scrollbar_drag = self.scrollbar_drag.filter(|drag| {
+            snapshot.elements.iter().any(|element| {
+                element.owner == drag.track.owner
+                    && element.raycast_target()
+                    && element.scrollable
+                    && element.clip.is_some()
+            })
+        });
     }
     /// Updates hover state and resolves a delayed tooltip view.
     /// # Errors
@@ -891,7 +984,7 @@ impl SceneUiRuntime {
         let mut target = None;
         if let Some(snapshot) = &self.snapshot {
             for element in snapshot.elements.iter().rev() {
-                if !element.enabled
+                if !element.raycast_target()
                     || element.clip.is_none()
                     || position[0] < element.rect[0]
                     || position[1] < element.rect[1]
@@ -1063,10 +1156,9 @@ impl SceneUiRuntime {
         if let Some(owner) = target.and_then(|id| self.bindings.get(&id).map(|(owner, _)| *owner))
             && !target.is_some_and(|id| self.controls.contains_key(&id))
             && self.snapshot.as_ref().is_some_and(|snapshot| {
-                snapshot
-                    .elements
-                    .iter()
-                    .any(|element| element.owner == owner && element.scrollable && element.enabled)
+                snapshot.elements.iter().any(|element| {
+                    element.owner == owner && element.scrollable && element.raycast_target()
+                })
             })
         {
             self.scroll_drag = Some((owner, self.pointer.position().unwrap_or([0.0; 2])));
@@ -1144,22 +1236,33 @@ impl SceneUiRuntime {
         let mut event = None;
         match result.action {
             PointerAction::Release { id, clicked: true } => {
-                if let Some(binding) = self.controls.get(&id).cloned() {
-                    match binding.descriptor.kind {
-                        UiControlKind::Checkbox => self.toggle_checkbox(binding),
-                        UiControlKind::RadioButton => self.select_radio(binding),
-                        UiControlKind::Slider => {
-                            if let Some(position) = self.pointer.position() {
-                                self.update_slider(id, position);
+                // The accepted snapshot admits the target; a stale capture
+                // whose owner became non-interactable without a refresh must
+                // not dispatch an action or toggle a control.
+                let admitted = self
+                    .bindings
+                    .get(&id)
+                    .is_some_and(|(owner, _)| self.owner_interactive(*owner));
+                if admitted {
+                    if let Some(binding) = self.controls.get(&id).cloned() {
+                        match binding.descriptor.kind {
+                            UiControlKind::Checkbox => self.toggle_checkbox(binding),
+                            UiControlKind::RadioButton => self.select_radio(binding),
+                            UiControlKind::Slider => {
+                                if let Some(position) = self.pointer.position() {
+                                    self.update_slider(id, position);
+                                }
+                                self.dragging = None;
+                                self.pending_control = Some(self.control_event(binding));
                             }
-                            self.dragging = None;
-                            self.pending_control = Some(self.control_event(binding));
+                            UiControlKind::ProgressBar => {}
+                            UiControlKind::Dropdown | UiControlKind::TabBar => {}
                         }
-                        UiControlKind::ProgressBar => {}
-                        UiControlKind::Dropdown | UiControlKind::TabBar => {}
+                    } else {
+                        event = self.event(id);
                     }
-                } else {
-                    event = self.event(id);
+                } else if self.dragging == Some(id) {
+                    self.dragging = None;
                 }
             }
             PointerAction::Release { id, clicked: false } if self.dragging == Some(id) => {
@@ -1301,7 +1404,12 @@ impl SceneUiRuntime {
     }
     pub fn key_release(&mut self) -> Option<UiActionEvent> {
         match self.focus.release() {
-            KeyAction::Release { id, clicked: true } => {
+            KeyAction::Release { id, clicked: true }
+                if self
+                    .bindings
+                    .get(&id)
+                    .is_some_and(|(owner, _)| self.owner_interactive(*owner)) =>
+            {
                 if let Some(binding) = self.controls.get(&id).cloned()
                     && binding.descriptor.kind == UiControlKind::Checkbox
                 {
@@ -2770,6 +2878,460 @@ mod tests {
         assert!(ui.focus_owner(left));
         assert!(ui.focus_direction(FocusDirection::Right));
         assert_eq!(ui.focused_owner(), Some(right));
+    }
+}
+
+#[cfg(test)]
+mod canvas_group_runtime_tests {
+    use super::*;
+    use crate::ui_scene::UiCanvasGroup;
+    use crate::{UiElement, UiScroll, UiTextInput, UiTooltip};
+    use voxy_scene::Transform;
+
+    fn element(origin: [f32; 2], size: [f32; 2], action: Option<&str>, layer: i16) -> UiElement {
+        UiElement {
+            origin,
+            size,
+            color: [0.2, 0.3, 0.4, 1.0],
+            layer,
+            enabled: true,
+            action: action.map(str::to_owned),
+            text: None,
+        }
+    }
+
+    fn spawn(scene: &mut SceneGraph, parent: Option<NodeId>, value: UiElement) -> NodeId {
+        let node = scene.spawn(parent, Transform::default()).unwrap();
+        scene.insert_component(node, value).unwrap();
+        node
+    }
+
+    fn group(alpha: f32, interactable: bool, blocks_raycasts: bool) -> UiCanvasGroup {
+        UiCanvasGroup {
+            alpha,
+            interactable,
+            blocks_raycasts,
+            ignore_parent_groups: false,
+        }
+    }
+
+    fn tooltip(text: &str) -> UiTooltip {
+        UiTooltip {
+            text: text.into(),
+            font: "interface".into(),
+            delay: 0.5,
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one session walks pointer, focus, text, control and re-enable transitions"
+    )]
+    fn interactable_false_blocks_pointer_actions_controls_text_and_clears_focus() {
+        let mut scene = SceneGraph::new(8);
+        let root = spawn(
+            &mut scene,
+            None,
+            element([0., 0.], [0.8, 1.], Some("group"), 0),
+        );
+        let inside = spawn(
+            &mut scene,
+            Some(root),
+            element([0., 0.], [0.4, 0.4], Some("inside"), 0),
+        );
+        let checkbox = spawn(
+            &mut scene,
+            Some(root),
+            element([0.5, 0.], [0.25, 0.2], None, 0),
+        );
+        scene
+            .insert_component(checkbox, UiControl::checkbox(false))
+            .unwrap();
+        let text = spawn(
+            &mut scene,
+            Some(root),
+            element([0., 0.5], [0.5, 0.25], None, 0),
+        );
+        scene
+            .insert_component(
+                text,
+                UiTextInput {
+                    text: "ab".into(),
+                    max_bytes: 8,
+                },
+            )
+            .unwrap();
+        let outside = spawn(
+            &mut scene,
+            None,
+            element([0.8, 0.8], [0.2, 0.2], Some("outside"), 0),
+        );
+        scene
+            .insert_component(root, group(1.0, true, true))
+            .unwrap();
+
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        assert_eq!(ui.pointer_target([10., 10.]), Some((inside, true)));
+        ui.pointer_move(Some([10., 10.]));
+        assert!(ui.pointer_press().unwrap());
+        assert_eq!(ui.focused_owner(), Some(inside));
+        let (consumed, event) = ui.pointer_release();
+        assert!(consumed);
+        assert_eq!(event.unwrap().action, "inside");
+
+        ui.pointer_move(Some([10., 60.]));
+        assert!(ui.pointer_press().unwrap());
+        assert_eq!(ui.focused_owner(), Some(text));
+        assert_eq!(ui.text_focus(), Some(text));
+        ui.pointer_release();
+
+        scene
+            .component_mut::<UiCanvasGroup>(root)
+            .unwrap()
+            .unwrap()
+            .interactable = false;
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        assert_eq!(ui.focused_owner(), None);
+        assert_eq!(ui.text_focus(), None);
+        let snapshot = ui.snapshot().unwrap();
+        let snapshot_of = |owner| {
+            snapshot
+                .elements
+                .iter()
+                .find(|element| element.owner == owner)
+                .unwrap()
+        };
+        assert!(!snapshot_of(inside).interactable);
+        assert!(snapshot_of(inside).blocks_raycasts);
+        assert!(
+            !snapshot_of(root).interactable,
+            "the group node's own UI element is included"
+        );
+        assert!(snapshot_of(outside).interactable);
+        assert_eq!(ui.pointer_target([10., 10.]), Some((inside, false)));
+        assert!(!ui.interactive_at([10., 10.]));
+        assert!(!ui.interactive_at([10., 60.]));
+        assert!(ui.interactive_at([90., 90.]));
+
+        ui.pointer_move(Some([10., 10.]));
+        assert!(ui.pointer_press().unwrap());
+        assert_eq!(ui.focused_owner(), None);
+        let (consumed, event) = ui.pointer_release();
+        assert!(
+            consumed,
+            "non-interactable subtree keeps its disabled occluder"
+        );
+        assert!(event.is_none());
+
+        // The checkbox is a disabled occluder: no toggle, no focus, no state
+        // change and no accessibility activation.
+        assert_eq!(ui.pointer_target([50., 10.]), Some((checkbox, false)));
+        ui.pointer_move(Some([50., 10.]));
+        assert!(ui.pointer_press().unwrap());
+        assert_eq!(ui.focused_owner(), None);
+        assert!(ui.pointer_release().1.is_none());
+        assert!(ui.take_control_event().is_none());
+        assert_eq!(ui.control_value(checkbox), Some((0.0, false)));
+        assert!(ui.activate_control(checkbox).is_none());
+        assert!(ui.set_control_value(checkbox, 1.0).is_none());
+        assert!(ui.adjust_control(checkbox, 1.0).is_none());
+        assert_eq!(ui.control_value(checkbox), Some((0.0, false)));
+
+        // Text focus cannot be acquired through pointer or explicit focus.
+        ui.pointer_move(Some([10., 60.]));
+        assert!(ui.pointer_press().unwrap());
+        assert_eq!(ui.focused_owner(), None);
+        assert_eq!(ui.text_focus(), None);
+        ui.pointer_release();
+
+        // Focus traversal skips the whole subtree; only the outside button
+        // remains focusable.
+        ui.traverse(false);
+        assert_eq!(ui.focused_owner(), Some(outside));
+        assert!(!ui.focus_owner(inside));
+        assert!(!ui.focus_owner(checkbox));
+        assert!(!ui.focus_owner(text));
+        ui.key_press();
+        assert_eq!(ui.key_release().unwrap().action, "outside");
+        assert!(!ui.focus_direction(FocusDirection::Left));
+
+        // Re-enabling restores input without losing control state.
+        scene
+            .component_mut::<UiCanvasGroup>(root)
+            .unwrap()
+            .unwrap()
+            .interactable = true;
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        ui.pointer_move(Some([10., 10.]));
+        assert!(ui.pointer_press().unwrap());
+        assert_eq!(ui.focused_owner(), Some(inside));
+        assert_eq!(ui.pointer_release().1.unwrap().action, "inside");
+        ui.pointer_move(Some([50., 10.]));
+        assert!(ui.pointer_press().unwrap());
+        ui.pointer_release();
+        let control_event = ui.take_control_event().unwrap();
+        assert_eq!(control_event.owner, checkbox);
+        assert!(control_event.checked);
+        assert_eq!(ui.control_value(checkbox), Some((1.0, true)));
+
+        scene
+            .component_mut::<UiCanvasGroup>(root)
+            .unwrap()
+            .unwrap()
+            .interactable = false;
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        assert_eq!(ui.control_value(checkbox), Some((1.0, true)));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one session walks wheel, pinch, drag, scrollbar and raycast-toggle transitions"
+    )]
+    fn interactable_false_blocks_scroll_input_and_blocks_raycasts_omits_scroll_yields() {
+        let mut scene = SceneGraph::new(4);
+        let root = spawn(&mut scene, None, element([0., 0.], [1., 1.], None, 1));
+        scene
+            .insert_component(
+                root,
+                UiScroll {
+                    offset: [0.; 2],
+                    zoom: 1.0,
+                },
+            )
+            .unwrap();
+        let content = spawn(&mut scene, Some(root), element([0., 0.], [2., 2.], None, 0));
+        scene
+            .insert_component(root, group(1.0, true, true))
+            .unwrap();
+
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        assert!(!crate::scrollbar_input_rects(ui.snapshot().unwrap(), &scene).is_empty());
+        assert!(ui.scroll_at(&mut scene, [50., 50.], [0., 10.]).unwrap());
+        assert_eq!(
+            scene.component::<UiScroll>(root).unwrap().unwrap().offset,
+            [0., 10.]
+        );
+        assert!(ui.pinch_at(&mut scene, [50., 50.], 1.5).unwrap());
+        assert_eq!(
+            scene.component::<UiScroll>(root).unwrap().unwrap().zoom,
+            1.5
+        );
+        assert!(ui.begin_scrollbar_drag(&scene, [99., 50.]));
+        ui.end_scrollbar_drag();
+        assert!(ui.set_scroll_owner(&mut scene, root, [0., 0.]).unwrap());
+
+        scene
+            .component_mut::<UiCanvasGroup>(root)
+            .unwrap()
+            .unwrap()
+            .interactable = false;
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        assert!(!ui.scroll_at(&mut scene, [50., 50.], [0., 10.]).unwrap());
+        assert!(!ui.pinch_at(&mut scene, [50., 50.], 2.0).unwrap());
+        assert_eq!(
+            scene.component::<UiScroll>(root).unwrap().unwrap().offset,
+            [0., 0.]
+        );
+        assert_eq!(
+            scene.component::<UiScroll>(root).unwrap().unwrap().zoom,
+            1.5
+        );
+        assert!(!ui.scroll_owner(&mut scene, root, [0., 10.]).unwrap());
+        assert!(!ui.set_scroll_owner(&mut scene, root, [0., 10.]).unwrap());
+        assert!(!ui.scroll_into_view(&mut scene, content).unwrap());
+        assert!(!ui.begin_scrollbar_drag(&scene, [99., 50.]));
+        assert!(crate::scrollbar_input_rects(ui.snapshot().unwrap(), &scene).is_empty());
+        ui.pointer_move(Some([50., 50.]));
+        assert!(ui.pointer_press().unwrap(), "the container still occludes");
+        assert!(!ui.scroll_drag_active());
+        ui.pointer_release();
+        assert!(!ui.drag_scroll(&mut scene).unwrap());
+
+        scene
+            .component_mut::<UiCanvasGroup>(root)
+            .unwrap()
+            .unwrap()
+            .interactable = true;
+        scene
+            .component_mut::<UiCanvasGroup>(root)
+            .unwrap()
+            .unwrap()
+            .blocks_raycasts = false;
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        assert_eq!(ui.pointer_target([50., 50.]), None);
+        assert!(!ui.scroll_at(&mut scene, [50., 50.], [0., 10.]).unwrap());
+        assert!(!ui.pinch_at(&mut scene, [50., 50.], 2.0).unwrap());
+        assert!(!ui.begin_scrollbar_drag(&scene, [99., 50.]));
+        assert!(crate::scrollbar_input_rects(ui.snapshot().unwrap(), &scene).is_empty());
+        ui.pointer_move(Some([50., 50.]));
+        assert!(
+            !ui.pointer_press().unwrap(),
+            "pointer passes through to the background"
+        );
+        ui.pointer_release();
+        // Raycast transparency only affects pointer input: keyboard and
+        // explicit scroll owners remain available.
+        assert!(ui.scroll_owner(&mut scene, root, [0., 10.]).unwrap());
+        assert!(ui.focus_owner(root));
+        assert!(ui.scroll_focused_page(&mut scene, 1).unwrap());
+        assert_eq!(
+            scene.component::<UiScroll>(root).unwrap().unwrap().offset,
+            [0., 60.]
+        );
+
+        scene
+            .component_mut::<UiCanvasGroup>(root)
+            .unwrap()
+            .unwrap()
+            .blocks_raycasts = true;
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        assert!(ui.begin_scrollbar_drag(&scene, [99., 50.]));
+        ui.end_scrollbar_drag();
+        assert!(ui.scroll_at(&mut scene, [50., 50.], [0., 10.]).unwrap());
+
+        // An in-flight drag ends when the group turns non-interactable ...
+        ui.pointer_move(Some([50., 50.]));
+        assert!(ui.pointer_press().unwrap());
+        assert!(ui.scroll_drag_active());
+        ui.pointer_move(Some([50., 70.]));
+        assert!(ui.drag_scroll(&mut scene).unwrap());
+        scene
+            .component_mut::<UiCanvasGroup>(root)
+            .unwrap()
+            .unwrap()
+            .interactable = false;
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        assert!(!ui.scroll_drag_active());
+        assert!(!ui.drag_scroll(&mut scene).unwrap());
+        assert!(ui.pointer_release().1.is_none());
+
+        // ... or when it becomes raycast-transparent.
+        scene
+            .component_mut::<UiCanvasGroup>(root)
+            .unwrap()
+            .unwrap()
+            .interactable = true;
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        ui.pointer_move(Some([50., 50.]));
+        assert!(ui.pointer_press().unwrap());
+        assert!(ui.scroll_drag_active());
+        scene
+            .component_mut::<UiCanvasGroup>(root)
+            .unwrap()
+            .unwrap()
+            .blocks_raycasts = false;
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        assert!(!ui.scroll_drag_active());
+        assert!(!ui.drag_scroll(&mut scene).unwrap());
+        ui.pointer_release();
+    }
+
+    #[test]
+    fn blocks_raycasts_false_passes_pointer_and_hover_but_keeps_keyboard_and_visuals() {
+        let mut scene = SceneGraph::new(8);
+        let below = spawn(
+            &mut scene,
+            None,
+            element([0., 0.], [1., 1.], Some("below"), 0),
+        );
+        scene.insert_component(below, tooltip("below tip")).unwrap();
+        let root = spawn(
+            &mut scene,
+            None,
+            element([0., 0.], [1., 1.], Some("above"), 1),
+        );
+        let child = spawn(
+            &mut scene,
+            Some(root),
+            element([0., 0.], [1., 1.], Some("above_child"), 2),
+        );
+        scene.insert_component(child, tooltip("above tip")).unwrap();
+        scene
+            .insert_component(root, group(1.0, true, true))
+            .unwrap();
+
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        assert_eq!(ui.pointer_target([50., 50.]), Some((child, true)));
+        ui.pointer_move(Some([50., 50.]));
+        ui.update_hover(&scene, 1.0).unwrap();
+        assert_eq!(ui.tooltip().unwrap().owner, child);
+        assert!(ui.pointer_press().unwrap());
+        assert_eq!(ui.pointer_release().1.unwrap().action, "above_child");
+
+        scene
+            .component_mut::<UiCanvasGroup>(root)
+            .unwrap()
+            .unwrap()
+            .blocks_raycasts = false;
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        let snapshot = ui.snapshot().unwrap();
+        let child_snapshot = snapshot
+            .elements
+            .iter()
+            .find(|element| element.owner == child)
+            .unwrap();
+        assert!(child_snapshot.interactable);
+        assert!(!child_snapshot.blocks_raycasts);
+        assert_eq!(
+            child_snapshot.descriptor.color[3], 1.0,
+            "visuals stay in the snapshot"
+        );
+        assert_eq!(ui.pointer_target([50., 50.]), Some((below, true)));
+        assert!(ui.interactive_at([50., 50.]));
+        assert_eq!(
+            ui.pointer_regions()
+                .map(|(owner, _)| owner)
+                .collect::<Vec<_>>(),
+            vec![below],
+            "raycast-transparent subtree regions are omitted"
+        );
+        ui.pointer_move(Some([50., 50.]));
+        ui.update_hover(&scene, 1.0).unwrap();
+        assert_eq!(ui.tooltip().unwrap().owner, below);
+        assert!(ui.pointer_press().unwrap());
+        assert_eq!(ui.pointer_release().1.unwrap().action, "below");
+
+        // Keyboard focus and activation stay available; only pointer raycasts
+        // are blocked.
+        assert!(ui.focus_owner(child));
+        assert_eq!(ui.focused_owner(), Some(child));
+        ui.key_press();
+        assert_eq!(ui.key_release().unwrap().action, "above_child");
+
+        // interactable=false alone (blocks_raycasts=true) is a disabled
+        // occluder: the press is consumed and never reaches the button below.
+        scene
+            .insert_component(root, group(1.0, false, true))
+            .unwrap();
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        ui.update_hover(&scene, 1.0).unwrap();
+        assert_eq!(ui.tooltip().unwrap().owner, below);
+        assert_eq!(ui.pointer_target([50., 50.]), Some((child, false)));
+        assert!(!ui.interactive_at([50., 50.]));
+        ui.pointer_move(Some([50., 50.]));
+        assert!(ui.pointer_press().unwrap());
+        assert_eq!(ui.focused_owner(), None);
+        let (consumed, event) = ui.pointer_release();
+        assert!(consumed);
+        assert!(event.is_none(), "disabled occluder swallows the press");
+
+        // Both false: the subtree is transparent, so the press reaches below
+        // even though the group is non-interactable.
+        scene
+            .component_mut::<UiCanvasGroup>(root)
+            .unwrap()
+            .unwrap()
+            .blocks_raycasts = false;
+        ui.refresh(&scene, [100.; 2]).unwrap();
+        assert_eq!(ui.pointer_target([50., 50.]), Some((below, true)));
+        ui.pointer_move(Some([50., 50.]));
+        assert!(ui.pointer_press().unwrap());
+        assert_eq!(ui.pointer_release().1.unwrap().action, "below");
     }
 }
 

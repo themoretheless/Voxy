@@ -5,12 +5,15 @@ use glam::{Mat4, Vec3};
 use serde::{Deserialize, Serialize};
 use voxy_scene::{NodeId, SceneGraph, Transform};
 
+mod curves;
 mod helpers;
 mod lifecycle;
 mod module_step;
 mod modules;
 mod shapes;
 mod trails;
+use curves::EmitterCurves3D;
+pub use curves::{ParticleCurve3D, ParticleCurveKey3D, ParticleGradient3D, ParticleGradientKey3D};
 use helpers::*;
 pub use lifecycle::ParticleBurst3D;
 use module_step::ParticleBase3D;
@@ -165,6 +168,29 @@ pub struct ParticleEmitter3D {
     pub color_end: Option<[f32; 4]>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size_end: Option<f32>,
+    /// Optional Unity-style multiplier gradient sampled at normalised age
+    /// (`progress = age / lifetime`); see [`ParticleGradient3D`] and the
+    /// `curves` module documentation. The sampled RGBA multiplies the
+    /// particle's spawn colour (after `color_jitter`) and replaces the legacy
+    /// linear `color -> color_end` ramp; `color_end` is ignored while this is
+    /// set. The host renderers' `(1 - progress)` alpha fade still applies, so
+    /// rendered alpha is `spawn_alpha * gradient_alpha * (1 - progress)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color_over_lifetime: Option<ParticleGradient3D>,
+    /// Optional over-lifetime multiplier on the particle's spawn size, sampled
+    /// at `age / lifetime` and bounded to `0..=16`. Replaces the legacy linear
+    /// `size -> size_end` ramp (`size_end` is ignored) and composes with
+    /// `SizeBySpeed`; the hosts' existing `0.5` minimum sprite size still
+    /// applies.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_over_lifetime: Option<ParticleCurve3D>,
+    /// Optional over-lifetime multiplier on the billboard angular velocity
+    /// (radians/second), sampled at `age / lifetime` and bounded to `0..=16`.
+    /// The effective rate is `(spawn_angular_velocity + RotationBySpeed) *
+    /// curve(progress)`; `rotation` integrates that rate. Absent keeps the
+    /// legacy constant angular velocity.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation_over_lifetime: Option<ParticleCurve3D>,
     #[serde(default)]
     pub shape: ParticleShape3D,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -258,6 +284,9 @@ impl Default for ParticleEmitter3D {
             size: default_size(),
             color_end: None,
             size_end: None,
+            color_over_lifetime: None,
+            size_over_lifetime: None,
+            rotation_over_lifetime: None,
             shape: ParticleShape3D::default(),
             direction: None,
             cone_angle: None,
@@ -317,6 +346,18 @@ impl ParticleEmitter3D {
             && self
                 .size_end
                 .is_none_or(|size| size.is_finite() && (0.0..=64.0).contains(&size))
+            && self
+                .color_over_lifetime
+                .as_ref()
+                .is_none_or(ParticleGradient3D::valid)
+            && self
+                .size_over_lifetime
+                .as_ref()
+                .is_none_or(ParticleCurve3D::valid)
+            && self
+                .rotation_over_lifetime
+                .as_ref()
+                .is_none_or(ParticleCurve3D::valid)
             && self.shape.valid()
             && self.direction.is_none_or(|direction| {
                 direction.iter().all(|value| value.is_finite())
@@ -769,14 +810,24 @@ impl ParticleSystem {
         } = self;
         for (index, particle) in particles.iter_mut().enumerate() {
             let emitter_index = lookup.get(&particle_emitters[index]).copied();
-            let (modules, world, inverse, gravity) = match emitter_index {
-                Some(emitter_index) => (
-                    emitters[emitter_index].emitter.modules.as_slice(),
-                    worlds[emitter_index],
-                    inverses[emitter_index],
-                    emitters[emitter_index].emitter.gravity,
+            let (modules, world, inverse, gravity, curves) = match emitter_index {
+                Some(emitter_index) => {
+                    let emitter = &emitters[emitter_index].emitter;
+                    (
+                        emitter.modules.as_slice(),
+                        worlds[emitter_index],
+                        inverses[emitter_index],
+                        emitter.gravity,
+                        EmitterCurves3D::from_emitter(emitter),
+                    )
+                }
+                None => (
+                    &[][..],
+                    Mat4::IDENTITY,
+                    Mat4::IDENTITY,
+                    0.0,
+                    EmitterCurves3D::default(),
                 ),
-                None => (&[][..], Mat4::IDENTITY, Mat4::IDENTITY, 0.0),
             };
             module_step::integrate_particle(
                 particle,
@@ -784,6 +835,7 @@ impl ParticleSystem {
                 world,
                 inverse,
                 gravity,
+                curves,
                 particle_bases[index],
                 dt,
             );
@@ -913,6 +965,7 @@ impl ParticleSystem {
             })
             .sum();
         let inherited_emitter_velocity = emitter_velocity * inherit_multiplier;
+        let curves = EmitterCurves3D::from_emitter(emitter);
         while count > 0 && self.particles.len() < self.capacity {
             let direction = self.random_emitter_direction(emitter);
             let jitter = self.random_shape_point(emitter.shape);
@@ -948,18 +1001,36 @@ impl ParticleSystem {
             // stream identical when new modules are present.
             let random_key = self.next_particle_random;
             self.next_particle_random = self.next_particle_random.wrapping_add(0x9e37_79b9);
+            // Over-lifetime curves are sampled at normalised age zero at birth
+            // so an initial burst already renders the curves' first value.
+            // With no curves this is a no-op and the legacy fields stay
+            // bit-for-bit identical.
+            let mut visible_color = color;
+            let mut visible_end_color = end_color;
+            let mut visible_size = size;
+            let mut visible_end_size = end_size;
+            let mut visible_angular_velocity = angular_velocity;
+            curves.apply(
+                0.0,
+                emitter.lifetime,
+                &mut visible_color,
+                &mut visible_end_color,
+                &mut visible_size,
+                &mut visible_end_size,
+                &mut visible_angular_velocity,
+            );
             self.particles.push(Particle3D {
                 position,
                 velocity: velocity.to_array(),
                 age: 0.0,
                 lifetime: emitter.lifetime,
-                color,
-                end_color,
-                size,
-                end_size,
+                color: visible_color,
+                end_color: visible_end_color,
+                size: visible_size,
+                end_size: visible_end_size,
                 damping: emitter.damping,
                 rotation,
-                angular_velocity,
+                angular_velocity: visible_angular_velocity,
             });
             self.particle_emitters.push(emitter_id);
             self.particle_depths.push(depth);

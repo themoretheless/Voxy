@@ -45,6 +45,15 @@ struct Element {
     rect: [u32; 4],
     clip: Option<[u32; 4]>,
     enabled: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    interactable: bool,
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    blocks_raycasts: bool,
+    #[serde(
+        default = "canvas_one_bits",
+        skip_serializing_if = "is_canvas_one_bits"
+    )]
+    group_alpha: u32,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -76,6 +85,21 @@ fn is_zero_bits(value: &u32) -> bool {
 #[allow(clippy::trivially_copy_pass_by_ref)]
 fn is_false(value: &bool) -> bool {
     !*value
+}
+fn default_true() -> bool {
+    true
+}
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_true(value: &bool) -> bool {
+    *value
+}
+const CANVAS_ONE_BITS: u32 = 0x3F80_0000;
+fn canvas_one_bits() -> u32 {
+    CANVAS_ONE_BITS
+}
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_canvas_one_bits(value: &u32) -> bool {
+    *value == CANVAS_ONE_BITS
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -126,6 +150,9 @@ impl SceneUiRuntime {
                 rect: element.rect.map(f32::to_bits),
                 clip: element.clip.map(|c| c.map(f32::to_bits)),
                 enabled: element.enabled,
+                interactable: element.interactable,
+                blocks_raycasts: element.blocks_raycasts,
+                group_alpha: element.group_alpha.to_bits(),
             });
         }
         let pointer = self.pointer.checkpoint();
@@ -332,21 +359,31 @@ impl SceneUiCheckpoint {
             {
                 return Err("invalid UI checkpoint rectangle".into());
             }
+            let group_alpha = f32::from_bits(saved.group_alpha);
+            if !group_alpha.is_finite() || !(0.0..=1.0).contains(&group_alpha) {
+                return Err("invalid UI checkpoint canvas group state".into());
+            }
             if let Some(c) = clip {
-                let enabled = saved.enabled
+                let interactive = saved.enabled
+                    && saved.interactable
                     && (saved.descriptor.action.is_some()
                         || saved.control.is_some()
                         || saved.text_input.is_some());
                 runtime.geometry.insert(id, c);
-                regions.push(HitRegion {
-                    id,
-                    origin: [c[0], c[1]],
-                    size: [c[2], c[3]],
-                    enabled,
-                });
-                if enabled {
+                if saved.blocks_raycasts {
+                    regions.push(HitRegion {
+                        id,
+                        origin: [c[0], c[1]],
+                        size: [c[2], c[3]],
+                        enabled: interactive,
+                    });
+                }
+                if interactive {
                     order.push(id);
                 }
+            }
+            if let Some(input) = runtime.text_inputs.get_mut(&owner) {
+                input.set_enabled(saved.enabled && saved.interactable && clip.is_some());
             }
             let layout = saved.layout.unwrap_or_default();
             if layout.scroll.is_some_and(|scroll| !scroll.valid()) {
@@ -373,6 +410,9 @@ impl SceneUiCheckpoint {
                 zoom: layout.scroll.map_or(1.0, |s| s.zoom),
                 scrollable: layout.scroll.is_some(),
                 enabled: saved.enabled,
+                group_alpha,
+                interactable: saved.interactable,
+                blocks_raycasts: saved.blocks_raycasts,
                 selected: layout.selected,
             });
         }
@@ -441,6 +481,9 @@ impl SceneUiSnapshot {
                     rect: element.rect.map(f32::to_bits),
                     clip: element.clip.map(|c| c.map(f32::to_bits)),
                     enabled: element.enabled,
+                    interactable: element.interactable,
+                    blocks_raycasts: element.blocks_raycasts,
+                    group_alpha: element.group_alpha.to_bits(),
                 })
             })
             .collect::<Result<Vec<_>, GameplayError>>()?;
@@ -798,5 +841,132 @@ mod tests {
         let mut bad = saved;
         bad.next = 1;
         assert!(bad.prepare(&target, |_| Some(fresh), 2, 65536).is_err());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one round trip covers live state, immutable layout, tamper and legacy JSON"
+    )]
+    fn canvas_group_effect_survives_checkpoint_round_trip() {
+        let mut source = SceneGraph::new(4);
+        let root = source.spawn(None, Transform::default()).unwrap();
+        source.insert_component(root, element(None)).unwrap();
+        let child = source.spawn(Some(root), Transform::default()).unwrap();
+        source
+            .insert_component(child, element(Some("child")))
+            .unwrap();
+        source
+            .insert_component(
+                root,
+                crate::ui_scene::UiCanvasGroup {
+                    alpha: 0.5,
+                    interactable: false,
+                    blocks_raycasts: false,
+                    ignore_parent_groups: false,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(4);
+        ui.refresh(&source, [100., 100.]).unwrap();
+        let snapshot = ui.snapshot().unwrap().clone();
+        assert_eq!(snapshot.elements.len(), 2);
+        assert_eq!(snapshot.elements[0].owner, root);
+        assert_eq!(snapshot.elements[0].group_alpha, 0.5);
+        assert_eq!(snapshot.elements[0].descriptor.color[3], 0.5);
+        assert!(!snapshot.elements[0].interactable);
+        assert!(!snapshot.elements[0].blocks_raycasts);
+        assert_eq!(snapshot.elements[1].owner, child);
+        assert_eq!(snapshot.elements[1].descriptor.color[3], 0.5);
+        assert!(!snapshot.elements[1].interactable);
+        assert!(!snapshot.elements[1].blocks_raycasts);
+
+        let identify = |node: NodeId| match node {
+            node if node == root => Some(ObjectId("root".into())),
+            node if node == child => Some(ObjectId("child".into())),
+            _ => None,
+        };
+        let saved = ui.checkpoint(identify, 65536).unwrap();
+        let json = saved.to_json(65536).unwrap();
+        assert!(json.contains("\"interactable\":false"));
+        assert!(json.contains("\"blocks_raycasts\":false"));
+        assert!(json.contains(&format!("\"group_alpha\":{}", 0.5_f32.to_bits())));
+        let saved = SceneUiCheckpoint::from_json(&json, 65536).unwrap();
+        let mut target = SceneGraph::new(4);
+        let fresh_root = target.spawn(None, Transform::default()).unwrap();
+        let fresh_child = target
+            .spawn(Some(fresh_root), Transform::default())
+            .unwrap();
+        target.insert_component(fresh_root, element(None)).unwrap();
+        target
+            .insert_component(fresh_child, element(Some("child")))
+            .unwrap();
+        let resolve = |key: &ObjectId| match key.0.as_str() {
+            "root" => Some(fresh_root),
+            "child" => Some(fresh_child),
+            _ => None,
+        };
+        let restored = saved.prepare(&target, resolve, 4, 65536).unwrap();
+        let mut expected = snapshot.clone();
+        expected.elements[0].owner = fresh_root;
+        expected.elements[1].owner = fresh_child;
+        assert_eq!(restored.snapshot(), Some(&expected));
+        assert_eq!(restored.pointer_target([50., 50.]), None);
+        assert!(restored.pointer_regions().next().is_none());
+        let fresh_identify = |node: NodeId| {
+            if node == fresh_root {
+                Some(ObjectId("root".into()))
+            } else if node == fresh_child {
+                Some(ObjectId("child".into()))
+            } else {
+                None
+            }
+        };
+        assert_eq!(
+            restored
+                .checkpoint(fresh_identify, 65536)
+                .unwrap()
+                .to_json(65536)
+                .unwrap(),
+            json
+        );
+
+        // The immutable accepted snapshot keeps the group fields as well.
+        let accepted = snapshot.checkpoint(identify, 100000).unwrap();
+        let accepted_json = accepted.to_json(100000).unwrap();
+        let accepted = SceneUiSnapshotCheckpoint::from_json(&accepted_json, 100000).unwrap();
+        assert_eq!(
+            accepted.prepare(&target, resolve, 4, 100000).unwrap(),
+            expected
+        );
+
+        // A malformed persisted alpha is rejected before acceptance.
+        let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
+        bad["elements"][0]["group_alpha"] = serde_json::json!(1.5_f32.to_bits());
+        let bad = SceneUiCheckpoint::from_json(&bad.to_string(), 65536).unwrap();
+        assert!(bad.prepare(&target, resolve, 4, 65536).is_err());
+
+        // Legacy checkpoints with no canvas groups keep the old JSON shape:
+        // default interaction flags and alpha are skipped.
+        let mut legacy = SceneGraph::new(2);
+        let legacy_root = legacy.spawn(None, Transform::default()).unwrap();
+        legacy.insert_component(legacy_root, element(None)).unwrap();
+        let mut legacy_ui = SceneUiRuntime::new(2);
+        legacy_ui.refresh(&legacy, [100., 100.]).unwrap();
+        let legacy_saved = legacy_ui
+            .checkpoint(|_| Some(ObjectId("root".into())), 65536)
+            .unwrap();
+        let legacy_json = legacy_saved.to_json(65536).unwrap();
+        assert!(!legacy_json.contains("interactable"));
+        assert!(!legacy_json.contains("blocks_raycasts"));
+        assert!(!legacy_json.contains("group_alpha"));
+        let legacy_saved = SceneUiCheckpoint::from_json(&legacy_json, 65536).unwrap();
+        let restored_legacy = legacy_saved
+            .prepare(&target, |_| Some(fresh_root), 4, 65536)
+            .unwrap();
+        let restored_snapshot = restored_legacy.snapshot().unwrap();
+        assert_eq!(restored_snapshot.elements[0].group_alpha, 1.0);
+        assert!(restored_snapshot.elements[0].interactable);
+        assert!(restored_snapshot.elements[0].blocks_raycasts);
     }
 }

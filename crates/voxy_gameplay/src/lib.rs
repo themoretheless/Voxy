@@ -146,10 +146,13 @@ pub use liquid_runtime::{
 };
 pub use liquid_source::{LiquidPulse, LiquidSource};
 pub use navigation::{
-    DEFAULT_NAV_AREA_COST, MAX_DYNAMIC_ROUTES, MAX_NAV_AREA_COST, MAX_NAV_AREAS,
-    MAX_NAV_GROUP_CLIMB_HEIGHT, MAX_NAV_GROUP_HEIGHT, MAX_NAV_GROUP_NAME_LEN, MAX_NAV_GROUP_RADIUS,
-    MAX_NAV_GROUP_SLOPE_DEGREES, MAX_NAV_GROUPS, MAX_NAV_OBSTACLE_EXTENT, MAX_NAV_OBSTACLES,
-    MIN_NAV_AREA_COST, MIN_NAV_GROUP_HEIGHT, MIN_NAV_GROUP_SLOPE_DEGREES, NavAreaElement,
+    DEFAULT_NAV_AREA_COST, MAX_DYNAMIC_ROUTES, MAX_NAV_AGENT_ACCELERATION,
+    MAX_NAV_AGENT_ANGULAR_SPEED, MAX_NAV_AGENT_AVOIDANCE_PRIORITY, MAX_NAV_AGENT_AVOIDANCE_RADIUS,
+    MAX_NAV_AGENT_SPEED, MAX_NAV_AGENT_STOPPING_DISTANCE, MAX_NAV_AGENTS, MAX_NAV_AREA_COST,
+    MAX_NAV_AREAS, MAX_NAV_GROUP_CLIMB_HEIGHT, MAX_NAV_GROUP_HEIGHT, MAX_NAV_GROUP_NAME_LEN,
+    MAX_NAV_GROUP_RADIUS, MAX_NAV_GROUP_SLOPE_DEGREES, MAX_NAV_GROUPS, MAX_NAV_OBSTACLE_EXTENT,
+    MAX_NAV_OBSTACLES, MIN_NAV_AGENT_AVOIDANCE_RADIUS, MIN_NAV_AGENT_SPEED, MIN_NAV_AREA_COST,
+    MIN_NAV_GROUP_HEIGHT, MIN_NAV_GROUP_SLOPE_DEGREES, NavAgentElement, NavAreaElement,
     NavBoundsElement, NavGroupElement, NavLinkElement, NavMeshLinkElement, NavObstacleElement,
     NavPolygonElement, NavigationFingerprint, NavigationFollower, NavigationRefresh,
     NavigationRefreshState, NavigationRouteUpdate, NavigationRuntime, NavigationRuntimeError,
@@ -158,7 +161,8 @@ pub use navigation::{
     prepare_npc_routes_with_resolver, step_navigation_followers, validate_navigation_metadata,
 };
 pub use particles_3d::{
-    Particle3D, ParticleBurst3D, ParticleEmitter3D, ParticleFieldShape3D, ParticleModule3D,
+    Particle3D, ParticleBurst3D, ParticleCurve3D, ParticleCurveKey3D, ParticleEmitter3D,
+    ParticleFieldShape3D, ParticleGradient3D, ParticleGradientKey3D, ParticleModule3D,
     ParticleModuleSpace3D, ParticleShape3D, ParticleSubEmitter3D, ParticleSystem, ParticleTrail3D,
     ParticleTrailStrip3D, ParticleTrailVertex3D,
 };
@@ -233,11 +237,12 @@ pub use ui_runtime::{
     UiActionEvent, UiControlEvent,
 };
 pub use ui_runtime::{TextCursorMove, UiTextEvent};
+pub use ui_scene::canvas_group::{MAX_UI_CANVAS_GROUPS, UI_CANVAS_GROUP_SCHEMA};
 pub use ui_scene::{
     MAX_UI_IMAGE_BORDER, MAX_UI_IMAGE_PATCHES, MAX_UI_IMAGE_SOURCE_DIMENSION,
     MAX_UI_IMAGE_TEXTURE_KEY_BYTES, MAX_UI_IMAGE_TILE, MIN_UI_IMAGE_TILE, SceneUiLocalizedExtras,
-    SceneUiSnapshot, UI_IMAGE_SCHEMA, UiAccessibility, UiAccessibilityNode, UiControl,
-    UiControlKind, UiDropdown, UiDropdownOption, UiElement, UiElementSnapshot, UiImage,
+    SceneUiSnapshot, UI_IMAGE_SCHEMA, UiAccessibility, UiAccessibilityNode, UiCanvasGroup,
+    UiControl, UiControlKind, UiDropdown, UiDropdownOption, UiElement, UiElementSnapshot, UiImage,
     UiImageFillMethod, UiImageMode, UiImagePatch, UiRole, UiScroll, UiTabPage, UiText, UiTextAlign,
     UiTextAlignment, UiTextInput, UiTextScale, UiTextVAlign, UiTooltip, UiTooltipView,
     append_focus_ring, control_overlay_rects, extract_scene_ui, extract_scene_ui_with_localization,
@@ -478,6 +483,7 @@ pub fn register_routes_and_triggers(registry: &mut ComponentRegistry) -> Result<
     registry.register::<NavBoundsElement>("game.nav-bounds.v1")?;
     registry.register::<NavAreaElement>("game.nav-area.v1")?;
     registry.register::<NavObstacleElement>("game.nav-obstacle.v1")?;
+    registry.register::<NavAgentElement>("game.nav-agent.v1")?;
     registry.register::<BoxTrigger>("game.box-trigger.v1")?;
     Ok(())
 }
@@ -504,6 +510,7 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<AudioReverbFilter>("game.audio-reverb-filter.v1")?;
     registry.register::<UiElement>("game.ui-element.v1")?;
     registry.register::<UiImage>(UI_IMAGE_SCHEMA)?;
+    registry.register::<UiCanvasGroup>(UI_CANVAS_GROUP_SCHEMA)?;
     registry.register::<VideoPlayerElement>(VIDEO_PLAYER_SCHEMA)?;
     registry.register::<UiTextAlignment>("game.ui-text-alignment.v1")?;
     registry.register::<UiInputHints>("game.ui-input-hints.v1")?;

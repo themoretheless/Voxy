@@ -116,6 +116,9 @@ impl UiTooltipView {
             zoom: 1.,
             scrollable: false,
             enabled: true,
+            group_alpha: 1.0,
+            interactable: true,
+            blocks_raycasts: true,
             selected: None,
         }
     }

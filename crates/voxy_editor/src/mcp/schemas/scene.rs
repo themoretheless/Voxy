@@ -154,6 +154,53 @@ fn effects() -> Vec<SchemaEntry> {
                 size: 0.1,
                 color_end: None,
                 size_end: None,
+                color_over_lifetime: Some(voxy_gameplay::ParticleGradient3D {
+                    constant: [1.0; 4],
+                    keys: vec![
+                        voxy_gameplay::ParticleGradientKey3D {
+                            time: 0.0,
+                            color: [1.0, 0.8, 0.3, 1.0],
+                        },
+                        voxy_gameplay::ParticleGradientKey3D {
+                            time: 0.6,
+                            color: [1.0, 0.35, 0.1, 0.6],
+                        },
+                        voxy_gameplay::ParticleGradientKey3D {
+                            time: 1.0,
+                            color: [0.2, 0.1, 0.05, 0.0],
+                        },
+                    ],
+                }),
+                size_over_lifetime: Some(voxy_gameplay::ParticleCurve3D {
+                    constant: 1.0,
+                    keys: vec![
+                        voxy_gameplay::ParticleCurveKey3D {
+                            time: 0.0,
+                            value: 0.5,
+                        },
+                        voxy_gameplay::ParticleCurveKey3D {
+                            time: 0.4,
+                            value: 1.5,
+                        },
+                        voxy_gameplay::ParticleCurveKey3D {
+                            time: 1.0,
+                            value: 0.25,
+                        },
+                    ],
+                }),
+                rotation_over_lifetime: Some(voxy_gameplay::ParticleCurve3D {
+                    constant: 1.0,
+                    keys: vec![
+                        voxy_gameplay::ParticleCurveKey3D {
+                            time: 0.0,
+                            value: 0.25,
+                        },
+                        voxy_gameplay::ParticleCurveKey3D {
+                            time: 1.0,
+                            value: 2.0,
+                        },
+                    ],
+                }),
                 shape: Default::default(),
                 direction: None,
                 cone_angle: None,

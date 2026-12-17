@@ -3,8 +3,8 @@
 use super::{SchemaEntry, entry};
 use std::collections::BTreeMap;
 use voxy_gameplay::{
-    LocalizationEntry, LocalizationLocale, LocalizationTable, UiAccessibility, UiControl,
-    UiDropdown, UiDropdownOption, UiImage, UiImageFillMethod, UiImageMode, UiInputHints,
+    LocalizationEntry, LocalizationLocale, LocalizationTable, UiAccessibility, UiCanvasGroup,
+    UiControl, UiDropdown, UiDropdownOption, UiImage, UiImageFillMethod, UiImageMode, UiInputHints,
     UiLayoutChild, UiLayoutGroup, UiLocalizedDropdownOptions, UiLocalizedInputHints,
     UiLocalizedText, UiLocalizedTooltip, UiRole, UiScroll, UiTabPage, UiTextAlignment, UiTextInput,
     UiTextScale, UiTooltip, VideoPlayerElement,
@@ -16,6 +16,17 @@ use voxy_gameplay::{
 )]
 pub(super) fn entries() -> Vec<SchemaEntry> {
     let mut out = vec![
+        entry(
+            "game.ui-canvas-group.v1",
+            "ui",
+            "Unity CanvasGroup-like modifier on a node: alpha 0..=1 multiplies snapshot color/text/image alpha for the node and UI descendants; interactable=false gates UI input; blocks_raycasts=false makes the subtree transparent to pointer raycasts; ignore_parent_groups resets inheritance.",
+            &UiCanvasGroup {
+                alpha: 0.5,
+                interactable: false,
+                blocks_raycasts: false,
+                ignore_parent_groups: false,
+            },
+        ),
         entry(
             "game.ui-control.v1",
             "ui",

@@ -14,7 +14,12 @@
 //! 6. `Collider` modules, in authored order (the existing post-move pass)
 //! 7. `ColorBySpeed`, `SizeBySpeed`, `RotationBySpeed` (sample the speed after
 //!    all velocity changes and collisions of this step)
-//! 8. billboard rotation integration and trail sampling
+//! 8. over-lifetime curves (`color_over_lifetime` multiplier gradient,
+//!    `size_over_lifetime` and `rotation_over_lifetime` multipliers) from the
+//!    emitter fields documented in `curves`; they compose after the BySpeed
+//!    stage (`color * tint`, `size * scale`, `angular_velocity` then multiply
+//!    the curve sample)
+//! 9. billboard rotation integration and trail sampling
 //!
 //! Because the stages are fixed, a `LimitVelocityOverLifetime` always sees
 //! the velocity produced by every velocity/force module of the same step, no
@@ -46,11 +51,14 @@
 //!
 //! # Explicit non-goals
 //!
-//! Curves/gradients over lifetime, separate axis limits, separate axis
-//! rotation, `ExternalForces`, `Lights` and `CustomData` are not part of these
-//! modules. Billboard particles only rotate around the view axis (Z); X/Y
-//! rotation is not modelled. `InheritVelocity` samples the emitter's movement
-//! over the simulation step that spawns the particle (`delta / dt`, bounded to
+//! Over-lifetime curves and gradients are emitter-level fields (see `curves`
+//! and [`ParticleEmitter3D`]), not `ParticleModule3D` variants; they are
+//! evaluated after the BySpeed stage and never consume random numbers.
+//! Separate axis limits, separate axis rotation, `ExternalForces`, `Lights`
+//! and `CustomData` are not part of these modules. Billboard particles only
+//! rotate around the view axis (Z); X/Y rotation is not modelled.
+//! `InheritVelocity` samples the emitter's movement over the simulation step
+//! that spawns the particle (`delta / dt`, bounded to
 //! [`ParticleModule3D::MAX_INHERITED_SPEED`]) and does not support Unity's
 //! "current velocity" mode.
 
@@ -228,7 +236,10 @@ pub enum ParticleModuleSpace3D {
 /// change never compounds the tint/scale. Removing a BySpeed module through
 /// `set_emitter` restores the base colour/size/angular velocity on the next
 /// step. Trail snapshots read the same host-visible `color -> end_color`
-/// fields, so they reflect the current `ColorBySpeed` tint.
+/// fields, so they reflect the current `ColorBySpeed` tint. The emitter-level
+/// `color_over_lifetime` gradient, `size_over_lifetime` and
+/// `rotation_over_lifetime` curves run after this stage and compose
+/// multiplicatively with the BySpeed results; see `curves`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ParticleModule3D {

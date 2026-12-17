@@ -10,13 +10,20 @@
 //! 5. position integration
 //! 6. `Collider`
 //! 7. `ColorBySpeed`/`SizeBySpeed`/`RotationBySpeed`
-//! 8. billboard rotation
+//! 8. over-lifetime curves: `color_over_lifetime` gradient,
+//!    `size_over_lifetime` and `rotation_over_lifetime` multipliers
+//! 9. billboard rotation integration and trail sampling
 //!
 //! The speed-driven modules synchronise the host-visible `color`, `end_color`,
 //! `size`, `end_size` and `angular_velocity` fields from spawn-time base
 //! values, so the editor/native renderers keep using their existing
 //! `age / lifetime` interpolation without new public fields on [`Particle3D`].
+//! The over-lifetime curves then rewrite those same host-visible fields from
+//! the BySpeed-modulated values: both colour and size endpoints receive the
+//! immediately evaluated value, so the host's linear interpolation yields
+//! exactly the curve sample. See `curves` for the semantics.
 
+use super::curves::EmitterCurves3D;
 use super::*;
 
 /// Spawn-time particle values needed by the new modules without extending the
@@ -204,7 +211,8 @@ fn apply_limit_velocity(module: &ParticleModule3D, dt: f32, velocity: &mut Vec3)
 /// Integrates one live particle through a simulation step.
 #[expect(
     clippy::too_many_lines,
-    reason = "ordered velocity, force, collider, speed and rotation stages stay in one deterministic step"
+    clippy::too_many_arguments,
+    reason = "ordered velocity, force, collider, speed, curve and rotation stages stay in one deterministic step"
 )]
 pub(super) fn integrate_particle(
     particle: &mut Particle3D,
@@ -212,6 +220,7 @@ pub(super) fn integrate_particle(
     world: Mat4,
     inverse: Mat4,
     gravity: f32,
+    curves: EmitterCurves3D<'_>,
     base: ParticleBase3D,
     dt: f32,
 ) {
@@ -390,6 +399,20 @@ pub(super) fn integrate_particle(
             }
         }
     }
+    // Over-lifetime curves compose after the BySpeed stage: the gradient
+    // multiplies the (tinted) spawn colour, the size curve multiplies the
+    // (scaled) spawn size and the rotation curve multiplies the effective
+    // angular velocity. Each rewrite makes both host endpoints equal so the
+    // host's linear interpolation renders exactly the sampled value.
+    curves.apply(
+        particle.age,
+        particle.lifetime,
+        &mut color,
+        &mut end_color,
+        &mut size,
+        &mut end_size,
+        &mut angular_velocity,
+    );
     particle.color = color;
     particle.end_color = end_color;
     particle.size = size;
