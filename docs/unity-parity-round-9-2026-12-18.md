@@ -67,6 +67,11 @@ MCP-каталог 104 → **106** схем (2 localization).
 
 - `cargo test -p voxy_gameplay --lib` — 1210 passed, 0 failed.
 - `cargo test -p voxy_editor --lib mcp::schemas::tests` — 7 passed
-  (каталог 106); editor audio_play/portable_play/UI тесты — после интеграции.
-- web wasm check — после интеграции.
-- Финальный чистый worktree — после интеграции.
+  (каталог 106); editor audio_play 8 passed/1 ignored, portable_play 2 passed.
+- `cargo check -p voxy_web --target wasm32-unknown-unknown --lib --tests` — OK.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **7228 passed, 0 failed,
+  432 ignored**. AudioReverb/AudioCone вынесены в
+  `audio_scene/components.rs` для line budget.
