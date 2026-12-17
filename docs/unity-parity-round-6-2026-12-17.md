@@ -111,5 +111,9 @@ last-wins; отдельного inspector UI для mixer нет.
 - `cargo test -p voxy_editor --lib mcp::schemas::tests` — 8 passed
   (каталог 102 схемы).
 - Native particle 9 passed; editor app::particles 7 passed.
-- web wasm check — после интеграции.
-- Финальный чистый worktree — после интеграции.
+- `cargo check -p voxy_web --target wasm32-unknown-unknown --lib --tests` — OK.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **7100 passed, 0 failed,
+  432 ignored**.
