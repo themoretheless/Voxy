@@ -149,5 +149,10 @@ Tiled повторяет весь UV-прямоугольник с обрезк�
 - Native: checkpoint 2 passed, UI 7 passed / 1 ignored.
 - MCP-каталог: 90 → 93 схемы (3 localization companion components);
   `docs/voxy-mcp.md` и счётчики в tools/mcp/mod обновлены.
-- Финальная проверка в чистом worktree (fmt/clippy/полный тест/depgraph)
-  записывается после интеграции.
+- Финальный чистый worktree на коммите (после разбиения audio-модулей под
+  line budget): `cargo fmt --all -- --check`, `cargo clippy --locked --workspace
+  --all-targets -- -D warnings`, depgraph source-budget,
+  `tools/check_engine_boundaries.py` — OK; `cargo test --locked --workspace
+  --lib --bins --tests --no-fail-fast` — **6982 passed, 0 failed, 432 ignored**.
+  `audio_runtime/helpers.rs` и `audio_scene/components.rs` вынесены как
+  подмодули (`AudioSource`, `AudioRolloffMode` теперь в components).
