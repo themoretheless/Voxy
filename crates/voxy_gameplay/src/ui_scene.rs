@@ -618,7 +618,10 @@ pub struct SceneUiSnapshot {
 }
 
 mod localization;
-pub use localization::{SceneUiLocalizedExtras, resolve_scene_ui_localized_extras};
+pub use localization::{
+    SceneUiLocalizedExtras, resolve_all_scene_ui_localized_image_keys,
+    resolve_scene_ui_localized_extras,
+};
 pub mod canvas_group;
 pub use canvas_group::UiCanvasGroup;
 mod semantics;
@@ -667,7 +670,7 @@ fn collect_ui_descriptors(
         ..UiDescriptors::default()
     };
     let mut text_bytes = 0_usize;
-    let localized_text = localization::resolve_scene_ui_text(scene)?;
+    let resolved_localization = localization::resolve_scene_ui_localization(scene)?;
     for (owner, authored) in scene.components::<UiElement>() {
         if descriptors.elements.len() >= capacity {
             return Err("scene UI element capacity".into());
@@ -676,7 +679,7 @@ fn collect_ui_descriptors(
             return Err("invalid scene UI descriptor".into());
         }
         let mut descriptor = authored.clone();
-        if let Some(localized) = localized_text.get(&owner)
+        if let Some(localized) = resolved_localization.text.get(&owner)
             && let Some(text) = descriptor.text.as_mut()
         {
             text.content.clone_from(&localized.content);
@@ -709,14 +712,18 @@ fn collect_ui_descriptors(
         if !image.valid() {
             return Err("invalid game.ui-image.v1 descriptor".into());
         }
-        descriptors.images.insert(owner, image.clone());
+        let mut image = image.clone();
+        if let Some(texture) = resolved_localization.image_textures.get(&owner) {
+            image.texture.clone_from(texture);
+        }
+        descriptors.images.insert(owner, image);
     }
     for (owner, semantics) in scene.components::<UiAccessibility>() {
         if !semantics.valid() {
             return Err("invalid game.ui-accessibility.v1 descriptor".into());
         }
         let mut localized = semantics.clone();
-        localization::localize_accessibility(owner, &mut localized, &localized_text);
+        localization::localize_accessibility(owner, &mut localized, &resolved_localization.text);
         descriptors.accessibility.insert(owner, localized);
     }
     for (owner, input) in scene.components::<UiTextInput>() {

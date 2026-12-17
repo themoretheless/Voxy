@@ -8,7 +8,7 @@ use voxy_gameplay::{
     MAX_DECAL_TEXTURE_DIMENSION, MAX_DECAL_TEXTURE_PIXEL_BYTES, MAX_DECAL_TEXTURE_SOURCE_BYTES,
     MAX_DECAL_TEXTURES, SceneFonts, SceneUiRuntime, SceneUiSnapshot, TextCaretLayout,
     UiActionEvent, UiActionHandlers, append_focus_ring, load_scene_fonts,
-    prepare_ui_text_at_cursor,
+    prepare_ui_text_at_cursor, resolve_all_scene_ui_localized_image_keys,
 };
 use voxy_player::{
     parse_scene_load_action, register_builtin_ui_handlers, replay::Key, scene_input,
@@ -68,6 +68,10 @@ fn ui_texture_keys(graph: &SceneGraph) -> Result<(BTreeSet<String>, BTreeSet<Str
             }
         }
     }
+    // Localized UI image textures come from the active asset table and
+    // selected locale; include them even for hidden elements because the
+    // snapshot only carries visible owners.
+    images.extend(resolve_all_scene_ui_localized_image_keys(graph).map_err(error)?);
     Ok((images, frames))
 }
 

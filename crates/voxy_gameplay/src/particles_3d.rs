@@ -11,6 +11,7 @@ mod lifecycle;
 mod module_step;
 mod modules;
 mod shapes;
+mod texture_sheet;
 mod trails;
 use curves::EmitterCurves3D;
 pub use curves::{ParticleCurve3D, ParticleCurveKey3D, ParticleGradient3D, ParticleGradientKey3D};
@@ -19,6 +20,11 @@ pub use lifecycle::ParticleBurst3D;
 use module_step::ParticleBase3D;
 pub use modules::{ParticleModule3D, ParticleModuleSpace3D};
 pub use shapes::ParticleShape3D;
+use texture_sheet::valid_particle_texture_key;
+pub use texture_sheet::{
+    MAX_PARTICLE_TEXTURE_FRAMES_PER_SECOND, MAX_PARTICLE_TEXTURE_KEY_BYTES,
+    MAX_PARTICLE_TEXTURE_TILES, MIN_PARTICLE_TEXTURE_FRAMES_PER_SECOND, ParticleTextureSheet3D,
+};
 use trails::TrailState;
 pub use trails::{ParticleTrail3D, ParticleTrailStrip3D, ParticleTrailVertex3D};
 
@@ -251,6 +257,19 @@ pub struct ParticleEmitter3D {
     /// Optional trailing ribbon settings; absent keeps the legacy sprite-only behavior.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub trail: Option<ParticleTrail3D>,
+    /// Optional logical project asset key / path of the billboard texture.
+    /// Non-empty, at most [`MAX_PARTICLE_TEXTURE_KEY_BYTES`] UTF-8 bytes and
+    /// free of control characters (the same constraints as UI image texture
+    /// keys). Absent keeps the legacy untextured white billboard path; hosts
+    /// fall back to the same white quad when the key cannot be resolved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texture: Option<String>,
+    /// Optional UV-atlas grid and playback for [`Self::texture`]; absent draws
+    /// the whole texture (`[0, 0, 1, 1]`). Present requires `texture` to be
+    /// set. See [`ParticleTextureSheet3D`] for frame selection semantics.
+    /// Hosts read the selected rectangle through [`ParticleSystem::sprite_frame`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texture_sheet: Option<ParticleTextureSheet3D>,
 }
 
 fn default_true() -> bool {
@@ -308,6 +327,8 @@ impl Default for ParticleEmitter3D {
             angular_velocity_max: 0.0,
             sub_emitters: Vec::new(),
             trail: None,
+            texture: None,
+            texture_sheet: None,
         }
     }
 }
@@ -386,6 +407,14 @@ impl ParticleEmitter3D {
             && self.sub_emitters.len() <= ParticleSubEmitter3D::MAX_PER_EMITTER
             && self.sub_emitters.iter().all(ParticleSubEmitter3D::valid)
             && self.trail.as_ref().is_none_or(ParticleTrail3D::valid)
+            && self
+                .texture
+                .as_deref()
+                .is_none_or(valid_particle_texture_key)
+            && self
+                .texture_sheet
+                .as_ref()
+                .is_none_or(|sheet| self.texture.is_some() && sheet.valid())
     }
 }
 
@@ -466,10 +495,17 @@ pub struct ParticleSystem {
     /// Spawn-time values used by the speed-driven modules, parallel to
     /// `particles`. Not part of the public [`Particle3D`] layout.
     particle_bases: Vec<ParticleBase3D>,
+    /// Dedicated per-particle sprite-frame keys, parallel to `particles`.
+    /// Only read by `random_start` texture-sheet selection; never part of the
+    /// legacy RNG stream.
+    particle_sprite_keys: Vec<u32>,
     next_emitter_id: u32,
     /// Separate from the legacy RNG stream: deterministic per-particle keys
     /// for `randomized` `ForceOverLifetime`.
     next_particle_random: u32,
+    /// Separate from the legacy RNG stream: deterministic per-particle keys
+    /// for `random_start` texture-sheet frames.
+    next_sprite_random: u32,
     capacity: usize,
     seed: u32,
     paused: bool,
@@ -534,8 +570,10 @@ impl ParticleSystem {
             particle_depths: Vec::new(),
             particle_trails: Vec::new(),
             particle_bases: Vec::new(),
+            particle_sprite_keys: Vec::new(),
             next_emitter_id,
             next_particle_random: 0x243f_6a88,
+            next_sprite_random: 0x85eb_ca6b,
             capacity,
             seed: 0x9e37_79b9,
             paused: false,
@@ -806,6 +844,7 @@ impl ParticleSystem {
             particle_depths,
             particle_trails,
             particle_bases,
+            particle_sprite_keys,
             ..
         } = self;
         for (index, particle) in particles.iter_mut().enumerate() {
@@ -853,6 +892,7 @@ impl ParticleSystem {
                     particle_depths[write] = particle_depths[read];
                     particle_trails.swap(write, read);
                     particle_bases[write] = particle_bases[read];
+                    particle_sprite_keys[write] = particle_sprite_keys[read];
                 }
                 write += 1;
             } else if has_sub_emitters {
@@ -868,6 +908,7 @@ impl ParticleSystem {
         particle_depths.truncate(write);
         particle_trails.truncate(write);
         particle_bases.truncate(write);
+        particle_sprite_keys.truncate(write);
         for (particle, emitter_id, depth) in dying {
             self.trigger_sub_emitters(&particle, emitter_id, depth, SubEmitterEvent::Death);
         }
@@ -1001,6 +1042,11 @@ impl ParticleSystem {
             // stream identical when new modules are present.
             let random_key = self.next_particle_random;
             self.next_particle_random = self.next_particle_random.wrapping_add(0x9e37_79b9);
+            // Dedicated sprite-frame key: consumed for every particle so the
+            // value never depends on whether `texture_sheet.random_start` is
+            // set, and separate from both the legacy RNG and module keys.
+            let sprite_key = self.next_sprite_random;
+            self.next_sprite_random = self.next_sprite_random.wrapping_add(0x9e37_79b9);
             // Over-lifetime curves are sampled at normalised age zero at birth
             // so an initial burst already renders the curves' first value.
             // With no curves this is a no-op and the legacy fields stay
@@ -1042,6 +1088,7 @@ impl ParticleSystem {
                 angular_velocity,
                 random: random_key,
             });
+            self.particle_sprite_keys.push(sprite_key);
             self.particle_trails.push(
                 emitter
                     .trail
@@ -1112,6 +1159,7 @@ impl ParticleSystem {
         self.particle_depths.clear();
         self.particle_trails.clear();
         self.particle_bases.clear();
+        self.particle_sprite_keys.clear();
         for state in &mut self.emitters {
             state.reset_emission();
         }
@@ -1120,6 +1168,80 @@ impl ParticleSystem {
     #[must_use]
     pub fn particles(&self) -> &[Particle3D] {
         &self.particles
+    }
+
+    /// Per-particle UV selector for host renderers.
+    ///
+    /// Returns the `[u_min, v_min, u_max, v_max]` atlas rectangle that the
+    /// live particle at `index` should sample, or `None` when its emitter is
+    /// untextured (or the index is out of range), in which case hosts must
+    /// keep their legacy untextured/white billboard path. An emitter with
+    /// `texture: Some` and no `texture_sheet` returns the full `[0, 0, 1, 1]`
+    /// rectangle. The frame is derived from the particle's `age`/`lifetime`
+    /// and the emitter's current sheet on every call; selection never mutates
+    /// the simulation and never consumes a random number. A missing or
+    /// undecodable texture is resolved by the host, which samples its white
+    /// fallback with these UVs, giving the legacy white quad.
+    #[must_use]
+    pub fn sprite_frame(&self, index: usize) -> Option<[f32; 4]> {
+        let particle = self.particles.get(index)?;
+        let emitter = self.emitter_for_particle(index)?;
+        emitter.texture.as_deref()?;
+        match emitter.texture_sheet.as_ref() {
+            Some(sheet) => sheet.uv_at(
+                particle.age,
+                particle.lifetime,
+                self.particle_sprite_keys.get(index).copied().unwrap_or(0),
+            ),
+            None => Some([0.0, 0.0, 1.0, 1.0]),
+        }
+    }
+
+    /// Logical texture key for the live particle at `index`, or `None` when
+    /// the particle is untextured (or `index` is out of range). Hosts resolve
+    /// the key through their asset texture cache and keep the white fallback
+    /// when the key is missing or undecodable.
+    #[must_use]
+    pub fn particle_texture(&self, index: usize) -> Option<&str> {
+        self.emitter_for_particle(index)?.texture.as_deref()
+    }
+
+    /// Whether any live particle's emitter carries a texture. Hosts use this
+    /// as the cheap switch between the new textured billboard path and the
+    /// legacy untextured path (whose geometry is left bit-for-bit unchanged).
+    #[must_use]
+    pub fn has_textured_particles(&self) -> bool {
+        let textured: std::collections::BTreeSet<u32> = self
+            .emitters
+            .iter()
+            .filter(|state| state.emitter.texture.is_some())
+            .map(|state| state.id)
+            .collect();
+        !textured.is_empty()
+            && self
+                .particle_emitters
+                .iter()
+                .any(|emitter| textured.contains(emitter))
+    }
+
+    /// Every texture key referenced by an emitter tracked by this system
+    /// (active emitters plus retired emitters still holding live particles).
+    /// Hosts use this to refresh their particle texture cache before building
+    /// the textured billboard batches.
+    #[must_use]
+    pub fn particle_texture_keys(&self) -> std::collections::BTreeSet<&str> {
+        self.emitters
+            .iter()
+            .filter_map(|state| state.emitter.texture.as_deref())
+            .collect()
+    }
+
+    fn emitter_for_particle(&self, index: usize) -> Option<&ParticleEmitter3D> {
+        let emitter_id = *self.particle_emitters.get(index)?;
+        self.emitters
+            .iter()
+            .find(|state| state.id == emitter_id)
+            .map(|state| &state.emitter)
     }
 
     /// World-space snapshots of the live particle trails, oldest/tail vertex

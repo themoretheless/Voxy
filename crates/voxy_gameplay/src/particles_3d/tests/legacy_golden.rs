@@ -101,6 +101,8 @@ fn plain_legacy_emitter() -> ParticleEmitter3D {
         angular_velocity_max: 2.0,
         sub_emitters: Vec::new(),
         trail: None,
+        texture: None,
+        texture_sheet: None,
     }
 }
 

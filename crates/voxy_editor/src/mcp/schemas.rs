@@ -7,7 +7,8 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use voxy_gameplay::{
     AngularMotion, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter, AudioEchoFilter,
-    AudioHighPassFilter, AudioListener, AudioLowPassFilter, AudioRange, AudioReverb,
+    AudioHighPassFilter, AudioListener, AudioLowPassFilter, AudioMixerGroupElement,
+    AudioMixerSnapshotElement, AudioMixerSnapshotSelector, AudioRange, AudioReverb,
     AudioReverbFilter, AudioSource, BoxCollider, BoxTrigger, CharacterBody, CollisionLayers,
     FollowCamera, KinematicBody, LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource,
     NavAgentElement, NavAreaElement, NavMeshLinkElement, NavObstacleElement, NavPolygonElement,
@@ -392,7 +393,7 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
         entry(
             "game.audio-source.v1",
             "audio",
-            "WAV audio asset emitter with bus, gain, pitch, mute, loop, attenuation/rolloff mode, priority, bypass-filters, and per-source reverb send (0..1, default 1 = full legacy send).",
+            "WAV audio asset emitter with bus, gain, pitch, mute, loop, attenuation/rolloff mode, priority, bypass-filters, optional mixer_group routing, and per-source reverb send (0..1, default 1 = full legacy send).",
             &AudioSource {
                 asset: "sound".into(),
                 import_settings: None,
@@ -425,6 +426,35 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
             &AudioRange {
                 start_seconds: 0.0,
                 end_seconds: 1.0,
+            },
+        ),
+        entry(
+            "game.audio-mixer-group.v1",
+            "audio",
+            "Named AudioMixer group with optional parent, gain 0..1 and root bus (root requires bus 0..16; children inherit and must omit bus); sources reference the group through AudioSource.mixer_group.",
+            &AudioMixerGroupElement {
+                name: "master".into(),
+                parent: None,
+                gain: 1.0,
+                bus: Some(0),
+            },
+        ),
+        entry(
+            "game.audio-mixer-snapshot.v1",
+            "audio",
+            "Named AudioMixer snapshot: absolute gain overrides for active groups and optional linear transition 0..5 seconds; selected by one active AudioMixerSnapshotSelector.",
+            &AudioMixerSnapshotElement {
+                name: "combat".into(),
+                group_gains: std::collections::BTreeMap::from([("music".into(), 0.375)]),
+                transition_seconds: Some(1.0),
+            },
+        ),
+        entry(
+            "game.audio-mixer-snapshot-selector.v1",
+            "audio",
+            "Active mixer snapshot selector; only one active selector is allowed and it must name an active snapshot.",
+            &AudioMixerSnapshotSelector {
+                snapshot: "combat".into(),
             },
         ),
         entry(
@@ -500,7 +530,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 97);
+        assert_eq!(schemas.len(), 102);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),

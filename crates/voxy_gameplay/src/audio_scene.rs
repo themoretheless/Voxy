@@ -31,6 +31,18 @@
 //! bypass; the fixed processing order is distortion → low-pass → high-pass →
 //! chorus → echo → per-voice reverb filter, before the spatial propagation
 //! chain. The reverb filter descriptor defaults to a dry bypass.
+//! Unity-style mixer routing is authored with `game.audio-mixer-group.v1`
+//! descriptors: a bounded, acyclic group hierarchy (unique names, roots own an
+//! output `bus` in `0..16`, children inherit it) whose gains multiply down the
+//! chain. [`AudioSource::mixer_group`] opts a source into that chain, replacing
+//! its legacy `gain`/`bus` routing with
+//! `gain × product(effective group gains)` / root bus; sources without it keep
+//! the exact legacy path. `game.audio-mixer-snapshot.v1` overrides named active
+//! groups' gains and a single active `game.audio-mixer-snapshot-selector.v1`
+//! picks the snapshot; extraction carries the resolved groups, snapshot
+//! definitions, selection and per-source `mixer_gain` / `output_bus`, and the
+//! runtime ramps gain changes over the selected snapshot's bounded
+//! `transition_seconds` while re-applying bus routing without restarting voices.
 //! Authored [`AudioSource`] parity fields (`pitch` 0.01..=3, `mute`,
 //! `rolloff_mode` Legacy/Linear/Logarithmic, `priority` 0..=256, effect-filter
 //! `bypass`) and [`AudioListener`] `volume` (0..=1) / `pause` travel in the
@@ -60,6 +72,7 @@ use voxy_world::{CollisionShape, Sample, VoxelView, World};
 mod components;
 mod external_cache;
 mod filters;
+mod mixer;
 mod pinna;
 mod range;
 pub use components::{AudioBus, AudioListener, AudioRolloffMode, AudioSource};
@@ -70,6 +83,14 @@ pub use filters::{
     AudioChorusFilter, AudioDistortionFilter, AudioEchoFilter, AudioHighPassFilter,
     AudioLowPassFilter, AudioReverbFilter,
 };
+pub use mixer::{
+    AUDIO_MIXER_MAX_GROUP_DEPTH, AUDIO_MIXER_MAX_GROUPS, AUDIO_MIXER_MAX_NAME_LEN,
+    AUDIO_MIXER_MAX_SNAPSHOT_GROUP_GAINS, AUDIO_MIXER_MAX_SNAPSHOTS,
+    AUDIO_MIXER_MAX_TRANSITION_SECONDS, AudioMixerGroupElement, AudioMixerGroupSnapshot,
+    AudioMixerSnapshotDefinition, AudioMixerSnapshotElement, AudioMixerSnapshotSelection,
+    AudioMixerSnapshotSelector,
+};
+pub(crate) use mixer::{valid_mixer_name, validate_snapshot_mixer};
 pub use pinna::{PinnaCue, source_pinna_cue, source_pinna_cutoff_hz};
 pub use range::AudioRange;
 
@@ -495,6 +516,17 @@ pub struct AudioSourceSnapshot {
     pub pinna_elevation_ild_db: f32,
     /// Per-source post-mix reverb send echoed from the descriptor.
     pub reverb_send: f32,
+    /// Product of the effective mixer group gains along this source's chain
+    /// (including the selected snapshot's overrides), or `1.0` for legacy
+    /// sources without [`AudioSource::mixer_group`]. The effective linear
+    /// source gain is `descriptor.gain * mixer_gain`; muting still drives the
+    /// runtime voice gain to zero without changing this product.
+    pub mixer_gain: f32,
+    /// Effective output bus for runtime routing: the root mixer group's `bus`
+    /// when `descriptor.mixer_group` is set, otherwise the descriptor's legacy
+    /// `bus`. Both the authored `descriptor.bus` and this routed bus are
+    /// validated against the runtime bus count.
+    pub output_bus: u16,
     /// Optional playable sub-range (`game.audio-range.v1`) attached to this
     /// source owner, in absolute clip seconds; `None` for legacy full-clip
     /// playback. Descriptor validity (finite, ordered, bounded) is enforced at
@@ -546,6 +578,13 @@ pub struct SceneAudioSnapshot {
     /// sources.
     pub reverb: Option<ReverbSettings>,
     pub sources: Vec<AudioSourceSnapshot>,
+    /// Active, validated mixer groups in parent-before-child order (empty for
+    /// legacy scenes without `game.audio-mixer-group.v1`).
+    pub mixer_groups: Vec<AudioMixerGroupSnapshot>,
+    /// Active mixer snapshot definitions sorted by name.
+    pub mixer_snapshots: Vec<AudioMixerSnapshotDefinition>,
+    /// Active mixer snapshot selection, if any.
+    pub mixer_selection: Option<AudioMixerSnapshotSelection>,
 }
 impl SceneAudioSnapshot {
     /// Shared desktop limit for all distinct resident clips at the mixer rate.
@@ -561,7 +600,7 @@ impl SceneAudioSnapshot {
         let mut recipes = std::collections::BTreeMap::new();
         for source in &self.sources {
             let descriptor = &source.descriptor;
-            if descriptor.bus >= 16 {
+            if source.output_bus >= 16 {
                 return Err("play audio bus must be below 16".into());
             }
             if recipes
@@ -920,6 +959,7 @@ fn extract_scene_audio_impl(
         return Err("multiple active audio listeners".into());
     }
     let reverb = select_reverb_zone(&zones, listener.map(|listener| listener.position))?;
+    let mixer = mixer::resolve_mixer(scene)?;
     let mut sources = Vec::new();
     for (owner, descriptor) in scene.components::<AudioSource>() {
         if sources.len() >= max_sources {
@@ -928,6 +968,13 @@ fn extract_scene_audio_impl(
         if !descriptor.valid() {
             return Err(format!("invalid audio source {owner:?} (game.audio-source.v1)").into());
         }
+        if descriptor.mixer_group.is_some() && descriptor.bus >= 16 {
+            return Err(
+                format!("invalid audio source bus {owner:?} (game.audio-source.v1)").into(),
+            );
+        }
+        let (mixer_gain, output_bus) =
+            mixer.source_routing(descriptor.mixer_group.as_deref(), descriptor.bus)?;
         let world = scene.world_matrix(owner)?;
         let position = world.transform_point3(Vec3::ZERO);
         if !position.is_finite() {
@@ -970,6 +1017,8 @@ fn extract_scene_audio_impl(
             pinna_elevation_itd_seconds: pinna_cue.map_or(0.0, |cue| cue.elevation_itd_seconds),
             pinna_elevation_ild_db: pinna_cue.map_or(0.0, |cue| cue.elevation_ild_db),
             reverb_send: descriptor.reverb_send,
+            mixer_gain,
+            output_bus,
             range,
             filters,
         });
@@ -988,6 +1037,9 @@ fn extract_scene_audio_impl(
         buses,
         reverb,
         sources,
+        mixer_groups: mixer.groups,
+        mixer_snapshots: mixer.snapshots,
+        mixer_selection: mixer.selection,
     })
 }
 

@@ -100,6 +100,21 @@
 //! echo/chorus/reverb tail before releasing capacity (looping voices carry
 //! history across the loop point); the mixer checkpoint carries the optional
 //! filter params/state and legacy wires restore the exact bypass.
+//! Unity-style mixer groups/snapshots are applied on every sync: a grouped
+//! source's voice gain is `authored gain × snapshot mixer_gain` (mute still
+//! forces the voice gain to zero) and its output bus is `snapshot.output_bus`
+//! (the root group's bus), re-applied through `set_voice_bus` without
+//! restarting the voice. `synchronize` validates the snapshot's mixer metadata
+//! (`validate_snapshot_mixer`) before changing state. The first successful
+//! sync applies the selected snapshot immediately; when the selected snapshot
+//! changes between syncs, affected voice gains ramp linearly over the new
+//! snapshot's `transition_seconds` (`0..=5 s`, rounded to mixer frames). A
+//! repeated sync with the same target leaves the in-flight ramp untouched,
+//! while local gain/mute setters compose with (and update) the group product.
+//! `active_mixer_snapshot` plus per-source `mixer_gain` and routed `mixer_bus`
+//! travel in optional checkpoint fields (legacy wires omit them); an in-flight
+//! ramp is preserved because the mixer wire carries the voice gain
+//! target/remaining and the restore path reads that target back.
 //! Authored source parity fields are applied on every sync: `pitch` initializes
 //! the runtime base pitch (then composes with Doppler through the existing
 //! `clamp(base * doppler, 0.25..=4.0)`; a local `set_source_pitch` override wins
@@ -115,7 +130,7 @@
 //! as optional checkpoint fields (legacy wires restore `1.0`/`false` and
 //! zero-valued extension defaults).
 use crate::GameplayError;
-use crate::audio_scene::{AudioRange, AudioRolloffMode};
+use crate::audio_scene::{AudioRange, AudioRolloffMode, validate_snapshot_mixer};
 use crate::{
     AudioCone, AudioListenerSnapshot, AudioSource, PinnaCue, SceneAudioSnapshot,
     compute_doppler_pitch_shift,
@@ -130,6 +145,9 @@ use voxy_scene::NodeId;
 
 mod helpers;
 use helpers::*;
+
+#[cfg(test)]
+mod mixer_group_tests;
 
 #[derive(Debug)]
 struct SourceVoice {
@@ -162,6 +180,18 @@ struct SourceVoice {
     /// voice is known, e.g. a restored stopped source); used for range
     /// preflight validation without re-resolving the clip.
     clip_frames: usize,
+    /// Mixer-group chain product from the latest sync snapshot (`1.0` for
+    /// legacy sources without a `mixer_group`; includes the selected snapshot's
+    /// overrides). The effective linear source gain is `descriptor.gain *
+    /// mixer_gain`; mute still forces the voice gain to zero.
+    mixer_gain: f32,
+    /// Effective output bus from the latest snapshot: the root group's bus for
+    /// grouped sources, otherwise `descriptor.bus`.
+    output_bus: u16,
+    /// Target voice gain last applied or scheduled (authored gain × mixer_gain,
+    /// or `0.0` while muted). A repeated sync with the same target leaves an
+    /// in-flight snapshot transition ramp untouched instead of zeroing it.
+    voice_gain_target: f32,
 }
 
 #[derive(Debug)]
@@ -175,6 +205,12 @@ pub struct SceneAudioRuntime {
     listener: Option<AudioListenerSnapshot>,
     positions: HashMap<NodeId, [f32; 3]>,
     listener_velocity: [f32; 3],
+    /// Snapshot name targeted by the last successful sync (`None` = authored
+    /// group gains with no snapshot override).
+    active_mixer_snapshot: Option<String>,
+    /// False until the first successful sync; the first sync applies the
+    /// selected snapshot immediately and later selection changes ramp.
+    mixer_initialized: bool,
 }
 impl SceneAudioRuntime {
     /// # Errors
@@ -190,6 +226,8 @@ impl SceneAudioRuntime {
             listener: None,
             positions: HashMap::new(),
             listener_velocity: [0.0; 3],
+            active_mixer_snapshot: None,
+            mixer_initialized: false,
         })
     }
     /// Reconciles scene owners against existing voices. Resolution and geometry
@@ -319,6 +357,20 @@ impl SceneAudioRuntime {
             _ => [0.0; 3],
         };
         let authored_buses = self.validate_buses(snapshot)?;
+        validate_snapshot_mixer(snapshot)?;
+        let selected_snapshot = snapshot.mixer_selection.as_ref();
+        let snapshot_changed = self.mixer_initialized
+            && selected_snapshot.map(|selection| selection.snapshot.as_str())
+                != self.active_mixer_snapshot.as_deref();
+        let transition_frames = if snapshot_changed {
+            selected_snapshot.map_or(0, |selection| {
+                (selection.transition_seconds * self.rate as f32)
+                    .round()
+                    .max(0.0) as u32
+            })
+        } else {
+            0
+        };
         let mut owners = HashSet::new();
         let mut prepared = Vec::with_capacity(snapshot.sources.len());
         for source in &snapshot.sources {
@@ -330,7 +382,10 @@ impl SceneAudioRuntime {
                 || !(0.0..=1.0).contains(&source.occlusion_gain)
                 || !source.reverb_send.is_finite()
                 || !(0.0..=1.0).contains(&source.reverb_send)
+                || !source.mixer_gain.is_finite()
+                || !(0.0..=1.0).contains(&source.mixer_gain)
                 || usize::from(d.bus) >= self.buses
+                || usize::from(source.output_bus) >= self.buses
             {
                 return Err("invalid or duplicate scene audio source".into());
             }
@@ -374,11 +429,17 @@ impl SceneAudioRuntime {
                 1.0
             };
             let published_revision = revision(&d.asset)?;
+            // Legacy (ungrouped) authored bus changes keep the historical
+            // restart semantics. Group-routed bus changes are re-applied in
+            // place via `set_voice_bus` below so a mixer group/snapshot switch
+            // never restarts the voice.
             let replace = self.sources.get(&source.owner).is_none_or(|old| {
                 old.revision != published_revision
                     || old.descriptor.asset != d.asset
-                    || old.descriptor.bus != d.bus
                     || old.descriptor.looping != d.looping
+                    || (d.mixer_group.is_none()
+                        && old.descriptor.mixer_group.is_none()
+                        && old.descriptor.bus != d.bus)
             });
             let clip = if replace {
                 let clip = resolve(&d.asset)?;
@@ -438,6 +499,8 @@ impl SceneAudioRuntime {
                 .sources
                 .get(&source.owner)
                 .map(|old| (old.base_pitch, old.descriptor.pitch));
+            let target_gain = source_voice_gain(&source.descriptor, source.mixer_gain);
+            let routed_bus = usize::from(source.output_bus);
             if let Some(clip) = clip {
                 let base_pitch = match inherited {
                     Some((base_pitch, old_pitch)) if old_pitch == source.descriptor.pitch => {
@@ -451,13 +514,9 @@ impl SceneAudioRuntime {
                 let d = &source.descriptor;
                 let clip_frames = clip.frame_count();
                 let range = source.range.map(AudioRange::to_voice_range);
-                let voice = self.mixer.play_with_range(
-                    clip,
-                    usize::from(d.bus),
-                    source_voice_gain(d),
-                    d.looping,
-                    range,
-                )?;
+                let voice =
+                    self.mixer
+                        .play_with_range(clip, routed_bus, target_gain, d.looping, range)?;
                 self.sources.insert(
                     source.owner,
                     SourceVoice {
@@ -476,6 +535,9 @@ impl SceneAudioRuntime {
                         velocity: [0.0; 3],
                         range,
                         clip_frames,
+                        mixer_gain: source.mixer_gain,
+                        output_bus: source.output_bus,
+                        voice_gain_target: target_gain,
                     },
                 );
             }
@@ -504,11 +566,14 @@ impl SceneAudioRuntime {
                     Err(AudioError::InvalidVoice) => entry.voice = None,
                     Err(e) => return Err(e.into()),
                     Ok(()) => {
-                        self.mixer.ramp_voice_gain(
-                            voice,
-                            source_voice_gain(&source.descriptor),
-                            0,
-                        )?;
+                        if self.mixer.voice_bus(voice) != Some(routed_bus) {
+                            self.mixer.set_voice_bus(voice, routed_bus)?;
+                        }
+                        if entry.voice_gain_target.to_bits() != target_gain.to_bits() {
+                            self.mixer
+                                .ramp_voice_gain(voice, target_gain, transition_frames)?;
+                            entry.voice_gain_target = target_gain;
+                        }
                         self.mixer.ramp_channel_gains(voice, gains, 0)?;
                         if self.mixer.voice_lowpass(voice) != lowpass {
                             self.mixer.set_voice_lowpass(voice, lowpass)?;
@@ -562,6 +627,9 @@ impl SceneAudioRuntime {
             entry.cone_gain = cone_gain;
             entry.pinna = pinna;
             entry.pinna_extended = pinna.is_some();
+            entry.mixer_gain = source.mixer_gain;
+            entry.output_bus = source.output_bus;
+            entry.voice_gain_target = target_gain;
         }
         // Commit the previous-position/listener baseline only after the entire
         // apply loop succeeds. Preflight errors leave all state untouched;
@@ -569,6 +637,11 @@ impl SceneAudioRuntime {
         // never advance the baseline used by the next elapsed-time sync.
         self.listener = snapshot.listener;
         self.listener_velocity = listener_velocity;
+        self.active_mixer_snapshot = snapshot
+            .mixer_selection
+            .as_ref()
+            .map(|selection| selection.snapshot.clone());
+        self.mixer_initialized = true;
         self.positions.clear();
         for source in &snapshot.sources {
             self.positions.insert(source.owner, source.position);
@@ -902,10 +975,47 @@ impl SceneAudioRuntime {
         self.sources.get(&owner).map(|entry| entry.paused_override)
     }
 
-    /// Current gain of one active source.
+    /// Authored gain of one active source (local gain overrides included).
     #[must_use]
     pub fn source_gain(&self, owner: NodeId) -> Option<f32> {
         self.sources.get(&owner).map(|entry| entry.descriptor.gain)
+    }
+
+    /// Effective linear gain of one active source from the latest sync:
+    /// authored `gain` × mixer-group chain product (including the selected
+    /// snapshot's overrides). Mute is reported separately by
+    /// [`Self::source_muted`] and drives the voice gain to `0` without changing
+    /// this value. Legacy ungrouped sources report their authored gain.
+    #[must_use]
+    pub fn source_effective_gain(&self, owner: NodeId) -> Option<f32> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.gain * entry.mixer_gain)
+    }
+
+    /// Mixer-group chain product currently applied to one active source (`1.0`
+    /// for legacy ungrouped sources), including the selected snapshot override.
+    #[must_use]
+    pub fn source_mixer_gain(&self, owner: NodeId) -> Option<f32> {
+        self.sources.get(&owner).map(|entry| entry.mixer_gain)
+    }
+
+    /// Mixer group name currently routing one active source, or `None` for
+    /// legacy ungrouped sources.
+    #[must_use]
+    pub fn source_mixer_group(&self, owner: NodeId) -> Option<&str> {
+        self.sources
+            .get(&owner)
+            .and_then(|entry| entry.descriptor.mixer_group.as_deref())
+    }
+
+    /// Name of the mixer snapshot targeted by the last successful sync, or
+    /// `None` when no snapshot selector was active. The first sync applies the
+    /// selected snapshot immediately; later selection changes ramp gains over
+    /// the newly selected snapshot's `transition_seconds`.
+    #[must_use]
+    pub fn active_mixer_snapshot(&self) -> Option<&str> {
+        self.active_mixer_snapshot.as_deref()
     }
 
     /// Whether one active source is muted (`Some(false)` for legacy/default
@@ -925,13 +1035,18 @@ impl SceneAudioRuntime {
         let Some(entry) = self.sources.get_mut(&owner) else {
             return Ok(false);
         };
-        let gain = if mute { 0.0 } else { entry.descriptor.gain };
+        let gain = if mute {
+            0.0
+        } else {
+            entry.descriptor.gain * entry.mixer_gain
+        };
         if let Some(voice) = entry.voice {
             self.mixer
                 .ramp_voice_gain(voice, gain, 0)
                 .map_err(|error| error.to_string())?;
         }
         entry.descriptor.mute = mute;
+        entry.voice_gain_target = gain;
         Ok(true)
     }
 
@@ -1086,13 +1201,18 @@ impl SceneAudioRuntime {
         let Some(entry) = self.sources.get_mut(&owner) else {
             return Ok(false);
         };
-        let target = if entry.descriptor.mute { 0.0 } else { gain };
+        let target = if entry.descriptor.mute {
+            0.0
+        } else {
+            gain * entry.mixer_gain
+        };
         if let Some(voice) = entry.voice {
             self.mixer
                 .ramp_voice_gain(voice, target, frames)
                 .map_err(|error| error.to_string())?;
         }
         entry.descriptor.gain = gain;
+        entry.voice_gain_target = target;
         Ok(true)
     }
 
@@ -1243,11 +1363,16 @@ impl SceneAudioRuntime {
         let Some(entry) = self.sources.get_mut(&owner) else {
             return Ok(false);
         };
-        let target = if entry.descriptor.mute { 0.0 } else { gain };
+        let target = if entry.descriptor.mute {
+            0.0
+        } else {
+            gain * entry.mixer_gain
+        };
         if let Some(voice) = entry.voice {
             self.mixer.ramp_voice_gain(voice, target, 0)?;
         }
         entry.descriptor.gain = gain;
+        entry.voice_gain_target = target;
         Ok(true)
     }
 

@@ -64,12 +64,16 @@ pub use audio_assets::{
 pub use audio_runtime::{SceneAudioCheckpoint, SceneAudioCheckpointLimits, SceneAudioRuntime};
 pub use audio_scene::{
     AUDIO_CONE_DEFAULT_INNER_DEGREES, AUDIO_CONE_DEFAULT_OUTER_DEGREES,
-    AUDIO_CONE_DEFAULT_OUTER_GAIN, AUDIO_REVERB_MAX_ABSORPTION, AUDIO_REVERB_MAX_FALLOFF_M,
+    AUDIO_CONE_DEFAULT_OUTER_GAIN, AUDIO_MIXER_MAX_GROUP_DEPTH, AUDIO_MIXER_MAX_GROUPS,
+    AUDIO_MIXER_MAX_NAME_LEN, AUDIO_MIXER_MAX_SNAPSHOT_GROUP_GAINS, AUDIO_MIXER_MAX_SNAPSHOTS,
+    AUDIO_MIXER_MAX_TRANSITION_SECONDS, AUDIO_REVERB_MAX_ABSORPTION, AUDIO_REVERB_MAX_FALLOFF_M,
     AUDIO_REVERB_MAX_ROOM_M, AUDIO_REVERB_MIN_ABSORPTION, AUDIO_REVERB_MIN_ROOM_M,
     AUDIO_SOURCE_PITCH_MAX, AUDIO_SOURCE_PITCH_MIN, AUDIO_SOURCE_PRIORITY_DEFAULT,
     AUDIO_SOURCE_PRIORITY_MAX, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter,
     AudioEchoFilter, AudioHighPassFilter, AudioListener, AudioListenerSnapshot, AudioLowPassFilter,
-    AudioRange, AudioReverb, AudioReverbFilter, AudioRolloffMode, AudioSource, AudioSourceSnapshot,
+    AudioMixerGroupElement, AudioMixerGroupSnapshot, AudioMixerSnapshotDefinition,
+    AudioMixerSnapshotElement, AudioMixerSnapshotSelection, AudioMixerSnapshotSelector, AudioRange,
+    AudioReverb, AudioReverbFilter, AudioRolloffMode, AudioSource, AudioSourceSnapshot,
     EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats, ExternalVoxelOcclusionCache, PinnaCue,
     SceneAudioSnapshot, VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL, VOXEL_OCCLUSION_MAX_STEPS,
     VOXEL_SNAPSHOT_CACHE_ENTRIES, VoxelSnapshotCacheStats, atmospheric_speed_of_sound_m_s,
@@ -161,9 +165,11 @@ pub use navigation::{
     prepare_npc_routes_with_resolver, step_navigation_followers, validate_navigation_metadata,
 };
 pub use particles_3d::{
-    Particle3D, ParticleBurst3D, ParticleCurve3D, ParticleCurveKey3D, ParticleEmitter3D,
-    ParticleFieldShape3D, ParticleGradient3D, ParticleGradientKey3D, ParticleModule3D,
-    ParticleModuleSpace3D, ParticleShape3D, ParticleSubEmitter3D, ParticleSystem, ParticleTrail3D,
+    MAX_PARTICLE_TEXTURE_FRAMES_PER_SECOND, MAX_PARTICLE_TEXTURE_KEY_BYTES,
+    MAX_PARTICLE_TEXTURE_TILES, MIN_PARTICLE_TEXTURE_FRAMES_PER_SECOND, Particle3D,
+    ParticleBurst3D, ParticleCurve3D, ParticleCurveKey3D, ParticleEmitter3D, ParticleFieldShape3D,
+    ParticleGradient3D, ParticleGradientKey3D, ParticleModule3D, ParticleModuleSpace3D,
+    ParticleShape3D, ParticleSubEmitter3D, ParticleSystem, ParticleTextureSheet3D, ParticleTrail3D,
     ParticleTrailStrip3D, ParticleTrailVertex3D,
 };
 pub use physics_2d::{
@@ -203,14 +209,16 @@ mod dynamics;
 mod particles_3d;
 mod triggers;
 pub use localization::{
-    LOCALIZATION_LOCALE_SCHEMA, LOCALIZATION_TABLE_SCHEMA, LocalizationEntry, LocalizationLocale,
+    LOCALIZATION_ASSET_TABLE_SCHEMA, LOCALIZATION_LOCALE_SCHEMA, LOCALIZATION_TABLE_SCHEMA,
+    LocalizationAssetEntry, LocalizationAssetTable, LocalizationEntry, LocalizationLocale,
     LocalizationTable, MAX_LOCALIZATION_ARGUMENT_KEY_BYTES, MAX_LOCALIZATION_ARGUMENT_VALUE_BYTES,
-    MAX_LOCALIZATION_ARGUMENTS, MAX_LOCALIZATION_DROPDOWN_OPTIONS, MAX_LOCALIZATION_ENTRIES,
-    MAX_LOCALIZATION_FORMAT_DEPTH, MAX_LOCALIZATION_FORMATTED_BYTES, MAX_LOCALIZATION_KEY_BYTES,
-    MAX_LOCALIZATION_LOCALE_BYTES, MAX_LOCALIZATION_LOCALES, MAX_LOCALIZATION_TABLE_TEXT_BYTES,
-    MAX_LOCALIZATION_TEXT_BYTES, MAX_LOCALIZATION_TRANSLATIONS, PluralCategory,
-    UI_LOCALIZED_DROPDOWN_OPTIONS_SCHEMA, UI_LOCALIZED_INPUT_HINTS_SCHEMA,
-    UI_LOCALIZED_TEXT_SCHEMA, UI_LOCALIZED_TOOLTIP_SCHEMA, UiLocalizedDropdownOptions,
+    MAX_LOCALIZATION_ARGUMENTS, MAX_LOCALIZATION_ASSET_KEY_BYTES,
+    MAX_LOCALIZATION_DROPDOWN_OPTIONS, MAX_LOCALIZATION_ENTRIES, MAX_LOCALIZATION_FORMAT_DEPTH,
+    MAX_LOCALIZATION_FORMATTED_BYTES, MAX_LOCALIZATION_KEY_BYTES, MAX_LOCALIZATION_LOCALE_BYTES,
+    MAX_LOCALIZATION_LOCALES, MAX_LOCALIZATION_TABLE_TEXT_BYTES, MAX_LOCALIZATION_TEXT_BYTES,
+    MAX_LOCALIZATION_TRANSLATIONS, PluralCategory, UI_LOCALIZED_DROPDOWN_OPTIONS_SCHEMA,
+    UI_LOCALIZED_IMAGE_SCHEMA, UI_LOCALIZED_INPUT_HINTS_SCHEMA, UI_LOCALIZED_TEXT_SCHEMA,
+    UI_LOCALIZED_TOOLTIP_SCHEMA, UiLocalizedDropdownOptions, UiLocalizedImage,
     UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip, cardinal_plural_category,
     format_localized_text, format_localized_text_for_locale, switch_scene_locale,
     validate_localization_metadata,
@@ -246,7 +254,7 @@ pub use ui_scene::{
     UiImageFillMethod, UiImageMode, UiImagePatch, UiRole, UiScroll, UiTabPage, UiText, UiTextAlign,
     UiTextAlignment, UiTextInput, UiTextScale, UiTextVAlign, UiTooltip, UiTooltipView,
     append_focus_ring, control_overlay_rects, extract_scene_ui, extract_scene_ui_with_localization,
-    ui_image_patches,
+    resolve_all_scene_ui_localized_image_keys, ui_image_patches,
 };
 pub use ui_scrollbar::{scrollbar_input_rects, scrollbar_rects};
 pub use ui_text::{
@@ -502,6 +510,9 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<AudioCone>("game.audio-cone.v1")?;
     registry.register::<AudioReverb>("game.audio-reverb.v1")?;
     registry.register::<AudioRange>("game.audio-range.v1")?;
+    registry.register::<AudioMixerGroupElement>("game.audio-mixer-group.v1")?;
+    registry.register::<AudioMixerSnapshotElement>("game.audio-mixer-snapshot.v1")?;
+    registry.register::<AudioMixerSnapshotSelector>("game.audio-mixer-snapshot-selector.v1")?;
     registry.register::<AudioLowPassFilter>("game.audio-lowpass.v1")?;
     registry.register::<AudioHighPassFilter>("game.audio-highpass.v1")?;
     registry.register::<AudioDistortionFilter>("game.audio-distortion.v1")?;
@@ -516,8 +527,10 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<UiInputHints>("game.ui-input-hints.v1")?;
     registry.register::<UiTextScale>("game.ui-text-scale.v1")?;
     registry.register::<LocalizationTable>("game.localization-table.v1")?;
+    registry.register::<LocalizationAssetTable>("game.localization-asset-table.v1")?;
     registry.register::<LocalizationLocale>("game.localization-locale.v1")?;
     registry.register::<UiLocalizedText>("game.ui-localized-text.v1")?;
+    registry.register::<UiLocalizedImage>("game.ui-localized-image.v1")?;
     registry.register::<UiLocalizedTooltip>("game.ui-localized-tooltip.v1")?;
     registry.register::<UiLocalizedDropdownOptions>("game.ui-localized-dropdown-options.v1")?;
     registry.register::<UiLocalizedInputHints>("game.ui-localized-input-hints.v1")?;

@@ -56,7 +56,7 @@ pub(super) fn emitter_velocity(delta: Vec3, dt: f32) -> Vec3 {
     }
 }
 
-fn mix32(mut value: u32) -> u32 {
+pub(super) fn mix32(mut value: u32) -> u32 {
     value ^= value >> 16;
     value = value.wrapping_mul(0x7feb_352d);
     value ^= value >> 15;

@@ -194,6 +194,14 @@ pub struct AudioSource {
     /// "Bypass Effects" semantics.
     #[serde(default)]
     pub bypass: bool,
+    /// Optional `game.audio-mixer-group.v1` name routing this source through a
+    /// Unity-style mixer group chain. When set, the effective voice gain is
+    /// `gain × product(group gains along the chain)` and the output bus is the
+    /// root group's bus. `None` (legacy/default) keeps the authored `gain` and
+    /// `bus` routing bit-identically. The group must exist and be active at
+    /// extraction time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mixer_group: Option<String>,
 }
 fn default_reverb_send() -> f32 {
     1.0
@@ -224,6 +232,7 @@ impl Default for AudioSource {
             rolloff_mode: AudioRolloffMode::Legacy,
             priority: AUDIO_SOURCE_PRIORITY_DEFAULT,
             bypass: false,
+            mixer_group: None,
         }
     }
 }
@@ -246,5 +255,9 @@ impl AudioSource {
             && self.pitch.is_finite()
             && (AUDIO_SOURCE_PITCH_MIN..=AUDIO_SOURCE_PITCH_MAX).contains(&self.pitch)
             && self.priority <= AUDIO_SOURCE_PRIORITY_MAX
+            && self
+                .mixer_group
+                .as_deref()
+                .is_none_or(super::mixer::valid_mixer_name)
     }
 }

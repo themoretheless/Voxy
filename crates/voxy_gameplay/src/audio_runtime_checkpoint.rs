@@ -129,6 +129,8 @@ use voxy_audio::{
 };
 use voxy_scene::{ObjectId, SceneGraph};
 
+use crate::audio_scene::valid_mixer_name;
+
 /// Host output compatibility and admission policy; counts bound logical state.
 #[derive(Clone, Copy, Debug)]
 pub struct SceneAudioCheckpointLimits {
@@ -149,6 +151,11 @@ pub struct SceneAudioCheckpoint {
     /// Absent on legacy wires; `#[serde(default)]` keeps them restorable.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     listener_motion: Option<ListenerMotion>,
+    /// Selected mixer snapshot name from the last successful sync. Absent for
+    /// legacy/no-snapshot wires; restoring it keeps the next sync from treating
+    /// an already-applied snapshot as a fresh transition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mixer_snapshot: Option<String>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -168,6 +175,14 @@ struct Source {
     /// Doppler multiplier bits at the checkpoint; legacy default is `1.0`.
     #[serde(default = "default_doppler_pitch_bits")]
     doppler_pitch: u32,
+    /// Mixer-group chain product applied to this voice (f32 bits), present iff
+    /// `descriptor.mixer_group` is set; legacy ungrouped wires omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mixer_gain: Option<u32>,
+    /// Effective routed bus applied to this voice when grouped; present iff
+    /// `descriptor.mixer_group` is set; legacy ungrouped wires omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mixer_bus: Option<usize>,
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1064,6 +1079,17 @@ impl SceneAudioRuntime {
                 previous_position,
                 velocity,
                 doppler_pitch,
+                mixer_gain: source
+                    .descriptor
+                    .mixer_group
+                    .is_some()
+                    .then(|| source.mixer_gain.to_bits()),
+                mixer_bus: source.descriptor.mixer_group.is_some().then(|| {
+                    source
+                        .voice
+                        .and_then(|voice| self.mixer.voice_bus(voice))
+                        .unwrap_or(usize::from(source.output_bus))
+                }),
             });
         }
         if saw_source_baseline && saw_missing_source_baseline {
@@ -1078,6 +1104,7 @@ impl SceneAudioRuntime {
             sources,
             authored_buses,
             listener_motion,
+            mixer_snapshot: self.active_mixer_snapshot.clone(),
         };
         saved.to_json(max_bytes)?;
         Ok(saved)
@@ -1122,6 +1149,13 @@ impl SceneAudioCheckpoint {
             || self.mixer.rate != limits.sample_rate
         {
             return Err("scene audio checkpoint capacity or version".into());
+        }
+        if self
+            .mixer_snapshot
+            .as_deref()
+            .is_some_and(|name| !valid_mixer_name(name))
+        {
+            return Err("invalid audio mixer snapshot selection".into());
         }
         let wire: MixerCheckpoint = self.mixer.clone().into();
         let mut mixer = wire.prepare(resolve_clip, limits.max_sources, limits.max_buses)?;
@@ -1186,6 +1220,23 @@ impl SceneAudioCheckpoint {
             {
                 return Err("invalid scene audio source checkpoint".into());
             }
+            let grouped = saved.descriptor.mixer_group.is_some();
+            let mixer_gain = match (grouped, saved.mixer_gain) {
+                (true, Some(bits)) => {
+                    let gain = f32::from_bits(bits);
+                    if !gain.is_finite() || !(0.0..=1.0).contains(&gain) {
+                        return Err("invalid scene audio source checkpoint".into());
+                    }
+                    gain
+                }
+                (false, None) => 1.0,
+                _ => return Err("invalid scene audio source checkpoint".into()),
+            };
+            let mixer_bus = match (grouped, saved.mixer_bus) {
+                (true, Some(bus)) if bus < wire.buses.len() => bus,
+                (false, None) => usize::from(saved.descriptor.bus),
+                _ => return Err("invalid scene audio source checkpoint".into()),
+            };
             let owner = resolve(&saved.owner).ok_or("missing scene audio owner")?;
             scene.local(owner)?;
             if sources.contains_key(&owner) {
@@ -1203,7 +1254,7 @@ impl SceneAudioCheckpoint {
                     return Err("aliased scene audio voice".into());
                 }
                 if let Some(v) = raw_voice
-                    && (v.bus != usize::from(saved.descriptor.bus)
+                    && (v.bus != mixer_bus
                         || v.looping != saved.descriptor.looping
                         || f32::from_bits(v.reverb_send) != saved.descriptor.reverb_send)
                 {
@@ -1352,6 +1403,14 @@ impl SceneAudioCheckpoint {
             let clip_frames = voice
                 .and_then(|voice| mixer.voice_clip_frames(voice))
                 .unwrap_or(0);
+            let voice_gain_target = raw_voice.map_or(
+                if saved.descriptor.mute {
+                    0.0
+                } else {
+                    saved.descriptor.gain * mixer_gain
+                },
+                |v| f64::from_bits(v.gain.target) as f32,
+            );
             sources.insert(
                 owner,
                 SourceVoice {
@@ -1370,6 +1429,9 @@ impl SceneAudioCheckpoint {
                     velocity: source_velocity,
                     range: restored_range,
                     clip_frames,
+                    mixer_gain,
+                    output_bus: u16::try_from(mixer_bus).unwrap_or(u16::MAX),
+                    voice_gain_target,
                 },
             );
         }
@@ -1394,6 +1456,8 @@ impl SceneAudioCheckpoint {
             listener: listener_baseline.map(|(listener, _)| listener),
             positions,
             listener_velocity: listener_baseline.map_or([0.0; 3], |(_, velocity)| velocity),
+            active_mixer_snapshot: self.mixer_snapshot.clone(),
+            mixer_initialized: true,
         })
     }
 }

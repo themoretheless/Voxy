@@ -3,11 +3,12 @@
 use super::{SchemaEntry, entry};
 use std::collections::BTreeMap;
 use voxy_gameplay::{
-    LocalizationEntry, LocalizationLocale, LocalizationTable, UiAccessibility, UiCanvasGroup,
-    UiControl, UiDropdown, UiDropdownOption, UiImage, UiImageFillMethod, UiImageMode, UiInputHints,
-    UiLayoutChild, UiLayoutGroup, UiLocalizedDropdownOptions, UiLocalizedInputHints,
-    UiLocalizedText, UiLocalizedTooltip, UiRole, UiScroll, UiTabPage, UiTextAlignment, UiTextInput,
-    UiTextScale, UiTooltip, VideoPlayerElement,
+    LocalizationAssetEntry, LocalizationAssetTable, LocalizationEntry, LocalizationLocale,
+    LocalizationTable, UiAccessibility, UiCanvasGroup, UiControl, UiDropdown, UiDropdownOption,
+    UiImage, UiImageFillMethod, UiImageMode, UiInputHints, UiLayoutChild, UiLayoutGroup,
+    UiLocalizedDropdownOptions, UiLocalizedImage, UiLocalizedInputHints, UiLocalizedText,
+    UiLocalizedTooltip, UiRole, UiScroll, UiTabPage, UiTextAlignment, UiTextInput, UiTextScale,
+    UiTooltip, VideoPlayerElement,
 };
 
 #[expect(
@@ -52,6 +53,24 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
             },
         ),
         entry(
+            "game.localization-asset-table.v1",
+            "ui",
+            "Scene-wide localization table mapping keys to UI image texture keys; declared locales, default/fallback locale, one active table allowed. Asset keys are nonempty <=1024 bytes without control characters; same bounds as the text table.",
+            &LocalizationAssetTable {
+                default_locale: "en-US".into(),
+                fallback_locale: Some("fr-FR".into()),
+                locales: vec!["en-US".into(), "fr-FR".into(), "de-DE".into()],
+                entries: vec![LocalizationAssetEntry {
+                    key: "ui.hero".into(),
+                    translations: BTreeMap::from([
+                        ("en-US".into(), "ui/hero_en".into()),
+                        ("fr-FR".into(), "ui/hero_fr".into()),
+                        ("de-DE".into(), "ui/hero_de".into()),
+                    ]),
+                }],
+            },
+        ),
+        entry(
             "game.localization-locale.v1",
             "ui",
             "Active locale selection for one localization table; falls back through fallback_locale and default_locale.",
@@ -66,6 +85,14 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
             &UiLocalizedText {
                 key: "menu.start".into(),
                 arguments: BTreeMap::from([("name".into(), "Ada".into())]),
+            },
+        ),
+        entry(
+            "game.ui-localized-image.v1",
+            "ui",
+            "Localization key on a same-owner game.ui-element.v1 + game.ui-image.v1; resolves the active asset table's texture key into the snapshot without mutating the scene. A missing key or translation keeps the authored texture.",
+            &UiLocalizedImage {
+                key: "ui.hero".into(),
             },
         ),
         entry(

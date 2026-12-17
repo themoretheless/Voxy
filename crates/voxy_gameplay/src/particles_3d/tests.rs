@@ -41,6 +41,8 @@ fn emitter_scene(rate: f32, lifetime: f32) -> (SceneGraph, NodeId) {
                 sub_emitters: Vec::new(),
                 modules: Vec::new(),
                 trail: None,
+                texture: None,
+                texture_sheet: None,
             },
         )
         .unwrap();
@@ -119,6 +121,8 @@ fn bursts_and_emitter_replacement_are_bounded() {
                     sub_emitters: Vec::new(),
                     modules: Vec::new(),
                     trail: None,
+                    texture: None,
+                    texture_sheet: None,
                 }
             )
             .unwrap()
@@ -161,6 +165,8 @@ fn bursts_and_emitter_replacement_are_bounded() {
                     sub_emitters: Vec::new(),
                     modules: Vec::new(),
                     trail: None,
+                    texture: None,
+                    texture_sheet: None,
                 }
             )
             .is_err()
@@ -207,6 +213,8 @@ fn spawn_shapes_bound_particle_origins() {
                 sub_emitters: Vec::new(),
                 modules: Vec::new(),
                 trail: None,
+                texture: None,
+                texture_sheet: None,
             },
         )
         .unwrap();
@@ -265,6 +273,8 @@ fn cone_emitter_aligns_velocities_with_direction() {
                 sub_emitters: Vec::new(),
                 modules: Vec::new(),
                 trail: None,
+                texture: None,
+                texture_sheet: None,
             },
         )
         .unwrap();
@@ -310,6 +320,8 @@ fn cone_emitter_aligns_velocities_with_direction() {
             sub_emitters: Vec::new(),
             modules: Vec::new(),
             trail: None,
+            texture: None,
+            texture_sheet: None,
         }
         .valid()
     );
@@ -376,6 +388,8 @@ fn damping_decays_particle_velocity() {
                 sub_emitters: Vec::new(),
                 modules: Vec::new(),
                 trail: None,
+                texture: None,
+                texture_sheet: None,
             },
         )
         .unwrap();
@@ -426,6 +440,8 @@ fn color_and_size_jitter_are_bounded_and_varied() {
                 sub_emitters: Vec::new(),
                 modules: Vec::new(),
                 trail: None,
+                texture: None,
+                texture_sheet: None,
             },
         )
         .unwrap();
@@ -478,6 +494,8 @@ fn color_and_size_jitter_are_bounded_and_varied() {
             sub_emitters: Vec::new(),
             modules: Vec::new(),
             trail: None,
+            texture: None,
+            texture_sheet: None,
         }
         .valid()
     );
@@ -520,6 +538,8 @@ fn runtime_spawn_sync_and_remove_emitter() {
         sub_emitters: Vec::new(),
         modules: Vec::new(),
         trail: None,
+        texture: None,
+        texture_sheet: None,
     };
     let owner = system
         .spawn(&mut scene, None, Transform::default(), emitter.clone())
@@ -585,6 +605,8 @@ fn module_emitter(gravity: f32, modules: Vec<ParticleModule3D>) -> ParticleEmitt
         sub_emitters: Vec::new(),
         modules,
         trail: None,
+        texture: None,
+        texture_sheet: None,
     }
 }
 
@@ -1504,4 +1526,5 @@ fn sub_emitter_missing_target_duplicate_names_and_limits_are_rejected() {
 mod curves;
 mod legacy_golden;
 mod modules;
+mod texture_sheet;
 mod trail;

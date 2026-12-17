@@ -20,13 +20,15 @@ pub(super) fn effective_pitch(base_pitch: f32, doppler_pitch: f32) -> f32 {
     (base_pitch * doppler_pitch).clamp(0.25, 4.0)
 }
 
-/// Authored source gain actually sent to the mixer: muting drives the voice
-/// gain to zero while the authored `gain` value is kept intact.
-pub(super) fn source_voice_gain(descriptor: &AudioSource) -> f32 {
+/// Authored source gain actually sent to the mixer: the authored `gain`
+/// multiplied by the mixer-group chain product (including the active snapshot
+/// override), with muting driving the voice gain to zero while the authored
+/// `gain` value is kept intact.
+pub(super) fn source_voice_gain(descriptor: &AudioSource, mixer_gain: f32) -> f32 {
     if descriptor.mute {
         0.0
     } else {
-        descriptor.gain
+        descriptor.gain * mixer_gain
     }
 }
 

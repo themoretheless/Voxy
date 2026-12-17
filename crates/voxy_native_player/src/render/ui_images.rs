@@ -117,6 +117,18 @@ pub(super) fn ui_image_texture_keys(snapshot: &SceneUiSnapshot) -> BTreeSet<Stri
     keys
 }
 
+/// Every particle texture key referenced by the live particle system.
+///
+/// Textured particle billboards share the UI image texture cache (decode
+/// limits, decoded-byte budget, source-stamp caching and white fallback).
+pub(super) fn particle_texture_keys(particles: &voxy_gameplay::ParticleSystem) -> BTreeSet<String> {
+    particles
+        .particle_texture_keys()
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+}
+
 fn mip_chain_bytes(width: u32, height: u32) -> u64 {
     let (mut width, mut height) = (u64::from(width), u64::from(height));
     let mut bytes = 0_u64;
@@ -173,15 +185,14 @@ pub(super) struct UiImageTextures {
 }
 
 impl UiImageTextures {
-    pub(super) fn refresh(
+    pub(super) fn refresh_keys(
         &mut self,
         renderer: &SceneRenderer,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         project: &LoadedPlayerProject,
-        snapshot: &SceneUiSnapshot,
+        keys: &BTreeSet<String>,
     ) -> Result<(), String> {
-        let keys = ui_image_texture_keys(snapshot);
         if keys.len() > MAX_DECAL_TEXTURES {
             return Err("UI image texture count budget exceeded".into());
         }
@@ -202,7 +213,7 @@ impl UiImageTextures {
                 &source_id,
                 MAX_DECAL_TEXTURE_SOURCE_BYTES,
             );
-            if let Some(previous) = self.entries.get(&key)
+            if let Some(previous) = self.entries.get(key)
                 && previous.source == source.as_str()
                 && previous.stamp == stamp
             {
@@ -210,7 +221,7 @@ impl UiImageTextures {
                 if decoded_bytes > budget {
                     return Err("UI image texture byte budget exceeded".into());
                 }
-                next.insert(key, previous.clone());
+                next.insert(key.clone(), previous.clone());
                 continue;
             }
             let fingerprint = if matches!(stamp, StampState::Present(_)) {
@@ -245,7 +256,7 @@ impl UiImageTextures {
                 texture = Some(Arc::new(uploaded));
             }
             next.insert(
-                key,
+                key.clone(),
                 CachedImageTexture {
                     source: source.as_str().to_owned(),
                     fingerprint,
@@ -259,14 +270,18 @@ impl UiImageTextures {
         Ok(())
     }
 
+    fn uploaded(&self, key: &str) -> Option<&SceneTexture> {
+        self.entries
+            .get(key)
+            .and_then(|entry| entry.texture.as_deref())
+    }
+
     pub(super) fn texture<'a>(
         &'a self,
         key: Option<&str>,
         fallback: &'a SceneTexture,
     ) -> &'a SceneTexture {
-        key.and_then(|key| self.entries.get(key))
-            .and_then(|entry| entry.texture.as_deref())
-            .unwrap_or(fallback)
+        key.and_then(|key| self.uploaded(key)).unwrap_or(fallback)
     }
 }
 
@@ -351,5 +366,27 @@ mod tests {
         invalid.elements[0].image.as_mut().unwrap().texture.clear();
         assert!(build_ui_image_meshes(&invalid, Vec2::new(100.0, 100.0)).is_err());
         Ok(())
+    }
+
+    #[test]
+    fn missing_particle_texture_keys_stay_on_the_white_fallback() {
+        let mut textures = UiImageTextures::default();
+        assert!(textures.uploaded("fx/missing").is_none());
+        // Missing or undecodable sources are cached as an entry whose
+        // texture is `None`. `texture()` then selects the caller's white
+        // fallback, so a textured particle batch quoting this key renders the
+        // legacy white quad with the same scale/tint/rotation.
+        textures.entries.insert(
+            "fx/missing".to_owned(),
+            CachedImageTexture {
+                source: "fx/missing".to_owned(),
+                fingerprint: None,
+                stamp: StampState::Missing,
+                bytes: 0,
+                texture: None,
+            },
+        );
+        assert!(textures.uploaded("fx/missing").is_none());
+        assert!(textures.uploaded("fx/other").is_none());
     }
 }

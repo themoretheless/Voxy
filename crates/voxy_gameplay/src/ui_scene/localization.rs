@@ -4,11 +4,11 @@ use super::{UiAccessibility, UiDropdown, UiElement, UiTooltip};
 use crate::GameplayError;
 use crate::UiInputHints;
 use crate::localization::{
-    LocalizationLocale, LocalizationTable, UiLocalizedDropdownOptions, UiLocalizedInputHints,
-    UiLocalizedText, UiLocalizedTooltip, format_localized_text_for_locale,
-    validate_localization_metadata,
+    LocalizationAssetTable, LocalizationLocale, LocalizationTable, UiLocalizedDropdownOptions,
+    UiLocalizedImage, UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip,
+    format_localized_text_for_locale, validate_localization_metadata,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use voxy_scene::{NodeId, SceneGraph};
 
 pub(super) struct ResolvedUiText {
@@ -16,45 +16,99 @@ pub(super) struct ResolvedUiText {
     pub(super) content: String,
 }
 
+/// Text and image texture resolutions for one snapshot publication.
+pub(super) struct ResolvedSceneUiLocalization {
+    pub(super) text: HashMap<NodeId, ResolvedUiText>,
+    pub(super) image_textures: HashMap<NodeId, String>,
+}
+
 /// Resolves localized text for every same-owner `UiElement` whose key exists in
-/// the active table. Missing keys stay absent so the authored text remains visible.
-pub(super) fn resolve_scene_ui_text(
+/// the active table and localized textures for every same-owner `UiImage`
+/// whose key exists in the active asset table. Missing keys stay absent so the
+/// authored text and texture remain visible.
+pub(super) fn resolve_scene_ui_localization(
     scene: &SceneGraph,
-) -> Result<HashMap<NodeId, ResolvedUiText>, GameplayError> {
+) -> Result<ResolvedSceneUiLocalization, GameplayError> {
     validate_localization_metadata(scene)?;
-    let Some((_, table)) = scene.active_components::<LocalizationTable>().next() else {
-        return Ok(HashMap::new());
-    };
     let requested = scene
         .active_components::<LocalizationLocale>()
         .next()
         .map(|(_, locale)| locale.locale.as_str());
-    let mut resolved = HashMap::new();
-    for (owner, localized) in scene.components::<UiLocalizedText>() {
-        let Some(element) = scene.component::<UiElement>(owner)? else {
-            return Err(
-                "game.ui-localized-text.v1 requires a same-owner game.ui-element.v1".into(),
+    let mut text = HashMap::new();
+    if let Some((_, table)) = scene.active_components::<LocalizationTable>().next() {
+        for (owner, localized) in scene.components::<UiLocalizedText>() {
+            let Some(element) = scene.component::<UiElement>(owner)? else {
+                return Err(
+                    "game.ui-localized-text.v1 requires a same-owner game.ui-element.v1".into(),
+                );
+            };
+            let Some(authored) = element.text.as_ref() else {
+                continue;
+            };
+            let Some((template, locale)) = table.resolve_in_locale(&localized.key, requested)
+            else {
+                continue;
+            };
+            text.insert(
+                owner,
+                ResolvedUiText {
+                    authored: authored.content.clone(),
+                    content: format_localized_text_for_locale(
+                        template,
+                        &localized.arguments,
+                        Some(locale),
+                    ),
+                },
             );
-        };
-        let Some(authored) = element.text.as_ref() else {
-            continue;
-        };
-        let Some((template, locale)) = table.resolve_in_locale(&localized.key, requested) else {
-            continue;
-        };
-        resolved.insert(
-            owner,
-            ResolvedUiText {
-                authored: authored.content.clone(),
-                content: format_localized_text_for_locale(
-                    template,
-                    &localized.arguments,
-                    Some(locale),
-                ),
-            },
-        );
+        }
     }
-    Ok(resolved)
+    let image_textures = resolve_scene_ui_image_textures(scene, requested);
+    Ok(ResolvedSceneUiLocalization {
+        text,
+        image_textures,
+    })
+}
+
+/// Resolves localized image texture keys for every same-owner `UiImage` whose
+/// key exists in the active asset table. Missing keys, translations or an
+/// inactive table stay absent so the authored texture remains visible.
+fn resolve_scene_ui_image_textures(
+    scene: &SceneGraph,
+    requested: Option<&str>,
+) -> HashMap<NodeId, String> {
+    let Some((_, table)) = scene.active_components::<LocalizationAssetTable>().next() else {
+        return HashMap::new();
+    };
+    let mut resolved = HashMap::new();
+    for (owner, localized) in scene.components::<UiLocalizedImage>() {
+        if let Some((asset_key, _)) = table.resolve_in_locale(&localized.key, requested) {
+            resolved.insert(owner, asset_key.to_owned());
+        }
+    }
+    resolved
+}
+
+/// Resolves every localized UI image texture key for the active asset table
+/// and selected locale, regardless of whether the owner is currently visible.
+///
+/// Snapshot extraction only carries visible elements, while hosts with a static
+/// preload map also need keys for hidden tabs, closed dropdowns and inactive
+/// branches. Combining these keys with authored `UiImage.texture` values gives
+/// the same preload set the snapshot would eventually request.
+///
+/// # Errors
+/// Rejects malformed localization metadata and conflicting active owners.
+pub fn resolve_all_scene_ui_localized_image_keys(
+    scene: &SceneGraph,
+) -> Result<BTreeSet<String>, GameplayError> {
+    validate_localization_metadata(scene)?;
+    let requested = scene
+        .active_components::<LocalizationLocale>()
+        .next()
+        .map(|(_, locale)| locale.locale.as_str());
+    Ok(resolve_scene_ui_image_textures(scene, requested)
+        .into_values()
+        .collect())
 }
 
 /// Explicit accessibility strings that duplicate the element's authored text
@@ -198,13 +252,14 @@ pub fn resolve_scene_ui_localized_extras(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::localization::LocalizationEntry;
+    use crate::localization::{LocalizationAssetEntry, LocalizationEntry};
+    use crate::ui_scene::UiImage;
     use crate::ui_scene::tests::element;
     use crate::{
         UiAccessibility, UiRole, UiText, UiTextInput, UiTooltip, extract_scene_ui,
         extract_scene_ui_with_localization,
     };
-    use std::collections::BTreeMap;
+    use std::collections::{BTreeMap, BTreeSet};
     use voxy_scene::Transform;
 
     fn label(content: &str) -> UiElement {
@@ -286,6 +341,82 @@ mod tests {
             )
             .unwrap();
         owner
+    }
+
+    fn asset_entry(key: &str, pairs: &[(&str, &str)]) -> LocalizationAssetEntry {
+        LocalizationAssetEntry {
+            key: key.into(),
+            translations: pairs
+                .iter()
+                .map(|(locale, asset_key)| ((*locale).into(), (*asset_key).into()))
+                .collect(),
+        }
+    }
+
+    fn asset_table() -> LocalizationAssetTable {
+        LocalizationAssetTable {
+            default_locale: "en".into(),
+            fallback_locale: Some("fr".into()),
+            locales: vec!["en".into(), "fr".into(), "de".into(), "ja".into()],
+            entries: vec![
+                asset_entry(
+                    "hero",
+                    &[
+                        ("en", "ui/hero-en"),
+                        ("fr", "ui/hero-fr"),
+                        ("de", "ui/hero-de"),
+                    ],
+                ),
+                asset_entry("both", &[("en", "ui/both-en"), ("fr", "ui/both-fr")]),
+                asset_entry("default_only", &[("en", "ui/default-only")]),
+                asset_entry("fallback_only", &[("fr", "ui/fallback-only")]),
+                asset_entry("ja_only", &[("ja", "ui/ja-only")]),
+            ],
+        }
+    }
+
+    fn add_asset_table(scene: &mut voxy_scene::SceneGraph) -> NodeId {
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, asset_table()).unwrap();
+        owner
+    }
+
+    fn image_owner(scene: &mut voxy_scene::SceneGraph, texture: &str) -> NodeId {
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, element(None)).unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiImage {
+                    texture: texture.into(),
+                    borders: [4.0; 4],
+                    tint: [0.9, 0.8, 0.7, 0.6],
+                    ..UiImage::default()
+                },
+            )
+            .unwrap();
+        owner
+    }
+
+    fn add_localized_image(scene: &mut voxy_scene::SceneGraph, texture: &str, key: &str) -> NodeId {
+        let owner = image_owner(scene, texture);
+        scene
+            .insert_component(owner, UiLocalizedImage { key: key.into() })
+            .unwrap();
+        owner
+    }
+
+    fn texture_of(snapshot: &crate::SceneUiSnapshot, owner: NodeId) -> String {
+        snapshot
+            .elements
+            .iter()
+            .find(|element| element.owner == owner)
+            .unwrap()
+            .image
+            .as_ref()
+            .unwrap()
+            .texture
+            .clone()
     }
 
     fn text_of(snapshot: &crate::SceneUiSnapshot, owner: NodeId) -> String {
@@ -1004,5 +1135,303 @@ mod tests {
             .unwrap();
         assert!(extract_scene_ui(&scene, [800.0, 600.0], 4).is_err());
         assert!(extract_scene_ui_with_localization(&scene, [800.0, 600.0], 4).is_err());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one authored scene covers asset-table fallback, locale switches and text localization coexistence"
+    )]
+    fn localized_image_resolves_texture_through_locale_chain_without_mutating_scene() {
+        let mut scene = voxy_scene::SceneGraph::new(16);
+        add_table(&mut scene);
+        add_asset_table(&mut scene);
+
+        let localized = add_localized_image(&mut scene, "ui/authored", "hero");
+        scene
+            .component_mut::<UiElement>(localized)
+            .unwrap()
+            .unwrap()
+            .text = Some(UiText {
+            font: "body".into(),
+            content: "Authored fallback".into(),
+            size: 18.0,
+            color: [1.0; 4],
+        });
+        scene
+            .insert_component(
+                localized,
+                UiLocalizedText {
+                    key: "greeting".into(),
+                    arguments: BTreeMap::from([("name".into(), "Ada".into())]),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                localized,
+                UiAccessibility {
+                    role: UiRole::Button,
+                    label: "Authored fallback".into(),
+                    description: "Custom description".into(),
+                    hidden: false,
+                },
+            )
+            .unwrap();
+
+        let plain = image_owner(&mut scene, "ui/plain-authored");
+        let missing = add_localized_image(&mut scene, "ui/missing-authored", "missing.key");
+        let default_only = add_localized_image(&mut scene, "ui/default-authored", "default_only");
+        let fallback_only =
+            add_localized_image(&mut scene, "ui/fallback-authored", "fallback_only");
+        let ja_only = add_localized_image(&mut scene, "ui/ja-authored", "ja_only");
+        let both = add_localized_image(&mut scene, "ui/both-authored", "both");
+
+        let english = extract_scene_ui(&scene, [800.0, 600.0], 16).unwrap();
+        assert_eq!(text_of(&english, localized), "Hello, Ada!");
+        let accessible = english
+            .elements
+            .iter()
+            .find(|element| element.owner == localized)
+            .unwrap()
+            .accessibility
+            .as_ref()
+            .unwrap();
+        assert_eq!(accessible.label, "Hello, Ada!");
+        assert_eq!(accessible.description, "Custom description");
+        assert_eq!(english.accessibility_tree().len(), 1);
+        assert_eq!(english.accessibility_tree()[0].label, "Hello, Ada!");
+        for (owner, expected) in [
+            (localized, "ui/hero-en"),
+            (plain, "ui/plain-authored"),
+            (missing, "ui/missing-authored"),
+            (default_only, "ui/default-only"),
+            (fallback_only, "ui/fallback-only"),
+            (ja_only, "ui/ja-authored"),
+            (both, "ui/both-en"),
+        ] {
+            assert_eq!(texture_of(&english, owner), expected);
+        }
+        let hero = english
+            .elements
+            .iter()
+            .find(|element| element.owner == localized)
+            .unwrap()
+            .image
+            .as_ref()
+            .unwrap();
+        assert_eq!(hero.texture, "ui/hero-en");
+        assert_eq!(hero.borders, [4.0; 4]);
+        assert_eq!(hero.tint, [0.9, 0.8, 0.7, 0.6]);
+        assert_eq!(hero.uv_min, [0.0, 0.0]);
+        assert_eq!(hero.uv_max, [1.0, 1.0]);
+
+        // Extraction never mutates authored descriptors.
+        assert_eq!(
+            scene
+                .component::<UiImage>(localized)
+                .unwrap()
+                .unwrap()
+                .texture,
+            "ui/authored"
+        );
+        assert_eq!(
+            scene
+                .component::<UiLocalizedImage>(localized)
+                .unwrap()
+                .unwrap()
+                .key,
+            "hero"
+        );
+        assert_eq!(
+            scene
+                .component::<UiElement>(localized)
+                .unwrap()
+                .unwrap()
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "Authored fallback"
+        );
+        assert_eq!(
+            scene
+                .component::<UiAccessibility>(localized)
+                .unwrap()
+                .unwrap()
+                .label,
+            "Authored fallback"
+        );
+
+        // LocalizationLocale switches image texture, text and accessible label together.
+        let locale_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                locale_owner,
+                LocalizationLocale {
+                    locale: "de".into(),
+                },
+            )
+            .unwrap();
+        let german = extract_scene_ui(&scene, [800.0, 600.0], 16).unwrap();
+        assert_eq!(text_of(&german, localized), "Hallo, Ada!");
+        assert_eq!(german.accessibility_tree()[0].label, "Hallo, Ada!");
+        assert_eq!(
+            german
+                .elements
+                .iter()
+                .find(|element| element.owner == localized)
+                .unwrap()
+                .accessibility
+                .as_ref()
+                .unwrap()
+                .description,
+            "Custom description"
+        );
+        for (owner, expected) in [
+            (localized, "ui/hero-de"),
+            (plain, "ui/plain-authored"),
+            (missing, "ui/missing-authored"),
+            (default_only, "ui/default-only"),
+            (fallback_only, "ui/fallback-only"),
+            (ja_only, "ui/ja-authored"),
+            (both, "ui/both-fr"),
+        ] {
+            assert_eq!(texture_of(&german, owner), expected, "de");
+        }
+
+        // The shared locale switch helper updates the existing LocalizationLocale.
+        crate::localization::switch_scene_locale(&mut scene, "fr").unwrap();
+        let french = extract_scene_ui(&scene, [800.0, 600.0], 16).unwrap();
+        assert_eq!(text_of(&french, localized), "Bonjour, Ada !");
+        assert_eq!(texture_of(&french, localized), "ui/hero-fr");
+        assert_eq!(texture_of(&french, both), "ui/both-fr");
+        assert_eq!(texture_of(&french, default_only), "ui/default-only");
+        assert_eq!(texture_of(&french, ja_only), "ui/ja-authored");
+
+        crate::localization::switch_scene_locale(&mut scene, "ja").unwrap();
+        let japanese = extract_scene_ui(&scene, [800.0, 600.0], 16).unwrap();
+        assert_eq!(text_of(&japanese, localized), "Bonjour, Ada !");
+        assert_eq!(texture_of(&japanese, localized), "ui/hero-fr");
+        assert_eq!(texture_of(&japanese, both), "ui/both-fr");
+        assert_eq!(texture_of(&japanese, ja_only), "ui/ja-only");
+
+        crate::localization::switch_scene_locale(&mut scene, "en").unwrap();
+        let back = extract_scene_ui(&scene, [800.0, 600.0], 16).unwrap();
+        assert_eq!(text_of(&back, localized), "Hello, Ada!");
+        assert_eq!(texture_of(&back, localized), "ui/hero-en");
+        assert_eq!(texture_of(&back, both), "ui/both-en");
+        assert_eq!(texture_of(&back, ja_only), "ui/ja-authored");
+        assert_eq!(scene.active_components::<LocalizationLocale>().count(), 1);
+    }
+
+    #[test]
+    fn localized_image_unresolved_or_inactive_table_keeps_legacy_snapshot_identical() {
+        let mut scene = voxy_scene::SceneGraph::new(8);
+        let owner = image_owner(&mut scene, "ui/authored");
+        let plain = image_owner(&mut scene, "ui/plain");
+        let legacy = extract_scene_ui(&scene, [800.0, 600.0], 8).unwrap();
+        assert_eq!(legacy.elements.len(), 2);
+        assert_eq!(texture_of(&legacy, owner), "ui/authored");
+
+        // Adding an unresolved localized image leaves the owner's snapshot
+        // exactly as it was before the component existed.
+        let localized = add_localized_image(&mut scene, "ui/authored", "ja_only");
+        let baseline = extract_scene_ui(&scene, [800.0, 600.0], 8).unwrap();
+        assert_eq!(baseline.elements.len(), 3);
+        assert_eq!(
+            legacy
+                .elements
+                .iter()
+                .find(|element| element.owner == owner)
+                .unwrap(),
+            baseline
+                .elements
+                .iter()
+                .find(|element| element.owner == owner)
+                .unwrap()
+        );
+
+        let table_owner = add_asset_table(&mut scene);
+        let unresolved = extract_scene_ui(&scene, [800.0, 600.0], 8).unwrap();
+        assert_eq!(unresolved, baseline);
+        assert_eq!(texture_of(&unresolved, localized), "ui/authored");
+        assert_eq!(texture_of(&unresolved, plain), "ui/plain");
+
+        let locale_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                locale_owner,
+                LocalizationLocale {
+                    locale: "ja".into(),
+                },
+            )
+            .unwrap();
+        let selected = extract_scene_ui(&scene, [800.0, 600.0], 8).unwrap();
+        assert_eq!(texture_of(&selected, localized), "ui/ja-only");
+        assert_ne!(selected, baseline);
+
+        // Inactive tables never participate in lookup.
+        scene.set_active(table_owner, false).unwrap();
+        assert_eq!(
+            extract_scene_ui(&scene, [800.0, 600.0], 8).unwrap(),
+            baseline
+        );
+        scene.set_active(table_owner, true).unwrap();
+
+        // Removing the translation restores the authored texture.
+        scene
+            .component_mut::<LocalizationAssetTable>(table_owner)
+            .unwrap()
+            .unwrap()
+            .entries
+            .retain(|entry| entry.key != "ja_only");
+        assert_eq!(
+            extract_scene_ui(&scene, [800.0, 600.0], 8).unwrap(),
+            baseline
+        );
+        assert_eq!(
+            scene
+                .component::<UiImage>(localized)
+                .unwrap()
+                .unwrap()
+                .texture,
+            "ui/authored"
+        );
+    }
+
+    #[test]
+    fn preload_keys_cover_hidden_localized_images_and_follow_active_locale() {
+        let mut scene = voxy_scene::SceneGraph::new(8);
+        let visible = add_localized_image(&mut scene, "ui/authored-visible", "hero");
+        let hidden = add_localized_image(&mut scene, "ui/authored-hidden", "both");
+        scene.set_active(hidden, false).unwrap();
+        assert!(
+            resolve_all_scene_ui_localized_image_keys(&scene)
+                .unwrap()
+                .is_empty()
+        );
+
+        let table_owner = add_asset_table(&mut scene);
+        assert_eq!(
+            resolve_all_scene_ui_localized_image_keys(&scene).unwrap(),
+            BTreeSet::from(["ui/hero-en".to_owned(), "ui/both-en".to_owned()])
+        );
+        let snapshot = extract_scene_ui(&scene, [800.0, 600.0], 8).unwrap();
+        assert_eq!(snapshot.elements.len(), 1);
+        assert_eq!(texture_of(&snapshot, visible), "ui/hero-en");
+
+        crate::localization::switch_scene_locale(&mut scene, "de").unwrap();
+        assert_eq!(
+            resolve_all_scene_ui_localized_image_keys(&scene).unwrap(),
+            BTreeSet::from(["ui/hero-de".to_owned(), "ui/both-fr".to_owned()])
+        );
+
+        scene.set_active(table_owner, false).unwrap();
+        assert!(
+            resolve_all_scene_ui_localized_image_keys(&scene)
+                .unwrap()
+                .is_empty()
+        );
     }
 }

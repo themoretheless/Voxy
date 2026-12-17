@@ -5,10 +5,14 @@
 //! fallback when a key is missing or no table is active. Templates support the
 //! legacy `{name}` substitution plus the bounded `plural`, `select` and
 //! `number` directives documented on [`format_localized_text_for_locale`].
+//!
+//! [`LocalizationAssetTable`] applies the same locale rules to mapping
+//! localization keys to UI image texture keys; [`UiLocalizedImage`] resolves
+//! into a snapshot copy of the same-owner [`UiImage`]'s texture.
 
 use crate::GameplayError;
 use crate::UiInputHints;
-use crate::ui_scene::{UiDropdown, UiElement, UiTooltip};
+use crate::ui_scene::{UiDropdown, UiElement, UiImage, UiTooltip};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use voxy_scene::{NodeId, SceneGraph};
@@ -29,8 +33,10 @@ pub fn cardinal_plural_category(locale: &str, value: f64) -> PluralCategory {
 }
 
 pub const LOCALIZATION_TABLE_SCHEMA: &str = "game.localization-table.v1";
+pub const LOCALIZATION_ASSET_TABLE_SCHEMA: &str = "game.localization-asset-table.v1";
 pub const LOCALIZATION_LOCALE_SCHEMA: &str = "game.localization-locale.v1";
 pub const UI_LOCALIZED_TEXT_SCHEMA: &str = "game.ui-localized-text.v1";
+pub const UI_LOCALIZED_IMAGE_SCHEMA: &str = "game.ui-localized-image.v1";
 pub const UI_LOCALIZED_TOOLTIP_SCHEMA: &str = "game.ui-localized-tooltip.v1";
 pub const UI_LOCALIZED_DROPDOWN_OPTIONS_SCHEMA: &str = "game.ui-localized-dropdown-options.v1";
 pub const UI_LOCALIZED_INPUT_HINTS_SCHEMA: &str = "game.ui-localized-input-hints.v1";
@@ -46,6 +52,9 @@ pub const MAX_LOCALIZATION_ARGUMENT_VALUE_BYTES: usize = 1024;
 pub const MAX_LOCALIZATION_TRANSLATIONS: usize = 16_384;
 pub const MAX_LOCALIZATION_TABLE_TEXT_BYTES: usize = 1_048_576;
 pub const MAX_LOCALIZATION_DROPDOWN_OPTIONS: usize = 64;
+/// Maximum UTF-8 byte length of one localized UI image asset key. Aligned with
+/// [`UiImage::texture`] so a resolved snapshot texture always stays valid.
+pub const MAX_LOCALIZATION_ASSET_KEY_BYTES: usize = crate::ui_scene::MAX_UI_IMAGE_TEXTURE_KEY_BYTES;
 
 /// Stable keys mapped to translations. Locales are ASCII BCP 47-shaped tags
 /// (for example `en`, `pt-BR`, `zh-Hans-CN`) and are compared case-insensitively.
@@ -68,6 +77,30 @@ pub struct LocalizationEntry {
     pub translations: BTreeMap<String, String>,
 }
 
+/// Scene-wide mapping from localization keys to UI image asset keys.
+///
+/// Locale declarations, unique-key rules and budgets mirror
+/// [`LocalizationTable`]; translation values are texture keys/paths validated
+/// like [`UiImage::texture`]. At most one active table is used, and the
+/// resolved key is applied to snapshot copies of [`UiImage`] only.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalizationAssetTable {
+    pub default_locale: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_locale: Option<String>,
+    pub locales: Vec<String>,
+    pub entries: Vec<LocalizationAssetEntry>,
+}
+
+/// One localization key mapped to per-locale image asset keys.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LocalizationAssetEntry {
+    pub key: String,
+    pub translations: BTreeMap<String, String>,
+}
+
 /// Active locale selection owned by the scene. The most recently authored
 /// active component wins only after duplicate active selections are rejected.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +119,18 @@ pub struct UiLocalizedText {
     pub key: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub arguments: BTreeMap<String, String>,
+}
+
+/// Replaces the same-owner [`UiImage`]'s `texture` with the asset key resolved
+/// from the active [`LocalizationAssetTable`].
+///
+/// The owner must also have a [`UiElement`]. A missing key, translation or
+/// active asset table keeps the authored texture. Extraction clones the image
+/// before applying the resolved key, so the scene descriptor is never mutated.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiLocalizedImage {
+    pub key: String,
 }
 
 /// Localized replacement for a same-owner [`UiTooltip`]'s `text`.
@@ -205,6 +250,12 @@ fn valid_localization_key(key: &str) -> bool {
         && !key.chars().any(char::is_control)
 }
 
+fn valid_localization_asset_key(key: &str) -> bool {
+    !key.is_empty()
+        && key.len() <= MAX_LOCALIZATION_ASSET_KEY_BYTES
+        && !key.chars().any(char::is_control)
+}
+
 fn valid_localization_text(text: &str) -> bool {
     text.len() <= MAX_LOCALIZATION_TEXT_BYTES
         && !text
@@ -229,36 +280,63 @@ fn same_locale(left: &str, right: &str) -> bool {
     left.eq_ignore_ascii_case(right)
 }
 
+fn valid_locale_declarations(
+    default_locale: &str,
+    fallback_locale: Option<&str>,
+    locales: &[String],
+) -> bool {
+    if !valid_locale(default_locale) || !(1..=MAX_LOCALIZATION_LOCALES).contains(&locales.len()) {
+        return false;
+    }
+    let mut seen_locales: Vec<&str> = Vec::with_capacity(locales.len());
+    for locale in locales {
+        if !valid_locale(locale) || seen_locales.iter().any(|seen| same_locale(seen, locale)) {
+            return false;
+        }
+        seen_locales.push(locale);
+    }
+    if !locales
+        .iter()
+        .any(|locale| same_locale(locale, default_locale))
+    {
+        return false;
+    }
+    if let Some(fallback) = fallback_locale
+        && !locales.iter().any(|locale| same_locale(locale, fallback))
+    {
+        return false;
+    }
+    true
+}
+
+fn locale_chain<'a>(
+    default_locale: &'a str,
+    fallback_locale: Option<&'a str>,
+    requested_locale: Option<&'a str>,
+) -> Vec<&'a str> {
+    let requested = requested_locale.unwrap_or(default_locale);
+    let mut chain: Vec<&str> = Vec::with_capacity(3);
+    for locale in [Some(requested), fallback_locale, Some(default_locale)]
+        .into_iter()
+        .flatten()
+    {
+        if !chain.iter().any(|seen| same_locale(seen, locale)) {
+            chain.push(locale);
+        }
+    }
+    chain
+}
+
 impl LocalizationTable {
     /// Checks declared locales, defaults, translation membership, Unicode text
     /// bounds and the table-wide translation/byte budgets.
     #[must_use]
     pub fn valid(&self) -> bool {
-        if !valid_locale(&self.default_locale)
-            || !(1..=MAX_LOCALIZATION_LOCALES).contains(&self.locales.len())
-        {
-            return false;
-        }
-        let mut seen_locales: Vec<&str> = Vec::with_capacity(self.locales.len());
-        for locale in &self.locales {
-            if !valid_locale(locale) || seen_locales.iter().any(|seen| same_locale(seen, locale)) {
-                return false;
-            }
-            seen_locales.push(locale);
-        }
-        if !self
-            .locales
-            .iter()
-            .any(|locale| same_locale(locale, &self.default_locale))
-        {
-            return false;
-        }
-        if let Some(fallback) = &self.fallback_locale
-            && !self
-                .locales
-                .iter()
-                .any(|locale| same_locale(locale, fallback))
-        {
+        if !valid_locale_declarations(
+            &self.default_locale,
+            self.fallback_locale.as_deref(),
+            &self.locales,
+        ) {
             return false;
         }
         if !(1..=MAX_LOCALIZATION_ENTRIES).contains(&self.entries.len()) {
@@ -305,21 +383,11 @@ impl LocalizationTable {
     /// default when none is selected), table fallback, then default.
     #[must_use]
     pub fn locale_chain<'a>(&'a self, requested_locale: Option<&'a str>) -> Vec<&'a str> {
-        let requested = requested_locale.unwrap_or(&self.default_locale);
-        let mut chain: Vec<&str> = Vec::with_capacity(3);
-        for locale in [
-            Some(requested),
+        locale_chain(
+            &self.default_locale,
             self.fallback_locale.as_deref(),
-            Some(self.default_locale.as_str()),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            if !chain.iter().any(|seen| same_locale(seen, locale)) {
-                chain.push(locale);
-            }
-        }
-        chain
+            requested_locale,
+        )
     }
 
     /// Looks up a key through [`Self::locale_chain`]. Returns `None` when no
@@ -369,6 +437,99 @@ impl LocalizationTable {
     }
 }
 
+impl LocalizationAssetTable {
+    /// Checks declared locales, defaults, unique keys, asset key validity and
+    /// the shared table-wide translation/byte budgets.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        if !valid_locale_declarations(
+            &self.default_locale,
+            self.fallback_locale.as_deref(),
+            &self.locales,
+        ) {
+            return false;
+        }
+        if !(1..=MAX_LOCALIZATION_ENTRIES).contains(&self.entries.len()) {
+            return false;
+        }
+        let mut keys: BTreeSet<&str> = BTreeSet::new();
+        let mut translation_count = 0_usize;
+        let mut asset_key_bytes = 0_usize;
+        for entry in &self.entries {
+            if !valid_localization_key(&entry.key)
+                || !keys.insert(entry.key.as_str())
+                || entry.translations.is_empty()
+                || entry.translations.len() > self.locales.len()
+            {
+                return false;
+            }
+            let mut entry_locales: Vec<&str> = Vec::with_capacity(entry.translations.len());
+            for (locale, asset_key) in &entry.translations {
+                if !valid_locale(locale)
+                    || !self
+                        .locales
+                        .iter()
+                        .any(|declared| same_locale(declared, locale))
+                    || entry_locales.iter().any(|seen| same_locale(seen, locale))
+                    || !valid_localization_asset_key(asset_key)
+                {
+                    return false;
+                }
+                entry_locales.push(locale);
+                translation_count = match translation_count.checked_add(1) {
+                    Some(count) if count <= MAX_LOCALIZATION_TRANSLATIONS => count,
+                    _ => return false,
+                };
+                asset_key_bytes = match asset_key_bytes.checked_add(asset_key.len()) {
+                    Some(bytes) if bytes <= MAX_LOCALIZATION_TABLE_TEXT_BYTES => bytes,
+                    _ => return false,
+                };
+            }
+        }
+        true
+    }
+
+    /// The lookup order after removing repeated locale tags: requested (or the
+    /// default when none is selected), table fallback, then default.
+    #[must_use]
+    pub fn locale_chain<'a>(&'a self, requested_locale: Option<&'a str>) -> Vec<&'a str> {
+        locale_chain(
+            &self.default_locale,
+            self.fallback_locale.as_deref(),
+            requested_locale,
+        )
+    }
+
+    /// Looks up a key through [`Self::locale_chain`]. Returns `None` when no
+    /// locale in the chain has an asset key; callers keep the authored texture.
+    #[must_use]
+    pub fn resolve(&self, key: &str, requested_locale: Option<&str>) -> Option<&str> {
+        self.resolve_in_locale(key, requested_locale)
+            .map(|(asset_key, _)| asset_key)
+    }
+
+    /// Like [`Self::resolve`], but returns `(asset_key, locale)` where `locale`
+    /// is the tag that supplied the asset key.
+    #[must_use]
+    pub fn resolve_in_locale(
+        &self,
+        key: &str,
+        requested_locale: Option<&str>,
+    ) -> Option<(&str, &str)> {
+        let entry = self.entries.iter().find(|entry| entry.key == key)?;
+        for locale in self.locale_chain(requested_locale) {
+            if let Some((matched, asset_key)) = entry
+                .translations
+                .iter()
+                .find(|(candidate, _)| same_locale(candidate, locale))
+            {
+                return Some((asset_key.as_str(), matched.as_str()));
+            }
+        }
+        None
+    }
+}
+
 impl LocalizationLocale {
     #[must_use]
     pub fn valid(&self) -> bool {
@@ -393,6 +554,13 @@ impl UiLocalizedText {
     #[must_use]
     pub fn valid(&self) -> bool {
         valid_localization_key(&self.key) && valid_localization_arguments(&self.arguments)
+    }
+}
+
+impl UiLocalizedImage {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        valid_localization_key(&self.key)
     }
 }
 
@@ -457,14 +625,18 @@ pub fn switch_scene_locale(scene: &mut SceneGraph, locale: &str) -> Result<(), G
 
 /// Validates all localization metadata in `scene`.
 ///
-/// Structural rules apply to active and inactive authored components. The
-/// ownership rules (at most one active table and one active locale selection,
-/// and `game.ui-localized-text.v1` requiring a same-owner `UiElement`) only
-/// count effectively active owners. Inactive tables never participate in lookup.
+/// Structural rules apply to active and inactive authored components, and
+/// same-owner companion requirements apply to every authored component. At
+/// most one text table, one asset table and one locale selection may be active.
+/// Inactive tables never participate in lookup.
 ///
 /// # Errors
-/// Rejects malformed tables, locale selections, localized text descriptors or
-/// conflicting active owners.
+/// Rejects malformed tables, locale selections, localized text or image
+/// descriptors, missing same-owner companions or conflicting active owners.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one validation pass covers text, asset and UI companion localization metadata"
+)]
 pub fn validate_localization_metadata(scene: &SceneGraph) -> Result<(), GameplayError> {
     if scene
         .components::<LocalizationTable>()
@@ -479,6 +651,20 @@ pub fn validate_localization_metadata(scene: &SceneGraph) -> Result<(), Gameplay
         > 1
     {
         return Err("multiple active game.localization-table.v1 descriptors".into());
+    }
+    if scene
+        .components::<LocalizationAssetTable>()
+        .any(|(_, table)| !table.valid())
+    {
+        return Err("invalid game.localization-asset-table.v1 descriptor".into());
+    }
+    if scene
+        .active_components::<LocalizationAssetTable>()
+        .take(2)
+        .count()
+        > 1
+    {
+        return Err("multiple active game.localization-asset-table.v1 descriptors".into());
     }
     if scene
         .components::<LocalizationLocale>()
@@ -501,6 +687,19 @@ pub fn validate_localization_metadata(scene: &SceneGraph) -> Result<(), Gameplay
         if scene.component::<UiElement>(owner)?.is_none() {
             return Err(
                 "game.ui-localized-text.v1 requires a same-owner game.ui-element.v1".into(),
+            );
+        }
+    }
+    for (owner, localized) in scene.components::<UiLocalizedImage>() {
+        if !localized.valid() {
+            return Err("invalid game.ui-localized-image.v1 descriptor".into());
+        }
+        if scene.component::<UiImage>(owner)?.is_none() {
+            return Err("game.ui-localized-image.v1 requires a same-owner game.ui-image.v1".into());
+        }
+        if scene.component::<UiElement>(owner)?.is_none() {
+            return Err(
+                "game.ui-localized-image.v1 requires a same-owner game.ui-element.v1".into(),
             );
         }
     }
@@ -604,6 +803,58 @@ mod tests {
         let owner = scene.spawn(None, Transform::default()).unwrap();
         scene
             .insert_component(owner, crate::ui_scene::tests::element(None))
+            .unwrap();
+        owner
+    }
+
+    fn asset_entry(key: &str, pairs: &[(&str, &str)]) -> LocalizationAssetEntry {
+        LocalizationAssetEntry {
+            key: key.into(),
+            translations: pairs
+                .iter()
+                .map(|(locale, asset_key)| ((*locale).into(), (*asset_key).into()))
+                .collect(),
+        }
+    }
+
+    fn asset_table() -> LocalizationAssetTable {
+        LocalizationAssetTable {
+            default_locale: "en".into(),
+            fallback_locale: Some("fr".into()),
+            locales: vec!["en".into(), "fr".into(), "de".into(), "ja".into()],
+            entries: vec![
+                asset_entry(
+                    "hero",
+                    &[
+                        ("en", "ui/hero-en"),
+                        ("fr", "ui/hero-fr"),
+                        ("de", "ui/hero-de"),
+                    ],
+                ),
+                asset_entry("both", &[("en", "ui/both-en"), ("fr", "ui/both-fr")]),
+                asset_entry("default_only", &[("en", "ui/default-only")]),
+                asset_entry("fallback_only", &[("fr", "ui/fallback-only")]),
+                asset_entry("ja_only", &[("ja", "ui/ja-only")]),
+            ],
+        }
+    }
+
+    fn spawn_asset_table(scene: &mut SceneGraph, value: LocalizationAssetTable) -> NodeId {
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, value).unwrap();
+        owner
+    }
+
+    fn spawn_image_owner(scene: &mut SceneGraph, texture: &str) -> NodeId {
+        let owner = spawn_ui(scene);
+        scene
+            .insert_component(
+                owner,
+                UiImage {
+                    texture: texture.into(),
+                    ..UiImage::default()
+                },
+            )
             .unwrap();
         owner
     }
@@ -771,6 +1022,441 @@ mod tests {
             })
             .collect();
         assert!(!text.valid());
+    }
+
+    #[test]
+    fn asset_table_validation_reuses_locale_rules_and_asset_key_bounds() {
+        let good = asset_table();
+        assert!(good.valid());
+        assert_eq!(good.locale_chain(Some("en")), vec!["en", "fr"]);
+
+        let mut invalid = good.clone();
+        invalid.locales.clear();
+        assert!(!invalid.valid());
+        let mut invalid = good.clone();
+        invalid.default_locale = "xx".into();
+        assert!(!invalid.valid());
+        let mut invalid = good.clone();
+        invalid.locales.push("EN".into());
+        assert!(!invalid.valid());
+        let mut invalid = good.clone();
+        invalid.fallback_locale = Some("xx".into());
+        assert!(!invalid.valid());
+        let mut invalid = good.clone();
+        invalid.entries.clear();
+        assert!(!invalid.valid());
+        let mut invalid = good.clone();
+        invalid.entries.push(good.entries[0].clone());
+        assert!(!invalid.valid());
+        let mut invalid = good.clone();
+        invalid.entries[0].key = "  ".into();
+        assert!(!invalid.valid());
+        let mut invalid = good.clone();
+        invalid.entries[0].key = "k".repeat(MAX_LOCALIZATION_KEY_BYTES + 1);
+        assert!(!invalid.valid());
+        let mut invalid = good.clone();
+        invalid.entries[0].key = "bad\nkey".into();
+        assert!(!invalid.valid());
+        let mut invalid = good.clone();
+        invalid.entries[0].translations.clear();
+        assert!(!invalid.valid());
+        let mut invalid = good.clone();
+        invalid.entries[0]
+            .translations
+            .insert("es".into(), "ui/es".into());
+        assert!(!invalid.valid());
+        let mut invalid = good.clone();
+        invalid.entries[0]
+            .translations
+            .insert("EN".into(), "ui/dup".into());
+        assert!(!invalid.valid());
+        let mut invalid = good.clone();
+        invalid.entries[0]
+            .translations
+            .insert("de".into(), String::new());
+        assert!(!invalid.valid());
+        let mut invalid = good.clone();
+        invalid.entries[0]
+            .translations
+            .insert("de".into(), "bad\0texture".into());
+        assert!(!invalid.valid());
+        let mut invalid = good.clone();
+        invalid.entries[0].translations.insert(
+            "de".into(),
+            "x".repeat(MAX_LOCALIZATION_ASSET_KEY_BYTES + 1),
+        );
+        assert!(!invalid.valid());
+
+        let mut longest = good.clone();
+        longest.entries[0].translations.insert(
+            "de".into(),
+            "ui/".to_owned() + &"x".repeat(MAX_LOCALIZATION_ASSET_KEY_BYTES - 3),
+        );
+        assert!(longest.valid());
+        let mut path_key = good.clone();
+        path_key.entries[0]
+            .translations
+            .insert("de".into(), "textures/ui/hero@2x.png".into());
+        assert!(path_key.valid());
+        assert_eq!(
+            MAX_LOCALIZATION_ASSET_KEY_BYTES,
+            crate::ui_scene::MAX_UI_IMAGE_TEXTURE_KEY_BYTES
+        );
+        assert_eq!(MAX_LOCALIZATION_ASSET_KEY_BYTES, 1024);
+
+        let mut no_fallback = asset_table();
+        no_fallback.fallback_locale = None;
+        assert!(no_fallback.valid());
+        let mut equal_fallback = asset_table();
+        equal_fallback.fallback_locale = Some("en".into());
+        assert!(equal_fallback.valid());
+        assert_eq!(equal_fallback.locale_chain(Some("en")), vec!["en"]);
+    }
+
+    #[test]
+    fn asset_table_validation_enforces_shared_entry_locale_translation_and_byte_budgets() {
+        let mut full = LocalizationAssetTable {
+            default_locale: "en".into(),
+            fallback_locale: None,
+            locales: vec!["en".into()],
+            entries: (0..MAX_LOCALIZATION_ENTRIES)
+                .map(|index| asset_entry(&format!("key-{index}"), &[("en", "ui/x")]))
+                .collect(),
+        };
+        assert!(full.valid());
+        full.entries
+            .push(asset_entry("one-too-many", &[("en", "ui/x")]));
+        assert!(!full.valid());
+
+        let locales: Vec<String> = (0..=MAX_LOCALIZATION_LOCALES)
+            .map(|index| {
+                let first = b'a' + (index / 26) as u8;
+                let second = b'a' + (index % 26) as u8;
+                format!("en-{}{}", char::from(first), char::from(second))
+            })
+            .collect();
+        let mut too_many_locales = asset_table();
+        too_many_locales.locales = locales;
+        too_many_locales.default_locale = too_many_locales.locales[0].clone();
+        too_many_locales.fallback_locale = None;
+        assert!(!too_many_locales.valid());
+
+        let mut too_many_translations = LocalizationAssetTable {
+            default_locale: "en".into(),
+            fallback_locale: None,
+            locales: vec![
+                "en".into(),
+                "fr".into(),
+                "de".into(),
+                "ja".into(),
+                "ar".into(),
+            ],
+            entries: (0..3300)
+                .map(|index| {
+                    asset_entry(
+                        &format!("key-{index}"),
+                        &[
+                            ("en", "ui/a"),
+                            ("fr", "ui/a"),
+                            ("de", "ui/a"),
+                            ("ja", "ui/a"),
+                            ("ar", "ui/a"),
+                        ],
+                    )
+                })
+                .collect(),
+        };
+        assert!(!too_many_translations.valid());
+        too_many_translations.entries.truncate(1);
+        too_many_translations.entries[0]
+            .translations
+            .insert("ar".into(), "x".repeat(MAX_LOCALIZATION_ASSET_KEY_BYTES));
+        assert!(too_many_translations.valid());
+
+        let mut bytes = LocalizationAssetTable {
+            default_locale: "en".into(),
+            fallback_locale: None,
+            locales: vec!["en".into()],
+            entries: (0..1024)
+                .map(|index| {
+                    asset_entry(
+                        &format!("key-{index}"),
+                        &[("en", "x".repeat(MAX_LOCALIZATION_ASSET_KEY_BYTES).as_str())],
+                    )
+                })
+                .collect(),
+        };
+        assert!(bytes.valid());
+        bytes.entries.push(asset_entry(
+            "one-too-many-bytes",
+            &[("en", "x".repeat(MAX_LOCALIZATION_ASSET_KEY_BYTES).as_str())],
+        ));
+        assert!(!bytes.valid());
+    }
+
+    #[test]
+    fn asset_table_lookup_matches_text_table_fallback_chain() {
+        let table = asset_table();
+        assert_eq!(table.locale_chain(Some("de")), vec!["de", "fr", "en"]);
+        assert_eq!(table.locale_chain(Some("fr")), vec!["fr", "en"]);
+        assert_eq!(table.locale_chain(Some("en")), vec!["en", "fr"]);
+        assert_eq!(table.locale_chain(None), vec!["en", "fr"]);
+        assert_eq!(table.locale_chain(Some("es")), vec!["es", "fr", "en"]);
+        assert_eq!(table.locale_chain(Some("DE")), vec!["DE", "fr", "en"]);
+        assert_eq!(
+            table.resolve_in_locale("hero", Some("de")),
+            Some(("ui/hero-de", "de"))
+        );
+        assert_eq!(
+            table.resolve_in_locale("hero", Some("fr")),
+            Some(("ui/hero-fr", "fr"))
+        );
+        assert_eq!(
+            table.resolve_in_locale("both", Some("de")),
+            Some(("ui/both-fr", "fr"))
+        );
+        assert_eq!(
+            table.resolve_in_locale("default_only", Some("de")),
+            Some(("ui/default-only", "en"))
+        );
+        assert_eq!(
+            table.resolve_in_locale("fallback_only", Some("de")),
+            Some(("ui/fallback-only", "fr"))
+        );
+        assert_eq!(
+            table.resolve_in_locale("both", None),
+            Some(("ui/both-en", "en"))
+        );
+        assert_eq!(table.resolve_in_locale("ja_only", Some("de")), None);
+        assert_eq!(table.resolve_in_locale("missing", Some("de")), None);
+        assert_eq!(
+            table.resolve_in_locale("hero", Some("DE")),
+            Some(("ui/hero-de", "de"))
+        );
+        assert_eq!(table.resolve("hero", Some("de")), Some("ui/hero-de"));
+
+        let no_fallback = LocalizationAssetTable {
+            fallback_locale: None,
+            ..asset_table()
+        };
+        assert_eq!(no_fallback.locale_chain(Some("de")), vec!["de", "en"]);
+        assert_eq!(no_fallback.resolve("fallback_only", Some("de")), None);
+
+        let cyclic = LocalizationAssetTable {
+            fallback_locale: Some("en".into()),
+            ..asset_table()
+        };
+        assert_eq!(cyclic.locale_chain(Some("en")), vec!["en"]);
+        assert_eq!(cyclic.locale_chain(None), vec!["en"]);
+    }
+
+    #[test]
+    fn asset_table_serde_defaults_unknown_fields_and_ui_localized_image_shape() {
+        assert_eq!(
+            LOCALIZATION_ASSET_TABLE_SCHEMA,
+            "game.localization-asset-table.v1"
+        );
+        assert_eq!(UI_LOCALIZED_IMAGE_SCHEMA, "game.ui-localized-image.v1");
+
+        let minimal = json!({
+            "default_locale": "en",
+            "locales": ["en", "fr"],
+            "entries": [{
+                "key": "hero",
+                "translations": {"en": "ui/hero-en", "fr": "ui/hero-fr"}
+            }]
+        });
+        let table: LocalizationAssetTable = serde_json::from_value(minimal.clone()).unwrap();
+        assert!(table.valid());
+        assert_eq!(table.fallback_locale, None);
+        assert!(
+            serde_json::to_value(&table)
+                .unwrap()
+                .get("fallback_locale")
+                .is_none()
+        );
+        let mut with_unknown = minimal.clone();
+        with_unknown["extra"] = true.into();
+        assert!(serde_json::from_value::<LocalizationAssetTable>(with_unknown).is_err());
+        let mut missing_translations = minimal;
+        missing_translations["entries"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("translations");
+        assert!(serde_json::from_value::<LocalizationAssetTable>(missing_translations).is_err());
+
+        let localized = serde_json::from_value::<UiLocalizedImage>(json!({"key": "hero"})).unwrap();
+        assert!(localized.valid());
+        assert_eq!(
+            serde_json::to_value(&localized).unwrap(),
+            json!({"key": "hero"})
+        );
+        assert!(
+            serde_json::from_value::<UiLocalizedImage>(json!({"key": "hero", "extra": 1})).is_err()
+        );
+        assert!(serde_json::from_value::<UiLocalizedImage>(json!({})).is_err());
+        let mut bad = UiLocalizedImage { key: String::new() };
+        assert!(!bad.valid());
+        bad.key = "k".repeat(MAX_LOCALIZATION_KEY_BYTES);
+        assert!(bad.valid());
+        bad.key = "k".repeat(MAX_LOCALIZATION_KEY_BYTES + 1);
+        assert!(!bad.valid());
+        bad.key = "bad\nkey".into();
+        assert!(!bad.valid());
+        bad.key = "  ".into();
+        assert!(!bad.valid());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one scene covers asset table conflicts, orphans, inactive tables and key bounds"
+    )]
+    fn validation_rejects_conflicting_asset_tables_and_orphan_localized_images() {
+        let mut scene = SceneGraph::new(8);
+        let table_owner = spawn_asset_table(&mut scene, asset_table());
+        let owner = spawn_image_owner(&mut scene, "ui/authored");
+        scene
+            .insert_component(owner, UiLocalizedImage { key: "hero".into() })
+            .unwrap();
+        validate_localization_metadata(&scene).unwrap();
+        assert_eq!(
+            extract_scene_ui(&scene, [800.0, 600.0], 8)
+                .unwrap()
+                .elements[0]
+                .image
+                .as_ref()
+                .unwrap()
+                .texture,
+            "ui/hero-en"
+        );
+
+        let second = spawn_asset_table(&mut scene, asset_table());
+        let error = validate_localization_metadata(&scene).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("multiple active game.localization-asset-table.v1")
+        );
+        assert!(extract_scene_ui(&scene, [800.0, 600.0], 8).is_err());
+        scene.set_active(second, false).unwrap();
+        validate_localization_metadata(&scene).unwrap();
+
+        let mut invalid_table = asset_table();
+        invalid_table.entries[0]
+            .translations
+            .insert("en".into(), String::new());
+        let invalid_owner = spawn_asset_table(&mut scene, invalid_table);
+        scene.set_active(invalid_owner, false).unwrap();
+        assert!(validate_localization_metadata(&scene).is_err());
+        scene
+            .remove_component::<LocalizationAssetTable>(invalid_owner)
+            .unwrap()
+            .unwrap();
+        validate_localization_metadata(&scene).unwrap();
+
+        let orphan_image = spawn_ui(&mut scene);
+        scene
+            .insert_component(orphan_image, UiLocalizedImage { key: "hero".into() })
+            .unwrap();
+        let error = validate_localization_metadata(&scene).unwrap_err();
+        assert!(error.to_string().contains("same-owner game.ui-image.v1"));
+        assert!(
+            extract_scene_ui(&scene, [800.0, 600.0], 8)
+                .unwrap_err()
+                .to_string()
+                .contains("same-owner game.ui-image.v1")
+        );
+        scene
+            .insert_component(
+                orphan_image,
+                UiImage {
+                    texture: "ui/orphan".into(),
+                    ..UiImage::default()
+                },
+            )
+            .unwrap();
+        validate_localization_metadata(&scene).unwrap();
+
+        let orphan_element = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                orphan_element,
+                UiImage {
+                    texture: "ui/orphan".into(),
+                    ..UiImage::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(orphan_element, UiLocalizedImage { key: "hero".into() })
+            .unwrap();
+        let error = validate_localization_metadata(&scene).unwrap_err();
+        assert!(error.to_string().contains("same-owner game.ui-element.v1"));
+        scene
+            .insert_component(orphan_element, crate::ui_scene::tests::element(None))
+            .unwrap();
+        validate_localization_metadata(&scene).unwrap();
+
+        for key in [
+            String::new(),
+            "  ".to_owned(),
+            "k".repeat(MAX_LOCALIZATION_KEY_BYTES + 1),
+            "bad\nkey".to_owned(),
+        ] {
+            scene
+                .component_mut::<UiLocalizedImage>(owner)
+                .unwrap()
+                .unwrap()
+                .key = key;
+            let error = validate_localization_metadata(&scene).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("invalid game.ui-localized-image.v1")
+            );
+            assert!(extract_scene_ui(&scene, [800.0, 600.0], 8).is_err());
+        }
+        scene
+            .component_mut::<UiLocalizedImage>(owner)
+            .unwrap()
+            .unwrap()
+            .key = "hero".into();
+        validate_localization_metadata(&scene).unwrap();
+
+        let mut inactive_bad = asset_table();
+        inactive_bad.entries[0]
+            .translations
+            .insert("en".into(), "bad\0key".into());
+        let inactive_owner = spawn_asset_table(&mut scene, inactive_bad);
+        scene.set_active(inactive_owner, false).unwrap();
+        assert!(validate_localization_metadata(&scene).is_err());
+        scene
+            .remove_component::<LocalizationAssetTable>(inactive_owner)
+            .unwrap()
+            .unwrap();
+        validate_localization_metadata(&scene).unwrap();
+
+        scene.set_active(table_owner, false).unwrap();
+        validate_localization_metadata(&scene).unwrap();
+    }
+
+    #[test]
+    fn shared_gameplay_validation_reaches_asset_localization() {
+        let mut scene = SceneGraph::new(4);
+        spawn_asset_table(&mut scene, asset_table());
+        let owner = spawn_image_owner(&mut scene, "ui/authored");
+        scene
+            .insert_component(owner, UiLocalizedImage { key: "hero".into() })
+            .unwrap();
+        crate::validate_game_descriptors(&scene, 8).unwrap();
+        scene
+            .component_mut::<UiLocalizedImage>(owner)
+            .unwrap()
+            .unwrap()
+            .key
+            .clear();
+        assert!(crate::validate_game_descriptors(&scene, 8).is_err());
     }
 
     #[test]

@@ -4,7 +4,7 @@
 use super::*;
 
 use voxy_gameplay::{SceneUiSnapshot, UiTooltipView};
-use voxy_render::{UiQuad, upload_ui_quads, upload_ui_rects};
+use voxy_render::{Sprite, SpriteBatch, UiQuad, upload_ui_quads, upload_ui_rects};
 
 type UiRect = ([f32; 4], [f32; 4]);
 
@@ -54,6 +54,8 @@ pub(super) struct UiCache {
     geometry: Option<(Vec2, Vec<UiQuad>)>,
     /// Cached textured 9-slice UI image draws keyed by viewport and snapshot.
     pub(super) images: Option<(Vec2, SceneUiSnapshot, Vec<ui_images::UploadedUiImage>)>,
+    /// Depth-sorted textured particle billboard batches for the current frame.
+    pub(super) particle_images: Option<Vec<ui_images::UploadedUiImage>>,
     // Draw above all game labels and below player notices.
     pub(super) tooltip: Option<(SceneGeometry, UiTextDraw)>,
 }
@@ -175,9 +177,17 @@ impl StandaloneGraphics {
         viewport: Vec2,
     ) -> Result<(), String> {
         // Include scroll bars, carets and moving particles in painter order.
+        // While textured particle batches are present their sprites are drawn
+        // from the textured overlay list instead of the untextured batch.
+        let skip_particle_sprites = self.ui_cache.particle_images.is_some();
         let batch = (
             viewport,
-            overlay_rects(runtime, viewport, self.ui_cache.caret.as_ref())?,
+            overlay_rects(
+                runtime,
+                viewport,
+                self.ui_cache.caret.as_ref(),
+                skip_particle_sprites,
+            )?,
         );
         if self.ui_cache.geometry.as_ref() != Some(&batch) {
             self.ui_geometry = upload_ui_quads(&self.renderer, device, viewport, &batch.1)?;
@@ -197,30 +207,73 @@ impl StandaloneGraphics {
             .rebind_overlay
             .as_ref()
             .or_else(|| runtime.ui.snapshot());
-        let Some(snapshot) = snapshot else {
+        let particle_keys = ui_images::particle_texture_keys(&runtime.particles);
+        if snapshot.is_none() && particle_keys.is_empty() {
             self.ui_image_textures = ui_images::UiImageTextures::default();
             self.ui_cache.images = None;
+            self.ui_cache.particle_images = None;
             return Ok(());
-        };
-        self.ui_image_textures.refresh(
+        }
+        // UI images and particle billboards share the same decoded texture
+        // cache, source-stamp reloading, count/byte budgets and white fallback.
+        let mut keys = snapshot
+            .map(ui_images::ui_image_texture_keys)
+            .unwrap_or_default();
+        keys.extend(particle_keys);
+        self.ui_image_textures.refresh_keys(
             &self.renderer,
             device,
             queue,
             &runtime.project,
-            snapshot,
+            &keys,
         )?;
-        if self
-            .ui_cache
-            .images
-            .as_ref()
-            .is_some_and(|(cached_viewport, cached, _)| {
-                *cached_viewport == viewport && cached == snapshot
-            })
-        {
-            return Ok(());
+        match snapshot {
+            Some(snapshot) => {
+                let cached =
+                    self.ui_cache
+                        .images
+                        .as_ref()
+                        .is_some_and(|(cached_viewport, cached, _)| {
+                            *cached_viewport == viewport && cached == snapshot
+                        });
+                if !cached {
+                    let images =
+                        ui_images::upload_ui_images(&self.renderer, device, snapshot, viewport)?;
+                    self.ui_cache.images = Some((viewport, snapshot.clone(), images));
+                }
+            }
+            None => self.ui_cache.images = None,
         }
-        let images = ui_images::upload_ui_images(&self.renderer, device, snapshot, viewport)?;
-        self.ui_cache.images = Some((viewport, snapshot.clone(), images));
+        // Mirror `overlay_rects`: particle billboards (and trails) are only
+        // part of the regular HUD overlay when no rebind overlay is active and
+        // a UI snapshot exists. Keeping the same gate leaves the legacy
+        // untextured path's visibility unchanged in those modes.
+        let particle_batches = if runtime.rebind_overlay.is_none()
+            && runtime.ui.snapshot().is_some()
+            && runtime.particles.has_textured_particles()
+        {
+            let vp = compute_view_projection_for(runtime.shaken_view().as_ref(), viewport)?;
+            particle_quad_batches(&runtime.particles, vp, viewport)?
+        } else {
+            None
+        };
+        match particle_batches {
+            Some(batches) => {
+                let mut uploaded = Vec::with_capacity(batches.len());
+                for batch in batches {
+                    let geometry = self
+                        .renderer
+                        .upload_mesh(device, &batch.mesh)
+                        .map_err(|error| error.to_string())?;
+                    uploaded.push(ui_images::UploadedUiImage {
+                        texture: batch.texture,
+                        geometry,
+                    });
+                }
+                self.ui_cache.particle_images = Some(uploaded);
+            }
+            None => self.ui_cache.particle_images = None,
+        }
         Ok(())
     }
 
@@ -329,6 +382,7 @@ fn overlay_rects(
     runtime: &StandaloneRuntime,
     viewport: Vec2,
     caret: Option<&text_overlay::CaretLayout>,
+    skip_particle_sprites: bool,
 ) -> Result<Vec<UiQuad>, String> {
     if let Some(overlay) = &runtime.rebind_overlay {
         return Ok(overlay
@@ -380,11 +434,13 @@ fn overlay_rects(
         // Trails use the same logical-pixel overlay and painter order as the
         // particle sprites; drawing them first keeps them behind the heads.
         rects.extend(particle_trail_quads(&trails, vp, viewport));
-        rects.extend(particle_sprites(
-            runtime.particles.particles(),
-            vp,
-            viewport,
-        ));
+        if !skip_particle_sprites {
+            rects.extend(particle_sprites(
+                runtime.particles.particles(),
+                vp,
+                viewport,
+            ));
+        }
     }
     if let Some(owner) = runtime.ui.focused_owner()
         && let Some(element) = snap.elements.iter().find(|element| element.owner == owner)
@@ -403,6 +459,80 @@ fn overlay_rects(
         rects.push(flat_quad((rect, color)));
     }
     Ok(rects)
+}
+
+/// One depth-keyed particle billboard with its optional texture attachment.
+struct ParticleQuad {
+    depth: f32,
+    texture: Option<String>,
+    uv: [f32; 4],
+    quad: UiQuad,
+}
+
+/// Depth-sorted, texture-coalesced particle billboard batches for the textured
+/// particle path.
+///
+/// Returns `None` when no live particle is textured so the caller keeps the
+/// legacy untextured `ui_geometry` sprite path bit-for-bit. Otherwise every
+/// visible billboard (including untextured ones, which coalesce into a
+/// `None`-texture batch drawn with the white fallback) is emitted in the same
+/// far-to-near painter order as `particle_sprites` and split into contiguous
+/// runs that share one texture key. `SpriteBatch` carries the per-quad UV
+/// atlas rectangle, billboard rotation and interpolated tint.
+fn particle_quad_batches(
+    particles: &voxy_gameplay::ParticleSystem,
+    view_projection: Mat4,
+    viewport: Vec2,
+) -> Result<Option<Vec<ui_images::UiImageBatch>>, String> {
+    if !particles.has_textured_particles() {
+        return Ok(None);
+    }
+    let mut keyed = Vec::with_capacity(particles.len());
+    for (index, particle) in particles.particles().iter().enumerate() {
+        let Some((depth, quad)) = particle_billboard(particle, view_projection, viewport) else {
+            continue;
+        };
+        let (texture, uv) = match particles.sprite_frame(index) {
+            Some(uv) => (particles.particle_texture(index).map(str::to_owned), uv),
+            None => (None, [0.0, 0.0, 1.0, 1.0]),
+        };
+        keyed.push(ParticleQuad {
+            depth,
+            texture,
+            uv,
+            quad,
+        });
+    }
+    keyed.sort_by(|left, right| right.depth.total_cmp(&left.depth));
+    let mut batches = Vec::new();
+    let mut start = 0;
+    while start < keyed.len() {
+        let texture = keyed[start].texture.as_deref();
+        let mut end = start + 1;
+        while end < keyed.len() && keyed[end].texture.as_deref() == texture {
+            end += 1;
+        }
+        let mut batch = SpriteBatch::new(end - start);
+        for item in &keyed[start..end] {
+            let mut sprite = Sprite::from_logical_rect(
+                Vec2::new(item.quad.rect[0], item.quad.rect[1]),
+                Vec2::new(item.quad.rect[2], item.quad.rect[3]),
+                viewport,
+                item.quad.color,
+            )
+            .map_err(|error| error.to_string())?;
+            sprite.rotation = item.quad.rotation;
+            sprite.uv_min = Vec2::new(item.uv[0], item.uv[1]);
+            sprite.uv_max = Vec2::new(item.uv[2], item.uv[3]);
+            batch.push(sprite).map_err(|error| error.to_string())?;
+        }
+        batches.push(ui_images::UiImageBatch {
+            texture: keyed[start].texture.clone(),
+            mesh: batch.mesh().map_err(|error| error.to_string())?,
+        });
+        start = end;
+    }
+    Ok(Some(batches))
 }
 
 #[cfg(test)]
@@ -602,5 +732,191 @@ mod tests {
         let resized = prepare(&mut gfx, [1280, 720]);
         assert!(!Arc::ptr_eq(&first.0, &resized.0));
         assert!(!Arc::ptr_eq(&first.1, &resized.1));
+    }
+
+    fn textured_system(emitters: &[(&str, [f32; 3])]) -> voxy_gameplay::ParticleSystem {
+        let mut scene = voxy_scene::SceneGraph::new(8);
+        for (json, translation) in emitters {
+            let emitter: voxy_gameplay::ParticleEmitter3D = serde_json::from_str(json).unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    voxy_scene::Transform {
+                        translation: Vec3::from_array(*translation),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            scene.insert_component(owner, emitter).unwrap();
+        }
+        voxy_gameplay::ParticleSystem::build(&scene, 64).unwrap()
+    }
+
+    fn uv_range(vertices: &[voxy_render::SceneVertex]) -> [f32; 4] {
+        let mut range = [
+            f32::INFINITY,
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NEG_INFINITY,
+        ];
+        for vertex in vertices {
+            range[0] = range[0].min(vertex.uv[0]);
+            range[1] = range[1].min(vertex.uv[1]);
+            range[2] = range[2].max(vertex.uv[0]);
+            range[3] = range[3].max(vertex.uv[1]);
+        }
+        range
+    }
+
+    const SPARK: &str = r#"{"rate":0.0,"lifetime":1.0,"speed":0.0,"gravity":0.0,
+        "color":[1.0,0.5,0.25,1.0],"size":10.0,"initial_burst":1,
+        "texture":"fx/spark","texture_sheet":{"tiles_x":2,"tiles_y":2,"frame_count":4}}"#;
+    const SMOKE: &str = r#"{"rate":0.0,"lifetime":1.0,"speed":0.0,"gravity":0.0,
+        "color":[0.25,0.5,1.0,0.8],"size":10.0,"initial_burst":1,"texture":"fx/smoke"}"#;
+    const DUST: &str = r#"{"rate":0.0,"lifetime":1.0,"speed":0.0,"gravity":0.0,
+        "color":[1.0,1.0,1.0,1.0],"size":10.0,"initial_burst":1}"#;
+
+    #[test]
+    fn textured_particle_batches_map_uv_rotation_tint_and_depth_order() {
+        // Near spark quad + far smoke quad, both age 0 with zero rotation.
+        let system = textured_system(&[(SPARK, [0.0, 0.0, 0.2]), (SMOKE, [0.0, 0.0, 0.8])]);
+        assert_eq!(system.len(), 2);
+        assert!(system.has_textured_particles());
+        let batches = particle_quad_batches(&system, Mat4::IDENTITY, Vec2::new(100.0, 100.0))
+            .unwrap()
+            .expect("textured system has batches");
+        assert_eq!(batches.len(), 2);
+        // Far smoke is painted first; near spark second.
+        assert_eq!(batches[0].texture.as_deref(), Some("fx/smoke"));
+        assert_eq!(batches[1].texture.as_deref(), Some("fx/spark"));
+        assert_eq!(batches[0].mesh.vertices().len(), 4);
+        assert_eq!(batches[1].mesh.vertices().len(), 4);
+        for (vertex, expected_uv) in
+            batches[1]
+                .mesh
+                .vertices()
+                .iter()
+                .zip([[0.0, 0.5], [0.5, 0.5], [0.5, 0.0], [0.0, 0.0]])
+        {
+            for (actual, expected) in vertex.uv.iter().zip(expected_uv) {
+                assert!((actual - expected).abs() < 1e-6, "{:?}", vertex.uv);
+            }
+        }
+        for vertex in batches[1].mesh.vertices() {
+            assert_eq!(vertex.color, [1.0, 0.5, 0.25, 1.0]);
+            // Identity projection: a 10 px quad at ndc (0, 0) is centered at
+            // logical (50, 50); clip-space x/y map to +-0.1 around the center.
+            assert!((vertex.position[0].abs() - 0.1).abs() < 1e-6);
+            assert!((vertex.position[1].abs() - 0.1).abs() < 1e-6);
+        }
+        assert_eq!(
+            uv_range(batches[0].mesh.vertices()),
+            [0.0, 0.0, 1.0, 1.0],
+            "a textured billboard without a sheet samples the whole texture"
+        );
+        // Rotating a particle rotates its textured quad around the center.
+        let system = textured_system(&[(
+            r#"{"rate":0.0,"lifetime":1.0,"speed":0.0,"gravity":0.0,"size":10.0,
+                "initial_burst":1,"rotation_min":1.25,"rotation_max":1.25,
+                "texture":"fx/spark"}"#,
+            [0.0, 0.0, 0.5],
+        )]);
+        let batches = particle_quad_batches(&system, Mat4::IDENTITY, Vec2::new(100.0, 100.0))
+            .unwrap()
+            .unwrap();
+        assert_eq!(batches.len(), 1);
+        let first = Vec2::from_array([
+            batches[0].mesh.vertices()[0].position[0],
+            batches[0].mesh.vertices()[0].position[1],
+        ]);
+        let unrotated = Vec2::new(-0.1, -0.1);
+        let expected = Vec2::new(
+            unrotated.x * 1.25f32.cos() - unrotated.y * 1.25f32.sin(),
+            unrotated.x * 1.25f32.sin() + unrotated.y * 1.25f32.cos(),
+        );
+        assert!(first.distance(expected) < 1e-5, "{first:?} != {expected:?}");
+    }
+
+    #[test]
+    fn textured_and_untextured_particles_coalesce_by_texture_and_keep_legacy_path() {
+        // Untextured system: no textured batches, the legacy sprite helper is
+        // used unchanged and exposes exactly the same quads.
+        let plain = textured_system(&[(DUST, [0.0, 0.0, 0.5])]);
+        assert!(!plain.has_textured_particles());
+        assert!(
+            particle_quad_batches(&plain, Mat4::IDENTITY, Vec2::new(100.0, 100.0))
+                .unwrap()
+                .is_none()
+        );
+        let legacy = particle_sprites(plain.particles(), Mat4::IDENTITY, Vec2::new(100.0, 100.0));
+        assert_eq!(legacy.len(), 1);
+        assert_eq!(legacy[0].rect, [45.0, 45.0, 10.0, 10.0]);
+
+        // Mixed depths: far untextured, near textured => one `None`-texture
+        // batch first, then the textured batch. The untextured batch gets the
+        // full UV rect and draws from the white fallback texture at the call
+        // site, matching the legacy white quad.
+        let mixed = textured_system(&[(SPARK, [0.0, 0.0, 0.2]), (DUST, [0.0, 0.0, 0.8])]);
+        let batches = particle_quad_batches(&mixed, Mat4::IDENTITY, Vec2::new(100.0, 100.0))
+            .unwrap()
+            .unwrap();
+        assert_eq!(batches.len(), 2);
+        assert_eq!(batches[0].texture, None);
+        assert_eq!(batches[1].texture.as_deref(), Some("fx/spark"));
+        assert_eq!(uv_range(batches[0].mesh.vertices()), [0.0, 0.0, 1.0, 1.0]);
+
+        // Two particles on the same textured emitter share one batch run and
+        // each group carries the UV rectangle selected for that particle.
+        let shared = textured_system(&[(
+            r#"{"rate":0.0,"lifetime":1.0,"speed":0.0,"gravity":0.0,"size":10.0,
+                "initial_burst":8,"texture":"fx/spark",
+                "texture_sheet":{"tiles_x":2,"tiles_y":2,"frame_count":4,
+                                 "random_start":true}}"#,
+            [0.0, 0.0, 0.5],
+        )]);
+        assert!(shared.has_textured_particles());
+        let batches = particle_quad_batches(&shared, Mat4::IDENTITY, Vec2::new(100.0, 100.0))
+            .unwrap()
+            .unwrap();
+        assert_eq!(batches.len(), 1, "one texture run for one texture");
+        assert_eq!(batches[0].mesh.vertices().len(), 8 * 4);
+        let mut distinct_cells = std::collections::BTreeSet::new();
+        for index in 0..shared.len() {
+            let frame = shared.sprite_frame(index).unwrap();
+            let group = &batches[0].mesh.vertices()[index * 4..index * 4 + 4];
+            let range = uv_range(group);
+            for (actual, expected) in range.into_iter().zip(frame) {
+                assert!((actual - expected).abs() < 1e-6);
+            }
+            distinct_cells.insert([frame[0].to_bits(), frame[1].to_bits()]);
+        }
+        assert!(
+            distinct_cells.len() > 1,
+            "random_start selects varied cells"
+        );
+        // The batch keeps the missing-or-present key so the draw call resolves
+        // it through the shared cache and falls back to white when absent.
+        assert_eq!(batches[0].texture.as_deref(), Some("fx/spark"));
+    }
+
+    #[test]
+    fn particle_texture_keys_cover_active_emitters_before_the_first_particle() {
+        let emitter: voxy_gameplay::ParticleEmitter3D = serde_json::from_str(
+            r#"{"rate":0.0,"lifetime":1.0,"speed":0.0,"texture":"fx/preload",
+                "texture_sheet":{"tiles_x":4,"tiles_y":1,"frame_count":4}}"#,
+        )
+        .unwrap();
+        let mut scene = voxy_scene::SceneGraph::new(1);
+        let owner = scene.spawn(None, voxy_scene::Transform::default()).unwrap();
+        scene.insert_component(owner, emitter).unwrap();
+        let system = voxy_gameplay::ParticleSystem::build(&scene, 8).unwrap();
+        assert!(system.is_empty());
+        assert!(!system.has_textured_particles());
+        assert_eq!(
+            ui_images::particle_texture_keys(&system)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec!["fx/preload".to_owned()]
+        );
     }
 }

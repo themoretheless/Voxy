@@ -400,6 +400,7 @@ impl StandaloneGraphics {
         if let Err(error) = self.update_ui_images(device, queue, runtime, viewport) {
             eprintln!("voxy_player: UI image overlay unavailable: {error}");
             self.ui_cache.images = None;
+            self.ui_cache.particle_images = None;
         }
         self.update_ui_geometry(device, runtime, viewport)?;
         runtime.render_worlds.clear();
@@ -621,6 +622,11 @@ impl StandaloneGraphics {
                 .images
                 .as_ref()
                 .is_some_and(|(_, _, images)| !images.is_empty())
+            || self
+                .ui_cache
+                .particle_images
+                .as_ref()
+                .is_some_and(|images| !images.is_empty())
             || !self.ui_text_draws.is_empty()
             || self.ui_cache.tooltip.is_some()
             || self.notice.is_some()
@@ -635,8 +641,10 @@ impl StandaloneGraphics {
             .images
             .as_ref()
             .map_or(&[][..], |(_, _, images)| images.as_slice());
+        let particle_images = self.ui_cache.particle_images.as_deref().unwrap_or(&[]);
         append_overlays(
             self.ui_geometry.as_ref(),
+            particle_images,
             ui_images,
             &self.ui_image_textures,
             &self.ui_transform,
@@ -648,6 +656,7 @@ impl StandaloneGraphics {
             append_overlays(
                 Some(background),
                 &[],
+                &[],
                 &self.ui_image_textures,
                 &self.ui_transform,
                 std::slice::from_ref(label),
@@ -658,6 +667,7 @@ impl StandaloneGraphics {
         if let Some(notice) = &self.notice {
             append_overlays(
                 notice.background.as_ref(),
+                &[],
                 &[],
                 &self.ui_image_textures,
                 &self.ui_transform,
@@ -677,8 +687,13 @@ impl StandaloneGraphics {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "painter-ordered overlay layers (untextured, particle textures, UI images, text) stay explicit at the single draw-list assembly point"
+)]
 fn append_overlays<'a>(
     ui_geometry: Option<&'a SceneGeometry>,
+    particle_images: &'a [ui_images::UploadedUiImage],
     ui_images: &'a [ui_images::UploadedUiImage],
     ui_image_textures: &'a ui_images::UiImageTextures,
     ui_transform: &'a SceneTransform,
@@ -690,6 +705,17 @@ fn append_overlays<'a>(
         overlays.push(SceneDraw {
             geometry: ui_geom,
             texture: white_texture,
+            transform: ui_transform,
+            overlay: true,
+        });
+    }
+    // Textured particle billboards draw above the untextured UI/trail batch and
+    // below UI images, matching the layer order of the legacy sprite quads
+    // that used to live in `ui_geometry`.
+    for image in particle_images {
+        overlays.push(SceneDraw {
+            geometry: &image.geometry,
+            texture: ui_image_textures.texture(image.texture.as_deref(), white_texture),
             transform: ui_transform,
             overlay: true,
         });
@@ -847,6 +873,50 @@ fn append_control_rects(
     rects.extend(control_overlay_rects(*control, state, clip, enabled));
 }
 
+/// Project one particle billboard to a logical-pixel quad plus its clip depth.
+/// Particles behind the camera or outside the clip volume are culled.
+fn particle_billboard(
+    particle: &voxy_gameplay::Particle3D,
+    view_projection: Mat4,
+    viewport: Vec2,
+) -> Option<(f32, voxy_render::UiQuad)> {
+    let clip = view_projection
+        * Vec4::new(
+            particle.position[0],
+            particle.position[1],
+            particle.position[2],
+            1.0,
+        );
+    if clip.w <= 0.0 {
+        return None;
+    }
+    let ndc = clip.truncate() / clip.w;
+    if ndc.x < -1.0 || ndc.x > 1.0 || ndc.y < -1.0 || ndc.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0 {
+        return None;
+    }
+    let progress = (particle.age / particle.lifetime).clamp(0.0, 1.0);
+    let size = (particle.size + (particle.end_size - particle.size) * progress).max(0.5);
+    let fade = 1.0 - progress;
+    let mut color = particle.color;
+    for channel in 0..3 {
+        color[channel] += (particle.end_color[channel] - particle.color[channel]) * progress;
+    }
+    color[3] = (particle.color[3] + (particle.end_color[3] - particle.color[3]) * progress) * fade;
+    Some((
+        ndc.z,
+        voxy_render::UiQuad {
+            rect: [
+                (ndc.x * 0.5 + 0.5) * viewport.x - size * 0.5,
+                (0.5 - ndc.y * 0.5) * viewport.y - size * 0.5,
+                size,
+                size,
+            ],
+            color,
+            rotation: particle.rotation,
+        },
+    ))
+}
+
 fn particle_sprites(
     particles: &[voxy_gameplay::Particle3D],
     view_projection: Mat4,
@@ -854,43 +924,9 @@ fn particle_sprites(
 ) -> Vec<voxy_render::UiQuad> {
     let mut keyed = Vec::with_capacity(particles.len());
     for particle in particles {
-        let clip = view_projection
-            * Vec4::new(
-                particle.position[0],
-                particle.position[1],
-                particle.position[2],
-                1.0,
-            );
-        if clip.w <= 0.0 {
-            continue;
+        if let Some(billboard) = particle_billboard(particle, view_projection, viewport) {
+            keyed.push(billboard);
         }
-        let ndc = clip.truncate() / clip.w;
-        if ndc.x < -1.0 || ndc.x > 1.0 || ndc.y < -1.0 || ndc.y > 1.0 || ndc.z < 0.0 || ndc.z > 1.0
-        {
-            continue;
-        }
-        let progress = (particle.age / particle.lifetime).clamp(0.0, 1.0);
-        let size = (particle.size + (particle.end_size - particle.size) * progress).max(0.5);
-        let fade = 1.0 - progress;
-        let mut color = particle.color;
-        for channel in 0..3 {
-            color[channel] += (particle.end_color[channel] - particle.color[channel]) * progress;
-        }
-        color[3] =
-            (particle.color[3] + (particle.end_color[3] - particle.color[3]) * progress) * fade;
-        keyed.push((
-            ndc.z,
-            voxy_render::UiQuad {
-                rect: [
-                    (ndc.x * 0.5 + 0.5) * viewport.x - size * 0.5,
-                    (0.5 - ndc.y * 0.5) * viewport.y - size * 0.5,
-                    size,
-                    size,
-                ],
-                color,
-                rotation: particle.rotation,
-            },
-        ));
     }
     keyed.sort_by(|left, right| right.0.total_cmp(&left.0));
     keyed.into_iter().map(|(_, quad)| quad).collect()
