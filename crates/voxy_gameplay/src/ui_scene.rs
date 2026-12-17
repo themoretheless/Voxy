@@ -251,8 +251,9 @@ pub use overlay::{append_focus_ring, control_overlay_rects};
 mod image;
 #[allow(unused_imports)]
 pub use image::{
-    MAX_UI_IMAGE_BORDER, MAX_UI_IMAGE_TEXTURE_KEY_BYTES, UI_IMAGE_SCHEMA, UiImage, UiImagePatch,
-    ui_image_patches,
+    MAX_UI_IMAGE_BORDER, MAX_UI_IMAGE_PATCHES, MAX_UI_IMAGE_SOURCE_DIMENSION,
+    MAX_UI_IMAGE_TEXTURE_KEY_BYTES, MAX_UI_IMAGE_TILE, MIN_UI_IMAGE_TILE, UI_IMAGE_SCHEMA, UiImage,
+    UiImageFillMethod, UiImageMode, UiImagePatch, ui_image_patches,
 };
 
 /// Authored content offset for a scrollable UI container. Children keep their
@@ -592,6 +593,7 @@ pub struct SceneUiSnapshot {
 }
 
 mod localization;
+pub use localization::{SceneUiLocalizedExtras, resolve_scene_ui_localized_extras};
 mod semantics;
 
 fn intersection(a: [f32; 4], b: [f32; 4]) -> Option<[f32; 4]> {
@@ -1326,6 +1328,27 @@ pub fn extract_scene_ui(
     Ok(SceneUiSnapshot { viewport, elements })
 }
 
+/// Extracts the normal UI snapshot plus resolved localization companion values.
+///
+/// [`SceneUiSnapshot`] holds element descriptors only; tooltip text, dropdown
+/// option labels and input-hint variants live on their own components. This
+/// entry point resolves those companions for the active table and locale in
+/// the same call. The returned snapshot is identical to [`extract_scene_ui`],
+/// so layout, clipping and hit testing are unchanged.
+///
+/// # Errors
+/// Returns the same errors as [`extract_scene_ui`] plus malformed localization
+/// companion metadata.
+pub fn extract_scene_ui_with_localization(
+    scene: &SceneGraph,
+    viewport: [f32; 2],
+    capacity: usize,
+) -> Result<(SceneUiSnapshot, SceneUiLocalizedExtras), GameplayError> {
+    let snapshot = extract_scene_ui(scene, viewport, capacity)?;
+    let extras = resolve_scene_ui_localized_extras(scene)?;
+    Ok((snapshot, extras))
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -1726,6 +1749,7 @@ pub(crate) mod tests {
             uv_max: [0.5, 0.75],
             borders: [8.0, 4.0, 8.0, 4.0],
             tint: [0.9, 0.8, 0.7, 0.6],
+            ..Default::default()
         };
         scene.insert_component(with_image, image.clone()).unwrap();
         let snapshot = extract_scene_ui(&scene, [200.0, 100.0], 4).unwrap();

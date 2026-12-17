@@ -11,7 +11,7 @@ use voxy_gameplay::{
     AngularMotionCheckpoint, CharacterPhysicsCheckpoint, GameplayCheckpointLimits,
     Scene2dAnimation, Scene2dAnimationCheckpoint, Scene2dPhysics, Scene2dPhysicsCheckpoint,
     Scene3dPhysics, Scene3dPhysicsCheckpoint, SceneDecalsCheckpoint, SceneLiquidCheckpoint,
-    SceneLiquidCheckpointLimits, SceneLiquidWireLimits, UiActionCheckpoint,
+    SceneLiquidCheckpointLimits, SceneLiquidWireLimits, SceneVideoRuntime, UiActionCheckpoint,
     UiActionCheckpointLimits, UiActionCheckpointRegistry,
 };
 #[cfg(test)]
@@ -60,6 +60,8 @@ pub(crate) struct PlaySessionCheckpoint {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     animation_2d: Option<Scene2dAnimationCheckpoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    video: Option<voxy_gameplay::SceneVideoRuntimeCheckpoint>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     physics_3d: Option<Scene3dPhysicsCheckpoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     decals: Option<SceneDecalsCheckpoint>,
@@ -78,6 +80,17 @@ fn checkpoint_animation_2d(
     animation
         .filter(|animation| !animation.is_empty())
         .map(|animation| animation.checkpoint(identify, max_bytes))
+        .transpose()
+}
+
+fn checkpoint_video(
+    video: Option<&SceneVideoRuntime>,
+    identify: impl Fn(voxy_scene::NodeId) -> Option<voxy_scene::ObjectId>,
+    max_bytes: usize,
+) -> Result<Option<voxy_gameplay::SceneVideoRuntimeCheckpoint>, voxy_gameplay::GameplayError> {
+    video
+        .filter(|video| !video.is_empty())
+        .map(|video| video.checkpoint(identify, max_bytes))
         .transpose()
 }
 
@@ -121,7 +134,7 @@ impl PlaySession {
             physics,
             physics_2d,
             animation_2d,
-            video: _,
+            video,
             particles: _,
             decals,
             physics_3d,
@@ -148,6 +161,7 @@ impl PlaySession {
             checkpoint_body_solvers(physics_2d.as_ref(), physics_3d.as_ref(), &identify)?;
         let saved_animation_2d =
             checkpoint_animation_2d(animation_2d.as_ref(), identify, limits.core.max_bytes)?;
+        let saved_video = checkpoint_video(video.as_ref(), identify, limits.core.max_bytes)?;
         let saved_decals = if playing.is_some() {
             decals
                 .as_ref()
@@ -202,6 +216,7 @@ impl PlaySession {
                 .transpose()?,
             physics_2d: saved_physics_2d,
             animation_2d: saved_animation_2d,
+            video: saved_video,
             physics_3d: saved_physics_3d,
             decals: saved_decals,
             key_map: key_map.checkpoint(),
@@ -240,6 +255,10 @@ impl PlaySessionCheckpoint {
             || !self.camera.valid()
             || (self.liquid.is_none() && !self.optics.is_empty())
             || (self.version == 2 && self.decals.is_some())
+            || self
+                .video
+                .as_ref()
+                .is_some_and(|video| video.validate().is_err())
             || self
                 .decals
                 .as_ref()
@@ -292,7 +311,7 @@ impl PlaySessionCheckpoint {
         if let Some(authoring) = &self.authoring {
             authoring.load(registry, limits.core.scene_capacity)?;
         }
-        let (scene, simulation) = match (&self.scene, &self.idle_scene) {
+        let (mut scene, simulation) = match (&self.scene, &self.idle_scene) {
             (Some(saved), None) => {
                 // Only profiles explicitly admitted by the host are eligible.
                 // A later editor save retains the exact queue policy on reload.
@@ -424,6 +443,24 @@ impl PlaySessionCheckpoint {
         if self.scene.is_some() {
             navigation.adopt(&scene.graph, |id| scene.resolve(id))?;
         }
+        let video_owners: Vec<_> = scene
+            .graph
+            .nodes()
+            .filter_map(|(node, _, _)| {
+                scene
+                    .identity(node)
+                    .cloned()
+                    .map(|identity| (identity, node))
+            })
+            .collect();
+        let mut video = SceneVideoRuntime::new(64);
+        if let Some(saved) = &self.video {
+            video.restore(&mut scene.graph, saved, |id| {
+                video_owners
+                    .iter()
+                    .find_map(|(candidate, node)| (candidate == id).then_some(*node))
+            })?;
+        }
         Ok(PreparedPlaySession {
             camera: self.camera.clone(),
             play: PlaySession {
@@ -440,7 +477,7 @@ impl PlaySessionCheckpoint {
                 physics,
                 physics_2d,
                 animation_2d: Some(animation_2d),
-                video: None,
+                video: Some(video),
                 particles: Some(voxy_gameplay::ParticleSystem::build(&scene.graph, 4096)?),
                 decals: Some(decals),
                 physics_3d,
@@ -1405,6 +1442,7 @@ pub(crate) mod tests {
                     near: 1.,
                     far: 5.,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2983,6 +3021,253 @@ pub(crate) mod tests {
             .restore(&scene, &saved, |id| (id.0 == "sprite").then_some(owner), 8)
             .unwrap();
         assert_eq!(restored.frame_index(owner), Some(2));
+    }
+
+    fn video_fixture(registry: &ComponentRegistry) -> (PreparedPlaySession, Arc<ModelAsset>) {
+        let (mut game, model) = fixture(registry);
+        let owner = game.scene.graph.spawn(None, Transform::default()).unwrap();
+        game.scene
+            .identify(owner, ObjectId("video".into()))
+            .unwrap();
+        game.scene
+            .graph
+            .insert_component(
+                owner,
+                voxy_gameplay::UiElement {
+                    origin: [0.0; 2],
+                    size: [1.0; 2],
+                    color: [1.0; 4],
+                    layer: 0,
+                    enabled: true,
+                    action: None,
+                    text: None,
+                },
+            )
+            .unwrap();
+        game.scene
+            .graph
+            .insert_component(
+                owner,
+                voxy_gameplay::UiImage {
+                    texture: "v/f0".into(),
+                    uv_min: [0.0; 2],
+                    uv_max: [1.0; 2],
+                    borders: [0.0; 4],
+                    tint: [1.0; 4],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        game.scene
+            .graph
+            .insert_component(
+                owner,
+                voxy_gameplay::VideoPlayerElement {
+                    frames: vec!["v/f0".into(), "v/f1".into(), "v/f2".into(), "v/f3".into()],
+                    frames_per_second: 4.0,
+                    playback_speed: 2.0,
+                    looping: true,
+                    autoplay: true,
+                    start_frame: 0,
+                    name: None,
+                },
+            )
+            .unwrap();
+        let mut video = voxy_gameplay::SceneVideoRuntime::build(&mut game.scene.graph, 64).unwrap();
+        video.step(&mut game.scene.graph, 0.3).unwrap();
+        game.play.video = Some(video);
+        game.play.playing = Some(game.scene.capture(registry).unwrap());
+        (game, model)
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers video checkpoint state, continuation equality and legacy absence"
+    )]
+    fn video_checkpoint_round_trips_playback_through_editor_helper() {
+        let (registry, behaviors, ui) = codecs();
+        let (mut original, model) = video_fixture(&registry);
+        let original_owner = original.scene.resolve(&ObjectId("video".into())).unwrap();
+        let before = original
+            .play
+            .video
+            .as_ref()
+            .unwrap()
+            .state(original_owner)
+            .unwrap();
+        assert!(before.frame > 0);
+        assert_eq!(before.playback_speed, 2.0);
+        close_time(before.time, 0.6);
+
+        let saved = capture(&original, &model, &registry);
+        assert!(saved.video.as_ref().is_some_and(|video| !video.is_empty()));
+        let json = saved.to_json(limits().core.max_bytes).unwrap();
+        let decoded = PlaySessionCheckpoint::from_json(&json, limits().core.max_bytes).unwrap();
+        let mut resumed = decoded
+            .prepare(
+                "test/project/resources/adapter-v1",
+                &registry,
+                &behaviors,
+                &ui,
+                |key| (key == "model-v1").then(|| model.clone()),
+                |_| None,
+                limits(),
+            )
+            .unwrap();
+        let resumed_owner = resumed.scene.resolve(&ObjectId("video".into())).unwrap();
+        let restored = resumed
+            .play
+            .video
+            .as_ref()
+            .expect("video runtime restored")
+            .state(resumed_owner)
+            .unwrap();
+        assert_eq!(restored.frame, before.frame);
+        assert_eq!(restored.elapsed.to_bits(), before.elapsed.to_bits());
+        assert_eq!(restored.time.to_bits(), before.time.to_bits());
+        assert_eq!(restored.playback_speed, 2.0);
+        assert_eq!(
+            resumed
+                .scene
+                .graph
+                .component::<voxy_gameplay::UiImage>(resumed_owner)
+                .unwrap()
+                .unwrap()
+                .texture,
+            format!("v/f{}", before.frame)
+        );
+
+        // Both sides continue bit-identically after the restore.
+        for dt in [0.05, 0.11, 0.23] {
+            original
+                .play
+                .video
+                .as_mut()
+                .unwrap()
+                .step(&mut original.scene.graph, dt)
+                .unwrap();
+            resumed
+                .play
+                .video
+                .as_mut()
+                .unwrap()
+                .step(&mut resumed.scene.graph, dt)
+                .unwrap();
+            let original_state = original
+                .play
+                .video
+                .as_ref()
+                .unwrap()
+                .state(original_owner)
+                .unwrap();
+            let resumed_state = resumed
+                .play
+                .video
+                .as_ref()
+                .unwrap()
+                .state(resumed_owner)
+                .unwrap();
+            assert_eq!(original_state.frame, resumed_state.frame);
+            assert_eq!(
+                original_state.elapsed.to_bits(),
+                resumed_state.elapsed.to_bits()
+            );
+            assert_eq!(original_state.time.to_bits(), resumed_state.time.to_bits());
+            assert_eq!(original_state.playback_speed, resumed_state.playback_speed);
+            assert_eq!(
+                original
+                    .scene
+                    .graph
+                    .component::<voxy_gameplay::UiImage>(original_owner)
+                    .unwrap()
+                    .unwrap()
+                    .texture,
+                resumed
+                    .scene
+                    .graph
+                    .component::<voxy_gameplay::UiImage>(resumed_owner)
+                    .unwrap()
+                    .unwrap()
+                    .texture
+            );
+        }
+        assert_eq!(
+            capture(&original, &model, &registry)
+                .to_json(limits().core.max_bytes)
+                .unwrap(),
+            capture(&resumed, &model, &registry)
+                .to_json(limits().core.max_bytes)
+                .unwrap()
+        );
+
+        // A legacy checkpoint with no video field loads a fresh runtime that
+        // discovers the authored video player on its next sync.
+        let mut legacy_json: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy_json
+            .as_object_mut()
+            .unwrap()
+            .remove("video")
+            .unwrap();
+        let legacy = PlaySessionCheckpoint::from_json(
+            &serde_json::to_string(&legacy_json).unwrap(),
+            limits().core.max_bytes,
+        )
+        .unwrap();
+        assert!(legacy.video.is_none());
+        let mut legacy_game = legacy
+            .prepare(
+                "test/project/resources/adapter-v1",
+                &registry,
+                &behaviors,
+                &ui,
+                |key| (key == "model-v1").then(|| model.clone()),
+                |_| None,
+                limits(),
+            )
+            .unwrap();
+        assert!(legacy_game.play.video.as_ref().unwrap().is_empty());
+        let legacy_owner = legacy_game
+            .scene
+            .resolve(&ObjectId("video".into()))
+            .unwrap();
+        legacy_game
+            .play
+            .video
+            .as_mut()
+            .unwrap()
+            .step(&mut legacy_game.scene.graph, 0.0)
+            .unwrap();
+        let discovered = legacy_game
+            .play
+            .video
+            .as_ref()
+            .unwrap()
+            .state(legacy_owner)
+            .unwrap();
+        assert_eq!(discovered.frame, 0);
+        assert_eq!(discovered.playback_speed, 2.0);
+        assert_eq!(
+            discovered.status,
+            voxy_gameplay::VideoPlaybackStatus::Playing
+        );
+        assert_eq!(
+            legacy_game
+                .scene
+                .graph
+                .component::<voxy_gameplay::UiImage>(legacy_owner)
+                .unwrap()
+                .unwrap()
+                .texture,
+            "v/f0"
+        );
+    }
+
+    fn close_time(actual: f64, expected: f64) {
+        assert!(
+            (actual - expected).abs() < 1e-6,
+            "expected {expected}, got {actual}"
+        );
     }
 
     fn decal_fixture(registry: &ComponentRegistry) -> (PreparedPlaySession, Arc<ModelAsset>) {

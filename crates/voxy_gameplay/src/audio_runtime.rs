@@ -98,8 +98,22 @@
 //! bounded echo/chorus tail before releasing capacity (looping voices carry
 //! history across the loop point); the mixer checkpoint carries the optional
 //! filter params/state and legacy wires restore the exact bypass.
+//! Authored source parity fields are applied on every sync: `pitch` initializes
+//! the runtime base pitch (then composes with Doppler through the existing
+//! `clamp(base * doppler, 0.25..=4.0)`; a local `set_source_pitch` override wins
+//! until the authored pitch changes), `mute` drives the voice gain to zero while
+//! the cursor keeps advancing, `rolloff_mode` selects the legacy/linear windowed
+//! curve or Unity's logarithmic `near / d`, `bypass` skips only the authored
+//! filter chain (spatial propagation and routing are unaffected), and `priority`
+//! is validated/stored metadata for the fixed-capacity mixer. Listener `volume`
+//! scales the final mixed output after `Mixer::render` (`1.0` is the exact legacy
+//! bypass), and listener `pause` returns silence without calling the mixer, so
+//! cursors, ramps and filter/reverb state all freeze and resume bit-exactly.
+//! Listener volume/pause and chorus `feedback`/`wet_mix_2`/`wet_mix_3` travel
+//! as optional checkpoint fields (legacy wires restore `1.0`/`false` and
+//! zero-valued extension defaults).
 use crate::GameplayError;
-use crate::audio_scene::AudioRange;
+use crate::audio_scene::{AudioRange, AudioRolloffMode};
 use crate::{
     AudioCone, AudioListenerSnapshot, AudioSource, PinnaCue, SceneAudioSnapshot,
     compute_doppler_pitch_shift,
@@ -162,6 +176,16 @@ fn effective_pitch(base_pitch: f32, doppler_pitch: f32) -> f32 {
     (base_pitch * doppler_pitch).clamp(0.25, 4.0)
 }
 
+/// Authored source gain actually sent to the mixer: muting drives the voice
+/// gain to zero while the authored `gain` value is kept intact.
+fn source_voice_gain(descriptor: &AudioSource) -> f32 {
+    if descriptor.mute {
+        0.0
+    } else {
+        descriptor.gain
+    }
+}
+
 /// Derives velocity from two world positions over valid elapsed time. Missing or
 /// nonfinite positions, and invalid elapsed time, yield zero; components are
 /// clamped to [`DOPPLER_VELOCITY_LIMIT_M_S`] so teleports stay finite and
@@ -203,8 +227,39 @@ struct SpatialRouteInput {
     spatial: bool,
     near: f32,
     far: f32,
+    rolloff_mode: AudioRolloffMode,
     occlusion_gain: f32,
     rate: u32,
+}
+fn rolloff_spatial_gains(
+    listener: &AudioListenerSnapshot,
+    position: [f32; 3],
+    near: f32,
+    far: f32,
+    rolloff_mode: AudioRolloffMode,
+) -> Result<[f32; 2], GameplayError> {
+    match rolloff_mode {
+        AudioRolloffMode::Legacy => Ok(spatial_gains(
+            listener.position,
+            listener.right,
+            position,
+            near,
+            far,
+        )?),
+        AudioRolloffMode::Linear | AudioRolloffMode::Logarithmic => {
+            let delta = std::array::from_fn::<_, 3, _>(|axis| {
+                f64::from(position[axis]) - f64::from(listener.position[axis])
+            });
+            let distance = delta.iter().map(|value| value * value).sum::<f64>().sqrt();
+            let attenuation = rolloff_mode.attenuation(distance, near, far);
+            Ok(voxy_audio::spatial_gains_with_attenuation(
+                listener.position,
+                listener.right,
+                position,
+                attenuation,
+            )?)
+        }
+    }
 }
 fn spatial_route(
     input: SpatialRouteInput,
@@ -217,6 +272,7 @@ fn spatial_route(
         spatial,
         near,
         far,
+        rolloff_mode,
         occlusion_gain,
         rate,
     } = input;
@@ -237,7 +293,7 @@ fn spatial_route(
         ),
         _ => 1.0,
     };
-    let gains = spatial_gains(listener.position, listener.right, position, near, far)?;
+    let gains = rolloff_spatial_gains(&listener, position, near, far, rolloff_mode)?;
     let gains = [
         gains[0] * cone_gain * occlusion_gain,
         gains[1] * cone_gain * occlusion_gain,
@@ -450,7 +506,7 @@ impl SceneAudioRuntime {
         }
         validate_snapshot_reverb(snapshot.reverb, self.rate)?;
         if snapshot.listener.is_some_and(|listener| !listener.valid()) {
-            return Err("invalid audio listener atmosphere".into());
+            return Err("invalid audio listener".into());
         }
         let speed_of_sound_m_s = snapshot
             .listener
@@ -494,6 +550,7 @@ impl SceneAudioRuntime {
                     spatial: d.spatial,
                     near: d.near,
                     far: d.far,
+                    rolloff_mode: d.rolloff_mode,
                     occlusion_gain: source.occlusion_gain,
                     rate: self.rate,
                 })?;
@@ -578,9 +635,17 @@ impl SceneAudioRuntime {
             doppler_pitch,
         ) in prepared
         {
-            let inherited_base_pitch = self.sources.get(&source.owner).map(|old| old.base_pitch);
+            let inherited = self
+                .sources
+                .get(&source.owner)
+                .map(|old| (old.base_pitch, old.descriptor.pitch));
             if let Some(clip) = clip {
-                let base_pitch = inherited_base_pitch.unwrap_or(1.0);
+                let base_pitch = match inherited {
+                    Some((base_pitch, old_pitch)) if old_pitch == source.descriptor.pitch => {
+                        base_pitch
+                    }
+                    _ => source.descriptor.pitch,
+                };
                 if let Some(old) = self.sources.remove(&source.owner) {
                     self.stop_voice(old.voice)?;
                 }
@@ -590,7 +655,7 @@ impl SceneAudioRuntime {
                 let voice = self.mixer.play_with_range(
                     clip,
                     usize::from(d.bus),
-                    d.gain,
+                    source_voice_gain(d),
                     d.looping,
                     range,
                 )?;
@@ -619,9 +684,17 @@ impl SceneAudioRuntime {
                 .sources
                 .get_mut(&source.owner)
                 .ok_or("missing prepared audio source")?;
+            if entry.descriptor.pitch != source.descriptor.pitch {
+                entry.base_pitch = source.descriptor.pitch;
+            }
             entry.doppler_pitch = doppler_pitch;
             entry.velocity = source_velocity;
             let desired_range = source.range.map(AudioRange::to_voice_range);
+            let applied_filters = if source.descriptor.bypass {
+                voxy_audio::AudioFilterSettings::default()
+            } else {
+                source.filters
+            };
             if let Some(voice) = entry.voice {
                 match self.mixer.pause(
                     voice,
@@ -632,8 +705,11 @@ impl SceneAudioRuntime {
                     Err(AudioError::InvalidVoice) => entry.voice = None,
                     Err(e) => return Err(e.into()),
                     Ok(()) => {
-                        self.mixer
-                            .ramp_voice_gain(voice, source.descriptor.gain, 0)?;
+                        self.mixer.ramp_voice_gain(
+                            voice,
+                            source_voice_gain(&source.descriptor),
+                            0,
+                        )?;
                         self.mixer.ramp_channel_gains(voice, gains, 0)?;
                         if self.mixer.voice_lowpass(voice) != lowpass {
                             self.mixer.set_voice_lowpass(voice, lowpass)?;
@@ -668,9 +744,9 @@ impl SceneAudioRuntime {
                             }
                         }
                         if entry.voice.is_some()
-                            && self.mixer.voice_filters(voice) != Some(source.filters)
+                            && self.mixer.voice_filters(voice) != Some(applied_filters)
                         {
-                            match self.mixer.set_voice_filters(voice, source.filters) {
+                            match self.mixer.set_voice_filters(voice, applied_filters) {
                                 Err(AudioError::InvalidVoice) => entry.voice = None,
                                 Err(e) => return Err(e.into()),
                                 Ok(()) => {}
@@ -856,6 +932,64 @@ impl SceneAudioRuntime {
         self.listener.map(|_| self.listener_velocity)
     }
 
+    /// Authored master volume of the active listener in `[0, 1]`, or `None`
+    /// when there is no active listener. With no listener the runtime uses the
+    /// legacy bypass value `1.0`.
+    #[must_use]
+    pub fn listener_volume(&self) -> Option<f32> {
+        self.listener.map(|listener| listener.volume)
+    }
+
+    /// Sets the active listener's master output volume in `[0, 1]` immediately.
+    /// `1.0` is the exact legacy bypass. Returns `Ok(false)` when no active
+    /// listener exists. The setting lasts until the next `synchronize` re-derives
+    /// the listener from its authored scene descriptor.
+    /// # Errors
+    /// Rejects nonfinite or out-of-range volume.
+    pub fn set_listener_volume(&mut self, volume: f32) -> Result<bool, GameplayError> {
+        if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
+            return Err("audio listener volume must be within 0..=1".into());
+        }
+        let Some(listener) = self.listener.as_mut() else {
+            return Ok(false);
+        };
+        listener.volume = volume;
+        Ok(true)
+    }
+
+    /// Whether the active listener is paused, or `None` when there is no
+    /// active listener. Pausing freezes the entire mixer (cursors, ramps,
+    /// filters and reverb tails) while rendering silence; resuming continues
+    /// the saved timeline bit-exactly.
+    #[must_use]
+    pub fn listener_paused(&self) -> Option<bool> {
+        self.listener.map(|listener| listener.pause)
+    }
+
+    /// Sets the active listener pause flag immediately. Returns `Ok(false)`
+    /// when no active listener exists. Paused renders emit stereo silence and
+    /// do not advance the mixer; unpausing resumes from the same state.
+    pub fn set_listener_paused(&mut self, paused: bool) -> Result<bool, GameplayError> {
+        let Some(listener) = self.listener.as_mut() else {
+            return Ok(false);
+        };
+        listener.pause = paused;
+        Ok(true)
+    }
+
+    /// Alias for [`Self::listener_paused`] matching the authored `pause` field.
+    #[must_use]
+    pub fn listener_pause(&self) -> Option<bool> {
+        self.listener_paused()
+    }
+
+    /// Alias for [`Self::set_listener_paused`].
+    /// # Errors
+    /// Same as [`Self::set_listener_paused`].
+    pub fn set_listener_pause(&mut self, pause: bool) -> Result<bool, GameplayError> {
+        self.set_listener_paused(pause)
+    }
+
     /// Sets the per-source post-mix reverb send in `[0, 1]` for one active source
     /// without restarting it. Dry bus output is unaffected; `1.0` is the legacy
     /// full send and `0.0` removes the source from the wet input (existing shared
@@ -959,6 +1093,58 @@ impl SceneAudioRuntime {
     #[must_use]
     pub fn source_gain(&self, owner: NodeId) -> Option<f32> {
         self.sources.get(&owner).map(|entry| entry.descriptor.gain)
+    }
+
+    /// Whether one active source is muted (`Some(false)` for legacy/default
+    /// sources). Muting drives the voice gain to zero without stopping the
+    /// cursor or clearing filter state.
+    #[must_use]
+    pub fn source_muted(&self, owner: NodeId) -> Option<bool> {
+        self.sources.get(&owner).map(|entry| entry.descriptor.mute)
+    }
+
+    /// Changes the mute flag for one active source without restarting it.
+    /// The voice gain becomes `0` while muted and returns to the authored
+    /// `gain` when unmuted; the cursor keeps advancing throughout.
+    /// # Errors
+    /// Rejects mixer failures for a valid voice.
+    pub fn set_source_mute(&mut self, owner: NodeId, mute: bool) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        let gain = if mute { 0.0 } else { entry.descriptor.gain };
+        if let Some(voice) = entry.voice {
+            self.mixer
+                .ramp_voice_gain(voice, gain, 0)
+                .map_err(|error| error.to_string())?;
+        }
+        entry.descriptor.mute = mute;
+        Ok(true)
+    }
+
+    /// Authored Unity-style priority of one active source (`0` = highest,
+    /// `256` = lowest).
+    #[must_use]
+    pub fn source_priority(&self, owner: NodeId) -> Option<u16> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.priority)
+    }
+
+    /// Whether one active source bypasses its authored filter chain.
+    #[must_use]
+    pub fn source_bypass(&self, owner: NodeId) -> Option<bool> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.bypass)
+    }
+
+    /// Authored distance attenuation mode of one active source.
+    #[must_use]
+    pub fn source_rolloff_mode(&self, owner: NodeId) -> Option<AudioRolloffMode> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.rolloff_mode)
     }
 
     /// Current spatial flag of one active source.
@@ -1087,9 +1273,10 @@ impl SceneAudioRuntime {
         let Some(entry) = self.sources.get_mut(&owner) else {
             return Ok(false);
         };
+        let target = if entry.descriptor.mute { 0.0 } else { gain };
         if let Some(voice) = entry.voice {
             self.mixer
-                .ramp_voice_gain(voice, gain, frames)
+                .ramp_voice_gain(voice, target, frames)
                 .map_err(|error| error.to_string())?;
         }
         entry.descriptor.gain = gain;
@@ -1140,6 +1327,7 @@ impl SceneAudioRuntime {
                 spatial,
                 near: entry.descriptor.near,
                 far: entry.descriptor.far,
+                rolloff_mode: entry.descriptor.rolloff_mode,
                 occlusion_gain: entry.occlusion_gain,
                 rate: self.rate,
             })?;
@@ -1200,6 +1388,7 @@ impl SceneAudioRuntime {
                 spatial: entry.descriptor.spatial,
                 near,
                 far,
+                rolloff_mode: entry.descriptor.rolloff_mode,
                 occlusion_gain: entry.occlusion_gain,
                 rate: self.rate,
             })?;
@@ -1241,8 +1430,9 @@ impl SceneAudioRuntime {
         let Some(entry) = self.sources.get_mut(&owner) else {
             return Ok(false);
         };
+        let target = if entry.descriptor.mute { 0.0 } else { gain };
         if let Some(voice) = entry.voice {
-            self.mixer.ramp_voice_gain(voice, gain, 0)?;
+            self.mixer.ramp_voice_gain(voice, target, 0)?;
         }
         entry.descriptor.gain = gain;
         Ok(true)
@@ -1283,7 +1473,23 @@ impl SceneAudioRuntime {
     }
 
     pub fn render(&mut self, output: &mut [[f32; 2]]) {
+        let Some(listener) = self.listener else {
+            self.mixer.render(output);
+            return;
+        };
+        if listener.pause {
+            // Pausing does not consume mixer state: cursors, gain ramps,
+            // filters, ITD history and reverb tails all resume unchanged.
+            output.fill([0.0; 2]);
+            return;
+        }
         self.mixer.render(output);
+        if listener.volume != 1.0 {
+            for frame in output {
+                frame[0] *= listener.volume;
+                frame[1] *= listener.volume;
+            }
+        }
     }
     /// # Errors
     /// Rejects invalid bus/gain.
@@ -1389,6 +1595,7 @@ mod tests {
                     near,
                     far,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1413,6 +1620,7 @@ mod tests {
             near: 1.0,
             far: 100.0,
             reverb_send: 1.0,
+            ..Default::default()
         }
     }
     fn doppler_scene(
@@ -1512,6 +1720,7 @@ mod tests {
                     near: 1.0,
                     far: 10.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1573,6 +1782,7 @@ mod tests {
                     near: 1.0,
                     far: 10.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1638,6 +1848,7 @@ mod tests {
                     near: 1.0,
                     far: 10.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1693,6 +1904,7 @@ mod tests {
                     near: 1.,
                     far: 5.,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1755,6 +1967,7 @@ mod tests {
                     near: 1.,
                     far: 5.,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1824,6 +2037,7 @@ mod tests {
             near: 1.,
             far: 5.,
             reverb_send: 1.0,
+            ..Default::default()
         };
         scene.insert_component(owner, descriptor.clone()).unwrap();
         let clip = Clip::new(48000, vec![[0.5; 2], [0.25; 2]]).unwrap();
@@ -1910,6 +2124,7 @@ mod tests {
                     near: 1.0,
                     far: 5.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1951,6 +2166,7 @@ mod tests {
                     near: 1.0,
                     far: 5.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1985,6 +2201,7 @@ mod tests {
                     near: 1.0,
                     far: 5.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2019,6 +2236,7 @@ mod tests {
                     near: 1.0,
                     far: 5.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2427,6 +2645,7 @@ mod tests {
                     near: 1.0,
                     far: 5.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2479,6 +2698,7 @@ mod tests {
                     near: 1.0,
                     far: 5.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2522,6 +2742,7 @@ mod tests {
                     near: 1.0,
                     far: 5.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2559,6 +2780,7 @@ mod tests {
                     near: 1.0,
                     far: 5.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2595,6 +2817,7 @@ mod tests {
                     near: 1.0,
                     far: 5.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2631,6 +2854,7 @@ mod tests {
                     near: 1.0,
                     far: 5.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2668,6 +2892,7 @@ mod tests {
                     near: 1.0,
                     far: 5.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2805,6 +3030,7 @@ mod tests {
             near: 1.0,
             far: 5.0,
             reverb_send: 1.0,
+            ..Default::default()
         };
         scene.insert_component(owner, descriptor.clone()).unwrap();
         let clip = Clip::new(48_000, vec![[0.25; 2]]).unwrap();
@@ -2901,6 +3127,7 @@ mod tests {
                     near: 1.0,
                     far: 200.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -3170,6 +3397,7 @@ mod tests {
                     near: 1.0,
                     far: 10.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -3258,6 +3486,7 @@ mod tests {
                     near: 1.0,
                     far: 5.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -3355,6 +3584,7 @@ mod tests {
                     near: 1.0,
                     far: 10.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -3464,6 +3694,7 @@ mod tests {
                     near: 1.0,
                     far: 10.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -3560,6 +3791,7 @@ mod tests {
                         near: 1.0,
                         far: 10.0,
                         reverb_send: send,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -3704,6 +3936,7 @@ mod tests {
                         near: 1.0,
                         far: 100.0,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -3856,6 +4089,7 @@ mod tests {
             temperature_c: 40.0,
             humidity_percent: 10.0,
             pressure_kpa: 80.0,
+            ..Default::default()
         };
         scene.insert_component(listener, dry_air).unwrap();
         runtime
@@ -3931,6 +4165,7 @@ mod tests {
                         near: 8.0,
                         far: 20.0,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -4119,6 +4354,7 @@ mod tests {
                         near: 10.0,
                         far: 20.0,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -4190,6 +4426,7 @@ mod tests {
             near: 8.0,
             far: 20.0,
             reverb_send: 1.0,
+            ..Default::default()
         };
         let owner = scene
             .spawn(
@@ -4388,6 +4625,7 @@ mod tests {
                     near: 1.0,
                     far: 20.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -4446,6 +4684,7 @@ mod tests {
                     near: 8.0,
                     far: 20.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -4791,6 +5030,7 @@ mod tests {
                     near: 1.0,
                     far: 10.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -4865,6 +5105,7 @@ mod tests {
                     near: 1.0,
                     far: 10.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -4971,6 +5212,7 @@ mod tests {
                     near: 1.0,
                     far: 10.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -5058,6 +5300,7 @@ mod tests {
                         near: 1.0,
                         far: 20.0,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -5193,6 +5436,7 @@ mod tests {
                     near: 1.0,
                     far: 20.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -5250,6 +5494,7 @@ mod tests {
                         near: 1.0,
                         far: 20.0,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -5471,6 +5716,7 @@ mod tests {
                         near: 1.0,
                         far: 10.0,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -5620,6 +5866,7 @@ mod tests {
                     near: 1.0,
                     far: 10.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -5702,6 +5949,7 @@ mod tests {
                     near: 1.0,
                     far: 10.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -5748,6 +5996,7 @@ mod tests {
             near: 0.0,
             far: 1.0,
             reverb_send: 1.0,
+            ..Default::default()
         };
         let mut scene = SceneGraph::new(2);
         let owner = scene.spawn(None, Transform::default()).unwrap();
@@ -5903,6 +6152,7 @@ mod tests {
                     near: 1.0,
                     far: 20.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -6126,6 +6376,464 @@ mod tests {
         runtime.render(&mut resumed);
         assert!(resumed.iter().flatten().all(|value| value.is_finite()));
         assert!(runtime.source_time(flat).unwrap() > paused_time);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers authored pitch, mute, local overrides, timeline continuity and Doppler composition"
+    )]
+    fn authored_pitch_and_mute_keep_timeline_and_compose_with_user_pitch_and_doppler() {
+        let clip = Clip::new(48_000, vec![[0.25; 2]; 48_000]).unwrap();
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let descriptor = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 0.8,
+            looping: true,
+            spatial: false,
+            near: 1.0,
+            far: 10.0,
+            reverb_send: 1.0,
+            pitch: 2.0,
+            ..Default::default()
+        };
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime.source_base_pitch(owner), Some(2.0));
+        assert_eq!(runtime.source_pitch(owner), Some(2.0));
+        runtime.render(&mut vec![[0.0; 2]; 480]);
+        let t0 = runtime.source_time(owner).unwrap();
+        assert!(
+            (t0 - 0.02).abs() < 1e-5,
+            "authored pitch 2.0 advanced to {t0}"
+        );
+
+        // Editing the authored pitch retunes the live voice without restart.
+        scene
+            .component_mut::<AudioSource>(owner)
+            .unwrap()
+            .unwrap()
+            .pitch = 1.5;
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_base_pitch(owner), Some(1.5));
+        assert_eq!(runtime.source_pitch(owner), Some(1.5));
+        assert_eq!(runtime.source_time(owner), Some(t0));
+        runtime.render(&mut vec![[0.0; 2]; 480]);
+        let t1 = runtime.source_time(owner).unwrap();
+        assert!((t1 - t0 - 480.0 * 1.5 / 48_000.0).abs() < 1e-5);
+
+        // A local set_source_pitch override survives an unchanged authored pitch.
+        assert!(runtime.set_source_pitch(owner, 1.25).unwrap());
+        assert_eq!(runtime.source_base_pitch(owner), Some(1.25));
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_base_pitch(owner), Some(1.25));
+        assert_eq!(runtime.source_pitch(owner), Some(1.25));
+        scene
+            .component_mut::<AudioSource>(owner)
+            .unwrap()
+            .unwrap()
+            .pitch = 0.5;
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime.source_base_pitch(owner), Some(0.5));
+        assert_eq!(runtime.source_pitch(owner), Some(0.5));
+
+        // Mute is a gain of zero, not a pause/restart: the cursor advances.
+        scene
+            .component_mut::<AudioSource>(owner)
+            .unwrap()
+            .unwrap()
+            .mute = true;
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime.source_muted(owner), Some(true));
+        assert_eq!(runtime.source_gain(owner), Some(0.8));
+        let before_mute = runtime.source_time(owner).unwrap();
+        let mut muted = vec![[1.0; 2]; 480];
+        runtime.render(&mut muted);
+        assert!(muted.iter().all(|frame| *frame == [0.0; 2]));
+        let after_mute = runtime.source_time(owner).unwrap();
+        assert!(after_mute > before_mute);
+        assert!(runtime.set_source_mute(owner, false).unwrap());
+        let mut audible = vec![[0.0; 2]; 32];
+        runtime.render(&mut audible);
+        assert!(
+            audible
+                .iter()
+                .all(|frame| (frame[0] - 0.2).abs() < 1e-5 && frame[0] == frame[1])
+        );
+        assert!(runtime.set_source_mute(owner, true).unwrap());
+        assert!(runtime.ramp_source_gain(owner, 0.4, 0).unwrap());
+        assert_eq!(runtime.source_gain(owner), Some(0.4));
+        let mut muted = vec![[1.0; 2]; 16];
+        runtime.render(&mut muted);
+        assert!(muted.iter().all(|frame| *frame == [0.0; 2]));
+        assert!(runtime.set_source_mute(owner, false).unwrap());
+        let mut audible = vec![[0.0; 2]; 8];
+        runtime.render(&mut audible);
+        assert!((audible[7][0] - 0.1).abs() < 1e-5, "{:?}", audible[7]);
+
+        // Authored pitch composes with Doppler through the pre-existing clamp.
+        let doppler_clip = doppler_clip();
+        let (mut dscene, downer, _) = doppler_scene(Vec3::new(10.0, 0.0, 0.0), Vec3::ZERO, true);
+        *dscene
+            .component_mut::<AudioSource>(downer)
+            .unwrap()
+            .unwrap() = AudioSource {
+            pitch: 2.0,
+            ..doppler_source(true)
+        };
+        let mut druntime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        sync_at_scene(&mut druntime, &dscene, 0.1, &doppler_clip);
+        move_audio_node(&mut dscene, downer, Vec3::new(5.0, 0.0, 0.0));
+        sync_at_scene(&mut druntime, &dscene, 0.1, &doppler_clip);
+        let doppler = druntime.source_doppler_pitch(downer).unwrap();
+        assert_eq!(druntime.source_base_pitch(downer), Some(2.0));
+        assert_eq!(
+            druntime.source_pitch(downer),
+            Some((2.0 * doppler).clamp(0.25, 4.0))
+        );
+    }
+
+    #[test]
+    fn authored_rolloff_modes_apply_legacy_linear_and_logarithmic_curves() {
+        let clip = Clip::new(48_000, vec![[0.25; 2]]).unwrap();
+        let build = |mode: AudioRolloffMode, distance: f32| {
+            let mut scene = SceneGraph::new(2);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(listener, AudioListener::default())
+                .unwrap();
+            let owner = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new(distance, 0.0, 0.0),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 1.0,
+                        looping: true,
+                        spatial: true,
+                        near: 8.0,
+                        far: 20.0,
+                        reverb_send: 1.0,
+                        rolloff_mode: mode,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+            runtime
+                .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                    Ok(clip.clone())
+                })
+                .unwrap();
+            (runtime, owner, scene)
+        };
+        let steady = |runtime: &mut SceneAudioRuntime| {
+            let mut output = vec![[0.0; 2]; 4096];
+            runtime.render(&mut output);
+            output[4095]
+        };
+        let (mut legacy, legacy_owner, _) = build(AudioRolloffMode::Legacy, 16.0);
+        let (mut linear, linear_owner, _) = build(AudioRolloffMode::Linear, 16.0);
+        assert_eq!(
+            legacy.source_rolloff_mode(legacy_owner),
+            Some(AudioRolloffMode::Legacy)
+        );
+        assert_eq!(
+            linear.source_rolloff_mode(linear_owner),
+            Some(AudioRolloffMode::Linear)
+        );
+        let legacy_frame = steady(&mut legacy);
+        let linear_frame = steady(&mut linear);
+        assert_eq!(
+            legacy_frame.map(f32::to_bits),
+            linear_frame.map(f32::to_bits)
+        );
+
+        let (mut logarithmic, log_owner, _) = build(AudioRolloffMode::Logarithmic, 16.0);
+        assert_eq!(
+            logarithmic.source_rolloff_mode(log_owner),
+            Some(AudioRolloffMode::Logarithmic)
+        );
+        let log_frame = steady(&mut logarithmic);
+        assert!(log_frame[0].abs() < 1e-6);
+        assert!((log_frame[1] - 0.125).abs() < 1e-5, "{log_frame:?}");
+        assert!(
+            (linear_frame[1] - 0.25 / 3.0).abs() < 1e-5,
+            "{linear_frame:?}"
+        );
+
+        // Logarithmic keeps falling as near/d beyond far without reaching zero;
+        // Linear is silent beyond far.
+        let (mut log_far, _, _) = build(AudioRolloffMode::Logarithmic, 25.0);
+        let log_far_frame = steady(&mut log_far);
+        assert!((log_far_frame[1] - 0.08).abs() < 1e-5, "{log_far_frame:?}");
+        let (mut linear_far, _, _) = build(AudioRolloffMode::Linear, 25.0);
+        assert_eq!(steady(&mut linear_far), [0.0; 2]);
+
+        // A local range update reapplies the authored rolloff curve.
+        assert!(logarithmic.set_source_range(log_owner, 8.0, 12.0).unwrap());
+        let retuned = steady(&mut logarithmic);
+        assert!((retuned[1] - 0.125).abs() < 1e-5, "{retuned:?}");
+        let (mut linear_ranged, ranged_owner, _) = build(AudioRolloffMode::Linear, 16.0);
+        assert!(
+            linear_ranged
+                .set_source_range(ranged_owner, 8.0, 10.0)
+                .unwrap()
+        );
+        assert_eq!(steady(&mut linear_ranged), [0.0; 2]);
+    }
+
+    #[test]
+    fn authored_bypass_disables_only_the_filter_chain_and_restores_it() {
+        use crate::audio_scene::AudioLowPassFilter;
+        let clip = spatial_sine_clip(3_000.0, 9_600);
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let descriptor = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 1.0,
+            looping: true,
+            spatial: false,
+            near: 1.0,
+            far: 10.0,
+            reverb_send: 1.0,
+            bypass: true,
+            ..Default::default()
+        };
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let low = AudioLowPassFilter {
+            cutoff_hz: 500.0,
+            resonance: 1.0,
+        };
+        scene.insert_component(owner, low).unwrap();
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime.source_bypass(owner), Some(true));
+        assert_eq!(
+            runtime.source_filters(owner),
+            Some(voxy_audio::AudioFilterSettings::default())
+        );
+        let mut bypassed = vec![[0.0; 2]; 400];
+        runtime.render(&mut bypassed);
+        let time = runtime.source_time(owner).unwrap();
+        assert!(time > 0.0);
+        scene
+            .component_mut::<AudioSource>(owner)
+            .unwrap()
+            .unwrap()
+            .bypass = false;
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime.source_bypass(owner), Some(false));
+        assert_eq!(
+            runtime.source_filters(owner),
+            Some(voxy_audio::AudioFilterSettings {
+                low_pass: Some(low.settings()),
+                ..voxy_audio::AudioFilterSettings::default()
+            })
+        );
+        assert_eq!(runtime.source_time(owner), Some(time));
+        let mut filtered = vec![[0.0; 2]; 400];
+        runtime.render(&mut filtered);
+        assert!(runtime.source_time(owner).unwrap() > time);
+        let rms = |frames: &[[f32; 2]]| -> f64 {
+            (frames
+                .iter()
+                .map(|frame| f64::from(frame[0]).powi(2))
+                .sum::<f64>()
+                / frames.len() as f64)
+                .sqrt()
+        };
+        assert!(rms(&filtered) < rms(&bypassed) * 0.25);
+        // Priority is stored, validated metadata (lower number = higher).
+        let mut priority = descriptor;
+        priority.priority = 7;
+        priority.bypass = false;
+        scene.insert_component(owner, priority).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(runtime.source_priority(owner), Some(7));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers listener volume scaling, pause freezing, legacy bit-identity, validation and authored sync"
+    )]
+    fn listener_volume_and_pause_scale_and_freeze_final_output_while_legacy_is_identical() {
+        let clip = spatial_sine_clip(440.0, 9_600);
+        let build = || {
+            let mut scene = SceneGraph::new(2);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(listener, AudioListener::default())
+                .unwrap();
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(
+                    owner,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 1.0,
+                        looping: true,
+                        spatial: false,
+                        near: 1.0,
+                        far: 10.0,
+                        reverb_send: 1.0,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+            runtime
+                .synchronize(&extract_scene_audio(&scene, 1).unwrap(), |_| {
+                    Ok(clip.clone())
+                })
+                .unwrap();
+            (runtime, owner, listener, scene)
+        };
+        let (mut control, control_owner, _, _) = build();
+        let (mut runtime, owner, listener, mut scene) = build();
+        let (mut a, mut b) = (vec![[0.0; 2]; 256], vec![[0.0; 2]; 256]);
+        control.render(&mut a);
+        runtime.render(&mut b);
+        assert_eq!(sample_bits(&a), sample_bits(&b));
+        assert_eq!(runtime.listener_volume(), Some(1.0));
+        assert_eq!(runtime.listener_paused(), Some(false));
+        assert_eq!(runtime.listener_pause(), Some(false));
+
+        assert!(runtime.set_listener_volume(0.5).unwrap());
+        assert_eq!(runtime.listener_volume(), Some(0.5));
+        let (mut a, mut b) = (vec![[0.0; 2]; 320], vec![[0.0; 2]; 320]);
+        control.render(&mut a);
+        runtime.render(&mut b);
+        for (scaled, plain) in b.iter().zip(&a) {
+            assert!((scaled[0] - plain[0] * 0.5).abs() < 1e-6);
+            assert!((scaled[1] - plain[1] * 0.5).abs() < 1e-6);
+        }
+        assert_eq!(
+            runtime.source_time(owner),
+            control.source_time(control_owner)
+        );
+        for invalid in [f32::NAN, f32::INFINITY, -0.001, 1.001] {
+            assert!(runtime.set_listener_volume(invalid).is_err());
+        }
+        assert_eq!(runtime.listener_volume(), Some(0.5));
+        // Volume 1.0 returns to the exact unbounded legacy bits.
+        assert!(runtime.set_listener_volume(1.0).unwrap());
+        let (mut a, mut b) = (vec![[0.0; 2]; 257], vec![[0.0; 2]; 257]);
+        control.render(&mut a);
+        runtime.render(&mut b);
+        assert_eq!(sample_bits(&a), sample_bits(&b));
+
+        // Listener pause emits silence, freezes cursors and resumes bit-exactly.
+        assert!(runtime.set_listener_paused(true).unwrap());
+        assert_eq!(runtime.listener_paused(), Some(true));
+        let paused_time = runtime.source_time(owner).unwrap();
+        let control_time = control.source_time(control_owner).unwrap();
+        assert_eq!(paused_time, control_time);
+        let mut paused = vec![[1.0; 2]; 512];
+        runtime.render(&mut paused);
+        assert!(paused.iter().all(|frame| *frame == [0.0; 2]));
+        assert_eq!(runtime.source_time(owner), Some(paused_time));
+        assert_eq!(
+            runtime.source_time(owner),
+            control.source_time(control_owner)
+        );
+        assert!(runtime.set_listener_pause(false).unwrap());
+        let (mut a, mut b) = (vec![[0.0; 2]; 480], vec![[0.0; 2]; 480]);
+        control.render(&mut a);
+        runtime.render(&mut b);
+        assert_eq!(sample_bits(&a), sample_bits(&b));
+
+        // Authored listener fields arrive through sync; invalid volumes reject
+        // the whole snapshot before changing state.
+        scene
+            .component_mut::<AudioListener>(listener)
+            .unwrap()
+            .unwrap()
+            .volume = 0.25;
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.listener_volume(), Some(0.25));
+        let mut small = vec![[0.0; 2]; 64];
+        runtime.render(&mut small);
+        assert!(
+            small
+                .iter()
+                .flatten()
+                .all(|sample| sample.abs() <= 0.125 + 1e-6)
+        );
+        let (mut bad, _, _, _) = build();
+        let mut bad_snapshot = extract_scene_audio(&scene, 1).unwrap();
+        bad_snapshot.listener.as_mut().unwrap().volume = 1.5;
+        assert!(
+            bad.synchronize(&bad_snapshot, |_| Ok(clip.clone()))
+                .is_err()
+        );
+        assert_eq!(bad.listener_volume(), Some(1.0));
+        let mut no_listener = SceneGraph::new(1);
+        let _owner = no_listener.spawn(None, Transform::default()).unwrap();
+        let mut silent = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        silent
+            .synchronize(&extract_scene_audio(&no_listener, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(silent.listener_volume(), None);
+        assert_eq!(silent.listener_paused(), None);
+        assert!(!silent.set_listener_volume(0.5).unwrap());
+        assert!(!silent.set_listener_paused(true).unwrap());
+        let mut out = vec![[0.0; 2]; 8];
+        silent.render(&mut out);
+        assert!(out.iter().all(|frame| *frame == [0.0; 2]));
     }
 }
 

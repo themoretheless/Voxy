@@ -4,11 +4,16 @@ use super::{SchemaEntry, entry};
 use std::collections::BTreeMap;
 use voxy_gameplay::{
     LocalizationEntry, LocalizationLocale, LocalizationTable, UiAccessibility, UiControl,
-    UiDropdown, UiDropdownOption, UiImage, UiInputHints, UiLayoutChild, UiLayoutGroup,
-    UiLocalizedText, UiRole, UiScroll, UiTabPage, UiTextAlignment, UiTextInput, UiTextScale,
-    UiTooltip, VideoPlayerElement,
+    UiDropdown, UiDropdownOption, UiImage, UiImageFillMethod, UiImageMode, UiInputHints,
+    UiLayoutChild, UiLayoutGroup, UiLocalizedDropdownOptions, UiLocalizedInputHints,
+    UiLocalizedText, UiLocalizedTooltip, UiRole, UiScroll, UiTabPage, UiTextAlignment, UiTextInput,
+    UiTextScale, UiTooltip, VideoPlayerElement,
 };
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one built-in catalog function lists UI, localization and video schemas"
+)]
 pub(super) fn entries() -> Vec<SchemaEntry> {
     let mut out = vec![
         entry(
@@ -53,6 +58,47 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
             },
         ),
         entry(
+            "game.ui-localized-tooltip.v1",
+            "ui",
+            "Localized UiTooltip text for the same-owner game.ui-element.v1 + game.ui-tooltip.v1; a missing key keeps the authored tooltip.",
+            &UiLocalizedTooltip {
+                key: "tooltip.play".into(),
+                arguments: BTreeMap::from([("name".into(), "Ada".into())]),
+            },
+        ),
+        entry(
+            "game.ui-localized-dropdown-options.v1",
+            "ui",
+            "Localized labels for a same-owner game.ui-dropdown.v1, one per authored option (length must match); missing keys keep authored labels.",
+            &UiLocalizedDropdownOptions {
+                options: vec![
+                    UiLocalizedText {
+                        key: "option.graphics".into(),
+                        arguments: BTreeMap::new(),
+                    },
+                    UiLocalizedText {
+                        key: "option.audio".into(),
+                        arguments: BTreeMap::from([("count".into(), "2".into())]),
+                    },
+                ],
+            },
+        ),
+        entry(
+            "game.ui-localized-input-hints.v1",
+            "ui",
+            "Localized replacements for both same-owner game.ui-input-hints.v1 variants; missing keys keep authored hints.",
+            &UiLocalizedInputHints {
+                gestures: UiLocalizedText {
+                    key: "hints.gestures".into(),
+                    arguments: BTreeMap::new(),
+                },
+                touch_buttons: UiLocalizedText {
+                    key: "hints.buttons".into(),
+                    arguments: BTreeMap::from([("action".into(), "jump".into())]),
+                },
+            },
+        ),
+        entry(
             "game.video-player.v1",
             "ui",
             "Image-sequence video player on a game.ui-element.v1 + game.ui-image.v1 owner: ordered frame texture keys, fps 0.1..120, loop/autoplay/start_frame; no codec or audio decoding.",
@@ -62,6 +108,7 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
                 looping: true,
                 autoplay: false,
                 start_frame: 0,
+                playback_speed: 1.0,
                 name: Some("Intro".into()),
             },
         ),
@@ -87,13 +134,23 @@ fn widget_entries() -> Vec<SchemaEntry> {
         entry(
             "game.ui-image.v1",
             "ui",
-            "Raster image with UV rectangle, 9-slice borders in logical target pixels, and tint attached to game.ui-element.v1; texture is a logical project asset key or direct path.",
+            "Raster image with UV rectangle, tint and Simple/Sliced/Tiled/Filled geometry attached to game.ui-element.v1; borders are logical target pixels, fill/tile options and optional source_size control aspect, tiling and 9-slice scale.",
             &UiImage {
                 texture: "ui/frame".into(),
                 uv_min: [0.0; 2],
                 uv_max: [1.0; 2],
                 borders: [8.0; 4],
                 tint: [1.0; 4],
+                mode: UiImageMode::Filled,
+                preserve_aspect: true,
+                pixels_per_unit_multiplier: 2.0,
+                fill_center: false,
+                fill_method: UiImageFillMethod::Radial360,
+                fill_origin: 2,
+                fill_amount: 0.75,
+                fill_clockwise: false,
+                tile_size: Some([32.0, 32.0]),
+                source_size: Some([64.0, 64.0]),
             },
         ),
         entry(

@@ -151,6 +151,15 @@ pub struct ChorusFilterCheckpoint {
     pub dry_mix: u32,
     /// Stereo LFO spread in degrees encoded with `f32::to_bits`.
     pub spread_degrees: u32,
+    /// Feedback amount encoded with `f32::to_bits`; legacy wires without it
+    /// restore `0.0` (the exact legacy no-feedback path).
+    pub feedback: u32,
+    /// Second chorus voice wet gain encoded with `f32::to_bits`; legacy wires
+    /// without it restore `0.0`.
+    pub wet_mix_2: u32,
+    /// Third chorus voice wet gain encoded with `f32::to_bits`; legacy wires
+    /// without it restore `0.0`.
+    pub wet_mix_3: u32,
     /// LFO phase in turns (`[0, 1)`) encoded with `f64::to_bits`.
     pub phase: u64,
     /// Newest written frame index inside the derived delay-line length.
@@ -2151,6 +2160,7 @@ mod tests {
                 wet_mix: 0.5,
                 dry_mix: 0.7,
                 spread_degrees: 90.0,
+                ..ChorusFilterSettings::default()
             }),
             echo: Some(EchoFilterSettings {
                 delay_ms: 20.0,
@@ -2241,6 +2251,7 @@ mod tests {
                 wet_mix: 0.6,
                 dry_mix: 0.8,
                 spread_degrees: 45.0,
+                ..ChorusFilterSettings::default()
             }),
             echo: Some(EchoFilterSettings {
                 delay_ms: 10.0,
@@ -2373,5 +2384,137 @@ mod tests {
             echo.state = crate::reverb::base64_encode(&bytes);
             assert!(prepare(&bad).is_err(), "short echo state accepted");
         }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers extended chorus checkpoint roundtrip, legacy defaults, continuation and tamper rejection"
+    )]
+    fn extended_chorus_checkpoint_roundtrips_continues_and_validates() {
+        let rate = 48_000;
+        let clip = Clip::new(
+            rate,
+            (0..4_800)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 310.0 / rate as f32).sin() * 0.35
+                        + if i == 0 { 0.3 } else { 0.0 };
+                    [x, -x * 0.6]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let settings = AudioFilterSettings {
+            chorus: Some(ChorusFilterSettings {
+                delay_ms: 12.0,
+                rate_hz: 2.3,
+                depth: 0.5,
+                wet_mix: 0.4,
+                dry_mix: 0.8,
+                spread_degrees: 70.0,
+                feedback: 0.45,
+                wet_mix_2: 0.3,
+                wet_mix_3: 0.2,
+            }),
+            ..AudioFilterSettings::default()
+        };
+        let mut original = Mixer::new(rate, 1, 1).unwrap();
+        let id = original.play(clip.clone(), 0, 0.8, true).unwrap();
+        original.set_voice_filters(id, settings).unwrap();
+        original.render(&mut vec![[0.0; 2]; 777]);
+        let saved = original.checkpoint(|_| Some("pcm".into())).unwrap();
+        let saved_chorus = saved.voices[0]
+            .as_ref()
+            .unwrap()
+            .filters
+            .as_ref()
+            .unwrap()
+            .chorus
+            .as_ref()
+            .unwrap();
+        assert_eq!(f32::from_bits(saved_chorus.feedback), 0.45);
+        assert_eq!(f32::from_bits(saved_chorus.wet_mix_2), 0.3);
+        assert_eq!(f32::from_bits(saved_chorus.wet_mix_3), 0.2);
+        let serial = original.voice_checkpoint_key(id).unwrap();
+        let mut restored = saved.clone().prepare(|_| Some(clip.clone()), 4, 2).unwrap();
+        let restored_id = restored.restored_voice(serial).unwrap();
+        assert_eq!(restored.voice_filters(restored_id), Some(settings));
+        for block in 0..80 {
+            let mut a = vec![[0.0; 2]; [257, 31, 7, 1][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            let bits = |frames: &[[f32; 2]]| -> Vec<u32> {
+                frames.iter().flatten().map(|v| v.to_bits()).collect()
+            };
+            assert_eq!(bits(&a), bits(&b), "extended chorus block {block}");
+        }
+        assert_eq!(
+            original.checkpoint(|_| Some("pcm".into())).unwrap(),
+            restored.checkpoint(|_| Some("pcm".into())).unwrap()
+        );
+
+        // Zero extension fields restore the exact legacy chorus path.
+        let legacy = AudioFilterSettings {
+            chorus: Some(ChorusFilterSettings {
+                feedback: 0.0,
+                wet_mix_2: 0.0,
+                wet_mix_3: 0.0,
+                ..settings.chorus.unwrap()
+            }),
+            ..AudioFilterSettings::default()
+        };
+        let mut legacy_mixer = Mixer::new(rate, 1, 1).unwrap();
+        let legacy_id = legacy_mixer.play(clip.clone(), 0, 0.8, true).unwrap();
+        legacy_mixer.set_voice_filters(legacy_id, legacy).unwrap();
+        legacy_mixer.render(&mut vec![[0.0; 2]; 777]);
+        let legacy_saved = legacy_mixer.checkpoint(|_| Some("pcm".into())).unwrap();
+        let legacy_chorus = legacy_saved.voices[0]
+            .as_ref()
+            .unwrap()
+            .filters
+            .as_ref()
+            .unwrap()
+            .chorus
+            .as_ref()
+            .unwrap();
+        assert_eq!(legacy_chorus.feedback, 0.0_f32.to_bits());
+        assert_eq!(legacy_chorus.wet_mix_2, 0.0_f32.to_bits());
+        assert_eq!(legacy_chorus.wet_mix_3, 0.0_f32.to_bits());
+        let legacy_restored = legacy_saved.prepare(|_| Some(clip.clone()), 4, 2).unwrap();
+        assert_eq!(
+            legacy_restored.voice_filters(
+                legacy_restored
+                    .restored_voice(legacy_mixer.voice_checkpoint_key(legacy_id).unwrap())
+                    .unwrap()
+            ),
+            Some(legacy)
+        );
+
+        let tamper = |mutate: &dyn Fn(&mut ChorusFilterCheckpoint)| {
+            let mut bad = saved.clone();
+            mutate(
+                bad.voices[0]
+                    .as_mut()
+                    .unwrap()
+                    .filters
+                    .as_mut()
+                    .unwrap()
+                    .chorus
+                    .as_mut()
+                    .unwrap(),
+            );
+            assert!(
+                bad.prepare(|_| Some(clip.clone()), 4, 2).is_err(),
+                "tampered chorus extension accepted"
+            );
+        };
+        tamper(&|chorus| chorus.feedback = 0.96_f32.to_bits());
+        tamper(&|chorus| chorus.feedback = (-0.1_f32).to_bits());
+        tamper(&|chorus| chorus.feedback = f32::NAN.to_bits());
+        tamper(&|chorus| chorus.wet_mix_2 = 1.01_f32.to_bits());
+        tamper(&|chorus| chorus.wet_mix_2 = f32::NAN.to_bits());
+        tamper(&|chorus| chorus.wet_mix_3 = (-0.1_f32).to_bits());
+        tamper(&|chorus| chorus.wet_mix_3 = f32::INFINITY.to_bits());
     }
 }

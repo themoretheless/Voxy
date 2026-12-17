@@ -499,6 +499,7 @@ mod tests {
                         near: 0.,
                         far: 5.,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -606,6 +607,7 @@ mod tests {
                     near: 1.0,
                     far: 100.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -686,6 +688,7 @@ mod tests {
                     near: 0.1,
                     far: 5.,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();

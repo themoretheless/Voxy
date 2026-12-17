@@ -65,17 +65,19 @@ pub use audio_runtime::{SceneAudioCheckpoint, SceneAudioCheckpointLimits, SceneA
 pub use audio_scene::{
     AUDIO_CONE_DEFAULT_INNER_DEGREES, AUDIO_CONE_DEFAULT_OUTER_DEGREES,
     AUDIO_CONE_DEFAULT_OUTER_GAIN, AUDIO_REVERB_MAX_ABSORPTION, AUDIO_REVERB_MAX_FALLOFF_M,
-    AUDIO_REVERB_MAX_ROOM_M, AUDIO_REVERB_MIN_ABSORPTION, AUDIO_REVERB_MIN_ROOM_M, AudioBus,
-    AudioChorusFilter, AudioCone, AudioDistortionFilter, AudioEchoFilter, AudioHighPassFilter,
-    AudioListener, AudioListenerSnapshot, AudioLowPassFilter, AudioRange, AudioReverb, AudioSource,
-    AudioSourceSnapshot, EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats,
-    ExternalVoxelOcclusionCache, PinnaCue, SceneAudioSnapshot, VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL,
-    VOXEL_OCCLUSION_MAX_STEPS, VOXEL_SNAPSHOT_CACHE_ENTRIES, VoxelSnapshotCacheStats,
-    atmospheric_speed_of_sound_m_s, compute_doppler_pitch_shift, extract_scene_audio,
-    extract_scene_audio_with_voxel_world, extract_scene_audio_with_voxel_world_cached,
-    head_shadow_strength_for_azimuth, inverse_distance_windowed_attenuation,
-    source_azimuth_radians, source_head_shadow_strength, source_itd_seconds, source_pinna_cue,
-    source_pinna_cutoff_hz, voxel_snapshot_cache_stats, voxel_world_occlusion_gain,
+    AUDIO_REVERB_MAX_ROOM_M, AUDIO_REVERB_MIN_ABSORPTION, AUDIO_REVERB_MIN_ROOM_M,
+    AUDIO_SOURCE_PITCH_MAX, AUDIO_SOURCE_PITCH_MIN, AUDIO_SOURCE_PRIORITY_DEFAULT,
+    AUDIO_SOURCE_PRIORITY_MAX, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter,
+    AudioEchoFilter, AudioHighPassFilter, AudioListener, AudioListenerSnapshot, AudioLowPassFilter,
+    AudioRange, AudioReverb, AudioRolloffMode, AudioSource, AudioSourceSnapshot,
+    EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats, ExternalVoxelOcclusionCache, PinnaCue,
+    SceneAudioSnapshot, VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL, VOXEL_OCCLUSION_MAX_STEPS,
+    VOXEL_SNAPSHOT_CACHE_ENTRIES, VoxelSnapshotCacheStats, atmospheric_speed_of_sound_m_s,
+    compute_doppler_pitch_shift, extract_scene_audio, extract_scene_audio_with_voxel_world,
+    extract_scene_audio_with_voxel_world_cached, head_shadow_strength_for_azimuth,
+    inverse_distance_windowed_attenuation, source_azimuth_radians, source_head_shadow_strength,
+    source_itd_seconds, source_pinna_cue, source_pinna_cutoff_hz, voxel_snapshot_cache_stats,
+    voxel_world_occlusion_gain,
 };
 pub use behaviors::{
     AngularMotion, AngularMotionBatch, AngularMotionCheckpoint, GameplayFixedError,
@@ -156,8 +158,8 @@ pub use navigation::{
     validate_navigation_metadata,
 };
 pub use particles_3d::{
-    Particle3D, ParticleEmitter3D, ParticleFieldShape3D, ParticleModule3D, ParticleShape3D,
-    ParticleSubEmitter3D, ParticleSystem, ParticleTrail3D, ParticleTrailStrip3D,
+    Particle3D, ParticleBurst3D, ParticleEmitter3D, ParticleFieldShape3D, ParticleModule3D,
+    ParticleShape3D, ParticleSubEmitter3D, ParticleSystem, ParticleTrail3D, ParticleTrailStrip3D,
     ParticleTrailVertex3D,
 };
 pub use physics_2d::{
@@ -199,10 +201,15 @@ mod triggers;
 pub use localization::{
     LOCALIZATION_LOCALE_SCHEMA, LOCALIZATION_TABLE_SCHEMA, LocalizationEntry, LocalizationLocale,
     LocalizationTable, MAX_LOCALIZATION_ARGUMENT_KEY_BYTES, MAX_LOCALIZATION_ARGUMENT_VALUE_BYTES,
-    MAX_LOCALIZATION_ARGUMENTS, MAX_LOCALIZATION_ENTRIES, MAX_LOCALIZATION_KEY_BYTES,
+    MAX_LOCALIZATION_ARGUMENTS, MAX_LOCALIZATION_DROPDOWN_OPTIONS, MAX_LOCALIZATION_ENTRIES,
+    MAX_LOCALIZATION_FORMAT_DEPTH, MAX_LOCALIZATION_FORMATTED_BYTES, MAX_LOCALIZATION_KEY_BYTES,
     MAX_LOCALIZATION_LOCALE_BYTES, MAX_LOCALIZATION_LOCALES, MAX_LOCALIZATION_TABLE_TEXT_BYTES,
-    MAX_LOCALIZATION_TEXT_BYTES, MAX_LOCALIZATION_TRANSLATIONS, UI_LOCALIZED_TEXT_SCHEMA,
-    UiLocalizedText, format_localized_text, validate_localization_metadata,
+    MAX_LOCALIZATION_TEXT_BYTES, MAX_LOCALIZATION_TRANSLATIONS, PluralCategory,
+    UI_LOCALIZED_DROPDOWN_OPTIONS_SCHEMA, UI_LOCALIZED_INPUT_HINTS_SCHEMA,
+    UI_LOCALIZED_TEXT_SCHEMA, UI_LOCALIZED_TOOLTIP_SCHEMA, UiLocalizedDropdownOptions,
+    UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip, cardinal_plural_category,
+    format_localized_text, format_localized_text_for_locale, switch_scene_locale,
+    validate_localization_metadata,
 };
 pub use triggers::{
     BoxTrigger, MAX_PAIRS as MAX_TRIGGER_PAIRS, TriggerEvent, TriggerPhase, TriggerTracker,
@@ -217,9 +224,9 @@ pub use ui_layout::{
 };
 pub use ui_runtime::video::{
     MAX_VIDEO_FPS, MAX_VIDEO_FRAME_KEY_BYTES, MAX_VIDEO_FRAMES, MAX_VIDEO_NAME_BYTES,
-    MAX_VIDEO_PLAYERS, MIN_VIDEO_FPS, SceneVideoRuntime, SceneVideoRuntimeCheckpoint,
-    VIDEO_CHECKPOINT_VERSION, VIDEO_PLAYER_SCHEMA, VideoPlaybackStatus, VideoPlayerElement,
-    VideoPlayerState, validate_video_player_descriptors,
+    MAX_VIDEO_PLAYBACK_SPEED, MAX_VIDEO_PLAYERS, MIN_VIDEO_FPS, MIN_VIDEO_PLAYBACK_SPEED,
+    SceneVideoRuntime, SceneVideoRuntimeCheckpoint, VIDEO_CHECKPOINT_VERSION, VIDEO_PLAYER_SCHEMA,
+    VideoPlaybackStatus, VideoPlayerElement, VideoPlayerState, validate_video_player_descriptors,
 };
 pub use ui_runtime::{
     FocusDirection, SceneUiCheckpoint, SceneUiRuntime, SceneUiSnapshotCheckpoint, TextCaretLayout,
@@ -227,11 +234,14 @@ pub use ui_runtime::{
 };
 pub use ui_runtime::{TextCursorMove, UiTextEvent};
 pub use ui_scene::{
-    MAX_UI_IMAGE_BORDER, MAX_UI_IMAGE_TEXTURE_KEY_BYTES, SceneUiSnapshot, UI_IMAGE_SCHEMA,
-    UiAccessibility, UiAccessibilityNode, UiControl, UiControlKind, UiDropdown, UiDropdownOption,
-    UiElement, UiElementSnapshot, UiImage, UiImagePatch, UiRole, UiScroll, UiTabPage, UiText,
-    UiTextAlign, UiTextAlignment, UiTextInput, UiTextScale, UiTextVAlign, UiTooltip, UiTooltipView,
-    append_focus_ring, control_overlay_rects, extract_scene_ui, ui_image_patches,
+    MAX_UI_IMAGE_BORDER, MAX_UI_IMAGE_PATCHES, MAX_UI_IMAGE_SOURCE_DIMENSION,
+    MAX_UI_IMAGE_TEXTURE_KEY_BYTES, MAX_UI_IMAGE_TILE, MIN_UI_IMAGE_TILE, SceneUiLocalizedExtras,
+    SceneUiSnapshot, UI_IMAGE_SCHEMA, UiAccessibility, UiAccessibilityNode, UiControl,
+    UiControlKind, UiDropdown, UiDropdownOption, UiElement, UiElementSnapshot, UiImage,
+    UiImageFillMethod, UiImageMode, UiImagePatch, UiRole, UiScroll, UiTabPage, UiText, UiTextAlign,
+    UiTextAlignment, UiTextInput, UiTextScale, UiTextVAlign, UiTooltip, UiTooltipView,
+    append_focus_ring, control_overlay_rects, extract_scene_ui, extract_scene_ui_with_localization,
+    ui_image_patches,
 };
 pub use ui_scrollbar::{scrollbar_input_rects, scrollbar_rects};
 pub use ui_text::{
@@ -499,6 +509,9 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<LocalizationTable>("game.localization-table.v1")?;
     registry.register::<LocalizationLocale>("game.localization-locale.v1")?;
     registry.register::<UiLocalizedText>("game.ui-localized-text.v1")?;
+    registry.register::<UiLocalizedTooltip>("game.ui-localized-tooltip.v1")?;
+    registry.register::<UiLocalizedDropdownOptions>("game.ui-localized-dropdown-options.v1")?;
+    registry.register::<UiLocalizedInputHints>("game.ui-localized-input-hints.v1")?;
     Ok(())
 }
 

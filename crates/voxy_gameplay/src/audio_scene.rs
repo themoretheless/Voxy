@@ -30,6 +30,12 @@
 //! [`AudioSourceSnapshot::filters`]. Missing components keep the exact default
 //! bypass; the fixed processing order is distortion → low-pass → high-pass →
 //! chorus → echo, before the spatial propagation chain.
+//! Authored [`AudioSource`] parity fields (`pitch` 0.01..=3, `mute`,
+//! `rolloff_mode` Legacy/Linear/Logarithmic, `priority` 0..=256, effect-filter
+//! `bypass`) and [`AudioListener`] `volume` (0..=1) / `pause` travel in the
+//! descriptor and snapshot with serde defaults preserving legacy scenes
+//! (`pitch 1`, `mute false`, `Legacy` rolloff, `priority 128`, `bypass false`,
+//! listener `volume 1`, `pause false`).
 use crate::support::{MAX_COLLIDERS, MAX_QUERIES};
 use crate::{
     AngularMotion, BoxCollider, CharacterBody, GameplayError, KinematicBody, LiquidBody,
@@ -276,6 +282,67 @@ pub const AUDIO_CONE_DEFAULT_INNER_DEGREES: f32 = 90.0;
 pub const AUDIO_CONE_DEFAULT_OUTER_DEGREES: f32 = 180.0;
 /// Default gain beyond the outer cone.
 pub const AUDIO_CONE_DEFAULT_OUTER_GAIN: f32 = 0.5;
+/// Minimum authored [`AudioSource::pitch`] (Unity-like playback speed range).
+pub const AUDIO_SOURCE_PITCH_MIN: f32 = 0.01;
+/// Maximum authored [`AudioSource::pitch`].
+pub const AUDIO_SOURCE_PITCH_MAX: f32 = 3.0;
+/// Default authored [`AudioSource::priority`] (`0` = highest priority, `256` =
+/// lowest; Unity's default is `128`).
+pub const AUDIO_SOURCE_PRIORITY_DEFAULT: u16 = 128;
+/// Lowest-priority authored [`AudioSource::priority`] value (inclusive).
+pub const AUDIO_SOURCE_PRIORITY_MAX: u16 = 256;
+
+/// Authored distance-attenuation curve for a spatial [`AudioSource`].
+///
+/// `Legacy` (the serde default, also accepted as `"windowed"`) and `Linear`
+/// both use Unity's linear windowed formula
+/// `clamp01((far - distance) / (far - near))`: unity inside `near`, zero beyond
+/// `far`. Keeping `Legacy` as the default preserves the exact historical
+/// scene output. `Logarithmic` uses Unity's `near / distance` curve: unity at
+/// or inside `near` and falling as `near / distance` beyond it without a `far`
+/// cutoff (a zero `near` is silent beyond a coincident listener). The source
+/// `far` bound remains authored and validated for all modes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioRolloffMode {
+    /// Exact historical linear-windowed attenuation (`clamp01((far-d)/(far-near))`).
+    #[default]
+    #[serde(alias = "windowed")]
+    Legacy,
+    /// Unity Linear Rolloff: `clamp01((far - d) / (far - near))`.
+    Linear,
+    /// Unity Logarithmic Rolloff: `near / d` (`1` at or inside `near`).
+    Logarithmic,
+}
+impl AudioRolloffMode {
+    /// Distance attenuation factor in `[0, 1]` for a valid source range and a
+    /// finite nonnegative `distance_m`. Invalid arguments defensively return
+    /// `0` rather than a nonfinite gain.
+    #[must_use]
+    pub fn attenuation(self, distance_m: f64, near: f32, far: f32) -> f64 {
+        if !distance_m.is_finite()
+            || distance_m < 0.0
+            || !near.is_finite()
+            || !far.is_finite()
+            || near < 0.0
+            || far <= near
+        {
+            return 0.0;
+        }
+        match self {
+            Self::Legacy | Self::Linear => {
+                ((f64::from(far) - distance_m) / f64::from(far - near)).clamp(0.0, 1.0)
+            }
+            Self::Logarithmic => {
+                if distance_m <= f64::from(near) {
+                    1.0
+                } else {
+                    (f64::from(near) / distance_m).clamp(0.0, 1.0)
+                }
+            }
+        }
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -293,9 +360,38 @@ pub struct AudioSource {
     /// full legacy send, `0.0` keeps the source dry-only.
     #[serde(default = "default_reverb_send")]
     pub reverb_send: f32,
+    /// Authored playback speed in `AUDIO_SOURCE_PITCH_MIN..=AUDIO_SOURCE_PITCH_MAX`
+    /// (default `1.0`). Composes with Doppler and is the initial runtime base
+    /// pitch; the mixer's existing effective-speed clamp still applies.
+    #[serde(default = "default_source_pitch")]
+    pub pitch: f32,
+    /// Mute the source by driving its voice gain to zero while the voice keeps
+    /// advancing (default `false`; `gain` remains authored and restored).
+    #[serde(default)]
+    pub mute: bool,
+    /// Distance attenuation curve (default `Legacy`, the historical linear
+    /// windowed behaviour).
+    #[serde(default)]
+    pub rolloff_mode: AudioRolloffMode,
+    /// Unity-style source priority, `0..=256` (default `128`, lower is more
+    /// important). Stored/validated metadata for the current fixed-capacity
+    /// runtime, which does not do priority-based voice stealing.
+    #[serde(default = "default_source_priority")]
+    pub priority: u16,
+    /// Bypass this source's authored filter chain (default `false`). Spatial
+    /// propagation and routing are unaffected; this matches Unity's
+    /// "Bypass Effects" semantics.
+    #[serde(default)]
+    pub bypass: bool,
 }
 fn default_reverb_send() -> f32 {
     1.0
+}
+fn default_source_pitch() -> f32 {
+    1.0
+}
+fn default_source_priority() -> u16 {
+    AUDIO_SOURCE_PRIORITY_DEFAULT
 }
 impl Default for AudioSource {
     /// Authoring baseline: linear gain 1, spatial with a 1..=20 m range, and the
@@ -312,6 +408,11 @@ impl Default for AudioSource {
             near: 1.0,
             far: 20.0,
             reverb_send: 1.0,
+            pitch: 1.0,
+            mute: false,
+            rolloff_mode: AudioRolloffMode::Legacy,
+            priority: AUDIO_SOURCE_PRIORITY_DEFAULT,
+            bypass: false,
         }
     }
 }
@@ -331,6 +432,9 @@ impl AudioSource {
             && self.far > self.near
             && self.reverb_send.is_finite()
             && (0.0..=1.0).contains(&self.reverb_send)
+            && self.pitch.is_finite()
+            && (AUDIO_SOURCE_PITCH_MIN..=AUDIO_SOURCE_PITCH_MAX).contains(&self.pitch)
+            && self.priority <= AUDIO_SOURCE_PRIORITY_MAX
     }
 }
 /// Scene-owned reverb zone.
@@ -559,12 +663,20 @@ pub struct AudioListenerSnapshot {
     pub temperature_c: f32,
     pub humidity_percent: f32,
     pub pressure_kpa: f32,
+    /// Authored master listener volume in `[0, 1]` (default/legacy `1.0`).
+    pub volume: f32,
+    /// Authored listener pause (default/legacy `false`): the runtime freezes
+    /// playback without losing cursors or filter/timeline state.
+    pub pause: bool,
 }
 impl AudioListenerSnapshot {
-    /// Whether the carried atmosphere is finite and within authored bounds.
+    /// Whether the carried atmosphere and listener volume are finite and
+    /// within authored bounds.
     #[must_use]
     pub fn valid(&self) -> bool {
         atmosphere_valid(self.temperature_c, self.humidity_percent, self.pressure_kpa)
+            && self.volume.is_finite()
+            && (0.0..=1.0).contains(&self.volume)
     }
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -941,6 +1053,8 @@ fn extract_scene_audio_impl(
                     temperature_c: descriptor.temperature_c,
                     humidity_percent: descriptor.humidity_percent,
                     pressure_kpa: descriptor.pressure_kpa,
+                    volume: descriptor.volume,
+                    pause: descriptor.pause,
                 })
             },
         )
@@ -1468,6 +1582,7 @@ mod tests {
             near: 1.0,
             far: 10.0,
             reverb_send: 1.0,
+            ..Default::default()
         }
     }
     fn occlusion_for(
@@ -1607,6 +1722,7 @@ mod tests {
                     near: 1.,
                     far: 5.,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -1648,6 +1764,7 @@ mod tests {
             near: 1.0,
             far: 10.0,
             reverb_send: 0.4,
+            ..Default::default()
         };
         scene.insert_component(source, descriptor.clone()).unwrap();
         scene
@@ -1673,6 +1790,7 @@ mod tests {
             temperature_c: 35.0,
             humidity_percent: 20.0,
             pressure_kpa: 80.0,
+            ..Default::default()
         };
         scene.insert_component(listener, custom).unwrap();
         let listener_snapshot = extract_scene_audio(&scene, 2).unwrap().listener.unwrap();
@@ -1758,6 +1876,7 @@ mod tests {
                 temperature_c: -50.0,
                 humidity_percent: 0.0,
                 pressure_kpa: 50.0,
+                ..Default::default()
             }
             .valid()
         );
@@ -1766,6 +1885,7 @@ mod tests {
                 temperature_c: 60.0,
                 humidity_percent: 100.0,
                 pressure_kpa: 110.0,
+                ..Default::default()
             }
             .valid()
         );
@@ -1963,6 +2083,7 @@ mod tests {
             near: 1.,
             far: 5.,
             reverb_send: 1.0,
+            ..Default::default()
         };
         let document = SceneDocument {
             version: 1,
@@ -4112,6 +4233,7 @@ mod tests {
             wet_mix: 0.4,
             dry_mix: 0.9,
             spread_degrees: 60.0,
+            ..Default::default()
         };
         scene.insert_component(source, low_pass).unwrap();
         scene.insert_component(source, high_pass).unwrap();
@@ -4185,7 +4307,7 @@ mod tests {
             .unwrap();
         for bad in [
             AudioEchoFilter {
-                delay_ms: 1_001.0,
+                delay_ms: 5_001.0,
                 ..AudioEchoFilter::default()
             },
             AudioEchoFilter {
@@ -4280,5 +4402,261 @@ mod tests {
             .unwrap();
         assert_eq!(source.filters.echo, Some(echo.settings()));
         assert!(source.filters.low_pass.is_none());
+    }
+
+    #[test]
+    fn audio_source_parity_fields_defaults_validate_and_rolloff_formulas_match() {
+        let legacy: AudioSource = serde_json::from_str(
+            r#"{"asset":"a","bus":0,"gain":1.0,"looping":false,"spatial":true,"near":1.0,"far":10.0}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.pitch, 1.0);
+        assert!(!legacy.mute);
+        assert_eq!(legacy.rolloff_mode, AudioRolloffMode::Legacy);
+        assert_eq!(legacy.priority, 128);
+        assert!(!legacy.bypass);
+        assert!(legacy.valid());
+        assert_eq!(
+            serde_json::from_str::<AudioRolloffMode>(r#""windowed""#).unwrap(),
+            AudioRolloffMode::Legacy
+        );
+        for (name, mode) in [
+            ("legacy", AudioRolloffMode::Legacy),
+            ("linear", AudioRolloffMode::Linear),
+            ("logarithmic", AudioRolloffMode::Logarithmic),
+        ] {
+            let json = format!(r#""{name}""#);
+            assert_eq!(
+                serde_json::from_str::<AudioRolloffMode>(&json).unwrap(),
+                mode
+            );
+        }
+        assert!(serde_json::from_str::<AudioRolloffMode>(r#""custom""#).is_err());
+        assert_eq!(AudioRolloffMode::default(), AudioRolloffMode::Legacy);
+        assert_eq!(AudioSource::default().pitch, 1.0);
+        assert_eq!(AudioSource::default().priority, 128);
+        assert_eq!(
+            AudioSource::default().rolloff_mode,
+            AudioRolloffMode::Legacy
+        );
+
+        let mut source = legacy.clone();
+        for pitch in [0.01, 0.25, 1.0, 3.0] {
+            source.pitch = pitch;
+            assert!(source.valid(), "pitch {pitch}");
+        }
+        for pitch in [0.0, 0.009, 3.001, f32::NAN, f32::INFINITY] {
+            source.pitch = pitch;
+            assert!(!source.valid(), "pitch {pitch}");
+        }
+        source.pitch = 1.0;
+        for priority in [0, 128, 256] {
+            source.priority = priority;
+            assert!(source.valid(), "priority {priority}");
+        }
+        source.priority = 257;
+        assert!(!source.valid());
+        // Serde rejects unknown fields and wrong types for the new fields.
+        assert!(
+            serde_json::from_str::<AudioSource>(r#"{"asset":"a","rolloff_mode":"bogus"}"#).is_err()
+        );
+        assert!(serde_json::from_str::<AudioSource>(r#"{"asset":"a","pitch":"fast"}"#).is_err());
+
+        let (near, far) = (8.0_f32, 20.0_f32);
+        for (distance, linear) in [
+            (4.0, 1.0),
+            (8.0, 1.0),
+            (16.0, 4.0 / 12.0),
+            (20.0, 0.0),
+            (25.0, 0.0),
+        ] {
+            assert!(
+                (AudioRolloffMode::Linear.attenuation(distance, near, far) - linear).abs() < 1e-12
+            );
+            assert_eq!(
+                AudioRolloffMode::Legacy
+                    .attenuation(distance, near, far)
+                    .to_bits(),
+                AudioRolloffMode::Linear
+                    .attenuation(distance, near, far)
+                    .to_bits()
+            );
+        }
+        for (distance, logarithmic) in [
+            (0.0, 1.0),
+            (4.0, 1.0),
+            (16.0, 0.5),
+            (25.0, 0.32),
+            (80.0, 0.1),
+        ] {
+            assert!(
+                (AudioRolloffMode::Logarithmic.attenuation(distance, near, far) - logarithmic)
+                    .abs()
+                    < 1e-12
+            );
+        }
+        assert_eq!(
+            AudioRolloffMode::Logarithmic.attenuation(1.0, 0.0, 20.0),
+            0.0
+        );
+        assert_eq!(
+            AudioRolloffMode::Logarithmic.attenuation(0.0, 0.0, 20.0),
+            1.0
+        );
+        assert_eq!(
+            AudioRolloffMode::Linear.attenuation(f64::NAN, near, far),
+            0.0
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers listener volume/pause extraction and chorus extension defaults, bounds and conversion"
+    )]
+    fn audio_listener_volume_pause_and_chorus_extensions_extract_and_validate() {
+        let legacy_listener: AudioListener = serde_json::from_str("{}").unwrap();
+        assert_eq!(legacy_listener.volume, 1.0);
+        assert!(!legacy_listener.pause);
+        assert!(legacy_listener.valid());
+        for volume in [0.0, 0.25, 1.0] {
+            let listener = AudioListener {
+                volume,
+                pause: true,
+                ..AudioListener::default()
+            };
+            assert!(listener.valid());
+        }
+        for volume in [-0.1, 1.1, f32::NAN, f32::INFINITY] {
+            let listener = AudioListener {
+                volume,
+                ..AudioListener::default()
+            };
+            assert!(!listener.valid(), "volume {volume}");
+        }
+
+        let mut scene = SceneGraph::new(3);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        let source = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                listener,
+                AudioListener {
+                    volume: 0.4,
+                    pause: true,
+                    ..AudioListener::default()
+                },
+            )
+            .unwrap();
+        let mut descriptor = audio_source(false);
+        descriptor.pitch = 2.0;
+        descriptor.mute = true;
+        descriptor.rolloff_mode = AudioRolloffMode::Logarithmic;
+        descriptor.priority = 12;
+        descriptor.bypass = true;
+        scene.insert_component(source, descriptor).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        let listener_snapshot = snapshot.listener.unwrap();
+        assert_eq!(listener_snapshot.volume, 0.4);
+        assert!(listener_snapshot.pause);
+        assert!(listener_snapshot.valid());
+        let source_snapshot = &snapshot.sources[0];
+        assert_eq!(source_snapshot.descriptor.pitch, 2.0);
+        assert!(source_snapshot.descriptor.mute);
+        assert_eq!(
+            source_snapshot.descriptor.rolloff_mode,
+            AudioRolloffMode::Logarithmic
+        );
+        assert_eq!(source_snapshot.descriptor.priority, 12);
+        assert!(source_snapshot.descriptor.bypass);
+        let mut invalid_snapshot = listener_snapshot;
+        invalid_snapshot.volume = 1.5;
+        assert!(!invalid_snapshot.valid());
+        scene
+            .insert_component(
+                listener,
+                AudioListener {
+                    volume: 1.5,
+                    ..AudioListener::default()
+                },
+            )
+            .unwrap();
+        assert!(extract_scene_audio(&scene, 1).is_err());
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        for pitch in [0.0, 3.5, f32::NAN] {
+            let mut bad = source_snapshot.descriptor.clone();
+            bad.pitch = pitch;
+            scene.insert_component(source, bad).unwrap();
+            assert!(extract_scene_audio(&scene, 1).is_err(), "pitch {pitch}");
+        }
+        let mut bad_priority = source_snapshot.descriptor.clone();
+        bad_priority.priority = 257;
+        scene.insert_component(source, bad_priority).unwrap();
+        assert!(extract_scene_audio(&scene, 1).is_err());
+        scene
+            .insert_component(source, source_snapshot.descriptor.clone())
+            .unwrap();
+
+        let legacy_chorus: AudioChorusFilter = serde_json::from_str(
+            r#"{"delay_ms":40,"rate_hz":0.8,"depth":0.03,"wet_mix":0.5,"dry_mix":0.5}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy_chorus.feedback, 0.0);
+        assert_eq!(legacy_chorus.wet_mix_2, 0.0);
+        assert_eq!(legacy_chorus.wet_mix_3, 0.0);
+        assert!(legacy_chorus.valid());
+        let chorus = AudioChorusFilter {
+            feedback: 0.95,
+            wet_mix_2: 0.4,
+            wet_mix_3: 1.0,
+            ..legacy_chorus
+        };
+        assert!(chorus.valid());
+        let settings = chorus.settings();
+        assert_eq!(settings.feedback, 0.95);
+        assert_eq!(settings.wet_mix_2, 0.4);
+        assert_eq!(settings.wet_mix_3, 1.0);
+        for bad in [
+            AudioChorusFilter {
+                feedback: -0.01,
+                ..chorus
+            },
+            AudioChorusFilter {
+                feedback: 0.96,
+                ..chorus
+            },
+            AudioChorusFilter {
+                feedback: f32::NAN,
+                ..chorus
+            },
+            AudioChorusFilter {
+                wet_mix_2: 1.01,
+                ..chorus
+            },
+            AudioChorusFilter {
+                wet_mix_3: -0.1,
+                ..chorus
+            },
+            AudioChorusFilter {
+                wet_mix_3: f32::INFINITY,
+                ..chorus
+            },
+        ] {
+            assert!(!bad.valid(), "{bad:?}");
+        }
+        let echo = AudioEchoFilter {
+            delay_ms: 5000.0,
+            ..AudioEchoFilter::default()
+        };
+        assert!(echo.valid());
+        assert!(
+            !AudioEchoFilter {
+                delay_ms: 5000.1,
+                ..echo
+            }
+            .valid()
+        );
     }
 }

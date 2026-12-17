@@ -34,6 +34,9 @@ pub struct Slot<View> {
     pub physics_2d: Option<Scene2dPhysicsCheckpoint>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation_2d: Option<Scene2dAnimationCheckpoint>,
+    /// Per-owner image-sequence video playback clock state.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub video: Option<SceneVideoRuntimeCheckpoint>,
     /// Exact fixed-step clip, transition, pose, event and root-motion state.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation_3d: Option<String>,
@@ -205,6 +208,11 @@ impl<View> Slot<View> {
             decals
                 .validate()
                 .map_err(|error| format!("invalid saved decals: {error}"))?;
+        }
+        if let Some(video) = &self.video {
+            video
+                .validate()
+                .map_err(|error| format!("invalid saved video: {error}"))?;
         }
         Ok(())
     }

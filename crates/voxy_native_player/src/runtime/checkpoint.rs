@@ -85,6 +85,9 @@ fn capture(runtime: &StandaloneRuntime) -> Result<Slot> {
     let decals = runtime
         .decals
         .checkpoint(graph, |node| view.identity(node).cloned(), LIMIT)?;
+    let video = (!runtime.video.is_empty())
+        .then(|| runtime.video.checkpoint(id, LIMIT))
+        .transpose()?;
     Ok(Slot {
         project: resource_revision,
         scene_path: runtime.project.active_scene_path.clone(),
@@ -98,6 +101,7 @@ fn capture(runtime: &StandaloneRuntime) -> Result<Slot> {
             .transpose()?,
         physics_2d: Some(runtime.physics_2d.checkpoint(id)?),
         animation_2d: Some(runtime.animation_2d.checkpoint(id, LIMIT)?),
+        video,
         animation_3d: runtime.animations.capture_portable(
             graph,
             id,
@@ -150,7 +154,7 @@ fn prepare(
         &authored.graph,
         AUDIO_RATE,
     )?;
-    let (loaded, simulation) = slot.scene.prepare(
+    let (mut loaded, simulation) = slot.scene.prepare(
         &registry,
         &Default::default(),
         simulation_limits(),
@@ -206,6 +210,24 @@ fn prepare(
     if let Some(saved) = &slot.animation_2d {
         animation_2d.restore(&loaded.graph, saved, resolve, 256)?;
     }
+    let video_owners: Vec<_> = loaded
+        .graph
+        .nodes()
+        .filter_map(|(node, _, _)| {
+            loaded
+                .reserved_identity(node)
+                .cloned()
+                .map(|identity| (identity, node))
+        })
+        .collect();
+    let mut video = SceneVideoRuntime::new(64);
+    if let Some(saved) = &slot.video {
+        video.restore(&mut loaded.graph, saved, |id| {
+            video_owners
+                .iter()
+                .find_map(|(candidate, node)| (candidate == id).then_some(*node))
+        })?;
+    }
     let particles = ParticleSystem::build(&loaded.graph, 4096)?;
     let decals = match &slot.decals {
         Some(saved) => {
@@ -250,7 +272,7 @@ fn prepare(
         physics,
         physics_2d,
         animation_2d,
-        video: voxy_gameplay::SceneVideoRuntime::new(64),
+        video,
         particles,
         decals,
         camera_shake: CameraShake::default(),
@@ -671,6 +693,133 @@ mod tests {
                 .remove_triggered(&mut suppressed_legacy.project.loaded.graph, fresh_trigger,)?,
             0
         );
+        Ok(())
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers native slot video roundtrip, continuation and legacy absence"
+    )]
+    fn native_slot_roundtrip_preserves_video_clock_and_legacy_absence()
+    -> std::result::Result<(), Box<dyn Error>> {
+        let target = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/reference-3d-action");
+        let registry = crate::loader::build_player_registry()?;
+        let mut project = LoadedPlayerProject::open(&target, &registry)?;
+        let (owner, id) = project
+            .loaded
+            .graph
+            .nodes()
+            .find_map(|(node, _, _)| {
+                project
+                    .loaded
+                    .reserved_identity(node)
+                    .cloned()
+                    .map(|id| (node, id))
+            })
+            .ok_or("missing identified scene object")?;
+        project.loaded.graph.insert_component(
+            owner,
+            UiElement {
+                origin: [0.0; 2],
+                size: [1.0; 2],
+                color: [1.0; 4],
+                layer: 0,
+                enabled: true,
+                action: None,
+                text: None,
+            },
+        )?;
+        project.loaded.graph.insert_component(
+            owner,
+            UiImage {
+                texture: "v/f0".into(),
+                uv_min: [0.0; 2],
+                uv_max: [1.0; 2],
+                borders: [0.0; 4],
+                tint: [1.0; 4],
+                ..Default::default()
+            },
+        )?;
+        project.loaded.graph.insert_component(
+            owner,
+            VideoPlayerElement {
+                frames: vec!["v/f0".into(), "v/f1".into(), "v/f2".into(), "v/f3".into()],
+                frames_per_second: 4.0,
+                playback_speed: 2.0,
+                looping: true,
+                autoplay: true,
+                start_frame: 0,
+                name: None,
+            },
+        )?;
+        let mut runtime = StandaloneRuntime::start(registry, project, true)?;
+        runtime.target = target;
+        runtime.video.sync(&mut runtime.project.loaded.graph)?;
+        runtime.video.step(&mut runtime.project.loaded.graph, 0.3)?;
+        let before = runtime.video.state(owner).ok_or("missing video state")?;
+        assert_eq!(before.playback_speed, 2.0);
+        assert!(before.frame > 0);
+
+        let bytes = runtime.save_bytes()?;
+        let slot_json = serde_json::to_value(Slot::decode(&bytes)?)?;
+        assert_eq!(
+            slot_json["video"]["entries"][0]["playback_speed_bits"].as_u64(),
+            Some(u64::from(2.0_f32.to_bits()))
+        );
+        let mut reloaded = runtime.reloaded_slot_bytes(&bytes)?;
+        let restored_owner = reloaded
+            .project
+            .loaded
+            .resolve(&id)
+            .ok_or("missing restored video owner")?;
+        let restored = reloaded
+            .video
+            .state(restored_owner)
+            .ok_or("missing restored video state")?;
+        assert_eq!(restored.frame, before.frame);
+        assert_eq!(restored.elapsed.to_bits(), before.elapsed.to_bits());
+        assert_eq!(restored.time.to_bits(), before.time.to_bits());
+        assert_eq!(restored.playback_speed, 2.0);
+
+        for dt in [0.05, 0.11, 0.23] {
+            runtime.video.step(&mut runtime.project.loaded.graph, dt)?;
+            reloaded
+                .video
+                .step(&mut reloaded.project.loaded.graph, dt)?;
+            let a = runtime.video.state(owner).expect("original video state");
+            let b = reloaded
+                .video
+                .state(restored_owner)
+                .expect("restored video state");
+            assert_eq!(a.frame, b.frame);
+            assert_eq!(a.elapsed.to_bits(), b.elapsed.to_bits());
+            assert_eq!(a.time.to_bits(), b.time.to_bits());
+            assert_eq!(a.playback_speed, b.playback_speed);
+        }
+        assert_eq!(runtime.save_bytes()?, reloaded.save_bytes()?);
+
+        // A legacy slot without a video field restores an empty runtime that
+        // discovers the authored player on its next sync.
+        let mut legacy_value = serde_json::to_value(Slot::decode(&bytes)?)?;
+        legacy_value.as_object_mut().unwrap().remove("video");
+        let legacy_bytes = serde_json::from_value::<Slot>(legacy_value)?.encode()?;
+        let mut legacy = runtime.reloaded_slot_bytes(&legacy_bytes)?;
+        assert!(legacy.video.is_empty());
+        let legacy_owner = legacy
+            .project
+            .loaded
+            .resolve(&id)
+            .ok_or("missing legacy video owner")?;
+        legacy.video.step(&mut legacy.project.loaded.graph, 0.0)?;
+        let discovered = legacy
+            .video
+            .state(legacy_owner)
+            .ok_or("missing legacy video state")?;
+        assert_eq!(discovered.frame, 0);
+        assert_eq!(discovered.playback_speed, 2.0);
+        assert_eq!(discovered.status, VideoPlaybackStatus::Playing);
         Ok(())
     }
 }

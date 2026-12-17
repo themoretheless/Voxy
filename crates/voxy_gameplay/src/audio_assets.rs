@@ -562,6 +562,7 @@ mod tests {
                     near: 1.,
                     far: 5.,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();

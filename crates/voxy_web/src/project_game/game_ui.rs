@@ -411,9 +411,11 @@ impl Display {
         let mut bytes = 32 * 1024 * 1024_usize;
         let mut display = std::borrow::Cow::Borrowed(&snapshot);
         if interface.touch_buttons {
-            display
-                .to_mut()
-                .apply_input_hints(graph, voxy_gameplay::UiHintSource::TouchButtons);
+            display.to_mut().apply_input_hints_with_extras(
+                graph,
+                interface.ui.localized_extras(),
+                voxy_gameplay::UiHintSource::TouchButtons,
+            );
         }
         for label in prepare_ui_text_at_cursor(&display, |id| interface.fonts.get(id), cursor)
             .map_err(error)?

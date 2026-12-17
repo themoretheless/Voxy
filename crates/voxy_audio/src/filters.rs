@@ -8,7 +8,7 @@
 //! 2. low-pass (RBJ biquad, `resonance` = Q),
 //! 3. high-pass (RBJ biquad, `resonance` = Q),
 //! 4. chorus (bounded modulated delay, one stereo delay line),
-//! 5. echo (bounded feedback delay, `delay_ms` max 1 s).
+//! 5. echo (bounded feedback delay, `delay_ms` max 5 s).
 //!
 //! The chain runs **before** the existing spatial propagation chain
 //! (air-absorption/occlusion low-pass, signed ITD, far-ear head shadow, pinna
@@ -22,9 +22,13 @@
 //! `echo`: up to `delay * repeats` where `repeats` brings `decay_ratio^k` to
 //! `AUDIO_ECHO_TAIL_FLOOR` (-60 dB), capped at `AUDIO_ECHO_MAX_TAIL_SECONDS`
 //! (4 s, also capped by `AUDIO_FILTER_MAX_TAIL_FRAMES`); `chorus`: the delay
-//! line length (max modulated delay + 2 frames). The tail continues through the
-//! spatial chain (ITD adds its own `ceil(d)` flush) and the voice then releases;
-//! echo repeats after the cap are truncated (documented -60 dB/4 s bound).
+//! line length (max modulated delay + 2 frames), extended to the bounded
+//! feedback decay when chorus feedback is active. The tail continues through
+//! the spatial chain (ITD adds its own `ceil(d)` flush) and the voice then
+//! releases; echo repeats after the cap are truncated (documented -60 dB/4 s
+//! bound). The echo delay itself accepts Unity's full 10..=5000 ms range, but
+//! the untruncated tail is still capped at 4 s: a 5 s echo one-shot drains
+//! only for 4 s after its clip ends, so repeats beyond that are truncated.
 //! Looping voices never enter the drain: their delay/feedback history wraps
 //! across the loop point. Pausing freezes filter state; seeking and relocating
 //! range updates reset the authored filter state (delay lines cleared, chorus
@@ -51,7 +55,7 @@ pub const AUDIO_DISTORTION_LEVEL_MAX: f32 = 1.0;
 /// Minimum echo delay in milliseconds.
 pub const AUDIO_ECHO_DELAY_MIN_MS: f32 = 10.0;
 /// Maximum echo delay in milliseconds (bounded per-voice delay line).
-pub const AUDIO_ECHO_DELAY_MAX_MS: f32 = 1000.0;
+pub const AUDIO_ECHO_DELAY_MAX_MS: f32 = 5000.0;
 /// Maximum echo feedback decay ratio. Unity exposes `0..=1`; Voxy bounds it
 /// below one so the feedback buffer has a finite geometric steady-state bound
 /// and a finite -60 dB tail.
@@ -70,6 +74,10 @@ pub const AUDIO_CHORUS_RATE_MAX_HZ: f32 = 20.0;
 pub const AUDIO_CHORUS_DEPTH_MAX: f32 = 1.0;
 /// Maximum chorus stereo LFO spread in degrees.
 pub const AUDIO_CHORUS_SPREAD_MAX_DEGREES: f32 = 180.0;
+/// Maximum chorus feedback magnitude. Unity exposes `0..=1`; Voxy bounds it
+/// below one so the recirculating delay line has a finite geometric steady
+/// state and a finite -60 dB drain tail.
+pub const AUDIO_CHORUS_FEEDBACK_MAX: f32 = 0.95;
 /// Maximum delay-line length in frames per channel for either the echo or the
 /// chorus filter at one mixer rate. Larger requests are rejected with
 /// [`AudioError::InvalidFormat`] instead of allocating unbounded memory.
@@ -200,6 +208,13 @@ impl EchoFilterSettings {
 /// with linear interpolation over the stereo delay line. `spread_degrees` is
 /// the right-ear LFO phase offset (`0` = same modulation both ears, `180` =
 /// opposite). `depth == 0` gives a static `delay_ms` delay.
+///
+/// The optional second and third chorus voices reuse the same delay line and
+/// delay/depth formula with LFO phase offsets of `1/3` and `2/3` of a turn,
+/// mixed by `wet_mix_2` and `wet_mix_3`. `feedback` adds the first voice's
+/// delayed sample back into the delay-line write (`input + feedback * tap1`);
+/// it is derived before the new input is written. Both optional features
+/// default to `0`, which keeps the exact legacy one-tap, no-feedback output.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ChorusFilterSettings {
     /// Base delay in milliseconds (`AUDIO_CHORUS_DELAY_MIN_MS..=AUDIO_CHORUS_DELAY_MAX_MS`).
@@ -214,6 +229,13 @@ pub struct ChorusFilterSettings {
     pub dry_mix: f32,
     /// Right-ear LFO phase offset in degrees (`0..=AUDIO_CHORUS_SPREAD_MAX_DEGREES`).
     pub spread_degrees: f32,
+    /// Feedback amount in `0..=AUDIO_CHORUS_FEEDBACK_MAX` (`0.0` is the exact
+    /// legacy no-feedback path).
+    pub feedback: f32,
+    /// Wet gain of the second chorus voice in `0..=1` (`0.0` disables it).
+    pub wet_mix_2: f32,
+    /// Wet gain of the third chorus voice in `0..=1` (`0.0` disables it).
+    pub wet_mix_3: f32,
 }
 impl Default for ChorusFilterSettings {
     fn default() -> Self {
@@ -224,6 +246,9 @@ impl Default for ChorusFilterSettings {
             wet_mix: 0.5,
             dry_mix: 0.5,
             spread_degrees: 0.0,
+            feedback: 0.0,
+            wet_mix_2: 0.0,
+            wet_mix_3: 0.0,
         }
     }
 }
@@ -243,6 +268,12 @@ impl ChorusFilterSettings {
             && (0.0..=1.0).contains(&self.dry_mix)
             && self.spread_degrees.is_finite()
             && (0.0..=AUDIO_CHORUS_SPREAD_MAX_DEGREES).contains(&self.spread_degrees)
+            && self.feedback.is_finite()
+            && (0.0..=AUDIO_CHORUS_FEEDBACK_MAX).contains(&self.feedback)
+            && self.wet_mix_2.is_finite()
+            && (0.0..=1.0).contains(&self.wet_mix_2)
+            && self.wet_mix_3.is_finite()
+            && (0.0..=1.0).contains(&self.wet_mix_3)
     }
 }
 
@@ -383,10 +414,23 @@ fn chorus_buffer_len(settings: ChorusFilterSettings, rate: u32) -> Option<usize>
 }
 
 fn chorus_tail_frames(settings: ChorusFilterSettings, rate: u32) -> Option<usize> {
-    if settings.wet_mix <= 0.0 {
+    if settings.wet_mix <= 0.0 && settings.wet_mix_2 <= 0.0 && settings.wet_mix_3 <= 0.0 {
         return Some(0);
     }
-    chorus_buffer_len(settings, rate)
+    let buffer = chorus_buffer_len(settings, rate)?;
+    if settings.feedback <= 0.0 {
+        return Some(buffer);
+    }
+    let ratio = f64::from(settings.feedback);
+    let repeats = (f64::from(AUDIO_ECHO_TAIL_FLOOR).ln() / ratio.ln())
+        .ceil()
+        .max(1.0) as usize
+        + 1;
+    Some(
+        buffer
+            .saturating_mul(repeats)
+            .min(max_filter_tail_frames(rate)),
+    )
 }
 
 /// Per-ear transposed direct-form-II RBJ biquad used by the authored low-pass
@@ -567,7 +611,10 @@ pub(crate) struct ChorusState {
     pub(crate) rate_hz: f32,
     pub(crate) depth: f32,
     pub(crate) wet_mix: f32,
+    pub(crate) wet_mix_2: f32,
+    pub(crate) wet_mix_3: f32,
     pub(crate) dry_mix: f32,
+    pub(crate) feedback: f32,
     pub(crate) spread_degrees: f32,
     base_delay_samples: f64,
     /// LFO phase in turns (`0..1`), shared by both ears; the right ear adds
@@ -585,7 +632,10 @@ impl ChorusState {
             rate_hz: settings.rate_hz,
             depth: settings.depth,
             wet_mix: settings.wet_mix,
+            wet_mix_2: settings.wet_mix_2,
+            wet_mix_3: settings.wet_mix_3,
             dry_mix: settings.dry_mix,
+            feedback: settings.feedback,
             spread_degrees: settings.spread_degrees,
             base_delay_samples: f64::from(settings.delay_ms) * f64::from(rate) / 1000.0,
             phase: 0.0,
@@ -598,7 +648,10 @@ impl ChorusState {
         self.rate_hz = settings.rate_hz;
         self.depth = settings.depth;
         self.wet_mix = settings.wet_mix;
+        self.wet_mix_2 = settings.wet_mix_2;
+        self.wet_mix_3 = settings.wet_mix_3;
         self.dry_mix = settings.dry_mix;
+        self.feedback = settings.feedback;
         self.spread_degrees = settings.spread_degrees;
         self.base_delay_samples = f64::from(settings.delay_ms) * f64::from(rate) / 1000.0;
     }
@@ -607,10 +660,49 @@ impl ChorusState {
         self.index = self.buffer.len() - 1;
         self.phase = 0.0;
     }
+    /// Reads one modulated delay tap (linear interpolation) from the ring at
+    /// `index`, adding `phase_offset` turns to the shared LFO phase. Used by
+    /// chorus voices two/three and by feedback, never by the legacy voice-one
+    /// path.
+    fn read_tap(&self, index: usize, channel: usize, phase_offset: f64) -> f64 {
+        let len = self.buffer.len();
+        let tau = 2.0 * std::f64::consts::PI;
+        let spread = f64::from(self.spread_degrees) / 360.0;
+        let offset = if channel == 0 { 0.0 } else { spread };
+        let lfo = (tau * (self.phase + phase_offset + offset)).sin();
+        let delay = self.base_delay_samples * (1.0 + 0.5 * f64::from(self.depth) * lfo);
+        let position = index as f64 - delay;
+        let floor = position.floor();
+        let fraction = position - floor;
+        let first = floor.rem_euclid(len as f64) as usize;
+        let second = (first + 1) % len;
+        let a = f64::from(self.buffer[first][channel]);
+        let b = f64::from(self.buffer[second][channel]);
+        a + (b - a) * fraction
+    }
     fn process(&mut self, input: [f32; 2], rate: u32) -> [f32; 2] {
         let len = self.buffer.len();
-        self.index = (self.index + 1) % len;
-        self.buffer[self.index] = input;
+        let next_index = (self.index + 1) % len;
+        // Feedback reads the previous delay-line contents before this frame is
+        // written, then mixes `input + feedback * tap1` into the write slot.
+        // `feedback == 0.0` keeps the exact legacy write.
+        if self.feedback != 0.0 {
+            let mut write = [0.0_f32; 2];
+            for channel in 0..2 {
+                let tap = self.read_tap(next_index, channel, 0.0);
+                let value = f64::from(input[channel]) + f64::from(self.feedback) * tap;
+                if !value.is_finite() || value.abs() > AUDIO_FILTER_STATE_LIMIT {
+                    self.reset();
+                    return [0.0; 2];
+                }
+                write[channel] = value as f32;
+            }
+            self.index = next_index;
+            self.buffer[self.index] = write;
+        } else {
+            self.index = next_index;
+            self.buffer[self.index] = input;
+        }
         let tau = 2.0 * std::f64::consts::PI;
         let spread = f64::from(self.spread_degrees) / 360.0;
         let mut out = [0.0_f32; 2];
@@ -627,8 +719,14 @@ impl ChorusState {
             let a = f64::from(self.buffer[first][channel]);
             let b = f64::from(self.buffer[second][channel]);
             let delayed = a + (b - a) * fraction;
-            let mixed = f64::from(input[channel]) * f64::from(self.dry_mix)
+            let mut mixed = f64::from(input[channel]) * f64::from(self.dry_mix)
                 + delayed * f64::from(self.wet_mix);
+            if self.wet_mix_2 != 0.0 {
+                mixed += self.read_tap(self.index, channel, 1.0 / 3.0) * f64::from(self.wet_mix_2);
+            }
+            if self.wet_mix_3 != 0.0 {
+                mixed += self.read_tap(self.index, channel, 2.0 / 3.0) * f64::from(self.wet_mix_3);
+            }
             if !mixed.is_finite() {
                 bad = true;
                 break;
@@ -844,6 +942,9 @@ impl FilterChain {
                 wet_mix: chorus.wet_mix.to_bits(),
                 dry_mix: chorus.dry_mix.to_bits(),
                 spread_degrees: chorus.spread_degrees.to_bits(),
+                feedback: chorus.feedback.to_bits(),
+                wet_mix_2: chorus.wet_mix_2.to_bits(),
+                wet_mix_3: chorus.wet_mix_3.to_bits(),
                 phase: chorus.phase.to_bits(),
                 index: chorus.index,
                 state: encode_buffer(&chorus.buffer),
@@ -942,6 +1043,9 @@ impl FilterChain {
                     wet_mix: f32::from_bits(saved.wet_mix),
                     dry_mix: f32::from_bits(saved.dry_mix),
                     spread_degrees: f32::from_bits(saved.spread_degrees),
+                    feedback: f32::from_bits(saved.feedback),
+                    wet_mix_2: f32::from_bits(saved.wet_mix_2),
+                    wet_mix_3: f32::from_bits(saved.wet_mix_3),
                 };
                 let len = chorus_buffer_len(settings, rate).ok_or(AudioError::InvalidFormat)?;
                 if saved.index >= len {
@@ -977,6 +1081,9 @@ impl FilterChain {
                 wet_mix: chorus.wet_mix,
                 dry_mix: chorus.dry_mix,
                 spread_degrees: chorus.spread_degrees,
+                feedback: chorus.feedback,
+                wet_mix_2: chorus.wet_mix_2,
+                wet_mix_3: chorus.wet_mix_3,
             }),
         };
         if settings.is_bypass() {
@@ -1043,7 +1150,7 @@ mod tests {
                 ..EchoFilterSettings::default()
             },
             EchoFilterSettings {
-                delay_ms: 1001.0,
+                delay_ms: 5001.0,
                 ..EchoFilterSettings::default()
             },
             EchoFilterSettings {
@@ -1214,6 +1321,26 @@ mod tests {
             .tail_frames(rate)
                 <= 4 * rate as usize
         );
+        // Unity's full 5 s echo delay is accepted and still drains for at most
+        // the documented 4 s tail cap.
+        assert!(
+            EchoFilterSettings {
+                delay_ms: 5000.0,
+                ..settings
+            }
+            .valid()
+        );
+        assert_eq!(
+            AudioFilterSettings {
+                echo: Some(EchoFilterSettings {
+                    delay_ms: 5000.0,
+                    ..settings
+                }),
+                ..AudioFilterSettings::default()
+            }
+            .tail_frames(rate),
+            4 * rate as usize
+        );
     }
 
     #[test]
@@ -1226,6 +1353,7 @@ mod tests {
             wet_mix: 1.0,
             dry_mix: 0.0,
             spread_degrees: 0.0,
+            ..ChorusFilterSettings::default()
         };
         let len = chorus_buffer_len(settings, rate).unwrap();
         let mut chorus = ChorusState::new(settings, rate).unwrap();
@@ -1275,5 +1403,303 @@ mod tests {
         for (plain, offset) in out.iter().zip(&spread_out) {
             assert_eq!(plain[0].to_bits(), offset[0].to_bits());
         }
+    }
+
+    /// Pre-extended one-tap chorus reference: the legacy path must stay
+    /// bit-identical when feedback and extra wet mixes stay at their defaults.
+    fn legacy_chorus_reference(
+        settings: ChorusFilterSettings,
+        input: &[[f32; 2]],
+        rate: u32,
+    ) -> Vec<[f32; 2]> {
+        let len = chorus_buffer_len(settings, rate).unwrap();
+        let mut buffer = vec![[0.0_f32; 2]; len];
+        let mut index = len - 1;
+        let mut phase = 0.0_f64;
+        let mut out = Vec::with_capacity(input.len());
+        for frame in input {
+            index = (index + 1) % len;
+            buffer[index] = *frame;
+            let tau = 2.0 * std::f64::consts::PI;
+            let spread = f64::from(settings.spread_degrees) / 360.0;
+            let mut result = [0.0_f32; 2];
+            for channel in 0..2 {
+                let offset = if channel == 0 { 0.0 } else { spread };
+                let lfo = (tau * (phase + offset)).sin();
+                let delay = f64::from(settings.delay_ms) * f64::from(rate) / 1000.0
+                    * (1.0 + 0.5 * f64::from(settings.depth) * lfo);
+                let position = index as f64 - delay;
+                let floor = position.floor();
+                let fraction = position - floor;
+                let first = floor.rem_euclid(len as f64) as usize;
+                let second = (first + 1) % len;
+                let a = f64::from(buffer[first][channel]);
+                let b = f64::from(buffer[second][channel]);
+                let delayed = a + (b - a) * fraction;
+                let mixed = f64::from(frame[channel]) * f64::from(settings.dry_mix)
+                    + delayed * f64::from(settings.wet_mix);
+                result[channel] = mixed.clamp(-1.0, 1.0) as f32;
+            }
+            if settings.rate_hz > 0.0 {
+                phase += f64::from(settings.rate_hz) / f64::from(rate.max(1));
+                phase -= phase.floor();
+                if phase >= 1.0 || phase < 0.0 {
+                    phase = 0.0;
+                }
+            }
+            out.push(result);
+        }
+        out
+    }
+
+    #[test]
+    fn chorus_extended_parameters_validate_and_defaults_are_bit_identical() {
+        let default = ChorusFilterSettings::default();
+        assert_eq!(default.feedback, 0.0);
+        assert_eq!(default.wet_mix_2, 0.0);
+        assert_eq!(default.wet_mix_3, 0.0);
+        assert!(default.valid());
+        let max = ChorusFilterSettings {
+            feedback: AUDIO_CHORUS_FEEDBACK_MAX,
+            wet_mix_2: 1.0,
+            wet_mix_3: 1.0,
+            ..default
+        };
+        assert!(max.valid());
+        for bad in [
+            ChorusFilterSettings {
+                feedback: -0.01,
+                ..default
+            },
+            ChorusFilterSettings {
+                feedback: 0.96,
+                ..default
+            },
+            ChorusFilterSettings {
+                feedback: f32::NAN,
+                ..default
+            },
+            ChorusFilterSettings {
+                feedback: f32::INFINITY,
+                ..default
+            },
+            ChorusFilterSettings {
+                wet_mix_2: -0.01,
+                ..default
+            },
+            ChorusFilterSettings {
+                wet_mix_2: 1.01,
+                ..default
+            },
+            ChorusFilterSettings {
+                wet_mix_2: f32::NAN,
+                ..default
+            },
+            ChorusFilterSettings {
+                wet_mix_3: -0.01,
+                ..default
+            },
+            ChorusFilterSettings {
+                wet_mix_3: 1.01,
+                ..default
+            },
+            ChorusFilterSettings {
+                wet_mix_3: f32::INFINITY,
+                ..default
+            },
+        ] {
+            assert!(!bad.valid(), "{bad:?}");
+        }
+        let rate = 48_000;
+        let settings = ChorusFilterSettings {
+            delay_ms: 8.0,
+            rate_hz: 1.5,
+            depth: 0.6,
+            wet_mix: 0.8,
+            dry_mix: 0.7,
+            spread_degrees: 55.0,
+            ..default
+        };
+        let input: Vec<[f32; 2]> = (0..4_096)
+            .map(|i| {
+                let x = (i as f32 * std::f32::consts::TAU * 330.0 / rate as f32).sin() * 0.4;
+                [x, -x * 0.3]
+            })
+            .collect();
+        let expected = legacy_chorus_reference(settings, &input, rate);
+        let mut state = ChorusState::new(settings, rate).unwrap();
+        let actual: Vec<_> = input
+            .iter()
+            .map(|frame| state.process(*frame, rate))
+            .collect();
+        assert_eq!(
+            actual
+                .iter()
+                .flatten()
+                .map(|sample| sample.to_bits())
+                .collect::<Vec<_>>(),
+            expected
+                .iter()
+                .flatten()
+                .map(|sample| sample.to_bits())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn chorus_feedback_recirculates_and_three_voice_wet_mixes_are_additive() {
+        let rate = 48_000;
+        let base = ChorusFilterSettings {
+            delay_ms: 10.0,
+            rate_hz: 0.0,
+            depth: 0.0,
+            wet_mix: 1.0,
+            dry_mix: 0.0,
+            spread_degrees: 0.0,
+            ..ChorusFilterSettings::default()
+        };
+        let frames = 960 * 4 + 16;
+        let render = |settings: ChorusFilterSettings| {
+            let mut state = ChorusState::new(settings, rate).unwrap();
+            let mut out = Vec::with_capacity(frames);
+            for i in 0..frames {
+                let input = if i == 0 { [0.5, -0.5] } else { [0.0; 2] };
+                out.push(state.process(input, rate));
+            }
+            out
+        };
+        let dry = render(base);
+        assert_eq!(dry[480], [0.5, -0.5]);
+        assert_eq!(dry[960], [0.0; 2]);
+        let wet = render(ChorusFilterSettings {
+            feedback: 0.5,
+            ..base
+        });
+        assert!((wet[480][0] - 0.5).abs() < 1e-6);
+        assert!((wet[960][0] - 0.25).abs() < 1e-6);
+        assert!((wet[1_440][0] - 0.125).abs() < 1e-6);
+        assert!(dry[960][0].abs() < 1e-6 && wet[960][0].abs() > 0.2);
+
+        let single = render(ChorusFilterSettings {
+            wet_mix: 0.5,
+            ..base
+        });
+        let two = render(ChorusFilterSettings {
+            wet_mix: 0.5,
+            wet_mix_2: 0.5,
+            ..base
+        });
+        let three = render(ChorusFilterSettings {
+            wet_mix: 0.5,
+            wet_mix_2: 0.5,
+            wet_mix_3: 0.25,
+            ..base
+        });
+        assert!((single[480][0] - 0.25).abs() < 1e-6);
+        assert!((two[480][0] - 0.5).abs() < 1e-6);
+        assert!((three[480][0] - 0.625).abs() < 1e-6);
+
+        // With modulation and depth the extra voices use distinct LFO phases
+        // (1/3 and 2/3 turn), so a second wet mix is not just a scaled tap.
+        let modulated = ChorusFilterSettings {
+            rate_hz: 2.0,
+            depth: 0.5,
+            wet_mix: 0.0,
+            ..base
+        };
+        let voice_one = render(ChorusFilterSettings {
+            wet_mix: 1.0,
+            ..modulated
+        });
+        let voice_two = render(ChorusFilterSettings {
+            wet_mix_2: 1.0,
+            ..modulated
+        });
+        assert!(voice_one.iter().any(|frame| frame[0].abs() > 0.01));
+        assert!(voice_two.iter().any(|frame| frame[0].abs() > 0.01));
+        assert_ne!(
+            voice_one
+                .iter()
+                .flatten()
+                .map(|v| v.to_bits())
+                .collect::<Vec<_>>(),
+            voice_two
+                .iter()
+                .flatten()
+                .map(|v| v.to_bits())
+                .collect::<Vec<_>>()
+        );
+        assert!(
+            voice_one
+                .iter()
+                .chain(&voice_two)
+                .flatten()
+                .all(|value| value.is_finite() && value.abs() <= 1.0)
+        );
+    }
+
+    #[test]
+    fn chorus_feedback_and_extra_wet_mixes_extend_the_bounded_tail() {
+        let rate = 48_000;
+        let base = ChorusFilterSettings {
+            delay_ms: 10.0,
+            rate_hz: 0.0,
+            depth: 0.0,
+            wet_mix: 1.0,
+            dry_mix: 1.0,
+            spread_degrees: 0.0,
+            ..ChorusFilterSettings::default()
+        };
+        let legacy_tail = AudioFilterSettings {
+            chorus: Some(base),
+            ..AudioFilterSettings::default()
+        }
+        .tail_frames(rate);
+        assert_eq!(legacy_tail, chorus_buffer_len(base, rate).unwrap());
+        let feedback_tail = AudioFilterSettings {
+            chorus: Some(ChorusFilterSettings {
+                feedback: 0.5,
+                ..base
+            }),
+            ..AudioFilterSettings::default()
+        }
+        .tail_frames(rate);
+        assert!(feedback_tail > legacy_tail);
+        assert!(feedback_tail <= 4 * rate as usize);
+        let max_feedback_tail = AudioFilterSettings {
+            chorus: Some(ChorusFilterSettings {
+                delay_ms: 40.0,
+                feedback: AUDIO_CHORUS_FEEDBACK_MAX,
+                ..base
+            }),
+            ..AudioFilterSettings::default()
+        }
+        .tail_frames(rate);
+        assert!(max_feedback_tail <= 4 * rate as usize);
+        assert_eq!(max_feedback_tail, 4 * rate as usize);
+        assert_eq!(
+            AudioFilterSettings {
+                chorus: Some(ChorusFilterSettings {
+                    wet_mix: 0.0,
+                    wet_mix_2: 0.5,
+                    ..base
+                }),
+                ..AudioFilterSettings::default()
+            }
+            .tail_frames(rate),
+            legacy_tail
+        );
+        assert_eq!(
+            AudioFilterSettings {
+                chorus: Some(ChorusFilterSettings {
+                    wet_mix: 0.0,
+                    feedback: 0.5,
+                    ..base
+                }),
+                ..AudioFilterSettings::default()
+            }
+            .tail_frames(rate),
+            0
+        );
     }
 }

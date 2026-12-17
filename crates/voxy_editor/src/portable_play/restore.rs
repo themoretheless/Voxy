@@ -7,8 +7,8 @@ use crate::{follow_camera::FollowRuntime, game_ui_input::GameUiInput};
 use voxy_gameplay::{
     BoxCollider, CharacterBody, CharacterPhysics, ParticleSystem, Scene2dAnimation,
     SceneAudioCheckpoint, SceneAudioCheckpointLimits, SceneDecals, SceneDecalsCheckpoint,
-    SceneLiquidCheckpoint, TriggerTracker, validate_game_descriptors,
-    validate_game_descriptors_with_liquid_runtime,
+    SceneLiquidCheckpoint, SceneVideoRuntime, SceneVideoRuntimeCheckpoint, TriggerTracker,
+    validate_game_descriptors, validate_game_descriptors_with_liquid_runtime,
 };
 use voxy_player::desktop::DesktopKeys;
 use voxy_scene::ObjectId;
@@ -42,6 +42,32 @@ fn restore_audio(
         transfer.silent = restored;
     }
     Ok(())
+}
+
+fn restore_video(
+    loaded: &mut LoadedScene,
+    saved: Option<&SceneVideoRuntimeCheckpoint>,
+) -> Result<SceneVideoRuntime> {
+    let mut video = SceneVideoRuntime::new(64);
+    let Some(saved) = saved else {
+        return Ok(video);
+    };
+    let owners: Vec<_> = loaded
+        .graph
+        .nodes()
+        .filter_map(|(node, _, _)| {
+            loaded
+                .identity(node)
+                .cloned()
+                .map(|identity| (identity, node))
+        })
+        .collect();
+    video.restore(&mut loaded.graph, saved, |id| {
+        owners
+            .iter()
+            .find_map(|(candidate, node)| (candidate == id).then_some(*node))
+    })?;
+    Ok(video)
 }
 
 impl App {
@@ -189,6 +215,7 @@ impl App {
             GameUiInput::restore_portable(&loaded, &slot.ui, slot.activation_keys)?;
         self.pending_play_scene_transition = slot.pending_scene.map(SourcePath::new).transpose()?;
         self.install_portable_view(&loaded, slot.authored_view, slot.camera)?;
+        self.play.video = Some(restore_video(&mut loaded, slot.video.as_ref())?);
         transfer.events = save::restore_events(&loaded, slot.events)?;
         transfer.transitions = slot.transitions;
         transfer.clock = f32::from_bits(slot.animation_time);

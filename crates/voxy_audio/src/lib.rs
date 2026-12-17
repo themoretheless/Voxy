@@ -15,13 +15,13 @@ mod filters;
 use filters::FilterChain;
 pub use filters::{
     AUDIO_CHORUS_DELAY_MAX_MS, AUDIO_CHORUS_DELAY_MIN_MS, AUDIO_CHORUS_DEPTH_MAX,
-    AUDIO_CHORUS_RATE_MAX_HZ, AUDIO_CHORUS_SPREAD_MAX_DEGREES, AUDIO_DISTORTION_LEVEL_MAX,
-    AUDIO_ECHO_DECAY_RATIO_MAX, AUDIO_ECHO_DELAY_MAX_MS, AUDIO_ECHO_DELAY_MIN_MS,
-    AUDIO_ECHO_MAX_TAIL_SECONDS, AUDIO_ECHO_TAIL_FLOOR, AUDIO_FILTER_CUTOFF_MAX_HZ,
-    AUDIO_FILTER_CUTOFF_MIN_HZ, AUDIO_FILTER_MAX_DELAY_SAMPLES, AUDIO_FILTER_MAX_TAIL_FRAMES,
-    AUDIO_FILTER_RESONANCE_MAX, AUDIO_FILTER_RESONANCE_MIN, AUDIO_FILTER_STATE_LIMIT,
-    AudioFilterSettings, ChorusFilterSettings, DistortionFilterSettings, EchoFilterSettings,
-    HighPassFilterSettings, LowPassFilterSettings,
+    AUDIO_CHORUS_FEEDBACK_MAX, AUDIO_CHORUS_RATE_MAX_HZ, AUDIO_CHORUS_SPREAD_MAX_DEGREES,
+    AUDIO_DISTORTION_LEVEL_MAX, AUDIO_ECHO_DECAY_RATIO_MAX, AUDIO_ECHO_DELAY_MAX_MS,
+    AUDIO_ECHO_DELAY_MIN_MS, AUDIO_ECHO_MAX_TAIL_SECONDS, AUDIO_ECHO_TAIL_FLOOR,
+    AUDIO_FILTER_CUTOFF_MAX_HZ, AUDIO_FILTER_CUTOFF_MIN_HZ, AUDIO_FILTER_MAX_DELAY_SAMPLES,
+    AUDIO_FILTER_MAX_TAIL_FRAMES, AUDIO_FILTER_RESONANCE_MAX, AUDIO_FILTER_RESONANCE_MIN,
+    AUDIO_FILTER_STATE_LIMIT, AudioFilterSettings, ChorusFilterSettings, DistortionFilterSettings,
+    EchoFilterSettings, HighPassFilterSettings, LowPassFilterSettings,
 };
 mod reverb;
 use reverb::Reverb;
@@ -64,7 +64,7 @@ pub use spatial::{
     iso9613_air_absorption_db_per_m, iso9613_air_absorption_db_per_m_at,
     occlusion_muffle_cutoff_hz, pinna_cutoff_hz, pinna_elevation_ild_db,
     pinna_elevation_itd_seconds, pinna_notch_depth, sabine_eyring_rt60, spatial_gains,
-    trace_voxel_occlusion_gain,
+    spatial_gains_with_attenuation, trace_voxel_occlusion_gain,
 };
 
 /// Evaluates Woodworth's spherical-head Interaural Time Difference (ITD) in seconds
@@ -4912,6 +4912,7 @@ mod tests {
             wet_mix: 1.0,
             dry_mix: 1.0,
             spread_degrees: 90.0,
+            ..ChorusFilterSettings::default()
         };
         let settings = AudioFilterSettings {
             chorus: Some(chorus),

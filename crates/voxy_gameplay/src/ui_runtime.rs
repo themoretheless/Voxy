@@ -1,6 +1,9 @@
 //! Scene binding for the existing platform-neutral pointer and focus routers.
 use crate::GameplayError;
-use crate::{SceneUiSnapshot, UiControl, UiControlKind, UiScroll, extract_scene_ui};
+use crate::{
+    SceneUiLocalizedExtras, SceneUiSnapshot, UiControl, UiControlKind, UiScroll,
+    extract_scene_ui_with_localization,
+};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use voxy_scene::{NodeId, SceneGraph};
 use voxy_ui::{FocusRouter, HitRegion, KeyAction, PointerAction, PointerRouter, WidgetId};
@@ -100,6 +103,7 @@ pub struct SceneUiRuntime {
     hover_owner: Option<NodeId>,
     hover_elapsed: f32,
     tooltip: Option<crate::UiTooltipView>,
+    localized: SceneUiLocalizedExtras,
     next: u64,
     capacity: usize,
 }
@@ -127,6 +131,7 @@ impl SceneUiRuntime {
             hover_owner: None,
             hover_elapsed: 0.0,
             tooltip: None,
+            localized: SceneUiLocalizedExtras::default(),
             next: 1,
             capacity,
         }
@@ -535,6 +540,22 @@ impl SceneUiRuntime {
     pub fn snapshot(&self) -> Option<&SceneUiSnapshot> {
         self.snapshot.as_ref()
     }
+    /// Localized tooltip, dropdown-option and input-hint values resolved for
+    /// the latest successful [`Self::refresh`]. Empty before the first refresh
+    /// or while no localization table is active.
+    #[must_use]
+    pub fn localized_extras(&self) -> &SceneUiLocalizedExtras {
+        &self.localized
+    }
+    /// Localized dropdown option labels for an owner from the latest refresh,
+    /// when the scene authored a matching `UiLocalizedDropdownOptions`.
+    #[must_use]
+    pub fn localized_dropdown_options(&self, owner: NodeId) -> Option<&[String]> {
+        self.localized
+            .dropdown_options
+            .get(&owner)
+            .map(Vec::as_slice)
+    }
     #[must_use]
     pub fn focused_owner(&self) -> Option<NodeId> {
         self.focus
@@ -766,7 +787,8 @@ impl SceneUiRuntime {
     /// or router errors.
     pub fn refresh(&mut self, scene: &SceneGraph, viewport: [f32; 2]) -> Result<(), GameplayError> {
         video::validate_video_player_descriptors(scene)?;
-        let mut snapshot = extract_scene_ui(scene, viewport, self.capacity)?;
+        let (mut snapshot, localized) =
+            extract_scene_ui_with_localization(scene, viewport, self.capacity)?;
         let mut identities = HashMap::new();
         let mut bindings = BTreeMap::new();
         let mut controls = BTreeMap::new();
@@ -850,6 +872,7 @@ impl SceneUiRuntime {
         self.pending_control = None;
         self.next = next;
         self.snapshot = Some(snapshot);
+        self.localized = localized;
         Ok(())
     }
     /// Updates hover state and resolves a delayed tooltip view.
@@ -900,9 +923,15 @@ impl SceneUiRuntime {
             self.tooltip = None;
             return Ok(());
         };
+        let text = self
+            .localized
+            .tooltips
+            .get(&owner)
+            .cloned()
+            .unwrap_or_else(|| tooltip.text.clone());
         self.tooltip = (self.hover_elapsed >= tooltip.delay).then(|| crate::UiTooltipView {
             owner,
-            text: tooltip.text.clone(),
+            text,
             font: tooltip.font.clone(),
             anchor,
         });
@@ -1318,7 +1347,7 @@ mod tests {
     use crate::ui_scene::tests::element;
     use crate::{
         TextCursorMove, UiControl, UiControlKind, UiElement, UiText, UiTextAlign, UiTextAlignment,
-        UiTextInput, UiTextVAlign,
+        UiTextInput, UiTextVAlign, extract_scene_ui,
     };
     use voxy_scene::{ObjectId, Transform};
     use voxy_text::{FontLimits, TextFont};
@@ -2321,6 +2350,180 @@ mod tests {
         ui.pointer_move(Some([500.0, 500.0]));
         ui.update_hover(&scene, 0.1).unwrap();
         assert!(ui.tooltip().is_none());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one runtime session exercises tooltip, extras, locale switch and fallback"
+    )]
+    fn runtime_uses_localized_tooltip_and_refresh_keeps_the_snapshot_identical() {
+        let mut scene = SceneGraph::new(4);
+        let table_owner = scene.spawn(None, Transform::default()).unwrap();
+        let entry = |key: &str, en: &str, ru: &str| crate::LocalizationEntry {
+            key: key.into(),
+            translations: [
+                ("en".to_owned(), en.to_owned()),
+                ("ru".to_owned(), ru.to_owned()),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        scene
+            .insert_component(
+                table_owner,
+                crate::LocalizationTable {
+                    default_locale: "en".into(),
+                    fallback_locale: None,
+                    locales: vec!["en".into(), "ru".into()],
+                    entries: vec![
+                        entry("tip", "Open {name}", "Открыть {name}"),
+                        entry("opt.first", "First", "Первый"),
+                        entry("hint.gestures", "Swipe", "Смахните"),
+                        entry("hint.buttons", "Buttons", "Кнопки"),
+                    ],
+                },
+            )
+            .unwrap();
+
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut button = element(Some("click"));
+        button.text = Some(UiText {
+            font: "interface".into(),
+            content: "Authored".into(),
+            size: 16.0,
+            color: [1.0; 4],
+        });
+        scene.insert_component(owner, button).unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiTooltip {
+                    text: "Authored tooltip".into(),
+                    font: "interface".into(),
+                    delay: 0.2,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiLocalizedTooltip {
+                    key: "tip".into(),
+                    arguments: BTreeMap::from([("name".into(), "Ada".into())]),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiDropdown {
+                    options: vec!["A".into()],
+                    open: false,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiLocalizedDropdownOptions {
+                    options: vec![crate::UiLocalizedText {
+                        key: "opt.first".into(),
+                        arguments: BTreeMap::new(),
+                    }],
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiInputHints {
+                    gestures: "Authored gestures".into(),
+                    touch_buttons: "Authored buttons".into(),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                crate::UiLocalizedInputHints {
+                    gestures: crate::UiLocalizedText {
+                        key: "hint.gestures".into(),
+                        arguments: BTreeMap::new(),
+                    },
+                    touch_buttons: crate::UiLocalizedText {
+                        key: "hint.buttons".into(),
+                        arguments: BTreeMap::new(),
+                    },
+                },
+            )
+            .unwrap();
+
+        let mut ui = SceneUiRuntime::new(2);
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert_eq!(
+            ui.snapshot().unwrap(),
+            &extract_scene_ui(&scene, [100.0; 2], 2).unwrap()
+        );
+        assert_eq!(
+            ui.localized_extras()
+                .tooltips
+                .get(&owner)
+                .map(String::as_str),
+            Some("Open Ada")
+        );
+        assert_eq!(
+            ui.localized_dropdown_options(owner),
+            Some(&["First".to_owned()][..])
+        );
+        assert_eq!(
+            ui.localized_extras()
+                .input_hints
+                .get(&owner)
+                .map(|hints| hints.gestures.as_str()),
+            Some("Swipe")
+        );
+
+        ui.pointer_move(Some([10.0, 10.0]));
+        ui.update_hover(&scene, 0.2).unwrap();
+        assert_eq!(ui.tooltip().unwrap().text, "Open Ada");
+
+        let locale_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                locale_owner,
+                crate::LocalizationLocale {
+                    locale: "ru".into(),
+                },
+            )
+            .unwrap();
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert_eq!(
+            ui.snapshot().unwrap(),
+            &extract_scene_ui(&scene, [100.0; 2], 2).unwrap()
+        );
+        ui.update_hover(&scene, 0.0).unwrap();
+        assert_eq!(ui.tooltip().unwrap().text, "Открыть Ada");
+        assert_eq!(
+            ui.localized_dropdown_options(owner),
+            Some(&["Первый".to_owned()][..])
+        );
+        let preview = ui.preview_input(&scene, [100.0; 2]).unwrap();
+        assert_eq!(
+            preview
+                .localized_extras()
+                .tooltips
+                .get(&owner)
+                .map(String::as_str),
+            Some("Открыть Ada")
+        );
+
+        scene.set_active(table_owner, false).unwrap();
+        ui.refresh(&scene, [100.0; 2]).unwrap();
+        assert!(ui.localized_extras().tooltips.is_empty());
+        assert!(ui.localized_dropdown_options(owner).is_none());
+        ui.update_hover(&scene, 0.0).unwrap();
+        assert_eq!(ui.tooltip().unwrap().text, "Authored tooltip");
     }
 
     #[test]

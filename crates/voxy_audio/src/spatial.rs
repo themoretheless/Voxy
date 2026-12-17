@@ -55,6 +55,57 @@ pub fn spatial_gains(
     ])
 }
 
+/// Equal-power stereo gains for a mono source with a caller-supplied distance
+/// attenuation factor in `0..=1`. Geometry, pan and error validation match
+/// [`spatial_gains`]; this variant lets callers apply Unity's alternate
+/// rolloff curves (linear windowed and logarithmic `near / distance`) without
+/// changing the legacy helper's formula or bits.
+/// # Errors
+/// Rejects nonfinite geometry, zero listener right vector, or an attenuation
+/// outside `0..=1`.
+pub fn spatial_gains_with_attenuation(
+    listener: [f32; 3],
+    right: [f32; 3],
+    source: [f32; 3],
+    attenuation: f64,
+) -> Result<[f32; 2], AudioError> {
+    if listener
+        .iter()
+        .chain(&right)
+        .chain(&source)
+        .any(|x| !x.is_finite())
+        || !attenuation.is_finite()
+        || !(0.0..=1.0).contains(&attenuation)
+    {
+        return Err(AudioError::InvalidSpatial);
+    }
+    let delta = std::array::from_fn::<_, 3, _>(|i| f64::from(source[i]) - f64::from(listener[i]));
+    let distance = delta.iter().map(|x| x * x).sum::<f64>().sqrt();
+    let right_length = right
+        .iter()
+        .map(|x| f64::from(*x).powi(2))
+        .sum::<f64>()
+        .sqrt();
+    if right_length == 0.0 {
+        return Err(AudioError::InvalidSpatial);
+    }
+    let pan = if distance == 0.0 {
+        0.0
+    } else {
+        (delta
+            .iter()
+            .zip(right)
+            .map(|(d, r)| d * f64::from(r))
+            .sum::<f64>()
+            / (distance * right_length))
+            .clamp(-1.0, 1.0)
+    };
+    Ok([
+        (((1.0 - pan) * 0.5).sqrt() * attenuation) as f32,
+        (((1.0 + pan) * 0.5).sqrt() * attenuation) as f32,
+    ])
+}
+
 /// Angular tolerance (degrees) that keeps exact inner/outer boundary cases from
 /// slipping into interpolation because of rotation or `acos` rounding.
 const CONE_BOUNDARY_EPSILON_DEGREES: f64 = 1.0e-4;

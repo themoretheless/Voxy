@@ -1647,6 +1647,19 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   `UiImage.texture`, подключённый в фиксированный шаг editor/native/web и
   web-preload кадров. MCP-каталог расширен до 90 схем; подробности и
   ограничения — [unity-parity-round-2-2026-12-17.md](unity-parity-round-2-2026-12-17.md).
+- Сверка 17 декабря 2026 года, Unity parity, раунд 3: UI Image modes
+  (`UiImageMode` auto/simple/sliced/tiled/filled, `fill_amount/origin/method`,
+  preserveAspect, fillCenter, pixelsPerUnitMultiplier, tile/source size);
+  аудио-поля AudioSource (`pitch`, `mute`, `rolloff_mode`, `priority`,
+  `bypass`), AudioListener (`volume`, `pause`), chorus feedback + wet_mix_2/3,
+  echo delay до 5000 мс и checkpoint-поля; локализация — plural/select/
+  number форматирование, `UiLocalizedTooltip`, `UiLocalizedDropdownOptions`,
+  `UiLocalizedInputHints`, `switch_scene_locale`, localized extras в hover/
+  input hints; VideoPlayer — `playback_speed`, `time`, `seek_time`,
+  duration/frame_count и editor/native checkpoint видео; частицы — duration/
+  looping/start_delay/rate_over_distance/bursts и Shape Cone/Circle/Hemisphere/
+  Rectangle/Donut. MCP-каталог 93 схемы; подробности —
+  [unity-parity-round-3-2026-12-17.md](unity-parity-round-3-2026-12-17.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

@@ -87,10 +87,9 @@ px без перспективного масштабирования; не бо
   `SceneDynamics::step`, web `Dynamics.video` после `SceneDynamics::step`.
   Web preload ключей кадров расширен (`ui_texture_keys` собирает `frames`).
 - `SceneVideoRuntimeCheckpoint` (version 1) реализован с валидацией и
-  reconcile настроек, но сохранение/восстановление editor `PlaySessionCheckpoint`
-  и native `Slot` пока не включает это поле: после load видео стартует
-  с чистого рантайма. Модульные checkpoint API доступны для отдельного
-  подключения хостов.
+  reconcile настроек. В раунде 2 editor `PlaySessionCheckpoint` и native `Slot`
+  его ещё не сохраняли; это подключено в раунде 3 (см.
+  [unity-parity-round-3-2026-12-17.md](unity-parity-round-3-2026-12-17.md)).
 
 Ограничения: это именно image-sequence плеер — нет декодирования
 контейнеров/кодеков (mp4/webm/gif), аудиодорожки, субтитров, URL, скорости,

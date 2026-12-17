@@ -347,6 +347,7 @@ fn exercise_gpu_restore(held_barrier: bool, with_models: bool, with_file: bool) 
                     near: 1.,
                     far: 5.,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();

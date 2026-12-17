@@ -133,6 +133,7 @@ impl VoxelAudio {
                         near: 1.0,
                         far: 80.0,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .map_err(error)?;

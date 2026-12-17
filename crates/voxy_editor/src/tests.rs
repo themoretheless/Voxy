@@ -221,6 +221,7 @@ fn verify_audio_manifest_watch(root: &std::path::Path) {
                 near: 1.,
                 far: 5.,
                 reverb_send: 1.0,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -328,6 +329,7 @@ fn play_imports_scene_audio_advances_pcm_and_stop_releases_session() {
         near: 1.,
         far: 5.,
         reverb_send: 1.0,
+        ..Default::default()
     };
     app.scene
         .insert_component(app.instances[0], descriptor.clone())
@@ -410,6 +412,7 @@ fn audio_settings_reference_inspector_supports_default_and_history() {
                 near: 1.,
                 far: 5.,
                 reverb_send: 1.0,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -572,6 +575,7 @@ fn audio_inspector_edits_asset_and_parameters_with_validated_history() {
                 near: 1.,
                 far: 5.,
                 reverb_send: 1.0,
+                ..Default::default()
             },
         )
         .unwrap();
@@ -2837,6 +2841,7 @@ fn audio_cone_toggle_fields_history_and_extraction() {
                 near: 1.0,
                 far: 10.0,
                 reverb_send: 1.0,
+                ..Default::default()
             },
         )
         .unwrap();

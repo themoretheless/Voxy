@@ -1,6 +1,6 @@
 //! Optional input legends belong to the display. A recording or save retains
 //! the authored element and all its variants regardless of the current device.
-use crate::{GameplayError, SceneUiSnapshot, UiElement, UiTextInput};
+use crate::{GameplayError, SceneUiLocalizedExtras, SceneUiSnapshot, UiElement, UiTextInput};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use voxy_scene::{NodeId, SceneGraph};
@@ -22,11 +22,33 @@ pub enum UiHintSource {
 
 impl SceneUiSnapshot {
     /// Apply to a display snapshot extracted from the same graph.
+    ///
+    /// Localized input-hint companions for the active locale are resolved on
+    /// demand. Callers that already hold resolved extras can use
+    /// [`Self::apply_input_hints_with_extras`] instead.
     pub fn apply_input_hints(&mut self, scene: &SceneGraph, source: UiHintSource) {
-        for (owner, hints) in scene.components::<UiInputHints>() {
+        let extras = crate::ui_scene::resolve_scene_ui_localized_extras(scene).unwrap_or_default();
+        self.apply_input_hints_with_extras(scene, &extras, source);
+    }
+
+    /// Apply the localized hint variants resolved by
+    /// [`crate::extract_scene_ui_with_localization`].
+    ///
+    /// Owners without a `UiLocalizedInputHints` companion keep their authored
+    /// `UiInputHints` variants. An accessibility label that mirrored the
+    /// descriptor text before this call follows the applied variant, exactly
+    /// like [`Self::apply_input_hints`].
+    pub fn apply_input_hints_with_extras(
+        &mut self,
+        scene: &SceneGraph,
+        extras: &SceneUiLocalizedExtras,
+        source: UiHintSource,
+    ) {
+        for (owner, authored) in scene.components::<UiInputHints>() {
             let Some(element) = self.elements.iter_mut().find(|e| e.owner == owner) else {
                 continue;
             };
+            let hints = extras.input_hints.get(&owner).unwrap_or(authored);
             if element.text_input.is_none()
                 && let Some(text) = &mut element.descriptor.text
             {
@@ -182,5 +204,149 @@ mod tests {
             )
             .unwrap();
         assert!(extract_scene_ui(&editable, [800., 600.], 1).is_err());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one localized hint scene covers both variants, fallback owner and locale switch"
+    )]
+    fn localized_input_hints_use_resolved_extras_and_follow_locale_changes() {
+        let mut graph = SceneGraph::new(5);
+        let table_owner = graph.spawn(None, Transform::default()).unwrap();
+        graph
+            .insert_component(
+                table_owner,
+                crate::LocalizationTable {
+                    default_locale: "en".into(),
+                    fallback_locale: None,
+                    locales: vec!["en".into(), "ru".into()],
+                    entries: vec![
+                        crate::LocalizationEntry {
+                            key: "hints.gestures".into(),
+                            translations: [
+                                ("en".to_owned(), "Swipe to move".to_owned()),
+                                ("ru".to_owned(), "Смахните для движения".to_owned()),
+                            ]
+                            .into_iter()
+                            .collect(),
+                        },
+                        crate::LocalizationEntry {
+                            key: "hints.buttons".into(),
+                            translations: [
+                                ("en".to_owned(), "Use arrows".to_owned()),
+                                ("ru".to_owned(), "Используйте стрелки".to_owned()),
+                            ]
+                            .into_iter()
+                            .collect(),
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+        let make_label = |graph: &mut SceneGraph, content: &str| {
+            let owner = graph.spawn(None, Transform::default()).unwrap();
+            let mut label = element(None);
+            label.text = Some(UiText {
+                font: "body".into(),
+                size: 16.,
+                color: [1.; 4],
+                content: content.into(),
+            });
+            graph.insert_component(owner, label).unwrap();
+            graph
+                .insert_component(
+                    owner,
+                    crate::UiAccessibility {
+                        role: crate::UiRole::Text,
+                        label: content.into(),
+                        description: String::new(),
+                        hidden: false,
+                    },
+                )
+                .unwrap();
+            graph.insert_component(owner, hint()).unwrap();
+            owner
+        };
+        let id = make_label(&mut graph, "WASD");
+        graph
+            .insert_component(
+                id,
+                crate::UiLocalizedInputHints {
+                    gestures: crate::UiLocalizedText {
+                        key: "hints.gestures".into(),
+                        arguments: Default::default(),
+                    },
+                    touch_buttons: crate::UiLocalizedText {
+                        key: "hints.buttons".into(),
+                        arguments: Default::default(),
+                    },
+                },
+            )
+            .unwrap();
+        let plain = make_label(&mut graph, "Space");
+
+        let content = |snapshot: &SceneUiSnapshot, owner| {
+            snapshot
+                .elements
+                .iter()
+                .find(|element| element.owner == owner)
+                .unwrap()
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content
+                .clone()
+        };
+        let label = |snapshot: &SceneUiSnapshot, owner| {
+            snapshot
+                .accessibility_tree()
+                .into_iter()
+                .find(|node| node.owner == owner)
+                .unwrap()
+                .label
+        };
+
+        let (original, extras) =
+            crate::extract_scene_ui_with_localization(&graph, [900., 540.], 2).unwrap();
+        assert_eq!(content(&original, id), "WASD");
+        assert_eq!(extras.input_hints[&id].gestures, "Swipe to move");
+        assert_eq!(extras.input_hints[&id].touch_buttons, "Use arrows");
+
+        let mut view = original.clone();
+        view.apply_input_hints_with_extras(&graph, &extras, UiHintSource::Gestures);
+        assert_eq!(content(&view, id), "Swipe to move");
+        assert_eq!(label(&view, id), "Swipe to move");
+        assert_eq!(content(&view, plain), "Drag to move");
+        assert_eq!(label(&view, plain), "Drag to move");
+        assert_eq!(content(&original, id), "WASD");
+
+        let mut view = original.clone();
+        view.apply_input_hints(&graph, UiHintSource::TouchButtons);
+        assert_eq!(content(&view, id), "Use arrows");
+        assert_eq!(label(&view, id), "Use arrows");
+        assert_eq!(content(&view, plain), "Use the arrows");
+
+        let locale_owner = graph.spawn(None, Transform::default()).unwrap();
+        graph
+            .insert_component(
+                locale_owner,
+                crate::LocalizationLocale {
+                    locale: "ru".into(),
+                },
+            )
+            .unwrap();
+        let (russian, extras) =
+            crate::extract_scene_ui_with_localization(&graph, [900., 540.], 2).unwrap();
+        let mut view = russian.clone();
+        view.apply_input_hints_with_extras(&graph, &extras, UiHintSource::Gestures);
+        assert_eq!(content(&view, id), "Смахните для движения");
+        assert_eq!(label(&view, id), "Смахните для движения");
+        let mut view = russian.clone();
+        view.apply_input_hints(&graph, UiHintSource::TouchButtons);
+        assert_eq!(content(&view, id), "Используйте стрелки");
+        // The authored snapshot still holds the base element text.
+        assert_eq!(content(&russian, id), "WASD");
     }
 }

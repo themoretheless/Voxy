@@ -1129,6 +1129,7 @@ pub(crate) mod tests {
                     near: 1.0,
                     far: 5.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2127,6 +2128,7 @@ pub(crate) mod tests {
             near: 1.,
             far: 5.,
             reverb_send: 1.0,
+            ..Default::default()
         };
         scene.insert_component(owner, descriptor.clone()).unwrap();
         let mut original = AudioSession::default();

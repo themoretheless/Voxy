@@ -361,13 +361,13 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
         entry(
             "game.audio-listener.v1",
             "audio",
-            "Spatial audio listener attached to an object transform; authored atmosphere temperature (-50..60 °C), humidity (0..100 %), and pressure (50..110 kPa) drives ISO 9613 air absorption and Doppler speed of sound; defaults 20 °C / 50 % / 101.325 kPa.",
+            "Spatial audio listener attached to an object transform; authored atmosphere temperature (-50..60 °C), humidity (0..100 %), pressure (50..110 kPa), master volume (0..1 default 1) and pause (default false); atmosphere drives ISO 9613 absorption and Doppler; defaults 20 °C / 50 % / 101.325 kPa.",
             &AudioListener::default(),
         ),
         entry(
             "game.audio-source.v1",
             "audio",
-            "WAV audio asset emitter with bus, gain, loop, attenuation, and per-source reverb send (0..1, default 1 = full legacy send).",
+            "WAV audio asset emitter with bus, gain, pitch, mute, loop, attenuation/rolloff mode, priority, bypass-filters, and per-source reverb send (0..1, default 1 = full legacy send).",
             &AudioSource {
                 asset: "sound".into(),
                 import_settings: None,
@@ -378,6 +378,7 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
                 near: 1.0,
                 far: 20.0,
                 reverb_send: 1.0,
+                ..Default::default()
             },
         ),
         entry(
@@ -422,13 +423,13 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
         entry(
             "game.audio-echo.v1",
             "audio",
-            "Bounded feedback echo: delay_ms 10..1000, decay_ratio 0..0.99, wet_mix/dry_mix 0..1; non-looping voices drain a bounded <=4 s echo tail.",
+            "Bounded feedback echo: delay_ms 10..5000, decay_ratio 0..0.99, wet_mix/dry_mix 0..1; non-looping voices drain a bounded <=4 s echo tail.",
             &AudioEchoFilter::default(),
         ),
         entry(
             "game.audio-chorus.v1",
             "audio",
-            "Bounded modulated delay chorus: delay_ms 5..100, rate_hz 0..20, depth 0..1, wet/dry 0..1, spread_degrees 0..180 (omitted JSON defaults to 0).",
+            "Bounded modulated delay chorus: delay_ms 5..100, rate_hz 0..20, depth 0..1, wet/dry/wet_mix_2/wet_mix_3 0..1, feedback 0..0.95, spread_degrees 0..180 (omitted JSON defaults to 0).",
             &AudioChorusFilter::default(),
         ),
         entry(
@@ -468,7 +469,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 90);
+        assert_eq!(schemas.len(), 93);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),
@@ -823,6 +824,7 @@ mod tests {
                 near: 1.0,
                 far: 20.0,
                 reverb_send: 1.0,
+                ..Default::default()
             })
             .unwrap()
         );
@@ -908,6 +910,7 @@ mod tests {
             near: 1.0,
             far: 20.0,
             reverb_send: 1.0,
+            ..Default::default()
         })
         .unwrap();
         let mut components = BTreeMap::new();

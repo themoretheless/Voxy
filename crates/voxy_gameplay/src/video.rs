@@ -11,7 +11,7 @@
 //! Limits and non-goals:
 //! - No container parsing and no codec decoding. Every frame is an independent
 //!   texture asset key resolved by the host's UI image pipeline.
-//! - No audio track, subtitles, URL/stream sources, playback speed, blending,
+//! - No audio track, subtitles, URL/stream sources, blending,
 //!   aspect-fit/letterboxing, render textures, events or Unity object API.
 //! - Frame keys are ordinary UI image keys and share the host's UI texture
 //!   count/byte budgets. Hosts that preload authored UI textures (the browser
@@ -23,16 +23,23 @@
 //!   snapshot refresh: editor `App::advance_game_frame` closure, native
 //!   `StandaloneRuntime::step_simulation` closure, browser
 //!   `simulation::Dynamics::tick`. [`SceneUiRuntime::refresh`](crate::SceneUiRuntime::refresh)
-//!   validates video descriptors but has no clock of its own.
+//!   validates video descriptors but has no clock of its own. Every playing
+//!   step advances each player by `dt * playback_speed`; see
+//!   [`VideoPlayerElement::playback_speed`].
+//! - Absolute clip time is exposed in seconds by [`SceneVideoRuntime::time`],
+//!   [`SceneVideoRuntime::duration_seconds`] and
+//!   [`SceneVideoRuntime::seek_time`]. Time-based seeks clamp at the clip end
+//!   and keep the current playing/paused/stopped status.
 //! - `loop` wraps to frame 0 (not to `start_frame`); `start_frame` selects the
 //!   initial frame and is where [`SceneVideoRuntime::stop`] rewinds to.
 //! - Disabled owners (`UiElement.enabled == false` anywhere on the UI ancestor
 //!   chain) and inactive owners (`SceneGraph::active_in_hierarchy == false`)
 //!   keep their state and texture but do not consume time. Tab pages and closed
 //!   dropdowns are presentation-only hide rules and are not replicated here.
-//! - `autoplay` is applied when a player is first discovered. `loop` is read
-//!   live; changing `frames`, `frames_per_second` or `start_frame` resyncs the
-//!   clock in place (see [`SceneVideoRuntime::step`]).
+//! - `autoplay` is applied when a player is first discovered. `loop` and
+//!   `playback_speed` are read live; changing `frames`, `frames_per_second`,
+//!   `playback_speed` or `start_frame` resyncs the clock in place (see
+//!   [`SceneVideoRuntime::step`]).
 //!
 //! Checkpoint embedding: add
 //! `#[serde(default, skip_serializing_if = "Option::is_none")] video: Option<SceneVideoRuntimeCheckpoint>`
@@ -58,6 +65,10 @@ pub const MAX_VIDEO_PLAYERS: usize = 64;
 pub const MIN_VIDEO_FPS: f32 = 0.1;
 /// Highest accepted authored frame rate.
 pub const MAX_VIDEO_FPS: f32 = 120.0;
+/// Lowest accepted authored playback speed multiplier.
+pub const MIN_VIDEO_PLAYBACK_SPEED: f32 = 0.05;
+/// Highest accepted authored playback speed multiplier.
+pub const MAX_VIDEO_PLAYBACK_SPEED: f32 = 16.0;
 /// Current checkpoint wire version.
 pub const VIDEO_CHECKPOINT_VERSION: u32 = 1;
 
@@ -69,10 +80,19 @@ const fn default_video_checkpoint_version() -> u32 {
     VIDEO_CHECKPOINT_VERSION
 }
 
+const fn default_video_playback_speed() -> f32 {
+    1.0
+}
+
+const fn default_video_playback_speed_bits() -> u32 {
+    1.0_f32.to_bits()
+}
+
 /// Authored image-sequence player attached to the same owner as a `UiElement`
 /// and a `UiImage`. It only names texture keys and timing settings; runtime
-/// progress lives in [`SceneVideoRuntime`]. Descriptor settings are never
-/// mutated by playback.
+/// progress lives in [`SceneVideoRuntime`]. Playback never mutates the
+/// descriptor; [`SceneVideoRuntime::set_playback_speed`] explicitly updates
+/// `playback_speed` in place.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VideoPlayerElement {
@@ -80,6 +100,11 @@ pub struct VideoPlayerElement {
     pub frames: Vec<String>,
     /// Frames per second; finite and within `0.1..=120`.
     pub frames_per_second: f32,
+    /// Playback speed multiplier; finite and within `0.05..=16`. Defaults to
+    /// `1.0`. The runtime reads it live, so a speed edit keeps the current
+    /// frame and fractional phase.
+    #[serde(default = "default_video_playback_speed")]
+    pub playback_speed: f32,
     /// Wrap to frame 0 after the last frame. Defaults to `true`.
     #[serde(rename = "loop", default = "default_video_loop")]
     pub looping: bool,
@@ -114,8 +139,23 @@ impl VideoPlayerElement {
             && self.frames.iter().all(|frame| valid_video_frame_key(frame))
             && self.frames_per_second.is_finite()
             && (MIN_VIDEO_FPS..=MAX_VIDEO_FPS).contains(&self.frames_per_second)
+            && self.playback_speed.is_finite()
+            && (MIN_VIDEO_PLAYBACK_SPEED..=MAX_VIDEO_PLAYBACK_SPEED).contains(&self.playback_speed)
             && self.start_frame < self.frames.len()
             && self.name.as_deref().is_none_or(valid_video_name)
+    }
+
+    /// Number of authored frames in this clip.
+    #[must_use]
+    pub fn frame_count(&self) -> usize {
+        self.frames.len()
+    }
+
+    /// Clip length in seconds at the authored frame rate (independent of
+    /// `playback_speed`).
+    #[must_use]
+    pub fn duration_seconds(&self) -> f64 {
+        self.frames.len() as f64 / f64::from(self.frames_per_second)
     }
 }
 
@@ -165,6 +205,10 @@ pub struct VideoPlayerState {
     pub elapsed: f64,
     /// Current playback status.
     pub status: VideoPlaybackStatus,
+    /// Effective playback speed multiplier applied to `step` deltas.
+    pub playback_speed: f32,
+    /// Current clip position in seconds: `frame / frames_per_second + elapsed`.
+    pub time: f64,
 }
 
 /// Per-owner clock state. Only indices/bits are stored; the frame list stays in
@@ -177,9 +221,27 @@ struct VideoEntry {
     frames_len: usize,
     fps: f32,
     start_frame: usize,
+    playback_speed: f32,
 }
 
-fn reconcile_video_entry(entry: &mut VideoEntry, frames_len: usize, fps: f32, start_frame: usize) {
+fn video_state(owner: NodeId, entry: &VideoEntry) -> VideoPlayerState {
+    VideoPlayerState {
+        owner,
+        frame: entry.frame,
+        elapsed: entry.elapsed,
+        status: entry.status,
+        playback_speed: entry.playback_speed,
+        time: entry.frame as f64 / f64::from(entry.fps) + entry.elapsed,
+    }
+}
+
+fn reconcile_video_entry(
+    entry: &mut VideoEntry,
+    frames_len: usize,
+    fps: f32,
+    start_frame: usize,
+    playback_speed: f32,
+) {
     if entry.start_frame != start_frame {
         entry.frame = start_frame;
         entry.elapsed = 0.0;
@@ -190,6 +252,11 @@ fn reconcile_video_entry(entry: &mut VideoEntry, frames_len: usize, fps: f32, st
         let phase = (entry.elapsed * f64::from(entry.fps)).clamp(0.0, 1.0 - 1e-9);
         entry.elapsed = phase / f64::from(fps);
         entry.fps = fps;
+    }
+    if entry.playback_speed != playback_speed {
+        // Speed only scales future deltas; frame and elapsed already identify
+        // the fractional phase through the clip, so they stay untouched.
+        entry.playback_speed = playback_speed;
     }
     if entry.frames_len != frames_len {
         if entry.frame >= frames_len {
@@ -212,9 +279,9 @@ fn reconcile_video_entry(entry: &mut VideoEntry, frames_len: usize, fps: f32, st
     }
 }
 
-fn advance_video_entry(entry: &mut VideoEntry, dt: f32, looping: bool) {
+fn advance_video_entry(entry: &mut VideoEntry, dt: f64, looping: bool) {
     let duration = 1.0 / f64::from(entry.fps);
-    let total = entry.elapsed + f64::from(dt);
+    let total = entry.elapsed + dt;
     let steps = (total / duration).floor();
     if steps <= 0.0 {
         entry.elapsed = total.min(duration * (1.0 - 1e-9));
@@ -344,30 +411,46 @@ impl SceneVideoRuntime {
 
     /// All tracked states in stable scene slot order.
     pub fn states(&self) -> impl Iterator<Item = VideoPlayerState> + '_ {
-        self.entries.iter().map(|(owner, entry)| VideoPlayerState {
-            owner: *owner,
-            frame: entry.frame,
-            elapsed: entry.elapsed,
-            status: entry.status,
-        })
+        self.entries
+            .iter()
+            .map(|(owner, entry)| video_state(*owner, entry))
     }
 
     /// Current state of one tracked player.
     #[must_use]
     pub fn state(&self, owner: NodeId) -> Option<VideoPlayerState> {
         let entry = self.entries.get(&owner)?;
-        Some(VideoPlayerState {
-            owner,
-            frame: entry.frame,
-            elapsed: entry.elapsed,
-            status: entry.status,
-        })
+        Some(video_state(owner, entry))
     }
 
     /// Current absolute frame index of one tracked player.
     #[must_use]
     pub fn frame(&self, owner: NodeId) -> Option<usize> {
         self.entries.get(&owner).map(|entry| entry.frame)
+    }
+
+    /// Current clip position of one tracked player in seconds:
+    /// `frame / frames_per_second + elapsed`.
+    #[must_use]
+    pub fn time(&self, owner: NodeId) -> Option<f64> {
+        self.entries
+            .get(&owner)
+            .map(|entry| entry.frame as f64 / f64::from(entry.fps) + entry.elapsed)
+    }
+
+    /// Clip length of one tracked player in seconds at its current authored
+    /// frame rate (independent of playback speed).
+    #[must_use]
+    pub fn duration_seconds(&self, owner: NodeId) -> Option<f64> {
+        self.entries
+            .get(&owner)
+            .map(|entry| entry.frames_len as f64 / f64::from(entry.fps))
+    }
+
+    /// Number of frames in one tracked player's clip.
+    #[must_use]
+    pub fn frame_count(&self, owner: NodeId) -> Option<usize> {
+        self.entries.get(&owner).map(|entry| entry.frames_len)
     }
 
     /// Discovers new `VideoPlayerElement`s, drops entries whose descriptor was
@@ -382,14 +465,15 @@ impl SceneVideoRuntime {
 
     /// Fixed-step clock advance.
     ///
-    /// A playing, active and enabled owner accumulates `dt`. `dt` must be
-    /// finite and non-negative; zero is a valid no-op step. Every tracked
-    /// player's current frame key is written into its `UiImage.texture`.
+    /// A playing, active and enabled owner accumulates `dt * playback_speed`.
+    /// `dt` must be finite and non-negative; zero is a valid no-op step. Every
+    /// tracked player's current frame key is written into its `UiImage.texture`.
     ///
     /// Settings edits are reconciled on the same call: a `start_frame` change
-    /// restarts at the new start, a rate change preserves fractional progress
-    /// through the current frame, and a shorter `frames` list clamps the frame
-    /// to the new last frame. Newly discovered players start at `start_frame`
+    /// restarts at the new start, a rate or `playback_speed` change preserves
+    /// fractional progress through the current frame, and a shorter `frames`
+    /// list clamps the frame to the new last frame. Newly discovered players
+    /// start at `start_frame`
     /// (`Playing` with `autoplay`, otherwise `Stopped`). A looping player wraps
     /// to frame 0; a non-looping player stops on its last frame. Entries for
     /// owners without a `VideoPlayerElement` are dropped.
@@ -418,7 +502,7 @@ impl SceneVideoRuntime {
             return Err("scene video player capacity".into());
         }
         for owner in present {
-            let (frames_len, fps, start_frame, looping, autoplay) = {
+            let (frames_len, fps, start_frame, looping, autoplay, playback_speed) = {
                 let descriptor = scene
                     .component::<VideoPlayerElement>(owner)?
                     .ok_or("missing game.video-player.v1 descriptor")?;
@@ -428,6 +512,7 @@ impl SceneVideoRuntime {
                     descriptor.start_frame,
                     descriptor.looping,
                     descriptor.autoplay,
+                    descriptor.playback_speed,
                 )
             };
             let entry = self.entries.entry(owner).or_insert_with(|| VideoEntry {
@@ -441,14 +526,19 @@ impl SceneVideoRuntime {
                 frames_len,
                 fps,
                 start_frame,
+                playback_speed,
             });
-            reconcile_video_entry(entry, frames_len, fps, start_frame);
+            reconcile_video_entry(entry, frames_len, fps, start_frame, playback_speed);
             if let Some(dt) = dt
                 && entry.status == VideoPlaybackStatus::Playing
                 && scene.active_in_hierarchy(owner)?
                 && ui_enabled(scene, owner)?
             {
-                advance_video_entry(entry, dt, looping);
+                advance_video_entry(
+                    entry,
+                    f64::from(dt) * f64::from(entry.playback_speed),
+                    looping,
+                );
             }
             let frame = entry.frame;
             write_video_frame(scene, owner, frame)?;
@@ -559,6 +649,82 @@ impl SceneVideoRuntime {
         Ok(true)
     }
 
+    /// Scrubs one tracked owner to `seconds` in the clip, preserving the
+    /// current playing/paused/stopped status. Fractional seconds select the
+    /// containing frame and its elapsed phase. Values at or beyond the clip
+    /// duration clamp to the end of the last frame; nonfinite or negative
+    /// values are rejected. Returns `false` for an untracked owner.
+    /// # Errors
+    /// Rejects nonfinite or negative times, malformed descriptors and missing
+    /// UI components.
+    pub fn seek_time(
+        &mut self,
+        scene: &mut SceneGraph,
+        owner: NodeId,
+        seconds: f64,
+    ) -> Result<bool, GameplayError> {
+        self.sync(scene)?;
+        if !self.entries.contains_key(&owner) {
+            return Ok(false);
+        }
+        if !seconds.is_finite() || seconds < 0.0 {
+            return Err("invalid video seek time".into());
+        }
+        let (frames_len, fps) = {
+            let descriptor = scene
+                .component::<VideoPlayerElement>(owner)?
+                .ok_or("missing game.video-player.v1 descriptor")?;
+            (descriptor.frames.len(), descriptor.frames_per_second)
+        };
+        let frame_duration = 1.0 / f64::from(fps);
+        let duration = frames_len as f64 * frame_duration;
+        let max_elapsed = frame_duration * (1.0 - 1e-9);
+        let (frame, elapsed) = if seconds >= duration {
+            (frames_len - 1, max_elapsed)
+        } else {
+            let frame = ((seconds * f64::from(fps)).floor() as usize).min(frames_len - 1);
+            let elapsed = (seconds - frame as f64 * frame_duration).clamp(0.0, max_elapsed);
+            (frame, elapsed)
+        };
+        let entry = self
+            .entries
+            .get_mut(&owner)
+            .ok_or("missing video player state")?;
+        entry.frame = frame;
+        entry.elapsed = elapsed;
+        write_video_frame(scene, owner, frame)?;
+        Ok(true)
+    }
+
+    /// Updates the authored `playback_speed` of one discovered player while
+    /// preserving its current frame, elapsed time and status. The change takes
+    /// effect on the next `step`. Returns `false` for an owner without a
+    /// tracked video player.
+    /// # Errors
+    /// Rejects nonfinite or out-of-range speeds, malformed descriptors and
+    /// missing UI components.
+    pub fn set_playback_speed(
+        &mut self,
+        scene: &mut SceneGraph,
+        owner: NodeId,
+        speed: f32,
+    ) -> Result<bool, GameplayError> {
+        if !speed.is_finite()
+            || !(MIN_VIDEO_PLAYBACK_SPEED..=MAX_VIDEO_PLAYBACK_SPEED).contains(&speed)
+        {
+            return Err("invalid video playback speed".into());
+        }
+        self.sync(scene)?;
+        let Some(descriptor) = scene.component_mut::<VideoPlayerElement>(owner)? else {
+            return Ok(false);
+        };
+        descriptor.playback_speed = speed;
+        if let Some(entry) = self.entries.get_mut(&owner) {
+            entry.playback_speed = speed;
+        }
+        Ok(true)
+    }
+
     /// Captures clock state by durable owner identity.
     /// # Errors
     /// Rejects unidentified owners, JSON serialization failures or exceeding
@@ -578,13 +744,14 @@ impl SceneVideoRuntime {
                 fps_bits: entry.fps.to_bits(),
                 frames_len: entry.frames_len,
                 start_frame: entry.start_frame,
+                playback_speed_bits: entry.playback_speed.to_bits(),
             });
         }
         let saved = SceneVideoRuntimeCheckpoint {
             version: VIDEO_CHECKPOINT_VERSION,
             entries,
         };
-        saved.validate_shape()?;
+        saved.validate()?;
         let json = serde_json::to_string(&saved)?;
         if json.len() > max_bytes {
             return Err("video checkpoint byte budget".into());
@@ -606,7 +773,7 @@ impl SceneVideoRuntime {
         saved: &SceneVideoRuntimeCheckpoint,
         resolve: impl Fn(&ObjectId) -> Option<NodeId>,
     ) -> Result<(), GameplayError> {
-        saved.validate_shape()?;
+        saved.validate()?;
         if saved.entries.len() > self.capacity {
             return Err("video checkpoint capacity".into());
         }
@@ -617,7 +784,7 @@ impl SceneVideoRuntime {
             if entries.contains_key(&owner) {
                 return Err("duplicate video checkpoint owner".into());
             }
-            let (frames_len, fps, start_frame) = {
+            let (frames_len, fps, start_frame, playback_speed) = {
                 let descriptor = scene
                     .component::<VideoPlayerElement>(owner)?
                     .ok_or("foreign video checkpoint owner")?;
@@ -625,6 +792,7 @@ impl SceneVideoRuntime {
                     descriptor.frames.len(),
                     descriptor.frames_per_second,
                     descriptor.start_frame,
+                    descriptor.playback_speed,
                 )
             };
             let mut entry = VideoEntry {
@@ -634,8 +802,9 @@ impl SceneVideoRuntime {
                 frames_len: saved_entry.frames_len,
                 fps: f32::from_bits(saved_entry.fps_bits),
                 start_frame: saved_entry.start_frame,
+                playback_speed: f32::from_bits(saved_entry.playback_speed_bits),
             };
-            reconcile_video_entry(&mut entry, frames_len, fps, start_frame);
+            reconcile_video_entry(&mut entry, frames_len, fps, start_frame, playback_speed);
             if entry.frame >= frames_len || entry.elapsed >= 1.0 / f64::from(fps) {
                 return Err("invalid video checkpoint state".into());
             }
@@ -672,6 +841,10 @@ struct VideoPlayerCheckpoint {
     frames_len: usize,
     #[serde(default)]
     start_frame: usize,
+    /// Authored playback speed multiplier in effect when this entry was
+    /// captured. Legacy checkpoints without the field default to `1.0`.
+    #[serde(default = "default_video_playback_speed_bits")]
+    playback_speed_bits: u32,
 }
 
 impl Default for SceneVideoRuntimeCheckpoint {
@@ -691,7 +864,11 @@ impl SceneVideoRuntimeCheckpoint {
         self.entries.is_empty()
     }
 
-    fn validate_shape(&self) -> Result<(), GameplayError> {
+    /// Validates the checkpoint version, entry count, owner identity, frame
+    /// ranges, clock, fps and playback speed.
+    /// # Errors
+    /// Rejects corrupt or out-of-range state.
+    pub fn validate(&self) -> Result<(), GameplayError> {
         if self.version != VIDEO_CHECKPOINT_VERSION {
             return Err("invalid video checkpoint version".into());
         }
@@ -721,6 +898,12 @@ impl SceneVideoRuntimeCheckpoint {
             if !elapsed.is_finite() || elapsed < 0.0 || elapsed >= 1.0 / f64::from(fps) {
                 return Err("invalid video checkpoint clock".into());
             }
+            let playback_speed = f32::from_bits(entry.playback_speed_bits);
+            if !playback_speed.is_finite()
+                || !(MIN_VIDEO_PLAYBACK_SPEED..=MAX_VIDEO_PLAYBACK_SPEED).contains(&playback_speed)
+            {
+                return Err("invalid video checkpoint playback speed".into());
+            }
         }
         Ok(())
     }
@@ -729,7 +912,7 @@ impl SceneVideoRuntimeCheckpoint {
     /// # Errors
     /// Rejects oversized output or serialization failures.
     pub fn to_json(&self, max_bytes: usize) -> Result<String, GameplayError> {
-        self.validate_shape()?;
+        self.validate()?;
         let json = serde_json::to_string(self)?;
         if json.len() > max_bytes {
             return Err("video checkpoint byte budget".into());
@@ -747,7 +930,7 @@ impl SceneVideoRuntimeCheckpoint {
             return Err("video checkpoint byte budget".into());
         }
         let saved: Self = serde_json::from_str(json)?;
-        saved.validate_shape()?;
+        saved.validate()?;
         Ok(saved)
     }
 }
@@ -776,6 +959,7 @@ mod tests {
             uv_max: [0.9, 0.8],
             borders: [1.0, 2.0, 3.0, 4.0],
             tint: [0.5, 0.25, 0.75, 1.0],
+            ..Default::default()
         }
     }
 
@@ -783,6 +967,7 @@ mod tests {
         VideoPlayerElement {
             frames: frames.iter().map(|frame| (*frame).to_owned()).collect(),
             frames_per_second: fps,
+            playback_speed: 1.0,
             looping: true,
             autoplay: true,
             start_frame: 0,
@@ -833,16 +1018,19 @@ mod tests {
         assert!(!minimal.autoplay);
         assert_eq!(minimal.start_frame, 0);
         assert_eq!(minimal.name, None);
+        assert_eq!(minimal.playback_speed, 1.0);
 
         let encoded = serde_json::to_value(&minimal).unwrap();
         assert_eq!(encoded["loop"], true);
         assert_eq!(encoded["autoplay"], false);
         assert_eq!(encoded["start_frame"], 0);
+        assert_eq!(encoded["playback_speed"], 1.0);
         assert!(encoded.get("name").is_none());
 
         let full = VideoPlayerElement {
             frames: vec!["ui/f0".into(), "ui/f1".into()],
             frames_per_second: 12.5,
+            playback_speed: 2.5,
             looping: false,
             autoplay: true,
             start_frame: 1,
@@ -850,6 +1038,7 @@ mod tests {
         };
         let text = serde_json::to_string(&full).unwrap();
         assert!(text.contains("\"loop\":false"));
+        assert!(text.contains("\"playback_speed\":2.5"));
         assert_eq!(
             serde_json::from_str::<VideoPlayerElement>(&text).unwrap(),
             full
@@ -885,6 +1074,12 @@ mod tests {
             |p| p.frames_per_second = f32::NAN,
             |p| p.frames_per_second = f32::INFINITY,
             |p| p.frames_per_second = -24.0,
+            |p| p.playback_speed = 0.0,
+            |p| p.playback_speed = 0.049,
+            |p| p.playback_speed = 16.1,
+            |p| p.playback_speed = f32::NAN,
+            |p| p.playback_speed = f32::INFINITY,
+            |p| p.playback_speed = -1.0,
             |p| p.start_frame = 2,
             |p| p.name = Some(String::new()),
             |p| p.name = Some("bad\nname".into()),
@@ -900,6 +1095,10 @@ mod tests {
         edges.start_frame = 1;
         assert!(edges.valid());
         edges.frames_per_second = MAX_VIDEO_FPS;
+        assert!(edges.valid());
+        edges.playback_speed = MIN_VIDEO_PLAYBACK_SPEED;
+        assert!(edges.valid());
+        edges.playback_speed = MAX_VIDEO_PLAYBACK_SPEED;
         assert!(edges.valid());
         edges.frames = vec!["ui/f".into(); MAX_VIDEO_FRAMES];
         edges.frames[0] = "x".repeat(MAX_VIDEO_FRAME_KEY_BYTES);
@@ -1679,6 +1878,15 @@ mod tests {
                 serde_json::json!((-1.0f64).to_bits()),
             ),
             ("/entries/0/status", serde_json::json!("running")),
+            ("/entries/0/playback_speed_bits", serde_json::json!(0u32)),
+            (
+                "/entries/0/playback_speed_bits",
+                serde_json::json!(f32::NAN.to_bits()),
+            ),
+            (
+                "/entries/0/playback_speed_bits",
+                serde_json::json!((MAX_VIDEO_PLAYBACK_SPEED + 1.0).to_bits()),
+            ),
         ] {
             let mut corrupt = value.clone();
             *corrupt.pointer_mut(pointer).unwrap() = replacement;
@@ -1775,5 +1983,314 @@ mod tests {
         assert_eq!(texture(&scene, owner), "n1");
         restored.step(&mut scene, 0.1).unwrap();
         assert!(restored.frame(owner).unwrap() < 2);
+    }
+
+    #[test]
+    fn playback_speed_scales_step_time_and_loops_deterministically() {
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        let mut descriptor = player(&["f0", "f1", "f2"], 4.0);
+        descriptor.playback_speed = 2.0;
+        scene.insert_component(owner, descriptor).unwrap();
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        let state = runtime.state(owner).unwrap();
+        assert_eq!(state.playback_speed, 2.0);
+        assert_eq!(state.time, 0.0);
+        close(runtime.duration_seconds(owner).unwrap(), 0.75);
+        assert_eq!(runtime.frame_count(owner), Some(3));
+
+        // 0.125 s wall time at x2 is 0.25 clip seconds: one 4 fps frame.
+        runtime.step(&mut scene, 0.125).unwrap();
+        let state = runtime.state(owner).unwrap();
+        assert_eq!(state.frame, 1);
+        close(state.time, 0.25);
+        close(state.elapsed, 0.0);
+        assert_eq!(texture(&scene, owner), "f1");
+
+        // Half a frame of wall time is a quarter frame of clip time.
+        runtime.step(&mut scene, 0.0625).unwrap();
+        let state = runtime.state(owner).unwrap();
+        assert_eq!(state.frame, 1);
+        close(state.elapsed, 0.125);
+        close(state.time, 0.375);
+        close(runtime.time(owner).unwrap(), 0.375);
+
+        // Two more scaled frames loop to frame zero with the remainder intact.
+        runtime.step(&mut scene, 0.25).unwrap();
+        let state = runtime.state(owner).unwrap();
+        assert_eq!(state.frame, 0);
+        close(state.time, 0.125);
+        assert_eq!(texture(&scene, owner), "f0");
+        assert_eq!(state.status, VideoPlaybackStatus::Playing);
+
+        // A non-looping clip running at x2 still stops on its last frame.
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        let mut descriptor = player(&["g0", "g1", "g2"], 4.0);
+        descriptor.playback_speed = 2.0;
+        descriptor.looping = false;
+        scene.insert_component(owner, descriptor).unwrap();
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        runtime.step(&mut scene, 0.5).unwrap();
+        let ended = runtime.state(owner).unwrap();
+        assert_eq!(ended.frame, 2);
+        assert_eq!(ended.status, VideoPlaybackStatus::Stopped);
+        assert_eq!(ended.elapsed, 0.0);
+        close(ended.time, 0.5);
+        runtime.step(&mut scene, 1.0).unwrap();
+        assert_eq!(runtime.state(owner).unwrap(), ended);
+    }
+
+    #[test]
+    fn speed_edits_and_runtime_setter_preserve_phase() {
+        let (mut scene, owner, mut runtime) = one_player(&["f0", "f1", "f2", "f3"], 4.0);
+        runtime.step(&mut scene, 0.375).unwrap();
+        let before = runtime.state(owner).unwrap();
+        assert_eq!(before.frame, 1);
+        close(before.elapsed, 0.125);
+        close(before.time, 0.375);
+
+        // A live descriptor speed edit keeps frame, elapsed and time intact.
+        scene
+            .component_mut::<VideoPlayerElement>(owner)
+            .unwrap()
+            .unwrap()
+            .playback_speed = 2.0;
+        runtime.step(&mut scene, 0.0).unwrap();
+        let edited = runtime.state(owner).unwrap();
+        assert_eq!(edited.playback_speed, 2.0);
+        assert_eq!(edited.frame, before.frame);
+        assert_eq!(edited.elapsed.to_bits(), before.elapsed.to_bits());
+        assert_eq!(edited.time.to_bits(), before.time.to_bits());
+        runtime.step(&mut scene, 0.0625).unwrap();
+        assert_eq!(runtime.frame(owner), Some(2));
+        assert_eq!(runtime.state(owner).unwrap().elapsed, 0.0);
+
+        // The explicit runtime setter writes the authored field and preserves phase.
+        let before = runtime.state(owner).unwrap();
+        assert!(runtime.set_playback_speed(&mut scene, owner, 0.5).unwrap());
+        let after = runtime.state(owner).unwrap();
+        assert_eq!(after.playback_speed, 0.5);
+        assert_eq!(after.frame, before.frame);
+        assert_eq!(after.elapsed.to_bits(), before.elapsed.to_bits());
+        assert_eq!(after.time.to_bits(), before.time.to_bits());
+        assert_eq!(after.status, before.status);
+        assert_eq!(
+            scene
+                .component::<VideoPlayerElement>(owner)
+                .unwrap()
+                .unwrap()
+                .playback_speed,
+            0.5
+        );
+        runtime.step(&mut scene, 0.5).unwrap();
+        assert_eq!(runtime.frame(owner), Some(3));
+
+        let held = runtime.state(owner).unwrap();
+        for speed in [0.0, 0.049, 16.1, f32::NAN, f32::INFINITY, -2.0] {
+            assert!(
+                runtime
+                    .set_playback_speed(&mut scene, owner, speed)
+                    .is_err(),
+                "speed {speed} accepted"
+            );
+            assert_eq!(runtime.state(owner).unwrap(), held);
+            assert_eq!(
+                scene
+                    .component::<VideoPlayerElement>(owner)
+                    .unwrap()
+                    .unwrap()
+                    .playback_speed,
+                0.5
+            );
+        }
+        let stranger = scene.spawn(None, Transform::default()).unwrap();
+        assert!(
+            !runtime
+                .set_playback_speed(&mut scene, stranger, 2.0)
+                .unwrap()
+        );
+        assert_eq!(runtime.state(stranger), None);
+
+        // Editing the descriptor to an invalid speed is rejected, not clamped.
+        scene
+            .component_mut::<VideoPlayerElement>(owner)
+            .unwrap()
+            .unwrap()
+            .playback_speed = 0.0;
+        assert!(runtime.step(&mut scene, 0.0).is_err());
+        assert_eq!(runtime.state(owner).unwrap(), held);
+    }
+
+    #[test]
+    fn time_queries_and_seek_time_validate_and_clamp() {
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        let mut descriptor = player(&["f0", "f1", "f2", "f3"], 4.0);
+        descriptor.autoplay = false;
+        assert_eq!(descriptor.frame_count(), 4);
+        close(descriptor.duration_seconds(), 1.0);
+        scene.insert_component(owner, descriptor).unwrap();
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        assert_eq!(runtime.time(owner), Some(0.0));
+        close(runtime.duration_seconds(owner).unwrap(), 1.0);
+        assert_eq!(runtime.frame_count(owner), Some(4));
+
+        runtime.play(&mut scene, owner).unwrap();
+        runtime.step(&mut scene, 0.125).unwrap();
+        close(runtime.time(owner).unwrap(), 0.125);
+        close(runtime.state(owner).unwrap().time, 0.125);
+
+        // Fractional clip time selects the containing frame and elapsed phase.
+        assert!(runtime.seek_time(&mut scene, owner, 0.375).unwrap());
+        let sought = runtime.state(owner).unwrap();
+        assert_eq!(sought.frame, 1);
+        close(sought.elapsed, 0.125);
+        close(sought.time, 0.375);
+        assert_eq!(sought.status, VideoPlaybackStatus::Playing);
+        assert_eq!(texture(&scene, owner), "f1");
+        assert!(runtime.seek_time(&mut scene, owner, 0.5).unwrap());
+        assert_eq!(runtime.frame(owner), Some(2));
+        assert_eq!(runtime.state(owner).unwrap().elapsed, 0.0);
+
+        // Times beyond the clip clamp to the end of the last frame.
+        assert!(runtime.seek_time(&mut scene, owner, 99.0).unwrap());
+        let clamped = runtime.state(owner).unwrap();
+        assert_eq!(clamped.frame, 3);
+        assert!(clamped.elapsed < 0.25);
+        assert!(clamped.time < 1.0);
+        assert!(clamped.time > 0.999);
+        assert_eq!(texture(&scene, owner), "f3");
+        assert!(runtime.seek_time(&mut scene, owner, 1.0).unwrap());
+        close(runtime.time(owner).unwrap(), 1.0);
+        assert!(runtime.time(owner).unwrap() < 1.0);
+
+        // A looping player wraps on the next positive step from the clamped end.
+        runtime.step(&mut scene, 0.25).unwrap();
+        assert_eq!(runtime.frame(owner), Some(0));
+
+        let before = runtime.state(owner).unwrap();
+        for time in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, -0.001] {
+            assert!(
+                runtime.seek_time(&mut scene, owner, time).is_err(),
+                "time {time} accepted"
+            );
+            assert_eq!(runtime.state(owner).unwrap(), before);
+        }
+
+        // Seeking keeps the paused status, and duration ignores speed.
+        assert!(runtime.seek_time(&mut scene, owner, 0.0).unwrap());
+        runtime.pause(owner);
+        assert!(runtime.seek_time(&mut scene, owner, 0.75).unwrap());
+        let paused = runtime.state(owner).unwrap();
+        assert_eq!(paused.frame, 3);
+        assert_eq!(paused.status, VideoPlaybackStatus::Paused);
+        close(paused.time, 0.75);
+        runtime.step(&mut scene, 1.0).unwrap();
+        assert_eq!(runtime.state(owner).unwrap(), paused);
+        runtime.set_playback_speed(&mut scene, owner, 2.0).unwrap();
+        close(runtime.duration_seconds(owner).unwrap(), 1.0);
+        assert_eq!(runtime.frame_count(owner), Some(4));
+
+        let stranger = scene.spawn(None, Transform::default()).unwrap();
+        assert!(!runtime.seek_time(&mut scene, stranger, 0.5).unwrap());
+        assert_eq!(runtime.time(stranger), None);
+        assert_eq!(runtime.duration_seconds(stranger), None);
+        assert_eq!(runtime.frame_count(stranger), None);
+    }
+
+    #[test]
+    fn video_checkpoint_carries_speed_and_defaults_legacy_entries_to_one() {
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        let mut descriptor = player(&["f0", "f1", "f2", "f3"], 4.0);
+        descriptor.playback_speed = 2.0;
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        runtime.step(&mut scene, 0.3).unwrap();
+        let before = runtime.state(owner).unwrap();
+        assert_eq!(before.playback_speed, 2.0);
+
+        let saved = runtime
+            .checkpoint(|_| Some(ObjectId("owner".into())), 4096)
+            .unwrap();
+        let value = serde_json::to_value(&saved).unwrap();
+        assert_eq!(
+            value["entries"][0]["playback_speed_bits"].as_u64(),
+            Some(u64::from(2.0_f32.to_bits()))
+        );
+        saved.validate().unwrap();
+
+        // The same descriptor restores the exact state and continues identically.
+        let mut restored_scene = SceneGraph::new(4);
+        let restored_owner = spawn_ui(&mut restored_scene);
+        restored_scene
+            .insert_component(restored_owner, descriptor.clone())
+            .unwrap();
+        let mut restored = SceneVideoRuntime::new(4);
+        restored
+            .restore(&mut restored_scene, &saved, |_| Some(restored_owner))
+            .unwrap();
+        let restored_before = restored.state(restored_owner).unwrap();
+        assert_eq!(restored_before.frame, before.frame);
+        assert_eq!(restored_before.elapsed.to_bits(), before.elapsed.to_bits());
+        assert_eq!(restored_before.time.to_bits(), before.time.to_bits());
+        assert_eq!(restored_before.playback_speed, 2.0);
+        for dt in [0.04, 0.13, 0.31] {
+            runtime.step(&mut scene, dt).unwrap();
+            restored.step(&mut restored_scene, dt).unwrap();
+            let a = runtime.state(owner).unwrap();
+            let b = restored.state(restored_owner).unwrap();
+            assert_eq!(a.frame, b.frame);
+            assert_eq!(a.elapsed.to_bits(), b.elapsed.to_bits());
+            assert_eq!(a.time.to_bits(), b.time.to_bits());
+            assert_eq!(a.playback_speed, b.playback_speed);
+            assert_eq!(
+                texture(&scene, owner),
+                texture(&restored_scene, restored_owner)
+            );
+        }
+
+        // Legacy entries without playback_speed_bits decode as speed 1.0 and
+        // keep the saved phase against a current descriptor also at speed 1.0.
+        let mut legacy_value = value.clone();
+        legacy_value["entries"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("playback_speed_bits")
+            .unwrap();
+        let legacy =
+            SceneVideoRuntimeCheckpoint::from_json(&legacy_value.to_string(), 4096).unwrap();
+        let mut legacy_scene = SceneGraph::new(4);
+        let legacy_owner = spawn_ui(&mut legacy_scene);
+        legacy_scene
+            .insert_component(legacy_owner, player(&["n0", "n1", "n2", "n3"], 4.0))
+            .unwrap();
+        let mut legacy_runtime = SceneVideoRuntime::new(4);
+        legacy_runtime
+            .restore(&mut legacy_scene, &legacy, |_| Some(legacy_owner))
+            .unwrap();
+        let legacy_state = legacy_runtime.state(legacy_owner).unwrap();
+        assert_eq!(legacy_state.playback_speed, 1.0);
+        assert_eq!(legacy_state.frame, before.frame);
+        assert_eq!(legacy_state.elapsed.to_bits(), before.elapsed.to_bits());
+
+        // A changed descriptor speed reconciles without moving the saved phase.
+        let mut changed_scene = SceneGraph::new(4);
+        let changed_owner = spawn_ui(&mut changed_scene);
+        let mut changed = descriptor;
+        changed.playback_speed = 4.0;
+        changed_scene
+            .insert_component(changed_owner, changed)
+            .unwrap();
+        let mut changed_runtime = SceneVideoRuntime::new(4);
+        changed_runtime
+            .restore(&mut changed_scene, &saved, |_| Some(changed_owner))
+            .unwrap();
+        let state = changed_runtime.state(changed_owner).unwrap();
+        assert_eq!(state.playback_speed, 4.0);
+        assert_eq!(state.frame, before.frame);
+        assert_eq!(state.elapsed.to_bits(), before.elapsed.to_bits());
+        assert_eq!(state.time.to_bits(), before.time.to_bits());
     }
 }

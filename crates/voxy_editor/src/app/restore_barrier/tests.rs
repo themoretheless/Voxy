@@ -201,6 +201,7 @@ fn offline_audio_owner_freezes_with_game_and_keeps_exact_snapshot_during_draw() 
                 near: 1.,
                 far: 5.,
                 reverb_send: 1.0,
+                ..Default::default()
             },
         )
         .unwrap();

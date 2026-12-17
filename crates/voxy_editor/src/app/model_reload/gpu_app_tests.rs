@@ -1431,6 +1431,7 @@ fn qualify_editor_file_install(running: bool, with_text: bool, audio_mode: Edito
                     near: 1.,
                     far: 5.,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -2641,6 +2642,7 @@ fn qualify_native_editor_file_transition(active_to_idle: bool, native_to_offline
                 near: 1.,
                 far: 5.,
                 reverb_send: 1.0,
+                ..Default::default()
             },
         )
         .unwrap();

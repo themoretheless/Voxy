@@ -403,6 +403,7 @@ mod audio_import_tests {
                         near: 0.,
                         far: 5.,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();

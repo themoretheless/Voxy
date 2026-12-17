@@ -13,11 +13,12 @@ use super::AudioSource;
 use serde::{Deserialize, Serialize};
 use voxy_audio::{
     AUDIO_CHORUS_DELAY_MAX_MS, AUDIO_CHORUS_DELAY_MIN_MS, AUDIO_CHORUS_DEPTH_MAX,
-    AUDIO_CHORUS_RATE_MAX_HZ, AUDIO_CHORUS_SPREAD_MAX_DEGREES, AUDIO_DISTORTION_LEVEL_MAX,
-    AUDIO_ECHO_DECAY_RATIO_MAX, AUDIO_ECHO_DELAY_MAX_MS, AUDIO_ECHO_DELAY_MIN_MS,
-    AUDIO_FILTER_CUTOFF_MAX_HZ, AUDIO_FILTER_CUTOFF_MIN_HZ, AUDIO_FILTER_RESONANCE_MAX,
-    AUDIO_FILTER_RESONANCE_MIN, AudioFilterSettings, ChorusFilterSettings,
-    DistortionFilterSettings, EchoFilterSettings, HighPassFilterSettings, LowPassFilterSettings,
+    AUDIO_CHORUS_FEEDBACK_MAX, AUDIO_CHORUS_RATE_MAX_HZ, AUDIO_CHORUS_SPREAD_MAX_DEGREES,
+    AUDIO_DISTORTION_LEVEL_MAX, AUDIO_ECHO_DECAY_RATIO_MAX, AUDIO_ECHO_DELAY_MAX_MS,
+    AUDIO_ECHO_DELAY_MIN_MS, AUDIO_FILTER_CUTOFF_MAX_HZ, AUDIO_FILTER_CUTOFF_MIN_HZ,
+    AUDIO_FILTER_RESONANCE_MAX, AUDIO_FILTER_RESONANCE_MIN, AudioFilterSettings,
+    ChorusFilterSettings, DistortionFilterSettings, EchoFilterSettings, HighPassFilterSettings,
+    LowPassFilterSettings,
 };
 
 /// Authored low-pass biquad settings (`game.audio-lowpass.v1`).
@@ -135,7 +136,7 @@ impl AudioDistortionFilter {
 
 /// Authored echo filter settings (`game.audio-echo.v1`).
 ///
-/// `delay_ms` is finite within 10..=1000 ms (a bounded per-voice delay line),
+/// `delay_ms` is finite within 10..=5000 ms (a bounded per-voice delay line),
 /// `decay_ratio` is finite within `0..=AUDIO_ECHO_DECAY_RATIO_MAX` (0.99; the
 /// upper bound keeps the feedback loop's steady state finite), and
 /// `wet_mix`/`dry_mix` are finite within `0..=1`. Output is
@@ -143,6 +144,8 @@ impl AudioDistortionFilter {
 /// `input + delayed * decay_ratio`. A non-looping voice drains its echo tail
 /// with zero input for at most 4 s (`AUDIO_ECHO_MAX_TAIL_SECONDS`) or until
 /// repeats fall below -60 dB, whichever is shorter; later repeats are truncated.
+/// The full 5000 ms delay is accepted, but a delay longer than the 4 s tail cap
+/// emits no untruncated repeat after a one-shot clip ends.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AudioEchoFilter {
@@ -193,9 +196,13 @@ impl AudioEchoFilter {
 /// and `dry_mix` within `0..=1`, and `spread_degrees` within 0..=180 (right-ear
 /// LFO phase offset; omitted JSON defaults to 0). The instantaneous delay is
 /// `delay_ms * (1 + depth / 2 * sin(2*pi*(phase + ear_offset)))`, read by
-/// linear interpolation from a bounded stereo delay line. Processed after the
-/// biquads and before echo and the spatial chain; `wet_mix == 0` is an exact
-/// bypass of the wet sum.
+/// linear interpolation from a bounded stereo delay line. `feedback` within
+/// `0..=AUDIO_CHORUS_FEEDBACK_MAX` (omitted JSON defaults to legacy 0) feeds the
+/// first delayed voice back into the delay-line write; optional `wet_mix_2`
+/// and `wet_mix_3` in `0..=1` (omitted JSON defaults to 0) add a second and
+/// third modulated tap at LFO phase offsets 1/3 and 2/3 turn. Processed after
+/// the biquads and before echo and the spatial chain; all three omitted
+/// defaults are the exact legacy one-tap, no-feedback path.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AudioChorusFilter {
@@ -206,6 +213,12 @@ pub struct AudioChorusFilter {
     pub dry_mix: f32,
     #[serde(default)]
     pub spread_degrees: f32,
+    #[serde(default)]
+    pub feedback: f32,
+    #[serde(default)]
+    pub wet_mix_2: f32,
+    #[serde(default)]
+    pub wet_mix_3: f32,
 }
 impl Default for AudioChorusFilter {
     fn default() -> Self {
@@ -216,6 +229,9 @@ impl Default for AudioChorusFilter {
             wet_mix: 0.5,
             dry_mix: 0.5,
             spread_degrees: 0.0,
+            feedback: 0.0,
+            wet_mix_2: 0.0,
+            wet_mix_3: 0.0,
         }
     }
 }
@@ -235,6 +251,12 @@ impl AudioChorusFilter {
             && (0.0..=1.0).contains(&self.dry_mix)
             && self.spread_degrees.is_finite()
             && (0.0..=AUDIO_CHORUS_SPREAD_MAX_DEGREES).contains(&self.spread_degrees)
+            && self.feedback.is_finite()
+            && (0.0..=AUDIO_CHORUS_FEEDBACK_MAX).contains(&self.feedback)
+            && self.wet_mix_2.is_finite()
+            && (0.0..=1.0).contains(&self.wet_mix_2)
+            && self.wet_mix_3.is_finite()
+            && (0.0..=1.0).contains(&self.wet_mix_3)
     }
     /// DSP settings derived from this descriptor.
     #[must_use]
@@ -246,6 +268,9 @@ impl AudioChorusFilter {
             wet_mix: self.wet_mix,
             dry_mix: self.dry_mix,
             spread_degrees: self.spread_degrees,
+            feedback: self.feedback,
+            wet_mix_2: self.wet_mix_2,
+            wet_mix_3: self.wet_mix_3,
         }
     }
 }
@@ -392,7 +417,7 @@ mod tests {
         );
         assert!(
             !AudioEchoFilter {
-                delay_ms: 1001.0,
+                delay_ms: 5001.0,
                 ..echo
             }
             .valid()

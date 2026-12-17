@@ -2,17 +2,38 @@
 //!
 //! A table is authored scene data. Extraction resolves a copy of the text for
 //! display; the scene's authored [`crate::UiElement`] text remains the visible
-//! fallback when a key is missing or no table is active.
+//! fallback when a key is missing or no table is active. Templates support the
+//! legacy `{name}` substitution plus the bounded `plural`, `select` and
+//! `number` directives documented on [`format_localized_text_for_locale`].
 
 use crate::GameplayError;
-use crate::ui_scene::UiElement;
+use crate::UiInputHints;
+use crate::ui_scene::{UiDropdown, UiElement, UiTooltip};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use voxy_scene::SceneGraph;
+use voxy_scene::{NodeId, SceneGraph};
+
+mod format;
+pub use format::PluralCategory;
+pub use format::{format_localized_text, format_localized_text_for_locale};
+
+/// Maximum number of nested plural/select expansions.
+pub const MAX_LOCALIZATION_FORMAT_DEPTH: usize = format::MAX_LOCALIZATION_FORMAT_DEPTH;
+/// Hard cap for one formatted string, aligned with the scene UI text budget.
+pub const MAX_LOCALIZATION_FORMATTED_BYTES: usize = format::MAX_LOCALIZATION_FORMATTED_BYTES;
+
+/// Returns the CLDR cardinal plural category for a finite numeric value.
+#[must_use]
+pub fn cardinal_plural_category(locale: &str, value: f64) -> PluralCategory {
+    format::cardinal_plural_category(locale, value)
+}
 
 pub const LOCALIZATION_TABLE_SCHEMA: &str = "game.localization-table.v1";
 pub const LOCALIZATION_LOCALE_SCHEMA: &str = "game.localization-locale.v1";
 pub const UI_LOCALIZED_TEXT_SCHEMA: &str = "game.ui-localized-text.v1";
+pub const UI_LOCALIZED_TOOLTIP_SCHEMA: &str = "game.ui-localized-tooltip.v1";
+pub const UI_LOCALIZED_DROPDOWN_OPTIONS_SCHEMA: &str = "game.ui-localized-dropdown-options.v1";
+pub const UI_LOCALIZED_INPUT_HINTS_SCHEMA: &str = "game.ui-localized-input-hints.v1";
 
 pub const MAX_LOCALIZATION_ENTRIES: usize = 4096;
 pub const MAX_LOCALIZATION_LOCALES: usize = 64;
@@ -24,6 +45,7 @@ pub const MAX_LOCALIZATION_ARGUMENT_KEY_BYTES: usize = 128;
 pub const MAX_LOCALIZATION_ARGUMENT_VALUE_BYTES: usize = 1024;
 pub const MAX_LOCALIZATION_TRANSLATIONS: usize = 16_384;
 pub const MAX_LOCALIZATION_TABLE_TEXT_BYTES: usize = 1_048_576;
+pub const MAX_LOCALIZATION_DROPDOWN_OPTIONS: usize = 64;
 
 /// Stable keys mapped to translations. Locales are ASCII BCP 47-shaped tags
 /// (for example `en`, `pt-BR`, `zh-Hans-CN`) and are compared case-insensitively.
@@ -64,6 +86,36 @@ pub struct UiLocalizedText {
     pub key: String,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub arguments: BTreeMap<String, String>,
+}
+
+/// Localized replacement for a same-owner [`UiTooltip`]'s `text`.
+///
+/// Missing keys keep the authored tooltip text. The companion is resolved by
+/// `resolve_scene_ui_localized_extras` / `extract_scene_ui_with_localization`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiLocalizedTooltip {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub arguments: BTreeMap<String, String>,
+}
+
+/// Localized labels for a same-owner [`UiDropdown`]'s `options`, index by index.
+///
+/// The list must have exactly the authored option count (1..=64). Missing keys
+/// keep that option's authored label.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiLocalizedDropdownOptions {
+    pub options: Vec<UiLocalizedText>,
+}
+
+/// Localized replacements for both same-owner [`UiInputHints`] variants.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiLocalizedInputHints {
+    pub gestures: UiLocalizedText,
+    pub touch_buttons: UiLocalizedText,
 }
 
 fn valid_locale(locale: &str) -> bool {
@@ -162,6 +214,15 @@ fn valid_localization_text(text: &str) -> bool {
 
 fn valid_argument_name(name: &str) -> bool {
     valid_localization_key(name) && !name.chars().any(|character| matches!(character, '{' | '}'))
+}
+
+fn valid_localization_arguments(arguments: &BTreeMap<String, String>) -> bool {
+    arguments.len() <= MAX_LOCALIZATION_ARGUMENTS
+        && arguments.iter().all(|(name, value)| {
+            valid_argument_name(name)
+                && valid_localization_text(value)
+                && value.len() <= MAX_LOCALIZATION_ARGUMENT_VALUE_BYTES
+        })
 }
 
 fn same_locale(left: &str, right: &str) -> bool {
@@ -265,18 +326,46 @@ impl LocalizationTable {
     /// locale in the chain has a translation; callers keep authored fallback text.
     #[must_use]
     pub fn resolve(&self, key: &str, requested_locale: Option<&str>) -> Option<&str> {
+        self.resolve_in_locale(key, requested_locale)
+            .map(|(text, _)| text)
+    }
+
+    /// Like [`Self::resolve`], but returns `(text, locale)` where `locale` is
+    /// the tag that supplied the translation, so the formatter can use that
+    /// locale's plural rules.
+    #[must_use]
+    pub fn resolve_in_locale(
+        &self,
+        key: &str,
+        requested_locale: Option<&str>,
+    ) -> Option<(&str, &str)> {
         let entry = self.entries.iter().find(|entry| entry.key == key)?;
         for locale in self.locale_chain(requested_locale) {
-            if let Some(text) = entry
+            if let Some((matched, text)) = entry
                 .translations
                 .iter()
                 .find(|(candidate, _)| same_locale(candidate, locale))
-                .map(|(_, text)| text.as_str())
             {
-                return Some(text);
+                return Some((text.as_str(), matched.as_str()));
             }
         }
         None
+    }
+
+    /// Resolves and formats a translation using the matched locale's rules.
+    #[must_use]
+    pub fn format_localized(
+        &self,
+        key: &str,
+        requested_locale: Option<&str>,
+        arguments: &BTreeMap<String, String>,
+    ) -> Option<String> {
+        let (template, locale) = self.resolve_in_locale(key, requested_locale)?;
+        Some(format_localized_text_for_locale(
+            template,
+            arguments,
+            Some(locale),
+        ))
     }
 }
 
@@ -285,76 +374,85 @@ impl LocalizationLocale {
     pub fn valid(&self) -> bool {
         valid_locale(&self.locale)
     }
+
+    /// Replaces this descriptor's locale tag after validating it.
+    ///
+    /// # Errors
+    /// Rejects a malformed BCP 47-like tag and leaves the descriptor unchanged.
+    pub fn set_locale(&mut self, locale: &str) -> Result<(), GameplayError> {
+        if !valid_locale(locale) {
+            return Err("invalid game.localization-locale.v1 descriptor".into());
+        }
+        self.locale.clear();
+        self.locale.push_str(locale);
+        Ok(())
+    }
 }
 
 impl UiLocalizedText {
     #[must_use]
     pub fn valid(&self) -> bool {
-        valid_localization_key(&self.key)
-            && self.arguments.len() <= MAX_LOCALIZATION_ARGUMENTS
-            && self.arguments.iter().all(|(name, value)| {
-                valid_argument_name(name)
-                    && valid_localization_text(value)
-                    && value.len() <= MAX_LOCALIZATION_ARGUMENT_VALUE_BYTES
-            })
+        valid_localization_key(&self.key) && valid_localization_arguments(&self.arguments)
     }
 }
 
-/// Replace `{name}` placeholders with literal argument values.
-///
-/// `{{` and `}}` emit literal braces. Unknown or missing arguments and
-/// malformed/empty placeholders stay in the output unchanged. Substituted
-/// values are never rescanned, so translations cannot execute formatting or
-/// recursively expand braces. Missing arguments are not an error.
-#[must_use]
-pub fn format_localized_text(template: &str, arguments: &BTreeMap<String, String>) -> String {
-    let bytes = template.as_bytes();
-    let mut out = String::with_capacity(template.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'{' => {
-                if bytes.get(index + 1) == Some(&b'{') {
-                    out.push('{');
-                    index += 2;
-                    continue;
-                }
-                let mut close = index + 1;
-                while close < bytes.len() && bytes[close] != b'{' && bytes[close] != b'}' {
-                    close += 1;
-                }
-                if close > index + 1 && bytes.get(close) == Some(&b'}') {
-                    let name = &template[index + 1..close];
-                    if let Some(value) = arguments.get(name) {
-                        out.push_str(value);
-                    } else {
-                        out.push_str(&template[index..=close]);
-                    }
-                    index = close + 1;
-                } else {
-                    out.push('{');
-                    index += 1;
-                }
-            }
-            b'}' => {
-                if bytes.get(index + 1) == Some(&b'}') {
-                    index += 2;
-                } else {
-                    index += 1;
-                }
-                out.push('}');
-            }
-            _ => {
-                let start = index;
-                index += 1;
-                while index < bytes.len() && bytes[index] != b'{' && bytes[index] != b'}' {
-                    index += 1;
-                }
-                out.push_str(&template[start..index]);
-            }
-        }
+impl UiLocalizedTooltip {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        valid_localization_key(&self.key) && valid_localization_arguments(&self.arguments)
     }
-    out
+}
+
+impl UiLocalizedDropdownOptions {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        !self.options.is_empty()
+            && self.options.len() <= MAX_LOCALIZATION_DROPDOWN_OPTIONS
+            && self.options.iter().all(UiLocalizedText::valid)
+    }
+}
+
+impl UiLocalizedInputHints {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.gestures.valid() && self.touch_buttons.valid()
+    }
+}
+
+/// Switches the scene's active locale without editing a component by hand.
+///
+/// Updates the existing active [`LocalizationLocale`], or adds one at a new
+/// root node when the scene uses only the table's default locale. Lookup still
+/// follows the table's locale chain, so an undeclared tag falls back normally.
+///
+/// # Errors
+/// Rejects malformed locale tags, conflicting active locale selections and a
+/// full scene graph.
+pub fn switch_scene_locale(scene: &mut SceneGraph, locale: &str) -> Result<(), GameplayError> {
+    if !valid_locale(locale) {
+        return Err("invalid game.localization-locale.v1 descriptor".into());
+    }
+    let owners: Vec<NodeId> = scene
+        .active_components::<LocalizationLocale>()
+        .map(|(owner, _)| owner)
+        .collect();
+    if owners.len() > 1 {
+        return Err("multiple active game.localization-locale.v1 descriptors".into());
+    }
+    if let Some(owner) = owners.first()
+        && let Some(localized) = scene.component_mut::<LocalizationLocale>(*owner)?
+    {
+        localized.set_locale(locale)?;
+        return Ok(());
+    }
+    let owner = scene.spawn(None, voxy_scene::Transform::default())?;
+    scene.insert_component(
+        owner,
+        LocalizationLocale {
+            locale: locale.to_owned(),
+        },
+    )?;
+    Ok(())
 }
 
 /// Validates all localization metadata in `scene`.
@@ -403,6 +501,48 @@ pub fn validate_localization_metadata(scene: &SceneGraph) -> Result<(), Gameplay
         if scene.component::<UiElement>(owner)?.is_none() {
             return Err(
                 "game.ui-localized-text.v1 requires a same-owner game.ui-element.v1".into(),
+            );
+        }
+    }
+    for (owner, localized) in scene.components::<UiLocalizedTooltip>() {
+        if !localized.valid() {
+            return Err("invalid game.ui-localized-tooltip.v1 descriptor".into());
+        }
+        if scene.component::<UiTooltip>(owner)?.is_none() {
+            return Err(
+                "game.ui-localized-tooltip.v1 requires a same-owner game.ui-tooltip.v1".into(),
+            );
+        }
+    }
+    for (owner, localized) in scene.components::<UiLocalizedDropdownOptions>() {
+        if !localized.valid() {
+            return Err("invalid game.ui-localized-dropdown-options.v1 descriptor".into());
+        }
+        let Some(dropdown) = scene.component::<UiDropdown>(owner)? else {
+            return Err(
+                "game.ui-localized-dropdown-options.v1 requires a same-owner game.ui-dropdown.v1"
+                    .into(),
+            );
+        };
+        if localized.options.len() != dropdown.options.len() {
+            return Err(
+                "game.ui-localized-dropdown-options.v1 must match the dropdown option count".into(),
+            );
+        }
+    }
+    for (owner, localized) in scene.components::<UiLocalizedInputHints>() {
+        if !localized.valid() {
+            return Err("invalid game.ui-localized-input-hints.v1 descriptor".into());
+        }
+        if scene.component::<UiInputHints>(owner)?.is_none() {
+            return Err(
+                "game.ui-localized-input-hints.v1 requires a same-owner game.ui-input-hints.v1"
+                    .into(),
+            );
+        }
+        if scene.component::<UiElement>(owner)?.is_none() {
+            return Err(
+                "game.ui-localized-input-hints.v1 requires a same-owner game.ui-element.v1".into(),
             );
         }
     }
@@ -968,5 +1108,576 @@ mod tests {
         spawn_table(&mut scene, table());
         assert!(crate::validate_game_descriptors(&scene, 8).is_err());
         assert!(extract_scene_ui(&scene, [800.0, 600.0], 8).is_err());
+    }
+
+    fn format_args(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    fn plural(template: &str, locale: Option<&str>, count: &str) -> String {
+        format_localized_text_for_locale(template, &format_args(&[("count", count)]), locale)
+    }
+
+    #[test]
+    fn plural_directive_matches_cldr_cardinal_rules_for_en_ru_pl_cs_ar() {
+        let en = "{count:plural,one=one item|other={count} items}";
+        for (count, expected) in [
+            ("1", "one item"),
+            ("2", "2 items"),
+            ("0", "0 items"),
+            ("1.0", "1.0 items"),
+            ("21", "21 items"),
+            ("-1", "one item"),
+        ] {
+            assert_eq!(plural(en, Some("en"), count), expected, "en {count}");
+        }
+
+        let categories = "{count:plural,one=one|few=few|many=many|other=other}";
+        let cases: &[(&str, &[(&str, &str)])] = &[
+            (
+                "ru",
+                &[
+                    ("1", "one"),
+                    ("2", "few"),
+                    ("3", "few"),
+                    ("4", "few"),
+                    ("5", "many"),
+                    ("0", "many"),
+                    ("11", "many"),
+                    ("12", "many"),
+                    ("14", "many"),
+                    ("21", "one"),
+                    ("22", "few"),
+                    ("25", "many"),
+                    ("101", "one"),
+                    ("111", "many"),
+                    ("1.5", "other"),
+                    ("2.0", "other"),
+                ],
+            ),
+            (
+                "pl",
+                &[
+                    ("1", "one"),
+                    ("2", "few"),
+                    ("4", "few"),
+                    ("5", "many"),
+                    ("12", "many"),
+                    ("21", "many"),
+                    ("22", "few"),
+                    ("24", "few"),
+                    ("112", "many"),
+                    ("1.5", "other"),
+                ],
+            ),
+            (
+                "cs",
+                &[
+                    ("1", "one"),
+                    ("2", "few"),
+                    ("4", "few"),
+                    ("5", "other"),
+                    ("0", "other"),
+                    ("1.5", "many"),
+                ],
+            ),
+        ];
+        for (locale, cases) in cases {
+            for &(count, expected) in *cases {
+                assert_eq!(
+                    plural(categories, Some(locale), count),
+                    expected,
+                    "{locale} {count}"
+                );
+            }
+        }
+
+        let arabic = "{count:plural,zero=zero|one=one|two=two|few=few|many=many|other=other}";
+        for (count, expected) in [
+            ("0", "zero"),
+            ("1", "one"),
+            ("2", "two"),
+            ("3", "few"),
+            ("10", "few"),
+            ("11", "many"),
+            ("99", "many"),
+            ("100", "other"),
+            ("103", "few"),
+            ("111", "many"),
+        ] {
+            assert_eq!(plural(arabic, Some("ar"), count), expected, "ar {count}");
+        }
+
+        // Region subtags use the language's rules; unsupported languages fall
+        // back to the generic one/other rule.
+        assert_eq!(plural(categories, Some("RU-ru"), "22"), "few");
+        assert_eq!(plural(categories, Some("ja"), "2"), "other");
+        assert_eq!(plural(categories, Some("ja"), "1"), "one");
+        assert_eq!(cardinal_plural_category("ru", 22.0), PluralCategory::Few);
+        assert_eq!(cardinal_plural_category("ar", 2.0), PluralCategory::Two);
+        assert_eq!(cardinal_plural_category("pl", 12.0), PluralCategory::Many);
+        assert_eq!(cardinal_plural_category("cs", 1.5), PluralCategory::Many);
+        assert_eq!(cardinal_plural_category("en", 1.0), PluralCategory::One);
+        assert_eq!(
+            cardinal_plural_category("en", f64::NAN),
+            PluralCategory::Other
+        );
+    }
+
+    #[test]
+    fn plural_missing_category_falls_back_to_other_or_literal() {
+        let only_other = "{count:plural,other={count} things}";
+        assert_eq!(plural(only_other, Some("ru"), "1"), "1 things");
+        assert_eq!(
+            plural(only_other, Some("ru"), "not a number"),
+            "not a number things"
+        );
+        let only_one = "{count:plural,one=one thing}";
+        assert_eq!(
+            plural(only_one, Some("en"), "2"),
+            "{count:plural,one=one thing}"
+        );
+        assert_eq!(
+            format_localized_text_for_locale(
+                "{count:plural,one=one|other=other}",
+                &BTreeMap::new(),
+                Some("en"),
+            ),
+            "{count:plural,one=one|other=other}"
+        );
+        let no_other = "{count:plural,one=one}";
+        assert_eq!(
+            plural(no_other, Some("en"), "word"),
+            "{count:plural,one=one}"
+        );
+    }
+
+    #[test]
+    fn select_matches_exact_then_case_insensitive_and_falls_back_to_other() {
+        let template = "{gender:select,male=He liked it|female=She liked it|other=They liked it}";
+        for (value, expected) in [
+            ("male", "He liked it"),
+            ("female", "She liked it"),
+            ("unknown", "They liked it"),
+            ("MALE", "He liked it"),
+        ] {
+            assert_eq!(
+                format_localized_text_for_locale(
+                    template,
+                    &format_args(&[("gender", value)]),
+                    None,
+                ),
+                expected
+            );
+        }
+        assert_eq!(
+            format_localized_text_for_locale(
+                "{gender:select,male=He}",
+                &format_args(&[("gender", "other")]),
+                None,
+            ),
+            "{gender:select,male=He}"
+        );
+        assert_eq!(
+            format_localized_text_for_locale(template, &BTreeMap::new(), None),
+            template
+        );
+        let cased = "{g:select,Foo=upper|foo=lower|other=other}";
+        assert_eq!(
+            format_localized_text_for_locale(cased, &format_args(&[("g", "Foo")]), None),
+            "upper"
+        );
+        assert_eq!(
+            format_localized_text_for_locale(cased, &format_args(&[("g", "foo")]), None),
+            "lower"
+        );
+    }
+
+    #[test]
+    fn nested_placeholders_and_escaped_braces_work_inside_choices() {
+        let args = format_args(&[
+            ("user", "Ada"),
+            ("count", "3"),
+            ("item", "apple"),
+            ("gender", "female"),
+        ]);
+        assert_eq!(
+            format_localized_text_for_locale(
+                "{user} has {count:plural,one={count} {item}|other={count} {item}s} \
+                 {gender:select,male=for him|female=for her|other=for them}",
+                &args,
+                Some("en"),
+            ),
+            "Ada has 3 apples for her"
+        );
+        assert_eq!(
+            format_localized_text_for_locale(
+                "{gender:select,female={user} has {count:plural,one=one {item}|other={count} {item}s}|other=none}",
+                &args,
+                Some("en"),
+            ),
+            "Ada has 3 apples"
+        );
+        assert_eq!(
+            format_localized_text_for_locale(
+                "{count:plural,one={{{count}}} item|other={{{count}}} items}",
+                &format_args(&[("count", "2")]),
+                Some("en"),
+            ),
+            "{2} items"
+        );
+        assert_eq!(
+            format_localized_text_for_locale(
+                "{count:plural,one={{literal}}|other={{literal}}s}",
+                &format_args(&[("count", "1")]),
+                Some("en"),
+            ),
+            "{literal}"
+        );
+        assert_eq!(
+            format_localized_text_for_locale(
+                "{raw}",
+                &format_args(&[("raw", "{count:plural,one=x|other=y}")]),
+                None,
+            ),
+            "{count:plural,one=x|other=y}"
+        );
+    }
+
+    #[test]
+    fn malformed_directives_are_literal_and_never_panic() {
+        let args = format_args(&[("count", "2"), ("word", "abc"), ("gender", "x")]);
+        for template in [
+            "{count:plural,one}",
+            "{count:plural,}",
+            "{count:plural,,|x}",
+            "{count:plural,=x|other=y}",
+            "{count:unknown,one=x}",
+            "{:select,other=x}",
+            "{count:number,abc}",
+            "{count:number,0.}",
+            "{count:number,0.0000000000000}",
+            "{unbalanced",
+            "{unbalanced {count}",
+            "{}",
+            "{ }",
+            "{{{{",
+            "}}}}",
+        ] {
+            let formatted = format_localized_text_for_locale(template, &args, Some("en"));
+            assert!(!formatted.is_empty() || template.is_empty());
+        }
+        assert_eq!(
+            format_localized_text_for_locale("{count:number}", &args, None),
+            "2"
+        );
+        assert_eq!(
+            format_localized_text_for_locale("{word:number}", &args, None),
+            "{word:number}"
+        );
+        assert_eq!(
+            format_localized_text_for_locale("{word:plural,one=one|other=other}", &args, None),
+            "other"
+        );
+        assert_eq!(
+            format_localized_text_for_locale("{unbalanced {count}", &args, None),
+            "{unbalanced 2"
+        );
+        assert_eq!(
+            format_localized_text_for_locale("{count:plural,one=x", &args, None),
+            "{count:plural,one=x"
+        );
+        assert_eq!(
+            format_localized_text_for_locale("{gender:select,other=}", &args, None),
+            ""
+        );
+    }
+
+    #[test]
+    fn number_directive_formats_integers_decimals_grouping_and_signs() {
+        let args = format_args(&[("value", "1234.567")]);
+        assert_eq!(format_localized_text("{value:number}", &args), "1234.567");
+        assert_eq!(format_localized_text("{value:number,0}", &args), "1235");
+        assert_eq!(format_localized_text("{value:number,0.0}", &args), "1234.6");
+        assert_eq!(
+            format_localized_text("{value:number,0.00}", &args),
+            "1234.57"
+        );
+        assert_eq!(
+            format_localized_text("{value:number,#,##0.0}", &args),
+            "1,234.6"
+        );
+        assert_eq!(
+            format_localized_text("{value:number,+0.0}", &args),
+            "+1234.6"
+        );
+        assert_eq!(
+            format_localized_text("{value:number,0.0}", &format_args(&[("value", "-2")])),
+            "-2.0"
+        );
+        assert_eq!(
+            format_localized_text("{value:number}", &format_args(&[("value", "1e3")])),
+            "1000"
+        );
+        assert_eq!(
+            format_localized_text("{value:number}", &format_args(&[("value", "NaN")])),
+            "{value:number}"
+        );
+    }
+
+    #[test]
+    fn nested_directives_are_depth_limited_and_output_is_byte_bounded() {
+        let mut deep = String::new();
+        for _ in 0..12 {
+            deep.push_str("{choice:select,x=");
+        }
+        deep.push_str("leaf");
+        for _ in 0..12 {
+            deep.push('}');
+        }
+        let result =
+            format_localized_text_for_locale(&deep, &format_args(&[("choice", "x")]), None);
+        assert!(result.contains("leaf"));
+        assert_eq!(result.matches("leaf").count(), 1);
+        assert_eq!(result.matches("{choice:select").count(), 4);
+        assert!(result.len() < deep.len());
+        assert_eq!(MAX_LOCALIZATION_FORMAT_DEPTH, 8);
+
+        let argument = "é".repeat(1024);
+        let bounded = format_localized_text_for_locale(
+            &"{x}".repeat(100),
+            &format_args(&[("x", &argument)]),
+            None,
+        );
+        assert_eq!(bounded.len(), MAX_LOCALIZATION_FORMATTED_BYTES);
+        assert!(bounded.chars().all(|character| character == 'é'));
+        assert_eq!(
+            format_localized_text_for_locale(&"{x}".repeat(100), &format_args(&[("x", "a")]), None)
+                .len(),
+            100
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one scene exercises every companion and ownership rule"
+    )]
+    fn localized_companion_components_validate_shape_and_ownership() {
+        let mut scene = SceneGraph::new(8);
+        let owner = spawn_ui(&mut scene);
+        let localized = UiLocalizedText {
+            key: "greeting".into(),
+            arguments: BTreeMap::new(),
+        };
+        scene
+            .insert_component(
+                owner,
+                UiLocalizedTooltip {
+                    key: "greeting".into(),
+                    arguments: BTreeMap::new(),
+                },
+            )
+            .unwrap();
+        assert!(validate_localization_metadata(&scene).is_err());
+        scene
+            .insert_component(
+                owner,
+                UiTooltip {
+                    text: "Authored".into(),
+                    font: "body".into(),
+                    delay: 0.5,
+                },
+            )
+            .unwrap();
+        validate_localization_metadata(&scene).unwrap();
+
+        scene
+            .insert_component(
+                owner,
+                UiLocalizedDropdownOptions {
+                    options: vec![localized.clone()],
+                },
+            )
+            .unwrap();
+        assert!(validate_localization_metadata(&scene).is_err());
+        scene
+            .insert_component(
+                owner,
+                crate::ui_scene::UiDropdown {
+                    options: vec!["One".into(), "Two".into()],
+                    open: false,
+                },
+            )
+            .unwrap();
+        assert!(validate_localization_metadata(&scene).is_err());
+        scene
+            .insert_component(
+                owner,
+                UiLocalizedDropdownOptions {
+                    options: vec![localized.clone(), localized.clone()],
+                },
+            )
+            .unwrap();
+        validate_localization_metadata(&scene).unwrap();
+
+        scene
+            .insert_component(
+                owner,
+                UiLocalizedInputHints {
+                    gestures: localized.clone(),
+                    touch_buttons: localized.clone(),
+                },
+            )
+            .unwrap();
+        assert!(validate_localization_metadata(&scene).is_err());
+        scene
+            .insert_component(
+                owner,
+                crate::UiInputHints {
+                    gestures: "Drag".into(),
+                    touch_buttons: "Buttons".into(),
+                },
+            )
+            .unwrap();
+        validate_localization_metadata(&scene).unwrap();
+        scene
+            .component_mut::<UiLocalizedInputHints>(owner)
+            .unwrap()
+            .unwrap()
+            .gestures
+            .key
+            .clear();
+        assert!(validate_localization_metadata(&scene).is_err());
+        scene
+            .component_mut::<UiLocalizedInputHints>(owner)
+            .unwrap()
+            .unwrap()
+            .gestures
+            .key = "greeting".into();
+        validate_localization_metadata(&scene).unwrap();
+
+        assert!(
+            !UiLocalizedTooltip {
+                key: String::new(),
+                arguments: BTreeMap::new()
+            }
+            .valid()
+        );
+        assert!(
+            !UiLocalizedDropdownOptions {
+                options: Vec::new()
+            }
+            .valid()
+        );
+    }
+
+    #[test]
+    fn localized_companion_serde_shapes_default_arguments_and_reject_unknown_fields() {
+        let tip: UiLocalizedTooltip = serde_json::from_value(json!({"key": "tip"})).unwrap();
+        assert!(tip.arguments.is_empty());
+        assert!(
+            serde_json::to_value(&tip)
+                .unwrap()
+                .get("arguments")
+                .is_none()
+        );
+        assert_eq!(
+            serde_json::from_value::<UiLocalizedTooltip>(serde_json::to_value(&tip).unwrap())
+                .unwrap(),
+            tip
+        );
+        assert!(
+            serde_json::from_value::<UiLocalizedTooltip>(json!({"key": "tip", "extra": true}))
+                .is_err()
+        );
+        let options: UiLocalizedDropdownOptions = serde_json::from_value(json!({
+            "options": [{"key": "a"}, {"key": "b", "arguments": {"n": "2"}}]
+        }))
+        .unwrap();
+        assert!(options.valid());
+        assert_eq!(
+            options.options[1].arguments.get("n").map(String::as_str),
+            Some("2")
+        );
+        let hints: UiLocalizedInputHints = serde_json::from_value(json!({
+            "gestures": {"key": "g"}, "touch_buttons": {"key": "t", "arguments": {"n": "1"}}
+        }))
+        .unwrap();
+        assert!(hints.valid());
+        assert!(
+            serde_json::from_value::<UiLocalizedInputHints>(json!({"gestures": {"key": "g"}}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn locale_helpers_update_or_add_the_active_locale_selector() {
+        let mut scene = SceneGraph::new(8);
+        spawn_table(&mut scene, table());
+        let label = spawn_ui(&mut scene);
+        scene
+            .component_mut::<UiElement>(label)
+            .unwrap()
+            .unwrap()
+            .text = Some(crate::UiText {
+            font: "body".into(),
+            content: "Authored".into(),
+            size: 18.0,
+            color: [1.0; 4],
+        });
+        scene
+            .insert_component(
+                label,
+                UiLocalizedText {
+                    key: "greeting".into(),
+                    arguments: format_args(&[("name", "Ada")]),
+                },
+            )
+            .unwrap();
+        switch_scene_locale(&mut scene, "de").unwrap();
+        let snapshot = extract_scene_ui(&scene, [800.0, 600.0], 8).unwrap();
+        assert_eq!(
+            snapshot.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "Hallo, Ada!"
+        );
+        switch_scene_locale(&mut scene, "fr").unwrap();
+        assert_eq!(scene.active_components::<LocalizationLocale>().count(), 1);
+        let snapshot = extract_scene_ui(&scene, [800.0, 600.0], 8).unwrap();
+        assert_eq!(
+            snapshot.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "Bonjour, Ada !"
+        );
+        assert!(switch_scene_locale(&mut scene, "not a locale").is_err());
+        let snapshot = extract_scene_ui(&scene, [800.0, 600.0], 8).unwrap();
+        assert_eq!(
+            snapshot.elements[0]
+                .descriptor
+                .text
+                .as_ref()
+                .unwrap()
+                .content,
+            "Bonjour, Ada !"
+        );
+        let mut selector = LocalizationLocale {
+            locale: "en".into(),
+        };
+        selector.set_locale("pt-BR").unwrap();
+        assert_eq!(selector.locale, "pt-BR");
+        assert!(selector.set_locale("bad tag").is_err());
+        assert_eq!(selector.locale, "pt-BR");
     }
 }

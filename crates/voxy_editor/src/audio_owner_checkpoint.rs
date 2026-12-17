@@ -263,6 +263,7 @@ mod tests {
             near: 1.,
             far: 5.,
             reverb_send: 1.0,
+            ..Default::default()
         };
         scene.insert_component(owner, source.clone()).unwrap();
         let mut inputs = ImportInputs::new(1, 4);

@@ -1,9 +1,11 @@
 //! Locale resolution for UI snapshots. The authored scene stays untouched.
 
-use super::{UiAccessibility, UiElement};
+use super::{UiAccessibility, UiDropdown, UiElement, UiTooltip};
 use crate::GameplayError;
+use crate::UiInputHints;
 use crate::localization::{
-    LocalizationLocale, LocalizationTable, UiLocalizedText, format_localized_text,
+    LocalizationLocale, LocalizationTable, UiLocalizedDropdownOptions, UiLocalizedInputHints,
+    UiLocalizedText, UiLocalizedTooltip, format_localized_text_for_locale,
     validate_localization_metadata,
 };
 use std::collections::HashMap;
@@ -37,14 +39,18 @@ pub(super) fn resolve_scene_ui_text(
         let Some(authored) = element.text.as_ref() else {
             continue;
         };
-        let Some(template) = table.resolve(&localized.key, requested) else {
+        let Some((template, locale)) = table.resolve_in_locale(&localized.key, requested) else {
             continue;
         };
         resolved.insert(
             owner,
             ResolvedUiText {
                 authored: authored.content.clone(),
-                content: format_localized_text(template, &localized.arguments),
+                content: format_localized_text_for_locale(
+                    template,
+                    &localized.arguments,
+                    Some(locale),
+                ),
             },
         );
     }
@@ -72,12 +78,132 @@ pub(super) fn localize_accessibility(
     }
 }
 
+/// Resolved localization companions that live outside `UiElement.text`.
+///
+/// Tooltip text, dropdown option labels and input-hint variants are authored on
+/// their own components, not on the element descriptor held by
+/// [`super::SceneUiSnapshot`]. This map carries their localized values for the
+/// active locale, keyed by owner. A missing key or translation keeps the
+/// authored fallback, exactly like snapshot text.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SceneUiLocalizedExtras {
+    /// `UiLocalizedTooltip` text for every owner that declared one.
+    pub tooltips: HashMap<NodeId, String>,
+    /// `UiLocalizedDropdownOptions` labels for every owner that declared them.
+    pub dropdown_options: HashMap<NodeId, Vec<String>>,
+    /// `UiLocalizedInputHints` variants for every owner that declared them.
+    pub input_hints: HashMap<NodeId, UiInputHints>,
+}
+
+/// Resolves the optional localized tooltip, dropdown-option and input-hint
+/// companions for the active table and locale.
+///
+/// Invalid metadata is rejected like in snapshot extraction. Owners without a
+/// localized companion are absent from the maps; an unresolved key keeps the
+/// authored text of the matching descriptor.
+///
+/// # Errors
+/// Rejects malformed localization metadata and conflicting active owners.
+pub fn resolve_scene_ui_localized_extras(
+    scene: &SceneGraph,
+) -> Result<SceneUiLocalizedExtras, GameplayError> {
+    validate_localization_metadata(scene)?;
+    let mut extras = SceneUiLocalizedExtras::default();
+    let Some((_, table)) = scene.active_components::<LocalizationTable>().next() else {
+        return Ok(extras);
+    };
+    let requested = scene
+        .active_components::<LocalizationLocale>()
+        .next()
+        .map(|(_, locale)| locale.locale.as_str());
+    for (owner, localized) in scene.components::<UiLocalizedTooltip>() {
+        let Some(tooltip) = scene.component::<UiTooltip>(owner)? else {
+            return Err(
+                "game.ui-localized-tooltip.v1 requires a same-owner game.ui-tooltip.v1".into(),
+            );
+        };
+        let text = table
+            .resolve_in_locale(&localized.key, requested)
+            .map_or_else(
+                || tooltip.text.clone(),
+                |(template, locale)| {
+                    format_localized_text_for_locale(template, &localized.arguments, Some(locale))
+                },
+            );
+        extras.tooltips.insert(owner, text);
+    }
+    for (owner, localized) in scene.components::<UiLocalizedDropdownOptions>() {
+        let Some(dropdown) = scene.component::<UiDropdown>(owner)? else {
+            return Err(
+                "game.ui-localized-dropdown-options.v1 requires a same-owner game.ui-dropdown.v1"
+                    .into(),
+            );
+        };
+        let options = dropdown
+            .options
+            .iter()
+            .enumerate()
+            .map(|(index, authored)| {
+                localized
+                    .options
+                    .get(index)
+                    .and_then(|option| {
+                        table
+                            .resolve_in_locale(&option.key, requested)
+                            .map(|(template, locale)| {
+                                format_localized_text_for_locale(
+                                    template,
+                                    &option.arguments,
+                                    Some(locale),
+                                )
+                            })
+                    })
+                    .unwrap_or_else(|| authored.clone())
+            })
+            .collect();
+        extras.dropdown_options.insert(owner, options);
+    }
+    for (owner, localized) in scene.components::<UiLocalizedInputHints>() {
+        let Some(hints) = scene.component::<UiInputHints>(owner)? else {
+            return Err(
+                "game.ui-localized-input-hints.v1 requires a same-owner game.ui-input-hints.v1"
+                    .into(),
+            );
+        };
+        let resolve = |fallback: &str, localized: &UiLocalizedText| {
+            table
+                .resolve_in_locale(&localized.key, requested)
+                .map_or_else(
+                    || fallback.to_owned(),
+                    |(template, locale)| {
+                        format_localized_text_for_locale(
+                            template,
+                            &localized.arguments,
+                            Some(locale),
+                        )
+                    },
+                )
+        };
+        extras.input_hints.insert(
+            owner,
+            UiInputHints {
+                gestures: resolve(&hints.gestures, &localized.gestures),
+                touch_buttons: resolve(&hints.touch_buttons, &localized.touch_buttons),
+            },
+        );
+    }
+    Ok(extras)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::localization::LocalizationEntry;
     use crate::ui_scene::tests::element;
-    use crate::{UiAccessibility, UiRole, UiText, UiTextInput, UiTooltip, extract_scene_ui};
+    use crate::{
+        UiAccessibility, UiRole, UiText, UiTextInput, UiTooltip, extract_scene_ui,
+        extract_scene_ui_with_localization,
+    };
     use std::collections::BTreeMap;
     use voxy_scene::Transform;
 
@@ -485,5 +611,398 @@ mod tests {
         assert!(extract_scene_ui(&scene, [800.0, 600.0], 4).is_err());
         scene.set_active(first, false).unwrap();
         assert!(extract_scene_ui(&scene, [800.0, 600.0], 4).is_ok());
+    }
+
+    #[test]
+    fn plural_directive_uses_the_locale_that_supplied_the_translation() {
+        let mut scene = voxy_scene::SceneGraph::new(6);
+        let mut localized_table = table();
+        localized_table.entries.push(entry(
+            "apples",
+            &[
+                (
+                    "en",
+                    "{count:plural,one={count} apple|other={count} apples}",
+                ),
+                (
+                    "ru",
+                    "{count:plural,one={count} яблоко|few={count} яблока|many={count} яблок|other={count} яблока}",
+                ),
+            ],
+        ));
+        localized_table.entries.push(entry(
+            "fallback_plural",
+            &[(
+                "en",
+                "{count:plural,one={count} apple|other={count} apples}",
+            )],
+        ));
+        let table_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(table_owner, localized_table)
+            .unwrap();
+        let owner =
+            add_localized_label(&mut scene, "Authored fallback", "apples", &[("count", "1")]);
+        assert_eq!(
+            text_of(&extract_scene_ui(&scene, [800.0, 600.0], 4).unwrap(), owner),
+            "1 apple"
+        );
+
+        let locale_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                locale_owner,
+                LocalizationLocale {
+                    locale: "ru".into(),
+                },
+            )
+            .unwrap();
+        for (count, expected) in [
+            ("1", "1 яблоко"),
+            ("2", "2 яблока"),
+            ("5", "5 яблок"),
+            ("11", "11 яблок"),
+            ("21", "21 яблоко"),
+            ("1.5", "1.5 яблока"),
+        ] {
+            scene
+                .component_mut::<UiLocalizedText>(owner)
+                .unwrap()
+                .unwrap()
+                .arguments
+                .insert("count".into(), count.into());
+            let snapshot = extract_scene_ui(&scene, [800.0, 600.0], 4).unwrap();
+            assert_eq!(text_of(&snapshot, owner), expected, "ru count {count}");
+        }
+
+        // The French fallback has no entry for this key, so the English
+        // translation is used with English rules (not the requested Russian).
+        let fallback = add_localized_label(
+            &mut scene,
+            "Authored fallback",
+            "fallback_plural",
+            &[("count", "2")],
+        );
+        assert_eq!(
+            text_of(
+                &extract_scene_ui(&scene, [800.0, 600.0], 5).unwrap(),
+                fallback
+            ),
+            "2 apples"
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one authored scene covers tooltip, dropdown-option and input-hint resolution"
+    )]
+    fn localized_companions_resolve_into_extras_without_changing_snapshot_geometry() {
+        let mut scene = voxy_scene::SceneGraph::new(10);
+        let mut localized_table = table();
+        localized_table.entries.extend([
+            entry(
+                "tip",
+                &[("en", "Tip for {name}"), ("fr", "Aide pour {name}")],
+            ),
+            entry(
+                "choice.first",
+                &[("en", "First option"), ("fr", "Première option")],
+            ),
+            entry("choice.second", &[("en", "Second option")]),
+            entry(
+                "hint.gestures",
+                &[("en", "Drag to move"), ("fr", "Glisser pour bouger")],
+            ),
+            entry(
+                "hint.buttons",
+                &[("en", "Use arrows"), ("fr", "Utiliser les flèches")],
+            ),
+        ]);
+        let table_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(table_owner, localized_table)
+            .unwrap();
+
+        let tip_owner = add_localized_label(
+            &mut scene,
+            "Authored fallback",
+            "greeting",
+            &[("name", "Ada")],
+        );
+        scene
+            .insert_component(
+                tip_owner,
+                UiAccessibility {
+                    role: UiRole::Button,
+                    label: "Authored fallback".into(),
+                    description: String::new(),
+                    hidden: false,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                tip_owner,
+                UiTooltip {
+                    text: "Authored tip".into(),
+                    font: "body".into(),
+                    delay: 0.5,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                tip_owner,
+                UiLocalizedTooltip {
+                    key: "tip".into(),
+                    arguments: BTreeMap::from([("name".into(), "Ada".into())]),
+                },
+            )
+            .unwrap();
+
+        let missing_tip = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(missing_tip, element(None)).unwrap();
+        scene
+            .insert_component(
+                missing_tip,
+                UiTooltip {
+                    text: "Missing-authored".into(),
+                    font: "body".into(),
+                    delay: 0.25,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                missing_tip,
+                UiLocalizedTooltip {
+                    key: "missing.key".into(),
+                    arguments: BTreeMap::new(),
+                },
+            )
+            .unwrap();
+
+        let dropdown_owner =
+            add_localized_label(&mut scene, "Dropdown", "greeting", &[("name", "Ada")]);
+        scene
+            .insert_component(
+                dropdown_owner,
+                UiDropdown {
+                    options: vec!["one".into(), "two".into()],
+                    open: true,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                dropdown_owner,
+                UiLocalizedDropdownOptions {
+                    options: vec![
+                        UiLocalizedText {
+                            key: "choice.first".into(),
+                            arguments: BTreeMap::new(),
+                        },
+                        UiLocalizedText {
+                            key: "missing.key".into(),
+                            arguments: BTreeMap::new(),
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+
+        let hint_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(hint_owner, label("WASD")).unwrap();
+        scene
+            .insert_component(
+                hint_owner,
+                UiInputHints {
+                    gestures: "Authored gestures".into(),
+                    touch_buttons: "Authored buttons".into(),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                hint_owner,
+                UiLocalizedInputHints {
+                    gestures: UiLocalizedText {
+                        key: "hint.gestures".into(),
+                        arguments: BTreeMap::new(),
+                    },
+                    touch_buttons: UiLocalizedText {
+                        key: "hint.buttons".into(),
+                        arguments: BTreeMap::new(),
+                    },
+                },
+            )
+            .unwrap();
+
+        let plain = extract_scene_ui(&scene, [800.0, 600.0], 8).unwrap();
+        let (snapshot, extras) =
+            extract_scene_ui_with_localization(&scene, [800.0, 600.0], 8).unwrap();
+        assert_eq!(snapshot, plain);
+        assert_eq!(
+            snapshot
+                .elements
+                .iter()
+                .find(|element| element.owner == tip_owner)
+                .unwrap()
+                .accessibility
+                .as_ref()
+                .unwrap()
+                .label,
+            "Hello, Ada!"
+        );
+        assert_eq!(
+            extras.tooltips.get(&tip_owner).map(String::as_str),
+            Some("Tip for Ada")
+        );
+        assert_eq!(
+            extras.tooltips.get(&missing_tip).map(String::as_str),
+            Some("Missing-authored")
+        );
+        assert_eq!(
+            extras.dropdown_options.get(&dropdown_owner),
+            Some(&vec!["First option".to_owned(), "two".to_owned()])
+        );
+        let hints = extras.input_hints.get(&hint_owner).unwrap();
+        assert_eq!(hints.gestures, "Drag to move");
+        assert_eq!(hints.touch_buttons, "Use arrows");
+
+        let geometry = |snapshot: &crate::SceneUiSnapshot| {
+            snapshot
+                .elements
+                .iter()
+                .map(|element| (element.owner, element.rect, element.clip))
+                .collect::<Vec<_>>()
+        };
+        let english_geometry = geometry(&snapshot);
+
+        let locale_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                locale_owner,
+                LocalizationLocale {
+                    locale: "fr".into(),
+                },
+            )
+            .unwrap();
+        let (french, french_extras) =
+            extract_scene_ui_with_localization(&scene, [800.0, 600.0], 8).unwrap();
+        assert_eq!(geometry(&french), english_geometry);
+        assert_eq!(
+            french_extras.tooltips.get(&tip_owner).map(String::as_str),
+            Some("Aide pour Ada")
+        );
+        assert_eq!(
+            french_extras.dropdown_options.get(&dropdown_owner),
+            Some(&vec!["Première option".to_owned(), "two".to_owned()])
+        );
+        let hints = french_extras.input_hints.get(&hint_owner).unwrap();
+        assert_eq!(hints.gestures, "Glisser pour bouger");
+        assert_eq!(hints.touch_buttons, "Utiliser les flèches");
+
+        // Authoring is never mutated by extraction.
+        assert_eq!(
+            scene
+                .component::<UiTooltip>(tip_owner)
+                .unwrap()
+                .unwrap()
+                .text,
+            "Authored tip"
+        );
+        assert_eq!(
+            scene
+                .component::<UiDropdown>(dropdown_owner)
+                .unwrap()
+                .unwrap()
+                .options,
+            vec!["one".to_owned(), "two".to_owned()]
+        );
+        assert_eq!(
+            scene
+                .component::<UiInputHints>(hint_owner)
+                .unwrap()
+                .unwrap()
+                .gestures,
+            "Authored gestures"
+        );
+
+        scene.set_active(table_owner, false).unwrap();
+        let (_, inactive_extras) =
+            extract_scene_ui_with_localization(&scene, [800.0, 600.0], 8).unwrap();
+        assert_eq!(inactive_extras, SceneUiLocalizedExtras::default());
+    }
+
+    #[test]
+    fn extraction_rejects_malformed_localized_companions() {
+        let mut scene = voxy_scene::SceneGraph::new(4);
+        add_table(&mut scene);
+        let owner = add_localized_label(
+            &mut scene,
+            "Authored fallback",
+            "greeting",
+            &[("name", "Ada")],
+        );
+        scene
+            .insert_component(
+                owner,
+                UiTooltip {
+                    text: "Tip".into(),
+                    font: "body".into(),
+                    delay: 0.5,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiLocalizedTooltip {
+                    key: "greeting".into(),
+                    arguments: BTreeMap::new(),
+                },
+            )
+            .unwrap();
+        assert!(extract_scene_ui(&scene, [800.0, 600.0], 4).is_ok());
+        scene
+            .component_mut::<UiLocalizedTooltip>(owner)
+            .unwrap()
+            .unwrap()
+            .key = String::new();
+        assert!(extract_scene_ui(&scene, [800.0, 600.0], 4).is_err());
+        assert!(extract_scene_ui_with_localization(&scene, [800.0, 600.0], 4).is_err());
+        scene
+            .component_mut::<UiLocalizedTooltip>(owner)
+            .unwrap()
+            .unwrap()
+            .key = "greeting".into();
+        assert!(extract_scene_ui(&scene, [800.0, 600.0], 4).is_ok());
+
+        let dropdown_owner =
+            add_localized_label(&mut scene, "Dropdown", "greeting", &[("name", "Ada")]);
+        scene
+            .insert_component(
+                dropdown_owner,
+                UiDropdown {
+                    options: vec!["One".into(), "Two".into()],
+                    open: false,
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                dropdown_owner,
+                UiLocalizedDropdownOptions {
+                    options: vec![UiLocalizedText {
+                        key: "greeting".into(),
+                        arguments: BTreeMap::new(),
+                    }],
+                },
+            )
+            .unwrap();
+        assert!(extract_scene_ui(&scene, [800.0, 600.0], 4).is_err());
+        assert!(extract_scene_ui_with_localization(&scene, [800.0, 600.0], 4).is_err());
     }
 }

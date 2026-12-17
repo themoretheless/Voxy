@@ -31,6 +31,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             near: 1.,
             far: 5.,
             reverb_send: 1.0,
+            ..Default::default()
         },
     )?;
     let frames = (0..count)

@@ -128,6 +128,12 @@ impl App {
                 .as_ref()
                 .map(|p| p.checkpoint(id, LIMIT))
                 .transpose()?,
+            video: play
+                .video
+                .as_ref()
+                .filter(|video| !video.is_empty())
+                .map(|video| video.checkpoint(id, LIMIT))
+                .transpose()?,
             physics_3d: play
                 .physics_3d
                 .as_ref()

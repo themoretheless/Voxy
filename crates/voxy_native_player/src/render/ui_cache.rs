@@ -237,8 +237,9 @@ impl StandaloneGraphics {
             return Ok(());
         };
         if self.ui_viewport.is_some() && !labels.controls {
-            labels.snapshot.apply_input_hints(
+            labels.snapshot.apply_input_hints_with_extras(
                 &runtime.project.loaded.graph,
+                runtime.ui.localized_extras(),
                 voxy_gameplay::UiHintSource::Gestures,
             );
         }

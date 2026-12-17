@@ -180,6 +180,13 @@ struct ListenerMotion {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     up: Option<[f32; 3]>,
     velocity: [f32; 3],
+    /// Master listener volume bits; legacy wires omit it and restore `1.0`.
+    /// Omitted when the legacy default `1.0` is active.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    volume: Option<u32>,
+    /// Listener pause flag; omitted on legacy wires and when `false`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pause: Option<bool>,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -259,6 +266,15 @@ struct ChorusFilterWire {
     wet_mix: u32,
     dry_mix: u32,
     spread_degrees: u32,
+    /// Chorus feedback bits; legacy wires omit it and restore legacy `0.0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    feedback: Option<u32>,
+    /// Second voice wet gain bits; legacy wires omit it and restore `0.0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wet_mix_2: Option<u32>,
+    /// Third voice wet gain bits; legacy wires omit it and restore `0.0`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    wet_mix_3: Option<u32>,
     phase: u64,
     index: usize,
     state: String,
@@ -308,6 +324,9 @@ impl From<VoiceFilterCheckpoint> for FiltersWire {
                 wet_mix: chorus.wet_mix,
                 dry_mix: chorus.dry_mix,
                 spread_degrees: chorus.spread_degrees,
+                feedback: (f32::from_bits(chorus.feedback) != 0.0).then_some(chorus.feedback),
+                wet_mix_2: (f32::from_bits(chorus.wet_mix_2) != 0.0).then_some(chorus.wet_mix_2),
+                wet_mix_3: (f32::from_bits(chorus.wet_mix_3) != 0.0).then_some(chorus.wet_mix_3),
                 phase: chorus.phase,
                 index: chorus.index,
                 state: chorus.state,
@@ -348,6 +367,9 @@ impl From<FiltersWire> for VoiceFilterCheckpoint {
                 wet_mix: chorus.wet_mix,
                 dry_mix: chorus.dry_mix,
                 spread_degrees: chorus.spread_degrees,
+                feedback: chorus.feedback.unwrap_or_else(|| 0.0_f32.to_bits()),
+                wet_mix_2: chorus.wet_mix_2.unwrap_or_else(|| 0.0_f32.to_bits()),
+                wet_mix_3: chorus.wet_mix_3.unwrap_or_else(|| 0.0_f32.to_bits()),
                 phase: chorus.phase,
                 index: chorus.index,
                 state: chorus.state,
@@ -911,6 +933,8 @@ impl SceneAudioRuntime {
                 if !valid_motion_position(listener.position)
                     || !valid_listener_right(listener.right)
                     || !valid_motion_velocity(self.listener_velocity)
+                    || !listener.volume.is_finite()
+                    || !(0.0..=1.0).contains(&listener.volume)
                 {
                     return Err("invalid audio listener motion baseline".into());
                 }
@@ -926,6 +950,8 @@ impl SceneAudioRuntime {
                     forward: Some(forward),
                     up: Some(up),
                     velocity: self.listener_velocity,
+                    volume: (listener.volume != 1.0).then(|| listener.volume.to_bits()),
+                    pause: listener.pause.then_some(true),
                 })
             }
             None => {
@@ -1059,20 +1085,27 @@ impl SceneAudioCheckpoint {
                     (None, None) => fallback_listener_basis(motion.right),
                     _ => return Err("invalid audio listener motion baseline".into()),
                 };
-                Some((
-                    AudioListenerSnapshot {
-                        position: motion.position,
-                        right: motion.right,
-                        forward,
-                        up,
-                        // Atmosphere is scene-owned and not serialized; a restored
-                        // motion baseline uses the legacy defaults until the next sync.
-                        temperature_c: voxy_audio::AIR_ABSORPTION_REFERENCE_TEMP_C,
-                        humidity_percent: voxy_audio::AIR_ABSORPTION_REFERENCE_RH_PCT,
-                        pressure_kpa: voxy_audio::AIR_ABSORPTION_REFERENCE_PRESSURE_KPA,
-                    },
-                    motion.velocity,
-                ))
+                let volume = motion.volume.map_or(1.0, f32::from_bits);
+                if !volume.is_finite() || !(0.0..=1.0).contains(&volume) {
+                    return Err("invalid audio listener motion baseline".into());
+                }
+                let listener = AudioListenerSnapshot {
+                    position: motion.position,
+                    right: motion.right,
+                    forward,
+                    up,
+                    // Atmosphere is scene-owned and not serialized; a restored
+                    // motion baseline uses the legacy defaults until the next sync.
+                    temperature_c: voxy_audio::AIR_ABSORPTION_REFERENCE_TEMP_C,
+                    humidity_percent: voxy_audio::AIR_ABSORPTION_REFERENCE_RH_PCT,
+                    pressure_kpa: voxy_audio::AIR_ABSORPTION_REFERENCE_PRESSURE_KPA,
+                    volume,
+                    pause: motion.pause.unwrap_or(false),
+                };
+                if !listener.valid() {
+                    return Err("invalid audio listener motion baseline".into());
+                }
+                Some((listener, motion.velocity))
             }
             None => None,
         };
@@ -1334,6 +1367,7 @@ mod tests {
             near: 1.,
             far: 5.,
             reverb_send: 1.0,
+            ..Default::default()
         };
         source_scene
             .insert_component(looping, descriptor.clone())
@@ -1482,6 +1516,7 @@ mod tests {
             near: 1.0,
             far: 10.0,
             reverb_send: 1.0,
+            ..Default::default()
         };
         let owner = scene
             .spawn(
@@ -1663,6 +1698,7 @@ mod tests {
             near: 1.0,
             far: 10.0,
             reverb_send: 1.0,
+            ..Default::default()
         };
         let reverb = crate::AudioReverb {
             room_size: [6.0, 3.0, 5.0],
@@ -1880,6 +1916,7 @@ mod tests {
             near: 1.0,
             far: 10.0,
             reverb_send: 1.0,
+            ..Default::default()
         };
         let zone = crate::AudioReverb {
             room_size: [6.0, 3.0, 5.0],
@@ -2048,6 +2085,7 @@ mod tests {
             near: 1.0,
             far: 100.0,
             reverb_send: 1.0,
+            ..Default::default()
         };
         source_scene
             .insert_component(owner, descriptor.clone())
@@ -2222,6 +2260,7 @@ mod tests {
             temperature_c: 35.0,
             humidity_percent: 20.0,
             pressure_kpa: 80.0,
+            ..Default::default()
         };
         source_scene.insert_component(listener, atmosphere).unwrap();
         let owner = source_scene
@@ -2243,6 +2282,7 @@ mod tests {
             near: 1.0,
             far: 100.0,
             reverb_send: 1.0,
+            ..Default::default()
         };
         source_scene
             .insert_component(owner, descriptor.clone())
@@ -2620,6 +2660,7 @@ mod tests {
             near: 1.0,
             far: 100.0,
             reverb_send: 1.0,
+            ..Default::default()
         };
         source_scene
             .insert_component(owner, descriptor.clone())
@@ -2894,6 +2935,7 @@ mod tests {
                         near: 1.0,
                         far: 10.0,
                         reverb_send: send,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -3089,6 +3131,7 @@ mod tests {
             temperature_c: 30.0,
             humidity_percent: 30.0,
             pressure_kpa: 90.0,
+            ..Default::default()
         };
         let build = |atmosphere: AudioListener, position: Vec3| -> (SceneGraph, NodeId, NodeId) {
             let mut scene = SceneGraph::new(2);
@@ -3116,6 +3159,7 @@ mod tests {
                         near: 8.0,
                         far: 20.0,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -3677,6 +3721,7 @@ mod tests {
             temperature_c: 30.0,
             humidity_percent: 40.0,
             pressure_kpa: 90.0,
+            ..Default::default()
         };
         let build = |position: Vec3| -> (SceneGraph, NodeId, NodeId) {
             let mut scene = SceneGraph::new(3);
@@ -3704,6 +3749,7 @@ mod tests {
                         near: 8.0,
                         far: 20.0,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -3972,6 +4018,7 @@ mod tests {
                         near: 8.0,
                         far: 20.0,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -4124,6 +4171,7 @@ mod tests {
                         near: 8.0,
                         far: 20.0,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -4256,6 +4304,7 @@ mod archive_integration_tests {
                     near: 1.,
                     far: 5.,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -4373,6 +4422,7 @@ mod archive_integration_tests {
                     near: 1.0,
                     far: 5.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -4410,6 +4460,7 @@ mod archive_integration_tests {
                     near: 1.0,
                     far: 5.0,
                     reverb_send: 1.0,
+                    ..Default::default()
                 },
             )
             .unwrap();
@@ -4472,6 +4523,7 @@ mod archive_integration_tests {
                         near: 1.0,
                         far: 10.0,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -4665,6 +4717,7 @@ mod archive_integration_tests {
                         near: 1.0,
                         far: 10.0,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -4818,6 +4871,7 @@ mod archive_integration_tests {
                         near: 1.0,
                         far: 10.0,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -5154,6 +5208,7 @@ mod archive_integration_tests {
                         near: 1.0,
                         far: 20.0,
                         reverb_send: 1.0,
+                        ..Default::default()
                     },
                 )
                 .unwrap();
@@ -5364,6 +5419,7 @@ mod archive_integration_tests {
             near: 1.0,
             far: 5.0,
             reverb_send: 1.0,
+            ..Default::default()
         };
         let build_scene = |with_range: bool| -> (SceneGraph, NodeId) {
             let mut scene = SceneGraph::new(2);
@@ -5579,6 +5635,7 @@ mod archive_integration_tests {
             near: 1.,
             far: 5.,
             reverb_send: 1.0,
+            ..Default::default()
         };
         scene.insert_component(source, descriptor.clone()).unwrap();
         let low = AudioLowPassFilter {
@@ -5598,6 +5655,7 @@ mod archive_integration_tests {
             wet_mix: 0.4,
             dry_mix: 0.8,
             spread_degrees: 60.0,
+            ..Default::default()
         };
         scene.insert_component(source, low).unwrap();
         scene.insert_component(source, echo).unwrap();
@@ -5779,6 +5837,7 @@ mod archive_integration_tests {
             near: 1.,
             far: 5.,
             reverb_send: 1.0,
+            ..Default::default()
         };
         scene.insert_component(source, descriptor.clone()).unwrap();
         let echo = AudioEchoFilter {
@@ -5875,5 +5934,278 @@ mod archive_integration_tests {
         tamper(&|voice| voice["looping"] = serde_json::json!(true));
         tamper(&|voice| voice["filters"]["echo"]["state"] = serde_json::json!("AAAA"));
         tamper(&|voice| voice["filter_tail_frames"] = serde_json::json!(0u32));
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers listener volume/pause and extended chorus wire persistence, legacy defaults and tamper rejection"
+    )]
+    fn listener_volume_pause_and_extended_chorus_checkpoint_continue_and_validate() {
+        use crate::audio_scene::{AudioChorusFilter, AudioListener, AudioRolloffMode};
+        let build_scene = |volume: f32, pause: bool| -> (SceneGraph, NodeId, NodeId) {
+            let mut scene = SceneGraph::new(2);
+            let listener = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(
+                    listener,
+                    AudioListener {
+                        volume,
+                        pause,
+                        ..AudioListener::default()
+                    },
+                )
+                .unwrap();
+            let source = scene
+                .spawn(
+                    None,
+                    Transform {
+                        translation: Vec3::new(2.0, 0.0, 0.0),
+                        ..Transform::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    source,
+                    AudioSource {
+                        asset: "tone".into(),
+                        import_settings: None,
+                        bus: 0,
+                        gain: 0.9,
+                        looping: true,
+                        spatial: true,
+                        near: 1.0,
+                        far: 10.0,
+                        reverb_send: 1.0,
+                        pitch: 1.5,
+                        rolloff_mode: AudioRolloffMode::Logarithmic,
+                        priority: 4,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            scene
+                .insert_component(
+                    source,
+                    AudioChorusFilter {
+                        delay_ms: 8.0,
+                        rate_hz: 1.5,
+                        depth: 0.35,
+                        wet_mix: 0.4,
+                        dry_mix: 0.8,
+                        spread_degrees: 60.0,
+                        feedback: 0.4,
+                        wet_mix_2: 0.25,
+                        wet_mix_3: 0.15,
+                    },
+                )
+                .unwrap();
+            (scene, listener, source)
+        };
+        let (scene, listener, source) = build_scene(1.0, false);
+        let (fresh, fresh_listener, fresh_source) = build_scene(1.0, false);
+        let clip = Clip::new(
+            48_000,
+            (0..4_800)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 330.0 / 48_000.0).sin() * 0.4
+                        + if i == 0 { 0.3 } else { 0.0 };
+                    [x, -x * 0.5]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut original = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 1).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        original.render(&mut vec![[0.0; 2]; 777]);
+        assert!(original.set_listener_volume(0.4).unwrap());
+        assert!(original.set_listener_paused(true).unwrap());
+        let paused_time = original.source_time(source).unwrap();
+        let identify = |node: NodeId| {
+            Some(ObjectId(
+                if node == listener { "listener" } else { "src" }.into(),
+            ))
+        };
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 131_072)
+            .unwrap();
+        let json = saved.to_json(131_072).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert!(value["listener_motion"].get("volume").is_some(), "{json}");
+        assert_eq!(value["listener_motion"]["pause"], serde_json::json!(true));
+        let chorus_wire = &value["mixer"]["voices"][0]["filters"]["chorus"];
+        assert!(chorus_wire.get("feedback").is_some(), "{json}");
+        assert!(chorus_wire.get("wet_mix_2").is_some(), "{json}");
+        assert!(chorus_wire.get("wet_mix_3").is_some(), "{json}");
+        let parsed = SceneAudioCheckpoint::from_json(&json, 131_072).unwrap();
+        let resolve = |id: &ObjectId| match id.0.as_str() {
+            "listener" => Some(fresh_listener),
+            "src" => Some(fresh_source),
+            _ => None,
+        };
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 1,
+            max_buses: 1,
+            max_bytes: 131_072,
+        };
+        let mut restored = parsed
+            .clone()
+            .prepare(&fresh, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(restored.listener_volume(), Some(0.4));
+        assert_eq!(restored.listener_paused(), Some(true));
+        assert_eq!(restored.source_time(fresh_source), Some(paused_time));
+        assert_eq!(restored.source_base_pitch(fresh_source), Some(1.5));
+        assert_eq!(restored.source_priority(fresh_source), Some(4));
+        assert_eq!(
+            restored.source_rolloff_mode(fresh_source),
+            Some(crate::audio_scene::AudioRolloffMode::Logarithmic)
+        );
+        let mut paused_out = vec![[1.0; 2]; 128];
+        original.render(&mut paused_out);
+        assert!(paused_out.iter().all(|frame| *frame == [0.0; 2]));
+        assert_eq!(original.source_time(source), Some(paused_time));
+        let mut restored_paused = vec![[1.0; 2]; 128];
+        restored.render(&mut restored_paused);
+        assert!(restored_paused.iter().all(|frame| *frame == [0.0; 2]));
+        assert_eq!(restored.source_time(fresh_source), Some(paused_time));
+
+        original.set_listener_paused(false).unwrap();
+        restored.set_listener_paused(false).unwrap();
+        let identify_fresh = |node: NodeId| {
+            Some(ObjectId(
+                if node == fresh_listener {
+                    "listener"
+                } else {
+                    "src"
+                }
+                .into(),
+            ))
+        };
+        for block in 0..70 {
+            let mut a = vec![[0.0; 2]; [257, 31, 7, 1][block % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "listener/chorus checkpoint block {block}"
+            );
+        }
+        assert_eq!(
+            original
+                .checkpoint(identify, |_| Some("pcm-v7".into()), 131_072)
+                .unwrap()
+                .to_json(131_072)
+                .unwrap(),
+            restored
+                .checkpoint(identify_fresh, |_| Some("pcm-v7".into()), 131_072)
+                .unwrap()
+                .to_json(131_072)
+                .unwrap()
+        );
+
+        // The same scene sync re-derives the authored listener fields and
+        // keeps the live voices (unchanged publication identity).
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 1).unwrap(),
+                |_| Ok(7),
+                |_| panic!("unchanged publication must not restart"),
+            )
+            .unwrap();
+        restored
+            .synchronize_published(
+                &crate::extract_scene_audio(&fresh, 1).unwrap(),
+                |_| Ok(7),
+                |_| panic!("unchanged publication must not restart"),
+            )
+            .unwrap();
+        assert_eq!(original.listener_volume(), Some(1.0));
+        assert_eq!(restored.listener_volume(), Some(1.0));
+        assert_eq!(original.listener_paused(), Some(false));
+        let mut a = vec![[0.0; 2]; 321];
+        let mut b = a.clone();
+        original.render(&mut a);
+        restored.render(&mut b);
+        assert_eq!(
+            a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+        );
+
+        // Legacy wires without the optional listener fields restore volume 1.0
+        // and unpaused playback; missing chorus extension fields restore the
+        // exact legacy one-tap/no-feedback chain.
+        let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let motion = legacy["listener_motion"].as_object_mut().unwrap();
+        assert!(motion.remove("volume").is_some());
+        assert!(motion.remove("pause").is_some());
+        let chorus_wire = legacy["mixer"]["voices"][0]["filters"]["chorus"]
+            .as_object_mut()
+            .unwrap();
+        assert!(chorus_wire.remove("feedback").is_some());
+        assert!(chorus_wire.remove("wet_mix_2").is_some());
+        assert!(chorus_wire.remove("wet_mix_3").is_some());
+        let legacy = SceneAudioCheckpoint::from_json(&legacy.to_string(), 131_072).unwrap();
+        let mut legacy_restored = legacy
+            .prepare(&fresh, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(legacy_restored.listener_volume(), Some(1.0));
+        assert_eq!(legacy_restored.listener_paused(), Some(false));
+        let restored_chorus = legacy_restored
+            .source_filters(fresh_source)
+            .unwrap()
+            .chorus
+            .unwrap();
+        assert_eq!(restored_chorus.feedback, 0.0);
+        assert_eq!(restored_chorus.wet_mix_2, 0.0);
+        assert_eq!(restored_chorus.wet_mix_3, 0.0);
+        let mut legacy_out = vec![[0.0; 2]; 64];
+        legacy_restored.render(&mut legacy_out);
+        assert!(legacy_out.iter().flatten().all(|value| value.is_finite()));
+
+        let tamper_listener = |mutate: &dyn Fn(&mut serde_json::Value)| {
+            let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            mutate(&mut value["listener_motion"]);
+            let checkpoint = SceneAudioCheckpoint::from_json(&value.to_string(), 131_072).unwrap();
+            assert!(
+                checkpoint
+                    .prepare(&fresh, resolve, |_| Some(clip.clone()), limits)
+                    .is_err(),
+                "tampered listener wire was accepted"
+            );
+        };
+        tamper_listener(&|motion| motion["volume"] = serde_json::json!(1.5_f32.to_bits()));
+        tamper_listener(&|motion| {
+            motion["volume"] = serde_json::json!((-0.1_f32).to_bits());
+        });
+        tamper_listener(&|motion| motion["volume"] = serde_json::json!(f32::NAN.to_bits()));
+        let tamper_chorus = |mutate: &dyn Fn(&mut serde_json::Value)| {
+            let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            mutate(&mut value["mixer"]["voices"][0]["filters"]["chorus"]);
+            let checkpoint = SceneAudioCheckpoint::from_json(&value.to_string(), 131_072).unwrap();
+            assert!(
+                checkpoint
+                    .prepare(&fresh, resolve, |_| Some(clip.clone()), limits)
+                    .is_err(),
+                "tampered chorus wire was accepted"
+            );
+        };
+        tamper_chorus(&|chorus| chorus["feedback"] = serde_json::json!(1.0_f32.to_bits()));
+        tamper_chorus(&|chorus| {
+            chorus["wet_mix_2"] = serde_json::json!(1.5_f32.to_bits());
+        });
+        tamper_chorus(&|chorus| {
+            chorus["wet_mix_3"] = serde_json::json!(f32::NAN.to_bits());
+        });
     }
 }
