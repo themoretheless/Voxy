@@ -808,6 +808,10 @@ fn validate_navmesh_descriptors(scene: &SceneGraph) -> Result<(), GameplayError>
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "common descriptor validation covers all gameplay component families in one pass"
+)]
 fn validate_common_game_descriptors(
     scene: &SceneGraph,
     capacity: usize,
