@@ -22,6 +22,7 @@ use voxy_scene::{NodeId, SceneGraph, SceneSimulation};
 use wasm_bindgen::JsValue;
 
 const UI_IMAGE_SCHEMA: &str = "game.ui-image.v1";
+const UI_SPRITE_SCHEMA: &str = "game.ui-sprite.v1";
 const VIDEO_PLAYER_SCHEMA: &str = "game.video-player.v1";
 
 fn ui_image_limits() -> ImageLimits {
@@ -41,10 +42,11 @@ fn ui_image_sampling() -> TextureSampling {
     }
 }
 
-/// Collect every authored UI image key, including elements that are hidden by
-/// active state, closed dropdowns or inactive tab pages, plus every frame key
-/// of an authored image-sequence video player, by encoding registered
-/// components through the same codec registry used to load the scene.
+/// Collect every authored UI image key (and every named sprite-atlas texture
+/// key), including elements that are hidden by active state, closed dropdowns
+/// or inactive tab pages, plus every frame key of an authored image-sequence
+/// video player, by encoding registered components through the same codec
+/// registry used to load the scene.
 fn ui_texture_keys(graph: &SceneGraph) -> Result<(BTreeSet<String>, BTreeSet<String>), JsValue> {
     let registry = super::project_registry()?;
     let mut images = BTreeSet::new();
@@ -54,6 +56,11 @@ fn ui_texture_keys(graph: &SceneGraph) -> Result<(BTreeSet<String>, BTreeSet<Str
             .capture_registered_components(graph, node)
             .map_err(super::document_error)?;
         if let Some(component) = components.get(UI_IMAGE_SCHEMA)
+            && let Some(texture) = component.get("texture").and_then(serde_json::Value::as_str)
+        {
+            images.insert(texture.to_owned());
+        }
+        if let Some(component) = components.get(UI_SPRITE_SCHEMA)
             && let Some(texture) = component.get("texture").and_then(serde_json::Value::as_str)
         {
             images.insert(texture.to_owned());

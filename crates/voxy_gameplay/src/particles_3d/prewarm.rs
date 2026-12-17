@@ -18,6 +18,12 @@
 //! [`ParticleEmitter3D::MAX_PREWARM_STEPS`] fixed steps and never allocates
 //! beyond the system's particle `capacity`.
 //!
+//! `WorldCollision` needs a scene snapshot. Build, sync and spawn pass their
+//! scene through to every prewarm substep; `clear()` has no scene, so a
+//! prewarm pass re-armed by `clear()` skips world-collision probes (the next
+//! normal `step` uses the scene again). Trigger containment and events work
+//! identically in every prewarm pass because they need no scene snapshot.
+//!
 //! Prewarm runs once per activation. A plain `sync` of an already-active
 //! emitter and `set_emitter` never re-run it. `clear`, a deactivate/reactivate
 //! `sync` and remove + re-add re-arm it. Particles that are still live when an
@@ -64,13 +70,13 @@ pub(super) fn prewarm_step_dts(emitter: &ParticleEmitter3D) -> Vec<f32> {
 
 impl ParticleSystem {
     /// Runs the prewarm pass for each given emitter id, in order.
-    pub(super) fn prewarm_activated(&mut self, ids: &[u32]) {
+    pub(super) fn prewarm_activated(&mut self, ids: &[u32], scene: Option<&SceneGraph>) {
         for id in ids {
-            self.prewarm_emitter(*id);
+            self.prewarm_emitter(*id, scene);
         }
     }
 
-    fn prewarm_emitter(&mut self, id: u32) {
+    fn prewarm_emitter(&mut self, id: u32, scene: Option<&SceneGraph>) {
         let Some(index) = self
             .emitters
             .iter()
@@ -93,7 +99,7 @@ impl ParticleSystem {
         self.emitters[index].last_origin = origin;
         self.emitters[index].velocity = Vec3::ZERO;
         for dt in dts {
-            self.advance(dt, Some(id));
+            self.advance(dt, Some(id), scene);
         }
     }
 }

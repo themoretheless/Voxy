@@ -45,10 +45,17 @@
 //! `transition_seconds` while re-applying bus routing without restarting voices.
 //! Authored [`AudioSource`] parity fields (`pitch` 0.01..=3, `mute`,
 //! `rolloff_mode` Legacy/Linear/Logarithmic, `priority` 0..=256, effect-filter
-//! `bypass`) and [`AudioListener`] `volume` (0..=1) / `pause` travel in the
-//! descriptor and snapshot with serde defaults preserving legacy scenes
-//! (`pitch 1`, `mute false`, `Legacy` rolloff, `priority 128`, `bypass false`,
-//! listener `volume 1`, `pause false`).
+//! `bypass`, `pan_stereo` -1..=1, `spatial_blend` optional 0..=1,
+//! `doppler_level` 0..=1) and [`AudioListener`] `volume` (0..=1) / `pause`
+//! travel in the descriptor and snapshot with serde defaults preserving legacy
+//! scenes (`pitch 1`, `mute false`, `Legacy` rolloff, `priority 128`,
+//! `bypass false`, `pan_stereo 0`, `spatial_blend None`, `doppler_level 1`,
+//! listener `volume 1`, `pause false`). `spatial_blend` is an opt-in continuous
+//! 2D↔3D weight: `None` keeps the legacy boolean `spatial` semantics
+//! bit-exactly, while `Some(b)` (with `spatial == true`) blends the spatial
+//! route by `b`. Snapshot pinna/occlusion geometry is derived only for an
+//! effective weight above zero, so `spatial_blend: Some(0.0)` extracts like a
+//! non-spatial source.
 use crate::support::{MAX_COLLIDERS, MAX_QUERIES};
 use crate::{
     AngularMotion, BoxCollider, CharacterBody, GameplayError, KinematicBody, LiquidBody,
@@ -313,6 +320,18 @@ pub const AUDIO_SOURCE_PITCH_MAX: f32 = 3.0;
 pub const AUDIO_SOURCE_PRIORITY_DEFAULT: u16 = 128;
 /// Lowest-priority authored [`AudioSource::priority`] value (inclusive).
 pub const AUDIO_SOURCE_PRIORITY_MAX: u16 = 256;
+/// Minimum authored [`AudioSource::pan_stereo`] (`-1.0` = full left).
+pub const AUDIO_SOURCE_PAN_STEREO_MIN: f32 = -1.0;
+/// Maximum authored [`AudioSource::pan_stereo`] (`1.0` = full right).
+pub const AUDIO_SOURCE_PAN_STEREO_MAX: f32 = 1.0;
+/// Lower bound (inclusive) of an authored [`AudioSource::spatial_blend`] weight.
+pub const AUDIO_SOURCE_SPATIAL_BLEND_MIN: f32 = 0.0;
+/// Upper bound (inclusive) of an authored [`AudioSource::spatial_blend`] weight.
+pub const AUDIO_SOURCE_SPATIAL_BLEND_MAX: f32 = 1.0;
+/// Minimum authored [`AudioSource::doppler_level`] (`0.0` = Doppler disabled).
+pub const AUDIO_SOURCE_DOPPLER_LEVEL_MIN: f32 = 0.0;
+/// Maximum authored [`AudioSource::doppler_level`] (`1.0` = full acoustic shift).
+pub const AUDIO_SOURCE_DOPPLER_LEVEL_MAX: f32 = 1.0;
 
 /// Scene-owned reverb zone.
 ///
@@ -826,6 +845,15 @@ fn select_reverb_zone(
 /// fail extraction (and therefore shared authoring validation). Valid ranges on
 /// source owners are copied into [`AudioSourceSnapshot::range`]; the runtime
 /// additionally checks them against the resolved clip duration.
+///
+/// `max_sources` caps the number of authored [`AudioSource`] owners in the
+/// snapshot (an error when exceeded); it is not the runtime voice capacity.
+/// Hosts using `SceneAudioRuntime` priority admission may pass a limit at
+/// least the authored source count (the shared host budget is `128`) while
+/// constructing the runtime with a smaller `capacity`, so an over-capacity
+/// snapshot is resolved by stealing/deferral instead of failing extraction.
+/// No separate authored-cap extraction entry point is required: `max_sources`
+/// already separates the authored snapshot ceiling from the mixer voice seats.
 pub fn extract_scene_audio(
     scene: &SceneGraph,
     max_sources: usize,
@@ -990,7 +1018,7 @@ fn extract_scene_audio_impl(
         let filters = filters::source_filter_settings(scene, owner)?;
         let position_array = position.to_array();
         let active = scene.active_in_hierarchy(owner)?;
-        let pinna_cue = (descriptor.spatial && active)
+        let pinna_cue = (descriptor.spatial_weight() > 0.0 && active)
             .then(|| {
                 listener.and_then(|listener| {
                     source_pinna_cue(
@@ -1134,7 +1162,7 @@ fn apply_occlusion(
     // Lookup once from the bounded snapshot so per-hit endpoint containment is O(1).
     let collider_boxes: std::collections::HashMap<_, _> = queries.collider_boxes().collect();
     for source in sources {
-        if !source.active || !source.descriptor.spatial {
+        if !source.active || source.descriptor.spatial_weight() == 0.0 {
             continue;
         }
         let source_position = DVec3::from_array(source.position.map(f64::from));
@@ -1208,7 +1236,7 @@ fn apply_voxel_occlusion(
     sources: &mut [AudioSourceSnapshot],
 ) {
     for source in sources {
-        if !source.active || !source.descriptor.spatial {
+        if !source.active || source.descriptor.spatial_weight() == 0.0 {
             continue;
         }
         let gain = voxel_occlusion_gain(world, listener.position, source.position);
@@ -1229,7 +1257,7 @@ fn apply_occlusion_passes(
     let occludable = listener.is_some()
         && sources
             .iter()
-            .any(|source| source.active && source.descriptor.spatial);
+            .any(|source| source.active && source.descriptor.spatial_weight() > 0.0);
     if let (Some(listener), Some(listener_owner)) = (listener, listener_owner)
         && occludable
     {
@@ -1266,7 +1294,7 @@ fn apply_voxel_occlusion_cached(
     sources: &mut [AudioSourceSnapshot],
 ) {
     for source in sources {
-        if !source.active || !source.descriptor.spatial {
+        if !source.active || source.descriptor.spatial_weight() == 0.0 {
             continue;
         }
         let gain = cache.occlusion_gain(world, revision, listener.position, source.position);
@@ -4511,6 +4539,166 @@ mod tests {
             AudioRolloffMode::Linear.attenuation(f64::NAN, near, far),
             0.0
         );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers pan/blend/doppler serde defaults, bounds, weight semantics and extraction gating"
+    )]
+    fn audio_source_pan_blend_doppler_defaults_validate_and_extract() {
+        let legacy: AudioSource = serde_json::from_str(
+            r#"{"asset":"a","bus":0,"gain":1.0,"looping":false,"spatial":true,"near":1.0,"far":10.0}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.pan_stereo, 0.0);
+        assert_eq!(legacy.spatial_blend, None);
+        assert_eq!(legacy.doppler_level, 1.0);
+        assert_eq!(legacy.spatial_weight(), 1.0);
+        assert!(legacy.valid());
+        let defaults = AudioSource::default();
+        assert_eq!(defaults.pan_stereo, 0.0);
+        assert_eq!(defaults.spatial_blend, None);
+        assert_eq!(defaults.doppler_level, 1.0);
+        assert_eq!(defaults.spatial_weight(), 1.0);
+        let default_json = serde_json::to_value(&defaults).unwrap();
+        assert_eq!(default_json["pan_stereo"], serde_json::json!(0.0));
+        assert_eq!(default_json["doppler_level"], serde_json::json!(1.0));
+        assert!(default_json.get("spatial_blend").is_none());
+
+        let mut source = legacy.clone();
+        for pan in [-1.0, -0.25, 0.0, 0.5, 1.0] {
+            source.pan_stereo = pan;
+            assert!(source.valid(), "pan {pan}");
+        }
+        for pan in [-1.001, 1.001, f32::NAN, f32::INFINITY] {
+            source.pan_stereo = pan;
+            assert!(!source.valid(), "pan {pan}");
+        }
+        source.pan_stereo = 0.0;
+        for blend in [None, Some(0.0), Some(0.25), Some(1.0)] {
+            source.spatial_blend = blend;
+            assert!(source.valid(), "blend {blend:?}");
+        }
+        for blend in [
+            Some(-0.001),
+            Some(1.001),
+            Some(f32::NAN),
+            Some(f32::INFINITY),
+        ] {
+            source.spatial_blend = blend;
+            assert!(!source.valid(), "blend {blend:?}");
+        }
+        source.spatial_blend = None;
+        for level in [0.0, 0.5, 1.0] {
+            source.doppler_level = level;
+            assert!(source.valid(), "doppler {level}");
+        }
+        for level in [-0.001, 1.001, f32::NAN, f32::INFINITY] {
+            source.doppler_level = level;
+            assert!(!source.valid(), "doppler {level}");
+        }
+        source.doppler_level = 1.0;
+
+        // `spatial` stays the legacy master gate; `Some(0)` is 2D-equivalent
+        // and `Some(1)` is the legacy full-3D weight.
+        let mut weighted = audio_source(true);
+        assert_eq!(weighted.spatial_weight(), 1.0);
+        weighted.spatial_blend = Some(0.25);
+        assert_eq!(weighted.spatial_weight(), 0.25);
+        weighted.spatial = false;
+        assert_eq!(weighted.spatial_weight(), 0.0);
+        weighted.spatial = true;
+        weighted.spatial_blend = Some(0.0);
+        assert_eq!(weighted.spatial_weight(), 0.0);
+        weighted.spatial_blend = Some(1.0);
+        assert_eq!(weighted.spatial_weight(), 1.0);
+        weighted.spatial = false;
+        weighted.spatial_blend = None;
+        assert_eq!(weighted.spatial_weight(), 0.0);
+
+        // Serde rejects wrong types for the new fields.
+        assert!(
+            serde_json::from_str::<AudioSource>(r#"{"asset":"a","pan_stereo":"left"}"#).is_err()
+        );
+        assert!(
+            serde_json::from_str::<AudioSource>(r#"{"asset":"a","spatial_blend":"full"}"#).is_err()
+        );
+        assert!(
+            serde_json::from_str::<AudioSource>(r#"{"asset":"a","doppler_level":"fast"}"#).is_err()
+        );
+
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(0.0, 0.0, 2.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let mut descriptor = audio_source(true);
+        descriptor.pan_stereo = -0.5;
+        descriptor.spatial_blend = Some(0.4);
+        descriptor.doppler_level = 0.5;
+        let json = serde_json::to_string(&descriptor).unwrap();
+        assert!(json.contains(r#""pan_stereo":-0.5"#), "{json}");
+        assert!(json.contains(r#""spatial_blend":0.4"#), "{json}");
+        assert!(json.contains(r#""doppler_level":0.5"#), "{json}");
+        assert_eq!(
+            serde_json::from_str::<AudioSource>(&json).unwrap(),
+            descriptor
+        );
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(snapshot.sources[0].descriptor, descriptor);
+        assert_eq!(snapshot.sources[0].descriptor.pan_stereo, -0.5);
+        assert_eq!(snapshot.sources[0].descriptor.spatial_blend, Some(0.4));
+        assert_eq!(snapshot.sources[0].descriptor.doppler_level, 0.5);
+        // Behind-the-listener geometry derives an extended pinna cue.
+        assert!(snapshot.sources[0].pinna_cutoff_hz.is_some());
+        assert!(snapshot.sources[0].pinna_notch_depth > 0.0);
+        // `spatial_blend: Some(0.0)` is the 2D-equivalent route: no pinna
+        // geometry is extracted for it.
+        descriptor.spatial_blend = Some(0.0);
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(snapshot.sources[0].pinna_cutoff_hz, None);
+        assert_eq!(snapshot.sources[0].pinna_notch_depth, 0.0);
+        // Legacy `None` keeps the geometry-derived cue and the 3D extraction.
+        descriptor.spatial_blend = None;
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        assert!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0]
+                .pinna_cutoff_hz
+                .is_some()
+        );
+
+        // Invalid authored values fail shared validation/extraction.
+        for (pan, blend, level) in [
+            (f32::NAN, None, 1.0),
+            (1.5, None, 1.0),
+            (0.0, Some(1.5), 1.0),
+            (0.0, None, -0.1),
+            (0.0, None, f32::NAN),
+        ] {
+            let mut bad = descriptor.clone();
+            bad.pan_stereo = pan;
+            bad.spatial_blend = blend;
+            bad.doppler_level = level;
+            scene.insert_component(owner, bad).unwrap();
+            assert!(
+                extract_scene_audio(&scene, 1).is_err(),
+                "pan {pan} blend {blend:?} level {level}"
+            );
+        }
+        scene.insert_component(owner, descriptor).unwrap();
+        assert!(extract_scene_audio(&scene, 1).is_ok());
     }
 
     #[test]

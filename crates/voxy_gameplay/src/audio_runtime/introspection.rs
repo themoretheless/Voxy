@@ -166,6 +166,44 @@ impl SceneAudioRuntime {
             .map(|entry| entry.descriptor.spatial)
     }
 
+    /// Authored stereo balance of one active source (`-1.0` = full left,
+    /// `1.0` = full right, default `0.0` = centre).
+    #[must_use]
+    pub fn source_pan_stereo(&self, owner: NodeId) -> Option<f32> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.pan_stereo)
+    }
+
+    /// Authored optional continuous 2D↔3D spatial blend of one active source.
+    /// `None` is the legacy boolean `spatial` behaviour; `Some(weight)` is the
+    /// continuous blend (`0.0` = 2D, `1.0` = full 3D), only read while
+    /// `spatial == true`.
+    #[must_use]
+    pub fn source_spatial_blend(&self, owner: NodeId) -> Option<Option<f32>> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.spatial_blend)
+    }
+
+    /// Effective 3D spatial weight of one active source: `0.0` for a
+    /// non-spatial source, otherwise `spatial_blend.unwrap_or(1.0)`.
+    #[must_use]
+    pub fn source_spatial_weight(&self, owner: NodeId) -> Option<f32> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.spatial_weight())
+    }
+
+    /// Authored Doppler scale of one active source (`0.0` = disabled,
+    /// `1.0` = full acoustic shift, legacy default).
+    #[must_use]
+    pub fn source_doppler_level(&self, owner: NodeId) -> Option<f32> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.doppler_level)
+    }
+
     /// Current near/far range of one active source.
     #[must_use]
     pub fn source_range(&self, owner: NodeId) -> Option<(f32, f32)> {
@@ -186,9 +224,11 @@ impl SceneAudioRuntime {
     }
 
     /// Current combined air-absorption and occlusion-muffle low-pass cutoff of one
-    /// active source in Hz, or `None` when bypassed (non-spatial, no listener, or
-    /// unoccluded inside `near`). Restored checkpoints keep their saved cutoff and
-    /// filter history until the next `synchronize` re-derives it.
+    /// active source in Hz, or `None` when bypassed (non-spatial, no listener,
+    /// `spatial_blend: Some(0.0)`, or unoccluded inside `near`). A partial
+    /// `spatial_blend` reports the logarithmically blended cutoff between the
+    /// spatial ceiling and the 3D cutoff. Restored checkpoints keep their saved
+    /// cutoff and filter history until the next `synchronize` re-derives it.
     #[must_use]
     pub fn source_lowpass(&self, owner: NodeId) -> Option<f32> {
         let voice = self.sources.get(&owner)?.voice?;
@@ -217,9 +257,11 @@ impl SceneAudioRuntime {
 
     /// Full front/back + elevation pinna cue for one source. `None` when every
     /// cue is bypassed (level front-hemisphere/center, non-spatial,
-    /// listenerless, coincident) or unknown. A restored legacy cutoff-only
-    /// checkpoint reports `Some` with zero notch/elevation components until the
-    /// next sync re-derives the cue from scene geometry.
+    /// listenerless, coincident, `spatial_blend: Some(0.0)`) or unknown. A
+    /// partial `spatial_blend` reports the applied blended cue (logarithmic
+    /// cutoff, linearly scaled notch/elevation cues). A restored legacy
+    /// cutoff-only checkpoint reports `Some` with zero notch/elevation
+    /// components until the next sync re-derives the cue from scene geometry.
     #[must_use]
     pub fn source_pinna_cue(&self, owner: NodeId) -> Option<PinnaCue> {
         self.sources.get(&owner)?.pinna

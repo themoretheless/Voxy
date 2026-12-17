@@ -23,9 +23,10 @@ pub(super) struct ResolvedSceneUiLocalization {
 }
 
 /// Resolves localized text for every same-owner `UiElement` whose key exists in
-/// the active table and localized textures for every same-owner `UiImage`
-/// whose key exists in the active asset table. Missing keys stay absent so the
-/// authored text and texture remain visible.
+/// the active table and localized textures for every same-owner `UiImage` (or
+/// `UiSpriteImage`-materialized snapshot image) whose key exists in the active
+/// asset table. Missing keys stay absent so the authored or sprite texture
+/// remains visible.
 pub(super) fn resolve_scene_ui_localization(
     scene: &SceneGraph,
 ) -> Result<ResolvedSceneUiLocalization, GameplayError> {
@@ -69,9 +70,10 @@ pub(super) fn resolve_scene_ui_localization(
     })
 }
 
-/// Resolves localized image texture keys for every same-owner `UiImage` whose
-/// key exists in the active asset table. Missing keys, translations or an
-/// inactive table stay absent so the authored texture remains visible.
+/// Resolves localized image texture keys for every same-owner `UiImage` or
+/// `UiSpriteImage` owner whose key exists in the active asset table. Missing
+/// keys, translations or an inactive table stay absent so the authored or
+/// sprite texture remains visible.
 fn resolve_scene_ui_image_textures(
     scene: &SceneGraph,
     requested: Option<&str>,

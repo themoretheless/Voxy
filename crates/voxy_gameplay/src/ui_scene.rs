@@ -255,6 +255,12 @@ pub use image::{
     MAX_UI_IMAGE_TEXTURE_KEY_BYTES, MAX_UI_IMAGE_TILE, MIN_UI_IMAGE_TILE, UI_IMAGE_SCHEMA, UiImage,
     UiImageFillMethod, UiImageMode, UiImagePatch, ui_image_patches,
 };
+mod sprite;
+#[allow(unused_imports)]
+pub use sprite::{
+    MAX_UI_SPRITE_NAME_BYTES, MAX_UI_SPRITE_PIXELS_PER_UNIT, MAX_UI_SPRITES,
+    UI_SPRITE_IMAGE_SCHEMA, UI_SPRITE_SCHEMA, UiSpriteElement, UiSpriteImage,
+};
 
 /// Authored content offset for a scrollable UI container. Children keep their
 /// normal relative layout budget but are translated by `-offset` inside the
@@ -506,7 +512,8 @@ pub struct UiElementSnapshot {
     pub owner: NodeId,
     pub descriptor: UiElement,
     /// Optional raster image drawn inside the element rectangle, above the
-    /// element color and below its text.
+    /// element color and below its text. A `UiSpriteImage` is resolved into a
+    /// snapshot `UiImage` here without mutating the authored scene.
     pub image: Option<UiImage>,
     /// Optional checkbox/slider descriptor attached to the same node.
     pub control: Option<UiControl>,
@@ -671,6 +678,7 @@ fn collect_ui_descriptors(
     };
     let mut text_bytes = 0_usize;
     let resolved_localization = localization::resolve_scene_ui_localization(scene)?;
+    let sprites = sprite::collect_sprites(scene)?;
     for (owner, authored) in scene.components::<UiElement>() {
         if descriptors.elements.len() >= capacity {
             return Err("scene UI element capacity".into());
@@ -712,11 +720,32 @@ fn collect_ui_descriptors(
         if !image.valid() {
             return Err("invalid game.ui-image.v1 descriptor".into());
         }
-        let mut image = image.clone();
-        if let Some(texture) = resolved_localization.image_textures.get(&owner) {
+        descriptors.images.insert(owner, image.clone());
+    }
+    for (owner, sprite_image) in scene.components::<UiSpriteImage>() {
+        if !sprite_image.valid() {
+            return Err("invalid game.ui-sprite-image.v1 descriptor".into());
+        }
+        if !descriptors.elements.contains_key(&owner) {
+            return Err("game.ui-sprite-image.v1 requires a same-owner game.ui-element.v1".into());
+        }
+        let Some(sprite) = sprites.active(&sprite_image.sprite) else {
+            return Err(
+                "game.ui-sprite-image.v1 references an unknown or inactive game.ui-sprite.v1 sprite"
+                    .into(),
+            );
+        };
+        let authored = descriptors.images.get(&owner).cloned();
+        descriptors
+            .images
+            .insert(owner, sprite.resolve_image(authored.as_ref()));
+    }
+    // Localized textures apply after sprite resolution, so the localized key
+    // wins for `texture` while the sprite UV rectangle/borders stay in effect.
+    for (owner, texture) in &resolved_localization.image_textures {
+        if let Some(image) = descriptors.images.get_mut(owner) {
             image.texture.clone_from(texture);
         }
-        descriptors.images.insert(owner, image);
     }
     for (owner, semantics) in scene.components::<UiAccessibility>() {
         if !semantics.valid() {

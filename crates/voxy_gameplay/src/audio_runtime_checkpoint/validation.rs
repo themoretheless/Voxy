@@ -94,6 +94,7 @@ pub(super) fn valid_source_itd(
     itd: f32,
     elevation_itd: Option<f32>,
 ) -> bool {
+    let weight = descriptor.spatial_weight();
     let elevation_offset = match elevation_itd {
         None => 0.0,
         Some(value)
@@ -107,7 +108,7 @@ pub(super) fn valid_source_itd(
     if itd == 0.0 {
         return true;
     }
-    if !descriptor.spatial {
+    if weight == 0.0 {
         return false;
     }
     let (Some(position), Some(listener)) = (source_position, listener) else {
@@ -115,13 +116,23 @@ pub(super) fn valid_source_itd(
         // but listener baseline absent: reject nonzero ITD.
         return source_position.is_none();
     };
+    // The saved elevation offset is already scaled by the spatial blend weight
+    // (`spatial_blend`), so recover the raw geometric offset before adding it
+    // to the Woodworth delay and scaling the total back by weight.
+    let raw_elevation = if weight == 1.0 {
+        elevation_offset
+    } else {
+        elevation_offset / weight
+    };
     let at = |temperature_c| {
-        (crate::source_itd_seconds(listener.position, listener.right, position, temperature_c)
-            + elevation_offset)
-            .clamp(
-                -voxy_audio::MAX_INTERAURAL_DELAY_SECONDS,
-                voxy_audio::MAX_INTERAURAL_DELAY_SECONDS,
-            )
+        let raw =
+            (crate::source_itd_seconds(listener.position, listener.right, position, temperature_c)
+                + raw_elevation)
+                .clamp(
+                    -voxy_audio::MAX_INTERAURAL_DELAY_SECONDS,
+                    voxy_audio::MAX_INTERAURAL_DELAY_SECONDS,
+                );
+        if weight == 1.0 { raw } else { raw * weight }
     };
     let low = at(voxy_audio::ATMOSPHERE_MIN_TEMPERATURE_C);
     let high = at(voxy_audio::ATMOSPHERE_MAX_TEMPERATURE_C);
@@ -141,16 +152,22 @@ pub(super) fn valid_source_head_shadow(
     itd: f32,
     strength: f32,
 ) -> bool {
+    let weight = descriptor.spatial_weight();
     if strength == 0.0 {
         return true;
     }
-    if !descriptor.spatial || itd == 0.0 {
+    if weight == 0.0 || itd == 0.0 {
         return false;
     }
     let (Some(position), Some(listener)) = (source_position, listener) else {
         return source_position.is_none();
     };
     let expected = crate::source_head_shadow_strength(listener.position, listener.right, position);
+    let expected = if weight == 1.0 {
+        expected
+    } else {
+        expected * weight
+    };
     (strength - expected).abs() <= 1e-5
 }
 pub(super) fn extended_pinna_wire(voice: &VoiceWire) -> bool {
@@ -177,6 +194,7 @@ pub(super) fn valid_source_pinna(
     listener: Option<AudioListenerSnapshot>,
     voice: &VoiceWire,
 ) -> bool {
+    let weight = descriptor.spatial_weight();
     let cutoff = voice.pinna_cutoff_hz.map(f32::from_bits);
     let notch_depth = voice.pinna_notch_depth.map(f32::from_bits);
     let elevation_itd = voice.pinna_elevation_itd.map(f32::from_bits);
@@ -205,7 +223,7 @@ pub(super) fn valid_source_pinna(
         let Some(cutoff) = cutoff else {
             return false;
         };
-        if !descriptor.spatial {
+        if weight == 0.0 {
             return false;
         }
         let (Some(position), Some(listener)) = (source_position, listener) else {
@@ -220,6 +238,7 @@ pub(super) fn valid_source_pinna(
         ) else {
             return false;
         };
+        let expected = super::super::blend_pinna_cue(expected, weight);
         let near = |saved: f32, expected: f32, tolerance: f32| {
             saved.is_finite() && expected.is_finite() && (saved - expected).abs() <= tolerance
         };
@@ -239,13 +258,24 @@ pub(super) fn valid_source_pinna(
         let Some(cutoff) = cutoff else {
             return true;
         };
-        if !descriptor.spatial {
+        if weight == 0.0 {
             return false;
         }
         let (Some(position), Some(listener)) = (source_position, listener) else {
             return source_position.is_none();
         };
         crate::source_pinna_cutoff_hz(listener.position, listener.forward, listener.up, position)
-            .is_some_and(|expected| (cutoff - expected).abs() <= 1e-2)
+            .is_some_and(|expected| {
+                let expected = super::super::blend_pinna_cue(
+                    PinnaCue {
+                        cutoff_hz: expected,
+                        notch_depth: 0.0,
+                        elevation_itd_seconds: 0.0,
+                        elevation_ild_db: 0.0,
+                    },
+                    weight,
+                );
+                (cutoff - expected.cutoff_hz).abs() <= 1e-2
+            })
     }
 }

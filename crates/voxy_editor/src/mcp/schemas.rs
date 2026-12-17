@@ -393,7 +393,7 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
         entry(
             "game.audio-source.v1",
             "audio",
-            "WAV audio asset emitter with bus, gain, pitch, mute, loop, attenuation/rolloff mode, priority, bypass-filters, optional mixer_group routing, and per-source reverb send (0..1, default 1 = full legacy send).",
+            "WAV audio asset emitter with bus, gain, pitch, mute, loop, attenuation/rolloff mode, pan_stereo -1..1 (default 0), optional spatial_blend 0..1 (absent = legacy spatial bool), doppler_level 0..1 (default 1), priority, bypass-filters, optional mixer_group routing, and per-source reverb send (0..1, default 1 = full legacy send).",
             &AudioSource {
                 asset: "sound".into(),
                 import_settings: None,
@@ -530,7 +530,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 102);
+        assert_eq!(schemas.len(), 104);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),

@@ -68,8 +68,10 @@ pub use audio_scene::{
     AUDIO_MIXER_MAX_NAME_LEN, AUDIO_MIXER_MAX_SNAPSHOT_GROUP_GAINS, AUDIO_MIXER_MAX_SNAPSHOTS,
     AUDIO_MIXER_MAX_TRANSITION_SECONDS, AUDIO_REVERB_MAX_ABSORPTION, AUDIO_REVERB_MAX_FALLOFF_M,
     AUDIO_REVERB_MAX_ROOM_M, AUDIO_REVERB_MIN_ABSORPTION, AUDIO_REVERB_MIN_ROOM_M,
-    AUDIO_SOURCE_PITCH_MAX, AUDIO_SOURCE_PITCH_MIN, AUDIO_SOURCE_PRIORITY_DEFAULT,
-    AUDIO_SOURCE_PRIORITY_MAX, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter,
+    AUDIO_SOURCE_DOPPLER_LEVEL_MAX, AUDIO_SOURCE_DOPPLER_LEVEL_MIN, AUDIO_SOURCE_PAN_STEREO_MAX,
+    AUDIO_SOURCE_PAN_STEREO_MIN, AUDIO_SOURCE_PITCH_MAX, AUDIO_SOURCE_PITCH_MIN,
+    AUDIO_SOURCE_PRIORITY_DEFAULT, AUDIO_SOURCE_PRIORITY_MAX, AUDIO_SOURCE_SPATIAL_BLEND_MAX,
+    AUDIO_SOURCE_SPATIAL_BLEND_MIN, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter,
     AudioEchoFilter, AudioHighPassFilter, AudioListener, AudioListenerSnapshot, AudioLowPassFilter,
     AudioMixerGroupElement, AudioMixerGroupSnapshot, AudioMixerSnapshotDefinition,
     AudioMixerSnapshotElement, AudioMixerSnapshotSelection, AudioMixerSnapshotSelector, AudioRange,
@@ -168,11 +170,12 @@ pub use navigation::{
 };
 pub use particles_3d::{
     MAX_PARTICLE_TEXTURE_FRAMES_PER_SECOND, MAX_PARTICLE_TEXTURE_KEY_BYTES,
-    MAX_PARTICLE_TEXTURE_TILES, MIN_PARTICLE_TEXTURE_FRAMES_PER_SECOND, Particle3D,
-    ParticleBurst3D, ParticleCurve3D, ParticleCurveKey3D, ParticleEmitter3D, ParticleFieldShape3D,
-    ParticleGradient3D, ParticleGradientKey3D, ParticleModule3D, ParticleModuleSpace3D,
-    ParticleShape3D, ParticleSubEmitter3D, ParticleSystem, ParticleTextureSheet3D, ParticleTrail3D,
-    ParticleTrailStrip3D, ParticleTrailVertex3D,
+    MAX_PARTICLE_TEXTURE_TILES, MAX_TRIGGER_EVENTS, MIN_PARTICLE_TEXTURE_FRAMES_PER_SECOND,
+    Particle3D, ParticleBurst3D, ParticleCurve3D, ParticleCurveKey3D, ParticleEmitter3D,
+    ParticleFieldShape3D, ParticleGradient3D, ParticleGradientKey3D, ParticleModule3D,
+    ParticleModuleSpace3D, ParticleShape3D, ParticleSubEmitter3D, ParticleSystem,
+    ParticleTextureSheet3D, ParticleTrail3D, ParticleTrailStrip3D, ParticleTrailVertex3D,
+    ParticleTriggerEvent3D, ParticleTriggerKind3D, WORLD_COLLISION_QUERY_BUDGET,
 };
 pub use physics_2d::{
     Cast2dHit, Overlap2dHit, Ray2dTarget, Raycast2dHit, RigidBody2D, Scene2dBodyCheckpoint,
@@ -250,12 +253,14 @@ pub use ui_runtime::{TextCursorMove, UiTextEvent};
 pub use ui_scene::canvas_group::{MAX_UI_CANVAS_GROUPS, UI_CANVAS_GROUP_SCHEMA};
 pub use ui_scene::{
     MAX_UI_IMAGE_BORDER, MAX_UI_IMAGE_PATCHES, MAX_UI_IMAGE_SOURCE_DIMENSION,
-    MAX_UI_IMAGE_TEXTURE_KEY_BYTES, MAX_UI_IMAGE_TILE, MIN_UI_IMAGE_TILE, SceneUiLocalizedExtras,
-    SceneUiSnapshot, UI_IMAGE_SCHEMA, UiAccessibility, UiAccessibilityNode, UiCanvasGroup,
-    UiControl, UiControlKind, UiDropdown, UiDropdownOption, UiElement, UiElementSnapshot, UiImage,
-    UiImageFillMethod, UiImageMode, UiImagePatch, UiRole, UiScroll, UiTabPage, UiText, UiTextAlign,
-    UiTextAlignment, UiTextInput, UiTextScale, UiTextVAlign, UiTooltip, UiTooltipView,
-    append_focus_ring, control_overlay_rects, extract_scene_ui, extract_scene_ui_with_localization,
+    MAX_UI_IMAGE_TEXTURE_KEY_BYTES, MAX_UI_IMAGE_TILE, MAX_UI_SPRITE_NAME_BYTES,
+    MAX_UI_SPRITE_PIXELS_PER_UNIT, MAX_UI_SPRITES, MIN_UI_IMAGE_TILE, SceneUiLocalizedExtras,
+    SceneUiSnapshot, UI_IMAGE_SCHEMA, UI_SPRITE_IMAGE_SCHEMA, UI_SPRITE_SCHEMA, UiAccessibility,
+    UiAccessibilityNode, UiCanvasGroup, UiControl, UiControlKind, UiDropdown, UiDropdownOption,
+    UiElement, UiElementSnapshot, UiImage, UiImageFillMethod, UiImageMode, UiImagePatch, UiRole,
+    UiScroll, UiSpriteElement, UiSpriteImage, UiTabPage, UiText, UiTextAlign, UiTextAlignment,
+    UiTextInput, UiTextScale, UiTextVAlign, UiTooltip, UiTooltipView, append_focus_ring,
+    control_overlay_rects, extract_scene_ui, extract_scene_ui_with_localization,
     resolve_all_scene_ui_localized_image_keys, ui_image_patches,
 };
 pub use ui_scrollbar::{scrollbar_input_rects, scrollbar_rects};
@@ -523,6 +528,8 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<AudioReverbFilter>("game.audio-reverb-filter.v1")?;
     registry.register::<UiElement>("game.ui-element.v1")?;
     registry.register::<UiImage>(UI_IMAGE_SCHEMA)?;
+    registry.register::<UiSpriteElement>(UI_SPRITE_SCHEMA)?;
+    registry.register::<UiSpriteImage>(UI_SPRITE_IMAGE_SCHEMA)?;
     registry.register::<UiCanvasGroup>(UI_CANVAS_GROUP_SCHEMA)?;
     registry.register::<VideoPlayerElement>(VIDEO_PLAYER_SCHEMA)?;
     registry.register::<UiTextAlignment>("game.ui-text-alignment.v1")?;

@@ -1554,3 +1554,5 @@ mod legacy_golden;
 mod modules;
 mod texture_sheet;
 mod trail;
+mod trigger;
+mod world_collision;

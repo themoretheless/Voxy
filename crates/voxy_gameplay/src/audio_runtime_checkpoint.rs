@@ -120,6 +120,20 @@
 //! components themselves are scene-owned: the next `synchronize` re-derives
 //! them (identical settings are a state-preserving no-op, changed settings
 //! retune the restored voice).
+//! Scalar AudioSource parity fields (`pan_stereo`, `spatial_blend`,
+//! `doppler_level`) travel inside the existing `descriptor` JSON with serde
+//! defaults: legacy wires missing them restore the legacy values (`0.0`,
+//! `None`, `1.0`) and `spatial_blend: None` is omitted when serialized, so
+//! legacy no-blend wires remain byte-compatible. Restored blended voice state
+//! is validated against `descriptor.spatial_weight()`: nonzero saved ITD,
+//! head-shadow strength and pinna cues must match the geometry-derived values
+//! scaled by the effective blend weight (pinna cutoff blended logarithmically,
+//! notch/elevation cues linearly; legacy weight 1.0 keeps the historical
+//! comparisons exactly), and the saved Doppler multiplier must lie within the
+//! geometry-derived range scaled by `doppler_level * spatial_weight` (legacy
+//! level 1 / weight 1 keeps the historical range check exactly). Changing
+//! `spatial_blend` or `doppler_level` on a wire without the matching saved
+//! voice state is therefore rejected as inconsistent.
 use super::*;
 use serde::{Deserialize, Serialize};
 use voxy_audio::{
@@ -1115,17 +1129,23 @@ impl SceneAudioCheckpoint {
                     if !valid_motion_velocity(velocity) || !valid_doppler_pitch(doppler_pitch) {
                         return Err("invalid audio source motion baseline".into());
                     }
+                    let spatial_weight = saved.descriptor.spatial_weight();
                     let expected_range = if saved.descriptor.spatial {
                         listener_baseline.map_or(
                             (1.0_f32, 1.0_f32),
                             |(listener, listener_velocity)| {
                                 let at = |temperature_c| {
-                                    crate::compute_doppler_pitch_shift(
+                                    let raw = crate::compute_doppler_pitch_shift(
                                         position,
                                         velocity,
                                         listener.position,
                                         listener_velocity,
                                         crate::atmospheric_speed_of_sound_m_s(temperature_c),
+                                    );
+                                    super::scale_doppler_pitch(
+                                        raw,
+                                        saved.descriptor.doppler_level,
+                                        spatial_weight,
                                     )
                                 };
                                 let low = at(voxy_audio::ATMOSPHERE_MIN_TEMPERATURE_C);
@@ -4221,6 +4241,310 @@ mod tests {
                 .unwrap()
                 .to_json(65_536)
                 .unwrap()
+        );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers pan/blend/doppler checkpoint roundtrip, blended voice validation, continuation and tamper rejection"
+    )]
+    fn pan_blend_doppler_checkpoint_roundtrips_validates_and_continues() {
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, crate::AudioListener::default())
+            .unwrap();
+        let descriptor = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 0.8,
+            looping: true,
+            spatial: true,
+            near: 1.0,
+            far: 20.0,
+            reverb_send: 1.0,
+            pan_stereo: -0.3,
+            spatial_blend: Some(0.5),
+            doppler_level: 0.5,
+            ..Default::default()
+        };
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(5.0, 4.0, 5.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let clip = Clip::new(
+            48_000,
+            (0..2048)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 440.0 / 48_000.0).sin() * 0.5;
+                    [x, x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut original = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        original
+            .synchronize_at(&crate::extract_scene_audio(&scene, 1).unwrap(), 0.1, |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(original.source_doppler_pitch(owner), Some(1.0));
+        scene
+            .set_local(
+                owner,
+                Transform {
+                    translation: Vec3::new(3.0, 2.0, 3.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        original
+            .synchronize_at(
+                &crate::extract_scene_audio(&scene, 1).unwrap(),
+                0.05,
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        let raw = crate::compute_doppler_pitch_shift(
+            [3.0, 2.0, 3.0],
+            [-40.0, -40.0, -40.0],
+            [0.0; 3],
+            [0.0; 3],
+            343.0,
+        );
+        let expected_doppler = 1.0 + 0.5 * 0.5 * (raw - 1.0);
+        let doppler = original.source_doppler_pitch(owner).unwrap();
+        assert!((doppler - expected_doppler).abs() < 1e-6, "{doppler}");
+        assert!(doppler > 1.0);
+        let itd = original.source_itd(owner).unwrap();
+        assert!(itd > 0.0);
+        let shadow = original.source_head_shadow(owner).unwrap();
+        assert!(shadow > 0.0);
+        let cue = original.source_pinna_cue(owner).unwrap();
+        assert!(cue.notch_depth > 0.0);
+        let cutoff = original.source_lowpass(owner).unwrap();
+        original.render(&mut [[0.0; 2]; 37]);
+        let identify = |node: NodeId| (node == owner).then(|| ObjectId("source".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm".into()), 65_536)
+            .unwrap();
+        let json = saved.to_json(65_536).unwrap();
+        assert!(json.contains("\"pan_stereo\":-0.3"), "{json}");
+        assert!(json.contains("\"spatial_blend\":0.5"), "{json}");
+        assert!(json.contains("\"doppler_level\":0.5"), "{json}");
+
+        let mut target = SceneGraph::new(2);
+        let fresh_listener = target.spawn(None, Transform::default()).unwrap();
+        target
+            .insert_component(fresh_listener, crate::AudioListener::default())
+            .unwrap();
+        let fresh_owner = target
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(3.0, 2.0, 3.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target
+            .insert_component(fresh_owner, descriptor.clone())
+            .unwrap();
+        let resolve = |id: &ObjectId| (id.0 == "source").then_some(fresh_owner);
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 1,
+            max_buses: 1,
+            max_bytes: 65_536,
+        };
+        let mut restored = SceneAudioCheckpoint::from_json(&json, 65_536)
+            .unwrap()
+            .prepare(&target, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(restored.source_pan_stereo(fresh_owner), Some(-0.3));
+        assert_eq!(restored.source_spatial_blend(fresh_owner), Some(Some(0.5)));
+        assert_eq!(restored.source_spatial_weight(fresh_owner), Some(0.5));
+        assert_eq!(restored.source_doppler_level(fresh_owner), Some(0.5));
+        assert_eq!(restored.source_itd(fresh_owner), Some(itd));
+        assert_eq!(restored.source_head_shadow(fresh_owner), Some(shadow));
+        assert_eq!(restored.source_pinna_cue(fresh_owner), Some(cue));
+        assert_eq!(restored.source_lowpass(fresh_owner), Some(cutoff));
+        assert_eq!(restored.source_doppler_pitch(fresh_owner), Some(doppler));
+        for (block, frames) in [1usize, 7, 0, 11].into_iter().enumerate() {
+            original
+                .synchronize_at(
+                    &crate::extract_scene_audio(&scene, 1).unwrap(),
+                    0.05,
+                    |_| Ok(clip.clone()),
+                )
+                .unwrap();
+            restored
+                .synchronize_at(
+                    &crate::extract_scene_audio(&target, 1).unwrap(),
+                    0.05,
+                    |_| Ok(clip.clone()),
+                )
+                .unwrap();
+            let mut a = vec![[0.0; 2]; frames];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                "block {block}"
+            );
+        }
+
+        let tamper = |mutate: &dyn Fn(&mut serde_json::Value)| {
+            let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            mutate(&mut value["sources"][0]["descriptor"]);
+            let checkpoint = SceneAudioCheckpoint::from_json(&value.to_string(), 65_536).unwrap();
+            assert!(
+                checkpoint
+                    .prepare(&target, resolve, |_| Some(clip.clone()), limits)
+                    .is_err(),
+                "tampered scalar descriptor wire was accepted"
+            );
+        };
+        // A weight that no longer matches the saved blended ITD/head-shadow/
+        // pinna state is rejected.
+        tamper(&|descriptor| {
+            descriptor["spatial_blend"] = serde_json::json!(1.0);
+        });
+        // Zero Doppler level expects a unit multiplier; the saved scaled
+        // multiplier is nonzero.
+        tamper(&|descriptor| {
+            descriptor["doppler_level"] = serde_json::json!(0.0);
+        });
+        tamper(&|descriptor| {
+            descriptor["pan_stereo"] = serde_json::json!(1.5);
+        });
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers legacy wire default restoration, flushed state and bit-exact continuation"
+    )]
+    fn legacy_checkpoint_wire_without_scalar_fields_restores_defaults_and_continues() {
+        let mut scene = SceneGraph::new(2);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, crate::AudioListener::default())
+            .unwrap();
+        let descriptor = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 0.8,
+            looping: true,
+            spatial: true,
+            near: 1.0,
+            far: 20.0,
+            reverb_send: 1.0,
+            ..Default::default()
+        };
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(5.0, 0.0, 5.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let clip = Clip::new(
+            48_000,
+            (0..2048)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 440.0 / 48_000.0).sin() * 0.5;
+                    [x, x]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut original = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        original
+            .synchronize(&crate::extract_scene_audio(&scene, 1).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        original.render(&mut [[0.0; 2]; 37]);
+        let identify = |node: NodeId| (node == owner).then(|| ObjectId("source".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm".into()), 65_536)
+            .unwrap();
+        let json = saved.to_json(65_536).unwrap();
+        assert!(!json.contains("\"spatial_blend\""), "{json}");
+        assert!(json.contains("\"pan_stereo\":0.0"), "{json}");
+        assert!(json.contains("\"doppler_level\":1.0"), "{json}");
+        // Strip the new fields to emulate a pre-scalar legacy wire.
+        let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let source = legacy["sources"][0]["descriptor"].as_object_mut().unwrap();
+        source.remove("pan_stereo");
+        source.remove("doppler_level");
+        let legacy_json = serde_json::to_string(&legacy).unwrap();
+        let mut target = SceneGraph::new(2);
+        let fresh_listener = target.spawn(None, Transform::default()).unwrap();
+        target
+            .insert_component(fresh_listener, crate::AudioListener::default())
+            .unwrap();
+        let fresh_owner = target
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(5.0, 0.0, 5.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        target
+            .insert_component(fresh_owner, descriptor.clone())
+            .unwrap();
+        let resolve = |id: &ObjectId| (id.0 == "source").then_some(fresh_owner);
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 1,
+            max_buses: 1,
+            max_bytes: 65_536,
+        };
+        let mut restored = SceneAudioCheckpoint::from_json(&legacy_json, 65_536)
+            .unwrap()
+            .prepare(&target, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(restored.source_pan_stereo(fresh_owner), Some(0.0));
+        assert_eq!(restored.source_spatial_blend(fresh_owner), Some(None));
+        assert_eq!(restored.source_doppler_level(fresh_owner), Some(1.0));
+        assert_eq!(restored.source_itd(fresh_owner), original.source_itd(owner));
+        assert_eq!(
+            restored.source_head_shadow(fresh_owner),
+            original.source_head_shadow(owner)
+        );
+        assert_eq!(
+            restored.source_pinna_cue(fresh_owner),
+            original.source_pinna_cue(owner)
+        );
+        assert_eq!(
+            restored.source_lowpass(fresh_owner),
+            original.source_lowpass(owner)
+        );
+        let mut a = vec![[0.0; 2]; 256];
+        let mut b = a.clone();
+        original.render(&mut a);
+        restored.render(&mut b);
+        assert_eq!(
+            a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+            b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
         );
     }
 }

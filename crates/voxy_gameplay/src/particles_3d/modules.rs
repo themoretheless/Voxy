@@ -12,14 +12,18 @@
 //! 4. `LimitVelocityOverLifetime`
 //! 5. position integration: `position += velocity * dt + displacement`
 //! 6. `Collider` modules, in authored order (the existing post-move pass)
-//! 7. `ColorBySpeed`, `SizeBySpeed`, `RotationBySpeed` (sample the speed after
+//! 7. `WorldCollision` modules, in authored order: bounded segment probes
+//!    against the scene's `BoxCollider`/`CharacterBody` support geometry
+//! 8. `Trigger` modules, in authored order: volume containment sampling and
+//!    the bounded trigger event log
+//! 9. `ColorBySpeed`, `SizeBySpeed`, `RotationBySpeed` (sample the speed after
 //!    all velocity changes and collisions of this step)
-//! 8. over-lifetime curves (`color_over_lifetime` multiplier gradient,
-//!    `size_over_lifetime` and `rotation_over_lifetime` multipliers) from the
-//!    emitter fields documented in `curves`; they compose after the BySpeed
-//!    stage (`color * tint`, `size * scale`, `angular_velocity` then multiply
-//!    the curve sample)
-//! 9. billboard rotation integration and trail sampling
+//! 10. over-lifetime curves (`color_over_lifetime` multiplier gradient,
+//!     `size_over_lifetime` and `rotation_over_lifetime` multipliers) from the
+//!     emitter fields documented in `curves`; they compose after the BySpeed
+//!     stage (`color * tint`, `size * scale`, `angular_velocity` then multiply
+//!     the curve sample)
+//! 11. billboard rotation integration and trail sampling
 //!
 //! Because the stages are fixed, a `LimitVelocityOverLifetime` always sees
 //! the velocity produced by every velocity/force module of the same step, no
@@ -240,6 +244,61 @@ pub enum ParticleModuleSpace3D {
 /// `color_over_lifetime` gradient, `size_over_lifetime` and
 /// `rotation_over_lifetime` curves run after this stage and compose
 /// multiplicatively with the BySpeed results; see `curves`.
+///
+/// ## `WorldCollision`
+///
+/// A bounded first step toward Unity's world-collision module: each particle
+/// segment-probes the scene's `BoxCollider` and active `CharacterBody` geometry
+/// (the same affine boxes as `SceneQueries`) after the legacy `Collider`
+/// modules and position integration. One scene-query snapshot is built per
+/// step when a tracked emitter carries `WorldCollision`; the whole system
+/// shares one `WORLD_COLLISION_QUERY_BUDGET` per step and the snapshot admits
+/// at most the crate's 4096-collider query ceiling. When the snapshot cannot be
+/// built or the budget is exhausted, the remaining probes of that step are
+/// skipped deterministically instead of failing the tick.
+///
+/// The probe is the segment from the pre-integration position (after any
+/// legacy collider response) to the integrated position. An outside-to-inside
+/// crossing of a face is a contact; a particle that starts inside a collider is
+/// ignored. On contact the position is pushed out `1e-4` along the outward
+/// normal and, when `n = velocity · normal < 0`,
+/// `velocity = (velocity - normal * n) * (1 - dampen) + normal * (-n * bounce)`.
+/// `lifetime_loss` seconds are subtracted from the particle's lifetime (the
+/// particle dies when `age >= lifetime`); `kill` instead ends the particle on
+/// the contact. At most one contact per particle and module is resolved per
+/// step, and later `WorldCollision` modules of that step see no motion. The
+/// probe is a straight centre ray (the particle is a point: no radius or
+/// sweep), so curved motion and contacts that would only touch its visual
+/// radius are not modelled; a contact consumes the rest of the step and a
+/// resting particle is re-detected on the next step. `collides_with` optionally
+/// filters colliders with the same symmetric `CollisionLayers` rule as other
+/// gameplay queries; absent collides with every scene collider.
+/// `WorldCollision` needs a `SceneGraph` step: it is skipped in a scene-less
+/// `clear()` re-prewarm (all other steps and prewarm passes that have a scene
+/// run it).
+///
+/// ## `Trigger`
+///
+/// Samples the particle's post-integration position against the
+/// `ParticleFieldShape3D` volume in emitter-local space around `offset` (the
+/// same containment convention as `Collider`; the boundary counts as outside).
+/// Each crossing of the volume boundary emits exactly one event: Enter on
+/// outside -> inside, Exit on inside -> outside. A particle born inside starts
+/// inside (no Enter for its birth) and emits Exit when it leaves; an expired,
+/// killed or cleared particle emits no synthetic Exit. State is sampled once
+/// per step at the endpoint, so a particle that crosses the whole volume in
+/// one step is not reported. `kill_on_enter` / `kill_on_exit` end the particle
+/// on the corresponding transition after its event is logged with
+/// `killed = true`; later trigger modules do not run for it in that step.
+/// Editing an emitter's module list through `set_emitter`/`sync` re-baselines
+/// the containment state from current positions without logging.
+///
+/// Events are appended to the owning `ParticleSystem`'s bounded log
+/// (`MAX_TRIGGER_EVENTS`, oldest dropped first) as `ParticleTriggerEvent3D`
+/// values: emitter `owner`, runtime `emitter` id, transient `particle` index,
+/// `module` index, `Enter`/`Exit` kind, world `position` and the `killed` flag.
+/// Read them with `ParticleSystem::trigger_events`, `drain_trigger_events` or
+/// `clear_trigger_events`; `clear` empties the log and the containment state.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ParticleModule3D {
@@ -396,6 +455,41 @@ pub enum ParticleModule3D {
         #[serde(default)]
         angular_velocity: [f32; 2],
     },
+    /// Collide the particle with the scene's `BoxCollider` and active
+    /// `CharacterBody` support geometry. See the enum-level docs for the
+    /// probe, response and bounded-budget semantics.
+    WorldCollision {
+        /// Restitution along the contact normal in `0..=1`: `1` reflects the
+        /// normal speed unchanged, `0` removes it.
+        #[serde(default = "default_one")]
+        bounce: f32,
+        /// Fraction of the tangential velocity removed on contact in `0..=1`.
+        #[serde(default)]
+        dampen: f32,
+        /// Seconds subtracted from the particle's lifetime on each contact.
+        #[serde(default)]
+        lifetime_loss: f32,
+        /// Kill the particle on the first contact instead of bouncing.
+        #[serde(default)]
+        kill: bool,
+        /// Optional symmetric collision-layer filter; absent collides with
+        /// every scene collider.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        collides_with: Option<crate::CollisionLayers>,
+    },
+    /// Detect the particle entering or leaving a bounded volume and log the
+    /// transition in the owning `ParticleSystem`'s bounded trigger event log.
+    Trigger {
+        shape: ParticleFieldShape3D,
+        #[serde(default)]
+        offset: [f32; 3],
+        /// Kill the particle when it crosses into the volume.
+        #[serde(default)]
+        kill_on_enter: bool,
+        /// Kill the particle when it crosses out of the volume.
+        #[serde(default)]
+        kill_on_exit: bool,
+    },
 }
 
 impl ParticleModule3D {
@@ -427,6 +521,9 @@ impl ParticleModule3D {
     pub const MAX_SIZE_SCALE: f32 = 16.0;
     /// Largest accepted `RotationBySpeed::angular_velocity` in radians/second.
     pub const MAX_ROTATION_SPEED: f32 = 1_000.0;
+    /// Largest accepted `WorldCollision::lifetime_loss` in seconds. It matches
+    /// the emitter's maximum `lifetime` (60 s).
+    pub const MAX_WORLD_LIFETIME_LOSS: f32 = 60.0;
     /// Upper bound on the speed leaving the velocity/force/limit stages before
     /// position integration. It keeps compounded `speed_modifier` growth and
     /// extreme legacy field forces finite over a long particle lifetime.
@@ -548,6 +645,26 @@ impl ParticleModule3D {
                 valid_speed_range(*speed_range)
                     && finite_bounded(angular_velocity.iter().copied(), Self::MAX_ROTATION_SPEED)
             }
+            Self::WorldCollision {
+                bounce,
+                dampen,
+                lifetime_loss,
+                kill: _,
+                collides_with: _,
+            } => {
+                bounce.is_finite()
+                    && (0.0..=1.0).contains(bounce)
+                    && dampen.is_finite()
+                    && (0.0..=1.0).contains(dampen)
+                    && lifetime_loss.is_finite()
+                    && (0.0..=Self::MAX_WORLD_LIFETIME_LOSS).contains(lifetime_loss)
+            }
+            Self::Trigger {
+                shape,
+                offset,
+                kill_on_enter: _,
+                kill_on_exit: _,
+            } => shape.valid() && finite_bounded(offset.iter().copied(), 1000.0),
         }
     }
 }

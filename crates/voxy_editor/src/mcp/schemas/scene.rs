@@ -294,6 +294,19 @@ fn effects() -> Vec<SchemaEntry> {
                         speed_range: [0.0, 10.0],
                         angular_velocity: [0.0, 2.0],
                     },
+                    voxy_gameplay::ParticleModule3D::WorldCollision {
+                        bounce: 0.5,
+                        dampen: 0.1,
+                        lifetime_loss: 0.05,
+                        kill: false,
+                        collides_with: None,
+                    },
+                    voxy_gameplay::ParticleModule3D::Trigger {
+                        shape: voxy_gameplay::ParticleFieldShape3D::Sphere { radius: 1.0 },
+                        offset: [0.0; 3],
+                        kill_on_enter: false,
+                        kill_on_exit: false,
+                    },
                 ],
                 sub_emitters: vec![voxy_gameplay::ParticleSubEmitter3D {
                     target: "embers".into(),

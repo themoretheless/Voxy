@@ -9,10 +9,12 @@
 //! 4. `LimitVelocityOverLifetime`
 //! 5. position integration
 //! 6. `Collider`
-//! 7. `ColorBySpeed`/`SizeBySpeed`/`RotationBySpeed`
-//! 8. over-lifetime curves: `color_over_lifetime` gradient,
-//!    `size_over_lifetime` and `rotation_over_lifetime` multipliers
-//! 9. billboard rotation integration and trail sampling
+//! 7. `WorldCollision` (scene support geometry segment probes)
+//! 8. `Trigger` (volume containment sampling and event log)
+//! 9. `ColorBySpeed`/`SizeBySpeed`/`RotationBySpeed`
+//! 10. over-lifetime curves: `color_over_lifetime` gradient,
+//!     `size_over_lifetime` and `rotation_over_lifetime` multipliers
+//! 11. billboard rotation integration and trail sampling
 //!
 //! The speed-driven modules synchronise the host-visible `color`, `end_color`,
 //! `size`, `end_size` and `angular_velocity` fields from spawn-time base
@@ -24,6 +26,8 @@
 //! exactly the curve sample. See `curves` for the semantics.
 
 use super::curves::EmitterCurves3D;
+use super::trigger::TriggerStep;
+use super::world_collision::WorldCollisionStep;
 use super::*;
 
 /// Spawn-time particle values needed by the new modules without extending the
@@ -223,6 +227,8 @@ pub(super) fn integrate_particle(
     curves: EmitterCurves3D<'_>,
     base: ParticleBase3D,
     dt: f32,
+    world_step: Option<&mut WorldCollisionStep<'_>>,
+    trigger_step: Option<&mut TriggerStep<'_>>,
 ) {
     particle.age += dt;
     let damping = (-particle.damping * dt).exp();
@@ -320,8 +326,8 @@ pub(super) fn integrate_particle(
     }
     let mut previous = position;
     position += velocity * dt + displacement;
+    let mut alive = true;
     if modules_active {
-        let mut alive = true;
         for module in modules {
             let ParticleModule3D::Collider {
                 shape,
@@ -353,6 +359,40 @@ pub(super) fn integrate_particle(
             if killed {
                 alive = false;
                 break;
+            }
+        }
+        if alive {
+            if let Some(world_step) = world_step {
+                for module in modules {
+                    if !matches!(module, ParticleModule3D::WorldCollision { .. }) {
+                        continue;
+                    }
+                    let effect = world_collision::apply(
+                        world_step,
+                        module,
+                        previous,
+                        &mut position,
+                        &mut velocity,
+                    );
+                    if !effect.contact {
+                        continue;
+                    }
+                    previous = position;
+                    if effect.killed {
+                        alive = false;
+                        break;
+                    }
+                    if effect.lifetime_loss > 0.0 {
+                        particle.lifetime = (particle.lifetime - effect.lifetime_loss).max(0.0);
+                        if particle.age >= particle.lifetime {
+                            alive = false;
+                            break;
+                        }
+                    }
+                }
+            }
+            if alive && let Some(trigger_step) = trigger_step {
+                alive = !trigger::apply(trigger_step, modules, inverse, position);
             }
         }
         if !alive {

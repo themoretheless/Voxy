@@ -200,6 +200,12 @@ pub(super) struct BoundarySample {
     surface: Vec3,
 }
 
+/// Whether a local-space point is strictly inside `shape` (the boundary counts
+/// as outside, matching the `Collider` module's containment convention).
+pub(super) fn shape_contains(shape: &ParticleFieldShape3D, point: Vec3) -> bool {
+    boundary_sample(shape, point).distance < 1.0
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "the four shape formulas share one boundary table for consistent collision semantics"

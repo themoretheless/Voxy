@@ -121,6 +121,13 @@ pub enum UiImageFillMethod {
 /// omits the center cell of a sliced image with borders. The element's color
 /// rectangle remains underneath the image and its text labels above it.
 ///
+/// A same-owner `UiSpriteImage` materializes a snapshot copy of this
+/// descriptor from a named [`super::UiSpriteElement`] during extraction: the
+/// sprite supplies `texture`, `uv_min`, `uv_max`, `borders` and `source_size`
+/// while the authored presentation fields (for example `tint`, `mode` and the
+/// fill/tile options) are kept. An authored `UiImage` is therefore optional
+/// when a sprite image is present.
+///
 /// All new fields have serde defaults and are omitted when serializing their
 /// defaults, so legacy descriptors without them parse, serialize and render
 /// bit-identically.

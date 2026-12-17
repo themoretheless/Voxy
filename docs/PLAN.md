@@ -1694,6 +1694,14 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   `raycast`, `find_closest_edge`, `path_status`) для grid/polygon,
   `voxy_navigation::query`. Новых MCP-схем нет (102); подробности —
   [unity-parity-round-7-2026-12-18.md](unity-parity-round-7-2026-12-18.md).
+- Сверка 18 декабря 2026 года, Unity parity, раунд 8: частицы —
+  `ParticleModule3D::WorldCollision` (bounded SceneQueries-коллизии: bounce/
+  dampen/lifetime_loss/kill/layers) и `Trigger` (Enter/Exit log, kill,
+  MAX_TRIGGER_EVENTS); аудио — `AudioSource.pan_stereo`, optional
+  `spatial_blend`, `doppler_level`; UI — `UiSpriteElement`/`UiSpriteImage`
+  (именованные атласные спрайты, UV/borders/source_size/PPU, localized image
+  с sprite-only владельцем, web preload). MCP каталог 104; подробности —
+  [unity-parity-round-8-2026-12-18.md](unity-parity-round-8-2026-12-18.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

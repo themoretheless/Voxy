@@ -7,8 +7,8 @@ use voxy_gameplay::{
     LocalizationTable, UiAccessibility, UiCanvasGroup, UiControl, UiDropdown, UiDropdownOption,
     UiImage, UiImageFillMethod, UiImageMode, UiInputHints, UiLayoutChild, UiLayoutGroup,
     UiLocalizedDropdownOptions, UiLocalizedImage, UiLocalizedInputHints, UiLocalizedText,
-    UiLocalizedTooltip, UiRole, UiScroll, UiTabPage, UiTextAlignment, UiTextInput, UiTextScale,
-    UiTooltip, VideoPlayerElement,
+    UiLocalizedTooltip, UiRole, UiScroll, UiSpriteElement, UiSpriteImage, UiTabPage,
+    UiTextAlignment, UiTextInput, UiTextScale, UiTooltip, VideoPlayerElement,
 };
 
 #[expect(
@@ -17,6 +17,28 @@ use voxy_gameplay::{
 )]
 pub(super) fn entries() -> Vec<SchemaEntry> {
     let mut out = vec![
+        entry(
+            "game.ui-sprite.v1",
+            "ui",
+            "Named UI sprite asset: texture atlas key, normalized UV rectangle, optional 9-slice borders in logical pixels, optional source pixel size and pixels-per-unit scale shared by UiSpriteImage references.",
+            &UiSpriteElement {
+                name: "button".into(),
+                texture: "ui/atlas".into(),
+                uv_min: [0.0, 0.0],
+                uv_max: [0.5, 0.5],
+                borders: [8.0; 4],
+                source_size: Some([64.0, 64.0]),
+                pixels_per_unit: Some(1.0),
+            },
+        ),
+        entry(
+            "game.ui-sprite-image.v1",
+            "ui",
+            "Named sprite reference on game.ui-element.v1: resolves the active UiSpriteElement's texture/UV/borders/source size/pixels-per-unit into the snapshot image, preserving same-owner UiImage tint and other fields; an unknown or inactive sprite rejects extraction.",
+            &UiSpriteImage {
+                sprite: "button".into(),
+            },
+        ),
         entry(
             "game.ui-canvas-group.v1",
             "ui",
@@ -90,7 +112,7 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
         entry(
             "game.ui-localized-image.v1",
             "ui",
-            "Localization key on a same-owner game.ui-element.v1 + game.ui-image.v1; resolves the active asset table's texture key into the snapshot without mutating the scene. A missing key or translation keeps the authored texture.",
+            "Localization key on a same-owner game.ui-element.v1 plus game.ui-image.v1 or game.ui-sprite-image.v1; resolves the active asset table's texture key into the snapshot after sprite resolution (texture only) without mutating the scene. A missing key or translation keeps the authored/sprite texture.",
             &UiLocalizedImage {
                 key: "ui.hero".into(),
             },

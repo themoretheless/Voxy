@@ -8,11 +8,12 @@
 //!
 //! [`LocalizationAssetTable`] applies the same locale rules to mapping
 //! localization keys to UI image texture keys; [`UiLocalizedImage`] resolves
-//! into a snapshot copy of the same-owner [`UiImage`]'s texture.
+//! into a snapshot copy of the same-owner [`UiImage`]'s texture (or of the
+//! snapshot image materialized by a same-owner sprite image).
 
 use crate::GameplayError;
 use crate::UiInputHints;
-use crate::ui_scene::{UiDropdown, UiElement, UiImage, UiTooltip};
+use crate::ui_scene::{UiDropdown, UiElement, UiImage, UiSpriteImage, UiTooltip};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use voxy_scene::{NodeId, SceneGraph};
@@ -121,11 +122,13 @@ pub struct UiLocalizedText {
     pub arguments: BTreeMap<String, String>,
 }
 
-/// Replaces the same-owner [`UiImage`]'s `texture` with the asset key resolved
-/// from the active [`LocalizationAssetTable`].
+/// Replaces the snapshot image `texture` with the asset key resolved from the
+/// active [`LocalizationAssetTable`].
 ///
-/// The owner must also have a [`UiElement`]. A missing key, translation or
-/// active asset table keeps the authored texture. Extraction clones the image
+/// The owner must also have a [`UiElement`] and an image source: a same-owner
+/// [`UiImage`] or a `game.ui-sprite-image.v1` attachment (which materializes a
+/// snapshot `UiImage` from its sprite). A missing key, translation or active
+/// asset table keeps the authored/sprite texture. Extraction copies the image
 /// before applying the resolved key, so the scene descriptor is never mutated.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -694,8 +697,13 @@ pub fn validate_localization_metadata(scene: &SceneGraph) -> Result<(), Gameplay
         if !localized.valid() {
             return Err("invalid game.ui-localized-image.v1 descriptor".into());
         }
-        if scene.component::<UiImage>(owner)?.is_none() {
-            return Err("game.ui-localized-image.v1 requires a same-owner game.ui-image.v1".into());
+        if scene.component::<UiImage>(owner)?.is_none()
+            && scene.component::<UiSpriteImage>(owner)?.is_none()
+        {
+            return Err(
+                "game.ui-localized-image.v1 requires a same-owner game.ui-image.v1 or game.ui-sprite-image.v1"
+                    .into(),
+            );
         }
         if scene.component::<UiElement>(owner)?.is_none() {
             return Err(

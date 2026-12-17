@@ -11,9 +11,12 @@ mod lifecycle;
 mod module_step;
 mod modules;
 mod prewarm;
+mod random;
 mod shapes;
 mod texture_sheet;
 mod trails;
+mod trigger;
+mod world_collision;
 use curves::EmitterCurves3D;
 pub use curves::{ParticleCurve3D, ParticleCurveKey3D, ParticleGradient3D, ParticleGradientKey3D};
 use helpers::*;
@@ -28,6 +31,8 @@ pub use texture_sheet::{
 };
 use trails::TrailState;
 pub use trails::{ParticleTrail3D, ParticleTrailStrip3D, ParticleTrailVertex3D};
+pub use trigger::{MAX_TRIGGER_EVENTS, ParticleTriggerEvent3D, ParticleTriggerKind3D};
+pub use world_collision::WORLD_COLLISION_QUERY_BUDGET;
 
 /// Bounding shape shared by particle force fields and colliders.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -540,6 +545,12 @@ pub struct ParticleSystem {
     /// Only read by `random_start` texture-sheet selection; never part of the
     /// legacy RNG stream.
     particle_sprite_keys: Vec<u32>,
+    /// Trigger-volume containment bitmask per live particle, parallel to
+    /// `particles`: bit `i` is set while the `Trigger` module at index `i` of
+    /// the particle's emitter currently contains it.
+    particle_triggers: Vec<u32>,
+    /// Bounded log of the latest particle trigger `Enter`/`Exit` transitions.
+    trigger_events: Vec<ParticleTriggerEvent3D>,
     next_emitter_id: u32,
     /// Separate from the legacy RNG stream: deterministic per-particle keys
     /// for `randomized` `ForceOverLifetime`.
@@ -612,6 +623,8 @@ impl ParticleSystem {
             particle_trails: Vec::new(),
             particle_bases: Vec::new(),
             particle_sprite_keys: Vec::new(),
+            particle_triggers: Vec::new(),
+            trigger_events: Vec::new(),
             next_emitter_id,
             next_particle_random: 0x243f_6a88,
             next_sprite_random: 0x85eb_ca6b,
@@ -634,7 +647,7 @@ impl ParticleSystem {
             .filter(|state| state.emitter.prewarm)
             .map(|state| state.id)
             .collect();
-        system.prewarm_activated(&prewarm_ids);
+        system.prewarm_activated(&prewarm_ids, Some(scene));
         Ok(system)
     }
 
@@ -650,6 +663,7 @@ impl ParticleSystem {
         let mut seen = std::collections::BTreeSet::new();
         let mut bursts = Vec::new();
         let mut prewarm_ids = Vec::new();
+        let mut trigger_resets = Vec::new();
         let mut active_count = 0_usize;
         for (owner, emitter) in scene.active_components::<ParticleEmitter3D>() {
             if !emitter.valid() {
@@ -664,7 +678,11 @@ impl ParticleSystem {
                 let was_active = state.active;
                 state.active = true;
                 state.world = world;
+                let trigger_changed = state.emitter.modules != emitter.modules;
                 state.emitter = emitter.clone();
+                if trigger_changed {
+                    trigger_resets.push(state.id);
+                }
                 if !was_active {
                     state.reset_emission();
                     if emitter.prewarm {
@@ -715,12 +733,15 @@ impl ParticleSystem {
             self.particle_emitters.iter().copied().collect();
         self.emitters
             .retain(|state| state.active || referenced.contains(&state.id));
+        for id in trigger_resets {
+            self.reset_trigger_states(id);
+        }
         // A newly admitted emitter (including one re-entering a streamed group)
         // delivers its initial burst once on activation.
         for (id, origin, emitter, count) in bursts {
             self.spawn_particles(origin, id, &emitter, count, 0, Vec3::ZERO);
         }
-        self.prewarm_activated(&prewarm_ids);
+        self.prewarm_activated(&prewarm_ids, Some(scene));
         Ok(())
     }
 
@@ -769,7 +790,7 @@ impl ParticleSystem {
             self.burst(scene, owner, initial_burst as usize)?;
         }
         if prewarm {
-            self.prewarm_activated(&[id]);
+            self.prewarm_activated(&[id], Some(&*scene));
         }
         Ok(owner)
     }
@@ -824,7 +845,7 @@ impl ParticleSystem {
                 state.world = matrix;
             }
         }
-        self.advance(dt, None);
+        self.advance(dt, None, Some(scene));
         Ok(())
     }
 
@@ -835,12 +856,13 @@ impl ParticleSystem {
     /// `simulation_speed`. A prewarm substep advances only the selected emitter
     /// (and sub-emitter children spawned during the pass) by the supplied
     /// simulation-time `dt`, ignoring `simulation_speed` because prewarm
-    /// measures simulation time directly.
+    /// measures simulation time directly. `scene` supplies the world-collision
+    /// snapshot and is `None` only for the scene-less `clear()` re-prewarm.
     #[expect(
         clippy::too_many_lines,
         reason = "ordered spawn, module and collider integration stays in one deterministic step"
     )]
-    fn advance(&mut self, dt: f32, prewarm: Option<u32>) {
+    fn advance(&mut self, dt: f32, prewarm: Option<u32>, scene: Option<&SceneGraph>) {
         let mut spawn_jobs: Vec<(u32, Vec3, ParticleEmitter3D, usize)> = Vec::new();
         for state in &mut self.emitters {
             if !state.active || prewarm.is_some_and(|id| state.id != id) {
@@ -924,6 +946,7 @@ impl ParticleSystem {
             .emitters
             .iter()
             .any(|state| !state.emitter.sub_emitters.is_empty());
+        let mut world_step = world_collision::for_emitters(&self.emitters, scene);
         let Self {
             emitters,
             particles,
@@ -932,6 +955,8 @@ impl ParticleSystem {
             particle_trails,
             particle_bases,
             particle_sprite_keys,
+            particle_triggers,
+            trigger_events,
             ..
         } = self;
         for (index, particle) in particles.iter_mut().enumerate() {
@@ -939,6 +964,13 @@ impl ParticleSystem {
                 continue;
             }
             let emitter_index = lookup.get(&particle_emitters[index]).copied();
+            let mut trigger_step = emitter_index.map(|emitter_index| trigger::TriggerStep {
+                state: &mut particle_triggers[index],
+                events: &mut *trigger_events,
+                emitter_id: particle_emitters[index],
+                owner: emitters[emitter_index].owner,
+                particle: index as u32,
+            });
             let (modules, world, inverse, gravity, curves, particle_dt) = match emitter_index {
                 Some(emitter_index) => {
                     let emitter = &emitters[emitter_index].emitter;
@@ -974,6 +1006,8 @@ impl ParticleSystem {
                 curves,
                 particle_bases[index],
                 particle_dt,
+                world_step.as_mut(),
+                trigger_step.as_mut(),
             );
             if let Some(trail) = particle_trails[index].as_mut() {
                 trail.sample(particle.position, particle.age);
@@ -992,6 +1026,7 @@ impl ParticleSystem {
                     particle_trails.swap(write, read);
                     particle_bases[write] = particle_bases[read];
                     particle_sprite_keys[write] = particle_sprite_keys[read];
+                    particle_triggers[write] = particle_triggers[read];
                 }
                 write += 1;
             } else if has_sub_emitters {
@@ -1008,6 +1043,7 @@ impl ParticleSystem {
         particle_trails.truncate(write);
         particle_bases.truncate(write);
         particle_sprite_keys.truncate(write);
+        particle_triggers.truncate(write);
         for (particle, emitter_id, depth) in dying {
             self.trigger_sub_emitters(&particle, emitter_id, depth, SubEmitterEvent::Death);
         }
@@ -1074,7 +1110,9 @@ impl ParticleSystem {
         else {
             return Ok(false);
         };
+        let emitter_id = state.id;
         state.emitter = emitter;
+        self.reset_trigger_states(emitter_id);
         Ok(true)
     }
 
@@ -1087,14 +1125,11 @@ impl ParticleSystem {
         depth: u32,
         inherited_velocity: Vec3,
     ) {
-        // Emitter velocity is the origin delta measured by the previous step;
-        // initial/burst spawns before any step inherit zero. Multiple
-        // `InheritVelocity` modules sum their multipliers.
-        let emitter_velocity = self
-            .emitters
-            .iter()
-            .find(|state| state.id == emitter_id)
-            .map_or(Vec3::ZERO, |state| state.velocity);
+        // Emitter velocity is the previous step's origin delta; before the
+        // first step initial/burst spawns inherit zero. Module multipliers sum.
+        let state = self.emitters.iter().find(|state| state.id == emitter_id);
+        let emitter_velocity = state.map_or(Vec3::ZERO, |state| state.velocity);
+        let trigger_inverse = state.map_or(Mat4::IDENTITY, |state| state.world.inverse());
         let inherit_multiplier: f32 = emitter
             .modules
             .iter()
@@ -1134,6 +1169,7 @@ impl ParticleSystem {
             let angular_velocity =
                 self.random_range(emitter.angular_velocity_min, emitter.angular_velocity_max);
             let position = (origin + jitter).to_array();
+            let trigger_mask = trigger::spawn_mask(&emitter.modules, trigger_inverse, position);
             let end_color = emitter.color_end.unwrap_or(color);
             let end_size = emitter.size_end.unwrap_or(size);
             // A separate counter (not the particle RNG) keeps the legacy RNG
@@ -1187,6 +1223,7 @@ impl ParticleSystem {
                 random: random_key,
             });
             self.particle_sprite_keys.push(sprite_key);
+            self.particle_triggers.push(trigger_mask);
             self.particle_trails.push(
                 emitter
                     .trail
@@ -1264,6 +1301,8 @@ impl ParticleSystem {
         self.particle_trails.clear();
         self.particle_bases.clear();
         self.particle_sprite_keys.clear();
+        self.particle_triggers.clear();
+        self.trigger_events.clear();
         for state in &mut self.emitters {
             state.reset_emission();
         }
@@ -1273,7 +1312,7 @@ impl ParticleSystem {
             .filter(|state| state.active && state.emitter.prewarm)
             .map(|state| state.id)
             .collect();
-        self.prewarm_activated(&prewarm_ids);
+        self.prewarm_activated(&prewarm_ids, None);
     }
 
     #[must_use]
@@ -1402,59 +1441,6 @@ impl ParticleSystem {
         };
         state.emitter.enabled = enabled;
         Ok(true)
-    }
-
-    fn random_emitter_direction(&mut self, emitter: &ParticleEmitter3D) -> Vec3 {
-        let Some(direction) = emitter.direction else {
-            return self.random_direction(emitter.spread);
-        };
-        let axis = Vec3::from_array(direction).normalize_or_zero();
-        let half_angle = emitter.cone_angle.unwrap_or(0.0).to_radians();
-        if half_angle <= 0.0 {
-            return axis;
-        }
-        let cos_limit = half_angle.cos();
-        let cos_theta = cos_limit + (1.0 - cos_limit) * self.random_unit();
-        let sin_theta = (1.0 - cos_theta * cos_theta).max(0.0).sqrt();
-        let phi = self.random_unit() * std::f32::consts::TAU;
-        let helper = if axis.y.abs() > 0.9 { Vec3::X } else { Vec3::Y };
-        let tangent = axis.cross(helper).normalize_or_zero();
-        let bitangent = axis.cross(tangent).normalize_or_zero();
-        (axis * cos_theta + (tangent * phi.cos() + bitangent * phi.sin()) * sin_theta)
-            .normalize_or_zero()
-    }
-
-    fn random_u32(&mut self) -> u32 {
-        self.seed = self
-            .seed
-            .wrapping_mul(1_664_525)
-            .wrapping_add(1_013_904_223);
-        self.seed
-    }
-
-    fn random_unit(&mut self) -> f32 {
-        (self.random_u32() >> 8) as f32 / 16_777_216.0
-    }
-
-    fn random_signed(&mut self) -> f32 {
-        self.random_unit() * 2.0 - 1.0
-    }
-
-    /// Samples a uniform value in `[min, max]`. A zero-width range (including
-    /// the default `0..0`) returns the bound without consuming any RNG draw.
-    fn random_range(&mut self, min: f32, max: f32) -> f32 {
-        if max > min {
-            min + self.random_unit() * (max - min)
-        } else {
-            min
-        }
-    }
-
-    fn random_direction(&mut self, spread: f32) -> Vec3 {
-        let theta = self.random_unit() * std::f32::consts::TAU;
-        let up = 1.0 - spread * self.random_unit();
-        let radial = (1.0 - up * up).max(0.0).sqrt();
-        Vec3::new(radial * theta.cos(), up, radial * theta.sin()).normalize_or_zero()
     }
 }
 

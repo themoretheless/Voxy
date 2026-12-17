@@ -8,8 +8,10 @@ use voxy_audio::{
 };
 
 use super::{
-    AUDIO_SOURCE_PITCH_MAX, AUDIO_SOURCE_PITCH_MIN, AUDIO_SOURCE_PRIORITY_DEFAULT,
-    AUDIO_SOURCE_PRIORITY_MAX,
+    AUDIO_SOURCE_DOPPLER_LEVEL_MAX, AUDIO_SOURCE_DOPPLER_LEVEL_MIN, AUDIO_SOURCE_PAN_STEREO_MAX,
+    AUDIO_SOURCE_PAN_STEREO_MIN, AUDIO_SOURCE_PITCH_MAX, AUDIO_SOURCE_PITCH_MIN,
+    AUDIO_SOURCE_PRIORITY_DEFAULT, AUDIO_SOURCE_PRIORITY_MAX, AUDIO_SOURCE_SPATIAL_BLEND_MAX,
+    AUDIO_SOURCE_SPATIAL_BLEND_MIN,
 };
 
 /// Authored atmospheric conditions at the active listener.
@@ -205,6 +207,44 @@ pub struct AudioSource {
     /// extraction time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mixer_group: Option<String>,
+    /// Final stereo balance in `-1.0..=1.0` (default `0.0` = centre).
+    ///
+    /// Applied to the routed per-ear channel gains after spatial blending:
+    /// positive values attenuate the left ear by `1 - pan`, negative values
+    /// attenuate the right ear by `1 + pan`; `-1.0` is full left and `+1.0`
+    /// full right. `0.0` is an exact identity. It never changes the voice
+    /// gain, bus, reverb send, filter chain or stereo image of the clip
+    /// samples; it composes with the spatial gains (including ITD, head
+    /// shadow and elevation ILD).
+    #[serde(default)]
+    pub pan_stereo: f32,
+    /// Optional continuous 2D↔3D spatial blend in `0.0..=1.0`.
+    ///
+    /// `None` (default/legacy) keeps the boolean [`Self::spatial`] exactly:
+    /// `true` is full 3D and `false` is full 2D. `Some(weight)` is only read
+    /// when `spatial` is `true` (a non-spatial source stays legacy 2D) and
+    /// interpolates the whole 3D spatial route from 2D (`0.0`) to the legacy
+    /// full 3D route (`1.0`): per-ear gains blend from `[1.0, 1.0]` toward the
+    /// 3D gains (including cone, occlusion and elevation ILD), the
+    /// air-absorption/occlusion low-pass cutoff interpolates logarithmically
+    /// from the spatial Nyquist-safe ceiling toward the 3D cutoff (and is
+    /// absent at `0.0`), ITD, head-shadow strength and pinna notch/elevation
+    /// cues scale by weight, the pinna cutoff moves logarithmically toward
+    /// 20 kHz, and the Doppler amount scales by weight. `Some(1.0)` matches
+    /// the legacy 3D path and `Some(0.0)` matches the legacy 2D path
+    /// bit-exactly (including spatial-without-listener pausing and occlusion
+    /// extraction gating, which use the effective weight).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spatial_blend: Option<f32>,
+    /// Doppler scale in `0.0..=1.0` (default `1.0`).
+    ///
+    /// `1.0` keeps the derived acoustic Doppler factor bit-exactly, `0.0`
+    /// disables Doppler (multiplier `1.0`), and intermediate values linearly
+    /// scale the shift: `1 + level * spatial_weight * (raw_doppler - 1)`.
+    /// Doppler still requires `spatial == true`, an active listener and valid
+    /// elapsed-time synchronisation, exactly as before.
+    #[serde(default = "default_doppler_level")]
+    pub doppler_level: f32,
 }
 fn default_reverb_send() -> f32 {
     1.0
@@ -214,6 +254,9 @@ fn default_source_pitch() -> f32 {
 }
 fn default_source_priority() -> u16 {
     AUDIO_SOURCE_PRIORITY_DEFAULT
+}
+fn default_doppler_level() -> f32 {
+    1.0
 }
 impl Default for AudioSource {
     /// Authoring baseline: linear gain 1, spatial with a 1..=20 m range, and the
@@ -236,6 +279,9 @@ impl Default for AudioSource {
             priority: AUDIO_SOURCE_PRIORITY_DEFAULT,
             bypass: false,
             mixer_group: None,
+            pan_stereo: 0.0,
+            spatial_blend: None,
+            doppler_level: 1.0,
         }
     }
 }
@@ -258,9 +304,42 @@ impl AudioSource {
             && self.pitch.is_finite()
             && (AUDIO_SOURCE_PITCH_MIN..=AUDIO_SOURCE_PITCH_MAX).contains(&self.pitch)
             && self.priority <= AUDIO_SOURCE_PRIORITY_MAX
+            && self.pan_stereo.is_finite()
+            && (AUDIO_SOURCE_PAN_STEREO_MIN..=AUDIO_SOURCE_PAN_STEREO_MAX)
+                .contains(&self.pan_stereo)
+            && self.spatial_blend.is_none_or(|blend| {
+                blend.is_finite()
+                    && (AUDIO_SOURCE_SPATIAL_BLEND_MIN..=AUDIO_SOURCE_SPATIAL_BLEND_MAX)
+                        .contains(&blend)
+            })
+            && self.doppler_level.is_finite()
+            && (AUDIO_SOURCE_DOPPLER_LEVEL_MIN..=AUDIO_SOURCE_DOPPLER_LEVEL_MAX)
+                .contains(&self.doppler_level)
             && self
                 .mixer_group
                 .as_deref()
                 .is_none_or(super::mixer::valid_mixer_name)
+    }
+
+    /// Effective 3D spatialisation weight in `0.0..=1.0`.
+    ///
+    /// `spatial == false` is always `0.0` (the legacy 2D gate). With
+    /// `spatial == true`, `None` is the legacy full-3D weight `1.0` and
+    /// `Some(weight)` is the authored continuous blend (`0.0` = 2D,
+    /// `1.0` = full 3D). Non-finite/out-of-range blend values are handled
+    /// defensively (clamped finite values; invalid fall back to `1.0`), while
+    /// [`Self::valid`] rejects them before extraction or synchronisation.
+    #[must_use]
+    pub fn spatial_weight(&self) -> f32 {
+        if !self.spatial {
+            return 0.0;
+        }
+        match self.spatial_blend {
+            Some(weight) if weight.is_finite() => weight.clamp(
+                AUDIO_SOURCE_SPATIAL_BLEND_MIN,
+                AUDIO_SOURCE_SPATIAL_BLEND_MAX,
+            ),
+            _ => 1.0,
+        }
     }
 }

@@ -20,6 +20,85 @@ pub(super) fn effective_pitch(base_pitch: f32, doppler_pitch: f32) -> f32 {
     (base_pitch * doppler_pitch).clamp(0.25, 4.0)
 }
 
+/// Applies the authored stereo balance to routed per-ear channel gains.
+///
+/// `0.0` is an exact identity. Positive `pan_stereo` attenuates the left ear
+/// by `1 - pan` (so `+1.0` is full right); negative values attenuate the right
+/// ear by `1 + pan` (`-1.0` is full left). Out-of-range values are clamped
+/// defensively; extraction/sync preflight rejects them through
+/// [`AudioSource::valid`]. Applied after spatial routing, so panning composes
+/// with spatial gains, ITD, head shadow and elevation ILD.
+pub(super) fn pan_channel_gains(gains: [f32; 2], pan_stereo: f32) -> [f32; 2] {
+    if pan_stereo == 0.0 || !pan_stereo.is_finite() {
+        return gains;
+    }
+    let pan = pan_stereo.clamp(-1.0, 1.0);
+    let left = if pan > 0.0 { 1.0 - pan } else { 1.0 };
+    let right = if pan < 0.0 { 1.0 + pan } else { 1.0 };
+    [gains[0] * left, gains[1] * right]
+}
+
+/// Scales the raw acoustic Doppler multiplier by the authored `doppler_level`
+/// and the effective spatial weight: `1 + level * weight * (raw - 1)`.
+///
+/// `level * weight == 1` returns the raw factor bit-exactly (legacy default);
+/// zero disables Doppler (`1.0`). Nonfinite/out-of-range factors are not
+/// expected: preflight validates the descriptor, and the raw factor is bounded
+/// to `0.25..=4.0` by [`compute_doppler_pitch_shift`].
+pub(super) fn scale_doppler_pitch(raw: f32, doppler_level: f32, spatial_weight: f32) -> f32 {
+    let scale = doppler_level * spatial_weight;
+    if scale == 1.0 {
+        raw
+    } else {
+        1.0 + scale * (raw - 1.0)
+    }
+}
+
+/// Blends the optional 3D low-pass cutoff with the 2D bypass for a spatial
+/// weight in `(0, 1)`.
+///
+/// Weight `1.0` returns `cutoff` unchanged (legacy full 3D); weight `0.0`
+/// (never reached through the route, which bypasses first) maps to the
+/// spatial ceiling. Intermediate weights interpolate logarithmically between
+/// the Nyquist-safe ceiling (`no filtering`) and the 3D cutoff, so the blend
+/// moves monotonically between the 2D bypass and the full 3D filtering.
+pub(super) fn blend_lowpass_cutoff(cutoff: Option<f32>, weight: f32, ceiling: f32) -> Option<f32> {
+    if weight >= 1.0 {
+        return cutoff;
+    }
+    cutoff.map(|cutoff| {
+        if weight <= 0.0 || cutoff >= ceiling {
+            ceiling
+        } else {
+            (ceiling.ln() + (cutoff.ln() - ceiling.ln()) * weight).exp()
+        }
+    })
+}
+
+/// Blends one pinna cue with its 2D bypass for a spatial weight in `(0, 1)`:
+/// the cutoff moves logarithmically from the cue cutoff toward
+/// [`voxy_audio::PINNA_MAX_CUTOFF_HZ`], and the notch/elevation cues scale
+/// linearly. Weight `1.0` returns the cue bit-exactly; weight `0.0` maps to
+/// the bypass-derived maximum cutoff and zero notch/elevation terms (the route
+/// bypasses pinna completely before that).
+pub(super) fn blend_pinna_cue(cue: PinnaCue, weight: f32) -> PinnaCue {
+    if weight >= 1.0 {
+        return cue;
+    }
+    let ceiling = voxy_audio::PINNA_MAX_CUTOFF_HZ;
+    let cutoff_hz = if weight <= 0.0 || cue.cutoff_hz >= ceiling {
+        ceiling
+    } else {
+        (ceiling.ln() + (cue.cutoff_hz.ln() - ceiling.ln()) * weight).exp()
+    };
+    PinnaCue {
+        cutoff_hz,
+        notch_depth: cue.notch_depth * weight,
+        elevation_itd_seconds: cue.elevation_itd_seconds * weight,
+        elevation_ild_db: cue.elevation_ild_db * weight,
+    }
+}
+
 /// Authored source gain actually sent to the mixer: the authored `gain`
 /// multiplied by the mixer-group chain product (including the active snapshot
 /// override), with muting driving the voice gain to zero while the authored
@@ -64,6 +143,17 @@ pub(super) fn derive_velocity(old: [f32; 3], new: [f32; 3], elapsed_seconds: f64
 /// temperature (Woodworth, 0.0875 m head radius); center/front/back geometry is
 /// exact zero. Head-shadow strength is `|azimuth|/(pi/2)` (0 at center/front/
 /// back, 1 at ±90°); non-spatial/listenerless sources derive zero.
+///
+/// `spatial` stays the legacy master gate; `spatial_blend` supplies the
+/// continuous weight (`None` = 1.0 for a spatial source, always 0.0 for a
+/// non-spatial one). Weight 0.0 returns the exact legacy 2D route (plus pan);
+/// weight 1.0 keeps every legacy 3D value bit-identical. Partial weights blend
+/// the per-ear gains from `[1.0, 1.0]`, interpolate the low-pass cutoff
+/// logarithmically between `rate * SPATIAL_LOWPASS_NYQUIST_RATIO` and the 3D
+/// cutoff, scale ITD, head-shadow strength and pinna notch/elevation cues by
+/// weight, and move the pinna cutoff logarithmically toward
+/// [`voxy_audio::PINNA_MAX_CUTOFF_HZ`]. `pan_stereo` is then applied to the
+/// routed gains, so it composes with all spatial cues.
 #[derive(Clone, Copy)]
 pub(super) struct SpatialRouteInput {
     pub(super) listener: Option<AudioListenerSnapshot>,
@@ -71,6 +161,12 @@ pub(super) struct SpatialRouteInput {
     pub(super) forward: Option<[f32; 3]>,
     pub(super) cone: Option<AudioCone>,
     pub(super) spatial: bool,
+    /// Optional continuous 2D↔3D weight; `None` keeps the legacy `spatial`
+    /// boolean exactly (`true` = full 3D, `false` = full 2D). Ignored (weight
+    /// `0.0`) when `spatial == false`.
+    pub(super) spatial_blend: Option<f32>,
+    /// Final authored stereo balance applied to the routed per-ear gains.
+    pub(super) pan_stereo: f32,
     pub(super) near: f32,
     pub(super) far: f32,
     pub(super) rolloff_mode: AudioRolloffMode,
@@ -107,6 +203,10 @@ pub(super) fn rolloff_spatial_gains(
         }
     }
 }
+#[expect(
+    clippy::too_many_lines,
+    reason = "one ordered spatial route: gains, cone/occlusion, low-pass, ITD, head shadow, pinna and 2D/3D blend"
+)]
 pub(super) fn spatial_route(
     input: SpatialRouteInput,
 ) -> Result<([f32; 2], Option<f32>, f32, f32, f32, Option<PinnaCue>), GameplayError> {
@@ -116,14 +216,36 @@ pub(super) fn spatial_route(
         forward,
         cone,
         spatial,
+        spatial_blend,
+        pan_stereo,
         near,
         far,
         rolloff_mode,
         occlusion_gain,
         rate,
     } = input;
-    if !spatial {
-        return Ok(([1.0; 2], None, 1.0, 0.0, 0.0, None));
+    // Effective 3D weight: non-spatial is always the legacy 2D route; a
+    // spatial source defaults to full 3D (legacy `None`) or the authored blend.
+    let weight = if spatial {
+        spatial_blend.map_or(1.0, |blend| {
+            if blend.is_finite() {
+                blend.clamp(0.0, 1.0)
+            } else {
+                1.0
+            }
+        })
+    } else {
+        0.0
+    };
+    if weight == 0.0 {
+        return Ok((
+            pan_channel_gains([1.0; 2], pan_stereo),
+            None,
+            1.0,
+            0.0,
+            0.0,
+            None,
+        ));
     }
     let Some((listener, position)) = listener.zip(position) else {
         return Ok(([0.0; 2], None, 1.0, 0.0, 0.0, None));
@@ -140,7 +262,7 @@ pub(super) fn spatial_route(
         _ => 1.0,
     };
     let gains = rolloff_spatial_gains(&listener, position, near, far, rolloff_mode)?;
-    let gains = [
+    let mut gains = [
         gains[0] * cone_gain * occlusion_gain,
         gains[1] * cone_gain * occlusion_gain,
     ];
@@ -174,14 +296,8 @@ pub(super) fn spatial_route(
         listener.up,
         position,
     );
-    // Elevation ITD is a bounded deterministic offset added to the horizontal
-    // Woodworth delay; the mixer ring bound still applies.
-    let elevation_itd = pinna.map_or(0.0, |cue| cue.elevation_itd_seconds);
-    let itd =
-        (itd + elevation_itd).clamp(-MAX_INTERAURAL_DELAY_SECONDS, MAX_INTERAURAL_DELAY_SECONDS);
     // Elevation ILD attenuates one ear (positive above → far ear, negative
     // below → near ear); center/front/back lateral zero leaves both unchanged.
-    let mut gains = gains;
     if let Some(cue) = pinna
         && cue.elevation_ild_db != 0.0
     {
@@ -200,7 +316,39 @@ pub(super) fn spatial_route(
             }
         }
     }
-    Ok((gains, cutoff, cone_gain, itd, head_shadow, pinna))
+    // Elevation ITD is a bounded deterministic offset added to the horizontal
+    // Woodworth delay; the mixer ring bound still applies.
+    let elevation_itd = pinna.map_or(0.0, |cue| cue.elevation_itd_seconds);
+    let itd =
+        (itd + elevation_itd).clamp(-MAX_INTERAURAL_DELAY_SECONDS, MAX_INTERAURAL_DELAY_SECONDS);
+    // `weight == 1.0` (legacy `spatial` and `spatial_blend: Some(1.0)`) keeps
+    // every value bit-identical to the historical full-3D route. Partial
+    // weights blend gains, low-pass, ITD, head shadow and pinna cues toward
+    // their 2D bypass; `weight == 0.0` already returned the legacy 2D route.
+    let (gains, cutoff, itd, head_shadow, pinna) = if weight == 1.0 {
+        (gains, cutoff, itd, head_shadow, pinna)
+    } else {
+        let gains = [
+            1.0 - weight + weight * gains[0],
+            1.0 - weight + weight * gains[1],
+        ];
+        let ceiling = rate as f32 * SPATIAL_LOWPASS_NYQUIST_RATIO;
+        (
+            gains,
+            blend_lowpass_cutoff(cutoff, weight, ceiling),
+            itd * weight,
+            head_shadow * weight,
+            pinna.map(|cue| blend_pinna_cue(cue, weight)),
+        )
+    };
+    Ok((
+        pan_channel_gains(gains, pan_stereo),
+        cutoff,
+        cone_gain,
+        itd,
+        head_shadow,
+        pinna,
+    ))
 }
 pub(super) fn validate_snapshot_reverb(
     reverb: Option<ReverbSettings>,
