@@ -15,8 +15,14 @@
 //! of the lifecycle clock. Bursts, like continuous rate, are bounded by the
 //! system-wide particle capacity.
 //!
-//! `prewarm` is intentionally not part of this first wave: it would require a
-//! bounded pre-simulation pass over the scene and is documented as a follow-up.
+//! `prewarm` (see the `prewarm` module) requires a finite `duration` and a
+//! `start_delay + duration` span of at most [`ParticleEmitter3D::MAX_PREWARM_SECONDS`];
+//! `valid_lifecycle` rejects `prewarm` with `duration == 0` or a longer span.
+//!
+//! `simulation_speed` is a per-emitter simulation-time multiplier in
+//! `0.0..=16.0` (see [`ParticleEmitter3D::MAX_SIMULATION_SPEED`]). The step
+//! multiplies only that emitter's simulation time by it; other emitters keep
+//! their own speed.
 
 use super::*;
 
@@ -116,6 +122,17 @@ impl ParticleEmitter3D {
     pub const MAX_RATE_OVER_DISTANCE: f32 = 1000.0;
     /// Maximum timed bursts accepted on one emitter.
     pub const MAX_BURSTS: usize = 16;
+    /// Largest accepted per-emitter simulation-speed multiplier.
+    pub const MAX_SIMULATION_SPEED: f32 = 16.0;
+    /// Fixed simulation-time step used by the prewarm pass (1/64 second);
+    /// the last step is shortened so the pass lands on the cycle boundary.
+    /// A binary-exact step keeps common authored boundaries (0.125, 0.25, 0.5,
+    /// 1.0 ...) exactly on step boundaries.
+    pub const PREWARM_STEP_SECONDS: f32 = 1.0 / 64.0;
+    /// Largest accepted `start_delay + duration` span when `prewarm` is set.
+    pub const MAX_PREWARM_SECONDS: f32 = 10.0;
+    /// Maximum fixed steps one prewarm pass may run (10 s at 1/64 s).
+    pub const MAX_PREWARM_STEPS: u32 = 640;
 
     pub(super) fn valid_lifecycle(&self) -> bool {
         self.duration.is_finite()
@@ -127,6 +144,19 @@ impl ParticleEmitter3D {
             && (0.0..=Self::MAX_RATE_OVER_DISTANCE).contains(&self.rate_over_distance)
             && self.bursts.len() <= Self::MAX_BURSTS
             && self.bursts.iter().all(ParticleBurst3D::valid)
+            && self.valid_timing()
+    }
+
+    /// Validates `prewarm` / `simulation_speed`. `prewarm` is only meaningful
+    /// for a finite, non-zero `duration`; its total simulated span is bounded
+    /// so the fixed-step prewarm pass cannot run away.
+    pub(super) fn valid_timing(&self) -> bool {
+        self.simulation_speed.is_finite()
+            && (0.0..=Self::MAX_SIMULATION_SPEED).contains(&self.simulation_speed)
+            && (!self.prewarm
+                || (self.duration > 0.0
+                    && f64::from(self.start_delay) + f64::from(self.duration)
+                        <= f64::from(Self::MAX_PREWARM_SECONDS)))
     }
 
     pub(super) fn emission_window_open(&self, clock: f64) -> bool {

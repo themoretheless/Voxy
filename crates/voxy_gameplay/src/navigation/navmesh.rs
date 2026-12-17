@@ -529,5 +529,6 @@ fn polygon_centroid(vertices: &[[f32; 3]]) -> [f32; 3] {
 
 #[cfg(test)]
 mod obstacle_tests;
+mod query;
 #[cfg(test)]
 mod tests;

@@ -121,13 +121,41 @@
 //! until the authored pitch changes), `mute` drives the voice gain to zero while
 //! the cursor keeps advancing, `rolloff_mode` selects the legacy/linear windowed
 //! curve or Unity's logarithmic `near / d`, `bypass` skips only the authored
-//! filter chain (spatial propagation and routing are unaffected), and `priority`
-//! is validated/stored metadata for the fixed-capacity mixer. Listener `volume`
-//! scales the final mixed output after `Mixer::render` (`1.0` is the exact legacy
-//! bypass), and listener `pause` returns silence without calling the mixer, so
-//! cursors, ramps and filter/reverb state all freeze and resume bit-exactly.
-//! Listener volume/pause and chorus `feedback`/`wet_mix_2`/`wet_mix_3` travel
-//! as optional checkpoint fields (legacy wires restore `1.0`/`false` and
+//! filter chain (spatial propagation and routing are unaffected). `priority`
+//! (0..=256, lower = more important, default 128) drives deterministic
+//! Unity-style voice admission against the fixed mixer voice capacity:
+//! candidates are snapshot sources that already hold a live voice or need a
+//! new one (new owner, changed playback identity, or a capacity-deferred
+//! retry); stopped sources and completed one-shots are not candidates, so
+//! their seats are free. All candidates compete in one simultaneous selection
+//! (a voice just started by a `synchronize` is never stolen by a later
+//! candidate in the same pass): paused candidates (explicitly paused,
+//! scene-inactive, or spatial without a listener) rank after every audible
+//! candidate, then priority ascends, then the newest admission order wins.
+//! Paused voices are therefore free capacity and may be reclaimed regardless
+//! of authored priority, a strictly better priority is never evicted, and
+//! equal priorities evict the oldest source (smallest first-admission order,
+//! so the newest source wins; a deferred source keeps its old order, so
+//! re-syncing the same snapshot does not make it displace newer equal-priority
+//! active voices and thus does not thrash). A candidate that loses is tracked
+//! as deferred with no mixer voice (`deferred_sources`, `source_has_voice`,
+//! `is_source_playing`, `source_voice_id`), is retried on every `synchronize`,
+//! and is admitted again when a seat frees or its priority outranks an active
+//! voice (priority changes on resync are re-evaluated). Stolen voices are
+//! stopped through `Mixer::stop` and their source mapping is cleared before
+//! the replacement starts, so later controls and checkpoint state target only
+//! the new voice; `voice_evictions` counts live mixer voices stopped by
+//! admission (never-admitted losers are deferred instead). A one-shot draining
+//! an echo/chorus/reverb/ITD tail still holds a live candidate seat and can be
+//! stolen mid-tail. Normal under-capacity synchronizations keep the legacy
+//! allocation order and exact bit output; their checkpoints stay byte-identical
+//! because admission order, deferred flags and the eviction counter are only
+//! emitted when stealing or deferral occurred. Listener `volume` scales the
+//! final mixed output after `Mixer::render` (`1.0` is the exact legacy bypass),
+//! and listener `pause` returns silence without calling the mixer, so cursors,
+//! ramps and filter/reverb state all freeze and resume bit-exactly. Listener
+//! volume/pause and chorus `feedback`/`wet_mix_2`/`wet_mix_3` travel as
+//! optional checkpoint fields (legacy wires restore `1.0`/`false` and
 //! zero-valued extension defaults).
 use crate::GameplayError;
 use crate::audio_scene::{AudioRange, AudioRolloffMode, validate_snapshot_mixer};
@@ -148,6 +176,8 @@ use helpers::*;
 
 #[cfg(test)]
 mod mixer_group_tests;
+#[cfg(test)]
+mod voice_stealing_tests;
 
 #[derive(Debug)]
 struct SourceVoice {
@@ -192,6 +222,18 @@ struct SourceVoice {
     /// or `0.0` while muted). A repeated sync with the same target leaves an
     /// in-flight snapshot transition ramp untouched instead of zeroing it.
     voice_gain_target: f32,
+    /// Waiting for a voice seat after priority admission rejected or evicted
+    /// this source. Deferred sources are retried on every `synchronize` (and
+    /// can be admitted into a free seat or by outranking an active voice);
+    /// consumed one-shots and explicitly stopped sources are *not* deferred
+    /// and stay silent until their playback identity changes.
+    deferred: bool,
+    /// Monotonic admission order assigned the first time the source owner is
+    /// seen and retained across resyncs, replacements and steals. Larger values
+    /// are newer and win equal-priority ties; the oldest order is evicted
+    /// first. Persisted by checkpoints only when stealing/deferral is active,
+    /// so legacy no-steal checkpoint JSON stays byte-identical.
+    admission_order: u64,
 }
 
 #[derive(Debug)]
@@ -211,6 +253,12 @@ pub struct SceneAudioRuntime {
     /// False until the first successful sync; the first sync applies the
     /// selected snapshot immediately and later selection changes ramp.
     mixer_initialized: bool,
+    /// Next `SourceVoice::admission_order`; strictly monotonic (saturating).
+    next_admission_order: u64,
+    /// Number of live mixer voices stopped by priority admission (stolen).
+    /// Rejected candidates that never held a voice are tracked by
+    /// `SourceVoice::deferred` but do not increment this counter.
+    voice_evictions: u64,
 }
 impl SceneAudioRuntime {
     /// # Errors
@@ -228,6 +276,8 @@ impl SceneAudioRuntime {
             listener_velocity: [0.0; 3],
             active_mixer_snapshot: None,
             mixer_initialized: false,
+            next_admission_order: 1,
+            voice_evictions: 0,
         })
     }
     /// Reconciles scene owners against existing voices. Resolution and geometry
@@ -338,9 +388,6 @@ impl SceneAudioRuntime {
         mut revision: impl FnMut(&str) -> Result<u64, GameplayError>,
         mut resolve: impl FnMut(&str) -> Result<Clip, GameplayError>,
     ) -> Result<(), GameplayError> {
-        if snapshot.sources.len() > self.capacity {
-            return Err("scene audio capacity exceeded".into());
-        }
         validate_snapshot_reverb(snapshot.reverb, self.rate)?;
         if snapshot.listener.is_some_and(|listener| !listener.valid()) {
             return Err("invalid audio listener".into());
@@ -437,6 +484,7 @@ impl SceneAudioRuntime {
                 old.revision != published_revision
                     || old.descriptor.asset != d.asset
                     || old.descriptor.looping != d.looping
+                    || old.deferred
                     || (d.mixer_group.is_none()
                         && old.descriptor.mixer_group.is_none()
                         && old.descriptor.bus != d.bus)
@@ -481,6 +529,98 @@ impl SceneAudioRuntime {
         self.apply_buses(snapshot, authored_buses)?;
         self.remove_absent_sources(&owners)?;
         self.mixer.set_reverb(snapshot.reverb)?;
+        // Priority-based voice admission. Candidates are snapshot sources that
+        // already hold a live mixer voice or need a new one (first start,
+        // replacement, or retry of a capacity-deferred source). Stopped sources
+        // and completed one-shots are not candidates: their slots count as
+        // free. All candidates compete in one simultaneous selection, so a
+        // voice selected here cannot be stolen by a later source in the same
+        // sync (and no merely-just-started voice is transiently evicted).
+        //
+        // Victim order (worst first): paused/non-audible candidates are
+        // reclaimed before any audible candidate regardless of authored
+        // priority; otherwise the largest priority number (least important)
+        // loses; equal priorities evict the oldest admission order (smallest
+        // `admission_order`), i.e. the newest source wins. A strictly higher
+        // (smaller-numbered) priority is never evicted.
+        let mut admission_orders = HashMap::with_capacity(prepared.len());
+        let mut next_admission_order = self.next_admission_order;
+        for prepared_source in &prepared {
+            let owner = prepared_source.0.owner;
+            let order = if let Some(old) = self.sources.get(&owner) {
+                old.admission_order
+            } else {
+                let order = next_admission_order;
+                next_admission_order = next_admission_order.saturating_add(1);
+                order
+            };
+            admission_orders.insert(owner, order);
+        }
+        let mut candidates: Vec<(NodeId, bool, u16, u64, bool)> = Vec::new();
+        for prepared_source in &prepared {
+            let source = prepared_source.0;
+            let needs_new = prepared_source.7.is_some();
+            let entry = self.sources.get(&source.owner);
+            let live = entry
+                .and_then(|entry| entry.voice)
+                .is_some_and(|voice| self.mixer.voice_time(voice).is_some());
+            let paused = entry.is_some_and(|entry| entry.paused_override)
+                || !source.active
+                || (source.descriptor.spatial && snapshot.listener.is_none());
+            if needs_new || live {
+                candidates.push((
+                    source.owner,
+                    paused,
+                    source.descriptor.priority,
+                    admission_orders[&source.owner],
+                    needs_new,
+                ));
+            }
+        }
+        let mut admitted_owners = HashSet::new();
+        if candidates.len() > self.capacity {
+            let mut ranked = candidates.clone();
+            ranked.sort_by(|a, b| {
+                a.1.cmp(&b.1)
+                    .then_with(|| a.2.cmp(&b.2))
+                    .then_with(|| b.3.cmp(&a.3))
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+            let selected: HashSet<NodeId> = ranked
+                .into_iter()
+                .take(self.capacity)
+                .map(|candidate| candidate.0)
+                .collect();
+            let mut stopped_voices = Vec::new();
+            for &(owner, _, _, _, needs_new) in &candidates {
+                if selected.contains(&owner) {
+                    if needs_new {
+                        admitted_owners.insert(owner);
+                    }
+                    continue;
+                }
+                let Some(entry) = self.sources.get_mut(&owner) else {
+                    continue;
+                };
+                entry.deferred = true;
+                if let Some(voice) = entry.voice.take()
+                    && self.mixer.voice_time(voice).is_some()
+                {
+                    stopped_voices.push(voice);
+                }
+            }
+            for voice in stopped_voices {
+                self.stop_voice(Some(voice))?;
+                self.voice_evictions = self.voice_evictions.saturating_add(1);
+            }
+        } else {
+            for &(owner, _, _, _, needs_new) in &candidates {
+                if needs_new {
+                    admitted_owners.insert(owner);
+                }
+            }
+        }
+        self.next_admission_order = next_admission_order;
         for (
             source,
             gains,
@@ -499,8 +639,16 @@ impl SceneAudioRuntime {
                 .sources
                 .get(&source.owner)
                 .map(|old| (old.base_pitch, old.descriptor.pitch));
+            // A capacity-deferred source keeps a user pause override across a
+            // retry (it did not get a new playback identity). Normal identity
+            // replacements still reset voice-local overrides like before.
+            let deferred_paused = self
+                .sources
+                .get(&source.owner)
+                .is_some_and(|old| old.deferred && old.paused_override);
             let target_gain = source_voice_gain(&source.descriptor, source.mixer_gain);
             let routed_bus = usize::from(source.output_bus);
+            let admitted = admitted_owners.contains(&source.owner);
             if let Some(clip) = clip {
                 let base_pitch = match inherited {
                     Some((base_pitch, old_pitch)) if old_pitch == source.descriptor.pitch => {
@@ -514,16 +662,26 @@ impl SceneAudioRuntime {
                 let d = &source.descriptor;
                 let clip_frames = clip.frame_count();
                 let range = source.range.map(AudioRange::to_voice_range);
-                let voice =
-                    self.mixer
-                        .play_with_range(clip, routed_bus, target_gain, d.looping, range)?;
+                let voice = if admitted {
+                    Some(self.mixer.play_with_range(
+                        clip,
+                        routed_bus,
+                        target_gain,
+                        d.looping,
+                        range,
+                    )?)
+                } else {
+                    None
+                };
                 self.sources.insert(
                     source.owner,
                     SourceVoice {
                         descriptor: d.clone(),
-                        voice: Some(voice),
+                        voice,
+                        deferred: !admitted,
+                        admission_order: admission_orders[&source.owner],
                         revision: published_revision,
-                        paused_override: false,
+                        paused_override: deferred_paused,
                         occlusion_gain: source.occlusion_gain,
                         forward: source.forward,
                         cone: source.cone,
@@ -1059,6 +1217,67 @@ impl SceneAudioRuntime {
             .map(|entry| entry.descriptor.priority)
     }
 
+    /// Whether `owner` is currently audibly playing: it owns a live mixer voice
+    /// that is not paused. Explicit pause, scene-inactive/listenerless sync
+    /// pause, a capacity-deferred voice, a stopped source, a completed one-shot
+    /// and an unknown source all report `false`. Use [`Self::source_has_voice`]
+    /// to test seat occupancy (paused voices still hold a seat).
+    #[must_use]
+    pub fn is_source_playing(&self, owner: NodeId) -> bool {
+        self.source_voice_id(owner)
+            .is_some_and(|voice| self.mixer.paused(voice) == Some(false))
+    }
+
+    /// Whether `owner` currently owns a live mixer voice seat. Paused voices
+    /// still hold their seat, so they report `true`; capacity-deferred,
+    /// stopped, completed one-shot and unknown sources report `false`. Use
+    /// [`Self::deferred_sources`] to tell a deferred source apart from a
+    /// silent/consumed one.
+    #[must_use]
+    pub fn source_has_voice(&self, owner: NodeId) -> bool {
+        self.source_voice_id(owner).is_some()
+    }
+
+    /// Live mixer voice bound to `owner`, or `None` when the source has no live
+    /// voice (unknown, deferred, stopped, completed or evicted). After a steal
+    /// the victim's old id is gone and the admitted source carries its new id.
+    #[must_use]
+    pub fn source_voice_id(&self, owner: NodeId) -> Option<VoiceId> {
+        let voice = self.sources.get(&owner)?.voice?;
+        self.mixer.voice_time(voice).map(|_| voice)
+    }
+
+    /// Owners waiting for a voice after being rejected or evicted by priority
+    /// admission, sorted by `NodeId`. Deferred sources are retried on every
+    /// `synchronize` (free seat, better priority, or newer than an equal
+    /// priority active voice) and can be cleared with [`Self::stop_source`].
+    #[must_use]
+    pub fn deferred_sources(&self) -> Vec<NodeId> {
+        let mut owners: Vec<NodeId> = self
+            .sources
+            .iter()
+            .filter(|(_, entry)| entry.deferred)
+            .map(|(owner, _)| *owner)
+            .collect();
+        owners.sort_unstable();
+        owners
+    }
+
+    /// Configured mixer voice capacity (`SceneAudioRuntime::new` value or the
+    /// restored mixer slot count).
+    #[must_use]
+    pub fn voice_capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Number of live mixer voices stopped by priority admission (stolen).
+    /// Sources rejected before ever holding a voice are deferred instead and
+    /// do not increment this counter.
+    #[must_use]
+    pub fn voice_evictions(&self) -> u64 {
+        self.voice_evictions
+    }
+
     /// Whether one active source bypasses its authored filter chain.
     #[must_use]
     pub fn source_bypass(&self, owner: NodeId) -> Option<bool> {
@@ -1404,6 +1623,9 @@ impl SceneAudioRuntime {
                 return Ok(false);
             };
             entry.paused_override = false;
+            // An explicit stop is not a capacity deferral: stay silent until
+            // the playback identity changes instead of retrying on resync.
+            entry.deferred = false;
             entry.voice.take()
         };
         self.stop_voice(voice)?;

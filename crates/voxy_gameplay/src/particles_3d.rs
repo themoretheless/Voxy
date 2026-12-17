@@ -10,6 +10,7 @@ mod helpers;
 mod lifecycle;
 mod module_step;
 mod modules;
+mod prewarm;
 mod shapes;
 mod texture_sheet;
 mod trails;
@@ -217,6 +218,33 @@ pub struct ParticleEmitter3D {
     /// Delay in seconds before every emission window.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub start_delay: f32,
+    /// Unity-style prewarm: on first activation (`build`, `spawn`, `sync`
+    /// admission or reactivation, `clear`) simulate one full emission window
+    /// (`start_delay + duration` of simulation time) before normal ticking so
+    /// particles start aged. Requires a finite non-zero `duration` with
+    /// `start_delay + duration <= MAX_PREWARM_SECONDS`; `valid()` rejects
+    /// `prewarm` when `duration == 0`. The pass uses the fixed
+    /// `PREWARM_STEP_SECONDS` simulation step (at most `MAX_PREWARM_STEPS`
+    /// steps) and the system capacity. It runs once per activation, not on
+    /// every tick, plain `sync` or `set_emitter`; `clear`, deactivate/reactivate
+    /// and remove/re-add re-arm it. A descriptor with `simulation_speed == 0.0`
+    /// skips prewarm without deferring it because its simulation time cannot
+    /// advance.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub prewarm: bool,
+    /// Per-emitter simulation-time multiplier in `0.0..=16.0` (default `1.0`).
+    /// Scales this emitter's lifecycle clock, rate/burst accumulation, particle
+    /// age/lifetime, velocity integration (modules, gravity, damping, curves,
+    /// trails) and inherited emitter velocity. `InheritVelocity` derives the
+    /// emitter velocity from the origin delta over the scaled step, so inherited
+    /// children follow the emitter's real-space displacement at every speed.
+    /// Live particles use their owning emitter's current value.
+    /// `0.0` freezes the emitter's simulation time: no continuous or timed
+    /// emission and no particle aging, while immediate `initial_burst` /
+    /// `burst()` spawns still happen at age zero. `rate_over_distance` is per
+    /// world distance and is not scaled, but is suppressed at `0.0`.
+    #[serde(default = "default_simulation_speed", skip_serializing_if = "is_one")]
+    pub simulation_speed: f32,
     /// Extra continuous emission proportional to world distance travelled.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub rate_over_distance: f32,
@@ -290,6 +318,17 @@ fn default_color() -> [f32; 4] {
 fn default_size() -> f32 {
     2.0
 }
+fn default_simulation_speed() -> f32 {
+    1.0
+}
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
+fn is_one(value: &f32) -> bool {
+    *value == 1.0
+}
 
 impl Default for ParticleEmitter3D {
     fn default() -> Self {
@@ -314,6 +353,8 @@ impl Default for ParticleEmitter3D {
             duration: 0.0,
             looping: true,
             start_delay: 0.0,
+            prewarm: false,
+            simulation_speed: 1.0,
             rate_over_distance: 0.0,
             bursts: Vec::new(),
             damping: 0.0,
@@ -587,6 +628,13 @@ impl ParticleSystem {
         for (owner, count) in initial {
             system.burst(scene, owner, count as usize)?;
         }
+        let prewarm_ids: Vec<u32> = system
+            .emitters
+            .iter()
+            .filter(|state| state.emitter.prewarm)
+            .map(|state| state.id)
+            .collect();
+        system.prewarm_activated(&prewarm_ids);
         Ok(system)
     }
 
@@ -601,6 +649,7 @@ impl ParticleSystem {
         )?;
         let mut seen = std::collections::BTreeSet::new();
         let mut bursts = Vec::new();
+        let mut prewarm_ids = Vec::new();
         let mut active_count = 0_usize;
         for (owner, emitter) in scene.active_components::<ParticleEmitter3D>() {
             if !emitter.valid() {
@@ -618,6 +667,9 @@ impl ParticleSystem {
                 state.emitter = emitter.clone();
                 if !was_active {
                     state.reset_emission();
+                    if emitter.prewarm {
+                        prewarm_ids.push(state.id);
+                    }
                 }
                 active_count += 1;
                 if !was_active && emitter.initial_burst > 0 {
@@ -640,6 +692,9 @@ impl ParticleSystem {
                 self.emitters
                     .push(EmitterState::new(owner, id, world, emitter.clone()));
                 active_count += 1;
+                if emitter.prewarm {
+                    prewarm_ids.push(id);
+                }
                 if emitter.initial_burst > 0 {
                     bursts.push((
                         id,
@@ -665,6 +720,7 @@ impl ParticleSystem {
         for (id, origin, emitter, count) in bursts {
             self.spawn_particles(origin, id, &emitter, count, 0, Vec3::ZERO);
         }
+        self.prewarm_activated(&prewarm_ids);
         Ok(())
     }
 
@@ -702,6 +758,7 @@ impl ParticleSystem {
             .next_emitter_id
             .checked_add(1)
             .ok_or("particle emitter identity exhausted")?;
+        let prewarm = emitter.prewarm;
         self.emitters
             .push(EmitterState::new(owner, id, world, emitter));
         let initial_burst = self
@@ -710,6 +767,9 @@ impl ParticleSystem {
             .map_or(0, |state| state.emitter.initial_burst);
         if initial_burst > 0 {
             self.burst(scene, owner, initial_burst as usize)?;
+        }
+        if prewarm {
+            self.prewarm_activated(&[id]);
         }
         Ok(owner)
     }
@@ -748,10 +808,6 @@ impl ParticleSystem {
         self.paused
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "ordered spawn, module and collider integration stays in one deterministic step"
-    )]
     pub fn step(&mut self, scene: &SceneGraph, dt: f32) -> Result<(), GameplayError> {
         if !dt.is_finite() || dt < 0.0 || dt > 1.0 {
             return Err("invalid particle delta".into());
@@ -768,24 +824,48 @@ impl ParticleSystem {
                 state.world = matrix;
             }
         }
+        self.advance(dt, None);
+        Ok(())
+    }
+
+    /// Advances one normal step (`prewarm == None`) or one prewarm substep for
+    /// a single emitter (`prewarm == Some(id)`).
+    ///
+    /// A normal step scales each emitter's simulation time by its own
+    /// `simulation_speed`. A prewarm substep advances only the selected emitter
+    /// (and sub-emitter children spawned during the pass) by the supplied
+    /// simulation-time `dt`, ignoring `simulation_speed` because prewarm
+    /// measures simulation time directly.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "ordered spawn, module and collider integration stays in one deterministic step"
+    )]
+    fn advance(&mut self, dt: f32, prewarm: Option<u32>) {
         let mut spawn_jobs: Vec<(u32, Vec3, ParticleEmitter3D, usize)> = Vec::new();
         for state in &mut self.emitters {
-            if !state.active {
+            if !state.active || prewarm.is_some_and(|id| state.id != id) {
                 continue;
             }
             let origin = state.world.w_axis.truncate();
             let delta = origin - state.last_origin;
             let distance = delta.length();
-            state.velocity = module_step::emitter_velocity(delta, dt);
+            let effective_dt = if prewarm.is_some() {
+                dt
+            } else {
+                dt * state.emitter.simulation_speed
+            };
+            state.velocity = module_step::emitter_velocity(delta, effective_dt);
             state.last_origin = origin;
             let old_clock = state.clock;
-            let new_clock = old_clock + f64::from(dt);
+            let new_clock = old_clock + f64::from(effective_dt);
             state.clock = new_clock;
             if !state.emitter.enabled {
                 continue;
             }
             let (emitting_seconds, burst_spawn) =
-                state.emitter.emission_due(old_clock, new_clock, dt);
+                state
+                    .emitter
+                    .emission_due(old_clock, new_clock, effective_dt);
             let window_open = emitting_seconds > 0.0
                 || state.emitter.emission_window_open(old_clock)
                 || state.emitter.emission_window_open(new_clock);
@@ -798,7 +878,10 @@ impl ParticleSystem {
                 }
             }
             if state.emitter.rate_over_distance > 0.0 {
-                if window_open {
+                // Distance emission follows unscaled world distance, but a
+                // frozen emitter (speed 0) must not emit at all. A legacy zero
+                // dt step at a positive speed still emits by distance.
+                if window_open && state.emitter.simulation_speed > 0.0 {
                     let due =
                         state.distance_accumulator + distance * state.emitter.rate_over_distance;
                     let spawn = if due.is_finite() {
@@ -822,6 +905,10 @@ impl ParticleSystem {
                 spawn_jobs.push((state.id, origin, state.emitter.clone(), burst_spawn));
             }
         }
+        // Particles appended from here on were born during a prewarm substep
+        // (including sub-emitter children owned by another emitter) and are
+        // advanced even when their owning emitter was not the prewarm target.
+        let warm_start = self.particles.len();
         for (emitter_id, origin, emitter, spawn) in spawn_jobs {
             self.spawn_particles(origin, emitter_id, &emitter, spawn, 0, Vec3::ZERO);
         }
@@ -848,16 +935,25 @@ impl ParticleSystem {
             ..
         } = self;
         for (index, particle) in particles.iter_mut().enumerate() {
+            if prewarm.is_some_and(|id| particle_emitters[index] != id && index < warm_start) {
+                continue;
+            }
             let emitter_index = lookup.get(&particle_emitters[index]).copied();
-            let (modules, world, inverse, gravity, curves) = match emitter_index {
+            let (modules, world, inverse, gravity, curves, particle_dt) = match emitter_index {
                 Some(emitter_index) => {
                     let emitter = &emitters[emitter_index].emitter;
+                    let particle_dt = if prewarm.is_some() {
+                        dt
+                    } else {
+                        dt * emitter.simulation_speed
+                    };
                     (
                         emitter.modules.as_slice(),
                         worlds[emitter_index],
                         inverses[emitter_index],
                         emitter.gravity,
                         EmitterCurves3D::from_emitter(emitter),
+                        particle_dt,
                     )
                 }
                 None => (
@@ -866,6 +962,7 @@ impl ParticleSystem {
                     Mat4::IDENTITY,
                     0.0,
                     EmitterCurves3D::default(),
+                    dt,
                 ),
             };
             module_step::integrate_particle(
@@ -876,7 +973,7 @@ impl ParticleSystem {
                 gravity,
                 curves,
                 particle_bases[index],
-                dt,
+                particle_dt,
             );
             if let Some(trail) = particle_trails[index].as_mut() {
                 trail.sample(particle.position, particle.age);
@@ -885,7 +982,9 @@ impl ParticleSystem {
         let mut write = 0;
         let mut dying: Vec<(Particle3D, u32, u32)> = Vec::new();
         for read in 0..particles.len() {
-            if particles[read].age < particles[read].lifetime {
+            let eligible =
+                prewarm.is_none_or(|id| particle_emitters[read] == id || read >= warm_start);
+            if !eligible || particles[read].age < particles[read].lifetime {
                 if write != read {
                     particles[write] = particles[read];
                     particle_emitters[write] = particle_emitters[read];
@@ -912,7 +1011,6 @@ impl ParticleSystem {
         for (particle, emitter_id, depth) in dying {
             self.trigger_sub_emitters(&particle, emitter_id, depth, SubEmitterEvent::Death);
         }
-        Ok(())
     }
 
     /// Emits an immediate burst from one existing emitter. Returns the number
@@ -1153,6 +1251,12 @@ impl ParticleSystem {
     }
 
     /// Resets all particles, trail histories and emitter accumulators.
+    ///
+    /// The lifecycle clock restarts, so a `prewarm`-enabled active emitter
+    /// immediately runs its prewarm pass again (using its last observed world
+    /// transform). `clear` does not reseed the RNG: the re-prewarm continues
+    /// the existing deterministic stream. To keep an empty state after `clear`,
+    /// deactivate the emitter or set `prewarm = false` first.
     pub fn clear(&mut self) {
         self.particles.clear();
         self.particle_emitters.clear();
@@ -1163,6 +1267,13 @@ impl ParticleSystem {
         for state in &mut self.emitters {
             state.reset_emission();
         }
+        let prewarm_ids: Vec<u32> = self
+            .emitters
+            .iter()
+            .filter(|state| state.active && state.emitter.prewarm)
+            .map(|state| state.id)
+            .collect();
+        self.prewarm_activated(&prewarm_ids);
     }
 
     #[must_use]
@@ -1352,3 +1463,6 @@ mod tests;
 
 #[cfg(test)]
 mod lifecycle_tests;
+
+#[cfg(test)]
+mod prewarm_speed_tests;

@@ -219,6 +219,8 @@ fn effects() -> Vec<SchemaEntry> {
                 duration: 0.,
                 looping: true,
                 start_delay: 0.,
+                prewarm: false,
+                simulation_speed: 1.,
                 rate_over_distance: 0.,
                 bursts: vec![],
                 damping: 0.,

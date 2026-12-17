@@ -185,8 +185,11 @@ pub struct AudioSource {
     #[serde(default)]
     pub rolloff_mode: AudioRolloffMode,
     /// Unity-style source priority, `0..=256` (default `128`, lower is more
-    /// important). Stored/validated metadata for the current fixed-capacity
-    /// runtime, which does not do priority-based voice stealing.
+    /// important). `SceneAudioRuntime` uses it for deterministic voice
+    /// admission/stealing when more sources need voices than the mixer
+    /// capacity: larger numbers lose first, equal priorities evict the oldest
+    /// active source (a new source is newest), higher priorities are never
+    /// evicted, and paused voices count as free capacity.
     #[serde(default = "default_source_priority")]
     pub priority: u16,
     /// Bypass this source's authored filter chain (default `false`). Spatial

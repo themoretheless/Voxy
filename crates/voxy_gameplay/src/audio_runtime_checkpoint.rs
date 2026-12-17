@@ -135,6 +135,10 @@ use crate::audio_scene::valid_mixer_name;
 #[derive(Clone, Copy, Debug)]
 pub struct SceneAudioCheckpointLimits {
     pub sample_rate: u32,
+    /// Maximum number of simultaneously voice-bearing sources (bounded by the
+    /// host's voice capacity). Capacity-deferred source records (which hold no
+    /// mixer voice) are additionally bounded by `max_bytes`; legacy no-steal
+    /// checkpoints never contain any.
     pub max_sources: usize,
     pub max_buses: usize,
     pub max_bytes: usize,
@@ -156,6 +160,10 @@ pub struct SceneAudioCheckpoint {
     /// an already-applied snapshot as a fresh transition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mixer_snapshot: Option<String>,
+    /// Live-voice priority evictions performed before this checkpoint. Absent
+    /// on legacy/no-steal wires (`0`); serialized only when nonzero.
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    voice_evictions: u64,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -183,6 +191,24 @@ struct Source {
     /// `descriptor.mixer_group` is set; legacy ungrouped wires omit it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mixer_bus: Option<usize>,
+    /// Monotonic source admission order used for equal-priority eviction
+    /// ties. Only serialized while stealing/deferral state is active
+    /// (`voice_evictions` nonzero or a deferred source exists); legacy
+    /// no-steal wires omit it and derive a deterministic order on restore.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    admission_order: Option<u64>,
+    /// Source is waiting for a voice after being rejected or evicted by
+    /// priority admission. Only serialized when true (stealing scenarios).
+    #[serde(default, skip_serializing_if = "is_false")]
+    deferred: bool,
+}
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
+fn is_false(value: &bool) -> bool {
+    !*value
+}
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde skip predicate borrows its field
+fn is_zero_u64(value: &u64) -> bool {
+    *value == 0
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1037,6 +1063,11 @@ impl SceneAudioRuntime {
         let mut ids = HashSet::new();
         let mut saw_source_baseline = false;
         let mut saw_missing_source_baseline = false;
+        // Admission orders are only needed for future equal-priority ties. Omit
+        // them (and every other new field) for legacy no-steal checkpoints so
+        // their JSON stays byte-identical.
+        let persist_admission =
+            self.voice_evictions > 0 || self.sources.values().any(|source| source.deferred);
         for (owner, source) in &self.sources {
             let node = *owner;
             let owner = identify(node).ok_or("unidentified scene audio owner")?;
@@ -1090,6 +1121,8 @@ impl SceneAudioRuntime {
                         .and_then(|voice| self.mixer.voice_bus(voice))
                         .unwrap_or(usize::from(source.output_bus))
                 }),
+                admission_order: persist_admission.then_some(source.admission_order),
+                deferred: source.deferred,
             });
         }
         if saw_source_baseline && saw_missing_source_baseline {
@@ -1105,6 +1138,7 @@ impl SceneAudioRuntime {
             authored_buses,
             listener_motion,
             mixer_snapshot: self.active_mixer_snapshot.clone(),
+            voice_evictions: self.voice_evictions,
         };
         saved.to_json(max_bytes)?;
         Ok(saved)
@@ -1145,7 +1179,12 @@ impl SceneAudioCheckpoint {
     ) -> Result<SceneAudioRuntime, GameplayError> {
         self.to_json(limits.max_bytes)?;
         if self.version != 1
-            || self.sources.len() > limits.max_sources
+            || self
+                .sources
+                .iter()
+                .filter(|source| source.voice.is_some())
+                .count()
+                > limits.max_sources
             || self.mixer.rate != limits.sample_rate
         {
             return Err("scene audio checkpoint capacity or version".into());
@@ -1212,11 +1251,14 @@ impl SceneAudioCheckpoint {
         let mut references = HashSet::new();
         let mut saw_source_baseline = false;
         let mut saw_missing_source_baseline = false;
+        let mut missing_admission = Vec::new();
         for saved in &self.sources {
             if saved.owner.0.is_empty()
                 || !ids.insert(saved.owner.clone())
                 || !saved.descriptor.valid()
                 || usize::from(saved.descriptor.bus) >= wire.buses.len()
+                || saved.admission_order == Some(0)
+                || (saved.deferred && saved.voice.is_some())
             {
                 return Err("invalid scene audio source checkpoint".into());
             }
@@ -1411,11 +1453,17 @@ impl SceneAudioCheckpoint {
                 },
                 |v| f64::from_bits(v.gain.target) as f32,
             );
+            let admission_order = saved.admission_order.unwrap_or(0);
+            if saved.admission_order.is_none() {
+                missing_admission.push((owner, saved.voice));
+            }
             sources.insert(
                 owner,
                 SourceVoice {
                     descriptor: saved.descriptor.clone(),
                     voice,
+                    deferred: saved.deferred,
+                    admission_order,
                     revision: saved.revision,
                     paused_override: false,
                     occlusion_gain: 1.0,
@@ -1434,6 +1482,30 @@ impl SceneAudioCheckpoint {
                     voice_gain_target,
                 },
             );
+        }
+        // Legacy no-steal wires carry no admission order. Derive a
+        // deterministic one (oldest live voice serial first, then owner order
+        // for voice-less sources); partial wires append missing orders after
+        // the largest explicit value.
+        let mut next_admission_order = sources
+            .values()
+            .map(|source| source.admission_order)
+            .max()
+            .unwrap_or(0)
+            .saturating_add(1);
+        if !missing_admission.is_empty() {
+            missing_admission.sort_by(|a, b| {
+                a.1.is_none()
+                    .cmp(&b.1.is_none())
+                    .then_with(|| a.1.cmp(&b.1))
+                    .then_with(|| a.0.cmp(&b.0))
+            });
+            for (owner, _) in missing_admission {
+                if let Some(entry) = sources.get_mut(&owner) {
+                    entry.admission_order = next_admission_order;
+                    next_admission_order = next_admission_order.saturating_add(1);
+                }
+            }
         }
         if saw_source_baseline && saw_missing_source_baseline {
             return Err("inconsistent audio motion baseline".into());
@@ -1458,6 +1530,8 @@ impl SceneAudioCheckpoint {
             listener_velocity: listener_baseline.map_or([0.0; 3], |(_, velocity)| velocity),
             active_mixer_snapshot: self.mixer_snapshot.clone(),
             mixer_initialized: true,
+            next_admission_order,
+            voice_evictions: self.voice_evictions,
         })
     }
 }

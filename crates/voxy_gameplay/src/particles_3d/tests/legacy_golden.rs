@@ -88,6 +88,8 @@ fn plain_legacy_emitter() -> ParticleEmitter3D {
         duration: 0.0,
         looping: true,
         start_delay: 0.0,
+        prewarm: false,
+        simulation_speed: 1.0,
         rate_over_distance: 0.0,
         bursts: Vec::new(),
         damping: 0.0,

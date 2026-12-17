@@ -1155,6 +1155,15 @@ impl Mixer {
         voice.paused = paused;
         Ok(())
     }
+    /// Whether a playing voice is currently paused.
+    #[must_use]
+    pub fn paused(&self, id: VoiceId) -> Option<bool> {
+        self.voices
+            .iter()
+            .flatten()
+            .find(|v| v.id == id)
+            .map(|v| v.paused)
+    }
     /// # Errors
     /// Rejects unknown buses and gains outside [0, 1].
     pub fn set_bus_gain(&mut self, bus: usize, gain: f32) -> Result<(), AudioError> {

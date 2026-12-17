@@ -7,6 +7,8 @@ use crate::NavigationError;
 use std::cmp::Ordering as CmpOrdering;
 use std::collections::{BTreeMap, BinaryHeap};
 
+mod query;
+
 /// Maximum convex polygon vertices accepted by [`NavPolygon`] and [`NavMesh`].
 pub const MAX_POLYGON_VERTICES: usize = 16;
 /// Maximum explicit links per polygon accepted by [`NavMesh::add_link`].

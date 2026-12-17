@@ -150,19 +150,21 @@ pub use liquid_runtime::{
 };
 pub use liquid_source::{LiquidPulse, LiquidSource};
 pub use navigation::{
-    DEFAULT_NAV_AREA_COST, MAX_DYNAMIC_ROUTES, MAX_NAV_AGENT_ACCELERATION,
+    DEFAULT_NAV_AREA_COST, GridPathQuery, MAX_DYNAMIC_ROUTES, MAX_NAV_AGENT_ACCELERATION,
     MAX_NAV_AGENT_ANGULAR_SPEED, MAX_NAV_AGENT_AVOIDANCE_PRIORITY, MAX_NAV_AGENT_AVOIDANCE_RADIUS,
     MAX_NAV_AGENT_SPEED, MAX_NAV_AGENT_STOPPING_DISTANCE, MAX_NAV_AGENTS, MAX_NAV_AREA_COST,
     MAX_NAV_AREAS, MAX_NAV_GROUP_CLIMB_HEIGHT, MAX_NAV_GROUP_HEIGHT, MAX_NAV_GROUP_NAME_LEN,
     MAX_NAV_GROUP_RADIUS, MAX_NAV_GROUP_SLOPE_DEGREES, MAX_NAV_GROUPS, MAX_NAV_OBSTACLE_EXTENT,
-    MAX_NAV_OBSTACLES, MIN_NAV_AGENT_AVOIDANCE_RADIUS, MIN_NAV_AGENT_SPEED, MIN_NAV_AREA_COST,
-    MIN_NAV_GROUP_HEIGHT, MIN_NAV_GROUP_SLOPE_DEGREES, NavAgentElement, NavAreaElement,
-    NavBoundsElement, NavGroupElement, NavLinkElement, NavMeshLinkElement, NavObstacleElement,
-    NavPolygonElement, NavigationFingerprint, NavigationFollower, NavigationRefresh,
-    NavigationRefreshState, NavigationRouteUpdate, NavigationRuntime, NavigationRuntimeError,
-    NavigationRuntimeStatus, NpcDestination, NpcNavMeshDestination, NpcRoute, SceneNavMesh,
-    SceneNavigationError, SceneNavigationGrid, SceneNavigationSettings, prepare_npc_routes,
-    prepare_npc_routes_with_resolver, step_navigation_followers, validate_navigation_metadata,
+    MAX_NAV_OBSTACLES, MAX_NAV_QUERY_EXPANSIONS, MIN_NAV_AGENT_AVOIDANCE_RADIUS,
+    MIN_NAV_AGENT_SPEED, MIN_NAV_AREA_COST, MIN_NAV_GROUP_HEIGHT, MIN_NAV_GROUP_SLOPE_DEGREES,
+    NavAgentElement, NavAreaElement, NavBoundsElement, NavClosestEdge, NavGroupElement,
+    NavLinkElement, NavMeshLinkElement, NavObstacleElement, NavPathQuery, NavPathStatus,
+    NavPolygonElement, NavRaycastHit, NavSample, NavigationFingerprint, NavigationFollower,
+    NavigationRefresh, NavigationRefreshState, NavigationRouteUpdate, NavigationRuntime,
+    NavigationRuntimeError, NavigationRuntimeStatus, NpcDestination, NpcNavMeshDestination,
+    NpcRoute, SceneNavMesh, SceneNavigationError, SceneNavigationGrid, SceneNavigationSettings,
+    prepare_npc_routes, prepare_npc_routes_with_resolver, step_navigation_followers,
+    validate_navigation_metadata,
 };
 pub use particles_3d::{
     MAX_PARTICLE_TEXTURE_FRAMES_PER_SECOND, MAX_PARTICLE_TEXTURE_KEY_BYTES,

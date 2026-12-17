@@ -17,6 +17,7 @@ mod dynamic;
 mod group;
 mod navmesh;
 mod obstacle;
+mod query;
 #[allow(
     unused_imports,
     reason = "re-exported by voxy_gameplay for authoring and MCP schemas"
@@ -45,6 +46,14 @@ pub use group::{
 };
 pub use navmesh::{NavMeshLinkElement, NavPolygonElement, NpcNavMeshDestination, SceneNavMesh};
 pub use obstacle::{MAX_NAV_OBSTACLE_EXTENT, MAX_NAV_OBSTACLES, NavObstacleElement};
+#[allow(
+    unused_imports,
+    reason = "re-exported by voxy_gameplay for navigation spatial query results"
+)]
+pub use voxy_navigation::query::{
+    GridPathQuery, MAX_NAV_QUERY_EXPANSIONS, NavClosestEdge, NavPathQuery, NavPathStatus,
+    NavRaycastHit, NavSample,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneNavigationSettings {
