@@ -7,6 +7,11 @@ use voxy_audio::{
     AIR_ABSORPTION_REFERENCE_TEMP_C, atmosphere_valid,
 };
 
+use super::{
+    AUDIO_SOURCE_PITCH_MAX, AUDIO_SOURCE_PITCH_MIN, AUDIO_SOURCE_PRIORITY_DEFAULT,
+    AUDIO_SOURCE_PRIORITY_MAX,
+};
+
 /// Authored atmospheric conditions at the active listener.
 ///
 /// `temperature_c` is in `-50..=60 °C`, `humidity_percent` in `0..=100 %`, and
@@ -95,5 +100,151 @@ impl AudioBus {
     #[must_use]
     pub fn valid(&self) -> bool {
         self.bus < 16 && self.gain.is_finite() && (0.0..=1.0).contains(&self.gain)
+    }
+}
+
+/// Authored distance-attenuation curve for a spatial [`AudioSource`].
+///
+/// `Legacy` (the serde default, also accepted as `"windowed"`) and `Linear`
+/// both use Unity's linear windowed formula
+/// `clamp01((far - distance) / (far - near))`: unity inside `near`, zero beyond
+/// `far`. Keeping `Legacy` as the default preserves the exact historical
+/// scene output. `Logarithmic` uses Unity's `near / distance` curve: unity at
+/// or inside `near` and falling as `near / distance` beyond it without a `far`
+/// cutoff (a zero `near` is silent beyond a coincident listener). The source
+/// `far` bound remains authored and validated for all modes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AudioRolloffMode {
+    /// Exact historical linear-windowed attenuation (`clamp01((far-d)/(far-near))`).
+    #[default]
+    #[serde(alias = "windowed")]
+    Legacy,
+    /// Unity Linear Rolloff: `clamp01((far - d) / (far - near))`.
+    Linear,
+    /// Unity Logarithmic Rolloff: `near / d` (`1` at or inside `near`).
+    Logarithmic,
+}
+impl AudioRolloffMode {
+    /// Distance attenuation factor in `[0, 1]` for a valid source range and a
+    /// finite nonnegative `distance_m`. Invalid arguments defensively return
+    /// `0` rather than a nonfinite gain.
+    #[must_use]
+    pub fn attenuation(self, distance_m: f64, near: f32, far: f32) -> f64 {
+        if !distance_m.is_finite()
+            || distance_m < 0.0
+            || !near.is_finite()
+            || !far.is_finite()
+            || near < 0.0
+            || far <= near
+        {
+            return 0.0;
+        }
+        match self {
+            Self::Legacy | Self::Linear => {
+                ((f64::from(far) - distance_m) / f64::from(far - near)).clamp(0.0, 1.0)
+            }
+            Self::Logarithmic => {
+                if distance_m <= f64::from(near) {
+                    1.0
+                } else {
+                    (f64::from(near) / distance_m).clamp(0.0, 1.0)
+                }
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioSource {
+    pub asset: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub import_settings: Option<String>,
+    pub bus: u16,
+    pub gain: f32,
+    pub looping: bool,
+    pub spatial: bool,
+    pub near: f32,
+    pub far: f32,
+    /// Per-source post-mix reverb send in `[0, 1]`; `1.0` (default/legacy) is the
+    /// full legacy send, `0.0` keeps the source dry-only.
+    #[serde(default = "default_reverb_send")]
+    pub reverb_send: f32,
+    /// Authored playback speed in `AUDIO_SOURCE_PITCH_MIN..=AUDIO_SOURCE_PITCH_MAX`
+    /// (default `1.0`). Composes with Doppler and is the initial runtime base
+    /// pitch; the mixer's existing effective-speed clamp still applies.
+    #[serde(default = "default_source_pitch")]
+    pub pitch: f32,
+    /// Mute the source by driving its voice gain to zero while the voice keeps
+    /// advancing (default `false`; `gain` remains authored and restored).
+    #[serde(default)]
+    pub mute: bool,
+    /// Distance attenuation curve (default `Legacy`, the historical linear
+    /// windowed behaviour).
+    #[serde(default)]
+    pub rolloff_mode: AudioRolloffMode,
+    /// Unity-style source priority, `0..=256` (default `128`, lower is more
+    /// important). Stored/validated metadata for the current fixed-capacity
+    /// runtime, which does not do priority-based voice stealing.
+    #[serde(default = "default_source_priority")]
+    pub priority: u16,
+    /// Bypass this source's authored filter chain (default `false`). Spatial
+    /// propagation and routing are unaffected; this matches Unity's
+    /// "Bypass Effects" semantics.
+    #[serde(default)]
+    pub bypass: bool,
+}
+fn default_reverb_send() -> f32 {
+    1.0
+}
+fn default_source_pitch() -> f32 {
+    1.0
+}
+fn default_source_priority() -> u16 {
+    AUDIO_SOURCE_PRIORITY_DEFAULT
+}
+impl Default for AudioSource {
+    /// Authoring baseline: linear gain 1, spatial with a 1..=20 m range, and the
+    /// legacy full reverb send. `asset` is empty until an asset is chosen, so
+    /// this default descriptor is not valid for extraction on its own.
+    fn default() -> Self {
+        Self {
+            asset: String::new(),
+            import_settings: None,
+            bus: 0,
+            gain: 1.0,
+            looping: false,
+            spatial: true,
+            near: 1.0,
+            far: 20.0,
+            reverb_send: 1.0,
+            pitch: 1.0,
+            mute: false,
+            rolloff_mode: AudioRolloffMode::Legacy,
+            priority: AUDIO_SOURCE_PRIORITY_DEFAULT,
+            bypass: false,
+        }
+    }
+}
+impl AudioSource {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.import_settings.as_ref().is_none_or(|id| {
+            !id.is_empty() && id.len() <= 1024 && !id.chars().any(char::is_control)
+        }) && !self.asset.is_empty()
+            && self.asset.len() <= 1024
+            && !self.asset.chars().any(char::is_control)
+            && self.gain.is_finite()
+            && (0.0..=1.0).contains(&self.gain)
+            && self.near.is_finite()
+            && self.far.is_finite()
+            && self.near >= 0.0
+            && self.far > self.near
+            && self.reverb_send.is_finite()
+            && (0.0..=1.0).contains(&self.reverb_send)
+            && self.pitch.is_finite()
+            && (AUDIO_SOURCE_PITCH_MIN..=AUDIO_SOURCE_PITCH_MAX).contains(&self.pitch)
+            && self.priority <= AUDIO_SOURCE_PRIORITY_MAX
     }
 }
