@@ -23,7 +23,6 @@
 //! IIR residue are processed during those frames and truncated at release, so
 //! checkpoints preserve them only while the voice remains alive.
 use super::*;
-use crate::filters::max_filter_tail_frames;
 use crate::voice_filters::{HEAD_SHADOW_STATE_LIMIT, PINNA_STATE_LIMIT};
 use std::collections::{HashMap, HashSet};
 
@@ -169,6 +168,44 @@ pub struct ChorusFilterCheckpoint {
     /// magnitudes above `1e6`.
     pub state: String,
 }
+/// Serialized per-voice Unity-style reverb filter: all f32 parameter bits plus
+/// one canonical base64 state blob (rotated pre-delay ring, per-ear comb and
+/// all-pass delay buffers and the eight low-band feedback memories).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReverbFilterCheckpoint {
+    /// `dry_level` `[0, 1]` encoded with `f32::to_bits`.
+    pub dry_level: u32,
+    /// `room` `[0, 1]` encoded with `f32::to_bits`.
+    pub room: u32,
+    /// `room_hf` `[0, 1]` encoded with `f32::to_bits`.
+    pub room_hf: u32,
+    /// `decay_time` seconds `[0.1, 20]` encoded with `f32::to_bits`.
+    pub decay_time: u32,
+    /// `decay_hf_ratio` `[0.1, 2]` encoded with `f32::to_bits`.
+    pub decay_hf_ratio: u32,
+    /// `reflections_level` `[0, 1]` encoded with `f32::to_bits`.
+    pub reflections_level: u32,
+    /// `reflections_delay` seconds `[0, 0.5]` encoded with `f32::to_bits`.
+    pub reflections_delay: u32,
+    /// `reverb_level` `[0, 1]` encoded with `f32::to_bits`.
+    pub reverb_level: u32,
+    /// `reverb_delay` seconds `[0, 0.5]` encoded with `f32::to_bits`.
+    pub reverb_delay: u32,
+    /// `diffusion` `[0, 1]` encoded with `f32::to_bits`.
+    pub diffusion: u32,
+    /// `density` `[0, 100]` encoded with `f32::to_bits`.
+    pub density: u32,
+    /// `hf_reference` Hz `[1000, 20000]` encoded with `f32::to_bits`.
+    pub hf_reference: u32,
+    /// `lf_reference` Hz `[20, 1000]` encoded with `f32::to_bits`.
+    pub lf_reference: u32,
+    /// Canonical base64 state whose byte length is derived from the settings
+    /// and mixer rate: rotated pre-delay ring, per-ear comb/all-pass buffers as
+    /// little-endian f32 samples, then the eight low-band feedback memories as
+    /// little-endian f64 bits. `prepare` rejects wrong lengths, nonfinite or
+    /// oversized samples and any invalid parameter bit pattern.
+    pub state: String,
+}
 /// Optional per-voice authored filter chain checkpoint. Every field `None`
 /// (and a legacy wire without the chain) restores the exact bypass path.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -183,6 +220,9 @@ pub struct VoiceFilterCheckpoint {
     pub echo: Option<EchoFilterCheckpoint>,
     /// Chorus params, phase and delay-line history.
     pub chorus: Option<ChorusFilterCheckpoint>,
+    /// Per-voice reverb filter params and delay/filter state; absent on legacy
+    /// wires and when no reverb filter is configured.
+    pub reverb_filter: Option<ReverbFilterCheckpoint>,
 }
 /// Serialized mixer reverb settings plus bounded base64 delay/pre-delay and
 /// HF-damping filter history.
@@ -373,7 +413,7 @@ fn prepare_voice_filter_tail(
     if cursor != play_end
         || looping
         || frames > saved.tail_frames
-        || frames as usize > max_filter_tail_frames(rate)
+        || frames as usize > AUDIO_FILTER_MAX_TAIL_FRAMES
     {
         return Err(AudioError::InvalidFormat);
     }
@@ -2168,6 +2208,7 @@ mod tests {
                 wet_mix: 0.5,
                 dry_mix: 0.9,
             }),
+            reverb_filter: None,
         };
         let bits = |frames: &[[f32; 2]]| -> Vec<u32> {
             frames.iter().flatten().map(|v| v.to_bits()).collect()
@@ -2260,6 +2301,7 @@ mod tests {
                 dry_mix: 1.0,
             }),
             high_pass: None,
+            reverb_filter: None,
         };
         let bits = |frames: &[[f32; 2]]| -> Vec<u32> {
             frames.iter().flatten().map(|v| v.to_bits()).collect()

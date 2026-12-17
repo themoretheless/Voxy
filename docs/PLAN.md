@@ -1660,6 +1660,16 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   looping/start_delay/rate_over_distance/bursts и Shape Cone/Circle/Hemisphere/
   Rectangle/Donut. MCP-каталог 93 схемы; подробности —
   [unity-parity-round-3-2026-12-17.md](unity-parity-round-3-2026-12-17.md).
+- Сверка 17 декабря 2026 года, Unity parity, раунд 4: частицы —
+  `VelocityOverLifetime`, `ForceOverLifetime`, `LimitVelocityOverLifetime`,
+  `InheritVelocity`, `ColorBySpeed`, `SizeBySpeed`, `RotationBySpeed`
+  (плюс `ParticleModuleSpace3D`), фиксированный порядок стадий и
+  детерминизм; навигация — `NavObstacleElement` (`game.nav-obstacle.v1`,
+  box/cylinder carving grid/polygon), per-query `cost_overrides` на
+  NPC-назначениях, fingerprint v4; аудио — per-voice `AudioReverbFilter`
+  (`game.audio-reverb-filter.v1`) с early taps + combs/all-pass, bounded
+  tail/checkpoint/runtime. MCP-каталог 95 схем; подробности —
+  [unity-parity-round-4-2026-12-17.md](unity-parity-round-4-2026-12-17.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

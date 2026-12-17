@@ -24,12 +24,13 @@
 //! hosts can use the bounded [`voxel_world_occlusion_gain`] adapter.
 //! Optional authored Unity-style filter components (`game.audio-lowpass.v1`,
 //! `game.audio-highpass.v1`, `game.audio-distortion.v1`, `game.audio-echo.v1`,
-//! `game.audio-chorus.v1`) are validated for every owner (an orphan on a node
-//! without an `AudioSource` is rejected), converted to bounded
-//! [`voxy_audio::AudioFilterSettings`] and carried in
+//! `game.audio-chorus.v1`, `game.audio-reverb-filter.v1`) are validated for
+//! every owner (an orphan on a node without an `AudioSource` is rejected),
+//! converted to bounded [`voxy_audio::AudioFilterSettings`] and carried in
 //! [`AudioSourceSnapshot::filters`]. Missing components keep the exact default
 //! bypass; the fixed processing order is distortion → low-pass → high-pass →
-//! chorus → echo, before the spatial propagation chain.
+//! chorus → echo → per-voice reverb filter, before the spatial propagation
+//! chain. The reverb filter descriptor defaults to a dry bypass.
 //! Authored [`AudioSource`] parity fields (`pitch` 0.01..=3, `mute`,
 //! `rolloff_mode` Legacy/Linear/Logarithmic, `priority` 0..=256, effect-filter
 //! `bypass`) and [`AudioListener`] `volume` (0..=1) / `pause` travel in the
@@ -67,7 +68,7 @@ pub use external_cache::{
 };
 pub use filters::{
     AudioChorusFilter, AudioDistortionFilter, AudioEchoFilter, AudioHighPassFilter,
-    AudioLowPassFilter,
+    AudioLowPassFilter, AudioReverbFilter,
 };
 pub use pinna::{PinnaCue, source_pinna_cue, source_pinna_cutoff_hz};
 pub use range::AudioRange;
@@ -502,8 +503,9 @@ pub struct AudioSourceSnapshot {
     pub range: Option<AudioRange>,
     /// Authored Unity-style source filter chain on the same owner, processed
     /// before the spatial propagation chain in the fixed order distortion →
-    /// low-pass → high-pass → chorus → echo. Default (all `None`) is the exact
-    /// legacy bypass for sources without filter components.
+    /// low-pass → high-pass → chorus → echo → per-voice reverb filter. Default
+    /// (all `None`) is the exact legacy bypass for sources without filter
+    /// components.
     pub filters: AudioFilterSettings,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -4257,6 +4259,101 @@ mod tests {
             .unwrap();
         assert_eq!(source.filters.echo, Some(echo.settings()));
         assert!(source.filters.low_pass.is_none());
+    }
+
+    #[test]
+    fn reverb_filter_component_extracts_validates_and_rejects_orphans() {
+        let mut scene = SceneGraph::new(3);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let source = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(source, audio_source(false)).unwrap();
+        let reverb = AudioReverbFilter {
+            dry_level: 0.9,
+            room: 0.6,
+            room_hf: 0.2,
+            decay_time: 1.2,
+            decay_hf_ratio: 0.7,
+            reflections_level: 0.35,
+            reflections_delay: 0.02,
+            reverb_level: 0.45,
+            reverb_delay: 0.03,
+            diffusion: 0.8,
+            density: 75.0,
+            hf_reference: 4_000.0,
+            lf_reference: 200.0,
+        };
+        scene.insert_component(source, reverb).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        let filters = snapshot.sources[0].filters;
+        assert_eq!(filters.reverb_filter, Some(reverb.settings()));
+        assert!(!filters.is_bypass());
+
+        // A default (dry) descriptor extracts to the absent-component bypass.
+        scene
+            .insert_component(source, AudioReverbFilter::default())
+            .unwrap();
+        let default_snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert!(default_snapshot.sources[0].filters.is_bypass());
+        assert!(default_snapshot.sources[0].filters.reverb_filter.is_none());
+
+        for bad in [
+            AudioReverbFilter {
+                decay_time: f32::NAN,
+                ..reverb
+            },
+            AudioReverbFilter {
+                room: 1.5,
+                ..reverb
+            },
+            AudioReverbFilter {
+                density: 101.0,
+                ..reverb
+            },
+            AudioReverbFilter {
+                hf_reference: 500.0,
+                ..reverb
+            },
+        ] {
+            scene.insert_component(source, bad).unwrap();
+            let error = extract_scene_audio(&scene, 1).unwrap_err();
+            assert!(
+                error.to_string().contains("game.audio-reverb-filter.v1"),
+                "{error}"
+            );
+            let error = crate::validate_game_descriptors(&scene, 4).unwrap_err();
+            assert!(
+                error.to_string().contains("game.audio-reverb-filter.v1"),
+                "{error}"
+            );
+        }
+
+        // An orphan reverb filter without a same-owner AudioSource is rejected.
+        scene.insert_component(source, reverb).unwrap();
+        let orphan = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(orphan, reverb).unwrap();
+        let error = extract_scene_audio(&scene, 2).unwrap_err();
+        assert!(
+            error.to_string().contains("game.audio-reverb-filter.v1"),
+            "{error}"
+        );
+        let error = crate::validate_game_descriptors(&scene, 4).unwrap_err();
+        assert!(
+            error.to_string().contains("game.audio-reverb-filter.v1"),
+            "{error}"
+        );
+        scene.remove_component::<AudioReverbFilter>(orphan).unwrap();
+        assert!(extract_scene_audio(&scene, 2).is_ok());
+
+        // Removing the component restores the legacy full bypass.
+        scene.remove_component::<AudioReverbFilter>(source).unwrap();
+        assert!(
+            extract_scene_audio(&scene, 1).unwrap().sources[0]
+                .filters
+                .is_bypass()
+        );
     }
 
     #[test]

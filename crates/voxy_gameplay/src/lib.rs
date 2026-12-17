@@ -69,7 +69,7 @@ pub use audio_scene::{
     AUDIO_SOURCE_PITCH_MAX, AUDIO_SOURCE_PITCH_MIN, AUDIO_SOURCE_PRIORITY_DEFAULT,
     AUDIO_SOURCE_PRIORITY_MAX, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter,
     AudioEchoFilter, AudioHighPassFilter, AudioListener, AudioListenerSnapshot, AudioLowPassFilter,
-    AudioRange, AudioReverb, AudioRolloffMode, AudioSource, AudioSourceSnapshot,
+    AudioRange, AudioReverb, AudioReverbFilter, AudioRolloffMode, AudioSource, AudioSourceSnapshot,
     EXTERNAL_VOXEL_CACHE_ENTRIES, ExternalVoxelCacheStats, ExternalVoxelOcclusionCache, PinnaCue,
     SceneAudioSnapshot, VOXEL_OCCLUSION_DB_PER_SOLID_VOXEL, VOXEL_OCCLUSION_MAX_STEPS,
     VOXEL_SNAPSHOT_CACHE_ENTRIES, VoxelSnapshotCacheStats, atmospheric_speed_of_sound_m_s,
@@ -148,19 +148,19 @@ pub use liquid_source::{LiquidPulse, LiquidSource};
 pub use navigation::{
     DEFAULT_NAV_AREA_COST, MAX_DYNAMIC_ROUTES, MAX_NAV_AREA_COST, MAX_NAV_AREAS,
     MAX_NAV_GROUP_CLIMB_HEIGHT, MAX_NAV_GROUP_HEIGHT, MAX_NAV_GROUP_NAME_LEN, MAX_NAV_GROUP_RADIUS,
-    MAX_NAV_GROUP_SLOPE_DEGREES, MAX_NAV_GROUPS, MIN_NAV_AREA_COST, MIN_NAV_GROUP_HEIGHT,
-    MIN_NAV_GROUP_SLOPE_DEGREES, NavAreaElement, NavBoundsElement, NavGroupElement, NavLinkElement,
-    NavMeshLinkElement, NavPolygonElement, NavigationFingerprint, NavigationFollower,
-    NavigationRefresh, NavigationRefreshState, NavigationRouteUpdate, NavigationRuntime,
-    NavigationRuntimeError, NavigationRuntimeStatus, NpcDestination, NpcNavMeshDestination,
-    NpcRoute, SceneNavMesh, SceneNavigationError, SceneNavigationGrid, SceneNavigationSettings,
-    prepare_npc_routes, prepare_npc_routes_with_resolver, step_navigation_followers,
-    validate_navigation_metadata,
+    MAX_NAV_GROUP_SLOPE_DEGREES, MAX_NAV_GROUPS, MAX_NAV_OBSTACLE_EXTENT, MAX_NAV_OBSTACLES,
+    MIN_NAV_AREA_COST, MIN_NAV_GROUP_HEIGHT, MIN_NAV_GROUP_SLOPE_DEGREES, NavAreaElement,
+    NavBoundsElement, NavGroupElement, NavLinkElement, NavMeshLinkElement, NavObstacleElement,
+    NavPolygonElement, NavigationFingerprint, NavigationFollower, NavigationRefresh,
+    NavigationRefreshState, NavigationRouteUpdate, NavigationRuntime, NavigationRuntimeError,
+    NavigationRuntimeStatus, NpcDestination, NpcNavMeshDestination, NpcRoute, SceneNavMesh,
+    SceneNavigationError, SceneNavigationGrid, SceneNavigationSettings, prepare_npc_routes,
+    prepare_npc_routes_with_resolver, step_navigation_followers, validate_navigation_metadata,
 };
 pub use particles_3d::{
     Particle3D, ParticleBurst3D, ParticleEmitter3D, ParticleFieldShape3D, ParticleModule3D,
-    ParticleShape3D, ParticleSubEmitter3D, ParticleSystem, ParticleTrail3D, ParticleTrailStrip3D,
-    ParticleTrailVertex3D,
+    ParticleModuleSpace3D, ParticleShape3D, ParticleSubEmitter3D, ParticleSystem, ParticleTrail3D,
+    ParticleTrailStrip3D, ParticleTrailVertex3D,
 };
 pub use physics_2d::{
     Cast2dHit, Overlap2dHit, Ray2dTarget, Raycast2dHit, RigidBody2D, Scene2dBodyCheckpoint,
@@ -477,6 +477,7 @@ pub fn register_routes_and_triggers(registry: &mut ComponentRegistry) -> Result<
     registry.register::<NavGroupElement>("game.nav-group.v1")?;
     registry.register::<NavBoundsElement>("game.nav-bounds.v1")?;
     registry.register::<NavAreaElement>("game.nav-area.v1")?;
+    registry.register::<NavObstacleElement>("game.nav-obstacle.v1")?;
     registry.register::<BoxTrigger>("game.box-trigger.v1")?;
     Ok(())
 }
@@ -500,6 +501,7 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<AudioDistortionFilter>("game.audio-distortion.v1")?;
     registry.register::<AudioEchoFilter>("game.audio-echo.v1")?;
     registry.register::<AudioChorusFilter>("game.audio-chorus.v1")?;
+    registry.register::<AudioReverbFilter>("game.audio-reverb-filter.v1")?;
     registry.register::<UiElement>("game.ui-element.v1")?;
     registry.register::<UiImage>(UI_IMAGE_SCHEMA)?;
     registry.register::<VideoPlayerElement>(VIDEO_PLAYER_SCHEMA)?;

@@ -165,6 +165,7 @@ fn adjacent_polygons_route_and_prepare_a_character_route() {
             NpcNavMeshDestination {
                 goal: [1.5, 0.0, 0.5],
                 area_filter: None,
+                cost_overrides: Default::default(),
             },
         )
         .unwrap();
@@ -229,6 +230,7 @@ fn navmesh_links_connect_islands_and_need_a_durable_resolver() {
             NpcNavMeshDestination {
                 goal: [3.5, 0., 0.5],
                 area_filter: None,
+                cost_overrides: Default::default(),
             },
         )
         .unwrap();
@@ -473,6 +475,7 @@ fn inactive_polygon_nodes_are_excluded_from_mesh_and_routes() {
             NpcNavMeshDestination {
                 goal: [1.5, 0., 0.5],
                 area_filter: None,
+                cost_overrides: Default::default(),
             },
         )
         .unwrap();
@@ -686,6 +689,7 @@ fn prepare_routes_enforces_owner_contracts_conflicts_and_grid_compatibility() {
             NpcNavMeshDestination {
                 goal: [0.5, 0.0, 0.5],
                 area_filter: None,
+                cost_overrides: Default::default(),
             },
         )
         .unwrap();
@@ -726,6 +730,7 @@ fn prepare_routes_enforces_owner_contracts_conflicts_and_grid_compatibility() {
         goal: [0.25, 0.25],
         group: None,
         area_filter: None,
+        cost_overrides: Default::default(),
     };
     fixture
         .scene
@@ -902,6 +907,7 @@ fn bounds_validate_links_destinations_inactive_and_conflicts() {
             NpcNavMeshDestination {
                 goal: [2.5, 0.0, 0.5],
                 area_filter: None,
+                cost_overrides: Default::default(),
             },
         )
         .unwrap();
@@ -1113,6 +1119,7 @@ fn polygon_area_assignment_uses_smallest_centroid_volume_and_area_cost_picks_che
             NpcNavMeshDestination {
                 goal: [2.5, 0.0, 0.5],
                 area_filter: None,
+                cost_overrides: Default::default(),
             },
         )
         .unwrap();
@@ -1191,6 +1198,7 @@ fn polygon_area_filter_blocks_excluded_area_and_rejects_excluded_goal()
             NpcNavMeshDestination {
                 goal: [2.5, 0.0, 0.5],
                 area_filter: Some(filter.clone()),
+                cost_overrides: Default::default(),
             },
         )
         .unwrap();
@@ -1207,6 +1215,7 @@ fn polygon_area_filter_blocks_excluded_area_and_rejects_excluded_goal()
             NpcNavMeshDestination {
                 goal: [1.5, 0.0, 0.5],
                 area_filter: Some(filter.clone()),
+                cost_overrides: Default::default(),
             },
         )
         .unwrap();
@@ -1226,6 +1235,7 @@ fn polygon_area_filter_blocks_excluded_area_and_rejects_excluded_goal()
             NpcNavMeshDestination {
                 goal: [2.5, 0.0, 0.5],
                 area_filter: Some(vec!["ghost".into()]),
+                cost_overrides: Default::default(),
             },
         )
         .unwrap();
@@ -1250,6 +1260,7 @@ fn polygon_area_filter_blocks_excluded_area_and_rejects_excluded_goal()
             NpcNavMeshDestination {
                 goal: [2.5, 0.0, 0.5],
                 area_filter: Some(vec!["hidden".into()]),
+                cost_overrides: Default::default(),
             },
         )
         .unwrap();

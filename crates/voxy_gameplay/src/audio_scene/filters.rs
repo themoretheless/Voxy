@@ -2,13 +2,13 @@
 //!
 //! Each schema is an optional component attached to the same node as
 //! `game.audio-source.v1`; any subset may be present and the fixed processing
-//! order is distortion → low-pass → high-pass → chorus → echo (see
-//! [`voxy_audio::AudioFilterSettings`]). Descriptors are validated for every
-//! owner during extraction, including inactive ones; a filter on a node without
-//! an `AudioSource` is an orphan and rejected. Extraction converts each
-//! descriptor to its bounded DSP settings and carries them in
-//! [`super::AudioSourceSnapshot::filters`]. Legacy scenes without these
-//! components extract the default bypass with no filter state allocated.
+//! order is distortion → low-pass → high-pass → chorus → echo → per-voice
+//! reverb filter (see [`voxy_audio::AudioFilterSettings`]). Descriptors are
+//! validated for every owner during extraction, including inactive ones; a
+//! filter on a node without an `AudioSource` is an orphan and rejected.
+//! Extraction converts each descriptor to its bounded DSP settings and carries
+//! them in [`super::AudioSourceSnapshot::filters`]. Legacy scenes without
+//! these components extract the default bypass with no filter state allocated.
 use super::AudioSource;
 use serde::{Deserialize, Serialize};
 use voxy_audio::{
@@ -16,9 +16,13 @@ use voxy_audio::{
     AUDIO_CHORUS_FEEDBACK_MAX, AUDIO_CHORUS_RATE_MAX_HZ, AUDIO_CHORUS_SPREAD_MAX_DEGREES,
     AUDIO_DISTORTION_LEVEL_MAX, AUDIO_ECHO_DECAY_RATIO_MAX, AUDIO_ECHO_DELAY_MAX_MS,
     AUDIO_ECHO_DELAY_MIN_MS, AUDIO_FILTER_CUTOFF_MAX_HZ, AUDIO_FILTER_CUTOFF_MIN_HZ,
-    AUDIO_FILTER_RESONANCE_MAX, AUDIO_FILTER_RESONANCE_MIN, AudioFilterSettings,
-    ChorusFilterSettings, DistortionFilterSettings, EchoFilterSettings, HighPassFilterSettings,
-    LowPassFilterSettings,
+    AUDIO_FILTER_RESONANCE_MAX, AUDIO_FILTER_RESONANCE_MIN, AUDIO_REVERB_FILTER_MAX_DECAY_HF_RATIO,
+    AUDIO_REVERB_FILTER_MAX_DECAY_TIME, AUDIO_REVERB_FILTER_MAX_HF_REFERENCE_HZ,
+    AUDIO_REVERB_FILTER_MAX_LF_REFERENCE_HZ, AUDIO_REVERB_FILTER_MAX_PRE_DELAY_SECONDS,
+    AUDIO_REVERB_FILTER_MIN_DECAY_HF_RATIO, AUDIO_REVERB_FILTER_MIN_DECAY_TIME,
+    AUDIO_REVERB_FILTER_MIN_HF_REFERENCE_HZ, AUDIO_REVERB_FILTER_MIN_LF_REFERENCE_HZ,
+    AudioFilterSettings, AudioReverbFilterSettings, ChorusFilterSettings, DistortionFilterSettings,
+    EchoFilterSettings, HighPassFilterSettings, LowPassFilterSettings,
 };
 
 /// Authored low-pass biquad settings (`game.audio-lowpass.v1`).
@@ -275,6 +279,126 @@ impl AudioChorusFilter {
     }
 }
 
+/// Authored per-voice Unity-style reverb filter (`game.audio-reverb-filter.v1`).
+///
+/// The bounded approximation is an early-reflection tap bank plus a stereo
+/// Schroeder comb/all-pass late network (see [`voxy_audio::AudioReverbFilterSettings`]
+/// and the `voxy_audio::reverb_filter` module docs). Levels are linear
+/// `0..=1` (not Unity's mB dB encodings): `dry_level`, `room`, `room_hf`,
+/// `reflections_level` and `reverb_level` are unit gains, `decay_time` is
+/// `0.1..=20` s and `decay_hf_ratio` is `0.1..=2.0`, `reflections_delay` and
+/// `reverb_delay` are `0..=0.5` s, `diffusion` is `0..=1`, `density` is
+/// `0..=100`, `hf_reference` is `1000..=20000` Hz and `lf_reference` is
+/// `20..=1000` Hz (validated but neutral: the low-frequency branch is not
+/// modelled). `room` scales the fixed delay tunings by `0.5 + room`; changing
+/// it (or either pre-delay) rebuilds the reverb delay lines. The default
+/// descriptor is a dry bypass (`dry_level == 1`, both wet levels `0`); it
+/// extracts to `reverb_filter: None`, exactly like an absent component, and
+/// adds no drain tail. Processed after echo and before the spatial chain.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioReverbFilter {
+    /// Linear dry gain in `0..=1` (default/unity `1.0`).
+    pub dry_level: f32,
+    /// Room size in `0..=1`; scales reflection/comb/all-pass delays by
+    /// `0.5 + room`.
+    pub room: f32,
+    /// Extra high-frequency room absorption in `0..=1` (`0.0` = none).
+    pub room_hf: f32,
+    /// Mid/low-band RT60 in seconds (`0.1..=20`).
+    pub decay_time: f32,
+    /// High-band decay relative to `decay_time` (`0.1..=2.0`).
+    pub decay_hf_ratio: f32,
+    /// Linear early-reflection level in `0..=1`.
+    pub reflections_level: f32,
+    /// Early-reflection pre-delay in seconds (`0..=0.5`).
+    pub reflections_delay: f32,
+    /// Linear late-reverb level in `0..=1`.
+    pub reverb_level: f32,
+    /// Late-reverb pre-delay in seconds (`0..=0.5`).
+    pub reverb_delay: f32,
+    /// All-pass diffusion in `0..=1` (coefficient `0.7 * diffusion`).
+    pub diffusion: f32,
+    /// Active comb/early-tap density in `0..=100`.
+    pub density: f32,
+    /// High-band damping crossover in Hz (`1000..=20000`).
+    pub hf_reference: f32,
+    /// Low-frequency reference in Hz (`20..=1000`); validated, currently
+    /// neutral (no low-frequency branch).
+    pub lf_reference: f32,
+}
+impl Default for AudioReverbFilter {
+    /// Dry bypass: unity dry, no early reflections, no late reverb.
+    fn default() -> Self {
+        let settings = AudioReverbFilterSettings::default();
+        Self {
+            dry_level: settings.dry_level,
+            room: settings.room,
+            room_hf: settings.room_hf,
+            decay_time: settings.decay_time,
+            decay_hf_ratio: settings.decay_hf_ratio,
+            reflections_level: settings.reflections_level,
+            reflections_delay: settings.reflections_delay,
+            reverb_level: settings.reverb_level,
+            reverb_delay: settings.reverb_delay,
+            diffusion: settings.diffusion,
+            density: settings.density,
+            hf_reference: settings.hf_reference,
+            lf_reference: settings.lf_reference,
+        }
+    }
+}
+impl AudioReverbFilter {
+    /// Whether every field is finite and inside its authored range.
+    #[must_use]
+    pub fn valid(self) -> bool {
+        let in_unit = |value: f32| value.is_finite() && (0.0..=1.0).contains(&value);
+        in_unit(self.dry_level)
+            && in_unit(self.room)
+            && in_unit(self.room_hf)
+            && self.decay_time.is_finite()
+            && (AUDIO_REVERB_FILTER_MIN_DECAY_TIME..=AUDIO_REVERB_FILTER_MAX_DECAY_TIME)
+                .contains(&self.decay_time)
+            && self.decay_hf_ratio.is_finite()
+            && (AUDIO_REVERB_FILTER_MIN_DECAY_HF_RATIO..=AUDIO_REVERB_FILTER_MAX_DECAY_HF_RATIO)
+                .contains(&self.decay_hf_ratio)
+            && in_unit(self.reflections_level)
+            && self.reflections_delay.is_finite()
+            && (0.0..=AUDIO_REVERB_FILTER_MAX_PRE_DELAY_SECONDS).contains(&self.reflections_delay)
+            && in_unit(self.reverb_level)
+            && self.reverb_delay.is_finite()
+            && (0.0..=AUDIO_REVERB_FILTER_MAX_PRE_DELAY_SECONDS).contains(&self.reverb_delay)
+            && in_unit(self.diffusion)
+            && self.density.is_finite()
+            && (0.0..=100.0).contains(&self.density)
+            && self.hf_reference.is_finite()
+            && (AUDIO_REVERB_FILTER_MIN_HF_REFERENCE_HZ..=AUDIO_REVERB_FILTER_MAX_HF_REFERENCE_HZ)
+                .contains(&self.hf_reference)
+            && self.lf_reference.is_finite()
+            && (AUDIO_REVERB_FILTER_MIN_LF_REFERENCE_HZ..=AUDIO_REVERB_FILTER_MAX_LF_REFERENCE_HZ)
+                .contains(&self.lf_reference)
+    }
+    /// DSP settings derived from this descriptor.
+    #[must_use]
+    pub fn settings(self) -> AudioReverbFilterSettings {
+        AudioReverbFilterSettings {
+            dry_level: self.dry_level,
+            room: self.room,
+            room_hf: self.room_hf,
+            decay_time: self.decay_time,
+            decay_hf_ratio: self.decay_hf_ratio,
+            reflections_level: self.reflections_level,
+            reflections_delay: self.reflections_delay,
+            reverb_level: self.reverb_level,
+            reverb_delay: self.reverb_delay,
+            diffusion: self.diffusion,
+            density: self.density,
+            hf_reference: self.hf_reference,
+            lf_reference: self.lf_reference,
+        }
+    }
+}
+
 /// Validates every authored filter component and rejects orphan descriptors
 /// (a filter on a node without a same-owner [`AudioSource`]). Runs for every
 /// owner, active or not, before extraction builds its source snapshot.
@@ -302,6 +426,7 @@ pub(crate) fn validate_filter_descriptors(
     validate!(AudioDistortionFilter, "game.audio-distortion.v1");
     validate!(AudioEchoFilter, "game.audio-echo.v1");
     validate!(AudioChorusFilter, "game.audio-chorus.v1");
+    validate!(AudioReverbFilter, "game.audio-reverb-filter.v1");
     Ok(())
 }
 
@@ -327,6 +452,12 @@ pub(crate) fn source_filter_settings(
         chorus: scene
             .component::<AudioChorusFilter>(owner)?
             .map(|filter| filter.settings()),
+        reverb_filter: scene
+            .component::<AudioReverbFilter>(owner)?
+            .map(|filter| filter.settings())
+            // A default (dry) descriptor extracts to no reverb filter, i.e. the
+            // exact absent-component bypass with no state allocated.
+            .filter(|settings| !settings.is_bypass()),
     })
 }
 
@@ -471,5 +602,144 @@ mod tests {
             }
             .valid()
         );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers serde shape, boundaries and the settings mapping of the reverb filter descriptor"
+    )]
+    fn reverb_filter_descriptor_roundtrips_validates_and_maps_to_settings() {
+        let default = AudioReverbFilter::default();
+        assert!(default.valid());
+        assert!(default.settings().is_bypass());
+        assert_eq!(AudioReverbFilterSettings::default(), default.settings());
+        let reverb = AudioReverbFilter {
+            dry_level: 0.9,
+            room: 0.6,
+            room_hf: 0.2,
+            decay_time: 1.2,
+            decay_hf_ratio: 0.7,
+            reflections_level: 0.35,
+            reflections_delay: 0.02,
+            reverb_level: 0.45,
+            reverb_delay: 0.03,
+            diffusion: 0.8,
+            density: 75.0,
+            hf_reference: 4_000.0,
+            lf_reference: 200.0,
+        };
+        assert!(reverb.valid());
+        let settings = reverb.settings();
+        assert!(!settings.is_bypass());
+        assert_eq!(settings.dry_level, 0.9);
+        assert_eq!(settings.decay_time, 1.2);
+        assert_eq!(settings.hf_reference, 4_000.0);
+        let json = serde_json::to_string(&reverb).unwrap();
+        assert_eq!(
+            serde_json::from_str::<AudioReverbFilter>(&json).unwrap(),
+            reverb
+        );
+        let value = serde_json::to_value(reverb).unwrap();
+        assert_eq!(value["decay_time"].as_f64().unwrap() as f32, 1.2);
+        assert_eq!(value["reverb_delay"].as_f64().unwrap() as f32, 0.03);
+        let mut missing = value.clone();
+        missing.as_object_mut().unwrap().remove("density");
+        assert!(serde_json::from_value::<AudioReverbFilter>(missing).is_err());
+        let mut unknown = value;
+        unknown["room_lf"] = serde_json::json!(0.0);
+        assert!(serde_json::from_value::<AudioReverbFilter>(unknown).is_err());
+        let edges = AudioReverbFilter {
+            dry_level: 0.0,
+            room: 1.0,
+            room_hf: 1.0,
+            decay_time: 20.0,
+            decay_hf_ratio: 2.0,
+            reflections_level: 1.0,
+            reflections_delay: 0.5,
+            reverb_level: 1.0,
+            reverb_delay: 0.5,
+            diffusion: 0.0,
+            density: 0.0,
+            hf_reference: 20_000.0,
+            lf_reference: 20.0,
+        };
+        assert!(edges.valid());
+        for bad in [
+            AudioReverbFilter {
+                dry_level: 1.1,
+                ..reverb
+            },
+            AudioReverbFilter {
+                room: -0.01,
+                ..reverb
+            },
+            AudioReverbFilter {
+                room_hf: 1.01,
+                ..reverb
+            },
+            AudioReverbFilter {
+                decay_time: 0.09,
+                ..reverb
+            },
+            AudioReverbFilter {
+                decay_time: 20.01,
+                ..reverb
+            },
+            AudioReverbFilter {
+                decay_hf_ratio: 0.099,
+                ..reverb
+            },
+            AudioReverbFilter {
+                decay_hf_ratio: 2.01,
+                ..reverb
+            },
+            AudioReverbFilter {
+                reflections_level: 1.01,
+                ..reverb
+            },
+            AudioReverbFilter {
+                reflections_delay: 0.501,
+                ..reverb
+            },
+            AudioReverbFilter {
+                reverb_level: -0.01,
+                ..reverb
+            },
+            AudioReverbFilter {
+                reverb_delay: 0.501,
+                ..reverb
+            },
+            AudioReverbFilter {
+                diffusion: 1.01,
+                ..reverb
+            },
+            AudioReverbFilter {
+                density: 100.1,
+                ..reverb
+            },
+            AudioReverbFilter {
+                hf_reference: 999.0,
+                ..reverb
+            },
+            AudioReverbFilter {
+                hf_reference: 20_001.0,
+                ..reverb
+            },
+            AudioReverbFilter {
+                lf_reference: 19.0,
+                ..reverb
+            },
+            AudioReverbFilter {
+                lf_reference: 1_001.0,
+                ..reverb
+            },
+            AudioReverbFilter {
+                decay_time: f32::NAN,
+                ..reverb
+            },
+        ] {
+            assert!(!bad.valid(), "{bad:?}");
+        }
     }
 }

@@ -25,7 +25,7 @@
 use super::SceneNavigationError;
 use super::group::NavGroupElement;
 use crate::PhysicsError;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use voxy_navigation::navmesh::{MAX_BOUNDS_COORDINATE, NavBounds};
 use voxy_scene::SceneGraph;
 
@@ -191,21 +191,13 @@ impl AreaFilter {
         if names.len() > MAX_NAV_AREAS {
             return Err(SceneNavigationError::AuthoredNavAreaFilter);
         }
-        let mut active = BTreeSet::new();
-        for (node, area) in scene.components::<NavAreaElement>() {
-            if scene
-                .active_in_hierarchy(node)
-                .map_err(PhysicsError::from)?
-            {
-                active.insert(area.name.as_str());
-            }
-        }
+        let active = active_names(scene)?;
         let mut allowed = BTreeSet::new();
         for name in names {
             if !NavAreaElement::valid_name(name) || !allowed.insert(name.clone()) {
                 return Err(SceneNavigationError::AuthoredNavAreaFilter);
             }
-            if !active.contains(name.as_str()) {
+            if !active.contains(name) {
                 return Err(SceneNavigationError::UnknownNavArea);
             }
         }
@@ -221,6 +213,50 @@ impl AreaFilter {
     pub(crate) fn allows(&self, area: Option<&str>) -> bool {
         self.allowed.is_empty() || area.is_some_and(|name| self.allowed.contains(name))
     }
+}
+
+fn active_names(scene: &SceneGraph) -> Result<BTreeSet<String>, SceneNavigationError> {
+    let mut active = BTreeSet::new();
+    for (node, area) in scene.components::<NavAreaElement>() {
+        if scene
+            .active_in_hierarchy(node)
+            .map_err(PhysicsError::from)?
+        {
+            active.insert(area.name.clone());
+        }
+    }
+    Ok(active)
+}
+
+/// Validates per-query area cost overrides against the scene's active areas.
+///
+/// An absent or empty map is the legacy "authored costs only" query. Otherwise
+/// every key must follow the shared area name rules, every value must be finite
+/// and within `MIN_NAV_AREA_COST..=MAX_NAV_AREA_COST`, and every key must name
+/// an active [`NavAreaElement`]. Unknown or inactive names are rejected with
+/// [`SceneNavigationError::UnknownNavArea`]; malformed names or values are
+/// rejected with [`SceneNavigationError::AuthoredNavCostOverride`].
+pub(crate) fn validate_cost_overrides(
+    scene: &SceneGraph,
+    overrides: &BTreeMap<String, f32>,
+) -> Result<(), SceneNavigationError> {
+    if overrides.is_empty() {
+        return Ok(());
+    }
+    validate_descriptors(scene)?;
+    let active = active_names(scene)?;
+    for (name, cost) in overrides {
+        if !NavAreaElement::valid_name(name)
+            || !cost.is_finite()
+            || !(MIN_NAV_AREA_COST..=MAX_NAV_AREA_COST).contains(cost)
+        {
+            return Err(SceneNavigationError::AuthoredNavCostOverride);
+        }
+        if !active.contains(name) {
+            return Err(SceneNavigationError::UnknownNavArea);
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -438,5 +474,255 @@ mod tests {
             AreaFilter::resolve(&scene, Some(&duplicate)),
             Err(SceneNavigationError::AuthoredNavAreaFilter)
         ));
+    }
+
+    #[test]
+    fn cost_override_validation_rejects_unknown_inactive_malformed_and_out_of_range_entries() {
+        use std::collections::BTreeMap;
+
+        let mut scene = SceneGraph::new(32);
+        add_area(&mut scene, "road", 1.0, [0.0; 3], [1.0; 3]);
+        let hidden = add_area(&mut scene, "hidden", 1.0, [2.0; 3], [3.0; 3]);
+        scene.set_active(hidden, false).unwrap();
+
+        let mut overrides = BTreeMap::new();
+        assert!(validate_cost_overrides(&scene, &overrides).is_ok());
+        for valid in [MIN_NAV_AREA_COST, 1.0, MAX_NAV_AREA_COST] {
+            overrides.insert("road".into(), valid);
+            assert!(validate_cost_overrides(&scene, &overrides).is_ok());
+        }
+        for invalid in [
+            0.0,
+            MIN_NAV_AREA_COST - 0.01,
+            MAX_NAV_AREA_COST + 0.01,
+            f32::NAN,
+            f32::INFINITY,
+        ] {
+            let mut bad = BTreeMap::new();
+            bad.insert("road".to_string(), invalid);
+            assert!(
+                matches!(
+                    validate_cost_overrides(&scene, &bad),
+                    Err(SceneNavigationError::AuthoredNavCostOverride)
+                ),
+                "invalid override {invalid} must be rejected"
+            );
+        }
+
+        let mut unknown = BTreeMap::new();
+        unknown.insert("ghost".to_string(), 0.5);
+        assert!(matches!(
+            validate_cost_overrides(&scene, &unknown),
+            Err(SceneNavigationError::UnknownNavArea)
+        ));
+        let mut inactive = BTreeMap::new();
+        inactive.insert("hidden".to_string(), 0.5);
+        assert!(matches!(
+            validate_cost_overrides(&scene, &inactive),
+            Err(SceneNavigationError::UnknownNavArea)
+        ));
+        let mut malformed_name = BTreeMap::new();
+        malformed_name.insert("bad name".to_string(), 0.5);
+        assert!(matches!(
+            validate_cost_overrides(&scene, &malformed_name),
+            Err(SceneNavigationError::AuthoredNavCostOverride)
+        ));
+        assert!(validate_cost_overrides(&scene, &BTreeMap::new()).is_ok());
+    }
+
+    fn override_route_waypoints(
+        route: &super::super::NpcRoute,
+    ) -> Result<Vec<[f64; 3]>, Box<dyn std::error::Error>> {
+        let value = serde_json::to_value(route)?;
+        Ok(serde_json::from_value(value["waypoints"].clone())?)
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers per-query grid costs, cache separation, filters and validation in one scene"
+    )]
+    #[test]
+    fn cost_overrides_apply_per_query_to_grid_cells_and_keep_filters()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::super::{
+            NpcDestination, NpcNavMeshDestination, prepare_npc_routes, validate_navigation_metadata,
+        };
+        use crate::{BoxCollider, CharacterBody, SupportQueryBudget};
+        use glam::Vec3;
+        use std::collections::BTreeMap;
+
+        let mut scene = SceneGraph::new(32);
+        let floor = scene.spawn(
+            None,
+            Transform {
+                translation: Vec3::new(2.5, -0.25, 1.5),
+                ..Default::default()
+            },
+        )?;
+        scene.insert_component(
+            floor,
+            BoxCollider {
+                half_extents: [2.5, 0.25, 1.5],
+            },
+        )?;
+        let owner = scene.spawn(
+            None,
+            Transform {
+                translation: Vec3::new(0.5, 0.1, 0.5),
+                ..Default::default()
+            },
+        )?;
+        scene.insert_component(
+            owner,
+            CharacterBody {
+                half_extents: [0.1; 3],
+                speed: 3.0,
+                ..Default::default()
+            },
+        )?;
+        let _mud = add_area(&mut scene, "mud", 50.0, [2.0, -1.0, 0.0], [3.0, 1.0, 1.0]);
+        let destination = NpcDestination {
+            origin: [0.0, 0.0],
+            cells: [5, 3],
+            cell_size: 1.0,
+            floor_y: [-0.1, 0.2],
+            max_step_height: 0.02,
+            max_slope_tan: 0.6,
+            min_clearance: 0.4,
+            goal: [4.5, 0.5],
+            group: None,
+            area_filter: None,
+            cost_overrides: BTreeMap::new(),
+        };
+        scene.insert_component(owner, destination.clone())?;
+
+        let expensive = prepare_npc_routes(&scene, 16, &mut SupportQueryBudget::new(4096)?)?;
+        let expensive = override_route_waypoints(&expensive[0].1)?;
+        assert!(
+            !expensive
+                .iter()
+                .any(|point| point[0] == 2.5 && point[2] == 0.5)
+        );
+
+        let mut overridden = destination.clone();
+        overridden.cost_overrides.insert("mud".into(), 0.1);
+        scene.insert_component(owner, overridden.clone())?;
+        let cheap =
+            overridden.plan_route(&scene, owner, 16, &mut SupportQueryBudget::new(4096)?)?;
+        let cheap: Vec<[f64; 3]> = cheap.into_iter().map(|point| point.to_array()).collect();
+        assert!(cheap.contains(&[2.5, 0.0, 0.5]), "{cheap:?}");
+        let prepared = prepare_npc_routes(&scene, 16, &mut SupportQueryBudget::new(4096)?)?;
+        assert_eq!(override_route_waypoints(&prepared[0].1)?, cheap);
+        let samples =
+            overridden.sample_grid_cells(&scene, 16, &mut SupportQueryBudget::new(4096)?)?;
+        assert!(samples.iter().all(Option::is_some));
+
+        // Two owners with identical grid settings but different override maps
+        // must not share one cached grid: each query keeps its own costs.
+        let other = scene.spawn(
+            None,
+            Transform {
+                translation: Vec3::new(0.5, 0.1, 0.5),
+                ..Default::default()
+            },
+        )?;
+        scene.insert_component(
+            other,
+            CharacterBody {
+                half_extents: [0.1; 3],
+                speed: 3.0,
+                ..Default::default()
+            },
+        )?;
+        scene.insert_component(other, destination.clone())?;
+        let both = prepare_npc_routes(&scene, 16, &mut SupportQueryBudget::new(8192)?)?;
+        let by_owner: BTreeMap<_, _> = both.into_iter().collect();
+        assert_eq!(override_route_waypoints(&by_owner[&owner])?, cheap);
+        assert_eq!(override_route_waypoints(&by_owner[&other])?, expensive);
+        scene.remove_component::<NpcDestination>(other)?;
+
+        // area_filter still blocks an area whose cost override would be cheap.
+        let _safe = add_area(&mut scene, "safe", 1.0, [0.0, -1.0, 0.0], [5.0, 1.0, 3.0]);
+        let mut filtered = overridden.clone();
+        filtered.area_filter = Some(vec!["safe".into()]);
+        scene.insert_component(owner, filtered.clone())?;
+        let blocked =
+            filtered.plan_route(&scene, owner, 16, &mut SupportQueryBudget::new(4096)?)?;
+        let blocked: Vec<[f64; 3]> = blocked.into_iter().map(|point| point.to_array()).collect();
+        assert!(
+            !blocked
+                .iter()
+                .any(|point| point[0] == 2.5 && point[2] == 0.5),
+            "{blocked:?}"
+        );
+
+        // Malformed and unknown overrides are rejected by metadata validation and
+        // planning, while the active area itself remains valid.
+        let mut unknown = overridden.clone();
+        unknown.cost_overrides.clear();
+        unknown.cost_overrides.insert("ghost".into(), 0.5);
+        scene.insert_component(owner, unknown.clone())?;
+        assert!(matches!(
+            validate_navigation_metadata(&scene),
+            Err(SceneNavigationError::UnknownNavArea)
+        ));
+        assert!(matches!(
+            unknown.plan_route(&scene, owner, 16, &mut SupportQueryBudget::new(4096)?),
+            Err(SceneNavigationError::UnknownNavArea)
+        ));
+
+        let mut bad_cost = overridden.clone();
+        bad_cost.cost_overrides.insert("mud".into(), 0.0);
+        scene.insert_component(owner, bad_cost.clone())?;
+        assert!(matches!(
+            validate_navigation_metadata(&scene),
+            Err(SceneNavigationError::AuthoredNavCostOverride)
+        ));
+        assert!(matches!(
+            bad_cost.plan_route(&scene, owner, 16, &mut SupportQueryBudget::new(4096)?),
+            Err(SceneNavigationError::AuthoredNavCostOverride)
+        ));
+
+        let hidden = add_area(&mut scene, "hidden", 1.0, [2.0, -1.0, 0.0], [3.0, 1.0, 1.0]);
+        scene.set_active(hidden, false)?;
+        let mut inactive_override = overridden.clone();
+        inactive_override
+            .cost_overrides
+            .insert("hidden".into(), 0.5);
+        scene.insert_component(owner, inactive_override.clone())?;
+        assert!(matches!(
+            inactive_override.plan_route(&scene, owner, 16, &mut SupportQueryBudget::new(4096)?),
+            Err(SceneNavigationError::UnknownNavArea)
+        ));
+
+        // Serde: overrides round-trip sorted; absent/empty stays omitted for both
+        // destination component kinds.
+        scene.insert_component(owner, overridden.clone())?;
+        let encoded = serde_json::to_value(&overridden)?;
+        let encoded_mud = encoded["cost_overrides"]["mud"]
+            .as_f64()
+            .expect("numeric override");
+        assert!((encoded_mud - 0.1).abs() < 1e-6, "{encoded_mud}");
+        let decoded: NpcDestination = serde_json::from_value(encoded)?;
+        assert_eq!(decoded.cost_overrides, overridden.cost_overrides);
+
+        let legacy_mesh: NpcNavMeshDestination =
+            serde_json::from_value(serde_json::json!({ "goal": [1.0, 0.0, 1.0] }))?;
+        assert!(legacy_mesh.cost_overrides.is_empty());
+        assert!(
+            serde_json::to_value(&legacy_mesh)?
+                .get("cost_overrides")
+                .is_none()
+        );
+        let overridden_mesh: NpcNavMeshDestination = serde_json::from_value(serde_json::json!({
+            "goal": [1.0, 0.0, 1.0],
+            "cost_overrides": { "mud": 0.25 }
+        }))?;
+        assert_eq!(overridden_mesh.cost_overrides.get("mud"), Some(&0.25));
+        assert_eq!(
+            serde_json::to_value(&overridden_mesh)?["cost_overrides"]["mud"],
+            0.25
+        );
+        Ok(())
     }
 }

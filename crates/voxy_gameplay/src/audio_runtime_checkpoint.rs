@@ -110,20 +110,22 @@
 //! continuation keeps the saved range active until then.
 //! Per-voice authored filter state travels as optional `filters` (biquad,
 //! distortion, echo and chorus parameter bits plus bounded base64 delay-line
-//! history and chorus phase) and optional `filter_tail_frames` (the
-//! echo/chorus part of the drain counter, omitted when zero). Legacy wires
-//! without both fields restore the exact bypass; the saved chain is validated
-//! by the mixer checkpoint (finite/bounded fields, buffer lengths, ring
-//! indices, phase range and consistent drain counters) before a runtime is
-//! returned. Filter components themselves are scene-owned: the next
-//! `synchronize` re-derives them (identical settings are a state-preserving
-//! no-op, changed settings retune the restored voice).
+//! history and chorus phase, and an optional `reverb_filter` object with all
+//! f32 parameter bits plus one canonical base64 pre-delay/comb/all-pass/filter
+//! state blob) and optional `filter_tail_frames` (the echo/chorus/reverb part
+//! of the drain counter, omitted when zero). Legacy wires without both fields
+//! restore the exact bypass; the saved chain is validated by the mixer
+//! checkpoint (finite/bounded fields, buffer lengths, ring indices, phase
+//! range and consistent drain counters) before a runtime is returned. Filter
+//! components themselves are scene-owned: the next `synchronize` re-derives
+//! them (identical settings are a state-preserving no-op, changed settings
+//! retune the restored voice).
 use super::*;
 use serde::{Deserialize, Serialize};
 use voxy_audio::{
     ChorusFilterCheckpoint, DistortionFilterCheckpoint, EchoFilterCheckpoint,
     FilterBiquadCheckpoint, GainCheckpoint, LowPassCheckpoint, MixerCheckpoint, ReverbCheckpoint,
-    VoiceCheckpoint, VoiceFilterCheckpoint, VoiceRange,
+    ReverbFilterCheckpoint, VoiceCheckpoint, VoiceFilterCheckpoint, VoiceRange,
 };
 use voxy_scene::{ObjectId, SceneGraph};
 
@@ -279,6 +281,27 @@ struct ChorusFilterWire {
     index: usize,
     state: String,
 }
+/// Per-voice Unity-style reverb filter wire: all f32 parameter bits plus the
+/// canonical base64 delay/filter state. Legacy wires omit the field entirely
+/// (no reverb filter).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReverbFilterWire {
+    dry_level: u32,
+    room: u32,
+    room_hf: u32,
+    decay_time: u32,
+    decay_hf_ratio: u32,
+    reflections_level: u32,
+    reflections_delay: u32,
+    reverb_level: u32,
+    reverb_delay: u32,
+    diffusion: u32,
+    density: u32,
+    hf_reference: u32,
+    lf_reference: u32,
+    state: String,
+}
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FiltersWire {
@@ -292,6 +315,8 @@ struct FiltersWire {
     echo: Option<EchoFilterWire>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     chorus: Option<ChorusFilterWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    reverb_filter: Option<ReverbFilterWire>,
 }
 impl From<VoiceFilterCheckpoint> for FiltersWire {
     fn from(filters: VoiceFilterCheckpoint) -> Self {
@@ -330,6 +355,22 @@ impl From<VoiceFilterCheckpoint> for FiltersWire {
                 phase: chorus.phase,
                 index: chorus.index,
                 state: chorus.state,
+            }),
+            reverb_filter: filters.reverb_filter.map(|filter| ReverbFilterWire {
+                dry_level: filter.dry_level,
+                room: filter.room,
+                room_hf: filter.room_hf,
+                decay_time: filter.decay_time,
+                decay_hf_ratio: filter.decay_hf_ratio,
+                reflections_level: filter.reflections_level,
+                reflections_delay: filter.reflections_delay,
+                reverb_level: filter.reverb_level,
+                reverb_delay: filter.reverb_delay,
+                diffusion: filter.diffusion,
+                density: filter.density,
+                hf_reference: filter.hf_reference,
+                lf_reference: filter.lf_reference,
+                state: filter.state,
             }),
         }
     }
@@ -373,6 +414,22 @@ impl From<FiltersWire> for VoiceFilterCheckpoint {
                 phase: chorus.phase,
                 index: chorus.index,
                 state: chorus.state,
+            }),
+            reverb_filter: filters.reverb_filter.map(|filter| ReverbFilterCheckpoint {
+                dry_level: filter.dry_level,
+                room: filter.room,
+                room_hf: filter.room_hf,
+                decay_time: filter.decay_time,
+                decay_hf_ratio: filter.decay_hf_ratio,
+                reflections_level: filter.reflections_level,
+                reflections_delay: filter.reflections_delay,
+                reverb_level: filter.reverb_level,
+                reverb_delay: filter.reverb_delay,
+                diffusion: filter.diffusion,
+                density: filter.density,
+                hf_reference: filter.hf_reference,
+                lf_reference: filter.lf_reference,
+                state: filter.state,
             }),
         }
     }
@@ -5816,6 +5873,188 @@ mod archive_integration_tests {
         let mut unknown: serde_json::Value = serde_json::from_str(&json).unwrap();
         unknown["mixer"]["voices"][0]["filters"]["bogus"] = serde_json::json!(true);
         assert!(SceneAudioCheckpoint::from_json(&unknown.to_string(), 65536).is_err());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers reverb-filter checkpoint continuation, legacy stripping, parameter persistence and JSON tamper rejection"
+    )]
+    fn reverb_filter_checkpoint_continues_legacy_restores_and_rejects_tamper() {
+        use crate::audio_scene::AudioReverbFilter;
+        let mut scene = SceneGraph::new(1);
+        let source = scene.spawn(None, Transform::default()).unwrap();
+        let descriptor = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 0.8,
+            looping: true,
+            spatial: false,
+            near: 1.,
+            far: 5.,
+            reverb_send: 1.0,
+            ..Default::default()
+        };
+        scene.insert_component(source, descriptor.clone()).unwrap();
+        let reverb = AudioReverbFilter {
+            dry_level: 0.85,
+            room: 0.6,
+            room_hf: 0.2,
+            decay_time: 0.5,
+            decay_hf_ratio: 0.8,
+            reflections_level: 0.3,
+            reflections_delay: 0.01,
+            reverb_level: 0.4,
+            reverb_delay: 0.02,
+            diffusion: 0.7,
+            density: 80.0,
+            hf_reference: 4_000.0,
+            lf_reference: 250.0,
+        };
+        scene.insert_component(source, reverb).unwrap();
+        let clip = Clip::new(
+            48_000,
+            (0..4_800)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 440.0 / 48_000.0).sin() * 0.4;
+                    [x, -x * 0.5]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut original = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        original
+            .synchronize_published(
+                &crate::extract_scene_audio(&scene, 1).unwrap(),
+                |_| Ok(7),
+                |_| Ok(clip.clone()),
+            )
+            .unwrap();
+        original.render(&mut [[0.0; 2]; 777]);
+        let identify = |_| Some(ObjectId("src".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 131_072)
+            .unwrap();
+        let json = saved.to_json(131_072).unwrap();
+        assert!(json.contains("\"reverb_filter\""), "{json}");
+        assert!(json.contains("\"decay_time\""), "{json}");
+        let parsed = SceneAudioCheckpoint::from_json(&json, 131_072).unwrap();
+        let mut fresh = SceneGraph::new(1);
+        let fresh_source = fresh.spawn(None, Transform::default()).unwrap();
+        fresh.insert_component(fresh_source, descriptor).unwrap();
+        fresh.insert_component(fresh_source, reverb).unwrap();
+        let resolve = |id: &ObjectId| (id.0 == "src").then_some(fresh_source);
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 1,
+            max_buses: 1,
+            max_bytes: 131_072,
+        };
+        let mut restored = parsed
+            .prepare(&fresh, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(
+            restored.source_reverb_filter(fresh_source),
+            Some(reverb.settings())
+        );
+        let identify_fresh = |_| Some(ObjectId("src".into()));
+        assert_eq!(
+            restored
+                .checkpoint(identify_fresh, |_| Some("pcm-v7".into()), 131_072)
+                .unwrap()
+                .to_json(131_072)
+                .unwrap(),
+            json
+        );
+        for frame in 0..120 {
+            original
+                .synchronize_published(
+                    &crate::extract_scene_audio(&scene, 1).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("unchanged publication must not restart"),
+                )
+                .unwrap();
+            restored
+                .synchronize_published(
+                    &crate::extract_scene_audio(&fresh, 1).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("unchanged publication must not restart"),
+                )
+                .unwrap();
+            let mut a = vec![[0.; 2]; [1, 7, 0, 11][frame % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                original
+                    .checkpoint(identify, |_| Some("pcm-v7".into()), 131_072)
+                    .unwrap()
+                    .to_json(131_072)
+                    .unwrap(),
+                restored
+                    .checkpoint(identify_fresh, |_| Some("pcm-v7".into()), 131_072)
+                    .unwrap()
+                    .to_json(131_072)
+                    .unwrap()
+            );
+        }
+
+        // A legacy wire without the optional reverb_filter field restores the
+        // dry bypass and keeps rendering.
+        let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let filters = legacy["mixer"]["voices"][0]["filters"]
+            .as_object_mut()
+            .unwrap();
+        assert!(filters.remove("reverb_filter").is_some());
+        let legacy = SceneAudioCheckpoint::from_json(&legacy.to_string(), 131_072).unwrap();
+        let mut legacy_restored = legacy
+            .prepare(&fresh, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert!(
+            legacy_restored
+                .source_filters(fresh_source)
+                .unwrap()
+                .is_bypass()
+        );
+        assert!(legacy_restored.source_reverb_filter(fresh_source).is_none());
+        let mut legacy_out = vec![[0.0; 2]; 128];
+        legacy_restored.render(&mut legacy_out);
+        assert!(legacy_out.iter().flatten().all(|value| value.is_finite()));
+
+        let tamper = |mutate: &dyn Fn(&mut serde_json::Value)| {
+            let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            mutate(&mut value["mixer"]["voices"][0]);
+            let checkpoint = SceneAudioCheckpoint::from_json(&value.to_string(), 131_072).unwrap();
+            assert!(
+                checkpoint
+                    .prepare(&fresh, resolve, |_| Some(clip.clone()), limits)
+                    .is_err(),
+                "tampered reverb filter wire was accepted"
+            );
+        };
+        tamper(&|voice| {
+            voice["filters"]["reverb_filter"]["decay_time"] = serde_json::json!(f32::NAN.to_bits());
+        });
+        tamper(&|voice| {
+            voice["filters"]["reverb_filter"]["decay_time"] = serde_json::json!(0.0_f32.to_bits());
+        });
+        tamper(&|voice| {
+            voice["filters"]["reverb_filter"]["density"] = serde_json::json!(101.0_f32.to_bits());
+        });
+        tamper(&|voice| voice["filters"]["reverb_filter"]["state"] = serde_json::json!("AAAA"));
+        tamper(&|voice| voice["filters"]["reverb_filter"]["state"] = serde_json::json!(""));
+        tamper(&|voice| {
+            voice["filters"]["reverb_filter"]["room"] = serde_json::json!(0.9_f32.to_bits());
+        });
+        let mut unknown: serde_json::Value = serde_json::from_str(&json).unwrap();
+        unknown["mixer"]["voices"][0]["filters"]["reverb_filter"]["bogus"] =
+            serde_json::json!(true);
+        assert!(SceneAudioCheckpoint::from_json(&unknown.to_string(), 131_072).is_err());
     }
 
     #[test]

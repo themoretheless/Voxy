@@ -7,11 +7,12 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use voxy_gameplay::{
     AngularMotion, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter, AudioEchoFilter,
-    AudioHighPassFilter, AudioListener, AudioLowPassFilter, AudioRange, AudioReverb, AudioSource,
-    BoxCollider, BoxTrigger, CharacterBody, CollisionLayers, FollowCamera, KinematicBody,
-    LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource, NavAreaElement,
-    NavMeshLinkElement, NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute,
-    PhysicsJoint, PhysicsJointKind, RigidPointForce, RigidPointLoads, UiElement,
+    AudioHighPassFilter, AudioListener, AudioLowPassFilter, AudioRange, AudioReverb,
+    AudioReverbFilter, AudioSource, BoxCollider, BoxTrigger, CharacterBody, CollisionLayers,
+    FollowCamera, KinematicBody, LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource,
+    NavAreaElement, NavMeshLinkElement, NavObstacleElement, NavPolygonElement, NpcDestination,
+    NpcNavMeshDestination, NpcRoute, PhysicsJoint, PhysicsJointKind, RigidPointForce,
+    RigidPointLoads, UiElement,
 };
 use voxy_scene::ObjectId;
 
@@ -250,6 +251,10 @@ fn physics_and_liquid_schemas() -> Vec<SchemaEntry> {
     ]
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one built-in catalog function lists motion and navigation schemas"
+)]
 fn gameplay_motion_and_nav_schemas() -> Vec<SchemaEntry> {
     let target = ObjectId("target".into());
     vec![
@@ -291,6 +296,7 @@ fn gameplay_motion_and_nav_schemas() -> Vec<SchemaEntry> {
                 goal: [1.0, 1.0],
                 group: None,
                 area_filter: None,
+                cost_overrides: Default::default(),
             },
         ),
         entry(
@@ -325,6 +331,7 @@ fn gameplay_motion_and_nav_schemas() -> Vec<SchemaEntry> {
             &NpcNavMeshDestination {
                 goal: [1.0, 0.0, 1.0],
                 area_filter: None,
+                cost_overrides: Default::default(),
             },
         ),
         entry(
@@ -336,6 +343,14 @@ fn gameplay_motion_and_nav_schemas() -> Vec<SchemaEntry> {
                 cost: 0.5,
                 min: [-4.0, -1.0, -4.0],
                 max: [4.0, 3.0, 4.0],
+            },
+        ),
+        entry(
+            "game.nav-obstacle.v1",
+            "navigation",
+            "World-space box or cylinder navigation obstacle centred on the node world translation (rotation/scale ignored); carves grid cell centres whose floor_y band overlaps its Y interval and polygon navmesh polygons whose centroid lies inside.",
+            &NavObstacleElement::Box {
+                half_extents: [0.5, 1.0, 0.5],
             },
         ),
         entry(
@@ -433,6 +448,12 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
             &AudioChorusFilter::default(),
         ),
         entry(
+            "game.audio-reverb-filter.v1",
+            "audio",
+            "Per-voice Unity-style reverb filter: dry_level/room/room_hf/reflections_level/reverb_level 0..1, decay_time 0.1..20 s, decay_hf_ratio 0.1..2, reflections_delay/reverb_delay 0..0.5 s, diffusion 0..1, density 0..100, hf_reference 1000..20000 Hz, lf_reference 20..1000 Hz; early taps + bounded stereo comb/all-pass late reverb after echo and before spatialization; default is a dry bypass.",
+            &AudioReverbFilter::default(),
+        ),
+        entry(
             "game.ui-element.v1",
             "ui",
             "UI rectangle relative to its parent or the game viewport. Origin and size are fractions. Optional text and action ID.",
@@ -469,7 +490,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 93);
+        assert_eq!(schemas.len(), 95);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),

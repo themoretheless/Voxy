@@ -84,18 +84,20 @@
 //! post-preflight mixer errors may leave earlier apply steps applied without
 //! advancing the baseline.
 //! Per-source authored filter chains from `AudioSourceSnapshot::filters`
-//! (Unity-style low-pass, high-pass, distortion, echo and chorus) are applied
-//! to the same mixer voice through `Mixer::set_voice_filters`. The fixed order
-//! is distortion → low-pass → high-pass → chorus → echo on the resampled source
-//! sample, **before** the spatial propagation chain (air-absorption/occlusion
-//! low-pass, ITD, head shadow, pinna low-pass/notch) and before gain/bus/reverb
-//! routing, so spatial and non-spatial voices share the same source timbre.
-//! Snapshot preflight rejects any invalid filter chain (or rate-dependent
-//! delay-line bound) before changing state; an identical chain is a no-op that
-//! preserves delay-line history, while parameter changes retune the existing
-//! voice without restarting it. Pausing the source freezes filter state;
-//! seeking and range relocation reset it. Non-looping one-shots drain their
-//! bounded echo/chorus tail before releasing capacity (looping voices carry
+//! (Unity-style low-pass, high-pass, distortion, echo, chorus and per-voice
+//! reverb filter) are applied to the same mixer voice through
+//! `Mixer::set_voice_filters` (a dedicated `set_voice_reverb_filter` setter is
+//! also available). The fixed order is distortion → low-pass → high-pass →
+//! chorus → echo → reverb filter on the resampled source sample, **before** the
+//! spatial propagation chain (air-absorption/occlusion low-pass, ITD, head
+//! shadow, pinna low-pass/notch) and before gain/bus/reverb routing, so spatial
+//! and non-spatial voices share the same source timbre. Snapshot preflight
+//! rejects any invalid filter chain (or rate-dependent delay-line bound) before
+//! changing state; an identical chain is a no-op that preserves delay-line
+//! history, while parameter changes retune the existing voice without
+//! restarting it. Pausing the source freezes filter state; seeking and range
+//! relocation reset it. Non-looping one-shots drain their bounded
+//! echo/chorus/reverb tail before releasing capacity (looping voices carry
 //! history across the loop point); the mixer checkpoint carries the optional
 //! filter params/state and legacy wires restore the exact bypass.
 //! Authored source parity fields are applied on every sync: `pitch` initializes
@@ -822,13 +824,27 @@ impl SceneAudioRuntime {
     }
 
     /// Applied authored source filter chain of one active source: distortion →
-    /// low-pass → high-pass → chorus → echo, with the default empty chain
-    /// reported when no filter component is authored. `None` when the owner or
-    /// its mixer voice is absent.
+    /// low-pass → high-pass → chorus → echo → per-voice reverb filter, with the
+    /// default empty chain reported when no filter component is authored. `None`
+    /// when the owner or its mixer voice is absent.
     #[must_use]
     pub fn source_filters(&self, owner: NodeId) -> Option<voxy_audio::AudioFilterSettings> {
         let voice = self.sources.get(&owner)?.voice?;
         self.mixer.voice_filters(voice)
+    }
+
+    /// Applied per-voice reverb filter of one active source, or `None` when the
+    /// owner/voice is absent or has no `AudioReverbFilter` component. The
+    /// descriptor is re-derived from the scene on every sync; parameter-only
+    /// changes retune the restored voice and a `room`/pre-delay change rebuilds
+    /// only the reverb delay lines.
+    #[must_use]
+    pub fn source_reverb_filter(
+        &self,
+        owner: NodeId,
+    ) -> Option<voxy_audio::AudioReverbFilterSettings> {
+        let voice = self.sources.get(&owner)?.voice?;
+        self.mixer.voice_reverb_filter(voice)
     }
 
     /// Derived signed Woodworth ITD seconds for one active source, or `None`
@@ -6173,6 +6189,199 @@ mod tests {
         runtime.render(&mut resumed);
         assert!(resumed.iter().flatten().all(|value| value.is_finite()));
         assert!(runtime.source_time(flat).unwrap() > paused_time);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers per-voice reverb sync, resync/no-restart, bypass, pause, validation and bounded drain"
+    )]
+    fn authored_reverb_filter_applies_resyncs_validates_and_drains_bounded_tail() {
+        use crate::audio_scene::AudioReverbFilter;
+        let mut scene = SceneGraph::new(3);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let spatial = scene
+            .spawn(
+                None,
+                Transform {
+                    translation: Vec3::new(0.0, 0.0, -2.0),
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        let flat = scene.spawn(None, Transform::default()).unwrap();
+        let mut spatial_source = doppler_source(true);
+        spatial_source.gain = 1.0;
+        let mut flat_source = doppler_source(false);
+        flat_source.gain = 1.0;
+        scene.insert_component(spatial, spatial_source).unwrap();
+        scene.insert_component(flat, flat_source).unwrap();
+        let reverb = AudioReverbFilter {
+            dry_level: 0.9,
+            room: 0.55,
+            room_hf: 0.2,
+            decay_time: 0.4,
+            decay_hf_ratio: 0.8,
+            reflections_level: 0.3,
+            reflections_delay: 0.01,
+            reverb_level: 0.4,
+            reverb_delay: 0.02,
+            diffusion: 0.8,
+            density: 80.0,
+            hf_reference: 4_000.0,
+            lf_reference: 250.0,
+        };
+        scene.insert_component(spatial, reverb).unwrap();
+        scene.insert_component(flat, reverb).unwrap();
+        let clip = spatial_sine_clip(300.0, 4_800);
+        let mut runtime = SceneAudioRuntime::new(48_000, 2, 1).unwrap();
+        runtime
+            .synchronize(&extract_scene_audio(&scene, 2).unwrap(), |_| {
+                Ok(clip.clone())
+            })
+            .unwrap();
+        assert_eq!(
+            runtime.source_reverb_filter(spatial),
+            Some(reverb.settings())
+        );
+        assert_eq!(runtime.source_reverb_filter(flat), Some(reverb.settings()));
+        assert_eq!(
+            runtime.source_filters(spatial).unwrap().reverb_filter,
+            Some(reverb.settings())
+        );
+        let mut before = vec![[0.0; 2]; 240];
+        runtime.render(&mut before);
+        assert!(before.iter().flatten().all(|value| value.is_finite()));
+        let spatial_time = runtime.source_time(spatial).unwrap();
+        let flat_time = runtime.source_time(flat).unwrap();
+        assert!(spatial_time > 0.0 && flat_time > 0.0);
+
+        // Scalar reverb retune applies in place without restarting/advancing.
+        scene
+            .component_mut::<AudioReverbFilter>(spatial)
+            .unwrap()
+            .unwrap()
+            .decay_time = 0.8;
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(
+            runtime.source_reverb_filter(spatial).unwrap().decay_time,
+            0.8
+        );
+        assert_eq!(runtime.source_time(spatial), Some(spatial_time));
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_time(spatial), Some(spatial_time));
+
+        // A room change rebuilds only the reverb delay lines, still no restart.
+        scene
+            .component_mut::<AudioReverbFilter>(spatial)
+            .unwrap()
+            .unwrap()
+            .room = 0.8;
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_reverb_filter(spatial).unwrap().room, 0.8);
+        assert_eq!(runtime.source_time(spatial), Some(spatial_time));
+
+        // `AudioSource::bypass` clears the applied chain (reverb included).
+        scene
+            .component_mut::<AudioSource>(spatial)
+            .unwrap()
+            .unwrap()
+            .bypass = true;
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_reverb_filter(spatial), None);
+        assert!(runtime.source_filters(spatial).unwrap().is_bypass());
+        assert!(runtime.source_reverb_filter(flat).is_some());
+        scene
+            .component_mut::<AudioSource>(spatial)
+            .unwrap()
+            .unwrap()
+            .bypass = false;
+
+        // An invalid reverb filter is rejected by snapshot preflight without
+        // changing the live voice or its applied filter.
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        let applied = runtime.source_reverb_filter(spatial).unwrap();
+        let mut bad = snapshot.clone();
+        bad.sources
+            .iter_mut()
+            .find(|source| source.owner == spatial)
+            .unwrap()
+            .filters
+            .reverb_filter = Some(voxy_audio::AudioReverbFilterSettings {
+            decay_time: 0.0,
+            ..applied
+        });
+        let error = runtime.synchronize(&bad, |_| Ok(clip.clone())).unwrap_err();
+        assert!(error.to_string().contains("audio filters"), "{error}");
+        assert_eq!(runtime.source_reverb_filter(spatial), Some(applied));
+        assert_eq!(runtime.source_time(spatial), Some(spatial_time));
+
+        // Pause freezes the cursor; resume continues the same voice and filter.
+        runtime.set_source_paused(flat, true).unwrap();
+        let paused_time = runtime.source_time(flat).unwrap();
+        runtime.render(&mut vec![[0.0; 2]; 100]);
+        assert_eq!(runtime.source_time(flat), Some(paused_time));
+        runtime.set_source_paused(flat, false).unwrap();
+        runtime.render(&mut vec![[0.0; 2]; 100]);
+        assert!(runtime.source_time(flat).unwrap() > paused_time);
+
+        // A non-looping one-shot drains the bounded reverb tail and releases.
+        let mut tail_scene = SceneGraph::new(1);
+        let owner = tail_scene.spawn(None, Transform::default()).unwrap();
+        let mut tail_source = doppler_source(false);
+        tail_source.looping = false;
+        tail_scene.insert_component(owner, tail_source).unwrap();
+        let tail_filter = AudioReverbFilter {
+            dry_level: 0.0,
+            reflections_level: 0.0,
+            reverb_level: 0.5,
+            decay_time: 0.3,
+            decay_hf_ratio: 1.0,
+            ..AudioReverbFilter::default()
+        };
+        tail_scene.insert_component(owner, tail_filter).unwrap();
+        let short = spatial_sine_clip(300.0, 480);
+        let mut tail_runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        tail_runtime
+            .synchronize(&extract_scene_audio(&tail_scene, 1).unwrap(), |_| {
+                Ok(short.clone())
+            })
+            .unwrap();
+        assert_eq!(
+            tail_runtime.source_reverb_filter(owner),
+            Some(tail_filter.settings())
+        );
+        let mut clip_out = vec![[0.0; 2]; 480];
+        tail_runtime.render(&mut clip_out);
+        let tail = tail_filter.settings().tail_frames(48_000);
+        assert!(tail > 480);
+        let mut drain = vec![[0.0; 2]; tail + 64];
+        tail_runtime.render(&mut drain);
+        assert!(drain.iter().flatten().all(|value| value.is_finite()));
+        assert!(
+            drain[..tail / 2]
+                .iter()
+                .flatten()
+                .any(|value| *value != 0.0)
+        );
+        assert_eq!(tail_runtime.source_reverb_filter(owner), None);
     }
 
     #[test]

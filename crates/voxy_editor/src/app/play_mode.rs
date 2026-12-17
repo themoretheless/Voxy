@@ -1257,6 +1257,7 @@ mod navigation_tests {
                 group: None,
                 goal: [50.0, 50.0],
                 area_filter: None,
+                cost_overrides: Default::default(),
             },
         )?;
         advance(&mut app, 1)?;

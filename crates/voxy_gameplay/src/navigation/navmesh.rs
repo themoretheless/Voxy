@@ -69,6 +69,13 @@ pub struct NpcNavMeshDestination {
     /// inside an excluded polygon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub area_filter: Option<Vec<String>>,
+    /// Optional per-query overrides for active
+    /// [`NavAreaElement`](super::NavAreaElement) cost multipliers keyed by area
+    /// name. Values are finite and within `MIN_NAV_AREA_COST..=MAX_NAV_AREA_COST`;
+    /// every key must name an active area. Absent or empty keeps the authored
+    /// area costs and is omitted from serialization (legacy encoding).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cost_overrides: BTreeMap<String, f32>,
 }
 
 impl NpcNavMeshDestination {
@@ -106,6 +113,8 @@ pub struct SceneNavMesh {
     bounds: Option<NavBounds>,
     polygon_areas: Vec<Option<String>>,
     polygon_costs: Vec<f32>,
+    polygon_blocked: Vec<bool>,
+    obstacles: Vec<super::obstacle::ActiveObstacle>,
 }
 
 impl SceneNavMesh {
@@ -136,6 +145,7 @@ impl SceneNavMesh {
         validate_descriptors(scene)?;
         let active_bounds = bounds::active(scene)?;
         let active_areas = area::active_sorted(scene)?;
+        let active_obstacles = super::obstacle::active_sorted(scene)?;
         if let Some(active) = &active_bounds {
             for (_, destination) in scene.active_components::<NpcNavMeshDestination>() {
                 if !active.contains(destination.goal) {
@@ -148,6 +158,7 @@ impl SceneNavMesh {
         let mut polygons = Vec::new();
         let mut polygon_areas = Vec::new();
         let mut polygon_costs = Vec::new();
+        let mut polygon_blocked = Vec::new();
         for (node, polygon) in scene.active_components::<NavPolygonElement>() {
             let vertices = if let Some(active) = &active_bounds {
                 match bounds::clip_polygon(&polygon.vertices, active)? {
@@ -165,6 +176,7 @@ impl SceneNavMesh {
             let assigned = area::containing(&active_areas, centroid);
             polygon_areas.push(assigned.map(|area| area.name.clone()));
             polygon_costs.push(assigned.map_or(1.0, |area| area.cost));
+            polygon_blocked.push(super::obstacle::blocks_point(&active_obstacles, centroid));
             polygons.push(NavPolygon { vertices });
         }
         let mut seen_pairs = BTreeSet::new();
@@ -222,6 +234,8 @@ impl SceneNavMesh {
             bounds: active_bounds,
             polygon_areas,
             polygon_costs,
+            polygon_blocked,
+            obstacles: active_obstacles,
         })
     }
 
@@ -261,6 +275,10 @@ impl SceneNavMesh {
     ///
     /// `max_expanded` is capped at [`Self::MAX_EXPANDED`]. Returned points are
     /// the requested endpoints plus each crossed portal or link midpoint.
+    /// Polygons whose centroid lies in an active
+    /// [`NavObstacleElement`](super::NavObstacleElement) volume are never
+    /// traversed, and start/goal points inside an active obstacle volume are
+    /// rejected with [`voxy_navigation::NavigationError::BlockedEndpoint`].
     /// # Errors
     /// Rejects nonfinite/outside endpoints, unreachable goals and budget exhaustion.
     pub fn find_path(
@@ -269,22 +287,7 @@ impl SceneNavMesh {
         goal: [f32; 3],
         max_expanded: usize,
     ) -> Result<NavPath, voxy_navigation::NavigationError> {
-        let finite = |point: [f32; 3]| point.iter().all(|value| value.is_finite());
-        if finite(start)
-            && finite(goal)
-            && self
-                .bounds
-                .is_some_and(|bounds| !bounds.contains(start) || !bounds.contains(goal))
-        {
-            return Err(voxy_navigation::NavigationError::BlockedEndpoint);
-        }
-        self.mesh.find_path_with_costs(
-            start,
-            goal,
-            max_expanded.min(Self::MAX_EXPANDED),
-            &self.polygon_costs,
-            None,
-        )
+        self.query_path(start, goal, max_expanded, None, &self.polygon_costs)
     }
 
     /// Finds a path restricted to the destination's area allow-list.
@@ -303,13 +306,74 @@ impl SceneNavMesh {
         max_expanded: usize,
         area_filter: Option<&[String]>,
     ) -> Result<NavPath, voxy_navigation::NavigationError> {
+        self.query_path(start, goal, max_expanded, area_filter, &self.polygon_costs)
+    }
+
+    /// Finds a path restricted to an area allow-list with per-query area cost
+    /// overrides.
+    ///
+    /// `cost_overrides` maps area names to finite positive multipliers that
+    /// replace the authored area cost for this query only. A shared-edge
+    /// portal or off-mesh link is multiplied by the destination polygon's
+    /// effective cost (override when present, authored cost otherwise). Names
+    /// that no polygon is assigned to are ignored here; scene-level authoring
+    /// validation rejects unknown or inactive area names. Any non-default cost
+    /// or exclusion uses the core costed search (Dijkstra ordering), whose zero
+    /// heuristic remains admissible; legacy queries with every cost `1.0` and
+    /// no exclusions are bit-identical to [`Self::find_path`].
+    /// # Errors
+    /// Rejects nonfinite/outside/obstacle-blocked endpoints, invalid override
+    /// multipliers, unreachable goals and budget exhaustion.
+    pub fn find_path_with_overrides(
+        &self,
+        start: [f32; 3],
+        goal: [f32; 3],
+        max_expanded: usize,
+        area_filter: Option<&[String]>,
+        cost_overrides: &BTreeMap<String, f32>,
+    ) -> Result<NavPath, voxy_navigation::NavigationError> {
+        let costs = self.query_costs(cost_overrides)?;
+        self.query_path(start, goal, max_expanded, area_filter, &costs)
+    }
+
+    fn query_costs(
+        &self,
+        cost_overrides: &BTreeMap<String, f32>,
+    ) -> Result<Vec<f32>, voxy_navigation::NavigationError> {
+        if cost_overrides.is_empty() {
+            return Ok(self.polygon_costs.clone());
+        }
+        let mut costs = self.polygon_costs.clone();
+        for (index, area) in self.polygon_areas.iter().enumerate() {
+            if let Some(name) = area.as_deref()
+                && let Some(cost) = cost_overrides.get(name)
+            {
+                if !cost.is_finite() || *cost <= 0.0 {
+                    return Err(voxy_navigation::NavigationError::InvalidCell);
+                }
+                costs[index] = *cost;
+            }
+        }
+        Ok(costs)
+    }
+
+    fn query_path(
+        &self,
+        start: [f32; 3],
+        goal: [f32; 3],
+        max_expanded: usize,
+        area_filter: Option<&[String]>,
+        costs: &[f32],
+    ) -> Result<NavPath, voxy_navigation::NavigationError> {
         let allowed = self.allowed_mask(area_filter);
         let finite = |point: [f32; 3]| point.iter().all(|value| value.is_finite());
         if finite(start)
             && finite(goal)
-            && self
+            && (self
                 .bounds
                 .is_some_and(|bounds| !bounds.contains(start) || !bounds.contains(goal))
+                || super::obstacle::blocks_point(&self.obstacles, start)
+                || super::obstacle::blocks_point(&self.obstacles, goal))
         {
             return Err(voxy_navigation::NavigationError::BlockedEndpoint);
         }
@@ -317,22 +381,26 @@ impl SceneNavMesh {
             start,
             goal,
             max_expanded.min(Self::MAX_EXPANDED),
-            &self.polygon_costs,
+            costs,
             Some(&allowed),
         )
     }
 
     fn allowed_mask(&self, area_filter: Option<&[String]>) -> Vec<bool> {
-        match area_filter {
-            Some(names) if !names.is_empty() => {
-                let names: BTreeSet<&str> = names.iter().map(String::as_str).collect();
-                self.polygon_areas
-                    .iter()
-                    .map(|area| area.as_deref().is_some_and(|name| names.contains(name)))
-                    .collect()
-            }
-            _ => vec![true; self.polygon_areas.len()],
-        }
+        let names: Option<BTreeSet<&str>> = match area_filter {
+            Some(names) if !names.is_empty() => Some(names.iter().map(String::as_str).collect()),
+            _ => None,
+        };
+        self.polygon_areas
+            .iter()
+            .enumerate()
+            .map(|(index, area)| {
+                !self.polygon_blocked[index]
+                    && names.as_ref().is_none_or(|names| {
+                        area.as_deref().is_some_and(|name| names.contains(name))
+                    })
+            })
+            .collect()
     }
 
     /// Finds world-space waypoints including both endpoints.
@@ -365,6 +433,27 @@ impl SceneNavMesh {
     ) -> Result<Vec<[f64; 3]>, voxy_navigation::NavigationError> {
         Ok(self
             .find_path_filtered(start, goal, max_expanded, area_filter)?
+            .points
+            .into_iter()
+            .map(|point| point.map(f64::from))
+            .collect())
+    }
+
+    /// Finds world-space waypoints including both endpoints, restricted to an
+    /// optional area allow-list and per-query area cost overrides (see
+    /// [`Self::find_path_with_overrides`]).
+    /// # Errors
+    /// Same as [`Self::find_path_with_overrides`].
+    pub fn waypoints_with_overrides(
+        &self,
+        start: [f32; 3],
+        goal: [f32; 3],
+        max_expanded: usize,
+        area_filter: Option<&[String]>,
+        cost_overrides: &BTreeMap<String, f32>,
+    ) -> Result<Vec<[f64; 3]>, voxy_navigation::NavigationError> {
+        Ok(self
+            .find_path_with_overrides(start, goal, max_expanded, area_filter, cost_overrides)?
             .points
             .into_iter()
             .map(|point| point.map(f64::from))
@@ -438,5 +527,7 @@ fn polygon_centroid(vertices: &[[f32; 3]]) -> [f32; 3] {
     [0_usize, 1, 2].map(|axis| (sum[axis] / count) as f32)
 }
 
+#[cfg(test)]
+mod obstacle_tests;
 #[cfg(test)]
 mod tests;

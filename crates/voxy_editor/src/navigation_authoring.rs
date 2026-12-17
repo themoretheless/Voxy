@@ -20,6 +20,7 @@ pub(crate) fn field_label(path: &str) -> &str {
         "/min_clearance" => "Headroom (m)",
         "/group" => "Group",
         path if path.starts_with("/area_filter/") => "Area filter",
+        path if path.starts_with("/cost_overrides/") => "Area cost override",
         _ => path,
     }
 }
@@ -35,6 +36,7 @@ pub(crate) fn schema_field_label<'a>(schema: &str, path: &'a str) -> Option<&'a 
         "game.nav-group.v1" => nav_group_field_label(path),
         "game.nav-bounds.v1" => nav_bounds_field_label(path),
         "game.nav-area.v1" => nav_area_field_label(path),
+        "game.nav-obstacle.v1" => nav_obstacle_field_label(path),
         _ => None,
     }
 }
@@ -74,10 +76,28 @@ fn nav_destination_field_label(path: &str) -> Option<&'static str> {
     {
         return Some("Area filter");
     }
+    if path
+        .strip_prefix("/cost_overrides/")
+        .is_some_and(|name| !name.is_empty())
+    {
+        return Some("Area cost override");
+    }
     Some(match path {
         "/goal/0" => "Goal X",
         "/goal/1" => "Goal Y",
         "/goal/2" => "Goal Z",
+        _ => return None,
+    })
+}
+
+fn nav_obstacle_field_label(path: &str) -> Option<&'static str> {
+    Some(match path {
+        "/shape" => "Obstacle shape",
+        "/half_extents/0" => "Obstacle half extent X",
+        "/half_extents/1" => "Obstacle half extent Y",
+        "/half_extents/2" => "Obstacle half extent Z",
+        "/radius" => "Obstacle radius",
+        "/half_height" => "Obstacle half height",
         _ => return None,
     })
 }
@@ -161,6 +181,7 @@ impl App {
                 goal: [position.x, position.z],
                 group: None,
                 area_filter: None,
+                cost_overrides: Default::default(),
             };
             object
                 .components

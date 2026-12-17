@@ -7,10 +7,14 @@ use voxy_scene::{NodeId, SceneGraph, Transform};
 
 mod helpers;
 mod lifecycle;
+mod module_step;
+mod modules;
 mod shapes;
 mod trails;
 use helpers::*;
 pub use lifecycle::ParticleBurst3D;
+use module_step::ParticleBase3D;
+pub use modules::{ParticleModule3D, ParticleModuleSpace3D};
 pub use shapes::ParticleShape3D;
 use trails::TrailState;
 pub use trails::{ParticleTrail3D, ParticleTrailStrip3D, ParticleTrailVertex3D};
@@ -75,165 +79,11 @@ fn default_strength_inside() -> f32 {
 fn default_falloff_end() -> f32 {
     1.0
 }
-fn default_one() -> f32 {
-    1.0
-}
-fn default_noise_frequency() -> f32 {
-    1.0
-}
-fn default_noise_octaves() -> u8 {
-    1
-}
 fn default_sub_emitter_count() -> u32 {
     1
 }
 fn default_sub_emitter_max_depth() -> u32 {
     1
-}
-
-/// One post-spawn behaviour owned by an emitter (Stride-style particle updater).
-///
-/// Shapes are expressed in the emitter's local space around `offset`; the
-/// emitter transform position, rotation and scale therefore move the module.
-/// `fixed` is a world-space vector that ignores emitter orientation and scale.
-/// `Noise` is also sampled in emitter-local space and its acceleration is
-/// rotated back into world space, so a moving or rotating emitter carries the
-/// turbulence field with it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
-pub enum ParticleModule3D {
-    ForceField {
-        shape: ParticleFieldShape3D,
-        #[serde(default)]
-        offset: [f32; 3],
-        #[serde(default = "default_strength_inside")]
-        strength_inside: f32,
-        #[serde(default)]
-        strength_outside: f32,
-        #[serde(default)]
-        falloff_start: f32,
-        #[serde(default = "default_falloff_end")]
-        falloff_end: f32,
-        #[serde(default)]
-        directed: f32,
-        #[serde(default)]
-        vortex: f32,
-        #[serde(default)]
-        repulsive: f32,
-        #[serde(default)]
-        fixed: [f32; 3],
-        #[serde(default = "default_one")]
-        energy_conservation: f32,
-    },
-    Collider {
-        shape: ParticleFieldShape3D,
-        #[serde(default)]
-        offset: [f32; 3],
-        #[serde(default)]
-        hollow: bool,
-        #[serde(default)]
-        kill: bool,
-        #[serde(default = "default_one")]
-        restitution: f32,
-        #[serde(default)]
-        friction: f32,
-    },
-    /// Deterministic, time-independent 3D value noise sampled in the emitter's
-    /// local space. The resulting vector has length at most one and is applied
-    /// as an acceleration of at most `strength` world units per second squared.
-    Noise {
-        /// Maximum acceleration magnitude; `0.0` bypasses the module entirely.
-        #[serde(default = "default_one")]
-        strength: f32,
-        /// Spatial frequency multiplier in emitter-local space per world unit.
-        #[serde(default = "default_noise_frequency")]
-        frequency: f32,
-        /// Constant local-space translation of the noise lookup position.
-        #[serde(default)]
-        scroll: [f32; 3],
-        /// Integer hash seed selecting the noise pattern.
-        #[serde(default)]
-        seed: u32,
-        /// Fractal octave count in `1..=MAX_NOISE_OCTAVES`.
-        #[serde(default = "default_noise_octaves")]
-        octaves: u8,
-    },
-}
-
-fn finite_bounded(values: impl IntoIterator<Item = f32>, limit: f32) -> bool {
-    values
-        .into_iter()
-        .all(|value| value.is_finite() && value.abs() <= limit)
-}
-
-impl ParticleModule3D {
-    /// Maximum modules accepted on one emitter.
-    pub const MAX_PER_EMITTER: usize = 16;
-    /// Largest accepted noise octave count.
-    pub const MAX_NOISE_OCTAVES: u8 = 8;
-    /// Largest accepted noise frequency multiplier.
-    pub const MAX_NOISE_FREQUENCY: f32 = 1_000.0;
-
-    #[must_use]
-    pub fn valid(&self) -> bool {
-        match self {
-            Self::ForceField {
-                shape,
-                offset,
-                strength_inside,
-                strength_outside,
-                falloff_start,
-                falloff_end,
-                directed,
-                vortex,
-                repulsive,
-                fixed,
-                energy_conservation,
-            } => {
-                shape.valid()
-                    && finite_bounded(offset.iter().copied(), 1000.0)
-                    && finite_bounded([*strength_inside, *strength_outside], 10_000.0)
-                    && falloff_start.is_finite()
-                    && falloff_end.is_finite()
-                    && *falloff_start >= 0.0
-                    && *falloff_end > *falloff_start
-                    && *falloff_end <= 10.0
-                    && finite_bounded([*directed, *vortex, *repulsive], 10_000.0)
-                    && finite_bounded(fixed.iter().copied(), 10_000.0)
-                    && energy_conservation.is_finite()
-                    && (0.0..=1.0).contains(energy_conservation)
-            }
-            Self::Collider {
-                shape,
-                offset,
-                hollow: _,
-                kill: _,
-                restitution,
-                friction,
-            } => {
-                shape.valid()
-                    && finite_bounded(offset.iter().copied(), 1000.0)
-                    && restitution.is_finite()
-                    && (0.0..=1.0).contains(restitution)
-                    && friction.is_finite()
-                    && (0.0..=1.0).contains(friction)
-            }
-            Self::Noise {
-                strength,
-                frequency,
-                scroll,
-                seed: _,
-                octaves,
-            } => {
-                strength.is_finite()
-                    && strength.abs() <= 10_000.0
-                    && frequency.is_finite()
-                    && (0.0..=Self::MAX_NOISE_FREQUENCY).contains(frequency)
-                    && finite_bounded(scroll.iter().copied(), 10_000.0)
-                    && (1..=Self::MAX_NOISE_OCTAVES).contains(octaves)
-            }
-        }
-    }
 }
 
 fn valid_emitter_name(name: &str) -> bool {
@@ -347,7 +197,11 @@ pub struct ParticleEmitter3D {
     pub color_jitter: f32,
     #[serde(default)]
     pub size_jitter: f32,
-    /// Ordered post-spawn modules (force fields and colliders) for this emitter.
+    /// Post-spawn modules for this emitter: force fields, noise, colliders and
+    /// the Unity-style lifetime modules (velocity/force/limit/inherit velocity
+    /// and speed-driven colour/size/rotation). At most
+    /// [`ParticleModule3D::MAX_PER_EMITTER`] entries; evaluation order is
+    /// documented on [`ParticleModule3D`].
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub modules: Vec<ParticleModule3D>,
     /// Optional unique label among active emitters; sub-emitters target it.
@@ -525,6 +379,9 @@ struct EmitterState {
     clock: f64,
     /// World-space origin at the previous step, for `rate_over_distance`.
     last_origin: Vec3,
+    /// World-space emitter velocity measured from the origin delta of the
+    /// previous step, used by `InheritVelocity`. Zero before the first step.
+    velocity: Vec3,
     /// Fractional particle carry for `rate_over_distance`.
     distance_accumulator: f32,
 }
@@ -540,6 +397,7 @@ impl EmitterState {
             accumulator: 0.0,
             clock: 0.0,
             last_origin: world.w_axis.truncate(),
+            velocity: Vec3::ZERO,
             distance_accumulator: 0.0,
         }
     }
@@ -549,6 +407,7 @@ impl EmitterState {
         self.accumulator = 0.0;
         self.clock = 0.0;
         self.last_origin = self.world.w_axis.truncate();
+        self.velocity = Vec3::ZERO;
         self.distance_accumulator = 0.0;
     }
 }
@@ -563,7 +422,13 @@ pub struct ParticleSystem {
     particle_depths: Vec<u32>,
     /// Trail history of each live particle, parallel to `particles`.
     particle_trails: Vec<Option<Box<TrailState>>>,
+    /// Spawn-time values used by the speed-driven modules, parallel to
+    /// `particles`. Not part of the public [`Particle3D`] layout.
+    particle_bases: Vec<ParticleBase3D>,
     next_emitter_id: u32,
+    /// Separate from the legacy RNG stream: deterministic per-particle keys
+    /// for `randomized` `ForceOverLifetime`.
+    next_particle_random: u32,
     capacity: usize,
     seed: u32,
     paused: bool,
@@ -627,7 +492,9 @@ impl ParticleSystem {
             particle_emitters: Vec::new(),
             particle_depths: Vec::new(),
             particle_trails: Vec::new(),
+            particle_bases: Vec::new(),
             next_emitter_id,
+            next_particle_random: 0x243f_6a88,
             capacity,
             seed: 0x9e37_79b9,
             paused: false,
@@ -828,7 +695,9 @@ impl ParticleSystem {
                 continue;
             }
             let origin = state.world.w_axis.truncate();
-            let distance = (origin - state.last_origin).length();
+            let delta = origin - state.last_origin;
+            let distance = delta.length();
+            state.velocity = module_step::emitter_velocity(delta, dt);
             state.last_origin = origin;
             let old_clock = state.clock;
             let new_clock = old_clock + f64::from(dt);
@@ -895,148 +764,29 @@ impl ParticleSystem {
             particle_emitters,
             particle_depths,
             particle_trails,
+            particle_bases,
             ..
         } = self;
         for (index, particle) in particles.iter_mut().enumerate() {
-            particle.age += dt;
-            let emitter_id = particle_emitters[index];
-            let emitter_index = lookup.get(&emitter_id).copied();
-            let gravity = emitter_index.map_or([0.0; 3], |emitter_index| {
-                [0.0, emitters[emitter_index].emitter.gravity, 0.0]
-            });
-            let damping = (-particle.damping * dt).exp();
-            for axis in 0..3 {
-                particle.velocity[axis] = particle.velocity[axis] * damping + gravity[axis] * dt;
-            }
-            let mut position = Vec3::from_array(particle.position);
-            let mut velocity = Vec3::from_array(particle.velocity);
-            let mut displacement = Vec3::ZERO;
-            if let Some(emitter_index) = emitter_index
-                && !emitters[emitter_index].emitter.modules.is_empty()
-            {
-                let world = worlds[emitter_index];
-                let inverse = inverses[emitter_index];
-                if inverse.is_finite() {
-                    for module in &emitters[emitter_index].emitter.modules {
-                        match module {
-                            ParticleModule3D::ForceField {
-                                shape,
-                                offset,
-                                strength_inside,
-                                strength_outside,
-                                falloff_start,
-                                falloff_end,
-                                directed,
-                                vortex,
-                                repulsive,
-                                fixed,
-                                energy_conservation,
-                            } => {
-                                let local =
-                                    inverse.transform_point3(position) - Vec3::from_array(*offset);
-                                let (distance, radial, axis, tangent) = field_basis(shape, local);
-                                let span = (falloff_end - falloff_start).max(f32::EPSILON);
-                                let blend = ((distance - falloff_start) / span).clamp(0.0, 1.0);
-                                let strength =
-                                    strength_inside + (strength_outside - strength_inside) * blend;
-                                let local_force =
-                                    axis * *directed + tangent * *vortex + radial * *repulsive;
-                                let magnitude = local_force.length();
-                                let world_force = if magnitude > 0.0 {
-                                    let direction = world.transform_vector3(local_force);
-                                    if direction.length_squared() > 1.0e-12 {
-                                        direction.normalize() * (strength * magnitude)
-                                    } else {
-                                        Vec3::ZERO
-                                    }
-                                } else {
-                                    Vec3::ZERO
-                                };
-                                let total = world_force + Vec3::from_array(*fixed) * strength;
-                                velocity += total * (*energy_conservation * dt);
-                                displacement += total * ((1.0 - energy_conservation) * dt);
-                            }
-                            ParticleModule3D::Noise {
-                                strength,
-                                frequency,
-                                scroll,
-                                seed,
-                                octaves,
-                            } => {
-                                if *strength == 0.0 {
-                                    continue;
-                                }
-                                let local = inverse.transform_point3(position);
-                                let field = particle_noise_sample(
-                                    local, *frequency, *scroll, *seed, *octaves,
-                                );
-                                let magnitude = field.length().min(1.0);
-                                if magnitude > 0.0 {
-                                    let world_force = world.transform_vector3(field);
-                                    velocity += world_force.normalize_or_zero()
-                                        * (magnitude * *strength * dt);
-                                }
-                            }
-                            ParticleModule3D::Collider { .. } => {}
-                        }
-                    }
-                }
-            }
-            let mut previous = position;
-            position += velocity * dt + displacement;
-            if let Some(emitter_index) = emitter_index
-                && !emitters[emitter_index].emitter.modules.is_empty()
-            {
-                let world = worlds[emitter_index];
-                let inverse = inverses[emitter_index];
-                if inverse.is_finite() {
-                    let mut alive = true;
-                    for module in &emitters[emitter_index].emitter.modules {
-                        let ParticleModule3D::Collider {
-                            shape,
-                            offset,
-                            hollow,
-                            kill,
-                            restitution,
-                            friction,
-                        } = module
-                        else {
-                            continue;
-                        };
-                        let (contact, killed) = resolve_collider(
-                            shape,
-                            *offset,
-                            *hollow,
-                            *kill,
-                            *restitution,
-                            *friction,
-                            world,
-                            inverse,
-                            previous,
-                            &mut position,
-                            &mut velocity,
-                        );
-                        if contact {
-                            previous = position;
-                        }
-                        if killed {
-                            alive = false;
-                            break;
-                        }
-                    }
-                    if !alive {
-                        particle.age = particle.lifetime;
-                    }
-                }
-            }
-            particle.position = position.to_array();
-            particle.velocity = velocity.to_array();
-            let next_rotation = particle.rotation + particle.angular_velocity * dt;
-            particle.rotation = if next_rotation.is_finite() {
-                wrap_billboard_rotation(next_rotation)
-            } else {
-                0.0
+            let emitter_index = lookup.get(&particle_emitters[index]).copied();
+            let (modules, world, inverse, gravity) = match emitter_index {
+                Some(emitter_index) => (
+                    emitters[emitter_index].emitter.modules.as_slice(),
+                    worlds[emitter_index],
+                    inverses[emitter_index],
+                    emitters[emitter_index].emitter.gravity,
+                ),
+                None => (&[][..], Mat4::IDENTITY, Mat4::IDENTITY, 0.0),
             };
+            module_step::integrate_particle(
+                particle,
+                modules,
+                world,
+                inverse,
+                gravity,
+                particle_bases[index],
+                dt,
+            );
             if let Some(trail) = particle_trails[index].as_mut() {
                 trail.sample(particle.position, particle.age);
             }
@@ -1050,6 +800,7 @@ impl ParticleSystem {
                     particle_emitters[write] = particle_emitters[read];
                     particle_depths[write] = particle_depths[read];
                     particle_trails.swap(write, read);
+                    particle_bases[write] = particle_bases[read];
                 }
                 write += 1;
             } else if has_sub_emitters {
@@ -1064,6 +815,7 @@ impl ParticleSystem {
         particle_emitters.truncate(write);
         particle_depths.truncate(write);
         particle_trails.truncate(write);
+        particle_bases.truncate(write);
         for (particle, emitter_id, depth) in dying {
             self.trigger_sub_emitters(&particle, emitter_id, depth, SubEmitterEvent::Death);
         }
@@ -1144,12 +896,32 @@ impl ParticleSystem {
         depth: u32,
         inherited_velocity: Vec3,
     ) {
+        // Emitter velocity is the origin delta measured by the previous step;
+        // initial/burst spawns before any step inherit zero. Multiple
+        // `InheritVelocity` modules sum their multipliers.
+        let emitter_velocity = self
+            .emitters
+            .iter()
+            .find(|state| state.id == emitter_id)
+            .map_or(Vec3::ZERO, |state| state.velocity);
+        let inherit_multiplier: f32 = emitter
+            .modules
+            .iter()
+            .filter_map(|module| match module {
+                ParticleModule3D::InheritVelocity { multiplier } => Some(*multiplier),
+                _ => None,
+            })
+            .sum();
+        let inherited_emitter_velocity = emitter_velocity * inherit_multiplier;
         while count > 0 && self.particles.len() < self.capacity {
             let direction = self.random_emitter_direction(emitter);
             let jitter = self.random_shape_point(emitter.shape);
             let mut velocity = direction * emitter.speed + jitter;
             if inherited_velocity != Vec3::ZERO {
                 velocity += inherited_velocity;
+            }
+            if inherited_emitter_velocity != Vec3::ZERO {
+                velocity += inherited_emitter_velocity;
             }
             let mut color = emitter.color;
             if emitter.color_jitter > 0.0 {
@@ -1170,21 +942,35 @@ impl ParticleSystem {
             let angular_velocity =
                 self.random_range(emitter.angular_velocity_min, emitter.angular_velocity_max);
             let position = (origin + jitter).to_array();
+            let end_color = emitter.color_end.unwrap_or(color);
+            let end_size = emitter.size_end.unwrap_or(size);
+            // A separate counter (not the particle RNG) keeps the legacy RNG
+            // stream identical when new modules are present.
+            let random_key = self.next_particle_random;
+            self.next_particle_random = self.next_particle_random.wrapping_add(0x9e37_79b9);
             self.particles.push(Particle3D {
                 position,
                 velocity: velocity.to_array(),
                 age: 0.0,
                 lifetime: emitter.lifetime,
                 color,
-                end_color: emitter.color_end.unwrap_or(color),
+                end_color,
                 size,
-                end_size: emitter.size_end.unwrap_or(size),
+                end_size,
                 damping: emitter.damping,
                 rotation,
                 angular_velocity,
             });
             self.particle_emitters.push(emitter_id);
             self.particle_depths.push(depth);
+            self.particle_bases.push(ParticleBase3D {
+                color,
+                end_color,
+                size,
+                end_size,
+                angular_velocity,
+                random: random_key,
+            });
             self.particle_trails.push(
                 emitter
                     .trail
@@ -1254,6 +1040,7 @@ impl ParticleSystem {
         self.particle_emitters.clear();
         self.particle_depths.clear();
         self.particle_trails.clear();
+        self.particle_bases.clear();
         for state in &mut self.emitters {
             state.reset_emission();
         }

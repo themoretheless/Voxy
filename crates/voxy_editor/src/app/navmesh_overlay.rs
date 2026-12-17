@@ -659,11 +659,12 @@ fn selected_route(
             return Some(unavailable_route());
         }
         return Some(
-            match mesh.find_path_filtered(
+            match mesh.find_path_with_overrides(
                 start,
                 destination.goal,
                 SceneNavMesh::MAX_EXPANDED,
                 destination.area_filter.as_deref(),
+                &destination.cost_overrides,
             ) {
                 Ok(path) => NavMeshRoutePreview {
                     status: NavMeshRouteStatus::Planned,
@@ -1517,6 +1518,7 @@ mod tests {
                 NpcNavMeshDestination {
                     goal: [3.5, 0.1, 0.5],
                     area_filter: None,
+                    cost_overrides: Default::default(),
                 },
             )
             .unwrap();
@@ -1587,6 +1589,7 @@ mod tests {
                     goal: [1.0, 0.5],
                     group: None,
                     area_filter: None,
+                    cost_overrides: Default::default(),
                 },
             )
             .unwrap();
@@ -1655,6 +1658,7 @@ mod tests {
                 NpcNavMeshDestination {
                     goal: [f32::NAN, 0.0, 0.0],
                     area_filter: None,
+                    cost_overrides: Default::default(),
                 },
             )
             .unwrap();
@@ -1761,6 +1765,7 @@ mod tests {
                 NpcNavMeshDestination {
                     goal: [3.5, 0.1, 0.5],
                     area_filter: None,
+                    cost_overrides: Default::default(),
                 },
             )
             .unwrap();
@@ -1813,6 +1818,7 @@ mod tests {
             goal,
             group: None,
             area_filter: None,
+            cost_overrides: Default::default(),
         }
     }
 
@@ -2601,6 +2607,7 @@ mod tests {
                 NpcNavMeshDestination {
                     goal: [0.5, 0.1, 0.5],
                     area_filter: None,
+                    cost_overrides: Default::default(),
                 },
             )
             .unwrap();
@@ -2712,6 +2719,7 @@ mod tests {
                 NpcNavMeshDestination {
                     goal: [3.5, 0.1, 0.5],
                     area_filter: None,
+                    cost_overrides: Default::default(),
                 },
             )
             .unwrap();

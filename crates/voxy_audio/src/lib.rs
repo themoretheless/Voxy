@@ -2,14 +2,15 @@
 //! ITD delay lines, azimuth-driven far-ear head-shadow filtering, a bounded
 //! front/back + elevation pinna low-pass, reverb send and post-mix stereo
 //! reverb. Voices may also opt into a bounded authored filter chain (distortion
-//! → low-pass → high-pass → chorus → echo) processed before the spatial
-//! propagation chain. Device I/O and decoding belong to separate adapters.
+//! → low-pass → high-pass → chorus → echo → per-voice reverb filter) processed
+//! before the spatial propagation chain. Device I/O and decoding belong to
+//! separate adapters.
 mod checkpoint;
 mod pcm_archive;
 pub use checkpoint::{
     ChorusFilterCheckpoint, DistortionFilterCheckpoint, EchoFilterCheckpoint,
     FilterBiquadCheckpoint, GainCheckpoint, LowPassCheckpoint, MixerCheckpoint, ReverbCheckpoint,
-    VoiceCheckpoint, VoiceFilterCheckpoint,
+    ReverbFilterCheckpoint, VoiceCheckpoint, VoiceFilterCheckpoint,
 };
 mod filters;
 use filters::FilterChain;
@@ -25,9 +26,18 @@ pub use filters::{
 };
 mod reverb;
 use reverb::Reverb;
+mod reverb_filter;
 pub use reverb::{
     REVERB_MAX_DAMPING, REVERB_MAX_PRE_DELAY_SECONDS, REVERB_MAX_RT60_SECONDS,
     REVERB_MAX_SAMPLE_RATE, REVERB_MIN_RT60_SECONDS, ReverbSettings,
+};
+pub use reverb_filter::{
+    AUDIO_REVERB_FILTER_MAX_DECAY_HF_RATIO, AUDIO_REVERB_FILTER_MAX_DECAY_TIME,
+    AUDIO_REVERB_FILTER_MAX_DELAY_FRAMES, AUDIO_REVERB_FILTER_MAX_HF_REFERENCE_HZ,
+    AUDIO_REVERB_FILTER_MAX_LF_REFERENCE_HZ, AUDIO_REVERB_FILTER_MAX_PRE_DELAY_SECONDS,
+    AUDIO_REVERB_FILTER_MAX_SAMPLE_RATE, AUDIO_REVERB_FILTER_MIN_DECAY_HF_RATIO,
+    AUDIO_REVERB_FILTER_MIN_DECAY_TIME, AUDIO_REVERB_FILTER_MIN_HF_REFERENCE_HZ,
+    AUDIO_REVERB_FILTER_MIN_LF_REFERENCE_HZ, AudioReverbFilterSettings,
 };
 mod resample;
 pub use resample::lanczos_windowed_sinc_weight;
@@ -294,12 +304,12 @@ struct Voice {
     tail_remaining: usize,
     lowpass: Option<LowPass>,
     /// Optional authored filter chain (distortion → low-pass → high-pass →
-    /// chorus → echo), present only while at least one authored filter is
-    /// configured. `None` is the exact legacy sample path.
+    /// chorus → echo → per-voice reverb filter), present only while at least
+    /// one authored filter is configured. `None` is the exact legacy path.
     filters: Option<FilterChain>,
     /// Remaining zero-input drain frames during which the authored filter
-    /// chain (and the spatial low-pass) still emits its echo/chorus tail.
-    /// Counted inside `tail_remaining` and bounded by
+    /// chain (and the spatial low-pass) still emits its echo/chorus/reverb
+    /// tail. Counted inside `tail_remaining` and bounded by
     /// [`AUDIO_FILTER_MAX_TAIL_FRAMES`].
     filter_tail_remaining: usize,
 }
@@ -347,14 +357,15 @@ fn sync_head_shadow(voice: &mut Voice, rate: u32) {
 /// Advances one voice by one output frame and returns its spatialized stereo
 /// sample plus whether the voice releases capacity after this frame. Active
 /// voices read/resample the clip, run the optional authored filter chain
-/// (distortion → low-pass → high-pass → chorus → echo), then the optional
-/// spatial low-pass, then per-ear fractional ITD, then the optional far-ear
-/// head-shadow one-pole, then the optional pinna low-pass/notch on both ears;
-/// the head-shadow near ear stays untouched. Non-looping voices with active ITD
-/// or an echo/chorus wet tail stay alive to drain with zero input: the authored
-/// filter chain and spatial low-pass run while `filter_tail_remaining > 0`, then
-/// ITD/head-shadow/pinna (and any ITD flush frames) continue. Without authored
-/// filters or echo/chorus tail the drain length is ITD-only (`ceil(d)`), the
+/// (distortion → low-pass → high-pass → chorus → echo → reverb filter), then
+/// the optional spatial low-pass, then per-ear fractional ITD, then the
+/// optional far-ear head-shadow one-pole, then the optional pinna low-pass/notch
+/// on both ears; the head-shadow near ear stays untouched. Non-looping voices
+/// with active ITD or an echo/chorus/reverb wet tail stay alive to drain with
+/// zero input: the authored filter chain and spatial low-pass run while
+/// `filter_tail_remaining > 0`, then ITD/head-shadow/pinna (and any ITD flush
+/// frames) continue. Without authored filters or a wet tail the drain length is
+/// ITD-only (`ceil(d)`), the
 /// legacy path. Draining always implies `looping == false`; `set_looping(true)`
 /// cancels the tail and restarts at cursor 0. When the drain ends the voice
 /// releases and any residual IIR state is discarded rather than drained further.
@@ -1267,7 +1278,7 @@ impl Mixer {
     }
 
     /// Replaces one voice's authored Unity-style filter chain: distortion →
-    /// low-pass → high-pass → chorus → echo.
+    /// low-pass → high-pass → chorus → echo → per-voice reverb filter.
     ///
     /// The chain is evaluated on the resampled source sample **before** the
     /// existing spatial propagation chain (air-absorption/occlusion low-pass,
@@ -1275,19 +1286,21 @@ impl Mixer {
     /// gain/bus/channel and dry/wet routing. [`AudioFilterSettings::default`]
     /// removes all authored filters and restores the bit-identical legacy
     /// bypass. Calling with the current settings is a no-op. Parameter changes
-    /// preserve state for retuned biquads, echo feedback and chorus modulation;
-    /// a changed echo delay or chorus delay/depth layout rebuilds only that
-    /// filter's delay line (cleared). Invalid settings, including delay lines
-    /// over the bounded per-voice allocation, leave the voice unchanged.
+    /// preserve state for retuned biquads, echo feedback, chorus modulation and
+    /// scalar reverb parameters; a changed echo delay, chorus delay/depth
+    /// layout, reverb `room` or reverb pre-delay rebuilds only that filter's
+    /// delay line (cleared). Invalid settings, including delay lines over the
+    /// bounded per-voice allocation, leave the voice unchanged.
     ///
-    /// A non-looping voice at its clip/range end drains the authored echo/chorus
-    /// wet tail with zero input for a finite bound before releasing (see
-    /// [`AudioFilterSettings::tail_frames`]); looped voices keep their history
-    /// across the loop point. Pausing freezes filter state. Seeking and range
-    /// relocations reset it. A change while a voice is already draining re-arms
-    /// the filter part of the drain from the new settings and releases the
-    /// voice if no tail remains. Checkpoints persist settings and filter state;
-    /// legacy checkpoints without them restore the bypass path.
+    /// A non-looping voice at its clip/range end drains the authored
+    /// echo/chorus/reverb wet tail with zero input for a finite bound before
+    /// releasing (see [`AudioFilterSettings::tail_frames`]); looped voices keep
+    /// their history across the loop point. Pausing freezes filter state.
+    /// Seeking and range relocations reset it. A change while a voice is
+    /// already draining re-arms the filter part of the drain from the new
+    /// settings and releases the voice if no tail remains. Checkpoints persist
+    /// settings and filter state; legacy checkpoints without them restore the
+    /// bypass path.
     /// # Errors
     /// Rejects nonfinite/out-of-range settings, rate-dependent delay-line
     /// bounds, or foreign, stopped or finished voices.
@@ -1390,7 +1403,7 @@ impl Mixer {
     /// Overwrites caller-owned stereo output. Muted voices still advance;
     /// paused voices preserve their cursor. Finished voices release capacity
     /// after a bounded drain: `ceil(d)` trailing-ear ITD flush frames when ITD
-    /// is active plus the authored echo/chorus filter tail (see
+    /// is active plus the authored echo/chorus/reverb filter tail (see
     /// [`AudioFilterSettings::tail_frames`]). At release any residual far-ear
     /// head-shadow/pinna IIR state is truncated. The first output frame applies
     /// the first step of each active gain ramp.

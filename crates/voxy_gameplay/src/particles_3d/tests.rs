@@ -1468,4 +1468,5 @@ fn sub_emitter_missing_target_duplicate_names_and_limits_are_rejected() {
     });
 }
 
+mod modules;
 mod trail;

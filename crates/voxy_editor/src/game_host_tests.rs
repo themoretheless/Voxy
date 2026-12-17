@@ -2199,6 +2199,7 @@ fn configure_npc_navigation_scene(
                 group: None,
                 goal: [0.5, 0.],
                 area_filter: None,
+                cost_overrides: Default::default(),
             },
         )?;
     } else {
@@ -2397,6 +2398,7 @@ fn configure_polygon_navmesh_scene(
         voxy_gameplay::NpcNavMeshDestination {
             goal: [1.25, 0.1, 0.25],
             area_filter: None,
+            cost_overrides: Default::default(),
         },
     )?;
     let [_, _, polygon_a_id, polygon_b_id, link_id] = &editor.object_ids[..] else {

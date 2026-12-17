@@ -4,7 +4,7 @@ use crate::{
     SceneQueries, SupportQueryBudget,
 };
 use glam::{DVec2, DVec3, Vec3};
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use voxy_input::InputMap;
 use voxy_navigation::navmesh::NavBounds;
 use voxy_navigation::{Cell, HeightfieldNavGrid, NavLink, NavigationError};
@@ -15,6 +15,7 @@ mod bounds;
 mod dynamic;
 mod group;
 mod navmesh;
+mod obstacle;
 #[allow(
     unused_imports,
     reason = "re-exported by voxy_gameplay for authoring and MCP schemas"
@@ -33,6 +34,7 @@ pub use group::{
     NavGroupElement,
 };
 pub use navmesh::{NavMeshLinkElement, NavPolygonElement, NpcNavMeshDestination, SceneNavMesh};
+pub use obstacle::{MAX_NAV_OBSTACLE_EXTENT, MAX_NAV_OBSTACLES, NavObstacleElement};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneNavigationSettings {
@@ -54,6 +56,7 @@ pub(crate) struct ResolvedGridSettings {
     pub(crate) settings: SceneNavigationSettings,
     pub(crate) agent_radius: f32,
     pub(crate) area_filter: area::AreaFilter,
+    pub(crate) cost_overrides: BTreeMap<String, f32>,
 }
 
 fn agent_radius_cells(
@@ -108,29 +111,35 @@ fn validate_grid_link_descriptors(scene: &SceneGraph) -> Result<(), SceneNavigat
 }
 
 /// Validates scene-wide navigation metadata: [`NavGroupElement`] descriptors,
-/// [`NavAreaElement`] descriptors, [`NavBoundsElement`] descriptors, the
-/// single-active-bounds policy and every `NpcDestination::group` and
-/// destination `area_filter` reference.
+/// [`NavAreaElement`] descriptors, [`NavBoundsElement`] descriptors,
+/// [`NavObstacleElement`] descriptors, the single-active-bounds policy and every
+/// `NpcDestination::group`, destination `area_filter` and per-query
+/// `cost_overrides` reference.
 ///
 /// Navigation planning and dynamic refresh call this implicitly. Authoring
-/// validators can call it directly to reject malformed groups/bounds even when
-/// a scene contains no polygon navmesh components. Descriptors are validated on
-/// inactive nodes too; group references must resolve to active groups.
+/// validators can call it directly to reject malformed groups/bounds/obstacles
+/// even when a scene contains no polygon navmesh components. Descriptors are
+/// validated on inactive nodes too; group references and cost override names
+/// must resolve to active groups/areas.
 /// # Errors
-/// Rejects invalid/duplicate/over-limit groups or areas, invalid or conflicting
-/// bounds, unknown or inactive group/area references and malformed filters.
+/// Rejects invalid/duplicate/over-limit groups, areas or active obstacles,
+/// invalid or conflicting bounds, unknown or inactive group/area references,
+/// malformed filters and invalid cost overrides.
 pub fn validate_navigation_metadata(scene: &SceneGraph) -> Result<(), SceneNavigationError> {
     area::validate_descriptors(scene)?;
     group::validate_descriptors(scene)?;
     bounds::validate_descriptors(scene)?;
+    obstacle::validate_descriptors(scene)?;
     for (_, destination) in scene.components::<NpcDestination>() {
         if let Some(name) = &destination.group {
             let _ = group::resolve(scene, name)?;
         }
         let _ = area::AreaFilter::resolve(scene, destination.area_filter.as_deref())?;
+        area::validate_cost_overrides(scene, &destination.cost_overrides)?;
     }
     for (_, destination) in scene.components::<NpcNavMeshDestination>() {
         let _ = area::AreaFilter::resolve(scene, destination.area_filter.as_deref())?;
+        area::validate_cost_overrides(scene, &destination.cost_overrides)?;
     }
     Ok(())
 }
@@ -173,6 +182,10 @@ pub enum SceneNavigationError {
     AuthoredNavAreaFilter,
     #[error("unknown navigation area")]
     UnknownNavArea,
+    #[error("invalid navigation cost override")]
+    AuthoredNavCostOverride,
+    #[error("invalid game.nav-obstacle.v1 descriptor")]
+    AuthoredNavObstacle,
     #[error("navigation destination is inside an excluded navigation area")]
     ExcludedNavDestination,
     #[error("navigation polygon clipped by active bounds has unsupported geometry")]
@@ -197,6 +210,8 @@ pub struct SceneNavigationGrid {
     settings: SceneNavigationSettings,
     agent_radius: f32,
     area_filter: area::AreaFilter,
+    cost_overrides: BTreeMap<String, f32>,
+    obstacles: Vec<obstacle::ActiveObstacle>,
     grid: HeightfieldNavGrid,
     link_pairs: HashSet<(usize, usize)>,
 }
@@ -216,12 +231,15 @@ impl SceneNavigationGrid {
     /// Call again after changing geometry. The returned grid owns no scene objects.
     ///
     /// Active [`NavBoundsElement`] bounds constrain the sampled footprint in X/Z:
-    /// cells whose centre lies outside the active bounds are baked blocked. Legacy
-    /// scenes without active bounds are unaffected. This entry point uses no agent
+    /// cells whose centre lies outside the active bounds are baked blocked. Active
+    /// [`NavObstacleElement`] descriptors carve every cell whose centre `XZ` lies
+    /// inside their footprint and whose `Y` interval overlaps this region's
+    /// `floor_y` band (before agent-radius inflation). Legacy scenes without
+    /// active bounds or obstacles are unaffected. This entry point uses no agent
     /// radius; grouped destinations build with their resolved group radius internally.
     /// # Errors
-    /// Rejects invalid bounds, malformed/conflicting navigation bounds and
-    /// insufficient query/cell budgets before publishing a grid.
+    /// Rejects invalid bounds, malformed/conflicting navigation bounds, malformed
+    /// obstacles and insufficient query/cell budgets before publishing a grid.
     pub fn build(
         scene: &SceneGraph,
         settings: SceneNavigationSettings,
@@ -235,6 +253,7 @@ impl SceneNavigationGrid {
                 settings,
                 agent_radius: 0.0,
                 area_filter: area::AreaFilter::default(),
+                cost_overrides: BTreeMap::new(),
             },
             max_cells,
             collider_capacity,
@@ -259,6 +278,7 @@ impl SceneNavigationGrid {
         }
         let active_bounds = bounds::active(scene)?;
         let active_areas = area::active_sorted(scene)?;
+        let active_obstacles = obstacle::active_sorted(scene)?;
         let [bottom, top] = settings.floor_y;
         let scan_height = top - bottom;
         let far = settings.origin
@@ -296,6 +316,8 @@ impl SceneNavigationGrid {
             settings,
             agent_radius: resolved.agent_radius,
             area_filter: resolved.area_filter.clone(),
+            cost_overrides: resolved.cost_overrides.clone(),
+            obstacles: active_obstacles.clone(),
             grid,
             link_pairs: HashSet::new(),
         };
@@ -349,6 +371,9 @@ impl SceneNavigationGrid {
                     clearance as f32,
                     clearance < f64::from(settings.min_clearance),
                 )?;
+                if obstacle::blocks_xz(&active_obstacles, xz.x, xz.y, settings.floor_y) {
+                    candidate.grid.set_blocked(cell, true)?;
+                }
             }
         }
         if radius_cells > 0 {
@@ -375,7 +400,12 @@ impl SceneNavigationGrid {
                     let xz = candidate.center(cell);
                     let area = area::containing_xz(&active_areas, xz.x, xz.y);
                     if let Some(area) = area {
-                        candidate.grid.set_cost_multiplier(cell, area.cost)?;
+                        let cost = resolved
+                            .cost_overrides
+                            .get(&area.name)
+                            .copied()
+                            .unwrap_or(area.cost);
+                        candidate.grid.set_cost_multiplier(cell, cost)?;
                     }
                     if !resolved
                         .area_filter
@@ -394,6 +424,17 @@ impl SceneNavigationGrid {
         self.settings == resolved.settings
             && self.agent_radius == resolved.agent_radius
             && self.area_filter == resolved.area_filter
+            && self.cost_overrides == resolved.cost_overrides
+    }
+
+    /// Whether an active [`NavObstacleElement`] blocks the world `XZ` point for
+    /// this grid's `floor_y` band. Matches the cell-carving rule: an obstacle
+    /// whose world `Y` interval overlaps `floor_y` and whose footprint contains
+    /// the point. Used to reject start/goal endpoints inside an obstacle even
+    /// when the endpoint's cell centre lies outside the footprint.
+    #[must_use]
+    pub fn obstacle_blocks_xz(&self, x: f64, z: f64) -> bool {
+        obstacle::blocks_xz(&self.obstacles, x, z, self.settings.floor_y)
     }
 
     /// Adds an off-mesh connection to the baked heightfield.
@@ -584,6 +625,13 @@ pub struct NpcDestination {
     /// cells assigned to a listed area and blocks all others.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub area_filter: Option<Vec<String>>,
+    /// Optional per-query overrides for active [`NavAreaElement`] cost
+    /// multipliers keyed by area name. Values are finite and within
+    /// `MIN_NAV_AREA_COST..=MAX_NAV_AREA_COST`; every key must name an active
+    /// area (unknown/inactive names are rejected). Absent or empty keeps the
+    /// authored area costs and is omitted from serialization (legacy encoding).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub cost_overrides: BTreeMap<String, f32>,
 }
 
 impl NpcDestination {
@@ -641,6 +689,7 @@ impl NpcDestination {
             settings: self.inline_settings(),
             agent_radius: 0.0,
             area_filter: area::AreaFilter::default(),
+            cost_overrides: BTreeMap::new(),
         };
         if let Some(name) = &self.group {
             let group = group::resolve(scene, name)?;
@@ -650,6 +699,8 @@ impl NpcDestination {
             resolved.agent_radius = group.radius;
         }
         resolved.area_filter = area::AreaFilter::resolve(scene, self.area_filter.as_deref())?;
+        area::validate_cost_overrides(scene, &self.cost_overrides)?;
+        resolved.cost_overrides = self.cost_overrides.clone();
         if !resolved.settings.max_slope_tan.is_finite()
             || resolved.settings.max_slope_tan <= 0.0
             || !resolved.agent_radius.is_finite()
@@ -749,6 +800,13 @@ impl NpcDestination {
             self.bounded_cell(DVec2::new(position.x, position.z), active_bounds.as_ref())?;
         let goal = self.bounded_cell(DVec2::from_array(self.goal), active_bounds.as_ref())?;
         let grid = build_linked_grid(scene, resolved, collider_capacity, budget)?;
+        if grid.obstacle_blocks_xz(position.x, position.z)
+            || grid.obstacle_blocks_xz(self.goal[0], self.goal[1])
+        {
+            return Err(SceneNavigationError::Navigation(
+                NavigationError::BlockedEndpoint,
+            ));
+        }
         Ok(grid.waypoints(start, goal, NpcRoute::MAX_WAYPOINTS)?)
     }
 
@@ -900,6 +958,13 @@ pub fn prepare_npc_routes_with_resolver(
         let goal = destination
             .bounded_cell(DVec2::from_array(destination.goal), active_bounds.as_ref())?;
         let grid = cached_grid(&mut grids, scene, &resolved, collider_capacity, &mut staged)?;
+        if grid.obstacle_blocks_xz(position.x, position.z)
+            || grid.obstacle_blocks_xz(destination.goal[0], destination.goal[1])
+        {
+            return Err(SceneNavigationError::Navigation(
+                NavigationError::BlockedEndpoint,
+            ));
+        }
         let waypoints = grid.waypoints(start, goal, NpcRoute::MAX_WAYPOINTS)?;
         routes.push((
             owner,
@@ -925,11 +990,12 @@ pub fn prepare_npc_routes_with_resolver(
                 return Err(PhysicsError::InvalidMotion.into());
             }
             let position = crate::character_world::translation(scene, owner)?;
-            let waypoints = mesh.waypoints_filtered(
+            let waypoints = mesh.waypoints_with_overrides(
                 position.to_array(),
                 destination.goal,
                 SceneNavMesh::MAX_EXPANDED,
                 destination.area_filter.as_deref(),
+                &destination.cost_overrides,
             )?;
             routes.push((owner, NpcRoute::new(waypoints)?));
         }
@@ -1237,6 +1303,7 @@ mod tests {
             goal,
             group: None,
             area_filter: None,
+            cost_overrides: Default::default(),
         }
     }
 
@@ -1447,6 +1514,7 @@ mod tests {
             goal: [1.5, 0.5],
             group: None,
             area_filter: None,
+            cost_overrides: Default::default(),
         };
         let mut budget = SupportQueryBudget::new(128)?;
         let waypoints = destination.plan_route(&scene, owner, 8, &mut budget)?;
@@ -1502,6 +1570,7 @@ mod tests {
             NpcNavMeshDestination {
                 goal: [0.5, 0.1, 0.5],
                 area_filter: None,
+                cost_overrides: Default::default(),
             },
         )?;
         assert!(matches!(
@@ -1717,6 +1786,7 @@ mod tests {
             settings,
             agent_radius: 0.0,
             area_filter: Default::default(),
+            cost_overrides: Default::default(),
         };
         let first = cached_grid(&mut cached, &scene, &resolved, 8, &mut budget)?;
         assert_eq!(first.link_count(), 1);
@@ -2398,6 +2468,7 @@ mod tests {
             goal: [1.5, 0.5],
             group: Some("climber".into()),
             area_filter: None,
+            cost_overrides: Default::default(),
         };
         let route = destination.plan_route(&scene, owner, 8, &mut SupportQueryBudget::new(256)?)?;
         assert_eq!(route.len(), 2);

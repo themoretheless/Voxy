@@ -4,9 +4,11 @@
 //! generated routes for active NPC destinations, and a content fingerprint of
 //! navigation-relevant scene state. [`NavigationRuntime::refresh`] is a no-op
 //! while that fingerprint is unchanged. When static colliders, active voxel
-//! cells, destinations, authored grid links, or navmesh polygons/links change,
-//! grids and routes are rebuilt and published atomically: budget, cancellation,
-//! admission and validation failures leave the previous state untouched.
+//! cells, destinations (including per-query area cost overrides), authored grid
+//! links, navigation obstacles (active flag or world translation), or navmesh
+//! polygons/links change, grids and routes are rebuilt and published atomically:
+//! budget, cancellation, admission and validation failures leave the previous
+//! state untouched.
 //!
 //! Active route progress is inferred from the owner's published world position.
 //! When the remaining old suffix is still valid on the rebuilt grid/navmesh and
@@ -25,9 +27,9 @@
 
 use super::{
     NavAreaElement, NavBoundsElement, NavGroupElement, NavLinkElement, NavMeshLinkElement,
-    NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute, ResolvedGridSettings,
-    SceneNavMesh, SceneNavigationError, SceneNavigationGrid, SupportQueryBudget, area, bounds,
-    cached_grid, is_static_box, navmesh,
+    NavObstacleElement, NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute,
+    ResolvedGridSettings, SceneNavMesh, SceneNavigationError, SceneNavigationGrid,
+    SupportQueryBudget, area, bounds, cached_grid, is_static_box, navmesh,
 };
 use crate::{CharacterBody, PhysicsError};
 use glam::DVec3;
@@ -49,6 +51,7 @@ const GRID_LINK_TAG: &[u8] = b"grid-links";
 const NAV_GROUP_TAG: &[u8] = b"nav-groups";
 const NAV_BOUNDS_TAG: &[u8] = b"nav-bounds";
 const NAV_AREA_TAG: &[u8] = b"nav-areas";
+const NAV_OBSTACLE_TAG: &[u8] = b"nav-obstacles";
 const RESOLVED_LINK_TAG: &[u8] = b"resolved-links";
 const WAYPOINT_EPSILON: f64 = 1e-4;
 
@@ -823,6 +826,11 @@ fn plan_grid_route(
         Err(error) => return Err(error.into()),
     };
     let goal = destination.bounded_cell(glam::DVec2::from_array(destination.goal), bounds)?;
+    if grid.obstacle_blocks_xz(position.x, position.z)
+        || grid.obstacle_blocks_xz(destination.goal[0], destination.goal[1])
+    {
+        return Ok(PlannedRoute::Unreachable);
+    }
     match grid.waypoints(start, goal, NpcRoute::MAX_WAYPOINTS) {
         Ok(points) => {
             let waypoints = points.into_iter().map(|point| point.to_array()).collect();
@@ -842,11 +850,12 @@ fn plan_navmesh_route(
     position: DVec3,
     destination: &NpcNavMeshDestination,
 ) -> Result<PlannedRoute, NavigationRuntimeError> {
-    match mesh.waypoints_filtered(
+    match mesh.waypoints_with_overrides(
         position.as_vec3().to_array(),
         destination.goal,
         SceneNavMesh::MAX_EXPANDED,
         destination.area_filter.as_deref(),
+        &destination.cost_overrides,
     ) {
         Ok(points) => NpcRoute::new(points)
             .map(PlannedRoute::Route)
@@ -958,7 +967,7 @@ fn compute_fingerprint(
     resolve: &impl Fn(&ObjectId) -> Option<NodeId>,
 ) -> NavigationFingerprint {
     let mut hasher = blake3::Hasher::new();
-    hasher.update(b"voxy.navigation.fingerprint.v3");
+    hasher.update(b"voxy.navigation.fingerprint.v4");
     let mut boxes = Vec::new();
     for (node, collider) in scene.components::<crate::BoxCollider>() {
         if !scene.active_in_hierarchy(node).unwrap_or(false) || !is_static_box(scene, node) {
@@ -1018,6 +1027,7 @@ fn compute_fingerprint(
                 hash_f32(hasher, value);
             }
             hash_area_filter(hasher, destination.area_filter.as_deref());
+            hash_cost_overrides(hasher, &destination.cost_overrides);
         },
     );
     hash_components::<NpcDestination>(
@@ -1084,6 +1094,7 @@ fn hash_navigation_metadata(hasher: &mut blake3::Hasher, scene: &SceneGraph) {
             hash_f32(hasher, value);
         }
     });
+    hash_obstacles(hasher, scene);
 }
 
 fn hash_grid_destination(hasher: &mut blake3::Hasher, destination: &NpcDestination) {
@@ -1112,6 +1123,56 @@ fn hash_grid_destination(hasher: &mut blake3::Hasher, destination: &NpcDestinati
         }
     }
     hash_area_filter(hasher, destination.area_filter.as_deref());
+    hash_cost_overrides(hasher, &destination.cost_overrides);
+}
+
+fn hash_cost_overrides(hasher: &mut blake3::Hasher, overrides: &BTreeMap<String, f32>) {
+    // `BTreeMap` iteration is sorted by area name, so equal override maps hash
+    // to the same fingerprint regardless of insertion order.
+    hasher.update(&(overrides.len() as u64).to_le_bytes());
+    for (name, cost) in overrides {
+        hash_str(hasher, name);
+        hash_f32(hasher, *cost);
+    }
+}
+
+fn hash_obstacles(hasher: &mut blake3::Hasher, scene: &SceneGraph) {
+    let mut items = Vec::new();
+    for (node, obstacle) in scene.components::<NavObstacleElement>() {
+        let active = scene.active_in_hierarchy(node).unwrap_or(false);
+        let translation = scene
+            .world_matrix(node)
+            .map_or([f32::NAN; 3], |matrix| matrix.w_axis.truncate().to_array());
+        items.push((node, active, *obstacle, translation));
+    }
+    items.sort_by_key(|(node, _, _, _)| *node);
+    hasher.update(NAV_OBSTACLE_TAG);
+    hasher.update(&(items.len() as u64).to_le_bytes());
+    for (node, active, obstacle, translation) in items {
+        hash_node(hasher, node);
+        hasher.update(&[u8::from(active)]);
+        match obstacle {
+            NavObstacleElement::Box { half_extents } => {
+                hasher.update(&[0]);
+                for value in half_extents {
+                    hash_f32(hasher, value);
+                }
+            }
+            NavObstacleElement::Cylinder {
+                radius,
+                half_height,
+            } => {
+                hasher.update(&[1]);
+                hash_f32(hasher, radius);
+                hash_f32(hasher, half_height);
+            }
+        }
+        // Obstacle position follows the owner's world translation; rotation
+        // and scale are ignored by carving, so only the translation is hashed.
+        for value in translation {
+            hash_f32(hasher, value);
+        }
+    }
 }
 
 fn hash_area_filter(hasher: &mut blake3::Hasher, filter: Option<&[String]>) {
@@ -1215,6 +1276,7 @@ mod tests {
             goal,
             group: None,
             area_filter: None,
+            cost_overrides: Default::default(),
         }
     }
 
@@ -1646,6 +1708,7 @@ mod tests {
             NpcNavMeshDestination {
                 goal: [2.5, 0.1, 0.5],
                 area_filter: None,
+                cost_overrides: Default::default(),
             },
         )?;
         let resolve = |id: &ObjectId| match id.0.as_str() {
@@ -2152,6 +2215,7 @@ mod tests {
             NpcNavMeshDestination {
                 goal: [1.5, 0.0, 0.5],
                 area_filter: None,
+                cost_overrides: Default::default(),
             },
         )?;
         let resolve = |id: &ObjectId| match id.0.as_str() {
@@ -2369,6 +2433,7 @@ mod tests {
             NpcNavMeshDestination {
                 goal: [2.5, 0.0, 0.5],
                 area_filter: None,
+                cost_overrides: Default::default(),
             },
         )?;
         let hazard = scene.spawn(None, Transform::default())?;
@@ -2467,3 +2532,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod obstacle_tests;

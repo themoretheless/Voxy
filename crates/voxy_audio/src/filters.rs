@@ -1,5 +1,6 @@
 //! Bounded authored per-voice audio filters, modelled on Unity's source
-//! filters: low-pass, high-pass, distortion, echo and chorus.
+//! filters: low-pass, high-pass, distortion, echo, chorus and a per-voice
+//! Unity-style reverb (`AudioReverbFilter`, see [`crate::reverb_filter`]).
 //!
 //! A voice owns at most one instance of each filter. The chain processes a
 //! resampled source sample in this fixed order:
@@ -8,7 +9,9 @@
 //! 2. low-pass (RBJ biquad, `resonance` = Q),
 //! 3. high-pass (RBJ biquad, `resonance` = Q),
 //! 4. chorus (bounded modulated delay, one stereo delay line),
-//! 5. echo (bounded feedback delay, `delay_ms` max 5 s).
+//! 5. echo (bounded feedback delay, `delay_ms` max 5 s),
+//! 6. per-voice reverb filter (early reflections + Schroeder comb/all-pass late
+//!    reverb; see [`crate::reverb_filter`]) — absent by default.
 //!
 //! The chain runs **before** the existing spatial propagation chain
 //! (air-absorption/occlusion low-pass, signed ITD, far-ear head shadow, pinna
@@ -35,12 +38,21 @@
 //! phase zero) and cancel the drain. Delay times are output-time seconds at the
 //! mixer rate and do not scale with playback `speed` (the source is resampled
 //! first).
+//!
+//! The optional per-voice reverb filter (`reverb_filter`, schema
+//! `game.audio-reverb-filter.v1`) runs after echo. Its own bounded tail
+//! ([`AudioReverbFilterSettings::tail_frames`]) is added to the echo/chorus tail
+//! in [`AudioFilterSettings::tail_frames`] so echo output still feeds the
+//! reverb; the total drain is capped at [`AUDIO_FILTER_MAX_TAIL_FRAMES`]. A
+//! default (dry) reverb descriptor keeps the signal bit-identical and adds no
+//! tail.
 use crate::AudioError;
 use crate::checkpoint::{
     ChorusFilterCheckpoint, DistortionFilterCheckpoint, EchoFilterCheckpoint,
     FilterBiquadCheckpoint, VoiceFilterCheckpoint,
 };
 use crate::reverb::{base64_decode, base64_encode};
+use crate::reverb_filter::{AudioReverbFilterSettings, ReverbFilter};
 
 /// Minimum authored cutoff for the low-pass/high-pass filters (Hz).
 pub const AUDIO_FILTER_CUTOFF_MIN_HZ: f32 = 10.0;
@@ -292,6 +304,11 @@ pub struct AudioFilterSettings {
     pub echo: Option<EchoFilterSettings>,
     /// Bounded modulated-delay chorus.
     pub chorus: Option<ChorusFilterSettings>,
+    /// Per-voice Unity-style reverb filter (early reflections + comb/all-pass
+    /// late reverb), processed after echo and before the spatial chain. `None`
+    /// is the exact legacy bypass; [`AudioReverbFilterSettings::default`] is a
+    /// dry bypass.
+    pub reverb_filter: Option<AudioReverbFilterSettings>,
 }
 impl AudioFilterSettings {
     /// Whether every configured filter's fields are finite and bounded.
@@ -302,6 +319,9 @@ impl AudioFilterSettings {
             && self.distortion.is_none_or(DistortionFilterSettings::valid)
             && self.echo.is_none_or(EchoFilterSettings::valid)
             && self.chorus.is_none_or(ChorusFilterSettings::valid)
+            && self
+                .reverb_filter
+                .is_none_or(AudioReverbFilterSettings::valid)
     }
     /// `true` when no filter is configured (exact legacy bypass).
     #[must_use]
@@ -311,6 +331,7 @@ impl AudioFilterSettings {
             && self.distortion.is_none()
             && self.echo.is_none()
             && self.chorus.is_none()
+            && self.reverb_filter.is_none()
     }
     /// Whether the chain is valid and its delay lines fit the bounded
     /// per-voice allocation at `rate`.
@@ -329,11 +350,18 @@ impl AudioFilterSettings {
         {
             return false;
         }
+        if let Some(reverb_filter) = self.reverb_filter
+            && !reverb_filter.valid_for_rate(rate)
+        {
+            return false;
+        }
         true
     }
-    /// Zero-input drain frames needed for active echo/chorus wet paths after a
-    /// non-looping voice's clip/range ends. `0` when invalid or when neither
-    /// filter has a wet path.
+    /// Zero-input drain frames needed for active echo/chorus and reverb-filter
+    /// wet paths after a non-looping voice's clip/range ends. `0` when invalid
+    /// or when no filter has a wet path. The echo/chorus and reverb tails are
+    /// additive (echo output feeds the reverb) and the total is capped at
+    /// [`AUDIO_FILTER_MAX_TAIL_FRAMES`].
     #[must_use]
     pub fn tail_frames(&self, rate: u32) -> usize {
         if !self.valid_for_rate(rate) {
@@ -347,7 +375,12 @@ impl AudioFilterSettings {
             .chorus
             .and_then(|settings| chorus_tail_frames(settings, rate))
             .unwrap_or(0);
+        let reverb = self
+            .reverb_filter
+            .map_or(0, |settings| settings.tail_frames(rate));
         echo.max(chorus)
+            .saturating_add(reverb)
+            .min(AUDIO_FILTER_MAX_TAIL_FRAMES)
     }
 }
 
@@ -757,6 +790,7 @@ pub(crate) struct FilterChain {
     high_pass: Option<FilterBiquad>,
     echo: Option<EchoState>,
     chorus: Option<ChorusState>,
+    reverb: Option<ReverbFilter>,
 }
 impl FilterChain {
     pub(crate) fn new(settings: AudioFilterSettings, rate: u32) -> Option<Self> {
@@ -773,12 +807,15 @@ impl FilterChain {
                 .map(|s| FilterBiquad::new(rate, s.cutoff_hz, s.resonance, true)),
             echo: settings.echo.and_then(|s| EchoState::new(s, rate)),
             chorus: settings.chorus.and_then(|s| ChorusState::new(s, rate)),
+            reverb: settings
+                .reverb_filter
+                .and_then(|s| ReverbFilter::new(s, rate)),
         })
     }
     /// Applies validated `settings`, preserving history for retuned filters
-    /// whose delay-line layout is unchanged. A changed echo delay or chorus
-    /// delay/depth layout rebuilds (clears) only that filter's delay line;
-    /// other filters keep their state.
+    /// whose delay-line layout is unchanged. A changed echo delay, chorus
+    /// delay/depth layout, reverb `room` or reverb pre-delay rebuilds (clears)
+    /// only that filter's delay line; other filters keep their state.
     pub(crate) fn update(&mut self, settings: AudioFilterSettings, rate: u32) {
         match settings.low_pass {
             Some(s) => match self.low_pass.as_mut() {
@@ -818,6 +855,13 @@ impl FilterChain {
             }
             None => self.chorus = None,
         }
+        match settings.reverb_filter {
+            Some(s) => match self.reverb.as_mut() {
+                Some(state) if state.same_layout(s) => state.retune(s),
+                _ => self.reverb = ReverbFilter::new(s, rate),
+            },
+            None => self.reverb = None,
+        }
         self.settings = settings;
     }
     pub(crate) fn reset(&mut self) {
@@ -833,9 +877,12 @@ impl FilterChain {
         if let Some(chorus) = self.chorus.as_mut() {
             chorus.reset();
         }
+        if let Some(reverb) = self.reverb.as_mut() {
+            reverb.reset();
+        }
     }
     /// Process one mixer-rate frame through the fixed authored order:
-    /// distortion, low-pass, high-pass, chorus, echo.
+    /// distortion, low-pass, high-pass, chorus, echo, per-voice reverb filter.
     pub(crate) fn process(&mut self, sample: [f32; 2], rate: u32) -> [f32; 2] {
         let out = match self.settings.distortion {
             Some(settings) => distort(sample, settings.distortion_level),
@@ -853,8 +900,12 @@ impl FilterChain {
             Some(chorus) => chorus.process(out, rate),
             None => out,
         };
-        match self.echo.as_mut() {
+        let out = match self.echo.as_mut() {
             Some(echo) => echo.process(out),
+            None => out,
+        };
+        match self.reverb.as_mut() {
+            Some(reverb) => reverb.process(out),
             None => out,
         }
     }
@@ -949,6 +1000,7 @@ impl FilterChain {
                 index: chorus.index,
                 state: encode_buffer(&chorus.buffer),
             }),
+            reverb_filter: self.reverb.as_ref().map(ReverbFilter::checkpoint),
         }
     }
 
@@ -1064,6 +1116,10 @@ impl FilterChain {
                 Some(state)
             }
         };
+        let reverb_filter = match &saved.reverb_filter {
+            None => None,
+            Some(saved) => Some(ReverbFilter::from_checkpoint(saved, rate)?),
+        };
         let settings = AudioFilterSettings {
             low_pass: low_pass.map(|(settings, _)| settings),
             high_pass: high_pass.map(|(settings, _)| settings),
@@ -1085,6 +1141,7 @@ impl FilterChain {
                 wet_mix_2: chorus.wet_mix_2,
                 wet_mix_3: chorus.wet_mix_3,
             }),
+            reverb_filter: reverb_filter.as_ref().map(ReverbFilter::settings),
         };
         if settings.is_bypass() {
             return Ok(None);
@@ -1098,6 +1155,7 @@ impl FilterChain {
             high_pass: high_pass.map(|(_, biquad)| biquad),
             echo,
             chorus,
+            reverb: reverb_filter,
         }))
     }
 }
@@ -1107,6 +1165,10 @@ mod tests {
     use super::*;
 
     #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers all authored filter bounds, defaults and the reverb filter tail"
+    )]
     fn settings_bounds_and_defaults_are_valid_and_bypass_has_no_tail() {
         let defaults = AudioFilterSettings {
             low_pass: Some(LowPassFilterSettings::default()),
@@ -1114,6 +1176,7 @@ mod tests {
             distortion: Some(DistortionFilterSettings::default()),
             echo: Some(EchoFilterSettings::default()),
             chorus: Some(ChorusFilterSettings::default()),
+            reverb_filter: Some(AudioReverbFilterSettings::default()),
         };
         assert!(defaults.valid());
         assert!(defaults.valid_for_rate(48_000));

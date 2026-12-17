@@ -199,6 +199,38 @@ fn effects() -> Vec<SchemaEntry> {
                         seed: 0,
                         octaves: 1,
                     },
+                    voxy_gameplay::ParticleModule3D::VelocityOverLifetime {
+                        linear: [0.0, 1.0, 0.0],
+                        orbital: [0.0; 3],
+                        orbital_offset: [0.0; 3],
+                        radial: 0.0,
+                        speed_modifier: 1.0,
+                        space: voxy_gameplay::ParticleModuleSpace3D::World,
+                    },
+                    voxy_gameplay::ParticleModule3D::ForceOverLifetime {
+                        force: [0.0, -1.0, 0.0],
+                        randomized: false,
+                        space: voxy_gameplay::ParticleModuleSpace3D::World,
+                    },
+                    voxy_gameplay::ParticleModule3D::LimitVelocityOverLifetime {
+                        limit: 4.0,
+                        dampen: 1.0,
+                        drag: 0.1,
+                    },
+                    voxy_gameplay::ParticleModule3D::InheritVelocity { multiplier: 0.5 },
+                    voxy_gameplay::ParticleModule3D::ColorBySpeed {
+                        speed_range: [0.0, 10.0],
+                        tint_min: [1.0; 4],
+                        tint_max: [1.0, 1.0, 1.0, 0.5],
+                    },
+                    voxy_gameplay::ParticleModule3D::SizeBySpeed {
+                        speed_range: [0.0, 10.0],
+                        scale: [1.0, 1.5],
+                    },
+                    voxy_gameplay::ParticleModule3D::RotationBySpeed {
+                        speed_range: [0.0, 10.0],
+                        angular_velocity: [0.0, 2.0],
+                    },
                 ],
                 sub_emitters: vec![voxy_gameplay::ParticleSubEmitter3D {
                     target: "embers".into(),
