@@ -4,10 +4,15 @@ use serde::{Deserialize, Serialize};
 
 use voxy_audio::{
     AIR_ABSORPTION_REFERENCE_PRESSURE_KPA, AIR_ABSORPTION_REFERENCE_RH_PCT,
-    AIR_ABSORPTION_REFERENCE_TEMP_C, atmosphere_valid,
+    AIR_ABSORPTION_REFERENCE_TEMP_C, REVERB_MAX_DAMPING, REVERB_MAX_PRE_DELAY_SECONDS,
+    REVERB_MAX_RT60_SECONDS, REVERB_MIN_RT60_SECONDS, ReverbSettings, atmosphere_valid,
+    sabine_eyring_rt60,
 };
 
 use super::{
+    AUDIO_CONE_DEFAULT_INNER_DEGREES, AUDIO_CONE_DEFAULT_OUTER_DEGREES,
+    AUDIO_CONE_DEFAULT_OUTER_GAIN, AUDIO_REVERB_MAX_ABSORPTION, AUDIO_REVERB_MAX_FALLOFF_M,
+    AUDIO_REVERB_MAX_ROOM_M, AUDIO_REVERB_MIN_ABSORPTION, AUDIO_REVERB_MIN_ROOM_M,
     AUDIO_SOURCE_DOPPLER_LEVEL_MAX, AUDIO_SOURCE_DOPPLER_LEVEL_MIN, AUDIO_SOURCE_PAN_STEREO_MAX,
     AUDIO_SOURCE_PAN_STEREO_MIN, AUDIO_SOURCE_PITCH_MAX, AUDIO_SOURCE_PITCH_MIN,
     AUDIO_SOURCE_PRIORITY_DEFAULT, AUDIO_SOURCE_PRIORITY_MAX, AUDIO_SOURCE_SPATIAL_BLEND_MAX,
@@ -341,5 +346,174 @@ impl AudioSource {
             ),
             _ => 1.0,
         }
+    }
+}
+/// Scene-owned reverb zone.
+///
+/// RT60 is derived from the room volume and surface area through
+/// [`sabine_eyring_rt60`]. Bounds keep the derived decay within the mixer's
+/// supported range: each room axis is `1..=20 m`, `absorption` is `0.1..=0.9`,
+/// `wet` is `0..=1` (0 is an exact dry bypass), `damping` is `0..=1`,
+/// `pre_delay` is `0..=0.25 s`, and `falloff` is `0..=100 m`.
+/// `damping` applies a one-pole low-pass in each comb feedback path so high
+/// frequencies decay faster than low frequencies while low-frequency RT60 stays
+/// governed by `rt60`; `damping == 0` is the undamped legacy network. Newly
+/// authored components default to `damping: 0.25`; legacy scene JSON without
+/// the field deserializes it as `0.0` (undamped).
+/// `pre_delay` delays only the wet path before the comb network (`0.0` is the
+/// exact legacy wet onset; default `0.02 s`, legacy JSON `0.0`). `falloff`
+/// extends outside-zone wet blending beyond the room AABB (`0.0` disables it;
+/// default `2.0 m`, legacy JSON `0.0`).
+///
+/// Any number of active owners may define zones. Each active zone is centered
+/// at its owner's world translation with axis-aligned bounds
+/// `center +/- room_size / 2`; `room_size` is authored in world-space meters and
+/// the owner's rotation and scale do not rotate or scale the bounds. The active
+/// listener selects the zone containing it with the smallest volume
+/// (`room_size.x * room_size.y * room_size.z`), with ties broken by the lower
+/// owner [`NodeId`]. Without a containing zone or active listener, a zone with
+/// `falloff > 0` may still provide attenuated wet reverb, otherwise no reverb
+/// is selected.
+///
+/// When no active zone contains the listener, active zones with `falloff > 0`
+/// whose expanded axis-aligned bounds (`room_size / 2 + falloff` per axis) admit
+/// the listener become outside candidates. For each candidate the outside
+/// distance to the room box is
+/// `d = sqrt(sum(max(|listener_axis - center_axis| - room_size_axis / 2, 0)^2))`
+/// and `t = d / falloff`; candidates are ordered by ascending `t` (ties: smaller
+/// room volume, then lower owner [`NodeId`]). If the selected `t >= 1` (including
+/// expanded-box corner regions where Euclidean `d >= falloff`), the result is dry
+/// (`None`). Otherwise the effective wet is
+/// `wet * (1 - smoothstep(t))` with `smoothstep(t) = 3t^2 - 2t^3`; RT60,
+/// pre-delay and damping are unchanged. Room-boundary points are inside their
+/// zone (inclusive) and therefore keep full wet; `falloff == 0` preserves the
+/// historical inside-only selection.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioReverb {
+    pub room_size: [f32; 3],
+    pub absorption: f32,
+    pub wet: f32,
+    #[serde(default)]
+    pub damping: f32,
+    #[serde(default)]
+    pub pre_delay: f32,
+    #[serde(default)]
+    pub falloff: f32,
+}
+impl Default for AudioReverb {
+    fn default() -> Self {
+        Self {
+            room_size: [8.0, 3.0, 10.0],
+            absorption: 0.3,
+            wet: 0.25,
+            damping: 0.25,
+            pre_delay: 0.02,
+            falloff: 2.0,
+        }
+    }
+}
+impl AudioReverb {
+    fn geometry_valid(&self) -> bool {
+        self.room_size.iter().all(|size| {
+            size.is_finite() && (AUDIO_REVERB_MIN_ROOM_M..=AUDIO_REVERB_MAX_ROOM_M).contains(size)
+        }) && self.absorption.is_finite()
+            && (AUDIO_REVERB_MIN_ABSORPTION..=AUDIO_REVERB_MAX_ABSORPTION)
+                .contains(&self.absorption)
+    }
+    /// Sabine/Eyring RT60 for this room, checked against the mixer bounds.
+    /// # Errors
+    /// Rejects invalid room/absorption values or a derived RT60 outside
+    /// `REVERB_MIN_RT60_SECONDS..=REVERB_MAX_RT60_SECONDS`.
+    pub fn rt60_seconds(&self) -> Result<f32, voxy_audio::AudioError> {
+        if !self.geometry_valid() {
+            return Err(voxy_audio::AudioError::InvalidSpatial);
+        }
+        let [x, y, z] = self.room_size.map(f64::from);
+        let volume = x * y * z;
+        let surface_area = 2.0 * (x * y + x * z + y * z);
+        let rt60 = sabine_eyring_rt60(volume as f32, surface_area as f32, self.absorption)?;
+        if !rt60.is_finite() || !(REVERB_MIN_RT60_SECONDS..=REVERB_MAX_RT60_SECONDS).contains(&rt60)
+        {
+            return Err(voxy_audio::AudioError::InvalidSpatial);
+        }
+        Ok(rt60)
+    }
+    /// Whether room/absorption/wet/damping/pre-delay/falloff ranges and the
+    /// derived RT60 are valid.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.geometry_valid()
+            && self.wet.is_finite()
+            && (0.0..=1.0).contains(&self.wet)
+            && self.damping.is_finite()
+            && (0.0..=REVERB_MAX_DAMPING).contains(&self.damping)
+            && self.pre_delay.is_finite()
+            && (0.0..=REVERB_MAX_PRE_DELAY_SECONDS).contains(&self.pre_delay)
+            && self.falloff.is_finite()
+            && (0.0..=AUDIO_REVERB_MAX_FALLOFF_M).contains(&self.falloff)
+            && self.rt60_seconds().is_ok()
+    }
+    pub(super) fn settings_with_wet(
+        &self,
+        wet: f32,
+    ) -> Result<ReverbSettings, voxy_audio::AudioError> {
+        if !self.valid() || !wet.is_finite() || !(0.0..=1.0).contains(&wet) {
+            return Err(voxy_audio::AudioError::InvalidSpatial);
+        }
+        Ok(ReverbSettings {
+            rt60_seconds: self.rt60_seconds()?,
+            wet,
+            damping: self.damping,
+            pre_delay: self.pre_delay,
+        })
+    }
+    /// Snapshot reverb settings derived from this descriptor.
+    /// # Errors
+    /// Rejects invalid room/absorption/wet/damping/pre-delay/falloff values or an
+    /// out-of-range RT60.
+    pub fn settings(&self) -> Result<ReverbSettings, voxy_audio::AudioError> {
+        self.settings_with_wet(self.wet)
+    }
+}
+/// Directional cone attached to an [`AudioSource`] owner.
+///
+/// Forward follows the source node's world-space local `-Z` axis (the same
+/// right-handed `+Y` up / `-Z` forward convention as the engine camera and glTF;
+/// the listener's `right` is local `+X`). Cone gain is `1.0` inside
+/// `inner_cone_degrees`, falls smoothly to `outer_gain` at
+/// `outer_cone_degrees`, and stays at `outer_gain` beyond it. Between the two
+/// bounds, with `t = (angle - inner) / (outer - inner)`, the gain is
+/// `1 + (outer_gain - 1) · t²(3 - 2t)` (smoothstep interpolation) where `angle`
+/// is measured between the forward axis and the direction from source to
+/// listener. An outer angle of `360` is a full sphere (`1.0`). A cone on a node
+/// without an [`AudioSource`] is ignored by extraction after descriptor
+/// validation.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioCone {
+    pub inner_cone_degrees: f32,
+    pub outer_cone_degrees: f32,
+    pub outer_gain: f32,
+}
+impl Default for AudioCone {
+    fn default() -> Self {
+        Self {
+            inner_cone_degrees: AUDIO_CONE_DEFAULT_INNER_DEGREES,
+            outer_cone_degrees: AUDIO_CONE_DEFAULT_OUTER_DEGREES,
+            outer_gain: AUDIO_CONE_DEFAULT_OUTER_GAIN,
+        }
+    }
+}
+impl AudioCone {
+    /// Whether the angles are finite, ordered, and within their authored ranges.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.inner_cone_degrees.is_finite()
+            && self.outer_cone_degrees.is_finite()
+            && self.outer_gain.is_finite()
+            && (0.0..=360.0).contains(&self.inner_cone_degrees)
+            && (self.inner_cone_degrees..=360.0).contains(&self.outer_cone_degrees)
+            && (0.0..=1.0).contains(&self.outer_gain)
     }
 }
