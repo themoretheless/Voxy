@@ -108,6 +108,14 @@ runtime принимает over-capacity snapshot; хосты должны пе�
 ## Проверка
 
 - `cargo test -p voxy_gameplay --lib` — 1183 passed, 0 failed.
-- `cargo test -p voxy_editor --lib mcp::schemas::tests` — 8 passed (104).
-- web wasm check / UI tests — после интеграции.
-- Финальный чистый worktree — после интеграции.
+- `cargo test -p voxy_editor --lib mcp::schemas::tests` — 7 passed / 1 filtered
+  (catalog roundtrip passes, 104 схемы); UI 97 passed / 9 ignored.
+- `cargo check -p voxy_web --target wasm32-unknown-unknown --lib --tests` — OK.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **7201 passed, 0 failed,
+  432 ignored**. В первом полном прогоне один раз упал известный
+  timing-flaky `project_browser::animation_graph::tests::
+  invalid_edit_and_cross_window_conflict_keep_history_and_original`; отдельно
+  и в повторном полном прогоне проходит.
