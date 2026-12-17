@@ -1,0 +1,245 @@
+//! Runtime introspection getters for source mixer, priority and spatial state.
+
+use super::*;
+
+impl SceneAudioRuntime {
+    /// Effective linear gain of one active source from the latest sync:
+    /// authored `gain` × mixer-group chain product (including the selected
+    /// snapshot's overrides). Mute is reported separately by
+    /// [`Self::source_muted`] and drives the voice gain to `0` without changing
+    /// this value. Legacy ungrouped sources report their authored gain.
+    #[must_use]
+    pub fn source_effective_gain(&self, owner: NodeId) -> Option<f32> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.gain * entry.mixer_gain)
+    }
+
+    /// Mixer-group chain product currently applied to one active source (`1.0`
+    /// for legacy ungrouped sources), including the selected snapshot override.
+    #[must_use]
+    pub fn source_mixer_gain(&self, owner: NodeId) -> Option<f32> {
+        self.sources.get(&owner).map(|entry| entry.mixer_gain)
+    }
+
+    /// Mixer group name currently routing one active source, or `None` for
+    /// legacy ungrouped sources.
+    #[must_use]
+    pub fn source_mixer_group(&self, owner: NodeId) -> Option<&str> {
+        self.sources
+            .get(&owner)
+            .and_then(|entry| entry.descriptor.mixer_group.as_deref())
+    }
+
+    /// Name of the mixer snapshot targeted by the last successful sync, or
+    /// `None` when no snapshot selector was active. The first sync applies the
+    /// selected snapshot immediately; later selection changes ramp gains over
+    /// the newly selected snapshot's `transition_seconds`.
+    #[must_use]
+    pub fn active_mixer_snapshot(&self) -> Option<&str> {
+        self.active_mixer_snapshot.as_deref()
+    }
+
+    /// Whether one active source is muted (`Some(false)` for legacy/default
+    /// sources). Muting drives the voice gain to zero without stopping the
+    /// cursor or clearing filter state.
+    #[must_use]
+    pub fn source_muted(&self, owner: NodeId) -> Option<bool> {
+        self.sources.get(&owner).map(|entry| entry.descriptor.mute)
+    }
+
+    /// Changes the mute flag for one active source without restarting it.
+    /// The voice gain becomes `0` while muted and returns to the authored
+    /// `gain` when unmuted; the cursor keeps advancing throughout.
+    /// # Errors
+    /// Rejects mixer failures for a valid voice.
+    pub fn set_source_mute(&mut self, owner: NodeId, mute: bool) -> Result<bool, GameplayError> {
+        let Some(entry) = self.sources.get_mut(&owner) else {
+            return Ok(false);
+        };
+        let gain = if mute {
+            0.0
+        } else {
+            entry.descriptor.gain * entry.mixer_gain
+        };
+        if let Some(voice) = entry.voice {
+            self.mixer
+                .ramp_voice_gain(voice, gain, 0)
+                .map_err(|error| error.to_string())?;
+        }
+        entry.descriptor.mute = mute;
+        entry.voice_gain_target = gain;
+        Ok(true)
+    }
+
+    /// Authored Unity-style priority of one active source (`0` = highest,
+    /// `256` = lowest).
+    #[must_use]
+    pub fn source_priority(&self, owner: NodeId) -> Option<u16> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.priority)
+    }
+
+    /// Whether `owner` is currently audibly playing: it owns a live mixer voice
+    /// that is not paused. Explicit pause, scene-inactive/listenerless sync
+    /// pause, a capacity-deferred voice, a stopped source, a completed one-shot
+    /// and an unknown source all report `false`. Use [`Self::source_has_voice`]
+    /// to test seat occupancy (paused voices still hold a seat).
+    #[must_use]
+    pub fn is_source_playing(&self, owner: NodeId) -> bool {
+        self.source_voice_id(owner)
+            .is_some_and(|voice| self.mixer.paused(voice) == Some(false))
+    }
+
+    /// Whether `owner` currently owns a live mixer voice seat. Paused voices
+    /// still hold their seat, so they report `true`; capacity-deferred,
+    /// stopped, completed one-shot and unknown sources report `false`. Use
+    /// [`Self::deferred_sources`] to tell a deferred source apart from a
+    /// silent/consumed one.
+    #[must_use]
+    pub fn source_has_voice(&self, owner: NodeId) -> bool {
+        self.source_voice_id(owner).is_some()
+    }
+
+    /// Live mixer voice bound to `owner`, or `None` when the source has no live
+    /// voice (unknown, deferred, stopped, completed or evicted). After a steal
+    /// the victim's old id is gone and the admitted source carries its new id.
+    #[must_use]
+    pub fn source_voice_id(&self, owner: NodeId) -> Option<VoiceId> {
+        let voice = self.sources.get(&owner)?.voice?;
+        self.mixer.voice_time(voice).map(|_| voice)
+    }
+
+    /// Owners waiting for a voice after being rejected or evicted by priority
+    /// admission, sorted by `NodeId`. Deferred sources are retried on every
+    /// `synchronize` (free seat, better priority, or newer than an equal
+    /// priority active voice) and can be cleared with [`Self::stop_source`].
+    #[must_use]
+    pub fn deferred_sources(&self) -> Vec<NodeId> {
+        let mut owners: Vec<NodeId> = self
+            .sources
+            .iter()
+            .filter(|(_, entry)| entry.deferred)
+            .map(|(owner, _)| *owner)
+            .collect();
+        owners.sort_unstable();
+        owners
+    }
+
+    /// Configured mixer voice capacity (`SceneAudioRuntime::new` value or the
+    /// restored mixer slot count).
+    #[must_use]
+    pub fn voice_capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Number of live mixer voices stopped by priority admission (stolen).
+    /// Sources rejected before ever holding a voice are deferred instead and
+    /// do not increment this counter.
+    #[must_use]
+    pub fn voice_evictions(&self) -> u64 {
+        self.voice_evictions
+    }
+
+    /// Whether one active source bypasses its authored filter chain.
+    #[must_use]
+    pub fn source_bypass(&self, owner: NodeId) -> Option<bool> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.bypass)
+    }
+
+    /// Authored distance attenuation mode of one active source.
+    #[must_use]
+    pub fn source_rolloff_mode(&self, owner: NodeId) -> Option<AudioRolloffMode> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.rolloff_mode)
+    }
+
+    /// Current spatial flag of one active source.
+    #[must_use]
+    pub fn source_spatial(&self, owner: NodeId) -> Option<bool> {
+        self.sources
+            .get(&owner)
+            .map(|entry| entry.descriptor.spatial)
+    }
+
+    /// Current near/far range of one active source.
+    #[must_use]
+    pub fn source_range(&self, owner: NodeId) -> Option<(f32, f32)> {
+        self.sources
+            .get(&owner)
+            .map(|entry| (entry.descriptor.near, entry.descriptor.far))
+    }
+
+    /// Effective playable clip interval `(start_seconds, end_seconds)` in
+    /// absolute clip seconds for one active source, or `None` when the owner or
+    /// voice is absent. Unrestricted legacy sources report `(0, clip duration)`;
+    /// ranged sources report the mixer's frame-rounded range bounds.
+    #[must_use]
+    pub fn source_playback_range(&self, owner: NodeId) -> Option<(f32, f32)> {
+        let voice = self.sources.get(&owner)?.voice?;
+        let range = self.mixer.voice_range(voice)?;
+        Some((range.start_seconds, range.end_seconds))
+    }
+
+    /// Current combined air-absorption and occlusion-muffle low-pass cutoff of one
+    /// active source in Hz, or `None` when bypassed (non-spatial, no listener, or
+    /// unoccluded inside `near`). Restored checkpoints keep their saved cutoff and
+    /// filter history until the next `synchronize` re-derives it.
+    #[must_use]
+    pub fn source_lowpass(&self, owner: NodeId) -> Option<f32> {
+        let voice = self.sources.get(&owner)?.voice?;
+        self.mixer.voice_lowpass(voice)
+    }
+
+    /// Combined scene-static/voxel occlusion gain of one active source from the
+    /// latest snapshot in `[0, 1]`. Restored checkpoints report `1.0` until the
+    /// next `synchronize` re-derives occlusion from scene geometry (including
+    /// authored voxel cells when present).
+    #[must_use]
+    pub fn source_occlusion(&self, owner: NodeId) -> Option<f32> {
+        self.sources.get(&owner).map(|entry| entry.occlusion_gain)
+    }
+
+    /// Front/back + elevation pinna cutoff in Hz for one active source, or
+    /// `None` when bypassed (level front-hemisphere/center, non-spatial,
+    /// listenerless, coincident) or unknown. Restored checkpoints keep their
+    /// saved pinna cutoff/memory until the next `synchronize` re-derives the
+    /// cue from listener/source geometry.
+    #[must_use]
+    pub fn source_pinna_cutoff(&self, owner: NodeId) -> Option<f32> {
+        let voice = self.sources.get(&owner)?.voice?;
+        self.mixer.pinna(voice)
+    }
+
+    /// Full front/back + elevation pinna cue for one source. `None` when every
+    /// cue is bypassed (level front-hemisphere/center, non-spatial,
+    /// listenerless, coincident) or unknown. A restored legacy cutoff-only
+    /// checkpoint reports `Some` with zero notch/elevation components until the
+    /// next sync re-derives the cue from scene geometry.
+    #[must_use]
+    pub fn source_pinna_cue(&self, owner: NodeId) -> Option<PinnaCue> {
+        self.sources.get(&owner)?.pinna
+    }
+
+    /// Directional cone gain of one source from the latest snapshot in `[0, 1]`.
+    /// `1.0` for a missing cone/forward, non-spatial source, listenerless
+    /// source, or `outer_cone_degrees >= 360`. Restored checkpoints report `1.0`
+    /// until the next `synchronize` re-derives the forward axis and cone from
+    /// scene geometry (saved channel gains still carry the last applied gain).
+    #[must_use]
+    pub fn source_cone_gain(&self, owner: NodeId) -> Option<f32> {
+        self.sources.get(&owner).map(|entry| entry.cone_gain)
+    }
+
+    /// Current post-mix reverb settings installed in the mixer, or `None` when
+    /// bypassed. Restored checkpoints keep their saved reverb state/config until
+    /// the next `synchronize` re-derives it from the scene.
+    #[must_use]
+    pub fn reverb(&self) -> Option<ReverbSettings> {
+        self.mixer.reverb()
+    }
+}
