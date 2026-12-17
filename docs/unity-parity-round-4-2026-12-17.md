@@ -123,5 +123,8 @@ MCP-каталог 93 → **95**; обновлены счётчики в `mcp/sc
 - `cargo test -p voxy_audio --lib` — 106 passed, 0 failed.
 - `cargo test -p voxy_navigation --lib` — 19 passed.
 - Editor: schemas 7 passed, navigation 10 passed.
-- Финальный чистый worktree (fmt/clippy/depgraph/полный прогон) — после
-  интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **7022 passed, 0 failed,
+  432 ignored**.
