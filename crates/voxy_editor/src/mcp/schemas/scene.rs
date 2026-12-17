@@ -306,6 +306,11 @@ fn effects() -> Vec<SchemaEntry> {
                         offset: [0.0; 3],
                         kill_on_enter: false,
                         kill_on_exit: false,
+                        emit_on_enter: None,
+                        emit_on_exit: None,
+                        emit_count: 1,
+                        emit_max_depth: 1,
+                        emit_inherit_velocity: 0.0,
                     },
                 ],
                 sub_emitters: vec![voxy_gameplay::ParticleSubEmitter3D {

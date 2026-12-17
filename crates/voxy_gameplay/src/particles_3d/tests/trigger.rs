@@ -26,7 +26,70 @@ fn trigger(
         offset,
         kill_on_enter,
         kill_on_exit,
+        emit_on_enter: None,
+        emit_on_exit: None,
+        emit_count: 1,
+        emit_max_depth: 1,
+        emit_inherit_velocity: 0.0,
     }
+}
+
+#[allow(clippy::too_many_arguments)] // mirrors the authored Trigger fields in test tables
+fn trigger_emitting(
+    shape: ParticleFieldShape3D,
+    offset: [f32; 3],
+    kill_on_enter: bool,
+    kill_on_exit: bool,
+    emit_on_enter: Option<&str>,
+    emit_on_exit: Option<&str>,
+    emit_count: u32,
+    emit_max_depth: u32,
+    emit_inherit_velocity: f32,
+) -> ParticleModule3D {
+    ParticleModule3D::Trigger {
+        shape,
+        offset,
+        kill_on_enter,
+        kill_on_exit,
+        emit_on_enter: emit_on_enter.map(str::to_owned),
+        emit_on_exit: emit_on_exit.map(str::to_owned),
+        emit_count,
+        emit_max_depth,
+        emit_inherit_velocity,
+    }
+}
+
+fn trigger_target(name: &str, color: [f32; 4], size: f32, speed: f32) -> ParticleEmitter3D {
+    let mut emitter = named_emitter(name);
+    emitter.lifetime = 10.0;
+    emitter.color = color;
+    emitter.size = size;
+    emitter.speed = speed;
+    emitter.direction = Some([1.0, 0.0, 0.0]);
+    emitter.cone_angle = Some(0.0);
+    emitter
+}
+
+fn trigger_emit_scene(
+    parent: ParticleEmitter3D,
+    targets: impl IntoIterator<Item = (Vec3, ParticleEmitter3D)>,
+) -> (SceneGraph, NodeId) {
+    let mut scene = SceneGraph::new(8);
+    for (translation, emitter) in targets {
+        let owner = scene
+            .spawn(
+                None,
+                Transform {
+                    translation,
+                    ..Transform::default()
+                },
+            )
+            .unwrap();
+        scene.insert_component(owner, emitter).unwrap();
+    }
+    let owner = scene.spawn(None, Transform::default()).unwrap();
+    scene.insert_component(owner, parent).unwrap();
+    (scene, owner)
 }
 
 fn crossing_emitter(modules: Vec<ParticleModule3D>, speed: f32) -> ParticleEmitter3D {
@@ -491,4 +554,501 @@ fn reauthoring_a_trigger_rebaselines_state_without_fabricating_a_crossing() {
         ParticleTriggerKind3D::Enter
     );
     assert_eq!(system.trigger_events()[0].position, [9.5, 0.0, 0.0]);
+}
+
+#[test]
+fn trigger_emit_on_enter_and_exit_spawn_target_descriptor_children_at_the_particle() {
+    let enter_target = trigger_target("enter_spark", [0.2, 0.4, 0.6, 1.0], 2.0, 1.0);
+    let exit_target = trigger_target("exit_spark", [0.0, 0.0, 1.0, 1.0], 3.0, 2.0);
+    let mut parent = crossing_emitter(
+        vec![trigger_emitting(
+            sphere(1.0),
+            [2.0, 0.0, 0.0],
+            false,
+            false,
+            Some("enter_spark"),
+            Some("exit_spark"),
+            2,
+            1,
+            0.0,
+        )],
+        4.0,
+    );
+    parent.name = Some("parent".into());
+    parent.lifetime = 10.0;
+    let (scene, _) = trigger_emit_scene(
+        parent,
+        [
+            (Vec3::new(10.0, 0.0, 0.0), enter_target),
+            (Vec3::new(-10.0, 0.0, 0.0), exit_target),
+        ],
+    );
+    let mut system = ParticleSystem::build(&scene, 32).unwrap();
+    assert_eq!(system.len(), 1);
+
+    system.step(&scene, 0.25).unwrap(); // x = 1.0, boundary outside
+    assert!(system.trigger_events().is_empty());
+    assert_eq!(system.len(), 1);
+
+    system.step(&scene, 0.125).unwrap(); // x = 1.5, Enter
+    assert_eq!(system.len(), 3, "two enter children spawned");
+    let events = system.trigger_events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, ParticleTriggerKind3D::Enter);
+    assert_eq!(events[0].position, [1.5, 0.0, 0.0]);
+    assert!(!events[0].killed);
+    assert!(system.collision_events().is_empty());
+    for index in [1, 2] {
+        let child = system.particles()[index];
+        assert_eq!(
+            child.position,
+            [1.5, 0.0, 0.0],
+            "children spawn at the triggering particle, not the target origin"
+        );
+        assert_eq!(child.velocity, [1.0, 0.0, 0.0], "enter target speed");
+        assert_eq!(child.color, [0.2, 0.4, 0.6, 1.0], "enter target descriptor");
+        assert!(close(child.size, 2.0, "enter target size"));
+        assert!(close(child.lifetime, 10.0, "enter target lifetime"));
+        assert_eq!(system.particle_depths[index], 1);
+    }
+
+    system.step(&scene, 0.125).unwrap(); // parent x = 2.0, inside
+    system.step(&scene, 0.125).unwrap(); // parent x = 2.5, inside
+    assert_eq!(system.trigger_events().len(), 1);
+    assert_eq!(system.len(), 3);
+    system.step(&scene, 0.125).unwrap(); // parent x = 3.0, boundary -> Exit
+    assert_eq!(system.len(), 5, "two exit children spawned");
+    let events = system.trigger_events();
+    assert_eq!(events.len(), 2);
+    assert_eq!(events[1].kind, ParticleTriggerKind3D::Exit);
+    assert_eq!(events[1].position, [3.0, 0.0, 0.0]);
+    assert!(!events[1].killed);
+    for index in [3, 4] {
+        let child = system.particles()[index];
+        assert_eq!(child.position, [3.0, 0.0, 0.0]);
+        assert_eq!(child.velocity, [2.0, 0.0, 0.0], "exit target speed");
+        assert_eq!(child.color, [0.0, 0.0, 1.0, 1.0], "exit target descriptor");
+        assert!(close(child.size, 3.0, "exit target size"));
+        assert!(close(child.lifetime, 10.0, "exit target lifetime"));
+        assert_eq!(system.particle_depths[index], 1);
+    }
+    assert!(close(
+        system.particles()[1].position[0],
+        1.875,
+        "enter children first integrate on the following step"
+    ));
+}
+
+#[test]
+fn trigger_emit_inherits_a_fraction_of_the_parent_velocity() {
+    let target = trigger_target("spark", [1.0; 4], 1.0, 1.0);
+    let mut parent = crossing_emitter(
+        vec![trigger_emitting(
+            sphere(1.0),
+            [2.0, 0.0, 0.0],
+            false,
+            false,
+            Some("spark"),
+            None,
+            1,
+            1,
+            0.5,
+        )],
+        4.0,
+    );
+    parent.name = Some("parent".into());
+    parent.lifetime = 10.0;
+    let (scene, _) = two_emitter_scene(parent, target);
+    let mut system = ParticleSystem::build(&scene, 8).unwrap();
+    system.step(&scene, 0.25).unwrap();
+    system.step(&scene, 0.125).unwrap();
+    assert_eq!(system.len(), 2);
+    let child = system.particles()[1];
+    assert!(close(
+        child.velocity[0],
+        3.0,
+        "target speed 1 + inherit 0.5 * parent speed 4"
+    ));
+    assert_eq!(system.particle_depths[1], 1);
+    assert_eq!(child.position, [1.5, 0.0, 0.0]);
+}
+
+#[test]
+fn trigger_emit_count_and_system_capacity_are_bounded() {
+    // Count limits one firing when capacity is available.
+    let target = trigger_target("spark", [1.0; 4], 1.0, 0.0);
+    let mut parent = crossing_emitter(
+        vec![trigger_emitting(
+            sphere(1.0),
+            [2.0, 0.0, 0.0],
+            false,
+            false,
+            Some("spark"),
+            None,
+            3,
+            1,
+            0.0,
+        )],
+        4.0,
+    );
+    parent.name = Some("parent".into());
+    parent.lifetime = 10.0;
+    let (scene, _) = two_emitter_scene(parent.clone(), target.clone());
+    let mut system = ParticleSystem::build(&scene, 32).unwrap();
+    system.step(&scene, 0.25).unwrap();
+    system.step(&scene, 0.125).unwrap();
+    assert_eq!(system.len(), 4, "one parent plus emit_count = 3 children");
+
+    // System capacity caps the same firing.
+    let (scene, _) = two_emitter_scene(parent, target);
+    let mut capped = ParticleSystem::build(&scene, 3).unwrap();
+    assert_eq!(capped.len(), 1);
+    capped.step(&scene, 0.25).unwrap();
+    capped.step(&scene, 0.125).unwrap();
+    assert_eq!(
+        capped.len(),
+        3,
+        "capacity 3 leaves room for two of the emit_count = 3 children"
+    );
+    assert_eq!(capped.trigger_events().len(), 1);
+}
+
+#[test]
+fn trigger_emit_max_depth_limits_child_generations() {
+    let build = |b_max_depth: u32| {
+        let mut b = named_emitter("b");
+        b.lifetime = 10.0;
+        b.speed = 8.0;
+        b.direction = Some([1.0, 0.0, 0.0]);
+        b.cone_angle = Some(0.0);
+        b.modules = vec![trigger_emitting(
+            sphere(1.0),
+            [6.0, 0.0, 0.0],
+            false,
+            false,
+            Some("c"),
+            None,
+            1,
+            b_max_depth,
+            0.0,
+        )];
+        let c = named_emitter("c");
+        let mut a = named_emitter("a");
+        a.initial_burst = 1;
+        a.lifetime = 10.0;
+        a.speed = 8.0;
+        a.direction = Some([1.0, 0.0, 0.0]);
+        a.cone_angle = Some(0.0);
+        a.modules = vec![trigger_emitting(
+            sphere(1.0),
+            [2.0, 0.0, 0.0],
+            false,
+            false,
+            Some("b"),
+            None,
+            1,
+            2,
+            0.0,
+        )];
+        let (scene, _) = trigger_emit_scene(a, [(Vec3::ZERO, b), (Vec3::ZERO, c)]);
+        let system = ParticleSystem::build(&scene, 32).unwrap();
+        (scene, system)
+    };
+
+    for (b_max_depth, expected_depths) in [(1_u32, vec![0_u32, 1]), (2, vec![0, 1, 2])] {
+        let (scene, mut system) = build(b_max_depth);
+        assert_eq!(system.len(), 1);
+        system.step(&scene, 0.25).unwrap(); // a enters its volume, emits b (depth 1)
+        assert_eq!(system.len(), 2, "max_depth {b_max_depth}: first generation");
+        assert_eq!(system.particle_depths, vec![0, 1]);
+        system.step(&scene, 0.25).unwrap(); // b is still outside its own volume
+        assert_eq!(system.len(), 2);
+        system.step(&scene, 0.25).unwrap(); // b enters -> may emit c (depth 2)
+        assert_eq!(
+            system.len(),
+            expected_depths.len(),
+            "max_depth {b_max_depth} bounds the second generation"
+        );
+        assert_eq!(system.particle_depths, expected_depths);
+        // The parent entered at x = 2 and left at x = 4; the depth-1 child
+        // entered the second volume at x = 6.
+        assert_eq!(system.trigger_events().len(), 3);
+        assert_eq!(system.trigger_events()[1].kind, ParticleTriggerKind3D::Exit);
+        assert_eq!(
+            system.trigger_events()[2].kind,
+            ParticleTriggerKind3D::Enter
+        );
+        assert_eq!(system.trigger_events()[2].position, [6.0, 0.0, 0.0]);
+        assert!(system.trigger_events().iter().all(|event| !event.killed));
+        if b_max_depth == 2 {
+            assert_eq!(system.particles()[2].position, [6.0, 0.0, 0.0]);
+        }
+    }
+}
+
+#[test]
+fn trigger_emit_self_target_is_bounded_and_does_not_recurse_within_a_step() {
+    let mut recur = named_emitter("recur");
+    recur.lifetime = 10.0;
+    recur.initial_burst = 1;
+    recur.speed = 8.0;
+    recur.direction = Some([1.0, 0.0, 0.0]);
+    recur.cone_angle = Some(0.0);
+    recur.modules = vec![trigger_emitting(
+        sphere(1.0),
+        [2.0, 0.0, 0.0],
+        false,
+        false,
+        Some("recur"),
+        None,
+        2,
+        ParticleSubEmitter3D::MAX_DEPTH,
+        0.0,
+    )];
+    let mut scene = SceneGraph::new(2);
+    let owner = scene.spawn(None, Transform::default()).unwrap();
+    scene.insert_component(owner, recur).unwrap();
+    let mut system = ParticleSystem::build(&scene, 64).unwrap();
+    assert_eq!(system.len(), 1);
+    system.step(&scene, 0.25).unwrap(); // x = 2, Enter
+    assert_eq!(
+        system.len(),
+        3,
+        "one parent plus two children; children are not integrated in the same step"
+    );
+    assert_eq!(system.particle_depths, vec![0, 1, 1]);
+    assert_eq!(system.trigger_events().len(), 1);
+    for _ in 0..5 {
+        system.step(&scene, 0.25).unwrap();
+    }
+    assert_eq!(system.len(), 3, "no unbounded self-emission cascade");
+}
+
+#[test]
+fn trigger_emit_fires_on_the_same_transition_as_kill() {
+    let target = trigger_target("spark", [0.1, 0.2, 0.3, 1.0], 2.0, 0.0);
+    let mut parent = crossing_emitter(
+        vec![trigger_emitting(
+            sphere(1.0),
+            [2.0, 0.0, 0.0],
+            true,
+            false,
+            Some("spark"),
+            None,
+            1,
+            1,
+            0.0,
+        )],
+        4.0,
+    );
+    parent.name = Some("parent".into());
+    parent.lifetime = 10.0;
+    let (scene, _) = two_emitter_scene(parent, target);
+    let mut system = ParticleSystem::build(&scene, 8).unwrap();
+    system.step(&scene, 0.25).unwrap(); // x = 1.0, boundary outside
+    assert_eq!(system.len(), 1);
+    system.step(&scene, 0.125).unwrap(); // x = 1.5, Enter + kill_on_enter + emit
+
+    let events = system.trigger_events();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].kind, ParticleTriggerKind3D::Enter);
+    assert!(events[0].killed, "the event reports the kill");
+    assert_eq!(events[0].position, [1.5, 0.0, 0.0]);
+    assert_eq!(
+        system.len(),
+        1,
+        "the killed parent is replaced by its emitted child"
+    );
+    let child = system.particles()[0];
+    assert_eq!(
+        child.position,
+        [1.5, 0.0, 0.0],
+        "the child spawns at the transition position"
+    );
+    assert_eq!(child.color, [0.1, 0.2, 0.3, 1.0]);
+    assert_eq!(system.particle_depths, vec![1]);
+}
+
+#[test]
+fn trigger_emit_fields_serialize_and_validate_bounds() {
+    let default: ParticleModule3D =
+        serde_json::from_str(r#"{"type":"trigger","shape":{"type":"sphere","radius":2.0}}"#)
+            .unwrap();
+    let ParticleModule3D::Trigger {
+        emit_on_enter,
+        emit_on_exit,
+        emit_count,
+        emit_max_depth,
+        emit_inherit_velocity,
+        ..
+    } = &default
+    else {
+        unreachable!("a trigger module deserialized");
+    };
+    assert_eq!(*emit_on_enter, None);
+    assert_eq!(*emit_on_exit, None);
+    assert_eq!(*emit_count, 1);
+    assert_eq!(*emit_max_depth, 1);
+    assert_eq!(*emit_inherit_velocity, 0.0);
+    assert!(default.valid(), "legacy JSON uses neutral emit defaults");
+
+    let emitting: ParticleModule3D = serde_json::from_str(
+        r#"{"type":"trigger","shape":{"type":"sphere","radius":2.0},"emit_on_enter":"spark","emit_on_exit":"spark","emit_count":3,"emit_max_depth":2,"emit_inherit_velocity":0.5}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        emitting,
+        trigger_emitting(
+            sphere(2.0),
+            [0.0; 3],
+            false,
+            false,
+            Some("spark"),
+            Some("spark"),
+            3,
+            2,
+            0.5,
+        )
+    );
+    assert!(emitting.valid());
+    let json = serde_json::to_string(&emitting).unwrap();
+    assert!(json.contains(r#""emit_on_enter":"spark""#));
+    assert_eq!(
+        serde_json::from_str::<ParticleModule3D>(&json).unwrap(),
+        emitting
+    );
+
+    let emit =
+        |on_enter: Option<&str>, on_exit: Option<&str>, count: u32, depth: u32, inherit: f32| {
+            trigger_emitting(
+                sphere(1.0),
+                [0.0; 3],
+                false,
+                false,
+                on_enter,
+                on_exit,
+                count,
+                depth,
+                inherit,
+            )
+        };
+    assert!(
+        emit(
+            Some("spark"),
+            Some("spark"),
+            ParticleSubEmitter3D::MAX_COUNT,
+            ParticleSubEmitter3D::MAX_DEPTH,
+            1.0,
+        )
+        .valid()
+    );
+    let long_target = "x".repeat(ParticleEmitter3D::MAX_NAME_LEN + 1);
+    let invalid = [
+        emit(Some(""), None, 1, 1, 0.0),
+        emit(None, Some(long_target.as_str()), 1, 1, 0.0),
+        emit(Some("spark"), None, 0, 1, 0.0),
+        emit(
+            Some("spark"),
+            None,
+            ParticleSubEmitter3D::MAX_COUNT + 1,
+            1,
+            0.0,
+        ),
+        emit(Some("spark"), None, 1, 0, 0.0),
+        emit(
+            Some("spark"),
+            None,
+            1,
+            ParticleSubEmitter3D::MAX_DEPTH + 1,
+            0.0,
+        ),
+        emit(Some("spark"), None, 1, 1, -0.01),
+        emit(Some("spark"), None, 1, 1, 1.01),
+        emit(Some("spark"), None, 1, 1, f32::NAN),
+    ];
+    for module in &invalid {
+        assert!(!module.valid(), "{module:?}");
+    }
+}
+
+#[test]
+fn trigger_emit_targets_require_unique_active_emitters() {
+    let missing = trigger_emitting(
+        sphere(1.0),
+        [0.0; 3],
+        false,
+        false,
+        Some("ghost"),
+        None,
+        1,
+        1,
+        0.0,
+    );
+    let mut parent = module_emitter(0.0, vec![missing.clone()]);
+    parent.name = Some("parent".into());
+    parent.initial_burst = 0;
+    let mut scene = SceneGraph::new(8);
+    let owner = scene.spawn(None, Transform::default()).unwrap();
+    scene.insert_component(owner, parent.clone()).unwrap();
+    assert!(
+        ParticleSystem::build(&scene, 16).is_err(),
+        "build rejects a missing trigger emit target"
+    );
+    let ghost = scene.spawn(None, Transform::default()).unwrap();
+    scene
+        .insert_component(ghost, named_emitter("ghost"))
+        .unwrap();
+    let mut system = ParticleSystem::build(&scene, 16).unwrap();
+
+    let mut bad = module_emitter(
+        0.0,
+        vec![trigger_emitting(
+            sphere(1.0),
+            [0.0; 3],
+            false,
+            false,
+            Some("nobody"),
+            None,
+            1,
+            1,
+            0.0,
+        )],
+    );
+    bad.name = Some("bad".into());
+    assert!(
+        system.set_emitter(owner, bad.clone()).is_err(),
+        "set_emitter rejects an unknown target"
+    );
+    assert_eq!(
+        system.emitter_count(),
+        2,
+        "the rejected replacement is not applied"
+    );
+    let orphan = scene.spawn(None, Transform::default()).unwrap();
+    scene.insert_component(orphan, bad).unwrap();
+    assert!(
+        system.sync(&scene).is_err(),
+        "sync rejects an emitter with a missing target"
+    );
+}
+
+#[test]
+fn trigger_without_emit_fields_spawns_nothing() {
+    let mut parent = crossing_emitter(
+        vec![trigger(sphere(1.0), [2.0, 0.0, 0.0], false, false)],
+        4.0,
+    );
+    parent.name = Some("parent".into());
+    parent.lifetime = 10.0;
+    let target = named_emitter("spark");
+    let (scene, _) = two_emitter_scene(parent, target);
+    let mut system = ParticleSystem::build(&scene, 16).unwrap();
+    system.step(&scene, 0.25).unwrap();
+    system.step(&scene, 0.125).unwrap(); // Enter
+    assert_eq!(system.trigger_events().len(), 1);
+    assert_eq!(
+        system.len(),
+        1,
+        "a Trigger without emit targets spawns no children"
+    );
 }

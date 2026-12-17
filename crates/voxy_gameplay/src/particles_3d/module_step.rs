@@ -25,6 +25,7 @@
 //! immediately evaluated value, so the host's linear interpolation yields
 //! exactly the curve sample. See `curves` for the semantics.
 
+use super::collision_events::CollisionEventStep;
 use super::curves::EmitterCurves3D;
 use super::trigger::TriggerStep;
 use super::world_collision::WorldCollisionStep;
@@ -229,6 +230,7 @@ pub(super) fn integrate_particle(
     dt: f32,
     world_step: Option<&mut WorldCollisionStep<'_>>,
     trigger_step: Option<&mut TriggerStep<'_>>,
+    mut collision_step: Option<&mut CollisionEventStep<'_>>,
 ) {
     particle.age += dt;
     let damping = (-particle.damping * dt).exp();
@@ -363,7 +365,7 @@ pub(super) fn integrate_particle(
         }
         if alive {
             if let Some(world_step) = world_step {
-                for module in modules {
+                for (module_index, module) in modules.iter().enumerate() {
                     if !matches!(module, ParticleModule3D::WorldCollision { .. }) {
                         continue;
                     }
@@ -378,21 +380,31 @@ pub(super) fn integrate_particle(
                         continue;
                     }
                     previous = position;
+                    let mut killed = effect.killed;
                     if effect.killed {
                         alive = false;
-                        break;
-                    }
-                    if effect.lifetime_loss > 0.0 {
+                    } else if effect.lifetime_loss > 0.0 {
                         particle.lifetime = (particle.lifetime - effect.lifetime_loss).max(0.0);
                         if particle.age >= particle.lifetime {
                             alive = false;
-                            break;
+                            killed = true;
                         }
+                    }
+                    if let Some(collision_step) = collision_step.as_deref_mut() {
+                        collision_events::record(
+                            collision_step,
+                            module_index as u32,
+                            &effect,
+                            killed,
+                        );
+                    }
+                    if !alive {
+                        break;
                     }
                 }
             }
             if alive && let Some(trigger_step) = trigger_step {
-                alive = !trigger::apply(trigger_step, modules, inverse, position);
+                alive = !trigger::apply(trigger_step, modules, inverse, position, velocity);
             }
         }
         if !alive {

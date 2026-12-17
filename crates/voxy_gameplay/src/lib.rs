@@ -169,11 +169,11 @@ pub use navigation::{
     validate_navigation_metadata,
 };
 pub use particles_3d::{
-    MAX_PARTICLE_TEXTURE_FRAMES_PER_SECOND, MAX_PARTICLE_TEXTURE_KEY_BYTES,
+    MAX_COLLISION_EVENTS, MAX_PARTICLE_TEXTURE_FRAMES_PER_SECOND, MAX_PARTICLE_TEXTURE_KEY_BYTES,
     MAX_PARTICLE_TEXTURE_TILES, MAX_TRIGGER_EVENTS, MIN_PARTICLE_TEXTURE_FRAMES_PER_SECOND,
-    Particle3D, ParticleBurst3D, ParticleCurve3D, ParticleCurveKey3D, ParticleEmitter3D,
-    ParticleFieldShape3D, ParticleGradient3D, ParticleGradientKey3D, ParticleModule3D,
-    ParticleModuleSpace3D, ParticleShape3D, ParticleSubEmitter3D, ParticleSystem,
+    Particle3D, ParticleBurst3D, ParticleCollisionEvent3D, ParticleCurve3D, ParticleCurveKey3D,
+    ParticleEmitter3D, ParticleFieldShape3D, ParticleGradient3D, ParticleGradientKey3D,
+    ParticleModule3D, ParticleModuleSpace3D, ParticleShape3D, ParticleSubEmitter3D, ParticleSystem,
     ParticleTextureSheet3D, ParticleTrail3D, ParticleTrailStrip3D, ParticleTrailVertex3D,
     ParticleTriggerEvent3D, ParticleTriggerKind3D, WORLD_COLLISION_QUERY_BUDGET,
 };
@@ -214,19 +214,20 @@ mod dynamics;
 mod particles_3d;
 mod triggers;
 pub use localization::{
-    LOCALIZATION_ASSET_TABLE_SCHEMA, LOCALIZATION_LOCALE_SCHEMA, LOCALIZATION_TABLE_SCHEMA,
-    LocalizationAssetEntry, LocalizationAssetTable, LocalizationEntry, LocalizationLocale,
-    LocalizationTable, MAX_LOCALIZATION_ARGUMENT_KEY_BYTES, MAX_LOCALIZATION_ARGUMENT_VALUE_BYTES,
+    AUDIO_LOCALIZED_CLIP_SCHEMA, AudioLocalizedClip, LOCALIZATION_ASSET_TABLE_SCHEMA,
+    LOCALIZATION_LOCALE_SCHEMA, LOCALIZATION_TABLE_SCHEMA, LocalizationAssetEntry,
+    LocalizationAssetTable, LocalizationEntry, LocalizationLocale, LocalizationTable,
+    MAX_LOCALIZATION_ARGUMENT_KEY_BYTES, MAX_LOCALIZATION_ARGUMENT_VALUE_BYTES,
     MAX_LOCALIZATION_ARGUMENTS, MAX_LOCALIZATION_ASSET_KEY_BYTES,
     MAX_LOCALIZATION_DROPDOWN_OPTIONS, MAX_LOCALIZATION_ENTRIES, MAX_LOCALIZATION_FORMAT_DEPTH,
     MAX_LOCALIZATION_FORMATTED_BYTES, MAX_LOCALIZATION_KEY_BYTES, MAX_LOCALIZATION_LOCALE_BYTES,
     MAX_LOCALIZATION_LOCALES, MAX_LOCALIZATION_TABLE_TEXT_BYTES, MAX_LOCALIZATION_TEXT_BYTES,
     MAX_LOCALIZATION_TRANSLATIONS, PluralCategory, UI_LOCALIZED_DROPDOWN_OPTIONS_SCHEMA,
-    UI_LOCALIZED_IMAGE_SCHEMA, UI_LOCALIZED_INPUT_HINTS_SCHEMA, UI_LOCALIZED_TEXT_SCHEMA,
-    UI_LOCALIZED_TOOLTIP_SCHEMA, UiLocalizedDropdownOptions, UiLocalizedImage,
-    UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip, cardinal_plural_category,
-    format_localized_text, format_localized_text_for_locale, switch_scene_locale,
-    validate_localization_metadata,
+    UI_LOCALIZED_FONT_SCHEMA, UI_LOCALIZED_IMAGE_SCHEMA, UI_LOCALIZED_INPUT_HINTS_SCHEMA,
+    UI_LOCALIZED_TEXT_SCHEMA, UI_LOCALIZED_TOOLTIP_SCHEMA, UiLocalizedDropdownOptions,
+    UiLocalizedFont, UiLocalizedImage, UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip,
+    cardinal_plural_category, format_localized_text, format_localized_text_for_locale,
+    resolve_scene_localized_asset, switch_scene_locale, validate_localization_metadata,
 };
 pub use triggers::{
     BoxTrigger, MAX_PAIRS as MAX_TRIGGER_PAIRS, TriggerEvent, TriggerPhase, TriggerTracker,
@@ -261,7 +262,8 @@ pub use ui_scene::{
     UiScroll, UiSpriteElement, UiSpriteImage, UiTabPage, UiText, UiTextAlign, UiTextAlignment,
     UiTextInput, UiTextScale, UiTextVAlign, UiTooltip, UiTooltipView, append_focus_ring,
     control_overlay_rects, extract_scene_ui, extract_scene_ui_with_localization,
-    resolve_all_scene_ui_localized_image_keys, ui_image_patches,
+    resolve_all_scene_ui_localized_font_keys, resolve_all_scene_ui_localized_image_keys,
+    ui_image_patches,
 };
 pub use ui_scrollbar::{scrollbar_input_rects, scrollbar_rects};
 pub use ui_text::{
@@ -517,6 +519,7 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<AudioCone>("game.audio-cone.v1")?;
     registry.register::<AudioReverb>("game.audio-reverb.v1")?;
     registry.register::<AudioRange>("game.audio-range.v1")?;
+    registry.register::<AudioLocalizedClip>("game.audio-localized-clip.v1")?;
     registry.register::<AudioMixerGroupElement>("game.audio-mixer-group.v1")?;
     registry.register::<AudioMixerSnapshotElement>("game.audio-mixer-snapshot.v1")?;
     registry.register::<AudioMixerSnapshotSelector>("game.audio-mixer-snapshot-selector.v1")?;
@@ -540,6 +543,7 @@ pub fn register_scene_presentation(registry: &mut ComponentRegistry) -> Result<(
     registry.register::<LocalizationLocale>("game.localization-locale.v1")?;
     registry.register::<UiLocalizedText>("game.ui-localized-text.v1")?;
     registry.register::<UiLocalizedImage>("game.ui-localized-image.v1")?;
+    registry.register::<UiLocalizedFont>("game.ui-localized-font.v1")?;
     registry.register::<UiLocalizedTooltip>("game.ui-localized-tooltip.v1")?;
     registry.register::<UiLocalizedDropdownOptions>("game.ui-localized-dropdown-options.v1")?;
     registry.register::<UiLocalizedInputHints>("game.ui-localized-input-hints.v1")?;

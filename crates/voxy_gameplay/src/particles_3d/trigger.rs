@@ -38,6 +38,20 @@
 //! prewarmed system can already hold events before its first `step`. That
 //! includes the scene-less `clear()` re-prewarm: trigger sampling needs no
 //! scene snapshot (`WorldCollision` is the only stage it skips).
+//!
+//! `emit_on_enter` / `emit_on_exit` add an optional sub-emitter action to a
+//! transition. The named target is a unique active emitter (validated like a
+//! `ParticleSubEmitter3D` target). Each matching transition queues one
+//! [`TriggerEmitRequest`] carrying the sampled world position, the particle
+//! velocity at the sample and the triggering particle's recursion depth. The
+//! requests are resolved in particle-index then module-index order after the
+//! step's integration loop and compaction; children use the target emitter's
+//! descriptor, spawn at the triggering particle's position, inherit
+//! `velocity * emit_inherit_velocity`, receive `depth + 1` and are bounded by
+//! `emit_max_depth`, `ParticleSubEmitter3D::MAX_DEPTH` and the system
+//! capacity. They are first integrated on the next step. A transition always
+//! logs its event before queueing the emit action, and killing the particle
+//! does not suppress that emit action.
 
 use super::helpers::shape_contains;
 use super::*;
@@ -75,14 +89,37 @@ pub struct ParticleTriggerEvent3D {
     pub killed: bool,
 }
 
+/// One queued `Trigger` sub-emitter action, resolved after the integration loop.
+///
+/// See the module documentation for ordering, bounds and inheritance.
+pub(super) struct TriggerEmitRequest {
+    /// Unique `name` of the active target emitter whose descriptor spawns children.
+    pub target: String,
+    /// World-space particle position at the sampled transition.
+    pub position: Vec3,
+    /// World-space particle velocity at the sampled transition.
+    pub velocity: Vec3,
+    /// Recursion depth of the triggering particle (children receive `depth + 1`).
+    pub depth: u32,
+    /// Children spawned per triggering particle.
+    pub count: u32,
+    /// Children may be emitted while the triggering depth is below this value.
+    pub max_depth: u32,
+    /// Fraction of the triggering particle's velocity added to each child.
+    pub inherit_velocity: f32,
+}
+
 /// Per-particle, per-module trigger containment state and event sink for one
 /// `integrate_particle` call. `state` is the live particle's bitmask.
 pub(super) struct TriggerStep<'a> {
     pub state: &'a mut u32,
     pub events: &'a mut Vec<ParticleTriggerEvent3D>,
+    pub emits: &'a mut Vec<TriggerEmitRequest>,
     pub emitter_id: u32,
     pub owner: NodeId,
     pub particle: u32,
+    /// Recursion depth of the triggering particle.
+    pub depth: u32,
 }
 
 /// Whether `position` is inside `shape` in emitter-local space around `offset`.
@@ -137,6 +174,7 @@ pub(super) fn apply(
     modules: &[ParticleModule3D],
     inverse: Mat4,
     position: Vec3,
+    velocity: Vec3,
 ) -> bool {
     let mut killed = false;
     for (index, module) in modules.iter().enumerate() {
@@ -145,6 +183,11 @@ pub(super) fn apply(
             offset,
             kill_on_enter,
             kill_on_exit,
+            emit_on_enter,
+            emit_on_exit,
+            emit_count,
+            emit_max_depth,
+            emit_inherit_velocity,
         } = module
         else {
             continue;
@@ -166,6 +209,10 @@ pub(super) fn apply(
             ParticleTriggerKind3D::Enter => *kill_on_enter,
             ParticleTriggerKind3D::Exit => *kill_on_exit,
         };
+        let emit_target = match kind {
+            ParticleTriggerKind3D::Enter => emit_on_enter.as_deref(),
+            ParticleTriggerKind3D::Exit => emit_on_exit.as_deref(),
+        };
         push_event(
             step.events,
             ParticleTriggerEvent3D {
@@ -178,6 +225,20 @@ pub(super) fn apply(
                 killed: killed_now,
             },
         );
+        if let Some(target) = emit_target
+            && step.depth < *emit_max_depth
+            && step.depth < ParticleSubEmitter3D::MAX_DEPTH
+        {
+            step.emits.push(TriggerEmitRequest {
+                target: target.to_owned(),
+                position,
+                velocity,
+                depth: step.depth,
+                count: *emit_count,
+                max_depth: *emit_max_depth,
+                inherit_velocity: *emit_inherit_velocity,
+            });
+        }
         if killed_now {
             killed = true;
             break;

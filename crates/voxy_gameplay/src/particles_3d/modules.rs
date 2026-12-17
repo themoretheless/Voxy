@@ -275,7 +275,18 @@ pub enum ParticleModuleSpace3D {
 /// gameplay queries; absent collides with every scene collider.
 /// `WorldCollision` needs a `SceneGraph` step: it is skipped in a scene-less
 /// `clear()` re-prewarm (all other steps and prewarm passes that have a scene
-/// run it).
+/// run it). Every resolved contact appends one `ParticleCollisionEvent3D` to
+/// the owning system's bounded collision log (`MAX_COLLISION_EVENTS`, oldest
+/// dropped first): emitter `owner` / `emitter` id, transient `particle` index,
+/// `module` index, the contact `position` on the collider face (before the
+/// `1e-4` skin push-out), outward `normal`, pre-response `speed`, `bounced`
+/// (true for a non-kill contact) and `killed` (true when this contact removed
+/// the particle, either via `kill` or via a `lifetime_loss` death). Read the
+/// log with `collision_events`, `drain_collision_events` and
+/// `clear_collision_events`; `ParticleSystem::clear` empties it. Events are
+/// recorded in particle index then authored module order, including prewarm
+/// passes; a contact that kills or exhausts lifetime is logged before removal.
+/// Module-free and legacy emitters never record collision events.
 ///
 /// ## `Trigger`
 ///
@@ -299,6 +310,26 @@ pub enum ParticleModuleSpace3D {
 /// `module` index, `Enter`/`Exit` kind, world `position` and the `killed` flag.
 /// Read them with `ParticleSystem::trigger_events`, `drain_trigger_events` or
 /// `clear_trigger_events`; `clear` empties the log and the containment state.
+///
+/// `emit_on_enter` / `emit_on_exit` optionally name an active emitter (unique
+/// `name`, like `ParticleSubEmitter3D::target`) whose descriptor spawns
+/// `emit_count` children at the triggering particle's sampled world position
+/// on the matching transition. Children inherit `parent_velocity *
+/// emit_inherit_velocity`, get recursion depth `parent_depth + 1` and are
+/// emitted only while `parent_depth < emit_max_depth` and below
+/// `ParticleSubEmitter3D::MAX_DEPTH`; the system `capacity` caps all children.
+/// Triggered emission ignores the target's `enabled` flag but requires the
+/// target to be an active emitter. It uses the same spawn path as
+/// `ParticleSubEmitter3D` rules: children use the target descriptor and
+/// modules, are appended after the step's integration loop (first integrated
+/// on the next step) and are resolved in particle-index then module-index
+/// order before death sub-emitter rules of the same step. A transition that
+/// kills logs `killed = true` and still queues its emit action before the
+/// particle is removed. The emit fields default to no target (`None`), count
+/// `1`, depth `1` and inherit `0.0`, so a legacy `Trigger` spawns nothing and
+/// consumes no random numbers. `valid()` rejects malformed target names and
+/// out-of-range count/depth/inherit values; build/sync/spawn/set_emitter reject
+/// a target that does not name an active emitter.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ParticleModule3D {
@@ -478,7 +509,8 @@ pub enum ParticleModule3D {
         collides_with: Option<crate::CollisionLayers>,
     },
     /// Detect the particle entering or leaving a bounded volume and log the
-    /// transition in the owning `ParticleSystem`'s bounded trigger event log.
+    /// transition in the owning `ParticleSystem`'s bounded trigger event log;
+    /// optionally emit children from a named active emitter.
     Trigger {
         shape: ParticleFieldShape3D,
         #[serde(default)]
@@ -489,6 +521,21 @@ pub enum ParticleModule3D {
         /// Kill the particle when it crosses out of the volume.
         #[serde(default)]
         kill_on_exit: bool,
+        /// Optional unique `name` of an active emitter spawned on `Enter`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        emit_on_enter: Option<String>,
+        /// Optional unique `name` of an active emitter spawned on `Exit`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        emit_on_exit: Option<String>,
+        /// Children spawned per triggering particle on a matching transition.
+        #[serde(default = "default_sub_emitter_count")]
+        emit_count: u32,
+        /// Children may be emitted while the triggering particle depth is below this.
+        #[serde(default = "default_sub_emitter_max_depth")]
+        emit_max_depth: u32,
+        /// Fraction of the triggering particle's velocity added to each child.
+        #[serde(default)]
+        emit_inherit_velocity: f32,
     },
 }
 
@@ -664,7 +711,21 @@ impl ParticleModule3D {
                 offset,
                 kill_on_enter: _,
                 kill_on_exit: _,
-            } => shape.valid() && finite_bounded(offset.iter().copied(), 1000.0),
+                emit_on_enter,
+                emit_on_exit,
+                emit_count,
+                emit_max_depth,
+                emit_inherit_velocity,
+            } => {
+                shape.valid()
+                    && finite_bounded(offset.iter().copied(), 1000.0)
+                    && emit_on_enter.as_deref().is_none_or(valid_emitter_name)
+                    && emit_on_exit.as_deref().is_none_or(valid_emitter_name)
+                    && (1..=ParticleSubEmitter3D::MAX_COUNT).contains(emit_count)
+                    && (1..=ParticleSubEmitter3D::MAX_DEPTH).contains(emit_max_depth)
+                    && emit_inherit_velocity.is_finite()
+                    && (0.0..=1.0).contains(emit_inherit_velocity)
+            }
         }
     }
 }

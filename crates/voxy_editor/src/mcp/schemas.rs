@@ -7,13 +7,13 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use voxy_gameplay::{
     AngularMotion, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter, AudioEchoFilter,
-    AudioHighPassFilter, AudioListener, AudioLowPassFilter, AudioMixerGroupElement,
-    AudioMixerSnapshotElement, AudioMixerSnapshotSelector, AudioRange, AudioReverb,
-    AudioReverbFilter, AudioSource, BoxCollider, BoxTrigger, CharacterBody, CollisionLayers,
-    FollowCamera, KinematicBody, LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource,
-    NavAgentElement, NavAreaElement, NavMeshLinkElement, NavObstacleElement, NavPolygonElement,
-    NpcDestination, NpcNavMeshDestination, NpcRoute, PhysicsJoint, PhysicsJointKind,
-    RigidPointForce, RigidPointLoads, UiElement,
+    AudioHighPassFilter, AudioListener, AudioLocalizedClip, AudioLowPassFilter,
+    AudioMixerGroupElement, AudioMixerSnapshotElement, AudioMixerSnapshotSelector, AudioRange,
+    AudioReverb, AudioReverbFilter, AudioSource, BoxCollider, BoxTrigger, CharacterBody,
+    CollisionLayers, FollowCamera, KinematicBody, LiquidBody, LiquidMassDistribution,
+    LiquidMassPart, LiquidSource, NavAgentElement, NavAreaElement, NavMeshLinkElement,
+    NavObstacleElement, NavPolygonElement, NpcDestination, NpcNavMeshDestination, NpcRoute,
+    PhysicsJoint, PhysicsJointKind, RigidPointForce, RigidPointLoads, UiElement,
 };
 use voxy_scene::ObjectId;
 
@@ -458,6 +458,14 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
             },
         ),
         entry(
+            "game.audio-localized-clip.v1",
+            "audio",
+            "Localizes snapshot AudioSourceSnapshot.descriptor.asset on a same-owner AudioSource via the active asset table (selected locale -> fallback -> default); missing key/translation keeps the authored asset and the authored scene stays untouched.",
+            &AudioLocalizedClip {
+                key: "audio.clip.intro".into(),
+            },
+        ),
+        entry(
             "game.audio-lowpass.v1",
             "audio",
             "Authored source low-pass biquad: cutoff 10..20000 Hz and resonance Q 1..5; processed after distortion and before high-pass/chorus/echo and the spatial chain.",
@@ -530,7 +538,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 104);
+        assert_eq!(schemas.len(), 106);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),

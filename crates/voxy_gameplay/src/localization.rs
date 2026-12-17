@@ -7,9 +7,9 @@
 //! `number` directives documented on [`format_localized_text_for_locale`].
 //!
 //! [`LocalizationAssetTable`] applies the same locale rules to mapping
-//! localization keys to UI image texture keys; [`UiLocalizedImage`] resolves
-//! into a snapshot copy of the same-owner [`UiImage`]'s texture (or of the
-//! snapshot image materialized by a same-owner sprite image).
+//! localization keys to asset keys: UI image textures, UI font names and audio
+//! clip assets. [`UiLocalizedImage`], [`UiLocalizedFont`] and
+//! [`AudioLocalizedClip`] resolve into snapshot copies only.
 
 use crate::GameplayError;
 use crate::UiInputHints;
@@ -37,10 +37,12 @@ pub const LOCALIZATION_TABLE_SCHEMA: &str = "game.localization-table.v1";
 pub const LOCALIZATION_ASSET_TABLE_SCHEMA: &str = "game.localization-asset-table.v1";
 pub const LOCALIZATION_LOCALE_SCHEMA: &str = "game.localization-locale.v1";
 pub const UI_LOCALIZED_TEXT_SCHEMA: &str = "game.ui-localized-text.v1";
+pub const UI_LOCALIZED_FONT_SCHEMA: &str = "game.ui-localized-font.v1";
 pub const UI_LOCALIZED_IMAGE_SCHEMA: &str = "game.ui-localized-image.v1";
 pub const UI_LOCALIZED_TOOLTIP_SCHEMA: &str = "game.ui-localized-tooltip.v1";
 pub const UI_LOCALIZED_DROPDOWN_OPTIONS_SCHEMA: &str = "game.ui-localized-dropdown-options.v1";
 pub const UI_LOCALIZED_INPUT_HINTS_SCHEMA: &str = "game.ui-localized-input-hints.v1";
+pub const AUDIO_LOCALIZED_CLIP_SCHEMA: &str = "game.audio-localized-clip.v1";
 
 pub const MAX_LOCALIZATION_ENTRIES: usize = 4096;
 pub const MAX_LOCALIZATION_LOCALES: usize = 64;
@@ -53,8 +55,10 @@ pub const MAX_LOCALIZATION_ARGUMENT_VALUE_BYTES: usize = 1024;
 pub const MAX_LOCALIZATION_TRANSLATIONS: usize = 16_384;
 pub const MAX_LOCALIZATION_TABLE_TEXT_BYTES: usize = 1_048_576;
 pub const MAX_LOCALIZATION_DROPDOWN_OPTIONS: usize = 64;
-/// Maximum UTF-8 byte length of one localized UI image asset key. Aligned with
-/// [`UiImage::texture`] so a resolved snapshot texture always stays valid.
+/// Maximum UTF-8 byte length of one localized asset key (UI image texture, UI
+/// font name or audio clip asset). Aligned with [`UiImage::texture`],
+/// [`UiText::font`](crate::UiText::font) and [`crate::AudioSource::asset`] so a
+/// resolved snapshot value always stays valid.
 pub const MAX_LOCALIZATION_ASSET_KEY_BYTES: usize = crate::ui_scene::MAX_UI_IMAGE_TEXTURE_KEY_BYTES;
 
 /// Stable keys mapped to translations. Locales are ASCII BCP 47-shaped tags
@@ -122,6 +126,19 @@ pub struct UiLocalizedText {
     pub arguments: BTreeMap<String, String>,
 }
 
+/// Replaces the snapshot [`UiText::font`](crate::UiText::font) with the font
+/// asset key resolved from the active [`LocalizationAssetTable`].
+///
+/// The owner must also have a [`UiElement`]; an element without `text` is a
+/// validated no-op. A missing key, translation or active asset table keeps the
+/// authored font. Resolution runs after text content formatting on a snapshot
+/// copy, so the authored descriptor is never mutated.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UiLocalizedFont {
+    pub key: String,
+}
+
 /// Replaces the snapshot image `texture` with the asset key resolved from the
 /// active [`LocalizationAssetTable`].
 ///
@@ -164,6 +181,20 @@ pub struct UiLocalizedDropdownOptions {
 pub struct UiLocalizedInputHints {
     pub gestures: UiLocalizedText,
     pub touch_buttons: UiLocalizedText,
+}
+
+/// Replaces the snapshot [`crate::AudioSource::asset`] with the clip asset key
+/// resolved from the active [`LocalizationAssetTable`] during scene audio
+/// extraction.
+///
+/// The owner must also have an [`AudioSource`](crate::AudioSource). Missing
+/// keys, translations or an inactive asset table keep the authored asset. Only
+/// the extracted [`AudioSourceSnapshot::descriptor`] copy is changed; the
+/// authored scene remains untouched.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AudioLocalizedClip {
+    pub key: String,
 }
 
 fn valid_locale(locale: &str) -> bool {
@@ -560,6 +591,13 @@ impl UiLocalizedText {
     }
 }
 
+impl UiLocalizedFont {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        valid_localization_key(&self.key)
+    }
+}
+
 impl UiLocalizedImage {
     #[must_use]
     pub fn valid(&self) -> bool {
@@ -588,6 +626,34 @@ impl UiLocalizedInputHints {
     pub fn valid(&self) -> bool {
         self.gestures.valid() && self.touch_buttons.valid()
     }
+}
+
+impl AudioLocalizedClip {
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        valid_localization_key(&self.key)
+    }
+}
+
+/// Resolves an asset key through the scene's active [`LocalizationAssetTable`].
+///
+/// Uses the active [`LocalizationLocale`] (when present) and the table's
+/// requested → fallback → default chain. Returns `None` when no asset table is
+/// active or the key has no translation in the chain, so callers keep the
+/// authored asset, font or texture. Shared by localized UI images, UI fonts
+/// and audio clips.
+///
+/// Malformed metadata and conflicting active localization components are
+/// rejected by [`validate_localization_metadata`], which snapshot extraction
+/// runs before resolving.
+#[must_use]
+pub fn resolve_scene_localized_asset<'a>(scene: &'a SceneGraph, key: &str) -> Option<&'a str> {
+    let (_, table) = scene.active_components::<LocalizationAssetTable>().next()?;
+    let requested = scene
+        .active_components::<LocalizationLocale>()
+        .next()
+        .map(|(_, locale)| locale.locale.as_str());
+    table.resolve(key, requested)
 }
 
 /// Switches the scene's active locale without editing a component by hand.
@@ -634,8 +700,9 @@ pub fn switch_scene_locale(scene: &mut SceneGraph, locale: &str) -> Result<(), G
 /// Inactive tables never participate in lookup.
 ///
 /// # Errors
-/// Rejects malformed tables, locale selections, localized text or image
-/// descriptors, missing same-owner companions or conflicting active owners.
+/// Rejects malformed tables, locale selections, localized text, image, font or
+/// audio-clip descriptors, missing same-owner companions or conflicting active
+/// owners.
 #[expect(
     clippy::too_many_lines,
     reason = "one validation pass covers text, asset and UI companion localization metadata"
@@ -711,6 +778,16 @@ pub fn validate_localization_metadata(scene: &SceneGraph) -> Result<(), Gameplay
             );
         }
     }
+    for (owner, localized) in scene.components::<UiLocalizedFont>() {
+        if !localized.valid() {
+            return Err("invalid game.ui-localized-font.v1 descriptor".into());
+        }
+        if scene.component::<UiElement>(owner)?.is_none() {
+            return Err(
+                "game.ui-localized-font.v1 requires a same-owner game.ui-element.v1".into(),
+            );
+        }
+    }
     for (owner, localized) in scene.components::<UiLocalizedTooltip>() {
         if !localized.valid() {
             return Err("invalid game.ui-localized-tooltip.v1 descriptor".into());
@@ -750,6 +827,16 @@ pub fn validate_localization_metadata(scene: &SceneGraph) -> Result<(), Gameplay
         if scene.component::<UiElement>(owner)?.is_none() {
             return Err(
                 "game.ui-localized-input-hints.v1 requires a same-owner game.ui-element.v1".into(),
+            );
+        }
+    }
+    for (owner, localized) in scene.components::<AudioLocalizedClip>() {
+        if !localized.valid() {
+            return Err("invalid game.audio-localized-clip.v1 descriptor".into());
+        }
+        if scene.component::<crate::AudioSource>(owner)?.is_none() {
+            return Err(
+                "game.audio-localized-clip.v1 requires a same-owner game.audio-source.v1".into(),
             );
         }
     }
@@ -2373,5 +2460,232 @@ mod tests {
         assert_eq!(selector.locale, "pt-BR");
         assert!(selector.set_locale("bad tag").is_err());
         assert_eq!(selector.locale, "pt-BR");
+    }
+
+    #[test]
+    fn localized_font_and_audio_clip_schema_shapes_deny_unknown_fields() {
+        assert_eq!(UI_LOCALIZED_FONT_SCHEMA, "game.ui-localized-font.v1");
+        assert_eq!(AUDIO_LOCALIZED_CLIP_SCHEMA, "game.audio-localized-clip.v1");
+
+        let font = serde_json::from_value::<UiLocalizedFont>(json!({"key": "font.body"})).unwrap();
+        assert!(font.valid());
+        assert_eq!(
+            serde_json::to_value(&font).unwrap(),
+            json!({"key": "font.body"})
+        );
+        assert!(
+            serde_json::from_value::<UiLocalizedFont>(json!({"key": "font.body", "extra": 1}))
+                .is_err()
+        );
+        assert!(serde_json::from_value::<UiLocalizedFont>(json!({})).is_err());
+
+        let clip =
+            serde_json::from_value::<AudioLocalizedClip>(json!({"key": "clip.intro"})).unwrap();
+        assert!(clip.valid());
+        assert_eq!(
+            serde_json::to_value(&clip).unwrap(),
+            json!({"key": "clip.intro"})
+        );
+        assert!(
+            serde_json::from_value::<AudioLocalizedClip>(
+                json!({"key": "clip.intro", "extra": false})
+            )
+            .is_err()
+        );
+        assert!(serde_json::from_value::<AudioLocalizedClip>(json!({})).is_err());
+
+        for key in [
+            String::new(),
+            "  ".into(),
+            "bad\nkey".into(),
+            "k".repeat(MAX_LOCALIZATION_KEY_BYTES + 1),
+        ] {
+            assert!(!UiLocalizedFont { key: key.clone() }.valid(), "{key:?}");
+            assert!(!AudioLocalizedClip { key: key.clone() }.valid(), "{key:?}");
+        }
+        for key in [
+            "font.body".to_owned(),
+            "k".repeat(MAX_LOCALIZATION_KEY_BYTES),
+        ] {
+            assert!(UiLocalizedFont { key: key.clone() }.valid(), "{key:?}");
+            assert!(AudioLocalizedClip { key }.valid());
+        }
+    }
+
+    #[test]
+    fn scene_localized_asset_lookup_follows_active_table_and_locale_chain() {
+        let mut scene = SceneGraph::new(4);
+        assert_eq!(resolve_scene_localized_asset(&scene, "hero"), None);
+        let table_owner = spawn_asset_table(&mut scene, asset_table());
+        assert_eq!(
+            resolve_scene_localized_asset(&scene, "hero"),
+            Some("ui/hero-en")
+        );
+        assert_eq!(
+            resolve_scene_localized_asset(&scene, "fallback_only"),
+            Some("ui/fallback-only")
+        );
+        assert_eq!(resolve_scene_localized_asset(&scene, "ja_only"), None);
+        assert_eq!(resolve_scene_localized_asset(&scene, "missing"), None);
+
+        let locale_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                locale_owner,
+                LocalizationLocale {
+                    locale: "de".into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            resolve_scene_localized_asset(&scene, "hero"),
+            Some("ui/hero-de")
+        );
+        assert_eq!(
+            resolve_scene_localized_asset(&scene, "both"),
+            Some("ui/both-fr")
+        );
+        assert_eq!(
+            resolve_scene_localized_asset(&scene, "default_only"),
+            Some("ui/default-only")
+        );
+        assert_eq!(resolve_scene_localized_asset(&scene, "ja_only"), None);
+
+        scene.set_active(table_owner, false).unwrap();
+        assert_eq!(resolve_scene_localized_asset(&scene, "hero"), None);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one scene covers orphan, inactive-owner and invalid-key validation for both descriptors"
+    )]
+    fn validation_rejects_orphan_localized_fonts_and_audio_clips_including_inactive_owners() {
+        let mut scene = SceneGraph::new(8);
+        let ui_owner = spawn_ui(&mut scene);
+        scene
+            .insert_component(
+                ui_owner,
+                UiLocalizedFont {
+                    key: "font.body".into(),
+                },
+            )
+            .unwrap();
+        let audio_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                audio_owner,
+                crate::AudioSource {
+                    asset: "audio/authored.wav".into(),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                audio_owner,
+                AudioLocalizedClip {
+                    key: "clip.intro".into(),
+                },
+            )
+            .unwrap();
+        validate_localization_metadata(&scene).unwrap();
+        crate::validate_game_descriptors(&scene, 8).unwrap();
+
+        // An inactive owner without its companion still rejects validation.
+        let orphan_font = scene.spawn(None, Transform::default()).unwrap();
+        scene.set_active(orphan_font, false).unwrap();
+        scene
+            .insert_component(
+                orphan_font,
+                UiLocalizedFont {
+                    key: "font.body".into(),
+                },
+            )
+            .unwrap();
+        let error = validate_localization_metadata(&scene)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("game.ui-localized-font.v1 requires a same-owner game.ui-element.v1"),
+            "{error}"
+        );
+        assert!(crate::validate_game_descriptors(&scene, 8).is_err());
+        scene
+            .remove_component::<UiLocalizedFont>(orphan_font)
+            .unwrap()
+            .unwrap();
+
+        let orphan_clip = scene.spawn(None, Transform::default()).unwrap();
+        scene.set_active(orphan_clip, false).unwrap();
+        scene
+            .insert_component(
+                orphan_clip,
+                AudioLocalizedClip {
+                    key: "clip.intro".into(),
+                },
+            )
+            .unwrap();
+        let error = validate_localization_metadata(&scene)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains(
+                "game.audio-localized-clip.v1 requires a same-owner game.audio-source.v1"
+            ),
+            "{error}"
+        );
+        assert!(crate::validate_game_descriptors(&scene, 8).is_err());
+        scene
+            .remove_component::<AudioLocalizedClip>(orphan_clip)
+            .unwrap()
+            .unwrap();
+
+        // Invalid keys reject on both active and inactive owners.
+        scene.set_active(ui_owner, false).unwrap();
+        scene.set_active(audio_owner, false).unwrap();
+        for bad in [
+            String::new(),
+            "  ".into(),
+            "bad\nkey".into(),
+            "k".repeat(MAX_LOCALIZATION_KEY_BYTES + 1),
+        ] {
+            scene
+                .component_mut::<UiLocalizedFont>(ui_owner)
+                .unwrap()
+                .unwrap()
+                .key = bad.clone();
+            let error = validate_localization_metadata(&scene)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("invalid game.ui-localized-font.v1 descriptor"),
+                "{error}"
+            );
+            scene
+                .component_mut::<UiLocalizedFont>(ui_owner)
+                .unwrap()
+                .unwrap()
+                .key = "font.body".into();
+
+            scene
+                .component_mut::<AudioLocalizedClip>(audio_owner)
+                .unwrap()
+                .unwrap()
+                .key = bad;
+            let error = validate_localization_metadata(&scene)
+                .unwrap_err()
+                .to_string();
+            assert!(
+                error.contains("invalid game.audio-localized-clip.v1 descriptor"),
+                "{error}"
+            );
+            scene
+                .component_mut::<AudioLocalizedClip>(audio_owner)
+                .unwrap()
+                .unwrap()
+                .key = "clip.intro".into();
+        }
+        validate_localization_metadata(&scene).unwrap();
     }
 }

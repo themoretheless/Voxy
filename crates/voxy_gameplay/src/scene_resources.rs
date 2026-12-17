@@ -9,8 +9,12 @@ pub type SceneFonts = BTreeMap<String, TextFont>;
 /// Decoded clips indexed by the scene's logical asset names.
 pub type SceneClips = BTreeMap<String, voxy_audio::Clip>;
 
-/// Includes inactive elements and tooltip-only fonts so editor, package and
-/// player observe the same complete dependency set before a hover occurs.
+/// Includes inactive elements, tooltip-only fonts and resolved
+/// `UiLocalizedFont` names for the active locale so editor, package and player
+/// observe the same complete dependency set before a hover occurs.
+///
+/// # Errors
+/// Rejects the UI font count budget and malformed localization metadata.
 pub fn scene_font_ids(scene: &SceneGraph) -> Result<BTreeSet<AssetId>, String> {
     let mut ids = BTreeSet::new();
     let labels = scene
@@ -21,6 +25,14 @@ pub fn scene_font_ids(scene: &SceneGraph) -> Result<BTreeSet<AssetId>, String> {
         .map(|(_, tip)| &tip.font);
     for id in labels.chain(tips) {
         ids.insert(AssetId(id.clone()));
+        if ids.len() > 8 {
+            return Err("game UI font count budget".into());
+        }
+    }
+    let localized = crate::ui_scene::resolve_all_scene_ui_localized_font_keys(scene)
+        .map_err(|error| error.to_string())?;
+    for font in localized {
+        ids.insert(AssetId(font));
         if ids.len() > 8 {
             return Err("game UI font count budget".into());
         }
@@ -143,4 +155,180 @@ pub fn load_scene_liquid(
     crate::SceneLiquidRuntime::new(scene, materials, physics::liquid::Config::default(), 128)
         .map(Some)
         .map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::localization::{
+        LocalizationAssetEntry, LocalizationAssetTable, LocalizationLocale, UiLocalizedFont,
+    };
+    use crate::{UiElement, UiText};
+    use voxy_scene::Transform;
+
+    fn label(font: &str) -> UiElement {
+        UiElement {
+            origin: [0.0; 2],
+            size: [1.0; 2],
+            color: [0.0; 4],
+            layer: 0,
+            enabled: true,
+            action: None,
+            text: Some(UiText {
+                font: font.into(),
+                content: "Label".into(),
+                size: 18.0,
+                color: [1.0; 4],
+            }),
+        }
+    }
+
+    fn font_table(default_locale: &str) -> LocalizationAssetTable {
+        LocalizationAssetTable {
+            default_locale: default_locale.into(),
+            fallback_locale: Some("fr".into()),
+            locales: vec!["en".into(), "fr".into(), "de".into()],
+            entries: vec![LocalizationAssetEntry {
+                key: "font.hero".into(),
+                translations: [
+                    ("en", "fonts/hero-en.ttf"),
+                    ("fr", "fonts/hero-fr.ttf"),
+                    ("de", "fonts/hero-de.ttf"),
+                ]
+                .into_iter()
+                .map(|(locale, font)| (locale.to_owned(), font.to_owned()))
+                .collect(),
+            }],
+        }
+    }
+
+    fn font_ids(scene: &SceneGraph) -> BTreeSet<String> {
+        scene_font_ids(scene)
+            .unwrap()
+            .into_iter()
+            .map(|id| id.0)
+            .collect()
+    }
+
+    #[test]
+    fn scene_font_ids_include_resolved_localized_fonts_and_follow_active_locale() {
+        let mut scene = SceneGraph::new(8);
+        let authored = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(authored, label("fonts/body.ttf"))
+            .unwrap();
+        let localized = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(localized, label("fonts/body.ttf"))
+            .unwrap();
+        scene
+            .insert_component(
+                localized,
+                UiLocalizedFont {
+                    key: "font.hero".into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            font_ids(&scene),
+            BTreeSet::from(["fonts/body.ttf".to_owned()])
+        );
+
+        let table_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(table_owner, font_table("en"))
+            .unwrap();
+        assert_eq!(
+            font_ids(&scene),
+            BTreeSet::from(["fonts/body.ttf".to_owned(), "fonts/hero-en.ttf".to_owned()])
+        );
+
+        // Inactive owners are still part of the font dependency set.
+        scene.set_active(localized, false).unwrap();
+        assert_eq!(
+            font_ids(&scene),
+            BTreeSet::from(["fonts/body.ttf".to_owned(), "fonts/hero-en.ttf".to_owned()])
+        );
+
+        let locale_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                locale_owner,
+                LocalizationLocale {
+                    locale: "de".into(),
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            font_ids(&scene),
+            BTreeSet::from(["fonts/body.ttf".to_owned(), "fonts/hero-de.ttf".to_owned()])
+        );
+
+        // An inactive asset table or a missing key contributes no font name.
+        scene.set_active(table_owner, false).unwrap();
+        assert_eq!(
+            font_ids(&scene),
+            BTreeSet::from(["fonts/body.ttf".to_owned()])
+        );
+        scene.set_active(table_owner, true).unwrap();
+        scene
+            .component_mut::<UiLocalizedFont>(localized)
+            .unwrap()
+            .unwrap()
+            .key = "font.missing".into();
+        assert_eq!(
+            font_ids(&scene),
+            BTreeSet::from(["fonts/body.ttf".to_owned()])
+        );
+    }
+
+    #[test]
+    fn scene_font_ids_count_resolved_fonts_against_the_budget_and_validate_metadata() {
+        let mut scene = SceneGraph::new(24);
+        for index in 0..8 {
+            let owner = scene.spawn(None, Transform::default()).unwrap();
+            scene
+                .insert_component(owner, label(&format!("fonts/body-{index}.ttf")))
+                .unwrap();
+        }
+        assert_eq!(scene_font_ids(&scene).unwrap().len(), 8);
+        let localized = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(localized, label("fonts/body-0.ttf"))
+            .unwrap();
+        scene
+            .insert_component(
+                localized,
+                UiLocalizedFont {
+                    key: "font.hero".into(),
+                },
+            )
+            .unwrap();
+        let table_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(table_owner, font_table("en"))
+            .unwrap();
+        assert!(scene_font_ids(&scene).is_err());
+        // A resolved name already present in the authored set fits the budget.
+        scene
+            .component_mut::<UiLocalizedFont>(localized)
+            .unwrap()
+            .unwrap()
+            .key = "font.hero".into();
+        scene
+            .component_mut::<LocalizationAssetTable>(table_owner)
+            .unwrap()
+            .unwrap()
+            .entries[0]
+            .translations
+            .insert("en".into(), "fonts/body-0.ttf".into());
+        assert_eq!(scene_font_ids(&scene).unwrap().len(), 8);
+        // Malformed localization metadata still rejects through the shared check.
+        scene
+            .component_mut::<UiLocalizedFont>(localized)
+            .unwrap()
+            .unwrap()
+            .key = String::new();
+        assert!(scene_font_ids(&scene).is_err());
+    }
 }

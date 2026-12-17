@@ -626,8 +626,8 @@ pub struct SceneUiSnapshot {
 
 mod localization;
 pub use localization::{
-    SceneUiLocalizedExtras, resolve_all_scene_ui_localized_image_keys,
-    resolve_scene_ui_localized_extras,
+    SceneUiLocalizedExtras, resolve_all_scene_ui_localized_font_keys,
+    resolve_all_scene_ui_localized_image_keys, resolve_scene_ui_localized_extras,
 };
 pub mod canvas_group;
 pub use canvas_group::UiCanvasGroup;
@@ -691,6 +691,11 @@ fn collect_ui_descriptors(
             && let Some(text) = descriptor.text.as_mut()
         {
             text.content.clone_from(&localized.content);
+        }
+        if let Some(font) = resolved_localization.fonts.get(&owner)
+            && let Some(text) = descriptor.text.as_mut()
+        {
+            text.font.clone_from(font);
         }
         text_bytes = text_bytes
             .checked_add(

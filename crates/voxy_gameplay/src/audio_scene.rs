@@ -56,6 +56,7 @@
 //! route by `b`. Snapshot pinna/occlusion geometry is derived only for an
 //! effective weight above zero, so `spatial_blend: Some(0.0)` extracts like a
 //! non-spatial source.
+use crate::localization::{AudioLocalizedClip, validate_localization_metadata};
 use crate::support::{MAX_COLLIDERS, MAX_QUERIES};
 use crate::{
     AngularMotion, BoxCollider, CharacterBody, GameplayError, KinematicBody, LiquidBody,
@@ -846,6 +847,16 @@ fn select_reverb_zone(
 /// source owners are copied into [`AudioSourceSnapshot::range`]; the runtime
 /// additionally checks them against the resolved clip duration.
 ///
+/// [`AudioLocalizedClip`] descriptors (`game.audio-localized-clip.v1`) are
+/// validated for every owner, including inactive ones: the key must be a valid
+/// localization key and the owner must also carry an [`AudioSource`]. When an
+/// active [`crate::LocalizationAssetTable`] exists, the key is resolved through
+/// the active [`crate::LocalizationLocale`] → fallback → default chain and the
+/// resolved clip asset replaces only the snapshot copy of
+/// [`AudioSourceSnapshot::descriptor`]. Missing keys, translations or an
+/// inactive asset table keep the authored asset, and the authored scene is
+/// never mutated.
+///
 /// `max_sources` caps the number of authored [`AudioSource`] owners in the
 /// snapshot (an error when exceeded); it is not the runtime voice capacity.
 /// Hosts using `SceneAudioRuntime` priority admission may pass a limit at
@@ -913,6 +924,7 @@ fn extract_scene_audio_impl(
     voxel_world: Option<&World>,
     external_cache: Option<(&mut ExternalVoxelOcclusionCache, u64)>,
 ) -> Result<SceneAudioSnapshot, GameplayError> {
+    validate_localization_metadata(scene)?;
     let mut buses = Vec::new();
     for (owner, descriptor) in scene.components::<AudioBus>() {
         if !descriptor.valid() {
@@ -1001,6 +1013,13 @@ fn extract_scene_audio_impl(
                 format!("invalid audio source bus {owner:?} (game.audio-source.v1)").into(),
             );
         }
+        let mut snapshot_descriptor = descriptor.clone();
+        if let Some(localized) = scene.component::<AudioLocalizedClip>(owner)?
+            && let Some(asset) =
+                crate::localization::resolve_scene_localized_asset(scene, &localized.key)
+        {
+            asset.clone_into(&mut snapshot_descriptor.asset);
+        }
         let (mixer_gain, output_bus) =
             mixer.source_routing(descriptor.mixer_group.as_deref(), descriptor.bus)?;
         let world = scene.world_matrix(owner)?;
@@ -1034,7 +1053,7 @@ fn extract_scene_audio_impl(
         let pinna_cutoff_hz = pinna_cue.map(|cue| cue.cutoff_hz);
         sources.push(AudioSourceSnapshot {
             owner,
-            descriptor: descriptor.clone(),
+            descriptor: snapshot_descriptor,
             active,
             position: position_array,
             forward,
@@ -1507,6 +1526,10 @@ pub fn inverse_distance_windowed_attenuation(
 mod tests {
     use super::*;
     use crate::BoxCollider;
+    use crate::localization::{
+        LocalizationAssetEntry, LocalizationAssetTable, LocalizationLocale, switch_scene_locale,
+        validate_localization_metadata,
+    };
     use voxy_scene::{ComponentRegistry, ObjectId, SceneDocument, SceneObject, Transform};
     fn audio_source(spatial: bool) -> AudioSource {
         AudioSource {
@@ -4850,5 +4873,306 @@ mod tests {
             }
             .valid()
         );
+    }
+
+    fn localized_audio_table() -> LocalizationAssetTable {
+        fn entry(key: &str, pairs: &[(&str, &str)]) -> LocalizationAssetEntry {
+            LocalizationAssetEntry {
+                key: key.into(),
+                translations: pairs
+                    .iter()
+                    .map(|(locale, asset)| ((*locale).into(), (*asset).into()))
+                    .collect(),
+            }
+        }
+        LocalizationAssetTable {
+            default_locale: "en".into(),
+            fallback_locale: Some("fr".into()),
+            locales: vec!["en".into(), "fr".into(), "de".into(), "ja".into()],
+            entries: vec![
+                entry(
+                    "hero",
+                    &[
+                        ("en", "audio/hero-en.wav"),
+                        ("fr", "audio/hero-fr.wav"),
+                        ("de", "audio/hero-de.wav"),
+                    ],
+                ),
+                entry(
+                    "both",
+                    &[("en", "audio/both-en.wav"), ("fr", "audio/both-fr.wav")],
+                ),
+                entry("default_only", &[("en", "audio/default-only.wav")]),
+                entry("fallback_only", &[("fr", "audio/fallback-only.wav")]),
+                entry("ja_only", &[("ja", "audio/ja-only.wav")]),
+            ],
+        }
+    }
+
+    fn localized_source(scene: &mut SceneGraph, key: &str) -> NodeId {
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut source = audio_source(false);
+        source.asset = format!("audio/authored-{key}.wav");
+        scene.insert_component(owner, source).unwrap();
+        scene
+            .insert_component(owner, AudioLocalizedClip { key: key.into() })
+            .unwrap();
+        owner
+    }
+
+    fn snapshot_asset(snapshot: &SceneAudioSnapshot, owner: NodeId) -> String {
+        snapshot
+            .sources
+            .iter()
+            .find(|source| source.owner == owner)
+            .unwrap()
+            .descriptor
+            .asset
+            .clone()
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one scene covers asset-table fallback, locale switches, missing keys and authored preservation"
+    )]
+    fn audio_localized_clip_resolves_snapshot_asset_through_locale_chain() {
+        let mut scene = SceneGraph::new(24);
+        let hero = localized_source(&mut scene, "hero");
+        let both = localized_source(&mut scene, "both");
+        let default_only = localized_source(&mut scene, "default_only");
+        let fallback_only = localized_source(&mut scene, "fallback_only");
+        let ja_only = localized_source(&mut scene, "ja_only");
+        let missing = localized_source(&mut scene, "missing");
+        let authored = scene
+            .component::<AudioSource>(hero)
+            .unwrap()
+            .unwrap()
+            .clone();
+        assert_eq!(authored.asset, "audio/authored-hero.wav");
+
+        let legacy = extract_scene_audio(&scene, 8).unwrap();
+        for (owner, key) in [
+            (hero, "hero"),
+            (both, "both"),
+            (default_only, "default_only"),
+            (fallback_only, "fallback_only"),
+            (ja_only, "ja_only"),
+            (missing, "missing"),
+        ] {
+            assert_eq!(
+                snapshot_asset(&legacy, owner),
+                format!("audio/authored-{key}.wav")
+            );
+        }
+
+        let table_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(table_owner, localized_audio_table())
+            .unwrap();
+        let english = extract_scene_audio(&scene, 8).unwrap();
+        for (owner, expected) in [
+            (hero, "audio/hero-en.wav"),
+            (both, "audio/both-en.wav"),
+            (default_only, "audio/default-only.wav"),
+            (fallback_only, "audio/fallback-only.wav"),
+            (ja_only, "audio/authored-ja_only.wav"),
+            (missing, "audio/authored-missing.wav"),
+        ] {
+            assert_eq!(snapshot_asset(&english, owner), expected);
+        }
+
+        // Only the snapshot copy changes; the authored descriptor, localized
+        // key and all non-asset fields stay untouched.
+        let snapshot_descriptor = &english
+            .sources
+            .iter()
+            .find(|source| source.owner == hero)
+            .unwrap()
+            .descriptor;
+        assert_eq!(snapshot_descriptor.asset, "audio/hero-en.wav");
+        assert_eq!(snapshot_descriptor.gain, authored.gain);
+        assert_eq!(snapshot_descriptor.bus, authored.bus);
+        assert_eq!(
+            scene.component::<AudioSource>(hero).unwrap().unwrap(),
+            &authored
+        );
+        assert_eq!(
+            scene
+                .component::<AudioLocalizedClip>(hero)
+                .unwrap()
+                .unwrap()
+                .key,
+            "hero"
+        );
+        // Host import recipes consume the resolved snapshot asset.
+        let recipes = english.import_recipes().unwrap();
+        assert!(recipes.contains_key(&voxy_assets::AssetId("audio/hero-en.wav".into())));
+        assert!(!recipes.contains_key(&voxy_assets::AssetId("audio/authored-hero.wav".into())));
+
+        // Inactive sources are still resolved (they can resume without a rebuild).
+        scene.set_active(hero, false).unwrap();
+        let hidden = extract_scene_audio(&scene, 8).unwrap();
+        assert!(
+            !hidden
+                .sources
+                .iter()
+                .find(|s| s.owner == hero)
+                .unwrap()
+                .active
+        );
+        assert_eq!(snapshot_asset(&hidden, hero), "audio/hero-en.wav");
+        scene.set_active(hero, true).unwrap();
+
+        let locale_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                locale_owner,
+                LocalizationLocale {
+                    locale: "de".into(),
+                },
+            )
+            .unwrap();
+        let german = extract_scene_audio(&scene, 8).unwrap();
+        for (owner, expected) in [
+            (hero, "audio/hero-de.wav"),
+            (both, "audio/both-fr.wav"),
+            (default_only, "audio/default-only.wav"),
+            (fallback_only, "audio/fallback-only.wav"),
+            (ja_only, "audio/authored-ja_only.wav"),
+            (missing, "audio/authored-missing.wav"),
+        ] {
+            assert_eq!(snapshot_asset(&german, owner), expected, "de");
+        }
+
+        switch_scene_locale(&mut scene, "ja").unwrap();
+        let japanese = extract_scene_audio(&scene, 8).unwrap();
+        for (owner, expected) in [
+            (hero, "audio/hero-fr.wav"),
+            (both, "audio/both-fr.wav"),
+            (default_only, "audio/default-only.wav"),
+            (fallback_only, "audio/fallback-only.wav"),
+            (ja_only, "audio/ja-only.wav"),
+            (missing, "audio/authored-missing.wav"),
+        ] {
+            assert_eq!(snapshot_asset(&japanese, owner), expected, "ja");
+        }
+
+        switch_scene_locale(&mut scene, "fr").unwrap();
+        let french = extract_scene_audio(&scene, 8).unwrap();
+        assert_eq!(snapshot_asset(&french, hero), "audio/hero-fr.wav");
+        assert_eq!(snapshot_asset(&french, both), "audio/both-fr.wav");
+        assert_eq!(
+            snapshot_asset(&french, ja_only),
+            "audio/authored-ja_only.wav"
+        );
+
+        switch_scene_locale(&mut scene, "en").unwrap();
+        let back = extract_scene_audio(&scene, 8).unwrap();
+        assert_eq!(snapshot_asset(&back, hero), "audio/hero-en.wav");
+        assert_eq!(snapshot_asset(&back, both), "audio/both-en.wav");
+        assert_eq!(back, english, "locale switch refresh is deterministic");
+
+        // An inactive locale selection falls back to the table default.
+        scene.set_active(locale_owner, false).unwrap();
+        assert_eq!(extract_scene_audio(&scene, 8).unwrap(), english);
+
+        // An inactive asset table never participates in lookup.
+        scene.set_active(table_owner, false).unwrap();
+        assert_eq!(extract_scene_audio(&scene, 8).unwrap(), legacy);
+        scene.set_active(table_owner, true).unwrap();
+
+        // A missing translation restores the authored asset even though the
+        // owner still carries a valid localized key.
+        scene
+            .component_mut::<LocalizationAssetTable>(table_owner)
+            .unwrap()
+            .unwrap()
+            .entries
+            .retain(|entry| entry.key != "hero");
+        let no_hero = extract_scene_audio(&scene, 8).unwrap();
+        assert_eq!(snapshot_asset(&no_hero, hero), "audio/authored-hero.wav");
+        assert_eq!(snapshot_asset(&no_hero, both), "audio/both-en.wav");
+        assert_eq!(
+            scene.component::<AudioSource>(hero).unwrap().unwrap(),
+            &authored
+        );
+    }
+
+    #[test]
+    fn audio_localized_clip_validation_covers_orphans_inactive_owners_and_keys() {
+        let mut scene = SceneGraph::new(8);
+        let orphan = scene.spawn(None, Transform::default()).unwrap();
+        scene.set_active(orphan, false).unwrap();
+        scene
+            .insert_component(orphan, AudioLocalizedClip { key: "hero".into() })
+            .unwrap();
+        let error = extract_scene_audio(&scene, 4).unwrap_err().to_string();
+        assert!(
+            error.contains(
+                "game.audio-localized-clip.v1 requires a same-owner game.audio-source.v1"
+            ),
+            "{error}"
+        );
+        assert!(validate_localization_metadata(&scene).is_err());
+        scene
+            .remove_component::<AudioLocalizedClip>(orphan)
+            .unwrap()
+            .unwrap();
+        assert!(extract_scene_audio(&scene, 4).is_ok());
+
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, audio_source(false)).unwrap();
+        scene
+            .insert_component(owner, AudioLocalizedClip { key: "hero".into() })
+            .unwrap();
+        let table_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(table_owner, localized_audio_table())
+            .unwrap();
+        assert!(extract_scene_audio(&scene, 4).is_ok());
+
+        // A conflicting active asset table is rejected by audio extraction too.
+        let second = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(second, localized_audio_table())
+            .unwrap();
+        let error = extract_scene_audio(&scene, 4).unwrap_err().to_string();
+        assert!(
+            error.contains("multiple active game.localization-asset-table.v1"),
+            "{error}"
+        );
+        scene.set_active(second, false).unwrap();
+
+        // Inactive owners are still validated and still resolve.
+        scene.set_active(owner, false).unwrap();
+        let hidden = extract_scene_audio(&scene, 4).unwrap();
+        assert_eq!(hidden.sources[0].descriptor.asset, "audio/hero-en.wav");
+        assert!(!hidden.sources[0].active);
+
+        for bad in [
+            String::new(),
+            "  ".into(),
+            "bad\nkey".into(),
+            "k".repeat(crate::localization::MAX_LOCALIZATION_KEY_BYTES + 1),
+        ] {
+            scene
+                .component_mut::<AudioLocalizedClip>(owner)
+                .unwrap()
+                .unwrap()
+                .key = bad;
+            let error = extract_scene_audio(&scene, 4).unwrap_err().to_string();
+            assert!(
+                error.contains("invalid game.audio-localized-clip.v1 descriptor"),
+                "{error}"
+            );
+            assert!(validate_localization_metadata(&scene).is_err());
+        }
+        scene
+            .component_mut::<AudioLocalizedClip>(owner)
+            .unwrap()
+            .unwrap()
+            .key = "hero".into();
+        assert!(extract_scene_audio(&scene, 4).is_ok());
     }
 }

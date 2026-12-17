@@ -386,11 +386,15 @@ impl AudioPlay {
         >,
         EditorError,
     > {
+        // Snapshot descriptors carry resolved `AudioLocalizedClip` assets;
+        // authored `AudioSource.asset` may still hold the default-locale key.
+        let snapshot = extract_scene_audio(scene, 128)?;
         let mut observations = std::collections::BTreeMap::new();
-        for (_, source) in scene.components::<voxy_gameplay::AudioSource>() {
+        for source in &snapshot.sources {
+            let asset = &source.descriptor.asset;
             let publication = self
                 .catalog
-                .snapshot(&AssetId(source.asset.clone()))
+                .snapshot(&AssetId(asset.clone()))
                 .ok_or("missing packaged audio publication")?;
             for (id, input) in publication.inputs().observations() {
                 if observations

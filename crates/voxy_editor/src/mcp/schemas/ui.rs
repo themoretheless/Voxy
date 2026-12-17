@@ -6,9 +6,9 @@ use voxy_gameplay::{
     LocalizationAssetEntry, LocalizationAssetTable, LocalizationEntry, LocalizationLocale,
     LocalizationTable, UiAccessibility, UiCanvasGroup, UiControl, UiDropdown, UiDropdownOption,
     UiImage, UiImageFillMethod, UiImageMode, UiInputHints, UiLayoutChild, UiLayoutGroup,
-    UiLocalizedDropdownOptions, UiLocalizedImage, UiLocalizedInputHints, UiLocalizedText,
-    UiLocalizedTooltip, UiRole, UiScroll, UiSpriteElement, UiSpriteImage, UiTabPage,
-    UiTextAlignment, UiTextInput, UiTextScale, UiTooltip, VideoPlayerElement,
+    UiLocalizedDropdownOptions, UiLocalizedFont, UiLocalizedImage, UiLocalizedInputHints,
+    UiLocalizedText, UiLocalizedTooltip, UiRole, UiScroll, UiSpriteElement, UiSpriteImage,
+    UiTabPage, UiTextAlignment, UiTextInput, UiTextScale, UiTooltip, VideoPlayerElement,
 };
 
 #[expect(
@@ -115,6 +115,14 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
             "Localization key on a same-owner game.ui-element.v1 plus game.ui-image.v1 or game.ui-sprite-image.v1; resolves the active asset table's texture key into the snapshot after sprite resolution (texture only) without mutating the scene. A missing key or translation keeps the authored/sprite texture.",
             &UiLocalizedImage {
                 key: "ui.hero".into(),
+            },
+        ),
+        entry(
+            "game.ui-localized-font.v1",
+            "ui",
+            "Localizes snapshot UiText.font on a same-owner game.ui-element.v1 using the active asset table (selected locale -> fallback -> default); font only, missing keeps authored font, textless element is a validated no-op, authored scene untouched.",
+            &UiLocalizedFont {
+                key: "ui.font.body".into(),
             },
         ),
         entry(

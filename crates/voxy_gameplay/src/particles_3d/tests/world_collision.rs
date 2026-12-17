@@ -667,4 +667,386 @@ fn world_collision_runs_during_prewarm_when_a_scene_is_available() {
         manual.step(&manual_scene, dt).unwrap();
     }
     assert_eq!(prewarmed.particles(), manual.particles());
+    let prewarmed_events = prewarmed.collision_events();
+    let manual_events = manual.collision_events();
+    assert!(
+        !prewarmed_events.is_empty(),
+        "prewarm records the floor contacts"
+    );
+    assert_eq!(prewarmed_events.len(), manual_events.len());
+    for (prewarm_event, manual_event) in prewarmed_events.iter().zip(manual_events) {
+        // The two scenes have different NodeIds; every other field matches.
+        assert_eq!(prewarm_event.emitter, manual_event.emitter);
+        assert_eq!(prewarm_event.particle, manual_event.particle);
+        assert_eq!(prewarm_event.module, manual_event.module);
+        assert_eq!(prewarm_event.position, manual_event.position);
+        assert_eq!(prewarm_event.normal, manual_event.normal);
+        assert_eq!(prewarm_event.speed, manual_event.speed);
+        assert_eq!(prewarm_event.bounced, manual_event.bounced);
+        assert_eq!(prewarm_event.killed, manual_event.killed);
+    }
+}
+
+#[test]
+fn world_collision_events_record_contact_fields_position_normal_and_precontact_speed() {
+    let (mut scene, owner, mut system) = moving_emitter(
+        [0.0, 2.0, 0.0],
+        [0.0, -1.0, 0.0],
+        5.0,
+        vec![world_collision(0.5, 0.0, 0.0, false)],
+    );
+    add_floor(&mut scene);
+    system.step(&scene, 0.25).unwrap();
+    assert!(
+        system.collision_events().is_empty(),
+        "no contact while above the floor"
+    );
+    system.step(&scene, 0.25).unwrap();
+
+    let events = system.collision_events();
+    assert_eq!(events.len(), 1);
+    let event = events[0];
+    assert_eq!(event.owner, owner);
+    assert_eq!(event.emitter, 0);
+    assert_eq!(event.particle, 0);
+    assert_eq!(event.module, 0);
+    assert!(close(event.position[0], 0.0, "contact x"));
+    assert!(
+        close(event.position[1], 0.0, "contact point on the floor face"),
+        "position {:?}",
+        event.position
+    );
+    assert!(close(event.position[2], 0.0, "contact z"));
+    assert!(close(event.normal[0], 0.0, "normal x"));
+    assert!(close(event.normal[1], 1.0, "outward +Y floor normal"));
+    assert!(close(event.normal[2], 0.0, "normal z"));
+    assert!(
+        close(event.speed, 5.0, "speed immediately before the response"),
+        "speed {}",
+        event.speed
+    );
+    assert!(event.bounced, "a non-kill contact is a bounce contact");
+    assert!(!event.killed);
+
+    let particle = system.particles()[0];
+    assert!(
+        close(particle.position[1], 1.0e-4, "pushed out along the normal"),
+        "position {:?}",
+        particle.position
+    );
+    assert!(close(particle.velocity[1], 2.5, "bounce 0.5 reflects 5"));
+    assert!(
+        close(
+            Vec3::from_array(particle.velocity).length(),
+            2.5,
+            "post-contact speed differs from the pre-contact event speed"
+        ),
+        "velocity {:?}",
+        particle.velocity
+    );
+}
+
+#[test]
+fn world_collision_event_records_the_matching_module_index_and_wall_normal() {
+    let skipped = ParticleModule3D::WorldCollision {
+        bounce: 1.0,
+        dampen: 0.0,
+        lifetime_loss: 0.0,
+        kill: false,
+        collides_with: Some(CollisionLayers {
+            membership: 1,
+            mask: 1,
+        }),
+    };
+    let (mut scene, owner, mut system) = moving_emitter(
+        [0.0, 0.0, 0.0],
+        [1.0, 0.0, 0.0],
+        4.0,
+        vec![skipped, default_world_collision()],
+    );
+    let wall = add_box(&mut scene, [2.0, 0.0, 0.0], [0.5, 5.0, 5.0]);
+    scene
+        .insert_component(
+            wall,
+            CollisionLayers {
+                membership: 2,
+                mask: 2,
+            },
+        )
+        .unwrap();
+    system.step(&scene, 0.25).unwrap();
+    assert!(system.collision_events().is_empty());
+    system.step(&scene, 0.25).unwrap();
+
+    let events = system.collision_events();
+    assert_eq!(events.len(), 1, "only the matching module contacts");
+    let event = events[0];
+    assert_eq!(event.owner, owner);
+    assert_eq!(event.module, 1, "module 0's layer filter skipped the wall");
+    assert!(close(event.position[0], 1.5, "contact on the -X wall face"));
+    assert!(close(event.position[1], 0.0, "contact y"));
+    assert!(close(event.position[2], 0.0, "contact z"));
+    assert!(close(event.normal[0], -1.0, "wall entry normal"));
+    assert!(close(event.normal[1], 0.0, "normal y"));
+    assert!(close(event.normal[2], 0.0, "normal z"));
+    assert!(close(event.speed, 4.0, "wall impact speed"));
+    assert!(event.bounced);
+    assert!(!event.killed);
+
+    let particle = system.particles()[0];
+    assert!(close(
+        particle.position[0],
+        1.4999,
+        "pushed back from the wall"
+    ));
+    assert!(close(particle.velocity[0], -4.0, "perfect -X wall bounce"));
+}
+
+#[test]
+fn world_collision_events_record_kill_and_lifetime_loss_deaths() {
+    // `kill = true`: the contact logs once and removes the particle.
+    let (mut scene, owner, mut system) = moving_emitter(
+        [0.0, 2.0, 0.0],
+        [0.0, -1.0, 0.0],
+        5.0,
+        vec![world_collision(1.0, 0.0, 0.0, true)],
+    );
+    add_floor(&mut scene);
+    system.step(&scene, 0.25).unwrap();
+    assert!(system.collision_events().is_empty());
+    system.step(&scene, 0.25).unwrap();
+    assert!(system.is_empty(), "kill removes the particle");
+    let events = system.collision_events();
+    assert_eq!(events.len(), 1);
+    let event = events[0];
+    assert_eq!(event.owner, owner);
+    assert_eq!(event.particle, 0);
+    assert_eq!(event.module, 0);
+    assert!(close(event.position[1], 0.0, "kill contact position"));
+    assert!(close(event.normal[1], 1.0, "kill contact normal"));
+    assert!(close(event.speed, 5.0, "kill impact speed"));
+    assert!(!event.bounced, "a kill contact does not bounce");
+    assert!(event.killed, "kill contact reports killed");
+    system.step(&scene, 0.25).unwrap();
+    assert_eq!(
+        system.collision_events().len(),
+        1,
+        "the killed particle logs no further contacts"
+    );
+
+    // A `lifetime_loss` that exhausts the remaining lifetime logs a killed
+    // contact even though it used the bounce path.
+    let (mut scene, _, mut system) = moving_emitter(
+        [0.0, 2.0, 0.0],
+        [0.0, -1.0, 0.0],
+        5.0,
+        vec![world_collision(0.0, 0.0, 4.0, false)],
+    );
+    add_floor(&mut scene);
+    system.step(&scene, 0.25).unwrap();
+    assert_eq!(system.len(), 1);
+    system.step(&scene, 0.25).unwrap();
+    assert!(
+        system.is_empty(),
+        "lifetime loss clamps the lifetime and ends the particle"
+    );
+    let events = system.collision_events();
+    assert_eq!(events.len(), 1);
+    assert!(events[0].killed, "lifetime-loss death reports killed");
+    assert!(
+        events[0].bounced,
+        "the bounce response ran before lifetime loss ended the particle"
+    );
+    assert!(close(events[0].speed, 5.0, "lifetime-loss impact speed"));
+
+    // A non-fatal lifetime loss logs a live, non-killed contact.
+    let (mut scene, _, mut system) = moving_emitter(
+        [0.0, 2.0, 0.0],
+        [0.0, -1.0, 0.0],
+        5.0,
+        vec![world_collision(0.5, 0.0, 1.0, false)],
+    );
+    add_floor(&mut scene);
+    system.step(&scene, 0.25).unwrap();
+    system.step(&scene, 0.25).unwrap();
+    assert_eq!(system.len(), 1);
+    assert!(close(
+        system.particles()[0].lifetime,
+        3.0,
+        "one second lost"
+    ));
+    assert_eq!(system.collision_events().len(), 1);
+    assert!(!system.collision_events()[0].killed);
+    assert!(system.collision_events()[0].bounced);
+}
+
+#[test]
+fn world_collision_event_is_logged_when_the_particle_expires_on_the_contact_step() {
+    let mut emitter = module_emitter(0.0, vec![world_collision(1.0, 0.0, 0.0, false)]);
+    emitter.speed = 5.0;
+    emitter.direction = Some([0.0, -1.0, 0.0]);
+    emitter.cone_angle = Some(0.0);
+    emitter.lifetime = 0.5;
+    let (mut scene, _, mut system) = module_scene([0.0, 2.0, 0.0], emitter);
+    add_floor(&mut scene);
+    system.step(&scene, 0.25).unwrap();
+    assert_eq!(system.len(), 1, "falls to y = 0.75 at age 0.25");
+    system.step(&scene, 0.25).unwrap();
+    assert!(
+        system.is_empty(),
+        "age reaches lifetime on the contact step"
+    );
+    let events = system.collision_events();
+    assert_eq!(
+        events.len(),
+        1,
+        "the contact is logged before compaction removes the particle"
+    );
+    assert_eq!(events[0].particle, 0);
+    assert!(events[0].bounced);
+    assert!(
+        !events[0].killed,
+        "natural expiry is not a contact-caused kill"
+    );
+    assert!(close(events[0].speed, 5.0, "impact speed"));
+    assert!(close(events[0].position[1], 0.0, "floor contact point"));
+}
+
+#[test]
+fn world_collision_event_log_keeps_only_the_latest_contacts_in_deterministic_order() {
+    let mut scene = SceneGraph::new(2);
+    let owner = scene
+        .spawn(
+            None,
+            Transform {
+                translation: Vec3::new(0.0, 2.0, 0.0),
+                ..Transform::default()
+            },
+        )
+        .unwrap();
+    let mut emitter = module_emitter(0.0, vec![world_collision(0.5, 0.0, 0.0, false)]);
+    emitter.speed = 5.0;
+    emitter.direction = Some([0.0, -1.0, 0.0]);
+    emitter.cone_angle = Some(0.0);
+    emitter.initial_burst = 300;
+    emitter.lifetime = 10.0;
+    scene.insert_component(owner, emitter).unwrap();
+    add_floor(&mut scene);
+    let mut first = ParticleSystem::build(&scene, 512).unwrap();
+    let mut second = ParticleSystem::build(&scene, 512).unwrap();
+    assert_eq!(first.len(), 300);
+    first.step(&scene, 0.25).unwrap();
+    second.step(&scene, 0.25).unwrap();
+    assert!(first.collision_events().is_empty());
+    first.step(&scene, 0.25).unwrap();
+    second.step(&scene, 0.25).unwrap();
+
+    for system in [&first, &second] {
+        let events = system.collision_events();
+        assert_eq!(events.len(), MAX_COLLISION_EVENTS);
+        assert_eq!(
+            events[0].particle,
+            (300 - MAX_COLLISION_EVENTS) as u32,
+            "the oldest events were dropped"
+        );
+        assert_eq!(events.last().unwrap().particle, 299);
+        assert!(
+            events
+                .windows(2)
+                .all(|pair| pair[0].particle < pair[1].particle),
+            "events are ordered by particle index"
+        );
+        assert!(
+            events
+                .iter()
+                .all(|event| event.module == 0 && event.bounced && !event.killed)
+        );
+        assert!(events.iter().all(|event| event.owner == owner));
+    }
+    assert_eq!(first.collision_events(), second.collision_events());
+    assert_eq!(first.particles(), second.particles());
+
+    let drained = first.drain_collision_events();
+    assert_eq!(drained.len(), MAX_COLLISION_EVENTS);
+    assert!(first.collision_events().is_empty());
+    assert_eq!(drained, second.collision_events());
+}
+
+#[test]
+fn world_collision_events_clear_drain_and_clear_reset_the_log() {
+    let (mut scene, owner, mut system) = moving_emitter(
+        [0.0, 2.0, 0.0],
+        [0.0, -1.0, 0.0],
+        5.0,
+        vec![world_collision(0.5, 0.0, 0.0, false)],
+    );
+    add_floor(&mut scene);
+    system.step(&scene, 0.25).unwrap();
+    system.step(&scene, 0.25).unwrap();
+    assert_eq!(system.collision_events().len(), 1);
+
+    let drained = system.drain_collision_events();
+    assert_eq!(drained.len(), 1);
+    assert!(system.collision_events().is_empty());
+    system.step(&scene, 0.25).unwrap();
+    assert!(
+        system.collision_events().is_empty(),
+        "moving away from the floor logs no contact"
+    );
+    system.clear_collision_events();
+    assert!(system.collision_events().is_empty());
+
+    // clear() resets the collision log along with the particle state.
+    system.clear();
+    assert!(system.is_empty());
+    assert!(system.collision_events().is_empty());
+    assert_eq!(system.burst(&scene, owner, 1).unwrap(), 1);
+    system.step(&scene, 0.25).unwrap();
+    assert!(system.collision_events().is_empty());
+    system.step(&scene, 0.25).unwrap();
+    assert_eq!(system.collision_events().len(), 1);
+    system.clear_collision_events();
+    assert!(system.collision_events().is_empty());
+}
+
+#[test]
+fn world_collision_events_require_the_world_collision_module() {
+    // Module-free legacy emitters never append collision events.
+    let (mut scene, _, mut legacy) =
+        moving_emitter([0.0, 2.0, 0.0], [0.0, -1.0, 0.0], 5.0, Vec::new());
+    add_floor(&mut scene);
+    legacy.step(&scene, 0.25).unwrap();
+    legacy.step(&scene, 0.25).unwrap();
+    assert!(legacy.collision_events().is_empty());
+    assert!(legacy.trigger_events().is_empty());
+
+    // A Trigger-only emitter also passes through the floor: only
+    // WorldCollision opts into scene collision queries.
+    let trigger_only = ParticleModule3D::Trigger {
+        shape: ParticleFieldShape3D::Sphere { radius: 0.25 },
+        offset: [10.0, 0.0, 0.0],
+        kill_on_enter: false,
+        kill_on_exit: false,
+        emit_on_enter: None,
+        emit_on_exit: None,
+        emit_count: 1,
+        emit_max_depth: 1,
+        emit_inherit_velocity: 0.0,
+    };
+    let (mut scene, _, mut system) =
+        moving_emitter([0.0, 2.0, 0.0], [0.0, -1.0, 0.0], 5.0, vec![trigger_only]);
+    add_floor(&mut scene);
+    system.step(&scene, 0.25).unwrap();
+    system.step(&scene, 0.25).unwrap();
+    assert!(
+        close(
+            system.particles()[0].position[1],
+            -0.5,
+            "passes through without WorldCollision"
+        ),
+        "position {:?}",
+        system.particles()[0].position
+    );
+    assert!(system.collision_events().is_empty());
+    assert!(system.trigger_events().is_empty());
 }

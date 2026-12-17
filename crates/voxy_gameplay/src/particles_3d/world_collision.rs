@@ -111,6 +111,14 @@ pub(super) struct WorldCollisionEffect {
     pub killed: bool,
     /// Seconds to subtract from the particle's lifetime on this contact.
     pub lifetime_loss: f32,
+    /// World-space contact point on the collider face, before the skin push-out.
+    pub contact_position: [f32; 3],
+    /// Outward world-space normal of the contacted face.
+    pub normal: [f32; 3],
+    /// Particle speed (`|velocity|`) immediately before the contact response.
+    pub speed: f32,
+    /// Whether the bounce/dampen response path ran (`false` for a `kill` contact).
+    pub bounced: bool,
 }
 
 /// Applies one `WorldCollision` module to the segment `previous -> position`.
@@ -189,11 +197,16 @@ pub(super) fn apply(
     if !normal.is_finite() || !contact.is_finite() {
         return WorldCollisionEffect::default();
     }
+    let speed = velocity.length();
     *position = contact + normal * CONTACT_SKIN;
     let effect = WorldCollisionEffect {
         contact: true,
         killed: kill,
         lifetime_loss: if kill { 0.0 } else { lifetime_loss },
+        contact_position: contact.to_array(),
+        normal: normal.to_array(),
+        speed,
+        bounced: !kill,
     };
     if kill {
         return effect;

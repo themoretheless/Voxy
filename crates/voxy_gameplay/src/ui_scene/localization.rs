@@ -5,7 +5,7 @@ use crate::GameplayError;
 use crate::UiInputHints;
 use crate::localization::{
     LocalizationAssetTable, LocalizationLocale, LocalizationTable, UiLocalizedDropdownOptions,
-    UiLocalizedImage, UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip,
+    UiLocalizedFont, UiLocalizedImage, UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip,
     format_localized_text_for_locale, validate_localization_metadata,
 };
 use std::collections::{BTreeSet, HashMap};
@@ -16,17 +16,19 @@ pub(super) struct ResolvedUiText {
     pub(super) content: String,
 }
 
-/// Text and image texture resolutions for one snapshot publication.
+/// Text, image texture and font resolutions for one snapshot publication.
 pub(super) struct ResolvedSceneUiLocalization {
     pub(super) text: HashMap<NodeId, ResolvedUiText>,
     pub(super) image_textures: HashMap<NodeId, String>,
+    pub(super) fonts: HashMap<NodeId, String>,
 }
 
 /// Resolves localized text for every same-owner `UiElement` whose key exists in
 /// the active table and localized textures for every same-owner `UiImage` (or
 /// `UiSpriteImage`-materialized snapshot image) whose key exists in the active
-/// asset table. Missing keys stay absent so the authored or sprite texture
-/// remains visible.
+/// asset table. `UiLocalizedFont` resolves a font name from the same active
+/// asset table for owners whose `UiText` exists. Missing keys stay absent so
+/// the authored text, font or sprite texture remains visible.
 pub(super) fn resolve_scene_ui_localization(
     scene: &SceneGraph,
 ) -> Result<ResolvedSceneUiLocalization, GameplayError> {
@@ -64,9 +66,11 @@ pub(super) fn resolve_scene_ui_localization(
         }
     }
     let image_textures = resolve_scene_ui_image_textures(scene, requested);
+    let fonts = resolve_scene_ui_fonts(scene, requested)?;
     Ok(ResolvedSceneUiLocalization {
         text,
         image_textures,
+        fonts,
     })
 }
 
@@ -90,6 +94,34 @@ fn resolve_scene_ui_image_textures(
     resolved
 }
 
+/// Resolves localized font names for every same-owner `UiElement` that has
+/// `UiText` and whose key exists in the active asset table. Missing keys,
+/// translations or an inactive asset table stay absent, so the authored font
+/// remains visible. Textless elements are validated no-ops.
+fn resolve_scene_ui_fonts(
+    scene: &SceneGraph,
+    requested: Option<&str>,
+) -> Result<HashMap<NodeId, String>, GameplayError> {
+    let Some((_, table)) = scene.active_components::<LocalizationAssetTable>().next() else {
+        return Ok(HashMap::new());
+    };
+    let mut fonts = HashMap::new();
+    for (owner, localized) in scene.components::<UiLocalizedFont>() {
+        let Some(element) = scene.component::<UiElement>(owner)? else {
+            return Err(
+                "game.ui-localized-font.v1 requires a same-owner game.ui-element.v1".into(),
+            );
+        };
+        if element.text.is_none() {
+            continue;
+        }
+        if let Some((font, _)) = table.resolve_in_locale(&localized.key, requested) {
+            fonts.insert(owner, font.to_owned());
+        }
+    }
+    Ok(fonts)
+}
+
 /// Resolves every localized UI image texture key for the active asset table
 /// and selected locale, regardless of whether the owner is currently visible.
 ///
@@ -109,6 +141,31 @@ pub fn resolve_all_scene_ui_localized_image_keys(
         .next()
         .map(|(_, locale)| locale.locale.as_str());
     Ok(resolve_scene_ui_image_textures(scene, requested)
+        .into_values()
+        .collect())
+}
+
+/// Resolves every localized UI font name for the active asset table and
+/// selected locale, regardless of whether the owner is currently visible.
+///
+/// Hosts load fonts from the scene's font dependency set; combining these
+/// names with authored `UiText.font` values keeps a resolved font reachable
+/// even when only inactive elements reference it (hidden tabs, inactive
+/// branches). Font keys are part of the snapshot `UiText.font` as well, so no
+/// separate host preload path is needed when this set feeds the existing font
+/// loader.
+///
+/// # Errors
+/// Rejects malformed localization metadata and conflicting active owners.
+pub fn resolve_all_scene_ui_localized_font_keys(
+    scene: &SceneGraph,
+) -> Result<BTreeSet<String>, GameplayError> {
+    validate_localization_metadata(scene)?;
+    let requested = scene
+        .active_components::<LocalizationLocale>()
+        .next()
+        .map(|(_, locale)| locale.locale.as_str());
+    Ok(resolve_scene_ui_fonts(scene, requested)?
         .into_values()
         .collect())
 }
@@ -255,8 +312,8 @@ pub fn resolve_scene_ui_localized_extras(
 mod tests {
     use super::*;
     use crate::localization::{LocalizationAssetEntry, LocalizationEntry};
-    use crate::ui_scene::UiImage;
     use crate::ui_scene::tests::element;
+    use crate::ui_scene::{UiImage, UiSpriteElement, UiSpriteImage};
     use crate::{
         UiAccessibility, UiRole, UiText, UiTextInput, UiTooltip, extract_scene_ui,
         extract_scene_ui_with_localization,
@@ -433,6 +490,72 @@ mod tests {
             .unwrap()
             .content
             .clone()
+    }
+
+    fn font_of(snapshot: &crate::SceneUiSnapshot, owner: NodeId) -> String {
+        snapshot
+            .elements
+            .iter()
+            .find(|element| element.owner == owner)
+            .unwrap()
+            .descriptor
+            .text
+            .as_ref()
+            .unwrap()
+            .font
+            .clone()
+    }
+
+    fn font_asset_table() -> LocalizationAssetTable {
+        LocalizationAssetTable {
+            default_locale: "en".into(),
+            fallback_locale: Some("fr".into()),
+            locales: vec!["en".into(), "fr".into(), "de".into(), "ja".into()],
+            entries: vec![
+                asset_entry(
+                    "font.hero",
+                    &[
+                        ("en", "fonts/hero-en.ttf"),
+                        ("fr", "fonts/hero-fr.ttf"),
+                        ("de", "fonts/hero-de.ttf"),
+                    ],
+                ),
+                asset_entry(
+                    "font.both",
+                    &[("en", "fonts/both-en.ttf"), ("fr", "fonts/both-fr.ttf")],
+                ),
+                asset_entry("font.default_only", &[("en", "fonts/default-only.ttf")]),
+                asset_entry("font.fallback_only", &[("fr", "fonts/fallback-only.ttf")]),
+                asset_entry("font.ja_only", &[("ja", "fonts/ja-only.ttf")]),
+                asset_entry(
+                    "hero",
+                    &[
+                        ("en", "ui/hero-en"),
+                        ("fr", "ui/hero-fr"),
+                        ("de", "ui/hero-de"),
+                    ],
+                ),
+            ],
+        }
+    }
+
+    fn add_font_asset_table(scene: &mut voxy_scene::SceneGraph) -> NodeId {
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, font_asset_table()).unwrap();
+        owner
+    }
+
+    fn localized_font_label(
+        scene: &mut voxy_scene::SceneGraph,
+        content: &str,
+        key: &str,
+    ) -> NodeId {
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, label(content)).unwrap();
+        scene
+            .insert_component(owner, UiLocalizedFont { key: key.into() })
+            .unwrap();
+        owner
     }
 
     #[test]
@@ -823,6 +946,70 @@ mod tests {
             ),
             "2 apples"
         );
+    }
+
+    #[test]
+    fn preload_font_keys_cover_hidden_localized_fonts_and_follow_active_locale() {
+        let mut scene = voxy_scene::SceneGraph::new(12);
+        let visible = localized_font_label(&mut scene, "Visible", "font.hero");
+        let hidden = localized_font_label(&mut scene, "Hidden", "font.both");
+        scene.set_active(hidden, false).unwrap();
+        let textless = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(textless, element(None)).unwrap();
+        scene
+            .insert_component(
+                textless,
+                UiLocalizedFont {
+                    key: "font.hero".into(),
+                },
+            )
+            .unwrap();
+        let _missing = localized_font_label(&mut scene, "Missing", "font.missing");
+        assert!(
+            resolve_all_scene_ui_localized_font_keys(&scene)
+                .unwrap()
+                .is_empty()
+        );
+
+        let table_owner = add_font_asset_table(&mut scene);
+        assert_eq!(
+            resolve_all_scene_ui_localized_font_keys(&scene).unwrap(),
+            BTreeSet::from([
+                "fonts/hero-en.ttf".to_owned(),
+                "fonts/both-en.ttf".to_owned()
+            ])
+        );
+        assert_eq!(
+            font_of(
+                &extract_scene_ui(&scene, [800.0, 600.0], 12).unwrap(),
+                visible
+            ),
+            "fonts/hero-en.ttf"
+        );
+
+        crate::localization::switch_scene_locale(&mut scene, "de").unwrap();
+        assert_eq!(
+            resolve_all_scene_ui_localized_font_keys(&scene).unwrap(),
+            BTreeSet::from([
+                "fonts/hero-de.ttf".to_owned(),
+                "fonts/both-fr.ttf".to_owned()
+            ])
+        );
+
+        scene.set_active(table_owner, false).unwrap();
+        assert!(
+            resolve_all_scene_ui_localized_font_keys(&scene)
+                .unwrap()
+                .is_empty()
+        );
+
+        // Malformed metadata rejects as in snapshot extraction.
+        scene
+            .component_mut::<UiLocalizedFont>(visible)
+            .unwrap()
+            .unwrap()
+            .key = String::new();
+        assert!(resolve_all_scene_ui_localized_font_keys(&scene).is_err());
     }
 
     #[test]
@@ -1435,5 +1622,341 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one scene covers font fallback, locale switches, missing keys and authored preservation"
+    )]
+    fn localized_font_resolves_through_locale_chain_without_mutating_scene() {
+        let mut scene = voxy_scene::SceneGraph::new(24);
+        add_table(&mut scene);
+        add_font_asset_table(&mut scene);
+
+        let localized = localized_font_label(&mut scene, "Authored fallback", "font.hero");
+        scene
+            .insert_component(
+                localized,
+                UiLocalizedText {
+                    key: "greeting".into(),
+                    arguments: BTreeMap::from([("name".into(), "Ada".into())]),
+                },
+            )
+            .unwrap();
+        scene
+            .component_mut::<UiElement>(localized)
+            .unwrap()
+            .unwrap()
+            .enabled = false;
+        let plain = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(plain, label("Plain")).unwrap();
+        let missing = localized_font_label(&mut scene, "Missing", "font.missing");
+        let default_only = localized_font_label(&mut scene, "Default", "font.default_only");
+        let fallback_only = localized_font_label(&mut scene, "Fallback", "font.fallback_only");
+        let ja_only = localized_font_label(&mut scene, "Japanese", "font.ja_only");
+        let both = localized_font_label(&mut scene, "Both", "font.both");
+        let textless = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(textless, element(None)).unwrap();
+        scene
+            .insert_component(
+                textless,
+                UiLocalizedFont {
+                    key: "font.hero".into(),
+                },
+            )
+            .unwrap();
+
+        let english = extract_scene_ui(&scene, [800.0, 600.0], 24).unwrap();
+        assert_eq!(text_of(&english, localized), "Hello, Ada!");
+        assert_eq!(font_of(&english, localized), "fonts/hero-en.ttf");
+        assert!(
+            !english
+                .elements
+                .iter()
+                .find(|element| element.owner == localized)
+                .unwrap()
+                .enabled
+        );
+        assert_eq!(font_of(&english, plain), "body");
+        assert_eq!(font_of(&english, missing), "body");
+        assert_eq!(font_of(&english, default_only), "fonts/default-only.ttf");
+        assert_eq!(font_of(&english, fallback_only), "fonts/fallback-only.ttf");
+        assert_eq!(font_of(&english, ja_only), "body");
+        assert_eq!(font_of(&english, both), "fonts/both-en.ttf");
+        assert!(
+            english
+                .elements
+                .iter()
+                .find(|element| element.owner == textless)
+                .unwrap()
+                .descriptor
+                .text
+                .is_none()
+        );
+
+        // Extraction mutates only the snapshot copy; authored values survive.
+        let authored = scene.component::<UiElement>(localized).unwrap().unwrap();
+        assert_eq!(authored.text.as_ref().unwrap().font, "body");
+        assert_eq!(authored.text.as_ref().unwrap().content, "Authored fallback");
+        assert_eq!(
+            scene
+                .component::<UiLocalizedFont>(localized)
+                .unwrap()
+                .unwrap()
+                .key,
+            "font.hero"
+        );
+
+        let locale_owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                locale_owner,
+                LocalizationLocale {
+                    locale: "de".into(),
+                },
+            )
+            .unwrap();
+        let german = extract_scene_ui(&scene, [800.0, 600.0], 24).unwrap();
+        assert_eq!(text_of(&german, localized), "Hallo, Ada!");
+        for (owner, expected) in [
+            (localized, "fonts/hero-de.ttf"),
+            (plain, "body"),
+            (missing, "body"),
+            (default_only, "fonts/default-only.ttf"),
+            (fallback_only, "fonts/fallback-only.ttf"),
+            (ja_only, "body"),
+            (both, "fonts/both-fr.ttf"),
+        ] {
+            assert_eq!(font_of(&german, owner), expected, "de");
+        }
+
+        crate::localization::switch_scene_locale(&mut scene, "fr").unwrap();
+        let french = extract_scene_ui(&scene, [800.0, 600.0], 24).unwrap();
+        assert_eq!(text_of(&french, localized), "Bonjour, Ada !");
+        assert_eq!(font_of(&french, localized), "fonts/hero-fr.ttf");
+        assert_eq!(font_of(&french, both), "fonts/both-fr.ttf");
+        assert_eq!(font_of(&french, default_only), "fonts/default-only.ttf");
+
+        crate::localization::switch_scene_locale(&mut scene, "ja").unwrap();
+        let japanese = extract_scene_ui(&scene, [800.0, 600.0], 24).unwrap();
+        assert_eq!(font_of(&japanese, localized), "fonts/hero-fr.ttf");
+        assert_eq!(font_of(&japanese, both), "fonts/both-fr.ttf");
+        assert_eq!(font_of(&japanese, ja_only), "fonts/ja-only.ttf");
+
+        crate::localization::switch_scene_locale(&mut scene, "en").unwrap();
+        let back = extract_scene_ui(&scene, [800.0, 600.0], 24).unwrap();
+        assert_eq!(font_of(&back, localized), "fonts/hero-en.ttf");
+        assert_eq!(font_of(&back, both), "fonts/both-en.ttf");
+        assert_eq!(back, english, "locale switch refresh is deterministic");
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one scene covers text, image, sprite and font localization precedence"
+    )]
+    fn localized_font_coexists_with_text_image_and_sprite_localization() {
+        let mut scene = voxy_scene::SceneGraph::new(16);
+        add_table(&mut scene);
+        add_font_asset_table(&mut scene);
+        let definition = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                definition,
+                UiSpriteElement {
+                    name: "panel".into(),
+                    texture: "ui/atlas".into(),
+                    uv_min: [0.0, 0.0],
+                    uv_max: [0.5, 0.5],
+                    borders: [4.0; 4],
+                    source_size: None,
+                    pixels_per_unit: None,
+                },
+            )
+            .unwrap();
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(owner, label("Authored fallback"))
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiImage {
+                    texture: "ui/authored".into(),
+                    tint: [0.2, 0.4, 0.6, 0.8],
+                    ..UiImage::default()
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiSpriteImage {
+                    sprite: "panel".into(),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(owner, UiLocalizedImage { key: "hero".into() })
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiLocalizedFont {
+                    key: "font.hero".into(),
+                },
+            )
+            .unwrap();
+        scene
+            .insert_component(
+                owner,
+                UiLocalizedText {
+                    key: "greeting".into(),
+                    arguments: BTreeMap::from([("name".into(), "Ada".into())]),
+                },
+            )
+            .unwrap();
+
+        let english = extract_scene_ui(&scene, [800.0, 600.0], 16).unwrap();
+        let element = english
+            .elements
+            .iter()
+            .find(|element| element.owner == owner)
+            .unwrap();
+        let text = element.descriptor.text.as_ref().unwrap();
+        assert_eq!(text.content, "Hello, Ada!");
+        assert_eq!(text.font, "fonts/hero-en.ttf");
+        let image = element.image.as_ref().unwrap();
+        assert_eq!(image.texture, "ui/hero-en");
+        assert_eq!(image.uv_min, [0.0, 0.0]);
+        assert_eq!(image.uv_max, [0.5, 0.5]);
+        assert_eq!(image.borders, [4.0; 4]);
+        assert_eq!(image.tint, [0.2, 0.4, 0.6, 0.8]);
+
+        crate::localization::switch_scene_locale(&mut scene, "de").unwrap();
+        let german = extract_scene_ui(&scene, [800.0, 600.0], 16).unwrap();
+        let element = german
+            .elements
+            .iter()
+            .find(|element| element.owner == owner)
+            .unwrap();
+        assert_eq!(
+            element.descriptor.text.as_ref().unwrap().content,
+            "Hallo, Ada!"
+        );
+        assert_eq!(
+            element.descriptor.text.as_ref().unwrap().font,
+            "fonts/hero-de.ttf"
+        );
+        assert_eq!(element.image.as_ref().unwrap().texture, "ui/hero-de");
+        assert_eq!(element.image.as_ref().unwrap().uv_max, [0.5, 0.5]);
+
+        // A missing font key leaves the authored font while text and image localize.
+        scene
+            .component_mut::<UiLocalizedFont>(owner)
+            .unwrap()
+            .unwrap()
+            .key = "font.missing".into();
+        let missing = extract_scene_ui(&scene, [800.0, 600.0], 16).unwrap();
+        let element = missing
+            .elements
+            .iter()
+            .find(|element| element.owner == owner)
+            .unwrap();
+        assert_eq!(
+            element.descriptor.text.as_ref().unwrap().content,
+            "Hallo, Ada!"
+        );
+        assert_eq!(element.descriptor.text.as_ref().unwrap().font, "body");
+        assert_eq!(element.image.as_ref().unwrap().texture, "ui/hero-de");
+
+        // A missing image key keeps the sprite texture without affecting font/text.
+        scene
+            .component_mut::<UiLocalizedFont>(owner)
+            .unwrap()
+            .unwrap()
+            .key = "font.hero".into();
+        scene
+            .component_mut::<UiLocalizedImage>(owner)
+            .unwrap()
+            .unwrap()
+            .key = "missing".into();
+        let missing_image = extract_scene_ui(&scene, [800.0, 600.0], 16).unwrap();
+        let element = missing_image
+            .elements
+            .iter()
+            .find(|element| element.owner == owner)
+            .unwrap();
+        assert_eq!(element.image.as_ref().unwrap().texture, "ui/atlas");
+        assert_eq!(
+            element.descriptor.text.as_ref().unwrap().font,
+            "fonts/hero-de.ttf"
+        );
+        assert_eq!(
+            element.descriptor.text.as_ref().unwrap().content,
+            "Hallo, Ada!"
+        );
+
+        // Authored descriptors are untouched: font, content, texture and sprite.
+        let authored = scene.component::<UiElement>(owner).unwrap().unwrap();
+        assert_eq!(authored.text.as_ref().unwrap().font, "body");
+        assert_eq!(authored.text.as_ref().unwrap().content, "Authored fallback");
+        assert_eq!(
+            scene.component::<UiImage>(owner).unwrap().unwrap().texture,
+            "ui/authored"
+        );
+        assert_eq!(
+            scene
+                .component::<UiSpriteImage>(owner)
+                .unwrap()
+                .unwrap()
+                .sprite,
+            "panel"
+        );
+    }
+
+    #[test]
+    fn localized_font_requires_same_owner_element_and_textless_is_a_valid_noop() {
+        let mut scene = voxy_scene::SceneGraph::new(8);
+        add_font_asset_table(&mut scene);
+        let bare = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(
+                bare,
+                UiLocalizedFont {
+                    key: "font.hero".into(),
+                },
+            )
+            .unwrap();
+        let error = extract_scene_ui(&scene, [800.0, 600.0], 8)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("game.ui-localized-font.v1 requires a same-owner game.ui-element.v1"),
+            "{error}"
+        );
+        scene.insert_component(bare, element(None)).unwrap();
+        let snapshot = extract_scene_ui(&scene, [800.0, 600.0], 8).unwrap();
+        assert!(snapshot.elements[0].descriptor.text.is_none());
+        assert!(validate_localization_metadata(&scene).is_ok());
+
+        // An invalid key still rejects; an inactive owner still requires UiElement.
+        scene
+            .component_mut::<UiLocalizedFont>(bare)
+            .unwrap()
+            .unwrap()
+            .key = String::new();
+        assert!(extract_scene_ui(&scene, [800.0, 600.0], 8).is_err());
+        scene
+            .component_mut::<UiLocalizedFont>(bare)
+            .unwrap()
+            .unwrap()
+            .key = "font.hero".into();
+        scene.set_active(bare, false).unwrap();
+        let inactive = extract_scene_ui(&scene, [800.0, 600.0], 8).unwrap();
+        assert!(inactive.elements.is_empty());
+        scene.remove_component::<UiElement>(bare).unwrap().unwrap();
+        assert!(validate_localization_metadata(&scene).is_err());
     }
 }

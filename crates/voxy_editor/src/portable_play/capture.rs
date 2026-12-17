@@ -1,6 +1,8 @@
 //! Persist from an accepted frame, using durable IDs in every participant.
 use super::{App, EditorCamera, Result, Slot, Transfer, revision};
-use voxy_gameplay::{AudioSource, SceneAudioCheckpoint, TriggerPhase, encode_input_checkpoint};
+use voxy_gameplay::{
+    SceneAudioCheckpoint, TriggerPhase, encode_input_checkpoint, extract_scene_audio,
+};
 use voxy_player::desktop::save::{LIMIT, ui_limits};
 use voxy_scene::SceneCheckpointView;
 
@@ -11,12 +13,16 @@ fn capture_audio(
 ) -> Result<SceneAudioCheckpoint> {
     let mut clips = std::collections::BTreeMap::new();
     let runtime = if let Some(play) = app.audio.play() {
-        for (_, source) in app.scene.components::<AudioSource>() {
-            if let Some(asset) = play
+        // Checkpoint clip names follow the resolved snapshot assets, matching
+        // the keys the audio catalog was imported under.
+        let snapshot = extract_scene_audio(&app.scene, 128)?;
+        for source in &snapshot.sources {
+            let asset_key = &source.descriptor.asset;
+            if let Some(imported) = play
                 .catalog
-                .snapshot(&voxy_assets::AssetId(source.asset.clone()))
+                .snapshot(&voxy_assets::AssetId(asset_key.clone()))
             {
-                clips.insert(&source.asset, asset);
+                clips.insert(asset_key.clone(), imported);
             }
         }
         &play.runtime
@@ -29,7 +35,7 @@ fn capture_audio(
             clips
                 .iter()
                 .find(|(_, asset)| clip.shares_pcm(asset.value()))
-                .map(|(&name, _)| name.clone())
+                .map(|(name, _)| name.clone())
         },
         LIMIT,
     )?)

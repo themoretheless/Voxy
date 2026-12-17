@@ -5,6 +5,7 @@ use glam::{Mat4, Vec3};
 use serde::{Deserialize, Serialize};
 use voxy_scene::{NodeId, SceneGraph, Transform};
 
+mod collision_events;
 mod curves;
 mod helpers;
 mod lifecycle;
@@ -13,10 +14,12 @@ mod modules;
 mod prewarm;
 mod random;
 mod shapes;
+mod sub_emitter;
 mod texture_sheet;
 mod trails;
 mod trigger;
 mod world_collision;
+pub use collision_events::{MAX_COLLISION_EVENTS, ParticleCollisionEvent3D};
 use curves::EmitterCurves3D;
 pub use curves::{ParticleCurve3D, ParticleCurveKey3D, ParticleGradient3D, ParticleGradientKey3D};
 use helpers::*;
@@ -551,6 +554,8 @@ pub struct ParticleSystem {
     particle_triggers: Vec<u32>,
     /// Bounded log of the latest particle trigger `Enter`/`Exit` transitions.
     trigger_events: Vec<ParticleTriggerEvent3D>,
+    /// Bounded log of the latest `WorldCollision` contacts.
+    collision_events: Vec<ParticleCollisionEvent3D>,
     next_emitter_id: u32,
     /// Separate from the legacy RNG stream: deterministic per-particle keys
     /// for `randomized` `ForceOverLifetime`.
@@ -625,6 +630,7 @@ impl ParticleSystem {
             particle_sprite_keys: Vec::new(),
             particle_triggers: Vec::new(),
             trigger_events: Vec::new(),
+            collision_events: Vec::new(),
             next_emitter_id,
             next_particle_random: 0x243f_6a88,
             next_sprite_random: 0x85eb_ca6b,
@@ -947,6 +953,7 @@ impl ParticleSystem {
             .iter()
             .any(|state| !state.emitter.sub_emitters.is_empty());
         let mut world_step = world_collision::for_emitters(&self.emitters, scene);
+        let mut trigger_emits = Vec::new();
         let Self {
             emitters,
             particles,
@@ -957,6 +964,7 @@ impl ParticleSystem {
             particle_sprite_keys,
             particle_triggers,
             trigger_events,
+            collision_events,
             ..
         } = self;
         for (index, particle) in particles.iter_mut().enumerate() {
@@ -964,12 +972,21 @@ impl ParticleSystem {
                 continue;
             }
             let emitter_index = lookup.get(&particle_emitters[index]).copied();
+            let mut collision_step =
+                emitter_index.map(|emitter_index| collision_events::CollisionEventStep {
+                    events: &mut *collision_events,
+                    owner: emitters[emitter_index].owner,
+                    emitter: particle_emitters[index],
+                    particle: index as u32,
+                });
             let mut trigger_step = emitter_index.map(|emitter_index| trigger::TriggerStep {
                 state: &mut particle_triggers[index],
                 events: &mut *trigger_events,
+                emits: &mut trigger_emits,
                 emitter_id: particle_emitters[index],
                 owner: emitters[emitter_index].owner,
                 particle: index as u32,
+                depth: particle_depths[index],
             });
             let (modules, world, inverse, gravity, curves, particle_dt) = match emitter_index {
                 Some(emitter_index) => {
@@ -1008,6 +1025,7 @@ impl ParticleSystem {
                 particle_dt,
                 world_step.as_mut(),
                 trigger_step.as_mut(),
+                collision_step.as_mut(),
             );
             if let Some(trail) = particle_trails[index].as_mut() {
                 trail.sample(particle.position, particle.age);
@@ -1044,6 +1062,7 @@ impl ParticleSystem {
         particle_bases.truncate(write);
         particle_sprite_keys.truncate(write);
         particle_triggers.truncate(write);
+        self.process_trigger_emits(trigger_emits);
         for (particle, emitter_id, depth) in dying {
             self.trigger_sub_emitters(&particle, emitter_id, depth, SubEmitterEvent::Death);
         }
@@ -1240,54 +1259,8 @@ impl ParticleSystem {
         }
     }
 
-    fn trigger_sub_emitters(
-        &mut self,
-        parent: &Particle3D,
-        parent_emitter_id: u32,
-        parent_depth: u32,
-        event: SubEmitterEvent,
-    ) {
-        let Some(parent_state) = self
-            .emitters
-            .iter()
-            .find(|state| state.id == parent_emitter_id)
-        else {
-            return;
-        };
-        if parent_state.emitter.sub_emitters.is_empty()
-            || parent_depth >= ParticleSubEmitter3D::MAX_DEPTH
-        {
-            return;
-        }
-        let rules = parent_state.emitter.sub_emitters.clone();
-        for rule in rules {
-            let fires = match event {
-                SubEmitterEvent::Birth => rule.on_birth,
-                SubEmitterEvent::Death => rule.on_death,
-            };
-            if !fires || parent_depth >= rule.max_depth {
-                continue;
-            }
-            let Some(target) = self.emitters.iter().find(|state| {
-                state.active && state.emitter.name.as_deref() == Some(rule.target.as_str())
-            }) else {
-                continue;
-            };
-            let target_id = target.id;
-            let target_emitter = target.emitter.clone();
-            let inherited = Vec3::from_array(parent.velocity) * rule.inherit_velocity;
-            self.spawn_particles(
-                Vec3::from_array(parent.position),
-                target_id,
-                &target_emitter,
-                rule.count.min(ParticleSubEmitter3D::MAX_COUNT) as usize,
-                parent_depth + 1,
-                inherited,
-            );
-        }
-    }
-
-    /// Resets all particles, trail histories and emitter accumulators.
+    /// Resets all particles, trail histories, emitter accumulators and the
+    /// trigger/collision event logs.
     ///
     /// The lifecycle clock restarts, so a `prewarm`-enabled active emitter
     /// immediately runs its prewarm pass again (using its last observed world
@@ -1303,6 +1276,7 @@ impl ParticleSystem {
         self.particle_sprite_keys.clear();
         self.particle_triggers.clear();
         self.trigger_events.clear();
+        self.collision_events.clear();
         for state in &mut self.emitters {
             state.reset_emission();
         }

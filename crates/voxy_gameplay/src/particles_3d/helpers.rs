@@ -7,8 +7,9 @@ pub(super) enum SubEmitterEvent {
     Death,
 }
 
-/// Active emitters must have unique names and every sub-emitter target must
-/// name one of them. Called whenever the active emitter set changes.
+/// Active emitters must have unique names and every sub-emitter / `Trigger`
+/// emit target must name one of them. Called whenever the active emitter set
+/// changes.
 pub(super) fn validate_particle_emitter_links<'a>(
     emitters: impl IntoIterator<Item = &'a ParticleEmitter3D>,
 ) -> Result<(), GameplayError> {
@@ -25,6 +26,20 @@ pub(super) fn validate_particle_emitter_links<'a>(
         for rule in &emitter.sub_emitters {
             if !names.contains(rule.target.as_str()) {
                 return Err("missing particle sub-emitter target".into());
+            }
+        }
+        for module in &emitter.modules {
+            if let ParticleModule3D::Trigger {
+                emit_on_enter,
+                emit_on_exit,
+                ..
+            } = module
+            {
+                for target in [emit_on_enter, emit_on_exit].into_iter().flatten() {
+                    if !names.contains(target.as_str()) {
+                        return Err("missing particle trigger emit target".into());
+                    }
+                }
             }
         }
     }
