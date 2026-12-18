@@ -402,7 +402,7 @@ mod tests {
         let parsed: Value =
             serde_json::from_str(schemas["result"]["contents"][0]["text"].as_str().unwrap())
                 .unwrap();
-        assert_eq!(parsed["count"], 116);
+        assert_eq!(parsed["count"], 117);
 
         std::fs::create_dir_all(&dir).unwrap();
         let proj_dir = dir.join("proj");

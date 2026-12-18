@@ -690,9 +690,10 @@ impl UiElementSnapshot {
     /// The glyph-to-style mapping uses the shaped `PlacedGlyph.cluster` byte
     /// offset, exactly like [`Self::main_text_glyph_color`]. Lines are
     /// recovered from actual glyph geometry (`PlacedGlyph.origin` plus the
-    /// rasterized region size and [`UiElementSnapshot::text_line_height`]) so
-    /// wrapped paragraphs get their own baseline and ink band, including
-    /// `game.ui-text-spacing.v1` line spacing. Underline quads
+    /// rasterized region size and [`UiElementSnapshot::text_line_height_at`])
+    /// so wrapped paragraphs get their own baseline and ink band, including
+    /// `game.ui-text-spacing.v1` line spacing and the `UiTextBestFit` chosen
+    /// size carried by [`PreparedUiText::font_size`]. Underline quads
     /// start at `baseline + ui_rich_text_underline_offset(size)`; strikethrough
     /// quads are centred on the line's ink band (`min origin_y` ..
     /// `max origin_y + height`). Both use the glyph's resolved main colour and
@@ -721,7 +722,7 @@ impl UiElementSnapshot {
         {
             return Vec::new();
         }
-        let size = label.source.size;
+        let size = label.font_size;
         let clip = label.clip;
         if !size.is_finite()
             || size <= 0.0
@@ -731,7 +732,7 @@ impl UiElementSnapshot {
         {
             return Vec::new();
         }
-        let line_height = self.text_line_height();
+        let line_height = self.text_line_height_at(size);
         let thickness = ui_rich_text_thickness(size);
         let underline_offset = ui_rich_text_underline_offset(size);
         let mut lines: BTreeMap<i32, RichTextLineBand> = BTreeMap::new();
@@ -747,7 +748,7 @@ impl UiElementSnapshot {
             let bottom = top + height;
             // `PlacedGlyph.origin` is the ink bitmap's top-left relative to the
             // block origin; paragraph baselines start at `size` and repeat every
-            // effective `text_line_height()`. A glyph's bottom is its baseline for
+            // effective `text_line_height_at(size)`. A glyph's bottom is its baseline for
             // non-descenders (and only a descent below it for descenders), so
             // rounding recovers the wrapped line index.
             let line = ((bottom - label.origin[1] - size) / line_height)
@@ -963,7 +964,8 @@ mod tests {
     use crate::ui_scene::tests::element;
     use crate::{
         LocalizationEntry, LocalizationLocale, LocalizationTable, SceneUiRuntime, UiLocalizedText,
-        UiRole, UiText, UiTextInput, UiTextSpacing, extract_scene_ui, prepare_ui_text,
+        UiRole, UiText, UiTextBestFit, UiTextInput, UiTextSpacing, extract_scene_ui,
+        prepare_ui_text,
     };
     use std::collections::BTreeMap;
     use voxy_scene::{ObjectId, Transform};
@@ -2608,5 +2610,92 @@ mod tests {
                 .rich_text_decorations(&legacy_labels[0])
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn best_fit_chosen_size_drives_rich_text_decoration_baselines_and_thickness() {
+        let Some(font) = geometry_font() else {
+            return;
+        };
+        let best_fit = UiTextBestFit {
+            min_size: 8.0,
+            max_size: 32.0,
+        };
+        let mut value = text_element("<u><s>a b c d</s></u>", [0.9, 0.8, 0.7, 0.5]);
+        value.size = [0.08, 1.0]; // 16 x 200 logical px at the 200 px viewport
+        let mut scene = SceneGraph::new(1);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(owner, value).unwrap();
+        scene.insert_component(owner, UiRichText {}).unwrap();
+        scene.insert_component(owner, best_fit).unwrap();
+        let snapshot = extract_scene_ui(&scene, [200.0; 2], 4).unwrap();
+        let element = &snapshot.elements[0];
+        assert_eq!(element.text_best_fit, Some(best_fit));
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        let chosen = label.font_size;
+        assert!(
+            chosen < 32.0,
+            "the narrow label must shrink below max_size, got {chosen}"
+        );
+        assert_eq!(label.source.size, 20.0, "source keeps the authored size");
+        let line_height = element.text_line_height_at(chosen);
+        assert_eq!(
+            line_height.to_bits(),
+            voxy_text::paragraph_line_height(chosen).to_bits()
+        );
+        assert_ne!(
+            line_height.to_bits(),
+            voxy_text::paragraph_line_height(20.0).to_bits(),
+            "the chosen size must differ from the authored 20 px descriptor size"
+        );
+
+        let glyphs = label.run.glyphs();
+        assert!(!glyphs.is_empty());
+        let lines: std::collections::BTreeSet<i32> = glyphs
+            .iter()
+            .map(|glyph| {
+                let bottom = glyph.origin[1] + glyph.region.size[1] as f32;
+                ((bottom - chosen) / line_height).round() as i32
+            })
+            .collect();
+        assert!(lines.len() >= 2, "the narrow label must wrap: {lines:?}");
+
+        let decorations = element.rich_text_decorations(label);
+        assert!(!decorations.is_empty());
+        let thickness = ui_rich_text_thickness(chosen);
+        let offset = ui_rich_text_underline_offset(chosen);
+        assert_ne!(thickness.to_bits(), ui_rich_text_thickness(20.0).to_bits());
+        assert_ne!(
+            offset.to_bits(),
+            ui_rich_text_underline_offset(20.0).to_bits()
+        );
+        let expected_underline: Vec<f32> = lines
+            .iter()
+            .map(|line| label.origin[1] + chosen + *line as f32 * line_height + offset)
+            .collect();
+        let mut underline_count = 0;
+        let mut strike_count = 0;
+        for decoration in &decorations {
+            assert_near(decoration.rect[3], thickness);
+            match decoration.kind {
+                UiRichTextDecorationKind::Underline => {
+                    underline_count += 1;
+                    assert!(
+                        expected_underline
+                            .iter()
+                            .any(|y| (*y - decoration.rect[1]).abs() < 1e-3),
+                        "underline y {} not on chosen-size baselines {expected_underline:?}",
+                        decoration.rect[1]
+                    );
+                }
+                UiRichTextDecorationKind::Strikethrough => {
+                    strike_count += 1;
+                    assert!(decoration.rect[1] < element.rect[1] + element.rect[3]);
+                }
+            }
+        }
+        assert!(underline_count >= lines.len());
+        assert_eq!(underline_count, strike_count);
     }
 }

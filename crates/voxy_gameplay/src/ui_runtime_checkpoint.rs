@@ -71,6 +71,8 @@ struct Layout {
     selected: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     text_spacing: Option<crate::UiTextSpacing>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    text_best_fit: Option<crate::UiTextBestFit>,
 }
 impl Layout {
     fn capture(element: &crate::UiElementSnapshot) -> Option<Self> {
@@ -88,6 +90,7 @@ impl Layout {
             }),
             selected: element.selected,
             text_spacing: element.text_spacing,
+            text_best_fit: element.text_best_fit,
         };
         (layout != Self::default()).then_some(layout)
     }
@@ -444,6 +447,12 @@ impl SceneUiCheckpoint {
             if layout.text_spacing.is_some_and(|spacing| !spacing.valid()) {
                 return Err("invalid UI checkpoint text spacing".into());
             }
+            if layout
+                .text_best_fit
+                .is_some_and(|best_fit| !best_fit.valid())
+            {
+                return Err("invalid UI checkpoint text best fit".into());
+            }
             if saved.image.as_ref().is_some_and(|image| !image.valid()) {
                 return Err("invalid UI checkpoint image".into());
             }
@@ -481,6 +490,7 @@ impl SceneUiCheckpoint {
                 text_shadow: saved.text_shadow,
                 text_outline: saved.text_outline,
                 text_spacing: layout.text_spacing,
+                text_best_fit: layout.text_best_fit,
                 rich_text: saved.rich_text.clone(),
                 text_align: layout.alignment.align,
                 text_valign: layout.alignment.vertical,
@@ -1018,6 +1028,87 @@ mod tests {
         let legacy = SceneUiSnapshotCheckpoint::from_json(&legacy.to_string(), 100000).unwrap();
         let restored = legacy.prepare(&graph, |_| Some(owner), 4, 100000).unwrap();
         assert_eq!(restored.elements[0].text_spacing, None);
+    }
+
+    #[test]
+    fn checkpoints_preserve_text_best_fit_descriptor_only_and_reject_invalid_values() {
+        let mut graph = SceneGraph::new(1);
+        let owner = graph.spawn(None, Transform::default()).unwrap();
+        let mut value = element(Some("next"));
+        value.text = Some(crate::UiText {
+            font: "font.logical".into(),
+            content: "Текст".into(),
+            size: 14.,
+            color: [1.; 4],
+        });
+        graph.insert_component(owner, value).unwrap();
+        let best_fit = crate::UiTextBestFit {
+            min_size: 10.,
+            max_size: 24.,
+        };
+        graph.insert_component(owner, best_fit).unwrap();
+        let snapshot = crate::extract_scene_ui(&graph, [100.0; 2], 4).unwrap();
+        assert_eq!(snapshot.elements[0].text_best_fit, Some(best_fit));
+        let id = ObjectId("text".into());
+        let saved = snapshot.checkpoint(|_| Some(id.clone()), 100000).unwrap();
+        let json = saved.to_json(100000).unwrap();
+        assert!(json.contains("\"text_best_fit\""));
+        // Descriptor bounds only: no resolved font size is checkpointed.
+        assert!(!json.contains("\"font_size\""));
+        let loaded = SceneUiSnapshotCheckpoint::from_json(&json, 100000).unwrap();
+        let restored = loaded.prepare(&graph, |_| Some(owner), 4, 100000).unwrap();
+        assert_eq!(restored, snapshot);
+        assert_eq!(restored.elements[0].text_best_fit, Some(best_fit));
+
+        let mut runtime = SceneUiRuntime::new(4);
+        runtime.refresh(&graph, [100.0; 2]).unwrap();
+        let runtime_checkpoint = runtime.checkpoint(|_| Some(id.clone()), 100000).unwrap();
+        let runtime_json = runtime_checkpoint.to_json(100000).unwrap();
+        assert!(runtime_json.contains("\"text_best_fit\""));
+        let loaded_runtime = SceneUiCheckpoint::from_json(&runtime_json, 100000).unwrap();
+        let restored_runtime = loaded_runtime
+            .prepare(&graph, |_| Some(owner), 4, 100000)
+            .unwrap();
+        assert_eq!(restored_runtime.snapshot(), runtime.snapshot());
+        assert_eq!(
+            restored_runtime.snapshot().unwrap().elements[0].text_best_fit,
+            Some(best_fit)
+        );
+
+        for (field, value) in [
+            ("min_size", serde_json::json!(0.5)),
+            ("max_size", serde_json::json!(129.0)),
+            ("min_size", serde_json::json!(30.0)),
+            ("max_size", serde_json::json!("NaN")),
+        ] {
+            let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
+            bad["layout"]["elements"][0]["layout"]["text_best_fit"][field] = value;
+            let rejected = match SceneUiSnapshotCheckpoint::from_json(&bad.to_string(), 100000) {
+                Ok(bad) => bad.prepare(&graph, |_| Some(owner), 4, 100000).is_err(),
+                Err(_) => true,
+            };
+            assert!(rejected, "invalid {field} must reject");
+        }
+        let mut bad: serde_json::Value = serde_json::from_str(&json).unwrap();
+        bad["layout"]["elements"][0]["layout"]["text_best_fit"]["enabled"] =
+            serde_json::json!(true);
+        assert!(SceneUiSnapshotCheckpoint::from_json(&bad.to_string(), 100000).is_err());
+
+        // A checkpoint keeps the captured descriptor even when the live
+        // component is gone, and old payloads without the key stay legacy None.
+        graph
+            .remove_component::<crate::UiTextBestFit>(owner)
+            .unwrap();
+        let restored = loaded.prepare(&graph, |_| Some(owner), 4, 100000).unwrap();
+        assert_eq!(restored.elements[0].text_best_fit, Some(best_fit));
+        let mut legacy: serde_json::Value = serde_json::from_str(&json).unwrap();
+        legacy["layout"]["elements"][0]["layout"]
+            .as_object_mut()
+            .unwrap()
+            .remove("text_best_fit");
+        let legacy = SceneUiSnapshotCheckpoint::from_json(&legacy.to_string(), 100000).unwrap();
+        let restored = legacy.prepare(&graph, |_| Some(owner), 4, 100000).unwrap();
+        assert_eq!(restored.elements[0].text_best_fit, None);
     }
 
     #[test]

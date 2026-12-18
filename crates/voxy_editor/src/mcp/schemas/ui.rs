@@ -9,8 +9,8 @@ use voxy_gameplay::{
     UiImageMode, UiInputHints, UiLayoutChild, UiLayoutGroup, UiLocalizedDropdownOptions,
     UiLocalizedFont, UiLocalizedImage, UiLocalizedInputHints, UiLocalizedText, UiLocalizedTooltip,
     UiRichText, UiRole, UiScroll, UiSpriteElement, UiSpriteImage, UiSpriteTransition, UiTabPage,
-    UiTextAlignment, UiTextInput, UiTextInputContentType, UiTextOutline, UiTextScale, UiTextShadow,
-    UiTextSpacing, UiTooltip, VideoAspectRatio, VideoPlayerElement,
+    UiTextAlignment, UiTextBestFit, UiTextInput, UiTextInputContentType, UiTextOutline,
+    UiTextScale, UiTextShadow, UiTextSpacing, UiTooltip, VideoAspectRatio, VideoPlayerElement,
 };
 
 #[expect(
@@ -177,7 +177,7 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
         entry(
             "game.video-player.v1",
             "ui",
-            "Image-sequence video player on a game.ui-element.v1 + game.ui-image.v1 owner: ordered frame texture keys, fps 0.1..120, loop/autoplay/start_frame, optional aspect_ratio fit modes (no_scaling default) and source_size. Optional sheet (texture, columns/rows 1..16, frame_count 1..240 <= columns*rows) takes precedence over frames (which may be omitted): the runtime writes sheet.texture and the row-major cell uv_min/uv_max into UiImage, so legacy frame-list players leave UVs untouched. Non-no_scaling modes write the matching UiImage.aspect_fit and source_size on runtime sync; no_scaling leaves authored image aspects untouched. time_update_mode game_time (default) or unscaled_game_time is authored metadata only (fixed-step runtime has no timescale; both advance identically); runtime adds manual step_frames(owner, frames), seek_relative(owner, seconds), and clock_time/is_looping/time_update_mode getters. No codec or audio decoding.",
+            "Image-sequence video player on a game.ui-element.v1 + game.ui-image.v1 owner: ordered frame texture keys, fps 0.1..120, loop/autoplay/start_frame, optional aspect_ratio fit modes (no_scaling default) and source_size. Optional sheet (texture, columns/rows 1..16, frame_count 1..240 <= columns*rows) takes precedence over frames (which may be omitted): the runtime writes sheet.texture and the row-major cell uv_min/uv_max into UiImage, so legacy frame-list players leave UVs untouched. Non-no_scaling modes write the matching UiImage.aspect_fit and source_size on runtime sync; no_scaling leaves authored image aspects untouched. time_update_mode game_time (default) or unscaled_game_time is authored metadata only (fixed-step runtime has no timescale; both advance identically). render_mode api_only (default), render_texture, material_override, camera_far_plane or camera_near_plane; time_reference freerun (default), internal_time or external_time; wait_for_first_frame (default false); and skip_on_drop (default true) are descriptor-derived metadata only and never checkpointed: frames always go to the same-owner UiImage (no host render target/camera plane), the fixed-step clock is the only time source (no external clock fed), frames are immediately ready (no first-frame wait), and multi-frame steps always jump to the target frame (skip_on_drop=false is accepted but not honoured). runtime adds manual step_frames(owner, frames), seek_relative(owner, seconds), and clock_time/is_looping/time_update_mode/render_mode/time_reference/wait_for_first_frame/skip_on_drop getters. No codec or audio decoding.",
             &VideoPlayerElement {
                 frames: vec!["ui/frame0".into(), "ui/frame1".into(), "ui/frame2".into()],
                 frames_per_second: 12.0,
@@ -186,6 +186,10 @@ pub(super) fn entries() -> Vec<SchemaEntry> {
                 start_frame: 0,
                 playback_speed: 1.0,
                 time_update_mode: voxy_gameplay::VideoTimeUpdateMode::GameTime,
+                render_mode: voxy_gameplay::VideoRenderMode::ApiOnly,
+                time_reference: voxy_gameplay::VideoTimeReference::Freerun,
+                wait_for_first_frame: false,
+                skip_on_drop: true,
                 aspect_ratio: VideoAspectRatio::FitInside,
                 source_size: Some([1280.0, 720.0]),
                 name: Some("Intro".into()),
@@ -362,6 +366,15 @@ fn layout_and_text() -> Vec<SchemaEntry> {
             &UiTextSpacing {
                 line_spacing: 1.25,
                 character_spacing: 2.0,
+            },
+        ),
+        entry(
+            "game.ui-text-best-fit.v1",
+            "ui",
+            "Unity Text resizeTextForBestFit-style auto-sizing for a same-owner game.ui-element.v1 label: min_size 1..=128 (default 8.0), max_size 1..=128 (default 32.0), min_size <= max_size, no enabled flag (presence enables, unknown fields reject; textless elements are validated no-ops). Candidates are max_size, then descending integer sizes strictly between the bounds, then min_size; the largest candidate whose prepared shaped run has advance width <= element rect width and rendered block height (line count * effective paragraph line height, including UiTextSpacing line_spacing) <= rect height wins, and if none fits the run is still prepared at min_size (may overflow). Uses the same spacing/rich-text/fallback shaping; the chosen size is exposed on PreparedUiText.font_size and drives glyphs, caret/click metrics and rich-text decoration baselines/line heights; absent component keeps authored UiText.size exactly.",
+            &UiTextBestFit {
+                min_size: 8.0,
+                max_size: 32.0,
             },
         ),
         entry(

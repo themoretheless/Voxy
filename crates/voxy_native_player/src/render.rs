@@ -122,6 +122,7 @@ pub fn overlay_line(
         text_shadow: None,
         text_outline: None,
         text_spacing: None,
+        text_best_fit: None,
         rich_text: None,
         text_align,
         text_valign: voxy_gameplay::UiTextVAlign::Center,
@@ -3046,7 +3047,7 @@ mod control_tests {
 mod text_effect_tests {
     use super::*;
     use voxy_gameplay::{
-        UiCanvasGroup, UiElement, UiRichText, UiText, UiTextOutline, UiTextShadow,
+        UiCanvasGroup, UiElement, UiRichText, UiText, UiTextBestFit, UiTextOutline, UiTextShadow,
     };
 
     fn effect_scene(with_outline: bool) -> voxy_scene::SceneGraph {
@@ -3478,6 +3479,89 @@ mod text_effect_tests {
         assert_eq!(rects.len(), 1);
         assert!((rects[0].0[1] - 22.0).abs() < 1e-4, "{:?}", rects[0].0);
         assert!((rects[0].0[3] - 1.0).abs() < 1e-4, "{:?}", rects[0].0);
+    }
+
+    #[test]
+    fn native_best_fit_chosen_size_drives_pass_layouts_glyphs_and_decorations() {
+        let Some(font) = unicode_test_font() else {
+            return;
+        };
+        let best_fit = UiTextBestFit {
+            min_size: 8.0,
+            max_size: 32.0,
+        };
+        let (mut scene, owner) = style_effect_scene("<u>A B C D</u>");
+        scene
+            .component_mut::<UiElement>(owner)
+            .unwrap()
+            .unwrap()
+            .size = [0.08, 1.0];
+        scene.insert_component(owner, best_fit).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_ui(&scene, [128.0; 2], 1).unwrap();
+        let labels = prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let label = &labels[0];
+        let element = &snapshot.elements[0];
+        let chosen = label.font_size;
+        assert!(chosen < 32.0, "the narrow label must shrink: {chosen}");
+        assert_eq!(label.source.size, 20.0);
+        assert_eq!(element.text_best_fit, Some(best_fit));
+
+        let layouts = ui_text_pass_layouts(label, element);
+        assert_eq!(layouts.len(), 6, "shadow + outline + main passes");
+        assert_eq!(layouts[5].0, label.origin);
+        let main = ui_text_pass_glyphs(label, element, 5, 6).collect::<Vec<_>>();
+        assert!(!main.is_empty());
+        assert_eq!(main.len(), label.run.glyphs().len());
+
+        // Native decoration rect mapping and baseline agree with the shared
+        // chosen-size geometry rather than the 20 px authored descriptor.
+        let decorations = element.rich_text_decorations(label);
+        let underline = decorations
+            .iter()
+            .find(|decoration| {
+                decoration.kind == voxy_gameplay::UiRichTextDecorationKind::Underline
+            })
+            .expect("best-fit underline");
+        let expected_y =
+            label.origin[1] + chosen + voxy_gameplay::ui_rich_text_underline_offset(chosen);
+        assert!((underline.rect[1] - expected_y).abs() < 1e-3);
+        assert!(
+            (underline.rect[1]
+                - (label.origin[1] + 20.0 + voxy_gameplay::ui_rich_text_underline_offset(20.0)))
+            .abs()
+                > 1e-3
+        );
+        let rects = ui_text_decoration_rects(label, element);
+        assert_eq!(rects.len(), decorations.len());
+        for ((rect, color), decoration) in rects.iter().zip(&decorations) {
+            assert_eq!(*rect, decoration.rect);
+            assert_eq!(*color, decoration.color);
+        }
+
+        // A legacy label authored at the chosen size shapes the same run and
+        // produces the same pass layouts.
+        let (mut legacy, legacy_owner) = style_effect_scene("<u>A B C D</u>");
+        legacy
+            .component_mut::<UiElement>(legacy_owner)
+            .unwrap()
+            .unwrap()
+            .size = [0.08, 1.0];
+        legacy
+            .component_mut::<UiElement>(legacy_owner)
+            .unwrap()
+            .unwrap()
+            .text
+            .as_mut()
+            .unwrap()
+            .size = chosen;
+        let legacy_snapshot = voxy_gameplay::extract_scene_ui(&legacy, [128.0; 2], 1).unwrap();
+        let legacy_labels = prepare_ui_text(&legacy_snapshot, |_| Some(&font)).unwrap();
+        assert_eq!(legacy_labels[0].font_size, chosen);
+        assert_eq!(legacy_labels[0].run.checkpoint(), label.run.checkpoint());
+        assert_eq!(
+            ui_text_pass_layouts(&legacy_labels[0], &legacy_snapshot.elements[0]),
+            layouts
+        );
     }
 }
 

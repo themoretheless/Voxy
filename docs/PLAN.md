@@ -1849,6 +1849,11 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   metadata; UI — rich-text `<i>` faux italic во всех хостах. MCP каталог 116
   схем; подробности —
   [unity-parity-round-33-2026-12-18.md](unity-parity-round-33-2026-12-18.md).
+- Сверка 18 декабря 2026 года, Unity parity, раунд 34: UI — `UiTextBestFit`
+  (авто-подбор размера текста в rect, chosen font_size, decorations/caret);
+  видео — `VideoRenderMode`/`VideoTimeReference`/wait/skip metadata. MCP каталог
+  117 схем; подробности —
+  [unity-parity-round-34-2026-12-18.md](unity-parity-round-34-2026-12-18.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

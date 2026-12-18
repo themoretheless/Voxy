@@ -37,6 +37,7 @@ impl UiTooltipView {
         let content_width = (width - 24. * scale).min(384. * scale);
         let run = prepare_label(
             &source,
+            source.size,
             font,
             ui_run_options(source.size, 1024),
             &[],
@@ -80,6 +81,7 @@ impl UiTooltipView {
             valign_offset,
             clip: rect,
             source: source.clone(),
+            font_size: source.size,
             run: run.into(),
         };
         let element = self.plate(rect, source);
@@ -113,6 +115,7 @@ impl UiTooltipView {
             text_shadow: None,
             text_outline: None,
             text_spacing: None,
+            text_best_fit: None,
             rich_text: None,
             text_align: UiTextAlign::Center,
             text_valign: UiTextVAlign::Center,

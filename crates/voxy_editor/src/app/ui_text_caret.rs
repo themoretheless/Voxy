@@ -44,8 +44,7 @@ pub(super) fn append(
         let right = clip[0] + clip[2];
         let bottom = clip[1] + clip[3];
         let height = label
-            .source
-            .size
+            .font_size
             .min(bottom - base_y)
             .clamp(1.0, clip[3].max(1.0));
         let mut push = |rect: [f32; 4], color: [f32; 4]| {
@@ -73,6 +72,7 @@ pub(super) fn append(
                 text_shadow: None,
                 text_outline: None,
                 text_spacing: None,
+                text_best_fit: None,
                 rich_text: None,
                 text_align: voxy_gameplay::UiTextAlign::Start,
                 text_valign: voxy_gameplay::UiTextVAlign::Top,

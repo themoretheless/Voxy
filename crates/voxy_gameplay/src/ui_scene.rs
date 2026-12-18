@@ -92,9 +92,14 @@ pub use rich_text::{
     ui_rich_text_italic_shift, ui_rich_text_thickness, ui_rich_text_underline_offset,
 };
 mod scroll;
+pub(crate) mod text_best_fit;
 mod text_input;
 mod text_spacing;
 pub use scroll::{UI_SCROLL_DEFAULT_DECELERATION_RATE, UI_SCROLL_MAX_OVERSCROLL, UiScroll};
+pub use text_best_fit::{
+    DEFAULT_UI_TEXT_BEST_FIT_MAX_SIZE, DEFAULT_UI_TEXT_BEST_FIT_MIN_SIZE,
+    MAX_UI_TEXT_BEST_FIT_SIZE, MIN_UI_TEXT_BEST_FIT_SIZE, UI_TEXT_BEST_FIT_SCHEMA, UiTextBestFit,
+};
 pub use text_effects::{
     MAX_UI_TEXT_OUTLINE_DISTANCE, MAX_UI_TEXT_SHADOW_OFFSET, MIN_UI_TEXT_OUTLINE_DISTANCE,
     UI_TEXT_OUTLINE_DIRECTIONS, UI_TEXT_OUTLINE_SCHEMA, UI_TEXT_SHADOW_SCHEMA, UiTextEffectPass,
@@ -338,6 +343,11 @@ pub struct UiElementSnapshot {
     /// Optional Unity-style line and character spacing attached to this
     /// element's text; `None` when no `game.ui-text-spacing.v1` exists.
     pub text_spacing: Option<UiTextSpacing>,
+    /// Optional Unity `resizeTextForBestFit`-style font-size bounds attached to
+    /// this element's text; `None` when no `game.ui-text-best-fit.v1` exists.
+    /// The resolved size is derived by `prepare_ui_text*` and returned on
+    /// `PreparedUiText::font_size`; it is not stored in the snapshot.
+    pub text_best_fit: Option<UiTextBestFit>,
     /// Optional sorted non-overlapping rich-text spans over
     /// `descriptor.text.content` (optional colour override + underline/
     /// strikethrough/bold/italic flags) parsed from `game.ui-rich-text.v1`;
@@ -482,6 +492,7 @@ struct UiDescriptors {
     layout_children: HashMap<NodeId, UiLayoutChild>,
     text_alignments: HashMap<NodeId, UiTextAlignment>,
     text_spacings: HashMap<NodeId, UiTextSpacing>,
+    text_best_fits: HashMap<NodeId, UiTextBestFit>,
     rich_text: HashMap<NodeId, Box<[UiRichTextSpan]>>,
     canvas_groups: HashMap<NodeId, UiCanvasGroup>,
 }
@@ -498,6 +509,7 @@ fn collect_ui_descriptors(
     let mut descriptors = UiDescriptors {
         canvas_groups: canvas_group::collect_canvas_groups(scene)?,
         text_spacings: text_spacing::collect(scene)?,
+        text_best_fits: text_best_fit::collect(scene)?,
         ..UiDescriptors::default()
     };
     text_effects::validate(scene)?;
@@ -1243,6 +1255,7 @@ pub fn extract_scene_ui(
             text_outline,
             rich_text: descriptors.rich_text.get(&owner).cloned(),
             text_spacing: descriptors.text_spacings.get(&owner).copied(),
+            text_best_fit: descriptors.text_best_fits.get(&owner).copied(),
             text_align: descriptors
                 .text_alignments
                 .get(&owner)

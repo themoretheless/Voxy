@@ -1,38 +1,10 @@
-//! Manual transport, seek and clock-metadata controls for `SceneVideoRuntime`.
+//! Manual transport and seek controls for `SceneVideoRuntime`.
 //!
 //! These inherent methods live in a child module so the parent `video.rs` stays
 //! within the production line budget; they are called exactly like methods
 //! declared in the parent module.
 
 use super::*;
-
-/// Unity `VideoPlayer.timeUpdateMode`-like clock selection metadata.
-///
-/// This runtime is a fixed-step image-sequence player: it has no engine
-/// timescale, so both modes advance by exactly the `dt` passed to
-/// [`SceneVideoRuntime::step`]. The value is authored metadata that lets
-/// scenes and snapshots round-trip Unity's selection; a host that does have a
-/// timescale can use [`VideoTimeUpdateMode::GameTime`] for scaled time and
-/// [`VideoTimeUpdateMode::UnscaledGameTime`] for unscaled time. It never
-/// changes this runtime's timing. Unity's `DSPTime`/`Capture` variants are not
-/// modelled here because there is no DSP clock or capture pipeline.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum VideoTimeUpdateMode {
-    /// Advance with game time (Unity `GameTime`; the default).
-    #[default]
-    GameTime,
-    /// Advance with unscaled game time (Unity `UnscaledGameTime`).
-    UnscaledGameTime,
-}
-
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde skip_serializing_if predicate requires a reference argument"
-)]
-pub(super) fn video_time_update_mode_is_default(value: &VideoTimeUpdateMode) -> bool {
-    *value == VideoTimeUpdateMode::GameTime
-}
 
 impl SceneVideoRuntime {
     /// Current playback status of one tracked player.
@@ -90,14 +62,6 @@ impl SceneVideoRuntime {
     #[must_use]
     pub fn is_looping(&self, owner: NodeId) -> Option<bool> {
         self.entries.get(&owner).map(|entry| entry.looping)
-    }
-
-    /// Authored [`VideoTimeUpdateMode`] metadata of one tracked player, as
-    /// reconciled from the descriptor. The fixed-step runtime has no timescale,
-    /// so this does not change `step` or `step_frames` behaviour.
-    #[must_use]
-    pub fn time_update_mode(&self, owner: NodeId) -> Option<VideoTimeUpdateMode> {
-        self.entries.get(&owner).map(|entry| entry.time_update_mode)
     }
 
     /// Manual whole-frame stepping (Unity `VideoPlayer.Step`-like) for one

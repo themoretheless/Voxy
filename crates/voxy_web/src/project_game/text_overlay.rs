@@ -23,7 +23,8 @@ pub(crate) struct CaretGeometry {
     pub(crate) origin: [f32; 2],
     /// Visible text clip `[x, y, width, height]`.
     pub(crate) clip: [f32; 4],
-    /// Caret height in pixels (clamped to the clip and the authored font size).
+    /// Caret height in pixels (clamped to the clip and the effective prepared
+    /// font size, including a chosen best-fit size).
     pub(crate) height: f32,
     /// Full run advance, used when no shaped boundary/glyph matches an offset.
     pub(crate) advance: f32,
@@ -48,8 +49,7 @@ impl CaretLayout {
         let clip = label.clip;
         let bottom = clip[1] + clip[3];
         let height = label
-            .source
-            .size
+            .font_size
             .min(bottom - base_y)
             .clamp(1.0, clip[3].max(1.0));
         let carets = label
@@ -147,8 +147,8 @@ pub(crate) fn append_caret_rects(
 mod tests {
     use super::*;
     use voxy_gameplay::{
-        SceneUiRuntime, UiElement, UiText, UiTextAlign, UiTextAlignment, UiTextInput, UiTextVAlign,
-        extract_scene_ui, prepare_ui_text_at_cursor,
+        SceneUiRuntime, UiElement, UiText, UiTextAlign, UiTextAlignment, UiTextBestFit,
+        UiTextInput, UiTextVAlign, extract_scene_ui, prepare_ui_text_at_cursor,
     };
     use voxy_scene::{SceneGraph, Transform};
 
@@ -459,5 +459,62 @@ mod tests {
         rects.clear();
         layout.append(&mut rects, &ui);
         assert!(rects.is_empty(), "text blur hides the caret");
+    }
+
+    #[test]
+    fn best_fit_field_caret_layout_uses_the_chosen_font_size() {
+        let Some(font) = test_font() else {
+            eprintln!("skipping browser best-fit caret test: no axis.ttf fixture");
+            return;
+        };
+        let (mut scene, field) = text_scene("Hello");
+        scene
+            .insert_component(
+                field,
+                UiTextBestFit {
+                    min_size: 8.0,
+                    max_size: 32.0,
+                },
+            )
+            .unwrap();
+        let mut ui = SceneUiRuntime::new(8);
+        ui.refresh(&scene, VIEWPORT).unwrap();
+        assert!(ui.focus_owner(field));
+        let (owner, cursor) = ui
+            .focused_text_display_cursor()
+            .expect("focused text cursor");
+        assert_eq!(owner, field);
+        let snapshot = ui.snapshot_with_text().expect("UI snapshot");
+        let label = prepare_ui_text_at_cursor(&snapshot, |_| Some(&font), Some((owner, cursor)))
+            .unwrap()
+            .into_iter()
+            .find(|label| label.owner == field)
+            .expect("prepared field label");
+        assert_eq!(label.font_size, 32.0, "the field picks max_size");
+        assert_eq!(label.source.size, 20.0);
+
+        let layout = CaretLayout::new(&label);
+        assert_eq!(
+            layout.geometry.advance,
+            label.run.advance()[0],
+            "caret geometry follows the chosen run"
+        );
+        assert_eq!(
+            layout.geometry.carets,
+            label.run.caret_positions("Hello").unwrap()
+        );
+        let mut rects = Vec::new();
+        layout.append(&mut rects, &ui);
+        assert_eq!(rects.len(), 1);
+        let clip_bottom = label.clip[1] + label.clip[3];
+        let expected_height = label
+            .font_size
+            .min(clip_bottom - label.origin[1])
+            .clamp(1.0, label.clip[3].max(1.0));
+        assert!((rects[0].0[3] - expected_height).abs() < 1e-6);
+        assert!(
+            rects[0].0[3] > 20.0,
+            "the authored 20 px descriptor size must not cap the chosen-size caret"
+        );
     }
 }

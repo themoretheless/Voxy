@@ -3080,6 +3080,10 @@ pub(crate) mod tests {
                     frames_per_second: 4.0,
                     playback_speed: 2.0,
                     time_update_mode: voxy_gameplay::VideoTimeUpdateMode::GameTime,
+                    render_mode: voxy_gameplay::VideoRenderMode::MaterialOverride,
+                    time_reference: voxy_gameplay::VideoTimeReference::ExternalTime,
+                    wait_for_first_frame: true,
+                    skip_on_drop: false,
                     looping: true,
                     autoplay: true,
                     start_frame: 0,
@@ -3115,10 +3119,32 @@ pub(crate) mod tests {
             .unwrap();
         assert!(before.frame > 0);
         assert_eq!(before.playback_speed, 2.0);
+        assert_eq!(
+            before.render_mode,
+            voxy_gameplay::VideoRenderMode::MaterialOverride
+        );
+        assert_eq!(
+            before.time_reference,
+            voxy_gameplay::VideoTimeReference::ExternalTime
+        );
+        assert!(before.wait_for_first_frame);
+        assert!(!before.skip_on_drop);
         close_time(before.time, 0.6);
 
         let saved = capture(&original, &model, &registry);
         assert!(saved.video.as_ref().is_some_and(|video| !video.is_empty()));
+        let saved_video = serde_json::to_value(saved.video.as_ref().unwrap()).unwrap();
+        for key in [
+            "render_mode",
+            "time_reference",
+            "wait_for_first_frame",
+            "skip_on_drop",
+        ] {
+            assert!(
+                saved_video["entries"][0].get(key).is_none(),
+                "video checkpoint must not serialize {key}"
+            );
+        }
         let json = saved.to_json(limits().core.max_bytes).unwrap();
         let decoded = PlaySessionCheckpoint::from_json(&json, limits().core.max_bytes).unwrap();
         let mut resumed = decoded
@@ -3144,6 +3170,10 @@ pub(crate) mod tests {
         assert_eq!(restored.elapsed.to_bits(), before.elapsed.to_bits());
         assert_eq!(restored.time.to_bits(), before.time.to_bits());
         assert_eq!(restored.playback_speed, 2.0);
+        assert_eq!(restored.render_mode, before.render_mode);
+        assert_eq!(restored.time_reference, before.time_reference);
+        assert_eq!(restored.wait_for_first_frame, before.wait_for_first_frame);
+        assert_eq!(restored.skip_on_drop, before.skip_on_drop);
         assert_eq!(
             resumed
                 .scene

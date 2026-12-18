@@ -560,7 +560,7 @@ mod tests {
             .collect::<Vec<_>>();
         assert!(missing.is_empty(), "missing built-ins {missing:?}");
         assert_eq!(names, registered);
-        assert_eq!(schemas.len(), 116);
+        assert_eq!(schemas.len(), 117);
         for entry in schemas {
             let obj_target = SceneObject {
                 id: ObjectId("target".into()),
@@ -722,6 +722,78 @@ mod tests {
         assert_eq!(snapshot.elements[0].text_spacing, Some(spacing));
         assert_eq!(snapshot.elements[0].text_line_height(), 20.0 * 1.2 * 1.25);
         assert_eq!(loaded.capture(&registry).unwrap(), doc);
+    }
+
+    #[test]
+    fn text_best_fit_schema_exposes_defaults_and_roundtrips_on_same_owner_element() {
+        let registry = crate::editor_component_registry().unwrap();
+        let entry = find_schema("game.ui-text-best-fit.v1").unwrap();
+        assert_eq!(entry.category, "ui");
+        assert_eq!(entry.sample["min_size"], json!(8.0));
+        assert_eq!(entry.sample["max_size"], json!(32.0));
+        assert!(entry.summary.contains("resizeTextForBestFit"));
+        assert!(entry.summary.contains("min_size"));
+        assert!(entry.summary.contains("max_size"));
+        assert_eq!(
+            registry.default_component_json(entry.schema),
+            Some(entry.sample.clone())
+        );
+        let best_fit: voxy_gameplay::UiTextBestFit =
+            serde_json::from_value(entry.sample.clone()).unwrap();
+        assert_eq!(best_fit, voxy_gameplay::UiTextBestFit::default());
+        assert!(best_fit.valid());
+        assert_eq!(
+            best_fit.candidate_sizes().first(),
+            Some(&32.0),
+            "the default sample must expose its max size"
+        );
+
+        let mut element = find_schema("game.ui-element.v1").unwrap().sample;
+        element["text"] = json!({
+            "font": "interface",
+            "content": "PLAY",
+            "size": 20.0,
+            "color": [1.0, 1.0, 1.0, 1.0]
+        });
+        let doc = SceneDocument {
+            version: 1,
+            objects: vec![SceneObject {
+                id: ObjectId("menu".into()),
+                parent: None,
+                name: "Menu".into(),
+                active: true,
+                translation: [0.0; 3],
+                precise_translation_bits: None,
+                rotation: [0.0, 0.0, 0.0, 1.0],
+                scale: [1.0; 3],
+                components: BTreeMap::from([
+                    ("game.ui-element.v1".into(), element.clone()),
+                    (entry.schema.into(), entry.sample.clone()),
+                ]),
+            }],
+        };
+        let loaded = doc.load(&registry, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_ui(&loaded.graph, [100.0; 2], 8).unwrap();
+        assert_eq!(snapshot.elements[0].text_best_fit, Some(best_fit));
+        assert_eq!(
+            snapshot.elements[0].descriptor.text.as_ref().unwrap().size,
+            20.0
+        );
+        assert_eq!(loaded.capture(&registry).unwrap(), doc);
+
+        let mut invalid = doc.clone();
+        invalid.objects[0]
+            .components
+            .get_mut("game.ui-text-best-fit.v1")
+            .unwrap()["min_size"] = json!(40.0);
+        let invalid = invalid.load(&registry, 8).unwrap();
+        assert!(
+            voxy_gameplay::extract_scene_ui(&invalid.graph, [100.0; 2], 8).is_err(),
+            "min_size > max_size must reject during extraction"
+        );
+        let mut unknown = entry.sample.clone();
+        unknown["enabled"] = json!(true);
+        assert!(serde_json::from_value::<voxy_gameplay::UiTextBestFit>(unknown).is_err());
     }
 
     #[test]
@@ -986,6 +1058,79 @@ mod tests {
             voxy_gameplay::VideoAspectRatio::FitInside
         );
         assert_eq!(parsed.source_size, Some([1280.0, 720.0]));
+    }
+
+    #[test]
+    fn video_player_schema_documents_metadata_and_keeps_legacy_sample() {
+        let schema = find_schema("game.video-player.v1").expect("video player schema");
+        for token in [
+            "render_mode",
+            "time_reference",
+            "wait_for_first_frame",
+            "skip_on_drop",
+            "api_only",
+            "render_texture",
+            "material_override",
+            "camera_far_plane",
+            "camera_near_plane",
+            "freerun",
+            "internal_time",
+            "external_time",
+        ] {
+            assert!(
+                schema.summary.contains(token),
+                "video schema summary misses {token}"
+            );
+        }
+        // The shipped sample stays the legacy descriptor shape: default
+        // metadata is omitted and the parsed sample re-serializes unchanged.
+        for key in [
+            "render_mode",
+            "time_reference",
+            "wait_for_first_frame",
+            "skip_on_drop",
+        ] {
+            assert!(
+                schema.sample.get(key).is_none(),
+                "video sample must omit default {key}"
+            );
+        }
+        let parsed: voxy_gameplay::VideoPlayerElement =
+            serde_json::from_value(schema.sample.clone()).unwrap();
+        assert!(parsed.valid());
+        assert_eq!(parsed.render_mode, voxy_gameplay::VideoRenderMode::ApiOnly);
+        assert_eq!(
+            parsed.time_reference,
+            voxy_gameplay::VideoTimeReference::Freerun
+        );
+        assert!(!parsed.wait_for_first_frame);
+        assert!(parsed.skip_on_drop);
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), schema.sample);
+
+        // Non-default metadata is valid descriptor JSON for the schema.
+        let mut metadata = schema.sample.clone();
+        metadata["render_mode"] = json!("camera_near_plane");
+        metadata["time_reference"] = json!("external_time");
+        metadata["wait_for_first_frame"] = json!(true);
+        metadata["skip_on_drop"] = json!(false);
+        let parsed: voxy_gameplay::VideoPlayerElement =
+            serde_json::from_value(metadata.clone()).unwrap();
+        assert!(parsed.valid());
+        assert_eq!(
+            parsed.render_mode,
+            voxy_gameplay::VideoRenderMode::CameraNearPlane
+        );
+        assert_eq!(
+            parsed.time_reference,
+            voxy_gameplay::VideoTimeReference::ExternalTime
+        );
+        assert!(parsed.wait_for_first_frame);
+        assert!(!parsed.skip_on_drop);
+        assert_eq!(
+            serde_json::to_value(&parsed).unwrap(),
+            metadata,
+            "non-default metadata must round-trip through the schema sample"
+        );
     }
 
     #[test]

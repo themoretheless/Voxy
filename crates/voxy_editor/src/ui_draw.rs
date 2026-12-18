@@ -1273,7 +1273,9 @@ mod focus_tests {
 #[cfg(test)]
 mod rich_text_tests {
     use super::*;
-    use voxy_gameplay::{UiElement, UiRichText, UiText, UiTextOutline, UiTextShadow};
+    use voxy_gameplay::{
+        UiElement, UiRichText, UiText, UiTextBestFit, UiTextOutline, UiTextShadow,
+    };
     use voxy_scene::{SceneGraph, Transform};
 
     fn fixture_font() -> voxy_text::TextFont {
@@ -1891,5 +1893,98 @@ mod rich_text_tests {
         );
         assert_rect_near(bounds, decorations[0].rect);
         assert!((bounds[1] + bounds[3] - 23.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn editor_best_fit_draws_the_chosen_run_and_decorations() {
+        let font = fixture_font();
+        let best_fit = UiTextBestFit {
+            min_size: 8.0,
+            max_size: 32.0,
+        };
+        let mut narrow = scene_at("<u>a b c d</u>", true, [0.0; 2], [0.08, 1.0]);
+        let owner = narrow.components::<UiElement>().next().unwrap().0;
+        narrow.insert_component(owner, best_fit).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_ui(&narrow, [200.0; 2], 4).unwrap();
+        let labels = voxy_gameplay::prepare_ui_text(&snapshot, |_| Some(&font)).unwrap();
+        let chosen = labels[0].font_size;
+        assert!(chosen < 32.0, "the narrow label must shrink: {chosen}");
+        assert_eq!(labels[0].source.size, 20.0);
+        let draws = build(&snapshot, &labels).unwrap();
+        assert!(
+            text_draws(&draws).len() >= 6,
+            "shadow + outline + main passes"
+        );
+
+        // The host output is exactly the output of a legacy label authored at
+        // the chosen size, including shadow/outline passes and decorations.
+        let mut reference = scene_at("<u>a b c d</u>", true, [0.0; 2], [0.08, 1.0]);
+        let reference_owner = reference.components::<UiElement>().next().unwrap().0;
+        reference
+            .component_mut::<UiElement>(reference_owner)
+            .unwrap()
+            .unwrap()
+            .text
+            .as_mut()
+            .unwrap()
+            .size = chosen;
+        let reference_snapshot =
+            voxy_gameplay::extract_scene_ui(&reference, [200.0; 2], 4).unwrap();
+        let reference_labels =
+            voxy_gameplay::prepare_ui_text(&reference_snapshot, |_| Some(&font)).unwrap();
+        assert_eq!(reference_labels[0].font_size, chosen);
+        assert_eq!(
+            reference_labels[0].run.checkpoint(),
+            labels[0].run.checkpoint()
+        );
+        let reference_draws = build(&reference_snapshot, &reference_labels).unwrap();
+        assert_eq!(draws.len(), reference_draws.len());
+        for (drawn, expected) in draws.iter().zip(&reference_draws) {
+            assert_eq!(geometry_bits(drawn), geometry_bits(expected));
+            match (&drawn.atlas, &expected.atlas) {
+                (Some(a), Some(b)) => assert_eq!(a.checkpoint(), b.checkpoint()),
+                (None, None) => {}
+                _ => panic!("atlas mismatch between best-fit and reference draws"),
+            }
+        }
+
+        // Decorations use the chosen size, not the authored 20 px descriptor.
+        let decorations = snapshot.elements[0].rich_text_decorations(&labels[0]);
+        let underline = decorations
+            .iter()
+            .find(|decoration| {
+                decoration.kind == voxy_gameplay::UiRichTextDecorationKind::Underline
+            })
+            .expect("best-fit underline decoration");
+        let expected_y =
+            labels[0].origin[1] + chosen + voxy_gameplay::ui_rich_text_underline_offset(chosen);
+        assert!((underline.rect[1] - expected_y).abs() < 1e-3);
+        let authored_y =
+            labels[0].origin[1] + 20.0 + voxy_gameplay::ui_rich_text_underline_offset(20.0);
+        assert!(
+            (underline.rect[1] - authored_y).abs() > 1e-3,
+            "decoration baseline must not use the authored descriptor size"
+        );
+
+        // The legacy 20 px draw differs: the chosen run really drove geometry.
+        let legacy_snapshot = voxy_gameplay::extract_scene_ui(
+            &scene_at("<u>a b c d</u>", true, [0.0; 2], [0.08, 1.0]),
+            [200.0; 2],
+            4,
+        )
+        .unwrap();
+        let legacy_labels =
+            voxy_gameplay::prepare_ui_text(&legacy_snapshot, |_| Some(&font)).unwrap();
+        assert_eq!(legacy_labels[0].font_size, 20.0);
+        let legacy_draws = build(&legacy_snapshot, &legacy_labels).unwrap();
+        let identical = legacy_draws.len() == draws.len()
+            && draws
+                .iter()
+                .zip(&legacy_draws)
+                .all(|(a, b)| geometry_bits(a) == geometry_bits(b));
+        assert!(
+            !identical,
+            "best-fit draws must differ from authored-size draws"
+        );
     }
 }

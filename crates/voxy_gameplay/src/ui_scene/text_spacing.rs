@@ -77,14 +77,27 @@ impl UiTextSpacing {
 }
 
 impl UiElementSnapshot {
-    /// Effective paragraph line height for this label: the base
-    /// [`voxy_text::paragraph_line_height`] for `text.size` multiplied by the
-    /// optional `UiTextSpacing::line_spacing` (one when absent). Hosts that
-    /// recover line baselines from glyph geometry (rich-text underline and
-    /// strikethrough quads) must use this value instead of the unscaled helper.
+    /// Effective paragraph line height for this label at the authored
+    /// `UiText.size`: the base [`voxy_text::paragraph_line_height`] multiplied
+    /// by the optional `UiTextSpacing::line_spacing` (one when absent).
+    ///
+    /// A `game.ui-text-best-fit.v1` label is shaped at a chosen size carried by
+    /// `PreparedUiText::font_size`, so hosts and rich-text decorations must use
+    /// [`Self::text_line_height_at`] with that effective size instead of this
+    /// authored-size value. Without best fit the two are bit-identical.
     #[must_use]
     pub fn text_line_height(&self) -> f32 {
         let size = self.descriptor.text.as_ref().map_or(0.0, |text| text.size);
+        self.text_line_height_at(size)
+    }
+
+    /// Effective paragraph line height for an arbitrary font `size`: the base
+    /// [`voxy_text::paragraph_line_height`] for `size` multiplied by the
+    /// optional `UiTextSpacing::line_spacing` (one when absent). Rich-text
+    /// underline/strikethrough quads and `UiTextBestFit` height measurement use
+    /// this with the effective prepared font size (`PreparedUiText::font_size`).
+    #[must_use]
+    pub fn text_line_height_at(&self, size: f32) -> f32 {
         self.text_spacing.map_or_else(
             || voxy_text::paragraph_line_height(size),
             |spacing| spacing.shaping().line_height(size),
@@ -206,6 +219,14 @@ mod tests {
         let element = &snapshot.elements[0];
         assert_eq!(element.text_spacing, Some(spacing));
         assert_eq!(element.text_line_height(), 20.0 * 1.2 * 1.5);
+        assert_eq!(
+            element.text_line_height_at(10.0).to_bits(),
+            (10.0 * 1.2 * 1.5_f32).to_bits()
+        );
+        assert_eq!(
+            element.text_line_height_at(20.0).to_bits(),
+            element.text_line_height().to_bits()
+        );
         assert_eq!(element.text_align, UiTextAlign::Start);
         assert_eq!(element.text_valign, UiTextVAlign::Top);
 

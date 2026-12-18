@@ -1442,7 +1442,7 @@ mod tests {
     use crate::ui_scene::tests::element;
     use crate::{
         TextCursorMove, UiControl, UiControlKind, UiElement, UiText, UiTextAlign, UiTextAlignment,
-        UiTextInput, UiTextVAlign, extract_scene_ui,
+        UiTextBestFit, UiTextInput, UiTextVAlign, extract_scene_ui,
     };
     use voxy_scene::{ObjectId, Transform};
     use voxy_text::{FontLimits, TextFont};
@@ -1787,6 +1787,57 @@ mod tests {
         assert_eq!(spaced.text_cursor(spaced_owner), Some(1));
         assert!(click_text(&mut spaced, [43.0, 10.0]));
         assert_eq!(spaced.text_cursor(spaced_owner), Some(2));
+    }
+
+    #[test]
+    fn best_fit_prepared_layout_drives_click_and_shift_selection() {
+        let Some(font) = unicode_font() else {
+            return;
+        };
+        let (mut scene, owner) =
+            text_field("Pilot", 20.0, UiTextAlign::Start, [0.0, 0.0], [0.9, 0.5]);
+        scene
+            .insert_component(
+                owner,
+                UiTextBestFit {
+                    min_size: 8.0,
+                    max_size: 32.0,
+                },
+            )
+            .unwrap();
+        let snapshot = extract_scene_ui(&scene, [200.0, 100.0], 4).unwrap();
+        let labels =
+            crate::prepare_ui_text_at_cursor(&snapshot, |_| Some(&font), Some((owner, 5))).unwrap();
+        let label = labels.iter().find(|label| label.owner == owner).unwrap();
+        assert_eq!(label.font_size, 32.0, "the wide field picks the max size");
+        assert_eq!(label.source.size, 20.0);
+        let layout = TextCaretLayout::from_prepared(label).unwrap();
+        let x_of = |byte: usize| {
+            layout
+                .boundaries
+                .iter()
+                .filter(|(at, _)| *at == byte)
+                .map(|(_, x)| *x)
+                .fold(f32::INFINITY, f32::min)
+        };
+        assert!(x_of(2).is_finite() && x_of(4).is_finite());
+
+        let mut ui = SceneUiRuntime::new(1);
+        ui.refresh(&scene, [200.0, 100.0]).unwrap();
+        ui.set_text_caret_layout(owner, layout.clone());
+        assert!(click_text(&mut ui, [x_of(2), 10.0]));
+        assert_eq!(ui.text_cursor(owner), Some(2));
+        assert_eq!(ui.text_selection(owner), None);
+        assert!(click_text_shift(&mut ui, [x_of(4), 10.0], true));
+        assert_eq!(ui.text_selection(owner), Some((2, 4)));
+        assert_eq!(ui.text_cursor(owner), Some(4));
+
+        // Without the published chosen-size layout the logical fallback still
+        // estimates from the authored UiText.size (20 px => 11 px/scalar).
+        let mut fallback = SceneUiRuntime::new(1);
+        fallback.refresh(&scene, [200.0, 100.0]).unwrap();
+        assert!(click_text(&mut fallback, [x_of(2), 10.0]));
+        assert_ne!(fallback.text_cursor(owner), Some(2));
     }
 
     #[test]

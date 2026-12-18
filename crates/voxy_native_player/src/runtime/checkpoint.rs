@@ -752,6 +752,10 @@ mod tests {
                 frames_per_second: 4.0,
                 playback_speed: 2.0,
                 time_update_mode: voxy_gameplay::VideoTimeUpdateMode::GameTime,
+                render_mode: voxy_gameplay::VideoRenderMode::MaterialOverride,
+                time_reference: voxy_gameplay::VideoTimeReference::ExternalTime,
+                wait_for_first_frame: true,
+                skip_on_drop: false,
                 looping: true,
                 autoplay: true,
                 start_frame: 0,
@@ -768,6 +772,16 @@ mod tests {
         let before = runtime.video.state(owner).ok_or("missing video state")?;
         assert_eq!(before.playback_speed, 2.0);
         assert!(before.frame > 0);
+        assert_eq!(
+            before.render_mode,
+            voxy_gameplay::VideoRenderMode::MaterialOverride
+        );
+        assert_eq!(
+            before.time_reference,
+            voxy_gameplay::VideoTimeReference::ExternalTime
+        );
+        assert!(before.wait_for_first_frame);
+        assert!(!before.skip_on_drop);
 
         let bytes = runtime.save_bytes()?;
         let slot_json = serde_json::to_value(Slot::decode(&bytes)?)?;
@@ -775,6 +789,17 @@ mod tests {
             slot_json["video"]["entries"][0]["playback_speed_bits"].as_u64(),
             Some(u64::from(2.0_f32.to_bits()))
         );
+        for key in [
+            "render_mode",
+            "time_reference",
+            "wait_for_first_frame",
+            "skip_on_drop",
+        ] {
+            assert!(
+                slot_json["video"]["entries"][0].get(key).is_none(),
+                "native slot video checkpoint must not serialize {key}"
+            );
+        }
         let mut reloaded = runtime.reloaded_slot_bytes(&bytes)?;
         let restored_owner = reloaded
             .project
@@ -789,6 +814,10 @@ mod tests {
         assert_eq!(restored.elapsed.to_bits(), before.elapsed.to_bits());
         assert_eq!(restored.time.to_bits(), before.time.to_bits());
         assert_eq!(restored.playback_speed, 2.0);
+        assert_eq!(restored.render_mode, before.render_mode);
+        assert_eq!(restored.time_reference, before.time_reference);
+        assert_eq!(restored.wait_for_first_frame, before.wait_for_first_frame);
+        assert_eq!(restored.skip_on_drop, before.skip_on_drop);
 
         for dt in [0.05, 0.11, 0.23] {
             runtime.video.step(&mut runtime.project.loaded.graph, dt)?;
@@ -827,6 +856,10 @@ mod tests {
         assert_eq!(discovered.frame, 0);
         assert_eq!(discovered.playback_speed, 2.0);
         assert_eq!(discovered.status, VideoPlaybackStatus::Playing);
+        assert_eq!(discovered.render_mode, before.render_mode);
+        assert_eq!(discovered.time_reference, before.time_reference);
+        assert_eq!(discovered.wait_for_first_frame, before.wait_for_first_frame);
+        assert_eq!(discovered.skip_on_drop, before.skip_on_drop);
 
         // The same slot checkpoint round-trips a texture-sheet player: the
         // clock shape is unchanged and restore re-derives the cell UVs.

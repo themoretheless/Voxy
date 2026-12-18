@@ -129,6 +129,10 @@ struct Label {
     valign_offset: u32,
     clip: [u32; 4],
     source: TextWire,
+    /// Resolved best-fit font size bits. Omitted when it equals the authored
+    /// `source.size`, so legacy payloads stay byte-identical.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    font_size: Option<u32>,
     run: usize,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -175,6 +179,7 @@ pub(crate) fn encode(
                 valign_offset,
                 clip,
                 source,
+                font_size,
                 run,
             } = label;
             let owner = identify(*owner)
@@ -197,6 +202,8 @@ pub(crate) fn encode(
                 valign_offset: valign_offset.to_bits(),
                 clip: clip.map(f32::to_bits),
                 source: source.into(),
+                font_size: (font_size.to_bits() != source.size.to_bits())
+                    .then(|| font_size.to_bits()),
                 run: index,
             })
         })
@@ -461,6 +468,7 @@ fn decode_inner_with_runs(
                     return Err(InputError::Capacity);
                 }
                 let source: voxy_gameplay::UiText = label.source.into();
+                let font_size = label.font_size.map_or(source.size, f32::from_bits);
                 let origin = label.origin.map(f32::from_bits);
                 let clip = label.clip.map(f32::from_bits);
                 let descriptor = UiElement {
@@ -473,6 +481,8 @@ fn decode_inner_with_runs(
                     text: Some(source.clone()),
                 };
                 if !descriptor.valid()
+                    || !font_size.is_finite()
+                    || !(1.0..=128.0).contains(&font_size)
                     || !fonts.contains_key(&AssetId(source.font.clone()))
                     || origin.iter().chain(&clip).any(|v| !v.is_finite())
                     || clip[2] <= 0.
@@ -498,6 +508,7 @@ fn decode_inner_with_runs(
                     valign_offset,
                     clip,
                     source,
+                    font_size,
                     run,
                 });
             }
@@ -907,6 +918,134 @@ mod tests {
             assert!(
                 decode(&bad, &scene, resolve, limits()).is_err(),
                 "accepted malformed case {mode}"
+            );
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one archive roundtrip covers legacy, tamper and chosen-size wire cases"
+    )]
+    fn best_fit_publication_roundtrips_chosen_size_and_legacy_wire_stays_exact() {
+        let (temp, mut scene, nodes, legacy) = fixture();
+        let legacy_bytes = encode(&legacy, |node| identify(&nodes, node), limits()).unwrap();
+        assert!(
+            payload(&legacy_bytes)
+                .labels
+                .iter()
+                .all(|label| label.font_size.is_none()),
+            "legacy labels must not serialize the new size field"
+        );
+        assert!(
+            legacy
+                .value()
+                .runs
+                .iter()
+                .all(|label| label.font_size == 18.0)
+        );
+
+        let best_fit = voxy_gameplay::UiTextBestFit {
+            min_size: 8.0,
+            max_size: 32.0,
+        };
+        scene.insert_component(nodes[0], best_fit).unwrap();
+        let project = AuthoringProject::new(
+            &temp.0.join("source"),
+            &crate::InputRecipe::Manifest(AssetId("assets.json".into())),
+        )
+        .unwrap();
+        let publication = UiTextPreparation::prepare_import(&scene, &project, [512.; 2]).unwrap();
+        let chosen = publication
+            .value()
+            .runs
+            .iter()
+            .find(|label| label.owner == nodes[0])
+            .unwrap()
+            .font_size;
+        assert_eq!(chosen, 32.0, "the wide fixture label must pick max_size");
+        assert_ne!(chosen, 18.0);
+
+        let bytes = encode(&publication, |node| identify(&nodes, node), limits()).unwrap();
+        let wire = payload(&bytes);
+        let index = wire
+            .labels
+            .iter()
+            .position(|label| label.owner == ObjectId("owner-0".into()))
+            .unwrap();
+        assert_eq!(wire.labels[index].font_size, Some(chosen.to_bits()));
+        assert_eq!(wire.labels[index].source.size, 18.0_f32.to_bits());
+
+        let resolve = |id: &ObjectId| {
+            nodes
+                .iter()
+                .enumerate()
+                .find(|(i, _)| id.0 == format!("owner-{i}"))
+                .map(|(_, node)| *node)
+        };
+        let restored = decode(&bytes, &scene, resolve, limits()).unwrap();
+        let restored_label = restored
+            .value()
+            .runs
+            .iter()
+            .find(|label| label.owner == nodes[0])
+            .unwrap();
+        assert_eq!(restored_label.font_size.to_bits(), chosen.to_bits());
+        assert_eq!(restored_label.source.size, 18.0);
+        assert_eq!(restored_label.run.checkpoint(), {
+            publication
+                .value()
+                .runs
+                .iter()
+                .find(|label| label.owner == nodes[0])
+                .unwrap()
+                .run
+                .checkpoint()
+        });
+        assert_eq!(
+            encode(&restored, |node| identify(&nodes, node), limits()).unwrap(),
+            bytes
+        );
+
+        // A wire without font_size restores the authored source.size (legacy).
+        let mut legacy_wire: serde_json::Value =
+            serde_json::from_slice(&serde_json::to_vec(&wire).unwrap()).unwrap();
+        legacy_wire["labels"][index]
+            .as_object_mut()
+            .unwrap()
+            .remove("font_size");
+        let legacy_bytes_without_size = publication
+            .to_checkpoint_bytes(
+                |_| Ok(serde_json::to_vec(&legacy_wire).unwrap()),
+                limits().imported,
+            )
+            .unwrap();
+        let decoded = decode(&legacy_bytes_without_size, &scene, resolve, limits()).unwrap();
+        assert_eq!(
+            decoded
+                .value()
+                .runs
+                .iter()
+                .find(|label| label.owner == nodes[0])
+                .unwrap()
+                .font_size,
+            18.0
+        );
+
+        // Tampered resolved sizes are rejected like any other accepted label.
+        for bad in [0.5_f32, 129.0, f32::NAN] {
+            let mut bad_wire: serde_json::Value =
+                serde_json::from_slice(&serde_json::to_vec(&wire).unwrap()).unwrap();
+            bad_wire["labels"][index]["font_size"] = serde_json::json!(bad.to_bits());
+            let bad_bytes = publication
+                .to_checkpoint_bytes(
+                    |_| Ok(serde_json::to_vec(&bad_wire).unwrap()),
+                    limits().imported,
+                )
+                .unwrap();
+            assert!(
+                decode(&bad_bytes, &scene, resolve, limits()).is_err(),
+                "font_size {bad} must reject"
             );
         }
     }

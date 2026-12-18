@@ -54,13 +54,17 @@
 //!   a looping step crossed a clip boundary and `Completed` when a non-looping
 //!   forward step requested a frame past the end. Unlike the fixed-step
 //!   `step`, manual stepping never changes `status`.
-//! - [`VideoPlayerElement::time_update_mode`] is authored metadata (`game_time`
-//!   default or `unscaled_game_time`). This runtime is fixed-step and has no
-//!   engine timescale: both modes advance by the same `dt` and exist to
-//!   round-trip Unity's `VideoPlayer.timeUpdateMode` selection for hosts that
-//!   do have one. The mode is derived from the descriptor on every sync/step
-//!   (never checkpointed), returned by [`SceneVideoRuntime::time_update_mode`]
-//!   and included in [`VideoPlayerState`].
+//! - Authored metadata is descriptor-derived on every sync/step/restore and
+//!   never checkpointed (all modes are reported by [`VideoPlayerState`] and
+//!   the matching `SceneVideoRuntime` getters): `time_update_mode`
+//!   (`game_time` default or `unscaled_game_time`), `render_mode` (`api_only`
+//!   default, `render_texture`, `material_override`, `camera_far_plane`,
+//!   `camera_near_plane`), `time_reference` (`freerun` default,
+//!   `internal_time`, `external_time`), `wait_for_first_frame` (default
+//!   `false`) and `skip_on_drop` (default `true`). This fixed-step runtime has
+//!   no timescale, render targets, decoder startup wait or external clock: all
+//!   modes advance by the same `dt` and always jump to the target frame, so
+//!   `skip_on_drop = false` is accepted metadata that cannot be honoured.
 //! - `loop` wraps to frame 0 (not to `start_frame`); `start_frame` selects the
 //!   initial frame and is where [`SceneVideoRuntime::stop`] rewinds to.
 //! - Event order is deterministic. Manual API events are appended at call time,
@@ -107,7 +111,10 @@ use voxy_scene::{NodeId, ObjectId, SceneGraph};
 
 #[path = "ui_runtime/video/controls.rs"]
 mod controls;
-pub use controls::VideoTimeUpdateMode;
+#[path = "ui_runtime/video/metadata.rs"]
+mod metadata;
+use metadata::VideoMetadata;
+pub use metadata::{VideoAspectRatio, VideoRenderMode, VideoTimeReference, VideoTimeUpdateMode};
 #[path = "ui_runtime/video/sheet.rs"]
 mod sheet;
 pub use sheet::{MAX_VIDEO_SHEET_AXIS, VideoSpriteSheet};
@@ -160,58 +167,6 @@ const fn default_video_playback_speed_bits() -> u32 {
     1.0_f32.to_bits()
 }
 
-#[expect(
-    clippy::trivially_copy_pass_by_ref,
-    reason = "serde skip_serializing_if predicate requires a reference argument"
-)]
-fn video_aspect_ratio_is_default(value: &VideoAspectRatio) -> bool {
-    *value == VideoAspectRatio::NoScaling
-}
-
-/// Unity `VideoPlayer.aspectRatio`-like fit selection for an image-sequence
-/// player.
-///
-/// `NoScaling` is the default and keeps the legacy runtime behaviour: only
-/// `UiImage.texture` is written and every other authored image field
-/// (`aspect_fit`, `aspect_ratio`, `source_size`) stays untouched. Any other
-/// variant is written into the same-owner `UiImage.aspect_fit` on the next
-/// runtime sync so the shared UI image geometry letterboxes or crops the
-/// frame without host-specific code.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum VideoAspectRatio {
-    /// Do not touch the authored `UiImage` aspect fields (legacy default).
-    #[default]
-    NoScaling,
-    /// Letterbox inside the target rectangle (`UiImageAspectFit::FitInside`).
-    FitInside,
-    /// Cover and crop to the target rectangle (`UiImageAspectFit::FitOutside`).
-    FitOutside,
-    /// Match the target width and center vertically.
-    FitHorizontally,
-    /// Match the target height and center horizontally.
-    FitVertically,
-    /// Stretch the frame to the target rectangle.
-    Stretch,
-}
-
-impl VideoAspectRatio {
-    /// The [`UiImageAspectFit`] this mode writes into the same-owner `UiImage`;
-    /// `None` for [`VideoAspectRatio::NoScaling`], which leaves the authored
-    /// image aspect fields untouched.
-    #[must_use]
-    pub fn ui_image_aspect_fit(self) -> Option<UiImageAspectFit> {
-        match self {
-            Self::NoScaling => None,
-            Self::FitInside => Some(UiImageAspectFit::FitInside),
-            Self::FitOutside => Some(UiImageAspectFit::FitOutside),
-            Self::FitHorizontally => Some(UiImageAspectFit::FitHorizontally),
-            Self::FitVertically => Some(UiImageAspectFit::FitVertically),
-            Self::Stretch => Some(UiImageAspectFit::Stretch),
-        }
-    }
-}
-
 /// Authored image-sequence player attached to the same owner as a `UiElement`
 /// and a `UiImage`. It only names texture keys and timing settings; runtime
 /// progress lives in [`SceneVideoRuntime`]. Playback never mutates the
@@ -247,7 +202,10 @@ pub struct VideoPlayerElement {
     /// `UiImage` so every host letterboxes or crops through the shared
     /// `ui_image_patches` geometry. Switching back to `no_scaling` restores the
     /// `UiImage` aspect fields captured when the player was first discovered.
-    #[serde(default, skip_serializing_if = "video_aspect_ratio_is_default")]
+    #[serde(
+        default,
+        skip_serializing_if = "metadata::video_aspect_ratio_is_default"
+    )]
     pub aspect_ratio: VideoAspectRatio,
     /// Optional source pixel dimensions used as the aspect source for the
     /// aspect-fit modes. Each axis must be finite and within `1..=16384` (the
@@ -277,9 +235,44 @@ pub struct VideoPlayerElement {
     /// default is omitted from JSON, keeping legacy descriptors byte-identical.
     #[serde(
         default,
-        skip_serializing_if = "controls::video_time_update_mode_is_default"
+        skip_serializing_if = "metadata::video_time_update_mode_is_default"
     )]
     pub time_update_mode: VideoTimeUpdateMode,
+    /// Unity `VideoPlayer.renderMode`-like output target metadata: `api_only`
+    /// (default), `render_texture`, `material_override`, `camera_far_plane` or
+    /// `camera_near_plane`. Voxy has no host render targets, material
+    /// overrides or camera planes: frames always go to the same-owner
+    /// `UiImage`, so this is metadata only. The default is omitted from JSON.
+    #[serde(
+        default,
+        skip_serializing_if = "metadata::video_render_mode_is_default"
+    )]
+    pub render_mode: VideoRenderMode,
+    /// Unity `VideoPlayer.timeReference`-like clock source metadata: `freerun`
+    /// (default), `internal_time` or `external_time`. The fixed-step clock is
+    /// the only time source: `freerun`/`internal_time` are identical and
+    /// `external_time` receives no external clock, so all advance by `dt`.
+    /// The default is omitted from JSON.
+    #[serde(
+        default,
+        skip_serializing_if = "metadata::video_time_reference_is_default"
+    )]
+    pub time_reference: VideoTimeReference,
+    /// Unity `VideoPlayer.waitForFirstFrame` metadata (default `false`,
+    /// omitted from JSON). Frame keys are directly addressed, so the first
+    /// frame is ready at discovery; `true` is accepted but does not defer the
+    /// initial picture write (metadata only).
+    #[serde(default, skip_serializing_if = "metadata::is_false")]
+    pub wait_for_first_frame: bool,
+    /// Unity `VideoPlayer.skipOnDrop` metadata (default `true`, omitted from
+    /// JSON). Voxy's fixed-step clock always jumps to the target frame of a
+    /// multi-frame step, matching `true`; `false` is accepted but cannot be
+    /// honoured (metadata only).
+    #[serde(
+        default = "metadata::default_video_skip_on_drop",
+        skip_serializing_if = "metadata::is_true"
+    )]
+    pub skip_on_drop: bool,
 }
 
 fn valid_video_frame_key(key: &str) -> bool {
@@ -293,7 +286,9 @@ fn valid_video_name(name: &str) -> bool {
 impl VideoPlayerElement {
     /// Rejects malformed frame lists or sheets, rates, start indices and names.
     /// Owner requirements (a same-owner `UiElement` and `UiImage`) are checked
-    /// by [`validate_video_player_descriptors`].
+    /// by [`validate_video_player_descriptors`]. Metadata enums and bools have
+    /// no invalid Rust values; unknown enum spellings and non-bool JSON are
+    /// rejected during deserialization.
     #[must_use]
     pub fn valid(&self) -> bool {
         let source_valid = self.sheet.as_ref().map_or_else(
@@ -432,6 +427,17 @@ pub struct VideoPlayerState {
     /// Authored [`VideoTimeUpdateMode`] metadata of the descriptor. This
     /// fixed-step runtime has no timescale, so it does not affect `step`.
     pub time_update_mode: VideoTimeUpdateMode,
+    /// Authored [`VideoRenderMode`] metadata of the descriptor (metadata only:
+    /// frames always go to the same-owner `UiImage`).
+    pub render_mode: VideoRenderMode,
+    /// Authored [`VideoTimeReference`] metadata of the descriptor (fixed-step
+    /// clock only; no external clock is fed).
+    pub time_reference: VideoTimeReference,
+    /// Authored `wait_for_first_frame` metadata (frames are immediately ready).
+    pub wait_for_first_frame: bool,
+    /// Authored `skip_on_drop` metadata (the fixed-step clock always jumps to
+    /// the target frame; `false` cannot be honoured).
+    pub skip_on_drop: bool,
     /// Current clip position in seconds: `frame / frames_per_second + elapsed`.
     pub time: f64,
 }
@@ -448,7 +454,7 @@ struct VideoEntry {
     start_frame: usize,
     playback_speed: f32,
     looping: bool,
-    time_update_mode: VideoTimeUpdateMode,
+    metadata: VideoMetadata,
     aspect: VideoAspectState,
 }
 
@@ -482,7 +488,11 @@ fn video_state(owner: NodeId, entry: &VideoEntry) -> VideoPlayerState {
         elapsed: entry.elapsed,
         status: entry.status,
         playback_speed: entry.playback_speed,
-        time_update_mode: entry.time_update_mode,
+        time_update_mode: entry.metadata.time_update_mode,
+        render_mode: entry.metadata.render_mode,
+        time_reference: entry.metadata.time_reference,
+        wait_for_first_frame: entry.metadata.wait_for_first_frame,
+        skip_on_drop: entry.metadata.skip_on_drop,
         time: entry.frame as f64 / f64::from(entry.fps) + entry.elapsed,
     }
 }
@@ -494,7 +504,7 @@ fn reconcile_video_entry(
     start_frame: usize,
     playback_speed: f32,
     looping: bool,
-    time_update_mode: VideoTimeUpdateMode,
+    metadata: VideoMetadata,
 ) {
     if entry.start_frame != start_frame {
         entry.frame = start_frame;
@@ -512,10 +522,11 @@ fn reconcile_video_entry(
         // the fractional phase through the clip, so they stay untouched.
         entry.playback_speed = playback_speed;
     }
-    // `loop` and `timeUpdateMode` are metadata-only here (the fixed-step clock
-    // has no timescale); keep the snapshot getters current without moving time.
+    // `loop` and authored metadata are metadata-only here (the fixed-step
+    // clock has no timescale); keep the snapshot getters current without
+    // moving time.
     entry.looping = looping;
-    entry.time_update_mode = time_update_mode;
+    entry.metadata = metadata;
     if entry.frames_len != frames_len {
         if entry.frame >= frames_len {
             entry.frame = frames_len - 1;
@@ -907,7 +918,7 @@ impl SceneVideoRuntime {
                 looping,
                 autoplay,
                 playback_speed,
-                time_update_mode,
+                metadata,
                 aspect_ratio,
                 source_size,
             ) = {
@@ -921,7 +932,7 @@ impl SceneVideoRuntime {
                     descriptor.looping,
                     descriptor.autoplay,
                     descriptor.playback_speed,
-                    descriptor.time_update_mode,
+                    VideoMetadata::from_descriptor(descriptor),
                     descriptor.aspect_ratio,
                     descriptor.source_size,
                 )
@@ -955,7 +966,7 @@ impl SceneVideoRuntime {
                     start_frame,
                     playback_speed,
                     looping,
-                    time_update_mode,
+                    metadata,
                     aspect,
                 });
                 reconcile_video_entry(
@@ -965,7 +976,7 @@ impl SceneVideoRuntime {
                     start_frame,
                     playback_speed,
                     looping,
-                    time_update_mode,
+                    metadata,
                 );
                 let outcome = if let Some(dt) = dt
                     && entry.status == VideoPlaybackStatus::Playing
@@ -1264,7 +1275,10 @@ impl SceneVideoRuntime {
     /// owners through `resolve`. Settings saved in the checkpoint are reconciled
     /// against the current descriptors (rate phase, clamped frame, changed
     /// start), and the restored frame key plus the descriptor's aspect-fit
-    /// metadata are written to each `UiImage`. On success the runtime-only
+    /// metadata are written to each `UiImage`. Authored metadata
+    /// (`time_update_mode`, `render_mode`, `time_reference`,
+    /// `wait_for_first_frame`, `skip_on_drop`) is derived from the current
+    /// descriptor; the checkpoint never stores it. On success the runtime-only
     /// event log is cleared: restoring replaces the clock state and does not
     /// replay or persist events.
     /// # Errors
@@ -1294,7 +1308,7 @@ impl SceneVideoRuntime {
                 start_frame,
                 playback_speed,
                 looping,
-                time_update_mode,
+                metadata,
                 aspect_ratio,
                 source_size,
             ) = {
@@ -1307,7 +1321,7 @@ impl SceneVideoRuntime {
                     descriptor.start_frame,
                     descriptor.playback_speed,
                     descriptor.looping,
-                    descriptor.time_update_mode,
+                    VideoMetadata::from_descriptor(descriptor),
                     descriptor.aspect_ratio,
                     descriptor.source_size,
                 )
@@ -1328,7 +1342,7 @@ impl SceneVideoRuntime {
                 start_frame: saved_entry.start_frame,
                 playback_speed: f32::from_bits(saved_entry.playback_speed_bits),
                 looping,
-                time_update_mode,
+                metadata,
                 aspect,
             };
             reconcile_video_entry(
@@ -1338,7 +1352,7 @@ impl SceneVideoRuntime {
                 start_frame,
                 playback_speed,
                 looping,
-                time_update_mode,
+                metadata,
             );
             if entry.frame >= frames_len || entry.elapsed >= 1.0 / f64::from(fps) {
                 return Err("invalid video checkpoint state".into());
@@ -1505,6 +1519,10 @@ mod tests {
             frames_per_second: fps,
             playback_speed: 1.0,
             time_update_mode: VideoTimeUpdateMode::GameTime,
+            render_mode: VideoRenderMode::ApiOnly,
+            time_reference: VideoTimeReference::Freerun,
+            wait_for_first_frame: false,
+            skip_on_drop: true,
             looping: true,
             autoplay: true,
             start_frame: 0,
@@ -1582,6 +1600,10 @@ mod tests {
             frames_per_second: 12.5,
             playback_speed: 2.5,
             time_update_mode: VideoTimeUpdateMode::UnscaledGameTime,
+            render_mode: VideoRenderMode::CameraFarPlane,
+            time_reference: VideoTimeReference::InternalTime,
+            wait_for_first_frame: true,
+            skip_on_drop: false,
             looping: false,
             autoplay: true,
             start_frame: 1,
@@ -1596,6 +1618,10 @@ mod tests {
         assert!(text.contains("\"aspect_ratio\":\"fit_outside\""));
         assert!(text.contains("\"source_size\":[640.0,360.0]"));
         assert!(text.contains("\"time_update_mode\":\"unscaled_game_time\""));
+        assert!(text.contains("\"render_mode\":\"camera_far_plane\""));
+        assert!(text.contains("\"time_reference\":\"internal_time\""));
+        assert!(text.contains("\"wait_for_first_frame\":true"));
+        assert!(text.contains("\"skip_on_drop\":false"));
         assert_eq!(
             serde_json::from_str::<VideoPlayerElement>(&text).unwrap(),
             full
@@ -4957,5 +4983,441 @@ mod tests {
             (refreshed.uv_min, refreshed.uv_max),
             ([1.0 / 3.0, 0.0], [2.0 / 3.0, 0.5])
         );
+    }
+
+    #[test]
+    fn render_mode_and_time_reference_metadata_enums_serde_and_unknown_rejection() {
+        assert_eq!(VideoRenderMode::default(), VideoRenderMode::ApiOnly);
+        assert_eq!(VideoTimeReference::default(), VideoTimeReference::Freerun);
+        for (name, mode) in [
+            ("api_only", VideoRenderMode::ApiOnly),
+            ("render_texture", VideoRenderMode::RenderTexture),
+            ("material_override", VideoRenderMode::MaterialOverride),
+            ("camera_far_plane", VideoRenderMode::CameraFarPlane),
+            ("camera_near_plane", VideoRenderMode::CameraNearPlane),
+        ] {
+            let parsed: VideoRenderMode = serde_json::from_value(serde_json::json!(name)).unwrap();
+            assert_eq!(parsed, mode);
+            assert_eq!(serde_json::to_value(mode).unwrap(), serde_json::json!(name));
+        }
+        for bad in [
+            serde_json::json!("api"),
+            serde_json::json!("APIOnly"),
+            serde_json::json!("RenderTexture"),
+            serde_json::json!("camera_near"),
+            serde_json::json!(0),
+            serde_json::json!(null),
+        ] {
+            assert!(
+                serde_json::from_value::<VideoRenderMode>(bad.clone()).is_err(),
+                "render_mode accepted {bad}"
+            );
+        }
+        for (name, reference) in [
+            ("freerun", VideoTimeReference::Freerun),
+            ("internal_time", VideoTimeReference::InternalTime),
+            ("external_time", VideoTimeReference::ExternalTime),
+        ] {
+            let parsed: VideoTimeReference =
+                serde_json::from_value(serde_json::json!(name)).unwrap();
+            assert_eq!(parsed, reference);
+            assert_eq!(
+                serde_json::to_value(reference).unwrap(),
+                serde_json::json!(name)
+            );
+        }
+        for bad in [
+            serde_json::json!("external"),
+            serde_json::json!("Freerun"),
+            serde_json::json!("internal"),
+            serde_json::json!(1),
+            serde_json::json!(null),
+        ] {
+            assert!(
+                serde_json::from_value::<VideoTimeReference>(bad.clone()).is_err(),
+                "time_reference accepted {bad}"
+            );
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers legacy JSON, every metadata enum value, validation and unknown fields"
+    )]
+    fn video_metadata_descriptor_legacy_defaults_enum_roundtrip_and_validation() {
+        let legacy = r#"{"frames":["ui/f0","ui/f1"],"frames_per_second":10.0,"playback_speed":1.0,"loop":true,"autoplay":false,"start_frame":0}"#;
+        let descriptor: VideoPlayerElement = serde_json::from_str(legacy).unwrap();
+        assert!(descriptor.valid());
+        assert_eq!(descriptor.render_mode, VideoRenderMode::ApiOnly);
+        assert_eq!(descriptor.time_reference, VideoTimeReference::Freerun);
+        assert!(!descriptor.wait_for_first_frame);
+        assert!(descriptor.skip_on_drop);
+        assert_eq!(serde_json::to_string(&descriptor).unwrap(), legacy);
+
+        // Spelling every default explicitly is still canonical legacy JSON.
+        let explicit: VideoPlayerElement = serde_json::from_value(serde_json::json!({
+            "frames": ["ui/f0", "ui/f1"],
+            "frames_per_second": 10.0,
+            "render_mode": "api_only",
+            "time_reference": "freerun",
+            "wait_for_first_frame": false,
+            "skip_on_drop": true,
+        }))
+        .unwrap();
+        assert_eq!(serde_json::to_string(&explicit).unwrap(), legacy);
+
+        for (name, mode) in [
+            ("api_only", VideoRenderMode::ApiOnly),
+            ("render_texture", VideoRenderMode::RenderTexture),
+            ("material_override", VideoRenderMode::MaterialOverride),
+            ("camera_far_plane", VideoRenderMode::CameraFarPlane),
+            ("camera_near_plane", VideoRenderMode::CameraNearPlane),
+        ] {
+            let parsed: VideoPlayerElement = serde_json::from_value(serde_json::json!({
+                "frames": ["ui/f0"],
+                "frames_per_second": 10.0,
+                "render_mode": name,
+            }))
+            .unwrap();
+            assert!(parsed.valid());
+            assert_eq!(parsed.render_mode, mode);
+            let encoded = serde_json::to_value(&parsed).unwrap();
+            if mode == VideoRenderMode::ApiOnly {
+                assert!(encoded.get("render_mode").is_none());
+            } else {
+                assert_eq!(encoded["render_mode"], name);
+                assert_eq!(
+                    serde_json::from_value::<VideoPlayerElement>(encoded).unwrap(),
+                    parsed
+                );
+            }
+        }
+        for (name, reference) in [
+            ("freerun", VideoTimeReference::Freerun),
+            ("internal_time", VideoTimeReference::InternalTime),
+            ("external_time", VideoTimeReference::ExternalTime),
+        ] {
+            let parsed: VideoPlayerElement = serde_json::from_value(serde_json::json!({
+                "frames": ["ui/f0"],
+                "frames_per_second": 10.0,
+                "time_reference": name,
+            }))
+            .unwrap();
+            assert!(parsed.valid());
+            assert_eq!(parsed.time_reference, reference);
+            let encoded = serde_json::to_value(&parsed).unwrap();
+            if reference == VideoTimeReference::Freerun {
+                assert!(encoded.get("time_reference").is_none());
+            } else {
+                assert_eq!(encoded["time_reference"], name);
+                assert_eq!(
+                    serde_json::from_value::<VideoPlayerElement>(encoded).unwrap(),
+                    parsed
+                );
+            }
+        }
+
+        let mut full = player(&["ui/f0"], 10.0);
+        full.render_mode = VideoRenderMode::MaterialOverride;
+        full.time_reference = VideoTimeReference::ExternalTime;
+        full.wait_for_first_frame = true;
+        full.skip_on_drop = false;
+        assert!(full.valid());
+        let text = serde_json::to_string(&full).unwrap();
+        assert!(text.contains("\"render_mode\":\"material_override\""));
+        assert!(text.contains("\"time_reference\":\"external_time\""));
+        assert!(text.contains("\"wait_for_first_frame\":true"));
+        assert!(text.contains("\"skip_on_drop\":false"));
+        assert_eq!(
+            serde_json::from_str::<VideoPlayerElement>(&text).unwrap(),
+            full
+        );
+
+        // Metadata does not bypass the existing descriptor validation.
+        full.frames_per_second = 0.0;
+        assert!(!full.valid());
+
+        for (key, value) in [
+            ("render_mode", serde_json::json!("camera")),
+            ("render_mode", serde_json::json!("RenderTexture")),
+            ("time_reference", serde_json::json!("dsp_time")),
+            ("wait_for_first_frame", serde_json::json!("true")),
+            ("skip_on_drop", serde_json::json!(1)),
+        ] {
+            let mut candidate = serde_json::json!({
+                "frames": ["ui/f0"],
+                "frames_per_second": 10.0,
+            });
+            candidate[key] = value;
+            assert!(
+                serde_json::from_value::<VideoPlayerElement>(candidate).is_err(),
+                "invalid {key} metadata accepted"
+            );
+        }
+        for key in [
+            "renderMode",
+            "timeReference",
+            "waitForFirstFrame",
+            "skipOnDrop",
+        ] {
+            let mut candidate = serde_json::json!({
+                "frames": ["ui/f0"],
+                "frames_per_second": 10.0,
+            });
+            candidate[key] = serde_json::json!(false);
+            assert!(
+                serde_json::from_value::<VideoPlayerElement>(candidate).is_err(),
+                "unknown metadata key {key} accepted"
+            );
+        }
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers all metadata combinations, state/getter sync and metadata-only clock"
+    )]
+    fn video_metadata_state_getters_sync_and_metadata_only_clock() {
+        fn trace(
+            render_mode: VideoRenderMode,
+            time_reference: VideoTimeReference,
+            wait_for_first_frame: bool,
+            skip_on_drop: bool,
+        ) -> VideoPlayerState {
+            let mut scene = SceneGraph::new(4);
+            let owner = spawn_ui(&mut scene);
+            let mut descriptor = player(&["f0", "f1", "f2", "f3"], 4.0);
+            descriptor.render_mode = render_mode;
+            descriptor.time_reference = time_reference;
+            descriptor.wait_for_first_frame = wait_for_first_frame;
+            descriptor.skip_on_drop = skip_on_drop;
+            scene.insert_component(owner, descriptor).unwrap();
+            let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+            // `wait_for_first_frame = true` never defers the discovery picture.
+            assert_eq!(texture(&scene, owner), "f0");
+            let state = runtime.state(owner).unwrap();
+            assert_eq!(state.render_mode, render_mode);
+            assert_eq!(state.time_reference, time_reference);
+            assert_eq!(state.wait_for_first_frame, wait_for_first_frame);
+            assert_eq!(state.skip_on_drop, skip_on_drop);
+            assert_eq!(runtime.render_mode(owner), Some(render_mode));
+            assert_eq!(runtime.time_reference(owner), Some(time_reference));
+            assert_eq!(
+                runtime.wait_for_first_frame(owner),
+                Some(wait_for_first_frame)
+            );
+            assert_eq!(runtime.skip_on_drop(owner), Some(skip_on_drop));
+            assert_eq!(runtime.states().next().unwrap(), state);
+            for dt in [0.03, 0.07, 0.11, 0.4, 0.05] {
+                runtime.step(&mut scene, dt).unwrap();
+            }
+            // The 0.4 s step spans two frame durations (fps 4): the fixed-step
+            // clock jumps 0 -> 2 even when `skip_on_drop = false`.
+            assert_eq!(runtime.frame(owner), Some(2));
+            assert_eq!(texture(&scene, owner), "f2");
+            let state = runtime.state(owner).unwrap();
+            assert_eq!(state.render_mode, render_mode);
+            assert_eq!(state.time_reference, time_reference);
+            assert_eq!(state.wait_for_first_frame, wait_for_first_frame);
+            assert_eq!(state.skip_on_drop, skip_on_drop);
+            state
+        }
+
+        let baseline = trace(
+            VideoRenderMode::ApiOnly,
+            VideoTimeReference::Freerun,
+            false,
+            true,
+        );
+        let mut checked = 0;
+        for render_mode in [
+            VideoRenderMode::ApiOnly,
+            VideoRenderMode::RenderTexture,
+            VideoRenderMode::MaterialOverride,
+            VideoRenderMode::CameraFarPlane,
+            VideoRenderMode::CameraNearPlane,
+        ] {
+            for time_reference in [
+                VideoTimeReference::Freerun,
+                VideoTimeReference::InternalTime,
+                VideoTimeReference::ExternalTime,
+            ] {
+                for wait_for_first_frame in [false, true] {
+                    for skip_on_drop in [false, true] {
+                        let state = trace(
+                            render_mode,
+                            time_reference,
+                            wait_for_first_frame,
+                            skip_on_drop,
+                        );
+                        assert_eq!(state.frame, baseline.frame);
+                        assert_eq!(state.elapsed.to_bits(), baseline.elapsed.to_bits());
+                        assert_eq!(state.time.to_bits(), baseline.time.to_bits());
+                        assert_eq!(state.status, baseline.status);
+                        checked += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(checked, 60);
+
+        // A metadata edit is reconciled on sync without moving the clock or
+        // recording an event; getters/state reflect the new descriptor.
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        scene
+            .insert_component(owner, player(&["f0", "f1", "f2"], 10.0))
+            .unwrap();
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        runtime.step(&mut scene, 0.1).unwrap();
+        runtime.clear_events();
+        let before = runtime.state(owner).unwrap();
+        let mut edited = player(&["f0", "f1", "f2"], 10.0);
+        edited.render_mode = VideoRenderMode::CameraNearPlane;
+        edited.time_reference = VideoTimeReference::ExternalTime;
+        edited.wait_for_first_frame = true;
+        edited.skip_on_drop = false;
+        scene.insert_component(owner, edited).unwrap();
+        runtime.sync(&mut scene).unwrap();
+        let after = runtime.state(owner).unwrap();
+        assert_eq!(after.render_mode, VideoRenderMode::CameraNearPlane);
+        assert_eq!(after.time_reference, VideoTimeReference::ExternalTime);
+        assert!(after.wait_for_first_frame);
+        assert!(!after.skip_on_drop);
+        assert_eq!(
+            runtime.render_mode(owner),
+            Some(VideoRenderMode::CameraNearPlane)
+        );
+        assert_eq!(
+            runtime.time_reference(owner),
+            Some(VideoTimeReference::ExternalTime)
+        );
+        assert_eq!(runtime.wait_for_first_frame(owner), Some(true));
+        assert_eq!(runtime.skip_on_drop(owner), Some(false));
+        assert_eq!(after.frame, before.frame);
+        assert_eq!(after.elapsed.to_bits(), before.elapsed.to_bits());
+        assert_eq!(after.status, before.status);
+        assert_eq!(after.time.to_bits(), before.time.to_bits());
+        assert!(runtime.events().is_empty());
+
+        // A step reconciles metadata edits too.
+        let mut stepped = player(&["f0", "f1", "f2"], 10.0);
+        stepped.render_mode = VideoRenderMode::RenderTexture;
+        stepped.time_reference = VideoTimeReference::InternalTime;
+        stepped.wait_for_first_frame = true;
+        stepped.skip_on_drop = false;
+        scene.insert_component(owner, stepped).unwrap();
+        runtime.step(&mut scene, 0.0).unwrap();
+        let stepped_state = runtime.state(owner).unwrap();
+        assert_eq!(stepped_state.render_mode, VideoRenderMode::RenderTexture);
+        assert_eq!(
+            stepped_state.time_reference,
+            VideoTimeReference::InternalTime
+        );
+        assert!(stepped_state.wait_for_first_frame);
+        assert!(!stepped_state.skip_on_drop);
+
+        let stranger = scene.spawn(None, Transform::default()).unwrap();
+        assert_eq!(runtime.render_mode(stranger), None);
+        assert_eq!(runtime.time_reference(stranger), None);
+        assert_eq!(runtime.wait_for_first_frame(stranger), None);
+        assert_eq!(runtime.skip_on_drop(stranger), None);
+    }
+
+    #[test]
+    fn video_metadata_is_not_checkpointed_and_restore_derives_it_from_descriptor() {
+        let mut scene = SceneGraph::new(4);
+        let owner = spawn_ui(&mut scene);
+        let mut descriptor = player(&["f0", "f1", "f2", "f3"], 4.0);
+        descriptor.render_mode = VideoRenderMode::MaterialOverride;
+        descriptor.time_reference = VideoTimeReference::ExternalTime;
+        descriptor.wait_for_first_frame = true;
+        descriptor.skip_on_drop = false;
+        scene.insert_component(owner, descriptor.clone()).unwrap();
+        let mut runtime = SceneVideoRuntime::build(&mut scene, 4).unwrap();
+        runtime.step(&mut scene, 0.3).unwrap();
+        let before = runtime.state(owner).unwrap();
+        assert_eq!(before.render_mode, VideoRenderMode::MaterialOverride);
+        assert_eq!(before.time_reference, VideoTimeReference::ExternalTime);
+        assert!(before.wait_for_first_frame);
+        assert!(!before.skip_on_drop);
+
+        let saved = runtime
+            .checkpoint(|_| Some(ObjectId("owner".into())), 4096)
+            .unwrap();
+        let json = saved.to_json(4096).unwrap();
+        let value = serde_json::to_value(&saved).unwrap();
+        for key in [
+            "time_update_mode",
+            "render_mode",
+            "time_reference",
+            "wait_for_first_frame",
+            "skip_on_drop",
+        ] {
+            assert!(
+                !json.contains(key),
+                "{key} must not be serialized in the video checkpoint"
+            );
+            assert!(
+                value["entries"][0].get(key).is_none(),
+                "{key} must not be a checkpoint field"
+            );
+        }
+        let decoded = SceneVideoRuntimeCheckpoint::from_json(&json, 4096).unwrap();
+        assert_eq!(decoded, saved);
+
+        // Same descriptor: the saved clock is restored and metadata is derived
+        // from that descriptor again.
+        let mut same_scene = SceneGraph::new(4);
+        let same_owner = spawn_ui(&mut same_scene);
+        same_scene
+            .insert_component(same_owner, descriptor.clone())
+            .unwrap();
+        let mut restored = SceneVideoRuntime::new(4);
+        restored
+            .restore(&mut same_scene, &decoded, |_| Some(same_owner))
+            .unwrap();
+        let state = restored.state(same_owner).unwrap();
+        assert_eq!(state.frame, before.frame);
+        assert_eq!(state.elapsed.to_bits(), before.elapsed.to_bits());
+        assert_eq!(state.time.to_bits(), before.time.to_bits());
+        assert_eq!(state.render_mode, VideoRenderMode::MaterialOverride);
+        assert_eq!(state.time_reference, VideoTimeReference::ExternalTime);
+        assert!(state.wait_for_first_frame);
+        assert!(!state.skip_on_drop);
+        assert_eq!(
+            restored.render_mode(same_owner),
+            Some(VideoRenderMode::MaterialOverride)
+        );
+        assert_eq!(
+            restored.time_reference(same_owner),
+            Some(VideoTimeReference::ExternalTime)
+        );
+        assert_eq!(restored.wait_for_first_frame(same_owner), Some(true));
+        assert_eq!(restored.skip_on_drop(same_owner), Some(false));
+
+        // The checkpoint stores no metadata: restore takes the edited
+        // descriptor's values without disturbing the saved clock.
+        let mut edited_scene = SceneGraph::new(4);
+        let edited_owner = spawn_ui(&mut edited_scene);
+        let mut edited = descriptor;
+        edited.render_mode = VideoRenderMode::CameraNearPlane;
+        edited.time_reference = VideoTimeReference::InternalTime;
+        edited.wait_for_first_frame = false;
+        edited.skip_on_drop = true;
+        edited_scene.insert_component(edited_owner, edited).unwrap();
+        let mut changed = SceneVideoRuntime::new(4);
+        changed
+            .restore(&mut edited_scene, &decoded, |_| Some(edited_owner))
+            .unwrap();
+        let state = changed.state(edited_owner).unwrap();
+        assert_eq!(state.render_mode, VideoRenderMode::CameraNearPlane);
+        assert_eq!(state.time_reference, VideoTimeReference::InternalTime);
+        assert!(!state.wait_for_first_frame);
+        assert!(state.skip_on_drop);
+        assert_eq!(state.frame, before.frame);
+        assert_eq!(state.elapsed.to_bits(), before.elapsed.to_bits());
+        assert_eq!(state.time.to_bits(), before.time.to_bits());
     }
 }

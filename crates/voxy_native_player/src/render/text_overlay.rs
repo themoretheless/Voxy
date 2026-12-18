@@ -21,8 +21,7 @@ impl CaretLayout {
         let clip = label.clip;
         let bottom = clip[1] + clip[3];
         let height = label
-            .source
-            .size
+            .font_size
             .min(bottom - base_y)
             .clamp(1.0, clip[3].max(1.0));
         let carets = label
