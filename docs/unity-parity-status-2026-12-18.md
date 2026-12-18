@@ -1,14 +1,14 @@
-# Unity parity: текущий статус после 41 раунда
+# Unity parity: текущий статус после 43 раундов
 
-Дата: 19 декабря 2026 года. Это снимок покрытия после раунда 41
-([unity-parity-round-41-2026-12-19.md](unity-parity-round-41-2026-12-19.md)).
+Дата: 19 декабря 2026 года. Это снимок покрытия после раунда 43
+([unity-parity-round-43-2026-12-19.md](unity-parity-round-43-2026-12-19.md)).
 Старый аудит [unity-parity-audit-2026-12-17.md](unity-parity-audit-2026-12-17.md)
-описывает состояние до раундов и во многом устарел; раунды 1–41 закрыли
+описывает состояние до раундов и во многом устарел; раунды 1–43 закрыли
 большинство его «быстрых побед» и значительную часть крупных пунктов.
 
-- MCP-каталог: **119** схем. Полный test suite: **8198 passed, 0 failed, 433
+- MCP-каталог: **120** схем. Полный test suite: **8216 passed, 0 failed, 433
   ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown` — OK.
-- Раунды 1–41 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
+- Раунды 1–43 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
   (image-sequence/atlas), web/native/editor host-интеграции, editor MCP.
 
 ## Частицы
@@ -51,8 +51,8 @@ query API (raycast/path/status/sample), NavMeshLinkData metadata, **auto-bake**
 `SceneNavMesh::bake`/`bake_with_group` с `NavMeshBakeSettings` (grid → convex
 polygons, risers, areas, agent radius/height).
 
-Остаётся: auto-bake API + NavigationRuntime integration есть (builder/from_scene_with_bake),
-но editor/native/web hosts ещё не opt-in; нет settings component/inspector/overlay;
+Остаётся: auto-bake API + NavigationRuntime integration + `NavMeshBakeElement`/
+host opt-in/editor overlay есть (раунды 29, 40, 43); нет NavMeshData pipeline;
 max_jump_across_distance/ledge_drop не дают polygon portals; crossing boundary
 profiles → ошибка; raycast straight-segment planar.
 
@@ -129,8 +129,8 @@ direction, scroll elasticity, etc.
 3. GPU particle simulation/jobs, particle lights rendering.
 4. Unity-бит-точные AudioReverb/AudioReverbFilter presets (Voxy approximations).
 5. Полный Unity SmartFormat и все CLDR nuances.
-6. Auto-bake NavigationRuntime integration есть (раунд 40); host opt-in/editor
-   settings/inspector и NavMeshData pipeline — нет.
+6. Auto-bake API, NavigationRuntime integration и host opt-in/editor settings/
+   inspector/overlay есть (раунды 29, 40, 43); NavMeshData pipeline — нет.
 7. Часть хостовых GPU render target/camera plane путей VideoPlayer.
 
 ## Раунды 36–41
@@ -141,3 +141,6 @@ direction, scroll elasticity, etc.
 - 39: rich-text `<size=N>` mixed-size layout; UiTextInput.character_limit.
 - 40: NavigationRuntime auto-bake integration; UiTextInput.line_type multiline.
 - 41: animated GIF → sprite-sheet atlas (ImageAsset GIF decode).
+
+- 42: матрица покрытия REA и актуализация статуса.
+- 43: `NavMeshBakeElement` + editor/native/web opt-in auto-bake, baked overlay/diagnostics/checkpoint.
