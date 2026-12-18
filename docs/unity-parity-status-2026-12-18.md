@@ -1,0 +1,113 @@
+# Unity parity: текущий статус после 35 раундов
+
+Дата: 18 декабря 2026 года. Это снимок покрытия после раунда 35
+([unity-parity-round-35-2026-12-18.md](unity-parity-round-35-2026-12-18.md)).
+Старый аудит [unity-parity-audit-2026-12-17.md](unity-parity-audit-2026-12-17.md)
+описывает состояние до раундов и во многом устарел; раунды 1–35 закрыли
+большинство его «быстрых побед» и значительную часть крупных пунктов.
+
+- MCP-каталог: **118** схем. Полный test suite: **8036 passed, 0 failed, 433
+  ignored**; `cargo check -p voxy_web --target wasm32-unknown-unknown` — OK.
+- Раунды 1–35 покрывают: частицы, аудио, навигацию, UI, локализацию, видео
+  (image-sequence/atlas), web/native/editor host-интеграции, editor MCP.
+
+## Частицы
+
+Реализовано: emission/lifecycle/shapes, prewarm/speed, simulation space
+Local/World, external forces, lifetime-by-speed, world collision + trigger
+события/sub-emitter, trails (texture/UV), texture sheet, render modes
+(billboard/stretched/horizontal/vertical), sorting/fudge/min-max size, Play/
+Pause/Stop/clear + Emit API, `CustomData` + `Lights` (bounded list), mesh particles
+(`ParticleMeshRenderer3D` templates) в editor/native/web.
+
+Остаётся/ограничения: Lights — API-only (хосты их не рендерят); mesh particles
+flat unlit vertex colour, без normals/UV sampling/GPU instancing; нет particle
+jobs/GPU-симуляции; CustomData без curves/modes; Lights без ratio/prefab.
+
+## Аудио
+
+Реализовано: AudioSource поля (pitch/mute/priority/pan_stereo/spatial_blend/
+doppler/rolloff mode+factor/min-max volume/custom rolloff curve/bypass/
+reverb_zone_mix/bypass zones/listener effects/spatialize metadata/velocity
+update mode); rolloff custom curve; AudioListener volume/pause/velocity mode;
+mixer groups/snapshots/runtime API; AudioReverbZone 24 пресета; AudioReverbFilter
+с пресетами; low-pass custom cutoff curve; chorus/echo/distortion/high-pass/
+low-pass фильтры; AudioRange; RandomContainer; priority stealing; time/
+timeSamples seek; playOnAwake; spatial ITD/head-shadow/pinna/notch/air
+absorption/occlusion.
+
+Остаётся/ограничения: **Microphone**, **WebCam**, **измеренный HRTF / spatializer
+plug-in** (analytic spatializer всегда включён; `spatialize` metadata only);
+AudioSampleProvider; Unity-бит-точные пресеты — аппроксимации; часть Unity
+AudioMixer features (effects/ducking) не моделируется.
+
+## Навигация
+
+Реализовано: grid/polygon navmesh, NavAgent параметры, avoidance, auto-repath,
+Play-интеграция, NavGroup/NavMeshBuildSettings metadata, NavLink width/area/
+agent group, NavMeshBuildSettings, NavArea costs/filters, NavObstacle carving,
+query API (raycast/path/status/sample), NavMeshLinkData metadata, **auto-bake**
+`SceneNavMesh::bake`/`bake_with_group` с `NavMeshBakeSettings` (grid → convex
+polygons, risers, areas, agent radius/height).
+
+Остаётся: auto-bake — API-only (NavigationRuntime/editor ещё используют
+authored polygons или grid; нет settings component/inspector/overlay);
+max_jump_across_distance/ledge_drop не дают polygon portals; crossing boundary
+profiles → ошибка; raycast straight-segment planar.
+
+## UI
+
+Реализовано: image modes (simple/sliced/tiled/filled, fillMethod/origin/amount,
+preserve aspect, aspect-fit), sprites/atlas, `UiSpriteImage`/`UiSpriteTransition`
+(normal/hover/pressed/disabled), button color transitions, text shadow/outline/
+rich text colors + `<u>/<s>/<b>/<i>`, text alignment, text scale, UiTextSpacing
+(line/character/word), UiTextBestFit, UiTextOverflow (max lines/ellipsis),
+input placeholder/read-only/content types/password masking, dropdown/tabs/
+checkbox/radio/slider (direction), scroll inertia+elasticity, CanvasGroup,
+layout groups, tooltip, accessibility labels; keyboard/pointer/scrollbar.
+
+Остаётся/ограничения: no `UiText` mixed-size `<size>` tag; overflow не
+применяется к focused editable input; CanvasScaler/anchors система —
+относительные rect; нет GPU pixel-diff для некоторых host-функций.
+
+## Локализация
+
+Реализовано: tables/fallback chain, startup locale, events, pseudo-locale,
+named tables, date/time/currency directives, CLDR cardinal plural (30+ языков),
+ordinal/selectordinal, localized UI texts/tooltips/dropdowns/hints/assets,
+localized fonts/audio.
+
+Остаётся: нет полного SmartFormat (условия/математика), нет всех CLDR
+ordinal/plural тонкостей (compact-decimal), limited table collections.
+
+## Видео
+
+Реализовано: image-sequence VideoPlayer (loop/autoplay/start_frame/fps/speed/
+seek/time), events/State/checkpoint, aspect fit, time_update_mode, step_frames/
+seek_relative/clock_time/is_looping, sprite-sheet atlas (`VideoSpriteSheet`),
+render_mode/time_reference/wait/skip metadata.
+
+Остаётся/ограничения: **нет реального декодирования видео/контейнеров
+(mp4/webm/mov)** и audio track; `VideoRenderMode`/`time_reference`/wait/skip —
+metadata only; нет URL/VideoClip/streaming; нет render targets/camera planes.
+
+## Web / native / editor hosts
+
+Web: pointer hover, wheel, drag-scroll, scrollbars, tooltip, keyboard dispatch
+(typing/edit/navigation/clipboard/IME), control indicators, caret/selection,
+focus ring, mesh particles, UI codecs, locale wiring; native & editor: mesh
+particles, text spacing/best-fit/overflow/italic, UiSpriteTransition, slider
+direction, scroll elasticity, etc.
+
+Остаётся: web full pixel E2E не для всех фич; no device microphone/camera;
+ audio devices — только playback на native.
+
+## Явно не сделано (крупные пункты)
+
+1. Реальные video-кодеки (FFmpeg/platform backend), audio-tracks.
+2. Microphone/WebCam capture и измеренный HRTF/SOFA spatializer plug-in.
+3. GPU particle simulation/jobs, particle lights rendering, mesh texture UV.
+4. Unity-бит-точные AudioReverb/AudioReverbFilter presets (Voxy approximations).
+5. Полный Unity SmartFormat и все CLDR nuances.
+6. Auto-bake navmesh runtime/editor integration, NavMeshData pipeline.
+7. Часть хостовых GPU render target/camera plane путей VideoPlayer.

@@ -48,6 +48,47 @@ pub struct UiGlyphQuad {
 /// Maximum vertices after clipping a convex quad against four half-planes.
 const MAX_UI_GLYPH_POLYGON_VERTICES: usize = 8;
 
+/// Visible part of one sheared glyph quad clipped exactly to its logical text
+/// clip rectangle, in logical pixels. The convex polygon has at most eight
+/// vertices and matches the geometry [`push_ui_glyph_quad`] submits for a
+/// non-zero shear.
+#[derive(Clone, Copy, Debug)]
+pub struct UiGlyphClip {
+    points: [[f32; 2]; MAX_UI_GLYPH_POLYGON_VERTICES],
+    len: usize,
+    is_clipped: bool,
+}
+
+impl UiGlyphClip {
+    /// Visible convex polygon vertices in logical pixels, in the same winding
+    /// order as [`SpriteBatch::push`]'s glyph quad.
+    #[must_use]
+    pub fn points(&self) -> &[[f32; 2]] {
+        &self.points[..self.len]
+    }
+
+    /// Axis-aligned extent `[min_x, min_y, max_x, max_y]` of the visible
+    /// polygon in logical pixels.
+    #[must_use]
+    pub fn bounds(&self) -> [f32; 4] {
+        let mut min = [f32::INFINITY; 2];
+        let mut max = [f32::NEG_INFINITY; 2];
+        for point in self.points() {
+            min[0] = min[0].min(point[0]);
+            min[1] = min[1].min(point[1]);
+            max[0] = max[0].max(point[0]);
+            max[1] = max[1].max(point[1]);
+        }
+        [min[0], min[1], max[0], max[1]]
+    }
+
+    /// Whether the text clip cut the sheared quad (part of it lay outside).
+    #[must_use]
+    pub fn is_clipped(&self) -> bool {
+        self.is_clipped
+    }
+}
+
 /// Appends one clipped glyph quad to `batch` and reports whether visible
 /// geometry was emitted. `shear == 0.0` takes the legacy `Sprite` crop path
 /// bit-for-bit; a non-zero shear clips the sheared parallelogram exactly
@@ -167,6 +208,98 @@ fn clip_ui_glyph_polygon_edge(
     len
 }
 
+/// Clip a sheared glyph quad (top edge shifted right by `shear * size.y`,
+/// bottom edge fixed) exactly to `clip`, returning its visible convex polygon
+/// in logical pixels.
+///
+/// This is the geometry [`push_ui_glyph_quad`] submits for a non-zero shear:
+/// the same sheared bounding-box reject, Sutherland-Hodgman clip against the
+/// four clip half-planes and positive-area threshold. `None` means no
+/// positive-area geometry is visible (fully clipped). Callers must route
+/// `shear == 0.0` through the legacy axis-aligned crop path, which differs in
+/// its floating-point rounding. Inputs must be finite and `size` positive.
+#[must_use]
+pub fn clip_sheared_ui_glyph_quad(
+    origin: Vec2,
+    size: Vec2,
+    clip: [f32; 4],
+    shear: f32,
+) -> Option<UiGlyphClip> {
+    if size.min_element() <= 0.0
+        || !origin.is_finite()
+        || !size.is_finite()
+        || !shear.is_finite()
+        || clip.iter().any(|value| !value.is_finite())
+        || clip[2] <= 0.0
+        || clip[3] <= 0.0
+    {
+        return None;
+    }
+    let left = origin.x;
+    let top = origin.y;
+    let right = left + size.x;
+    let bottom = top + size.y;
+    let shift = shear * size.y;
+    let clip_right = clip[0] + clip[2];
+    let clip_bottom = clip[1] + clip[3];
+    // Cheap reject when even the sheared bounding box misses the clip.
+    if right.max(right + shift) <= clip[0]
+        || left.min(left + shift) >= clip_right
+        || bottom <= clip[1]
+        || top >= clip_bottom
+    {
+        return None;
+    }
+
+    // Painter/winding order matches `SpriteBatch::push`: bottom-left,
+    // bottom-right, top-right, top-left (counter-clockwise in clip space).
+    let polygon = [
+        [left, bottom],
+        [right, bottom],
+        [right + shift, top],
+        [left + shift, top],
+    ];
+    let mut first = [[0.0_f32; 2]; MAX_UI_GLYPH_POLYGON_VERTICES];
+    let mut second = [[0.0_f32; 2]; MAX_UI_GLYPH_POLYGON_VERTICES];
+    first[..4].copy_from_slice(&polygon);
+    let mut len = clip_ui_glyph_polygon_edge(&first[..4], &mut second, 0, clip[0], true);
+    if len < 3 {
+        return None;
+    }
+    len = clip_ui_glyph_polygon_edge(&second[..len], &mut first, 0, clip_right, false);
+    if len < 3 {
+        return None;
+    }
+    len = clip_ui_glyph_polygon_edge(&first[..len], &mut second, 1, clip[1], true);
+    if len < 3 {
+        return None;
+    }
+    len = clip_ui_glyph_polygon_edge(&second[..len], &mut first, 1, clip_bottom, false);
+    if len < 3 {
+        return None;
+    }
+    let points = &first[..len];
+    let mut area = 0.0_f64;
+    for index in 0..len {
+        let start = points[index];
+        let end = points[(index + 1) % len];
+        area += f64::from(start[0]) * f64::from(end[1]) - f64::from(end[0]) * f64::from(start[1]);
+    }
+    if area.abs() <= 1e-6 {
+        return None;
+    }
+    let is_clipped = polygon.iter().any(|point| {
+        point[0] < clip[0] || point[0] > clip_right || point[1] < clip[1] || point[1] > clip_bottom
+    });
+    let mut clip_points = [[0.0_f32; 2]; MAX_UI_GLYPH_POLYGON_VERTICES];
+    clip_points[..len].copy_from_slice(points);
+    Some(UiGlyphClip {
+        points: clip_points,
+        len,
+        is_clipped,
+    })
+}
+
 fn push_sheared_ui_glyph(
     batch: &mut SpriteBatch,
     quad: UiGlyphQuad,
@@ -201,59 +334,14 @@ fn push_sheared_ui_glyph(
     if clip[2] <= 0.0 || clip[3] <= 0.0 {
         return Ok(false);
     }
+    let Some(clipped) = clip_sheared_ui_glyph_quad(origin, size, clip, shear) else {
+        return Ok(false);
+    };
+    let points = clipped.points();
+    let len = points.len();
     let left = origin.x;
     let top = origin.y;
-    let right = left + size.x;
     let bottom = top + size.y;
-    let shift = shear * size.y;
-    let clip_right = clip[0] + clip[2];
-    let clip_bottom = clip[1] + clip[3];
-    // Cheap reject when even the sheared bounding box misses the clip.
-    if right.max(right + shift) <= clip[0]
-        || left.min(left + shift) >= clip_right
-        || bottom <= clip[1]
-        || top >= clip_bottom
-    {
-        return Ok(false);
-    }
-
-    // Painter/winding order matches `SpriteBatch::push`: bottom-left,
-    // bottom-right, top-right, top-left (counter-clockwise in clip space).
-    let polygon = [
-        [left, bottom],
-        [right, bottom],
-        [right + shift, top],
-        [left + shift, top],
-    ];
-    let mut first = [[0.0_f32; 2]; MAX_UI_GLYPH_POLYGON_VERTICES];
-    let mut second = [[0.0_f32; 2]; MAX_UI_GLYPH_POLYGON_VERTICES];
-    first[..4].copy_from_slice(&polygon);
-    let mut len = clip_ui_glyph_polygon_edge(&first[..4], &mut second, 0, clip[0], true);
-    if len < 3 {
-        return Ok(false);
-    }
-    len = clip_ui_glyph_polygon_edge(&second[..len], &mut first, 0, clip_right, false);
-    if len < 3 {
-        return Ok(false);
-    }
-    len = clip_ui_glyph_polygon_edge(&first[..len], &mut second, 1, clip[1], true);
-    if len < 3 {
-        return Ok(false);
-    }
-    len = clip_ui_glyph_polygon_edge(&second[..len], &mut first, 1, clip_bottom, false);
-    if len < 3 {
-        return Ok(false);
-    }
-    let points = &first[..len];
-    let mut area = 0.0_f64;
-    for index in 0..len {
-        let start = points[index];
-        let end = points[(index + 1) % len];
-        area += f64::from(start[0]) * f64::from(end[1]) - f64::from(end[0]) * f64::from(start[1]);
-    }
-    if area.abs() <= 1e-6 {
-        return Ok(false);
-    }
 
     let mut positions = [[0.0_f32; 2]; MAX_UI_GLYPH_POLYGON_VERTICES];
     let mut uvs = [[0.0_f32; 2]; MAX_UI_GLYPH_POLYGON_VERTICES];
@@ -687,6 +775,60 @@ mod tests {
             assert!(!push_ui_glyph_quad(&mut batch, sheared_quad(clip)).unwrap());
             assert!(batch.is_empty());
         }
+    }
+
+    #[test]
+    fn shared_sheared_clip_reports_the_emitted_polygon_bounds_and_clipped_flag() {
+        let whole = clip_sheared_ui_glyph_quad(
+            Vec2::new(10.0, 20.0),
+            Vec2::new(20.0, 10.0),
+            [0.0, 0.0, 100.0, 100.0],
+            0.2,
+        )
+        .unwrap();
+        assert!(!whole.is_clipped());
+        assert_eq!(whole.points().len(), 4);
+        let [min_x, min_y, max_x, max_y] = whole.bounds();
+        assert_near(min_x, 10.0);
+        assert_near(min_y, 20.0);
+        assert_near(max_x, 32.0);
+        assert_near(max_y, 30.0);
+
+        let quad = sheared_quad([11.0, 22.0, 89.0, 78.0]);
+        let clipped =
+            clip_sheared_ui_glyph_quad(quad.origin, quad.size, quad.clip, quad.shear).unwrap();
+        assert!(clipped.is_clipped());
+        assert_eq!(clipped.points().len(), 5);
+        let [min_x, min_y, max_x, max_y] = clipped.bounds();
+        assert_near(min_x, 11.0);
+        assert_near(min_y, 22.0);
+        assert_near(max_x, 31.6);
+        assert_near(max_y, 30.0);
+
+        // The helper reports exactly the polygon the renderer emits.
+        let mut batch = SpriteBatch::new(4);
+        assert!(push_ui_glyph_quad(&mut batch, quad).unwrap());
+        let mesh = batch.mesh().unwrap();
+        let emitted: Vec<[f32; 2]> = mesh
+            .vertices()
+            .iter()
+            .map(|vertex| logical(vertex, [100.0; 2]))
+            .collect();
+        assert_eq!(emitted.len(), clipped.points().len());
+        for (emitted, reported) in emitted.iter().zip(clipped.points()) {
+            assert_near(emitted[0], reported[0]);
+            assert_near(emitted[1], reported[1]);
+        }
+
+        assert!(
+            clip_sheared_ui_glyph_quad(
+                quad.origin,
+                quad.size,
+                [50.0, 50.0, 10.0, 10.0],
+                quad.shear,
+            )
+            .is_none()
+        );
     }
 
     #[test]

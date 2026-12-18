@@ -212,8 +212,9 @@ pub use sprite::{Sprite, SpriteBatch, SpriteBatchError};
 mod ui_overlay;
 pub use tilemap::{Tile, TileMap, TileMapError, TileMapView};
 pub use ui_overlay::{
-    LabelAtlas, LabelGlyph, UiGlyphQuad, UiQuad, UiTextDraw, push_ui_glyph_quad, upload_ui_label,
-    upload_ui_quads, upload_ui_rects,
+    LabelAtlas, LabelGlyph, UiGlyphClip, UiGlyphQuad, UiQuad, UiTextDraw,
+    clip_sheared_ui_glyph_quad, push_ui_glyph_quad, upload_ui_label, upload_ui_quads,
+    upload_ui_rects,
 };
 
 pub use depth_motion::DepthMotionPass;

@@ -2,7 +2,7 @@
 use crate::EditorError;
 use glam::Vec2;
 use std::{collections::HashMap, sync::Arc};
-use voxy_gameplay::{PreparedUiText, SceneUiSnapshot, control_overlay_rects};
+use voxy_gameplay::{PreparedUiText, SceneUiSnapshot, UiElementSnapshot, control_overlay_rects};
 use voxy_render::{SceneMesh, Sprite, SpriteBatch, UiGlyphQuad, push_ui_glyph_quad};
 use voxy_scene::NodeId;
 use voxy_text::TextRun;
@@ -14,16 +14,15 @@ use voxy_text::TextRun;
 /// count; its batch uses a larger vertex budget.
 const MAX_UI_TEXT_DRAW_GLYPHS: usize = 8192 * 7;
 
-// Both the renderer and non-visual layout diagnostics use this crop.
+// The renderer's unsheared path and non-italic layout diagnostics share this
+// crop bit-for-bit.
 pub(super) fn glyph_geometry(
     rect: [f32; 4],
     label: &PreparedUiText,
     glyph: &voxy_text::PlacedGlyph,
     clip: [f32; 4],
 ) -> Option<[Vec2; 4]> {
-    let origin = Vec2::new(rect[0] + label.align_offset, rect[1] + label.valign_offset)
-        + Vec2::from_array(glyph.origin);
-    let size = Vec2::new(glyph.region.size[0] as f32, glyph.region.size[1] as f32);
+    let [origin, size] = glyph_rect(rect, label, glyph);
     if size.min_element() <= 0.0 {
         return None;
     }
@@ -69,6 +68,47 @@ fn glyph_rect(
     ) + Vec2::from_array(glyph.origin);
     let size = Vec2::new(glyph.region.size[0] as f32, glyph.region.size[1] as f32);
     [origin, size]
+}
+
+/// Renderer-identical main-pass visibility of one glyph within its text clip.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct GlyphVisibility {
+    /// `[min, max]` of the visible geometry in absolute logical pixels.
+    pub(super) bounds: [Vec2; 2],
+    /// Whether the text clip cut the glyph geometry.
+    pub(super) clipped: bool,
+}
+
+/// The geometry the final main text pass submits for one glyph, from the
+/// renderer's clipping path. `None` means the glyph is fully clipped.
+///
+/// An unsheared glyph keeps the legacy axis-aligned crop arithmetic, so
+/// non-italic diagnostics stay bit-identical. A faux-italic glyph uses the
+/// shared exact polygon clip [`voxy_render::clip_sheared_ui_glyph_quad`] that
+/// [`push_glyph_quad`] submits.
+pub(super) fn main_glyph_visibility(
+    element: &UiElementSnapshot,
+    label: &PreparedUiText,
+    glyph: &voxy_text::PlacedGlyph,
+    clip: [f32; 4],
+) -> Option<GlyphVisibility> {
+    let shear = element
+        .main_text_glyph_style(glyph.cluster as usize)
+        .italic_shear();
+    if shear == 0.0 {
+        let [origin, size, lo, hi] = glyph_geometry(element.rect, label, glyph, clip)?;
+        return Some(GlyphVisibility {
+            bounds: [origin + lo * size, origin + hi * size],
+            clipped: lo != Vec2::ZERO || hi != Vec2::ONE,
+        });
+    }
+    let [origin, size] = glyph_rect(element.rect, label, glyph);
+    let clipped = voxy_render::clip_sheared_ui_glyph_quad(origin, size, clip, shear)?;
+    let [min_x, min_y, max_x, max_y] = clipped.bounds();
+    Some(GlyphVisibility {
+        bounds: [Vec2::new(min_x, min_y), Vec2::new(max_x, max_y)],
+        clipped: clipped.is_clipped(),
+    })
 }
 
 /// Push one glyph quad (a main-pass glyph or the synthetic bold copy). A zero
