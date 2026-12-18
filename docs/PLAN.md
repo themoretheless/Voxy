@@ -1822,6 +1822,12 @@ Metal, DirectX 12 (включая RTX / Ray Reconstruction), Vulkan, OpenGL и C
   custom_cutoff_curve` (distance curve, effective cutoff, checkpoint).
   MCP каталог 115 схем; подробности —
   [unity-parity-round-28-2026-12-18.md](unity-parity-round-28-2026-12-18.md).
+- Сверка 18 декабря 2026 года, Unity parity, раунд 29: навигация —
+  `SceneNavMesh::bake`/`NavMeshBakeSettings` (auto-baked polygon navmesh из
+  heightfield grid, risers, areas, agent radius); аудио —
+  `AudioReverbFilter.preset` (24 пресета, effective resolution). MCP каталог 115
+  схем; подробности —
+  [unity-parity-round-29-2026-12-18.md](unity-parity-round-29-2026-12-18.md).
 - Сверка 16 декабря 2026 года, раунд 28 (новая цель «фотореалистичная генерация
   волос и причесок»; 3 агента-исполнителя, независимый верификатор и 3 агента на
   исправления; код/доки раунда 28 закоммичены отдельно от параллельного

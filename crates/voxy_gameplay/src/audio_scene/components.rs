@@ -684,7 +684,8 @@ impl AudioSource {
         }
     }
 }
-/// Unity `AudioReverbZone` preset names with a documented Voxy approximation.
+/// Unity `AudioReverbZone`/`AudioReverbFilter` preset names with a documented
+/// Voxy approximation.
 ///
 /// Unity's reverb is a proprietary licensed circuit, so this enum is an
 /// original, deterministic Voxy approximation rather than a bit-exact port.
@@ -715,6 +716,9 @@ impl AudioSource {
 /// a Unity preset. Unity's `Off`/`User` and the legacy `Drugged`/`Dizzy`/
 /// `Psychotic` entries are not modelled (`wet: 0` keeps a dry zone). Names
 /// serialize in snake_case; unknown names are rejected.
+///
+/// The per-voice [`super::AudioReverbFilter`] reuses this enum and the same
+/// I3DL2 anchor rows with its own bounded mapping, documented on that type.
 ///
 /// | preset | room side (m) | absorption | wet | damping | pre-delay (s) | falloff (m) | Unity decay (s) |
 /// |---|---|---|---|---|---|---|---|

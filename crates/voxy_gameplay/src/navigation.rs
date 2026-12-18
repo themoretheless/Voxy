@@ -61,7 +61,10 @@ pub use group::{
 };
 use link::validate_grid_link_descriptors;
 pub use link::{MAX_NAV_LINK_WIDTH, MIN_NAV_LINK_WIDTH, NavLinkElement};
-pub use navmesh::{NavMeshLinkElement, NavPolygonElement, NpcNavMeshDestination, SceneNavMesh};
+pub use navmesh::{
+    NavMeshBakeMetadata, NavMeshBakeSettings, NavMeshLinkElement, NavPolygonElement,
+    NpcNavMeshDestination, SceneNavMesh,
+};
 pub use obstacle::{MAX_NAV_OBSTACLE_EXTENT, MAX_NAV_OBSTACLES, NavObstacleElement};
 use region::prune_small_walkable_regions;
 pub use route::NpcRoute;
@@ -230,6 +233,12 @@ pub enum SceneNavigationError {
     OutOfBoundsNavMeshLinkMidpoint,
     #[error("navigation mesh destination is outside active navigation bounds")]
     OutOfBoundsNavDestination,
+    #[error("invalid navigation mesh bake settings or geometry")]
+    InvalidNavMeshBake,
+    #[error("navigation mesh bake exceeds the polygon budget")]
+    NavMeshBakeCapacity,
+    #[error("navigation mesh bake produced no walkable polygons")]
+    EmptyNavMeshBake,
     #[error("conflicting authored NPC destinations")]
     ConflictingNavigationDestinations,
     #[error(transparent)]

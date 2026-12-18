@@ -6170,6 +6170,7 @@ mod tests {
         scene.insert_component(spatial, spatial_source).unwrap();
         scene.insert_component(flat, flat_source).unwrap();
         let reverb = AudioReverbFilter {
+            preset: None,
             dry_level: 0.9,
             room: 0.55,
             room_hf: 0.2,
@@ -6332,6 +6333,108 @@ mod tests {
                 .any(|value| *value != 0.0)
         );
         assert_eq!(tail_runtime.source_reverb_filter(owner), None);
+    }
+
+    #[test]
+    fn audio_reverb_filter_preset_applies_effective_settings_and_switches_preset() {
+        use crate::audio_scene::{AudioReverbFilter, AudioReverbPreset};
+        let mut scene = SceneGraph::new(2);
+        let owner = scene.spawn(None, Transform::default()).unwrap();
+        let mut source = doppler_source(false);
+        source.gain = 1.0;
+        scene.insert_component(owner, source).unwrap();
+        let cave = AudioReverbFilter::from_preset(AudioReverbPreset::Cave);
+        let cave_settings = cave.settings();
+        // Misleading raw fields: the preset row wins for extraction/runtime.
+        let authored = AudioReverbFilter {
+            dry_level: 5.0,
+            decay_time: 0.0,
+            reverb_level: 0.0,
+            ..cave
+        };
+        scene.insert_component(owner, authored).unwrap();
+        let clip = spatial_sine_clip(300.0, 4_800);
+        let mut runtime = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+        assert_eq!(
+            snapshot.sources[0].filters.reverb_filter,
+            Some(cave_settings)
+        );
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_reverb_filter(owner), Some(cave_settings));
+        assert_eq!(
+            runtime.source_filters(owner).unwrap().reverb_filter,
+            Some(cave_settings)
+        );
+        let mut out = vec![[0.0; 2]; 240];
+        runtime.render(&mut out);
+        assert!(out.iter().flatten().all(|value| value.is_finite()));
+        let first_time = runtime.source_time(owner).unwrap();
+        assert!(first_time > 0.0);
+
+        // Switching presets retunes the same voice in place (no restart); the
+        // old raw fields stay authored but are ignored while the preset is on.
+        let hallway = AudioReverbFilter::from_preset(AudioReverbPreset::Hallway);
+        scene
+            .component_mut::<AudioReverbFilter>(owner)
+            .unwrap()
+            .unwrap()
+            .preset = Some(AudioReverbPreset::Hallway);
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+        assert_eq!(
+            snapshot.sources[0].filters.reverb_filter,
+            Some(hallway.settings())
+        );
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(
+            runtime.source_reverb_filter(owner),
+            Some(hallway.settings())
+        );
+        assert_eq!(runtime.source_time(owner), Some(first_time));
+        let mut out = vec![[0.0; 2]; 120];
+        runtime.render(&mut out);
+        assert!(out.iter().flatten().all(|value| value.is_finite()));
+
+        // Clearing the preset and authoring the resolved raw descriptor
+        // extracts the same effective settings as the preset did.
+        let resolved = hallway.effective();
+        assert_eq!(resolved.preset, None);
+        scene.insert_component(owner, resolved).unwrap();
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+        assert_eq!(
+            snapshot.sources[0].filters.reverb_filter,
+            Some(hallway.settings())
+        );
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(
+            runtime.source_reverb_filter(owner),
+            Some(hallway.settings())
+        );
+
+        // Preset `default` is the legacy dry bypass: the applied reverb filter
+        // is removed without restarting the voice.
+        scene
+            .insert_component(
+                owner,
+                AudioReverbFilter::from_preset(AudioReverbPreset::Default),
+            )
+            .unwrap();
+        let snapshot = extract_scene_audio(&scene, 2).unwrap();
+        assert!(snapshot.sources[0].filters.reverb_filter.is_none());
+        runtime
+            .synchronize(&snapshot, |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(runtime.source_reverb_filter(owner), None);
+        assert!(runtime.source_filters(owner).unwrap().is_bypass());
+        let mut out = vec![[0.0; 2]; 120];
+        runtime.render(&mut out);
+        assert!(out.iter().flatten().all(|value| value.is_finite()));
     }
 
     #[test]

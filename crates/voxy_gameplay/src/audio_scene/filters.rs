@@ -9,7 +9,11 @@
 //! Extraction converts each descriptor to its bounded DSP settings and carries
 //! them in [`super::AudioSourceSnapshot::filters`]. Legacy scenes without
 //! these components extract the default bypass with no filter state allocated.
-use super::AudioSource;
+//! `AudioReverbFilter` additionally accepts the shared
+//! [`AudioReverbPreset`] through its optional `preset` field: when set, the
+//! documented preset row overrides every raw reverb-filter field before
+//! validation and extraction (see [`AudioReverbFilter::effective`]).
+use super::{AudioReverbPreset, AudioSource};
 use serde::{Deserialize, Serialize};
 pub use voxy_audio::AUDIO_LOWPASS_CUTOFF_CURVE_MAX_ANCHORS;
 use voxy_audio::{
@@ -321,9 +325,92 @@ impl AudioChorusFilter {
 /// descriptor is a dry bypass (`dry_level == 1`, both wet levels `0`); it
 /// extracts to `reverb_filter: None`, exactly like an absent component, and
 /// adds no drain tail. Processed after echo and before the spatial chain.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+///
+/// Optional `preset` selects a Unity `AudioReverbPreset` name (the same
+/// 24-entry enum used by [`super::AudioReverb`]). When it is `Some`, the
+/// preset row is the only source of truth: every raw field above (including
+/// its range validation) is ignored, so an invalid authored raw value cannot
+/// fail validation while a preset is active. [`Self::effective`] resolves that
+/// precedence deterministically and returns the resolved descriptor with
+/// `preset: None`; validation, extraction and [`Self::settings`] all use the
+/// effective descriptor. When `preset` is `None`, raw fields behave exactly as
+/// before. `preset` is omitted from JSON when `None`, so legacy serialization
+/// is unchanged; a preset-only document such as `{"preset":"cave"}` is valid
+/// (omitted raw fields are filled from the preset row on deserialization),
+/// while legacy documents missing a raw field still fail. Unknown fields and
+/// unknown preset names are rejected.
+///
+/// # Preset approximation
+///
+/// The preset rows are a documented Voxy approximation, not a Unity bit-exact
+/// port (Unity's reverb circuit is proprietary; the anchors are the same
+/// public I3DL2/EAX environment-preset rows, `dsound.h`
+/// `I3DL2_ENVIRONMENT_PRESET_*` with `lRoom`/`lRoomHF`/`flDecayTime`/.../
+/// `flHFReference` columns, used by [`AudioReverbPreset`]). Each row is scaled
+/// into this bounded filter model:
+///
+/// * `decay_time = flDecayTime` and `decay_hf_ratio = flDecayHFRatio` (direct
+///   anchors, already inside Voxy's ranges);
+/// * `room = clamp01(ln(flDecayTime / 0.1) / ln(200))` — a log-compressed
+///   room-size proxy (0.1 s → 0, 20 s → 1) scaling the fixed 0.5..=1.5× delay
+///   tunings (the I3DL2 `lRoom` anchor is a constant -1000 mB for all presets
+///   and Voxy's `room` is a size, so it is not mapped directly);
+/// * `room_hf = clamp01(-lRoomHF / 6000)` — the 0..=6000 mB HF absorption
+///   anchor;
+/// * `reflections_level = clamp01(10^(lReflections / 2000))` — mB to linear
+///   amplitude;
+/// * `reverb_level = clamp01(0.63 · 10^((lRoom + lReverb) / 2000))` — the same
+///   calibrated I3DL2 mB to linear conversion as the zone preset wet column
+///   (`generic` 0.251, `cave` 0.141, ..., `city` 0.016; `lRoom` is -1000 mB
+///   for every row, and only `underwater` +1700 mB saturates at 1.0);
+/// * `reflections_delay = flReflectionsDelay` and
+///   `reverb_delay = flReverbDelay` in seconds;
+/// * `diffusion = flDiffusion / 100` and `density = flDensity` (0..=100);
+/// * `hf_reference = flHFReference` (5000 Hz in every row) and
+///   `lf_reference = 250 Hz` (the I3DL2 preset rows carry no LF-reference
+///   anchor and Voxy's LF branch is neutral); `roomLF` and
+///   `roomRolloffFactor` are not modelled;
+/// * `dry_level = 1.0` (I3DL2 has no dry-gain anchor; Unity's `dryLevel`
+///   default is 0 mB = unity).
+///
+/// `dry_level = 1.0`, `hf_reference = 5000 Hz` and `lf_reference = 250 Hz`
+/// for every row. `default` is Voxy's legacy dry-bypass descriptor
+/// ([`AudioReverbFilter::default`]), not a Unity preset; every other row is
+/// non-bypass. Values are rounded to three decimals.
+///
+/// | preset | room | room_hf | decay_time | decay_hf_ratio | reflections_level | reflections_delay | reverb_level | reverb_delay | diffusion | density |
+/// |---|---|---|---|---|---|---|---|---|---|---|
+/// | `default` | 0.500 | 0.000 | 1.00 | 0.50 | 0.000 | 0.000 | 0.000 | 0.000 | 1.00 | 100 |
+/// | `generic` | 0.510 | 0.017 | 1.49 | 0.83 | 0.050 | 0.007 | 0.251 | 0.011 | 1.00 | 100 |
+/// | `padded_cell` | 0.100 | 1.000 | 0.17 | 0.10 | 0.250 | 0.001 | 0.253 | 0.002 | 1.00 | 100 |
+/// | `room` | 0.262 | 0.076 | 0.40 | 0.83 | 0.150 | 0.002 | 0.212 | 0.003 | 1.00 | 100 |
+/// | `bathroom` | 0.510 | 0.200 | 1.49 | 0.54 | 0.653 | 0.007 | 0.652 | 0.011 | 1.00 | 60 |
+/// | `livingroom` | 0.304 | 1.000 | 0.50 | 0.10 | 0.205 | 0.003 | 0.056 | 0.004 | 1.00 | 100 |
+/// | `stoneroom` | 0.593 | 0.050 | 2.31 | 0.64 | 0.441 | 0.012 | 0.219 | 0.017 | 1.00 | 100 |
+/// | `auditorium` | 0.711 | 0.079 | 4.32 | 0.59 | 0.403 | 0.020 | 0.143 | 0.030 | 1.00 | 100 |
+/// | `concerthall` | 0.692 | 0.083 | 3.92 | 0.70 | 0.243 | 0.020 | 0.199 | 0.029 | 1.00 | 100 |
+/// | `cave` | 0.636 | 0.000 | 2.91 | 1.30 | 0.500 | 0.015 | 0.141 | 0.022 | 1.00 | 100 |
+/// | `arena` | 0.808 | 0.116 | 7.24 | 0.33 | 0.261 | 0.020 | 0.203 | 0.030 | 1.00 | 100 |
+/// | `hangar` | 0.870 | 0.167 | 10.05 | 0.23 | 0.500 | 0.020 | 0.250 | 0.030 | 1.00 | 100 |
+/// | `carpeted_hallway` | 0.207 | 0.667 | 0.30 | 0.10 | 0.121 | 0.002 | 0.031 | 0.030 | 1.00 | 100 |
+/// | `hallway` | 0.510 | 0.050 | 1.49 | 0.59 | 0.246 | 0.007 | 0.331 | 0.011 | 1.00 | 100 |
+/// | `stone_corridor` | 0.622 | 0.040 | 2.70 | 0.79 | 0.247 | 0.013 | 0.314 | 0.020 | 1.00 | 100 |
+/// | `alley` | 0.510 | 0.045 | 1.49 | 0.86 | 0.250 | 0.007 | 0.198 | 0.011 | 1.00 | 100 |
+/// | `forest` | 0.510 | 0.550 | 1.49 | 0.54 | 0.052 | 0.162 | 0.098 | 0.088 | 0.79 | 100 |
+/// | `city` | 0.510 | 0.133 | 1.49 | 0.67 | 0.073 | 0.007 | 0.016 | 0.011 | 0.50 | 100 |
+/// | `mountains` | 0.510 | 0.417 | 1.49 | 0.21 | 0.041 | 0.300 | 0.020 | 0.100 | 0.27 | 100 |
+/// | `quarry` | 0.510 | 0.167 | 1.49 | 0.83 | 0.000 | 0.061 | 0.354 | 0.025 | 1.00 | 100 |
+/// | `plain` | 0.510 | 0.333 | 1.49 | 0.50 | 0.058 | 0.179 | 0.011 | 0.100 | 0.21 | 100 |
+/// | `parking_lot` | 0.529 | 0.000 | 1.65 | 1.50 | 0.208 | 0.008 | 0.053 | 0.012 | 1.00 | 100 |
+/// | `sewer_pipe` | 0.630 | 0.167 | 2.81 | 0.14 | 1.000 | 0.014 | 0.420 | 0.021 | 0.80 | 60 |
+/// | `underwater` | 0.510 | 0.667 | 1.49 | 0.10 | 0.596 | 0.007 | 1.000 | 0.011 | 1.00 | 100 |
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct AudioReverbFilter {
+    /// Optional Unity `AudioReverbPreset` name; when set, every raw field
+    /// below is ignored (including its validation) and the documented preset
+    /// row is the only source of truth. Omitted from JSON when `None`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preset: Option<AudioReverbPreset>,
     /// Linear dry gain in `0..=1` (default/unity `1.0`).
     pub dry_level: f32,
     /// Room size in `0..=1`; scales reflection/comb/all-pass delays by
@@ -358,6 +445,7 @@ impl Default for AudioReverbFilter {
     fn default() -> Self {
         let settings = AudioReverbFilterSettings::default();
         Self {
+            preset: None,
             dry_level: settings.dry_level,
             room: settings.room,
             room_hf: settings.room_hf,
@@ -375,9 +463,72 @@ impl Default for AudioReverbFilter {
     }
 }
 impl AudioReverbFilter {
-    /// Whether every field is finite and inside its authored range.
+    /// Builds a descriptor from a Unity `AudioReverbPreset`. Raw fields are
+    /// filled from the documented preset row and `preset` is set; see
+    /// [`Self::effective`] for the precedence rule.
     #[must_use]
-    pub fn valid(self) -> bool {
+    pub fn from_preset(preset: AudioReverbPreset) -> Self {
+        let settings = audio_reverb_filter_preset_fields(preset);
+        Self {
+            preset: Some(preset),
+            dry_level: settings.dry_level,
+            room: settings.room,
+            room_hf: settings.room_hf,
+            decay_time: settings.decay_time,
+            decay_hf_ratio: settings.decay_hf_ratio,
+            reflections_level: settings.reflections_level,
+            reflections_delay: settings.reflections_delay,
+            reverb_level: settings.reverb_level,
+            reverb_delay: settings.reverb_delay,
+            diffusion: settings.diffusion,
+            density: settings.density,
+            hf_reference: settings.hf_reference,
+            lf_reference: settings.lf_reference,
+        }
+    }
+    /// Effective descriptor: with `preset: Some(_)`, every raw field is
+    /// ignored and the documented preset row is returned with `preset: None`;
+    /// without a preset the raw fields are returned unchanged (`preset: None`).
+    #[must_use]
+    pub fn effective(&self) -> Self {
+        match self.preset {
+            Some(preset) => {
+                let settings = audio_reverb_filter_preset_fields(preset);
+                Self {
+                    preset: None,
+                    dry_level: settings.dry_level,
+                    room: settings.room,
+                    room_hf: settings.room_hf,
+                    decay_time: settings.decay_time,
+                    decay_hf_ratio: settings.decay_hf_ratio,
+                    reflections_level: settings.reflections_level,
+                    reflections_delay: settings.reflections_delay,
+                    reverb_level: settings.reverb_level,
+                    reverb_delay: settings.reverb_delay,
+                    diffusion: settings.diffusion,
+                    density: settings.density,
+                    hf_reference: settings.hf_reference,
+                    lf_reference: settings.lf_reference,
+                }
+            }
+            None => Self {
+                preset: None,
+                ..*self
+            },
+        }
+    }
+    /// Alias for [`Self::effective`].
+    #[must_use]
+    pub fn resolved(&self) -> Self {
+        self.effective()
+    }
+    /// Whether the effective fields are finite and inside their authored
+    /// ranges. A set `preset` ignores the raw fields and uses the preset row.
+    #[must_use]
+    pub fn valid(&self) -> bool {
+        self.effective().valid_raw()
+    }
+    fn valid_raw(&self) -> bool {
         let in_unit = |value: f32| value.is_finite() && (0.0..=1.0).contains(&value);
         in_unit(self.dry_level)
             && in_unit(self.room)
@@ -404,24 +555,513 @@ impl AudioReverbFilter {
             && (AUDIO_REVERB_FILTER_MIN_LF_REFERENCE_HZ..=AUDIO_REVERB_FILTER_MAX_LF_REFERENCE_HZ)
                 .contains(&self.lf_reference)
     }
-    /// DSP settings derived from this descriptor.
+    /// DSP settings derived from this descriptor; a set `preset` overrides
+    /// the raw fields.
     #[must_use]
     pub fn settings(self) -> AudioReverbFilterSettings {
+        let effective = self.effective();
         AudioReverbFilterSettings {
-            dry_level: self.dry_level,
-            room: self.room,
-            room_hf: self.room_hf,
-            decay_time: self.decay_time,
-            decay_hf_ratio: self.decay_hf_ratio,
-            reflections_level: self.reflections_level,
-            reflections_delay: self.reflections_delay,
-            reverb_level: self.reverb_level,
-            reverb_delay: self.reverb_delay,
-            diffusion: self.diffusion,
-            density: self.density,
-            hf_reference: self.hf_reference,
-            lf_reference: self.lf_reference,
+            dry_level: effective.dry_level,
+            room: effective.room,
+            room_hf: effective.room_hf,
+            decay_time: effective.decay_time,
+            decay_hf_ratio: effective.decay_hf_ratio,
+            reflections_level: effective.reflections_level,
+            reflections_delay: effective.reflections_delay,
+            reverb_level: effective.reverb_level,
+            reverb_delay: effective.reverb_delay,
+            diffusion: effective.diffusion,
+            density: effective.density,
+            hf_reference: effective.hf_reference,
+            lf_reference: effective.lf_reference,
         }
+    }
+}
+
+/// Effective Voxy filter settings for a preset; matches the table on
+/// [`AudioReverbFilter`].
+#[expect(
+    clippy::too_many_lines,
+    reason = "documents the 24 I3DL2-derived preset rows as one auditable table"
+)]
+const fn audio_reverb_filter_preset_fields(preset: AudioReverbPreset) -> AudioReverbFilterSettings {
+    match preset {
+        AudioReverbPreset::Default => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.5,
+            room_hf: 0.0,
+            decay_time: 1.0,
+            decay_hf_ratio: 0.5,
+            reflections_level: 0.0,
+            reflections_delay: 0.0,
+            reverb_level: 0.0,
+            reverb_delay: 0.0,
+            diffusion: 1.0,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Generic => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.510,
+            room_hf: 0.017,
+            decay_time: 1.49,
+            decay_hf_ratio: 0.83,
+            reflections_level: 0.050,
+            reflections_delay: 0.007,
+            reverb_level: 0.251,
+            reverb_delay: 0.011,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::PaddedCell => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.100,
+            room_hf: 1.000,
+            decay_time: 0.17,
+            decay_hf_ratio: 0.10,
+            reflections_level: 0.250,
+            reflections_delay: 0.001,
+            reverb_level: 0.253,
+            reverb_delay: 0.002,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Room => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.262,
+            room_hf: 0.076,
+            decay_time: 0.40,
+            decay_hf_ratio: 0.83,
+            reflections_level: 0.150,
+            reflections_delay: 0.002,
+            reverb_level: 0.212,
+            reverb_delay: 0.003,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Bathroom => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.510,
+            room_hf: 0.200,
+            decay_time: 1.49,
+            decay_hf_ratio: 0.54,
+            reflections_level: 0.653,
+            reflections_delay: 0.007,
+            reverb_level: 0.652,
+            reverb_delay: 0.011,
+            diffusion: 1.00,
+            density: 60.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Livingroom => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.304,
+            room_hf: 1.000,
+            decay_time: 0.50,
+            decay_hf_ratio: 0.10,
+            reflections_level: 0.205,
+            reflections_delay: 0.003,
+            reverb_level: 0.056,
+            reverb_delay: 0.004,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Stoneroom => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.593,
+            room_hf: 0.050,
+            decay_time: 2.31,
+            decay_hf_ratio: 0.64,
+            reflections_level: 0.441,
+            reflections_delay: 0.012,
+            reverb_level: 0.219,
+            reverb_delay: 0.017,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Auditorium => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.711,
+            room_hf: 0.079,
+            decay_time: 4.32,
+            decay_hf_ratio: 0.59,
+            reflections_level: 0.403,
+            reflections_delay: 0.020,
+            reverb_level: 0.143,
+            reverb_delay: 0.030,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Concerthall => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.692,
+            room_hf: 0.083,
+            decay_time: 3.92,
+            decay_hf_ratio: 0.70,
+            reflections_level: 0.243,
+            reflections_delay: 0.020,
+            reverb_level: 0.199,
+            reverb_delay: 0.029,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Cave => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.636,
+            room_hf: 0.000,
+            decay_time: 2.91,
+            decay_hf_ratio: 1.30,
+            reflections_level: 0.500,
+            reflections_delay: 0.015,
+            reverb_level: 0.141,
+            reverb_delay: 0.022,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Arena => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.808,
+            room_hf: 0.116,
+            decay_time: 7.24,
+            decay_hf_ratio: 0.33,
+            reflections_level: 0.261,
+            reflections_delay: 0.020,
+            reverb_level: 0.203,
+            reverb_delay: 0.030,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Hangar => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.870,
+            room_hf: 0.167,
+            decay_time: 10.05,
+            decay_hf_ratio: 0.23,
+            reflections_level: 0.500,
+            reflections_delay: 0.020,
+            reverb_level: 0.250,
+            reverb_delay: 0.030,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::CarpetedHallway => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.207,
+            room_hf: 0.667,
+            decay_time: 0.30,
+            decay_hf_ratio: 0.10,
+            reflections_level: 0.121,
+            reflections_delay: 0.002,
+            reverb_level: 0.031,
+            reverb_delay: 0.030,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Hallway => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.510,
+            room_hf: 0.050,
+            decay_time: 1.49,
+            decay_hf_ratio: 0.59,
+            reflections_level: 0.246,
+            reflections_delay: 0.007,
+            reverb_level: 0.331,
+            reverb_delay: 0.011,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::StoneCorridor => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.622,
+            room_hf: 0.040,
+            decay_time: 2.70,
+            decay_hf_ratio: 0.79,
+            reflections_level: 0.247,
+            reflections_delay: 0.013,
+            reverb_level: 0.314,
+            reverb_delay: 0.020,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Alley => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.510,
+            room_hf: 0.045,
+            decay_time: 1.49,
+            decay_hf_ratio: 0.86,
+            reflections_level: 0.250,
+            reflections_delay: 0.007,
+            reverb_level: 0.198,
+            reverb_delay: 0.011,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Forest => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.510,
+            room_hf: 0.550,
+            decay_time: 1.49,
+            decay_hf_ratio: 0.54,
+            reflections_level: 0.052,
+            reflections_delay: 0.162,
+            reverb_level: 0.098,
+            reverb_delay: 0.088,
+            diffusion: 0.79,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::City => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.510,
+            room_hf: 0.133,
+            decay_time: 1.49,
+            decay_hf_ratio: 0.67,
+            reflections_level: 0.073,
+            reflections_delay: 0.007,
+            reverb_level: 0.016,
+            reverb_delay: 0.011,
+            diffusion: 0.50,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Mountains => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.510,
+            room_hf: 0.417,
+            decay_time: 1.49,
+            decay_hf_ratio: 0.21,
+            reflections_level: 0.041,
+            reflections_delay: 0.300,
+            reverb_level: 0.020,
+            reverb_delay: 0.100,
+            diffusion: 0.27,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Quarry => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.510,
+            room_hf: 0.167,
+            decay_time: 1.49,
+            decay_hf_ratio: 0.83,
+            reflections_level: 0.000,
+            reflections_delay: 0.061,
+            reverb_level: 0.354,
+            reverb_delay: 0.025,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Plain => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.510,
+            room_hf: 0.333,
+            decay_time: 1.49,
+            decay_hf_ratio: 0.50,
+            reflections_level: 0.058,
+            reflections_delay: 0.179,
+            reverb_level: 0.011,
+            reverb_delay: 0.100,
+            diffusion: 0.21,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::ParkingLot => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.529,
+            room_hf: 0.000,
+            decay_time: 1.65,
+            decay_hf_ratio: 1.50,
+            reflections_level: 0.208,
+            reflections_delay: 0.008,
+            reverb_level: 0.053,
+            reverb_delay: 0.012,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::SewerPipe => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.630,
+            room_hf: 0.167,
+            decay_time: 2.81,
+            decay_hf_ratio: 0.14,
+            reflections_level: 1.000,
+            reflections_delay: 0.014,
+            reverb_level: 0.420,
+            reverb_delay: 0.021,
+            diffusion: 0.80,
+            density: 60.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+        AudioReverbPreset::Underwater => AudioReverbFilterSettings {
+            dry_level: 1.0,
+            room: 0.510,
+            room_hf: 0.667,
+            decay_time: 1.49,
+            decay_hf_ratio: 0.10,
+            reflections_level: 0.596,
+            reflections_delay: 0.007,
+            reverb_level: 1.000,
+            reverb_delay: 0.011,
+            diffusion: 1.00,
+            density: 100.0,
+            hf_reference: 5_000.0,
+            lf_reference: 250.0,
+        },
+    }
+}
+
+/// Deserialization view that keeps omitted raw fields distinct from authored
+/// values: preset-only documents fill omitted raw fields from the preset row,
+/// while preset-less legacy documents still require all 13 raw fields.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AudioReverbFilterWire {
+    #[serde(default)]
+    preset: Option<AudioReverbPreset>,
+    #[serde(default)]
+    dry_level: Option<f32>,
+    #[serde(default)]
+    room: Option<f32>,
+    #[serde(default)]
+    room_hf: Option<f32>,
+    #[serde(default)]
+    decay_time: Option<f32>,
+    #[serde(default)]
+    decay_hf_ratio: Option<f32>,
+    #[serde(default)]
+    reflections_level: Option<f32>,
+    #[serde(default)]
+    reflections_delay: Option<f32>,
+    #[serde(default)]
+    reverb_level: Option<f32>,
+    #[serde(default)]
+    reverb_delay: Option<f32>,
+    #[serde(default)]
+    diffusion: Option<f32>,
+    #[serde(default)]
+    density: Option<f32>,
+    #[serde(default)]
+    hf_reference: Option<f32>,
+    #[serde(default)]
+    lf_reference: Option<f32>,
+}
+
+impl AudioReverbFilterWire {
+    fn into_filter(self) -> Result<AudioReverbFilter, String> {
+        if let Some(preset) = self.preset {
+            let mut filter = AudioReverbFilter::from_preset(preset);
+            if let Some(dry_level) = self.dry_level {
+                filter.dry_level = dry_level;
+            }
+            if let Some(room) = self.room {
+                filter.room = room;
+            }
+            if let Some(room_hf) = self.room_hf {
+                filter.room_hf = room_hf;
+            }
+            if let Some(decay_time) = self.decay_time {
+                filter.decay_time = decay_time;
+            }
+            if let Some(decay_hf_ratio) = self.decay_hf_ratio {
+                filter.decay_hf_ratio = decay_hf_ratio;
+            }
+            if let Some(reflections_level) = self.reflections_level {
+                filter.reflections_level = reflections_level;
+            }
+            if let Some(reflections_delay) = self.reflections_delay {
+                filter.reflections_delay = reflections_delay;
+            }
+            if let Some(reverb_level) = self.reverb_level {
+                filter.reverb_level = reverb_level;
+            }
+            if let Some(reverb_delay) = self.reverb_delay {
+                filter.reverb_delay = reverb_delay;
+            }
+            if let Some(diffusion) = self.diffusion {
+                filter.diffusion = diffusion;
+            }
+            if let Some(density) = self.density {
+                filter.density = density;
+            }
+            if let Some(hf_reference) = self.hf_reference {
+                filter.hf_reference = hf_reference;
+            }
+            if let Some(lf_reference) = self.lf_reference {
+                filter.lf_reference = lf_reference;
+            }
+            return Ok(filter);
+        }
+        Ok(AudioReverbFilter {
+            preset: None,
+            dry_level: self.dry_level.ok_or("missing field `dry_level`")?,
+            room: self.room.ok_or("missing field `room`")?,
+            room_hf: self.room_hf.ok_or("missing field `room_hf`")?,
+            decay_time: self.decay_time.ok_or("missing field `decay_time`")?,
+            decay_hf_ratio: self
+                .decay_hf_ratio
+                .ok_or("missing field `decay_hf_ratio`")?,
+            reflections_level: self
+                .reflections_level
+                .ok_or("missing field `reflections_level`")?,
+            reflections_delay: self
+                .reflections_delay
+                .ok_or("missing field `reflections_delay`")?,
+            reverb_level: self.reverb_level.ok_or("missing field `reverb_level`")?,
+            reverb_delay: self.reverb_delay.ok_or("missing field `reverb_delay`")?,
+            diffusion: self.diffusion.ok_or("missing field `diffusion`")?,
+            density: self.density.ok_or("missing field `density`")?,
+            hf_reference: self.hf_reference.ok_or("missing field `hf_reference`")?,
+            lf_reference: self.lf_reference.ok_or("missing field `lf_reference`")?,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for AudioReverbFilter {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let wire = AudioReverbFilterWire::deserialize(deserializer)?;
+        wire.into_filter().map_err(serde::de::Error::custom)
     }
 }
 
@@ -648,6 +1288,7 @@ mod tests {
         assert!(default.settings().is_bypass());
         assert_eq!(AudioReverbFilterSettings::default(), default.settings());
         let reverb = AudioReverbFilter {
+            preset: None,
             dry_level: 0.9,
             room: 0.6,
             room_hf: 0.2,
@@ -683,6 +1324,7 @@ mod tests {
         unknown["room_lf"] = serde_json::json!(0.0);
         assert!(serde_json::from_value::<AudioReverbFilter>(unknown).is_err());
         let edges = AudioReverbFilter {
+            preset: None,
             dry_level: 0.0,
             room: 1.0,
             room_hf: 1.0,
@@ -835,5 +1477,285 @@ mod tests {
         edge.custom_cutoff_curve = vec![0.25];
         assert!(edge.valid());
         assert!((edge.settings().custom_cutoff_curve[0] - 0.25).abs() < 1e-6);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks all 24 preset rows, their effective/settings agreement and wire shape"
+    )]
+    fn reverb_filter_presets_map_deterministically_finite_and_in_range() {
+        let mut rows = Vec::new();
+        for preset in AudioReverbPreset::ALL {
+            let descriptor = AudioReverbFilter::from_preset(preset);
+            assert_eq!(descriptor, AudioReverbFilter::from_preset(preset));
+            assert_eq!(descriptor.preset, Some(preset));
+            assert!(descriptor.valid(), "{preset:?}");
+            let effective = descriptor.effective();
+            assert_eq!(effective.preset, None);
+            assert_eq!(descriptor.resolved(), effective);
+            let settings = descriptor.settings();
+            assert_eq!(settings, effective.settings(), "{preset:?}");
+            for value in [
+                settings.dry_level,
+                settings.room,
+                settings.room_hf,
+                settings.decay_time,
+                settings.decay_hf_ratio,
+                settings.reflections_level,
+                settings.reflections_delay,
+                settings.reverb_level,
+                settings.reverb_delay,
+                settings.diffusion,
+                settings.density,
+                settings.hf_reference,
+                settings.lf_reference,
+            ] {
+                assert!(value.is_finite(), "{preset:?}: {value}");
+            }
+            assert!(settings.valid(), "{preset:?}");
+            for rate in [44_100, 48_000, 96_000, 192_000] {
+                assert!(settings.valid_for_rate(rate), "{preset:?} @ {rate}");
+            }
+            // A preset-only wire resolves to the same full descriptor.
+            let preset_json = serde_json::to_value(preset).unwrap();
+            let preset_only: AudioReverbFilter =
+                serde_json::from_value(serde_json::json!({ "preset": preset_json })).unwrap();
+            assert_eq!(preset_only, descriptor);
+            assert_eq!(preset_only.settings(), settings);
+            let roundtrip: AudioReverbFilter =
+                serde_json::from_value(serde_json::to_value(descriptor).unwrap()).unwrap();
+            assert_eq!(roundtrip, descriptor);
+            rows.push(settings);
+        }
+        for (index, row) in rows.iter().enumerate() {
+            for (other_index, other) in rows.iter().enumerate().skip(index + 1) {
+                assert_ne!(row, other, "{index} and {other_index} collide");
+            }
+        }
+        // `default` is the legacy dry bypass; every other preset is active.
+        let default = AudioReverbFilter::from_preset(AudioReverbPreset::Default);
+        assert_eq!(default.effective(), AudioReverbFilter::default());
+        assert_eq!(default.settings(), AudioReverbFilterSettings::default());
+        assert!(default.settings().is_bypass());
+        assert!(rows[1..].iter().all(|row| !row.is_bypass()));
+
+        // Anchor spot checks against the documented I3DL2-derived table.
+        let generic = AudioReverbFilter::from_preset(AudioReverbPreset::Generic).settings();
+        assert_eq!(generic.dry_level, 1.0);
+        assert_eq!(generic.room, 0.510);
+        assert_eq!(generic.room_hf, 0.017);
+        assert_eq!(generic.decay_time, 1.49);
+        assert_eq!(generic.decay_hf_ratio, 0.83);
+        assert_eq!(generic.reflections_level, 0.050);
+        assert_eq!(generic.reflections_delay, 0.007);
+        assert_eq!(generic.reverb_level, 0.251);
+        assert_eq!(generic.reverb_delay, 0.011);
+        assert_eq!(generic.diffusion, 1.0);
+        assert_eq!(generic.density, 100.0);
+        assert_eq!(generic.hf_reference, 5_000.0);
+        assert_eq!(generic.lf_reference, 250.0);
+        let cave = AudioReverbFilter::from_preset(AudioReverbPreset::Cave).settings();
+        assert_eq!(cave.room, 0.636);
+        assert_eq!(cave.decay_time, 2.91);
+        assert_eq!(cave.decay_hf_ratio, 1.30);
+        assert_eq!(cave.reflections_level, 0.500);
+        assert_eq!(cave.reverb_level, 0.141);
+        assert_eq!(cave.reverb_delay, 0.022);
+        let forest = AudioReverbFilter::from_preset(AudioReverbPreset::Forest).settings();
+        assert_eq!(forest.diffusion, 0.79);
+        assert_eq!(forest.reflections_delay, 0.162);
+        assert_eq!(forest.reverb_delay, 0.088);
+        let bathroom = AudioReverbFilter::from_preset(AudioReverbPreset::Bathroom).settings();
+        assert_eq!(bathroom.density, 60.0);
+        assert_eq!(bathroom.reflections_level, 0.653);
+        assert_eq!(bathroom.reverb_level, 0.652);
+        let city = AudioReverbFilter::from_preset(AudioReverbPreset::City).settings();
+        assert_eq!(city.diffusion, 0.50);
+        assert_eq!(city.reverb_level, 0.016);
+        assert_eq!(city.reflections_level, 0.073);
+        let underwater = AudioReverbFilter::from_preset(AudioReverbPreset::Underwater).settings();
+        assert_eq!(underwater.reverb_level, 1.0);
+        assert_eq!(underwater.decay_hf_ratio, 0.10);
+        assert_eq!(underwater.room_hf, 0.667);
+        let mountains = AudioReverbFilter::from_preset(AudioReverbPreset::Mountains).settings();
+        assert_eq!(mountains.diffusion, 0.27);
+        assert_eq!(mountains.reflections_delay, 0.300);
+        assert_eq!(mountains.reverb_delay, 0.100);
+        let sewer = AudioReverbFilter::from_preset(AudioReverbPreset::SewerPipe).settings();
+        assert_eq!(sewer.reflections_level, 1.0);
+        assert_eq!(sewer.diffusion, 0.80);
+        assert_eq!(sewer.density, 60.0);
+        assert_eq!(sewer.decay_time, 2.81);
+        assert_eq!(sewer.decay_hf_ratio, 0.14);
+        assert_eq!(sewer.reverb_delay, 0.021);
+        let padded = AudioReverbFilter::from_preset(AudioReverbPreset::PaddedCell).settings();
+        assert_eq!(padded.room, 0.100);
+        assert_eq!(padded.room_hf, 1.0);
+        assert_eq!(padded.decay_time, 0.17);
+        let arena = AudioReverbFilter::from_preset(AudioReverbPreset::Arena).settings();
+        assert_eq!(arena.decay_time, 7.24);
+        assert_eq!(arena.room, 0.808);
+        let hangar = AudioReverbFilter::from_preset(AudioReverbPreset::Hangar).settings();
+        assert_eq!(hangar.decay_time, 10.05);
+        assert_eq!(hangar.room, 0.870);
+        let quarry = AudioReverbFilter::from_preset(AudioReverbPreset::Quarry).settings();
+        assert_eq!(quarry.reflections_level, 0.0);
+        assert_eq!(quarry.reverb_level, 0.354);
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers preset precedence, preset-only/legacy serde and invalid wire rejection"
+    )]
+    fn reverb_filter_preset_precedence_and_serde_legacy_roundtrip() {
+        let cave = AudioReverbFilter::from_preset(AudioReverbPreset::Cave);
+        let expected = cave.effective();
+        let expected_settings = cave.settings();
+        let overridden = AudioReverbFilter {
+            preset: Some(AudioReverbPreset::Cave),
+            dry_level: 0.05,
+            room: 0.1,
+            room_hf: 0.1,
+            decay_time: 0.2,
+            decay_hf_ratio: 0.2,
+            reflections_level: 0.0,
+            reflections_delay: 0.0,
+            reverb_level: 0.0,
+            reverb_delay: 0.0,
+            diffusion: 0.0,
+            density: 0.0,
+            hf_reference: 1_000.0,
+            lf_reference: 20.0,
+        };
+        assert!(overridden.valid());
+        assert_eq!(overridden.effective(), expected);
+        assert_eq!(overridden.resolved(), expected);
+        assert_eq!(overridden.settings(), expected_settings);
+        let overridden_json = serde_json::to_value(overridden).unwrap();
+        assert_eq!(overridden_json["preset"], "cave");
+        assert_eq!(
+            overridden_json["dry_level"],
+            serde_json::to_value(0.05_f32).unwrap()
+        );
+        let parsed: AudioReverbFilter = serde_json::from_value(overridden_json).unwrap();
+        assert_eq!(parsed, overridden);
+        assert_eq!(parsed.settings(), expected_settings);
+
+        // Out-of-range raw fields are ignored while a preset is active, both
+        // for validation and for the effective settings.
+        let ignored: AudioReverbFilter = serde_json::from_str(
+            r#"{"preset":"cave","dry_level":9.0,"room":-4.0,"room_hf":9.0,"decay_time":0.0,"decay_hf_ratio":9.0,"reflections_level":9.0,"reflections_delay":9.0,"reverb_level":9.0,"reverb_delay":9.0,"diffusion":9.0,"density":999.0,"hf_reference":1.0,"lf_reference":9999.0}"#,
+        )
+        .unwrap();
+        assert!(ignored.valid());
+        assert_eq!(ignored.effective(), expected);
+        assert_eq!(ignored.settings(), expected_settings);
+
+        // Explicit raw fields beside a preset are stored but ignored: the
+        // preset row still wins for settings.
+        let mixed: AudioReverbFilter =
+            serde_json::from_str(r#"{"preset":"cave","dry_level":0.5}"#).unwrap();
+        assert_eq!(mixed.dry_level, 0.5);
+        assert_eq!(mixed.effective().dry_level, 1.0);
+        assert_eq!(mixed.settings(), expected_settings);
+
+        // Preset-only documents are exactly `from_preset`.
+        let preset_only: AudioReverbFilter = serde_json::from_str(r#"{"preset":"cave"}"#).unwrap();
+        assert_eq!(preset_only, cave);
+        assert_eq!(preset_only.settings(), expected_settings);
+        assert!(
+            serde_json::from_str::<AudioReverbFilter>(r#"{"preset":null,"room":0.5}"#).is_err()
+        );
+
+        // Legacy raw-field authoring is unchanged: all 13 fields are required,
+        // `preset` is absent from serialization and raw validation still runs.
+        let legacy = AudioReverbFilter {
+            preset: None,
+            dry_level: 0.9,
+            ..AudioReverbFilter::default()
+        };
+        assert!(legacy.valid());
+        let legacy_json = serde_json::to_value(legacy).unwrap();
+        assert!(legacy_json.get("preset").is_none());
+        assert_eq!(legacy_json.as_object().unwrap().len(), 13);
+        assert_eq!(
+            serde_json::from_value::<AudioReverbFilter>(legacy_json.clone()).unwrap(),
+            legacy
+        );
+        assert_eq!(legacy.effective(), legacy);
+        assert_eq!(legacy.resolved(), legacy);
+        assert_eq!(
+            serde_json::from_value::<AudioReverbFilter>(serde_json::json!({
+                "preset": null,
+                "dry_level": 0.9,
+                "room": 0.5,
+                "room_hf": 0.0,
+                "decay_time": 1.0,
+                "decay_hf_ratio": 0.5,
+                "reflections_level": 0.0,
+                "reflections_delay": 0.0,
+                "reverb_level": 0.0,
+                "reverb_delay": 0.0,
+                "diffusion": 1.0,
+                "density": 100.0,
+                "hf_reference": 5000.0,
+                "lf_reference": 250.0
+            }))
+            .unwrap(),
+            legacy
+        );
+        for field in [
+            "dry_level",
+            "room",
+            "room_hf",
+            "decay_time",
+            "decay_hf_ratio",
+            "reflections_level",
+            "reflections_delay",
+            "reverb_level",
+            "reverb_delay",
+            "diffusion",
+            "density",
+            "hf_reference",
+            "lf_reference",
+        ] {
+            let mut missing = legacy_json.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            let error = serde_json::from_value::<AudioReverbFilter>(missing).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains(&format!("missing field `{field}`")),
+                "{field}: {error}"
+            );
+        }
+        let mut unknown = legacy_json.clone();
+        unknown["room_lf"] = serde_json::json!(0.0);
+        assert!(serde_json::from_value::<AudioReverbFilter>(unknown).is_err());
+        let mut unknown = serde_json::from_value::<serde_json::Value>(legacy_json).unwrap();
+        unknown["unexpected"] = serde_json::json!(1);
+        assert!(serde_json::from_value::<AudioReverbFilter>(unknown).is_err());
+        for bad in [
+            r#"{"preset":"cathedral"}"#,
+            r#"{"preset":"Cave"}"#,
+            r#"{"preset":7}"#,
+            r#"{"preset":"cave","unexpected":1}"#,
+            r#"{"preset":"cave","room_lf":0.0}"#,
+            r"{}",
+        ] {
+            assert!(
+                serde_json::from_str::<AudioReverbFilter>(bad).is_err(),
+                "{bad}"
+            );
+        }
+        let invalid_raw = AudioReverbFilter {
+            preset: None,
+            room: 1.5,
+            ..AudioReverbFilter::default()
+        };
+        assert!(!invalid_raw.valid());
+        assert_eq!(invalid_raw.settings().room, 1.5);
     }
 }

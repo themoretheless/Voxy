@@ -10,7 +10,9 @@
 //! contain the active listener; when none contains it, zones with `falloff > 0`
 //! contribute an outside-distance smoothstep wet blend. An optional Unity
 //! `AudioReverbPreset` overrides every raw zone field (validation, bounds,
-//! volume, falloff and settings) through [`AudioReverb::effective`].
+//! volume, falloff and settings) through [`AudioReverb::effective`]; the
+//! per-voice [`AudioReverbFilter`] accepts the same enum through its
+//! [`AudioReverbFilter::effective`] resolution.
 //! Listener atmosphere (temperature/humidity/pressure) travels in the snapshot
 //! and parameterizes ISO 9613 air absorption and the Doppler speed of sound.
 //! Spatial sources with an active listener also derive a signed Woodworth
@@ -33,6 +35,8 @@
 //! bypass; the fixed processing order is distortion → low-pass → high-pass →
 //! chorus → echo → per-voice reverb filter, before the spatial propagation
 //! chain. The reverb filter descriptor defaults to a dry bypass.
+//! Its optional `preset` resolves the documented I3DL2-derived filter row
+//! before validation and extraction.
 //! Unity-style mixer routing is authored with `game.audio-mixer-group.v1`
 //! descriptors: a bounded, acyclic group hierarchy (unique names, roots own an
 //! output `bus` in `0..16`, children inherit it) whose gains multiply down the
@@ -4864,6 +4868,7 @@ mod tests {
         let source = scene.spawn(None, Transform::default()).unwrap();
         scene.insert_component(source, audio_source(false)).unwrap();
         let reverb = AudioReverbFilter {
+            preset: None,
             dry_level: 0.9,
             room: 0.6,
             room_hf: 0.2,
@@ -4947,6 +4952,87 @@ mod tests {
                 .filters
                 .is_bypass()
         );
+    }
+
+    #[test]
+    fn reverb_filter_preset_extracts_effective_settings_and_ignores_invalid_raw() {
+        let mut scene = SceneGraph::new(3);
+        let listener = scene.spawn(None, Transform::default()).unwrap();
+        scene
+            .insert_component(listener, AudioListener::default())
+            .unwrap();
+        let source = scene.spawn(None, Transform::default()).unwrap();
+        scene.insert_component(source, audio_source(false)).unwrap();
+
+        let cave = AudioReverbFilter::from_preset(AudioReverbPreset::Cave);
+        let cave_settings = cave.settings();
+        // Deliberately misleading/out-of-range raw fields: the preset row is
+        // the only source of truth for validation and extraction.
+        let misleading = AudioReverbFilter {
+            dry_level: 5.0,
+            room: -2.0,
+            decay_time: 0.0,
+            reflections_level: 9.0,
+            reverb_level: 0.0,
+            ..cave
+        };
+        assert_eq!(misleading.preset, Some(AudioReverbPreset::Cave));
+        assert!(misleading.valid());
+        scene.insert_component(source, misleading).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(
+            snapshot.sources[0].filters.reverb_filter,
+            Some(cave_settings)
+        );
+        assert!(!snapshot.sources[0].filters.is_bypass());
+        crate::validate_game_descriptors(&scene, 4).unwrap();
+
+        // Switching the preset changes the extracted effective settings.
+        let padded = AudioReverbFilter::from_preset(AudioReverbPreset::PaddedCell);
+        scene.insert_component(source, padded).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(
+            snapshot.sources[0].filters.reverb_filter,
+            Some(padded.settings())
+        );
+        assert!(!snapshot.sources[0].filters.is_bypass());
+
+        // Preset `default` is the legacy dry bypass and extracts as absent.
+        scene
+            .insert_component(
+                source,
+                AudioReverbFilter::from_preset(AudioReverbPreset::Default),
+            )
+            .unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert!(snapshot.sources[0].filters.is_bypass());
+        assert!(snapshot.sources[0].filters.reverb_filter.is_none());
+
+        // The resolved raw descriptor (preset cleared) extracts identically.
+        let resolved_raw = AudioReverbFilter::from_preset(AudioReverbPreset::Cave).effective();
+        assert_eq!(resolved_raw.preset, None);
+        assert_eq!(resolved_raw.settings(), cave_settings);
+        scene.insert_component(source, resolved_raw).unwrap();
+        let snapshot = extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(
+            snapshot.sources[0].filters.reverb_filter,
+            Some(cave_settings)
+        );
+
+        // Without a preset, an invalid raw field is still rejected.
+        let invalid_raw = AudioReverbFilter {
+            preset: None,
+            decay_time: 0.0,
+            ..resolved_raw
+        };
+        assert!(!invalid_raw.valid());
+        scene.insert_component(source, invalid_raw).unwrap();
+        let error = extract_scene_audio(&scene, 1).unwrap_err();
+        assert!(
+            error.to_string().contains("game.audio-reverb-filter.v1"),
+            "{error}"
+        );
+        assert!(crate::validate_game_descriptors(&scene, 4).is_err());
     }
 
     #[test]

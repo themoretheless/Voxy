@@ -7458,6 +7458,7 @@ mod archive_integration_tests {
         };
         scene.insert_component(source, descriptor.clone()).unwrap();
         let reverb = AudioReverbFilter {
+            preset: None,
             dry_level: 0.85,
             room: 0.6,
             room_hf: 0.2,
@@ -7608,6 +7609,197 @@ mod archive_integration_tests {
         });
         tamper(&|voice| voice["filters"]["reverb_filter"]["state"] = serde_json::json!("AAAA"));
         tamper(&|voice| voice["filters"]["reverb_filter"]["state"] = serde_json::json!(""));
+        tamper(&|voice| {
+            voice["filters"]["reverb_filter"]["room"] = serde_json::json!(0.9_f32.to_bits());
+        });
+        let mut unknown: serde_json::Value = serde_json::from_str(&json).unwrap();
+        unknown["mixer"]["voices"][0]["filters"]["reverb_filter"]["bogus"] =
+            serde_json::json!(true);
+        assert!(SceneAudioCheckpoint::from_json(&unknown.to_string(), 131_072).is_err());
+    }
+
+    #[test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "covers preset-effective reverb filter checkpoint wire, continuation and tamper rejection"
+    )]
+    fn reverb_filter_preset_checkpoint_roundtrips_effective_settings_and_rejects_tamper() {
+        use crate::audio_scene::{AudioReverbFilter, AudioReverbPreset};
+        let mut scene = SceneGraph::new(1);
+        let source = scene.spawn(None, Transform::default()).unwrap();
+        let descriptor = AudioSource {
+            asset: "tone".into(),
+            import_settings: None,
+            bus: 0,
+            gain: 0.8,
+            looping: true,
+            spatial: false,
+            near: 1.0,
+            far: 5.0,
+            reverb_send: 1.0,
+            ..Default::default()
+        };
+        scene.insert_component(source, descriptor.clone()).unwrap();
+        let cave = AudioReverbFilter::from_preset(AudioReverbPreset::Cave);
+        let expected = cave.settings();
+        // Misleading raw fields: the preset row wins in snapshot, runtime and
+        // the checkpoint wire.
+        let authored = AudioReverbFilter {
+            dry_level: 0.01,
+            decay_time: 0.2,
+            reflections_level: 0.0,
+            reverb_level: 0.0,
+            ..cave
+        };
+        scene.insert_component(source, authored).unwrap();
+        let clip = Clip::new(
+            48_000,
+            (0..4_800)
+                .map(|i| {
+                    let x = (i as f32 * std::f32::consts::TAU * 440.0 / 48_000.0).sin() * 0.4;
+                    [x, -x * 0.5]
+                })
+                .collect(),
+        )
+        .unwrap();
+        let mut original = SceneAudioRuntime::new(48_000, 1, 1).unwrap();
+        let snapshot = crate::extract_scene_audio(&scene, 1).unwrap();
+        assert_eq!(snapshot.sources[0].filters.reverb_filter, Some(expected));
+        original
+            .synchronize_published(&snapshot, |_| Ok(7), |_| Ok(clip.clone()))
+            .unwrap();
+        assert_eq!(original.source_reverb_filter(source), Some(expected));
+        original.render(&mut [[0.0; 2]; 777]);
+        let identify = |_| Some(ObjectId("src".into()));
+        let saved = original
+            .checkpoint(identify, |_| Some("pcm-v7".into()), 131_072)
+            .unwrap();
+        let json = saved.to_json(131_072).unwrap();
+        assert!(json.contains("\"reverb_filter\""), "{json}");
+        let wire: serde_json::Value = serde_json::from_str(&json).unwrap();
+        for (field, bits) in [
+            ("dry_level", expected.dry_level.to_bits()),
+            ("room", expected.room.to_bits()),
+            ("room_hf", expected.room_hf.to_bits()),
+            ("decay_time", expected.decay_time.to_bits()),
+            ("decay_hf_ratio", expected.decay_hf_ratio.to_bits()),
+            ("reflections_level", expected.reflections_level.to_bits()),
+            ("reflections_delay", expected.reflections_delay.to_bits()),
+            ("reverb_level", expected.reverb_level.to_bits()),
+            ("reverb_delay", expected.reverb_delay.to_bits()),
+            ("diffusion", expected.diffusion.to_bits()),
+            ("density", expected.density.to_bits()),
+            ("hf_reference", expected.hf_reference.to_bits()),
+            ("lf_reference", expected.lf_reference.to_bits()),
+        ] {
+            assert_eq!(
+                wire["mixer"]["voices"][0]["filters"]["reverb_filter"][field],
+                serde_json::json!(bits),
+                "{field}"
+            );
+        }
+        let mut fresh = SceneGraph::new(1);
+        let fresh_source = fresh.spawn(None, Transform::default()).unwrap();
+        fresh.insert_component(fresh_source, descriptor).unwrap();
+        fresh.insert_component(fresh_source, authored).unwrap();
+        assert_eq!(
+            crate::extract_scene_audio(&fresh, 1).unwrap().sources[0]
+                .filters
+                .reverb_filter,
+            Some(expected)
+        );
+        let resolve = |id: &ObjectId| (id.0 == "src").then_some(fresh_source);
+        let limits = SceneAudioCheckpointLimits {
+            sample_rate: 48_000,
+            max_sources: 1,
+            max_buses: 1,
+            max_bytes: 131_072,
+        };
+        let parsed = SceneAudioCheckpoint::from_json(&json, 131_072).unwrap();
+        let mut restored = parsed
+            .prepare(&fresh, resolve, |_| Some(clip.clone()), limits)
+            .unwrap();
+        assert_eq!(restored.source_reverb_filter(fresh_source), Some(expected));
+        assert_eq!(
+            restored.source_filters(fresh_source).unwrap().reverb_filter,
+            Some(expected)
+        );
+        let identify_fresh = |_| Some(ObjectId("src".into()));
+        assert_eq!(
+            restored
+                .checkpoint(identify_fresh, |_| Some("pcm-v7".into()), 131_072)
+                .unwrap()
+                .to_json(131_072)
+                .unwrap(),
+            json
+        );
+        for frame in 0..120 {
+            original
+                .synchronize_published(
+                    &crate::extract_scene_audio(&scene, 1).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("unchanged publication must not restart"),
+                )
+                .unwrap();
+            restored
+                .synchronize_published(
+                    &crate::extract_scene_audio(&fresh, 1).unwrap(),
+                    |_| Ok(7),
+                    |_| panic!("unchanged publication must not restart"),
+                )
+                .unwrap();
+            let mut a = vec![[0.; 2]; [1, 7, 0, 11][frame % 4]];
+            let mut b = a.clone();
+            original.render(&mut a);
+            restored.render(&mut b);
+            assert_eq!(
+                a.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>(),
+                b.iter().flatten().map(|v| v.to_bits()).collect::<Vec<_>>()
+            );
+            assert_eq!(
+                original
+                    .checkpoint(identify, |_| Some("pcm-v7".into()), 131_072)
+                    .unwrap()
+                    .to_json(131_072)
+                    .unwrap(),
+                restored
+                    .checkpoint(identify_fresh, |_| Some("pcm-v7".into()), 131_072)
+                    .unwrap()
+                    .to_json(131_072)
+                    .unwrap()
+            );
+        }
+
+        let tamper = |mutate: &dyn Fn(&mut serde_json::Value)| {
+            let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+            mutate(&mut value["mixer"]["voices"][0]);
+            let checkpoint = SceneAudioCheckpoint::from_json(&value.to_string(), 131_072).unwrap();
+            assert!(
+                checkpoint
+                    .prepare(&fresh, resolve, |_| Some(clip.clone()), limits)
+                    .is_err(),
+                "tampered preset reverb filter wire was accepted"
+            );
+        };
+        tamper(&|voice| {
+            voice["filters"]["reverb_filter"]["decay_time"] = serde_json::json!(f32::NAN.to_bits());
+        });
+        tamper(&|voice| {
+            voice["filters"]["reverb_filter"]["decay_time"] = serde_json::json!(0.0_f32.to_bits());
+        });
+        tamper(&|voice| {
+            voice["filters"]["reverb_filter"]["decay_hf_ratio"] =
+                serde_json::json!(f32::NAN.to_bits());
+        });
+        tamper(&|voice| {
+            voice["filters"]["reverb_filter"]["density"] = serde_json::json!(101.0_f32.to_bits());
+        });
+        tamper(&|voice| {
+            voice["filters"]["reverb_filter"]["state"] = serde_json::json!("AAAA");
+        });
+        tamper(&|voice| {
+            voice["filters"]["reverb_filter"]["state"] = serde_json::json!("");
+        });
         tamper(&|voice| {
             voice["filters"]["reverb_filter"]["room"] = serde_json::json!(0.9_f32.to_bits());
         });

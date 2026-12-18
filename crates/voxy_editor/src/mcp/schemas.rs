@@ -9,12 +9,12 @@ use voxy_gameplay::{
     AngularMotion, AudioBus, AudioChorusFilter, AudioCone, AudioDistortionFilter, AudioEchoFilter,
     AudioHighPassFilter, AudioListener, AudioLocalizedClip, AudioLowPassFilter,
     AudioMixerGroupElement, AudioMixerSnapshotElement, AudioMixerSnapshotSelector,
-    AudioRandomContainerElement, AudioRandomPlaybackMode, AudioRange, AudioReverb,
-    AudioReverbFilter, AudioSource, BoxCollider, BoxTrigger, CharacterBody, CollisionLayers,
-    FollowCamera, KinematicBody, LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource,
-    NavAgentElement, NavAreaElement, NavMeshLinkElement, NavObstacleElement, NavPolygonElement,
-    NpcDestination, NpcNavMeshDestination, NpcRoute, PhysicsJoint, PhysicsJointKind,
-    RigidPointForce, RigidPointLoads, UiElement,
+    AudioRandomContainerElement, AudioRandomPlaybackMode, AudioRange, AudioReverb, AudioSource,
+    BoxCollider, BoxTrigger, CharacterBody, CollisionLayers, FollowCamera, KinematicBody,
+    LiquidBody, LiquidMassDistribution, LiquidMassPart, LiquidSource, NavAgentElement,
+    NavAreaElement, NavMeshLinkElement, NavObstacleElement, NavPolygonElement, NpcDestination,
+    NpcNavMeshDestination, NpcRoute, PhysicsJoint, PhysicsJointKind, RigidPointForce,
+    RigidPointLoads, UiElement,
 };
 use voxy_scene::ObjectId;
 
@@ -512,12 +512,12 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
             "Bounded modulated delay chorus: delay_ms 5..100, rate_hz 0..20, depth 0..1, wet/dry/wet_mix_2/wet_mix_3 0..1, feedback 0..0.95, spread_degrees 0..180 (omitted JSON defaults to 0).",
             &AudioChorusFilter::default(),
         ),
-        entry(
-            "game.audio-reverb-filter.v1",
-            "audio",
-            "Per-voice Unity-style reverb filter: dry_level/room/room_hf/reflections_level/reverb_level 0..1, decay_time 0.1..20 s, decay_hf_ratio 0.1..2, reflections_delay/reverb_delay 0..0.5 s, diffusion 0..1, density 0..100, hf_reference 1000..20000 Hz, lf_reference 20..1000 Hz; early taps + bounded stereo comb/all-pass late reverb after echo and before spatialization; default is a dry bypass.",
-            &AudioReverbFilter::default(),
-        ),
+        SchemaEntry {
+            schema: "game.audio-reverb-filter.v1",
+            category: "audio",
+            summary: "Per-voice Unity-style reverb filter: dry_level/room/room_hf/reflections_level/reverb_level 0..1, decay_time 0.1..20 s, decay_hf_ratio 0.1..2, reflections_delay/reverb_delay 0..0.5 s, diffusion 0..1, density 0..100, hf_reference 1000..20000 Hz, lf_reference 20..1000 Hz; early taps + bounded stereo comb/all-pass late reverb after echo and before spatialization; default is a dry bypass. Optional Unity AudioReverbFilter preset (default|generic|padded_cell|room|bathroom|livingroom|stoneroom|auditorium|concerthall|cave|arena|hangar|carpeted_hallway|hallway|stone_corridor|alley|forest|city|mountains|quarry|plain|parking_lot|sewer_pipe|underwater) overrides every raw field and its validation; values are a documented Voxy approximation of I3DL2/EAX anchors (default = legacy dry bypass, room from log-compressed decayTime, room_hf from roomHF, levels from reflection/reverb mB, diffusion/density direct). Omit or null preset for legacy raw-field authoring; a preset-only object such as {\"preset\":\"cave\"} is valid.",
+            sample: json!({ "preset": "cave" }),
+        },
         entry(
             "game.ui-element.v1",
             "ui",
@@ -539,6 +539,7 @@ fn audio_and_ui_schemas() -> Vec<SchemaEntry> {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+    use voxy_gameplay::AudioReverbFilter;
     use voxy_scene::{SceneDocument, SceneObject};
 
     #[test]
@@ -1313,6 +1314,104 @@ mod tests {
             error.contains("unknown variant") || error.contains("preset"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn audio_reverb_filter_preset_schema_accepts_preset_only_overrides_and_roundtrips() {
+        let registry = crate::editor_component_registry().unwrap();
+        let schema = find_schema("game.audio-reverb-filter.v1").expect("reverb filter schema");
+        assert_eq!(schema.category, "audio");
+        assert!(schema.summary.contains("AudioReverbFilter preset"));
+        assert!(schema.summary.contains("overrides every raw field"));
+        assert!(schema.summary.contains("padded_cell"));
+        assert!(schema.summary.contains("{\"preset\":\"cave\"}"));
+        assert_eq!(schema.sample, json!({ "preset": "cave" }));
+        assert_eq!(
+            registry.default_component_json(schema.schema),
+            Some(schema.sample.clone())
+        );
+        let object = |components: BTreeMap<String, Value>| SceneObject {
+            id: ObjectId("owner".into()),
+            parent: None,
+            name: "owner".into(),
+            active: true,
+            translation: [0.0, 0.0, 0.0],
+            precise_translation_bits: None,
+            rotation: [0.0, 0.0, 0.0, 1.0],
+            scale: [1.0, 1.0, 1.0],
+            components,
+        };
+        let source_sample = find_schema("game.audio-source.v1").unwrap().sample;
+        let expected =
+            AudioReverbFilter::from_preset(voxy_gameplay::AudioReverbPreset::Cave).settings();
+        let build = |filter: Value| SceneDocument {
+            version: 1,
+            objects: vec![object(BTreeMap::from([
+                (schema.schema.into(), filter),
+                ("game.audio-source.v1".into(), source_sample.clone()),
+                ("game.audio-listener.v1".into(), json!({})),
+            ]))],
+        };
+        // The preset-only catalog sample loads, validates and extracts the
+        // documented Cave effective row.
+        let doc = build(schema.sample.clone());
+        let loaded = doc.load(&registry, 8).unwrap();
+        voxy_gameplay::validate_game_descriptors(&loaded.graph, 8).unwrap();
+        let snapshot = voxy_gameplay::extract_scene_audio(&loaded.graph, 8).unwrap();
+        assert_eq!(snapshot.sources[0].filters.reverb_filter, Some(expected));
+        assert!(!snapshot.sources[0].filters.is_bypass());
+        let saved = loaded.capture(&registry).unwrap();
+        let saved_filter = &saved.objects[0].components[schema.schema];
+        assert_eq!(saved_filter["preset"], json!("cave"));
+        assert_eq!(
+            saved_filter["decay_time"],
+            serde_json::to_value(expected.decay_time).unwrap()
+        );
+        assert_eq!(
+            saved_filter["reverb_level"],
+            serde_json::to_value(expected.reverb_level).unwrap()
+        );
+        let reloaded = saved.load(&registry, 8).unwrap();
+        assert_eq!(
+            voxy_gameplay::extract_scene_audio(&reloaded.graph, 8)
+                .unwrap()
+                .sources[0]
+                .filters
+                .reverb_filter,
+            Some(expected)
+        );
+        // A preset overrides even out-of-range raw fields, including validation.
+        let overridden = build(json!({
+            "preset": "cave",
+            "decay_time": 0.0,
+            "room": 5.0,
+            "density": 101.0
+        }));
+        let loaded = overridden.load(&registry, 8).unwrap();
+        voxy_gameplay::validate_game_descriptors(&loaded.graph, 8).unwrap();
+        assert_eq!(
+            voxy_gameplay::extract_scene_audio(&loaded.graph, 8)
+                .unwrap()
+                .sources[0]
+                .filters
+                .reverb_filter,
+            Some(expected)
+        );
+        // Unknown preset names are rejected at decode time.
+        let error = build(json!({"preset": "cathedral"}))
+            .load(&registry, 8)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            error.contains("unknown variant") || error.contains("preset"),
+            "{error}"
+        );
+        // Legacy raw documents still require every field.
+        let error = build(json!({"dry_level": 1.0}))
+            .load(&registry, 8)
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("missing field"), "{error}");
     }
 
     #[test]

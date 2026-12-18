@@ -3,11 +3,17 @@
 //! Polygon vertices, link midpoints and destinations are authored in world space.
 //! Polygon nodes and link endpoints are identified by durable `ObjectId` values;
 //! hosts translate those identities to runtime [`NodeId`] handles when building.
+//! The same polygon graph can also be auto-baked from the sampled walkable grid
+//! by [`SceneNavMesh::bake`]; see the `bake` submodule for its geometry rules
+//! and limitations.
 use super::area;
 use super::{SceneNavigationError, bounds};
 use std::collections::{BTreeMap, BTreeSet};
 use voxy_navigation::navmesh::{NavBounds, NavMesh, NavMeshLink, NavPath, NavPolygon};
 use voxy_scene::{NodeId, ObjectId, SceneGraph};
+
+mod bake;
+pub use bake::{NavMeshBakeMetadata, NavMeshBakeSettings};
 
 /// Shared coordinate bound with the route and character solver (`+-1e6`).
 const MAX_COORDINATE: f32 = 1_000_000.0;
@@ -115,6 +121,7 @@ pub struct SceneNavMesh {
     polygon_costs: Vec<f32>,
     polygon_blocked: Vec<bool>,
     obstacles: Vec<super::obstacle::ActiveObstacle>,
+    bake: Option<NavMeshBakeMetadata>,
 }
 
 impl SceneNavMesh {
@@ -236,6 +243,7 @@ impl SceneNavMesh {
             polygon_costs,
             polygon_blocked,
             obstacles: active_obstacles,
+            bake: None,
         })
     }
 
@@ -249,6 +257,20 @@ impl SceneNavMesh {
     #[must_use]
     pub fn link_count(&self) -> usize {
         self.link_count
+    }
+
+    /// Whether this mesh was produced by [`Self::bake`] from sampled walkable
+    /// cells instead of authored polygon components.
+    #[must_use]
+    pub fn is_baked(&self) -> bool {
+        self.bake.is_some()
+    }
+
+    /// Resolved settings and geometry summary of an auto-baked mesh, or `None`
+    /// for an authored mesh built by [`Self::build`].
+    #[must_use]
+    pub fn bake_metadata(&self) -> Option<&NavMeshBakeMetadata> {
+        self.bake.as_ref()
     }
 
     /// Active world-space bounds constraining this mesh, if authored.
