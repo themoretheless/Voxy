@@ -88,5 +88,8 @@ MCP-каталог остаётся **109** (новых authored-схем нет
 ## Проверка
 
 - web: `cargo test -p voxy_web --lib` — 17 passed; wasm check/build OK.
-- gameplay/editor/player/native — после интеграции в чистом worktree.
-- Финальный чистый worktree — после интеграции.
+- Финальный чистый worktree на итоговом коммите: `cargo fmt --all -- --check`,
+  `cargo clippy --locked --workspace --all-targets -- -D warnings`, depgraph
+  source-budget и `tools/check_engine_boundaries.py` — OK; `cargo test --locked
+  --workspace --lib --bins --tests --no-fail-fast` — **7360 passed, 0 failed,
+  433 ignored**.
